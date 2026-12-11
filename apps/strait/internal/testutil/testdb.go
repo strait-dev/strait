@@ -39,21 +39,12 @@ type TestDB struct {
 	cleanup   func(context.Context) error
 }
 
-// The images of the shared test containers. defaultPostgresImage is the
-// PostgreSQL release Strait targets.
+// The images of the shared test containers. PostgresImage is the one
+// PostgreSQL release Strait supports.
 const (
-	defaultPostgresImage = "postgres:19-alpine"
-	redisImage           = "redis:8-alpine"
+	PostgresImage = "postgres:19-alpine"
+	redisImage    = "redis:8-alpine"
 )
-
-// PostgresImage is the container image test databases run on. Set
-// STRAIT_TEST_POSTGRES_IMAGE to run the suites on another supported release.
-func PostgresImage() string {
-	if image := os.Getenv("STRAIT_TEST_POSTGRES_IMAGE"); image != "" {
-		return image
-	}
-	return defaultPostgresImage
-}
 
 // testPostgresSettings are the server settings of test databases, in the order
 // they are passed. Tests run on the settings production runs on (see
@@ -172,7 +163,7 @@ func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*
 func SetupFreshTestDB(ctx context.Context, migrationsPath string) (*TestDB, error) {
 	defer testTiming("SetupFreshTestDB")()
 
-	pgContainer, err := postgres.Run(ctx, PostgresImage(),
+	pgContainer, err := postgres.Run(ctx, PostgresImage,
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
@@ -250,7 +241,7 @@ func getSharedPostgres(ctx context.Context) (*sharedPostgres, error) {
 		return nil, err
 	}
 
-	container, err := postgres.Run(ctx, PostgresImage(),
+	container, err := postgres.Run(ctx, PostgresImage,
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("test"),
 		postgres.WithPassword("test"),
@@ -521,7 +512,7 @@ func sharedContainerConfigVersion(kind string) string {
 	case "postgres":
 		// The image is part of the name, so a reused container never serves
 		// another release.
-		return PostgresImage() + "-" + strings.Join(PostgresCommand(), " ") + "-template-v3"
+		return PostgresImage + "-" + strings.Join(PostgresCommand(), " ") + "-template-v3"
 	case "redis":
 		return redisImage + "-db4096-v2"
 	default:

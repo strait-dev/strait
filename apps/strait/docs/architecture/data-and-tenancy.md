@@ -48,7 +48,7 @@ lists. A new table gets `id uuid DEFAULT uuidv7()` unless it belongs to one of t
 ## The baseline
 
 The schema starts from eleven files in `apps/strait/migrations`, one per area, which build every
-table on an empty PostgreSQL 18 or newer. [Migrations](../contributing/migrations.md) lists
+table on an empty PostgreSQL 19 or newer. [Migrations](../contributing/migrations.md) lists
 the files and the rules for changing the schema.
 
 ## Project and environment

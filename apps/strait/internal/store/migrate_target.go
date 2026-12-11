@@ -14,8 +14,8 @@ import (
 // database this binary cannot upgrade.
 const v1MigrationsTable = "strait_schema_migrations"
 
-// minMigrationServerVersion is PostgreSQL 18, the first release with uuidv7().
-const minMigrationServerVersion = 180000
+// minMigrationServerVersion is PostgreSQL 19, the only release Strait supports.
+const minMigrationServerVersion = 190000
 
 // migrationPoolerPorts are the ports connection poolers listen on by convention:
 // 6432 is the PgBouncer default and 6543 the Supabase transaction pooler.
@@ -26,8 +26,8 @@ var (
 	// Migrations hold a session advisory lock and session settings, which a
 	// transaction pooler does not keep.
 	ErrMigrationPooler = errors.New("migrations need a direct database connection, not a connection pooler")
-	// ErrMigrationServerTooOld means the server is older than PostgreSQL 18.
-	ErrMigrationServerTooOld = errors.New("PostgreSQL 18 or newer is required for uuidv7()")
+	// ErrMigrationServerTooOld means the server is older than PostgreSQL 19.
+	ErrMigrationServerTooOld = errors.New("PostgreSQL 19 or newer is required")
 	// ErrMigrationV1Database means the database was created by Strait v1, which
 	// has no in-place upgrade.
 	ErrMigrationV1Database = errors.New("database was created by Strait v1; point this binary at a new, empty database")

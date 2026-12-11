@@ -71,7 +71,7 @@ The dashboard image is the same one the stack builds: `docker build -f apps/app/
 
 | Dependency | Required for |
 |---|---|
-| PostgreSQL 18+ | Source of truth and PgQue-backed ready-event log |
+| PostgreSQL 19+ | Source of truth and PgQue-backed ready-event log |
 | Redis 8+ | Pub/sub, SSE streaming, gRPC worker-plane signalling |
 
 Both are required. Strait fails fast when PostgreSQL or Redis is missing or unreachable, and when `ENCRYPTION_KEY` is not set.

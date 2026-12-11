@@ -548,10 +548,10 @@ func TestDB071And072SchemaVersusBinary(t *testing.T) {
 	})
 }
 
-func TestDB073ServerOlderThan18IsRefused(t *testing.T) {
-	t.Run("DB-073 a PostgreSQL 17 server fails naming uuidv7() before any table is created", func(t *testing.T) {
+func TestDB073ServerOlderThan19IsRefused(t *testing.T) {
+	t.Run("DB-073 a PostgreSQL 18 server fails naming the minimum before any table is created", func(t *testing.T) {
 		ctx := context.Background()
-		container, err := tcpostgres.Run(ctx, "postgres:17-alpine",
+		container, err := tcpostgres.Run(ctx, "postgres:18.7-alpine",
 			tcpostgres.WithDatabase("testdb"),
 			tcpostgres.WithUsername("test"),
 			tcpostgres.WithPassword("test"),
@@ -574,7 +574,7 @@ func TestDB073ServerOlderThan18IsRefused(t *testing.T) {
 			err := store.RunMigrations(ctx, migrationOptions(connStr, mode, nil))
 
 			require.ErrorIs(t, err, store.ErrMigrationServerTooOld, mode)
-			assert.Contains(t, err.Error(), "uuidv7()", mode)
+			assert.Contains(t, err.Error(), "PostgreSQL 19 or newer is required", mode)
 		}
 
 		var created int

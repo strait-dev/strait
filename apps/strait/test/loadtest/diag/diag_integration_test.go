@@ -25,7 +25,7 @@ import (
 func startStatsPostgres(t *testing.T) (appDSN, adminDSN string) {
 	t.Helper()
 	ctx := context.Background()
-	container, err := postgres.Run(ctx, testutil.PostgresImage(),
+	container, err := postgres.Run(ctx, testutil.PostgresImage,
 		postgres.WithDatabase("postgres"),
 		postgres.WithUsername("bench"),
 		postgres.WithPassword("bench"),

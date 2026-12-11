@@ -115,7 +115,7 @@ func (q *Queries) AtomicRecordHealthResult(
 	// reports timeouts only.
 	//
 	// All parameter references are explicitly cast to float8 to avoid
-	// "operator is not unique: unknown * unknown" on PostgreSQL 18+.
+	// "operator is not unique: unknown * unknown".
 	const atomicSQL = `
 		INSERT INTO endpoint_health_scores AS ehs (
 			endpoint_url, success_rate, timeout_rate, error_rate, latency_score,

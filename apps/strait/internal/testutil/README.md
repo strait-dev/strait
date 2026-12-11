@@ -16,10 +16,9 @@ integration, end-to-end and crash test uses it; no product code imports it. Most
   container per call. Postgres isolation is a database per setup; Redis isolation is a database index
   per setup.
 - `(*TestDB).CleanTables`: empties the tables a test wrote to.
-- `PostgresImage()`, `PostgresCommand()`: the server release and settings test databases run on
-  (production settings, except `fsync` is off). `STRAIT_TEST_POSTGRES_IMAGE` and
-  `STRAIT_TEST_POSTGRES_ARGS` change them. `STRAIT_TEST_CONTAINER_SCOPE` isolates containers between
-  test binaries.
+- `PostgresImage`, `PostgresCommand()`: the server release and settings test databases run on
+  (production settings, except `fsync` is off). `STRAIT_TEST_POSTGRES_ARGS` changes the settings.
+  `STRAIT_TEST_CONTAINER_SCOPE` isolates containers between test binaries.
 - Builders: `BuildJob`, `MustCreateJob`, `BuildRun`, `MustCreateRun`, `MustEnqueueRun`,
   `MustAwaitChild`, `BuildWorkflow...`, `MustCreateWorkflow...`, `MustCreateEvent`, `Ptr`, and `ID(label)`
   for a deterministic id.

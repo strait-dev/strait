@@ -60,7 +60,7 @@ Before it applies or validates anything, the runner (and `strait migrate`) refus
   advisory lock, which a transaction pooler does not keep. Connect to the server's direct port,
   or set `MIGRATION_MODE=manual` on the pooled service and run `strait migrate up` against the
   direct port.
-- A server older than PostgreSQL 18, which has no `uuidv7()`.
+- A server older than PostgreSQL 19, the only release Strait supports.
 - A database that holds the Strait v1 version table. The startup check refuses it in `manual`
   mode too.
 

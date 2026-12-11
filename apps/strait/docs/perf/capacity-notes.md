@@ -120,7 +120,7 @@ the box; the figures that matter are quoted here.
 
    | Source | Idle commits/s | At 50 runs/s | What it was |
    |---|---|---|---|
-   | `NOTIFY` fan-out | 0 | about 1,000 of 1,669 | Not a statement in the log. A notification wakes every listening backend of the database on PostgreSQL 18, whatever its channel, and each woken backend commits a transaction. About 6 sessions listen, so each `NOTIFY` cost 1 + 5 commits. Two senders: the Waker (136 notifications a second at 50 runs a second, one per commit burst) and the PgQue ticker (one per forced tick, on a channel nobody listens to) |
+   | `NOTIFY` fan-out | 0 | about 1,000 of 1,669 | Not a statement in the log. A notification wakes every listening backend of the database, whatever its channel, and each woken backend commits a transaction. About 6 sessions listen, so each `NOTIFY` cost 1 + 5 commits. Two senders: the Waker (136 notifications a second at 50 runs a second, one per commit burst) and the PgQue ticker (one per forced tick, on a channel nobody listens to) |
    | `pgque.ticker()` in `RunTicker` | 10.0 | 4.5 | The ticker ran every 50 ms whether or not it could tick |
    | Claim path | 0.5 | about 60 (force tick, receive, lag read and ack each their own transaction) | A claim that finds nothing paid a transaction for the receive and one for the lag read |
    | Outbox relay | 2.0 to 3.9 | 9 | A pass every 250 ms when idle (one transaction of five statements), and a ping after every quiet wait |
