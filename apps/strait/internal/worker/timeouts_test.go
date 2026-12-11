@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
 
@@ -255,7 +256,7 @@ func TestLateResults(t *testing.T) {
 			}}
 			exec := newDeadlineExecutor(t, store, nil)
 
-			status, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, workerResultStatusSuccess, "", json.RawMessage(`{"ok":true}`))
+			status, err := exec.FinalizeWorkerRunResult(context.Background(), run.ID, workertask.StatusSuccess, "", json.RawMessage(`{"ok":true}`))
 
 			require.NoError(t, err)
 			assert.Equal(t, domain.WorkerTaskStatusCompleted, status, "the worker task closes")

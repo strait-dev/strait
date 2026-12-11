@@ -10,57 +10,30 @@ import (
 	"time"
 
 	workergrpc "strait/internal/api/grpc"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 )
 
-// fakeWorkerDispatcher is a test double for WorkerRunDispatcher. It returns
-// a pre-configured opaque value plus an optional error from WorkerDispatch,
-// and looks up status / error message by direct map lookup on the opaque so
-// tests can model arbitrary TaskResult-shaped values without importing the
-// grpc proto types.
+// fakeWorkerDispatcher is a test double for WorkerRunDispatcher. It answers every
+// dispatch with task and err and records how the executor closed the assignment.
 type fakeWorkerDispatcher struct {
-	opaque any
-	err    error
-	calls  atomic.Int32
-
-	statusOf map[any]string
-	errorOf  map[any]string
-	outputOf map[any]json.RawMessage
+	task  *workertask.Result
+	err   error
+	calls atomic.Int32
 
 	completeCalls  atomic.Int32
 	completeStatus domain.WorkerTaskStatus
 }
 
-func (f *fakeWorkerDispatcher) WorkerDispatch(_ context.Context, _ *domain.JobRun, _ *domain.Job) (any, error) {
+func (f *fakeWorkerDispatcher) WorkerDispatch(_ context.Context, _ *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
 	f.calls.Add(1)
-	return f.opaque, f.err
+	return f.task, f.err
 }
 
-func (f *fakeWorkerDispatcher) ResultStatus(opaque any) string {
-	if f.statusOf == nil {
-		return ""
-	}
-	return f.statusOf[opaque]
-}
-
-func (f *fakeWorkerDispatcher) ResultError(opaque any) string {
-	if f.errorOf == nil {
-		return ""
-	}
-	return f.errorOf[opaque]
-}
-
-func (f *fakeWorkerDispatcher) ResultOutput(opaque any) json.RawMessage {
-	if f.outputOf == nil {
-		return nil
-	}
-	return f.outputOf[opaque]
-}
-
-func (f *fakeWorkerDispatcher) CompleteWorkerTask(_ context.Context, _ any, status domain.WorkerTaskStatus) error {
+func (f *fakeWorkerDispatcher) CompleteWorkerTask(_ context.Context, _ *workertask.Result, status domain.WorkerTaskStatus) error {
 	f.completeStatus = status
 	f.completeCalls.Add(1)
 	return nil
@@ -71,19 +44,13 @@ type blockingWorkerDispatcher struct {
 	release chan struct{}
 }
 
-func (b *blockingWorkerDispatcher) WorkerDispatch(_ context.Context, _ *domain.JobRun, _ *domain.Job) (any, error) {
+func (b *blockingWorkerDispatcher) WorkerDispatch(_ context.Context, _ *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
 	close(b.started)
 	<-b.release
-	return struct{}{}, nil
+	return &workertask.Result{Status: workertask.StatusSuccess}, nil
 }
 
-func (b *blockingWorkerDispatcher) ResultStatus(any) string { return "success" }
-
-func (b *blockingWorkerDispatcher) ResultError(any) string { return "" }
-
-func (b *blockingWorkerDispatcher) ResultOutput(any) json.RawMessage { return nil }
-
-func (b *blockingWorkerDispatcher) CompleteWorkerTask(context.Context, any, domain.WorkerTaskStatus) error {
+func (b *blockingWorkerDispatcher) CompleteWorkerTask(context.Context, *workertask.Result, domain.WorkerTaskStatus) error {
 	return nil
 }
 
@@ -93,7 +60,7 @@ type contextDeadlineWorkerDispatcher struct {
 	calls       atomic.Int32
 }
 
-func (d *contextDeadlineWorkerDispatcher) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (any, error) {
+func (d *contextDeadlineWorkerDispatcher) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
 	d.calls.Add(1)
 	if _, ok := ctx.Deadline(); ok {
 		d.hasDeadline.Store(true)
@@ -103,13 +70,7 @@ func (d *contextDeadlineWorkerDispatcher) WorkerDispatch(ctx context.Context, _ 
 	return nil, ctx.Err()
 }
 
-func (d *contextDeadlineWorkerDispatcher) ResultStatus(any) string { return "" }
-
-func (d *contextDeadlineWorkerDispatcher) ResultError(any) string { return "" }
-
-func (d *contextDeadlineWorkerDispatcher) ResultOutput(any) json.RawMessage { return nil }
-
-func (d *contextDeadlineWorkerDispatcher) CompleteWorkerTask(context.Context, any, domain.WorkerTaskStatus) error {
+func (d *contextDeadlineWorkerDispatcher) CompleteWorkerTask(context.Context, *workertask.Result, domain.WorkerTaskStatus) error {
 	return nil
 }
 
@@ -142,73 +103,6 @@ func workerModeJob(maxAttempts int) *domain.Job {
 		Queue:         "default",
 		MaxAttempts:   maxAttempts,
 		TimeoutSecs:   30,
-	}
-}
-
-func TestWorkerRunResultFromDispatch(t *testing.T) {
-	t.Parallel()
-
-	opaque := struct{ id string }{id: "result-1"}
-	wantOutput := json.RawMessage(`{"ok":true}`)
-	dispatcher := &fakeWorkerDispatcher{
-		statusOf: map[any]string{opaque: "success"},
-		errorOf:  map[any]string{opaque: "ignored warning"},
-		outputOf: map[any]json.RawMessage{opaque: wantOutput},
-	}
-	exec, _ := newWorkerModeExecutor(t, &mockExecutorStore{}, dispatcher)
-
-	result := exec.workerRunResultFromDispatch(opaque)
-	require.Equal(t,
-		"success", result.
-			status,
-	)
-	require.Equal(t,
-		"ignored warning",
-		result.
-			errorMessage,
-	)
-	require.Equal(t,
-		string(wantOutput), string(result.output))
-	require.True(t,
-		result.succeeded())
-}
-
-func TestWorkerRunResultFailureMessage(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		in   workerRunResult
-		want string
-	}{
-		{
-			name: "explicit error wins",
-			in: workerRunResult{
-				status:       "failed",
-				errorMessage: "boom",
-			},
-			want: "boom",
-		},
-		{
-			name: "empty status means malformed result",
-			in:   workerRunResult{},
-			want: "worker returned malformed or empty result",
-		},
-		{
-			name: "terminal status without error is named",
-			in: workerRunResult{
-				status: "cancelled",
-			},
-			want: `worker reported terminal status "cancelled" without error message`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			require.Equal(t,
-				tt.want, tt.in.failureMessage())
-		})
 	}
 }
 
@@ -298,11 +192,7 @@ func TestFinalizeWorkerRunResult_FailureUsesExecutorRetryPath(t *testing.T) {
 // returning Status="success" transitions the run to completed.
 func TestExecuteWorkerMode_SuccessRoutesToHandleSuccess_DISP007(t *testing.T) {
 	t.Parallel()
-	successOpaque := struct{ tag string }{tag: "ok"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   successOpaque,
-		statusOf: map[any]string{successOpaque: "success"},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: workertask.StatusSuccess}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -471,13 +361,8 @@ func TestExecuteWorkerMode_CanceledRunEndsTheCall(t *testing.T) {
 
 func TestExecuteWorkerMode_SuccessPersistsWorkerOutput_WRK078(t *testing.T) {
 	t.Parallel()
-	successOpaque := struct{ tag string }{tag: "output"}
 	wantOutput := json.RawMessage(`{"answer":42}`)
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   successOpaque,
-		statusOf: map[any]string{successOpaque: "success"},
-		outputOf: map[any]json.RawMessage{successOpaque: wantOutput},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: workertask.StatusSuccess, Output: wantOutput}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -499,12 +384,7 @@ func TestExecuteWorkerMode_SuccessPersistsWorkerOutput_WRK078(t *testing.T) {
 
 func TestExecuteWorkerMode_CompletesWorkerTaskAfterRunResultPersists(t *testing.T) {
 	t.Parallel()
-	successOpaque := struct{ tag string }{tag: "complete-after-persist"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   successOpaque,
-		statusOf: map[any]string{successOpaque: "success"},
-		outputOf: map[any]json.RawMessage{successOpaque: json.RawMessage(`{"ok":true}`)},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: workertask.StatusSuccess, Output: json.RawMessage(`{"ok":true}`)}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -542,12 +422,7 @@ func TestExecuteWorkerMode_CompletesWorkerTaskAfterRunResultPersists(t *testing.
 
 func TestExecuteWorkerMode_DoesNotCompleteWorkerTaskWhenRunPersistenceFails(t *testing.T) {
 	t.Parallel()
-	successOpaque := struct{ tag string }{tag: "persist-fails"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   successOpaque,
-		statusOf: map[any]string{successOpaque: "success"},
-		outputOf: map[any]json.RawMessage{successOpaque: json.RawMessage(`{"ok":true}`)},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: workertask.StatusSuccess, Output: json.RawMessage(`{"ok":true}`)}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -576,12 +451,7 @@ func TestExecuteWorkerMode_DoesNotCompleteWorkerTaskWhenRunPersistenceFails(t *t
 // executor_dispatch.go where handleSuccess was called unconditionally.
 func TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure(t *testing.T) {
 	t.Parallel()
-	failOpaque := struct{ tag string }{tag: "fail"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   failOpaque,
-		statusOf: map[any]string{failOpaque: "failed"},
-		errorOf:  map[any]string{failOpaque: "boom: divide by zero"},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: "failed", Error: "boom: divide by zero"}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -610,12 +480,7 @@ func TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure(t *testing.T) {
 // so the run is still recorded with a non-empty error string.
 func TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault_DISP112(t *testing.T) {
 	t.Parallel()
-	op := struct{ tag string }{tag: "fail-empty"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   op,
-		statusOf: map[any]string{op: "failed"},
-		// errorOf intentionally empty
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: "failed"}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -637,9 +502,7 @@ func TestExecuteWorkerMode_FailedWithEmptyErrorUsesDefault_DISP112(t *testing.T)
 // completed; we route to handleFailure with a malformed-result error.
 func TestExecuteWorkerMode_NilResultTreatedAsFailure(t *testing.T) {
 	t.Parallel()
-	dispatcher := &fakeWorkerDispatcher{
-		opaque: nil, // nil opaque + nil err — defensive case
-	}
+	dispatcher := &fakeWorkerDispatcher{}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -661,12 +524,7 @@ func TestExecuteWorkerMode_NilResultTreatedAsFailure(t *testing.T) {
 // treated as a failure rather than silently completed.
 func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure_WRK081(t *testing.T) {
 	t.Parallel()
-	op := struct{ tag string }{tag: "unknown"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   op,
-		statusOf: map[any]string{op: "weird-future-status"},
-		errorOf:  map[any]string{op: ""},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: "weird-future-status"}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -787,12 +645,7 @@ func TestExecuteWorkerMode_NilDispatcherRequeuesDequeuedRun(t *testing.T) {
 // downgrade its own success outcomes by always sending an error string.
 func TestExecuteWorkerMode_TrustsExplicitFailureOverErrorField(t *testing.T) {
 	t.Parallel()
-	op := struct{ tag string }{tag: "success+err"}
-	dispatcher := &fakeWorkerDispatcher{
-		opaque:   op,
-		statusOf: map[any]string{op: "success"},
-		errorOf:  map[any]string{op: "warning: ignored"},
-	}
+	dispatcher := &fakeWorkerDispatcher{task: &workertask.Result{Status: workertask.StatusSuccess, Error: "warning: ignored"}}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {

@@ -12,6 +12,8 @@ state.
 - `Fallback(ctx, target, payload, opts, primaryErr)` makes the second call of an attempt. Pass
   a context the primary call has not spent.
 - `Target` has one method, `Send`. `HTTPTarget` and `WorkerTarget` implement it.
+- `Result.WorkerTask` is the typed result a worker answered ([`workertask`](workertask/README.md)),
+  nil when no worker did. It stays set next to the error of a failed task.
 - `EndpointKey` and `GuardCache` hold the state of the guards on an endpoint. The circuit itself is a database row the worker keeps, with the defaults `DefaultCircuitFailureThreshold` and `DefaultCircuitOpenDuration`.
 - `NewHTTPClient` builds the only client that may call a customer endpoint.
 
@@ -42,9 +44,10 @@ satisfies it.
 
 ## Edges
 
-Imports `api/grpc` (the worker plane), `crypto`, `domain` and `httputil`. Imported by `worker`.
-`api/grpc` cannot import this package: both sign with `crypto.SignRequest`, and the worker plane
-receives the idempotency key on the context.
+Imports `api/grpc` (the worker plane), `workertask`, `crypto`, `domain` and `httputil`. Imported
+by `worker`. `api/grpc` cannot import this package: both sign with `crypto.SignRequest`, the
+worker plane receives the idempotency key on the context, and it answers with a
+`workertask.Result`.
 
 ## Data
 

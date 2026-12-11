@@ -55,7 +55,7 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 	e.heartbeat.StopWhenCanceled(run.ID, func() { stopCall(domain.ErrRunCanceled) })
 
 	result, err := e.callWorker(callCtx, run, job)
-	if err != nil && !result.Answered {
+	if err != nil && result.WorkerTask == nil {
 		if errors.Is(err, domain.ErrRunCanceled) || errors.Is(context.Cause(callCtx), domain.ErrRunCanceled) {
 			// The run is already canceled, so there is nothing to write. A call the heartbeat did
 			// not stop is one the assignment refused, so the worker never got it.
@@ -70,7 +70,7 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 		return
 	}
 
-	dispatchOutcome = e.handleWorkerDispatchResult(ctx, run, job, policy, result.WorkerTask)
+	dispatchOutcome = e.handleWorkerDispatchResult(ctx, run, job, policy, *result.WorkerTask)
 }
 
 // callWorker makes one call to a connected worker. A task the worker reported as

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 
 	"github.com/sourcegraph/conc"
@@ -40,7 +41,7 @@ func (r supersedeReadyRuns) EnqueueExisting(_ context.Context, run *domain.JobRu
 }
 
 type supersedeOutcome struct {
-	result any
+	result *workertask.Result
 	err    error
 }
 
@@ -156,7 +157,7 @@ func TestWorkerDispatchReplacedStream(t *testing.T) {
 		select {
 		case got := <-call.outcome:
 			require.NoError(t, got.err)
-			require.IsType(t, &WorkerTaskResult{}, got.result)
+			require.Equal(t, call.assignment.GetAssignmentId(), got.result.AssignmentID)
 		case <-time.After(5 * time.Second):
 			require.FailNow(t, "the sent assignment was not answered")
 		}

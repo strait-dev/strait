@@ -10,7 +10,8 @@ in a request; `internal/worker` reaches it through `internal/dispatch`.
   bidirectional stream per worker. The messages are defined in
   [worker.proto](../../../proto/worker/v1/worker.proto).
 - `WorkerDispatcher`: picks a worker from the `ConnectionRegistry`, sends the assignment and
-  waits for the result. `ErrNoWorkerForQueue` leaves the run queued.
+  returns the worker's answer as a `workertask.Result`. `CompleteWorkerTask` closes the
+  assignment once the run holds it. `ErrNoWorkerForQueue` leaves the run queued.
 - `WorkerRunResultFinalizer`: owns the run's move for a result that arrives with no dispatcher
   waiting for it.
 - `ConnectionLimit`: the connect-time gate on streams. A nil value admits every worker, and a

@@ -219,8 +219,8 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 			}
 			start := time.Now()
 			out, err := dispatcher.WorkerDispatch(ctx, run, project.job)
-			if err != nil || TaskResultStatus(out) != "success" {
-				b.Errorf("dispatch of %s: status %q, err %v", run.ID, TaskResultStatus(out), err)
+			if err != nil || !out.Succeeded() {
+				b.Errorf("dispatch of %s: result %+v, err %v", run.ID, out, err)
 				return
 			}
 			local = append(local, time.Since(start))

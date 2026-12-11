@@ -6,35 +6,32 @@ import (
 	"testing"
 
 	workergrpc "strait/internal/api/grpc"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// scriptedWorkers is a worker plane with one scripted answer per call.
+// scriptedWorkers is a worker plane that answers every call with task, unless
+// errs scripts an error for it.
 type scriptedWorkers struct {
-	errs           []error
-	status, reason string
-	output         json.RawMessage
+	errs []error
+	task *workertask.Result
 
 	keys     []string
 	payloads []string
 }
 
-func (w *scriptedWorkers) WorkerDispatch(ctx context.Context, run *domain.JobRun, _ *domain.Job) (any, error) {
+func (w *scriptedWorkers) WorkerDispatch(ctx context.Context, run *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
 	key, _ := workergrpc.IdempotencyKeyFromContext(ctx)
 	w.keys = append(w.keys, key)
 	w.payloads = append(w.payloads, string(run.Payload))
 	if n := len(w.keys); n <= len(w.errs) && w.errs[n-1] != nil {
 		return nil, w.errs[n-1]
 	}
-	return "task-handle", nil
+	return w.task, nil
 }
-
-func (w *scriptedWorkers) ResultStatus(any) string          { return w.status }
-func (w *scriptedWorkers) ResultError(any) string           { return w.reason }
-func (w *scriptedWorkers) ResultOutput(any) json.RawMessage { return w.output }
 
 func workerTargetFor(workers Workers) *WorkerTarget {
 	return &WorkerTarget{Workers: workers, Run: &domain.JobRun{ID: "run-1"}, Job: &domain.Job{ID: "job-1"}}
@@ -50,12 +47,12 @@ func TestWorkerTarget(t *testing.T) {
 		result, err := Call(context.Background(), workerTargetFor(workers), nil, testOptions())
 
 		require.ErrorIs(t, err, ErrNoWorkerAvailable)
-		assert.False(t, result.Answered)
+		assert.Nil(t, result.WorkerTask)
 	})
 
 	t.Run("DISP-109 a worker lost while the call is pending is unreachable and the retry keeps the key", func(t *testing.T) {
 		t.Parallel()
-		workers := &scriptedWorkers{errs: []error{workergrpc.ErrWorkerTaskRequeued}, status: "success"}
+		workers := &scriptedWorkers{errs: []error{workergrpc.ErrWorkerTaskRequeued}, task: &workertask.Result{Status: workertask.StatusSuccess}}
 		target := workerTargetFor(workers)
 
 		_, err := Call(context.Background(), target, nil, testOptions())
@@ -69,22 +66,23 @@ func TestWorkerTarget(t *testing.T) {
 		assert.Equal(t, []string{testOptions().Key, testOptions().Key}, workers.keys)
 	})
 
-	t.Run("a successful task returns its output and handle", func(t *testing.T) {
+	t.Run("a successful task returns its output and result", func(t *testing.T) {
 		t.Parallel()
-		workers := &scriptedWorkers{status: "success", output: json.RawMessage(`{"ok":true}`)}
+		task := &workertask.Result{AssignmentID: "task-1", Status: workertask.StatusSuccess, Output: json.RawMessage(`{"ok":true}`)}
+		workers := &scriptedWorkers{task: task}
 
 		result, err := Call(context.Background(), workerTargetFor(workers), []byte(`{"in":1}`), testOptions())
 
 		require.NoError(t, err)
-		assert.True(t, result.Answered)
-		assert.Equal(t, "task-handle", result.WorkerTask)
+		assert.Same(t, task, result.WorkerTask)
 		assert.JSONEq(t, `{"ok":true}`, string(result.Output))
 		assert.Equal(t, []string{`{"in":1}`}, workers.payloads)
 	})
 
-	t.Run("a failed task is a rejection that keeps the worker's message and handle", func(t *testing.T) {
+	t.Run("a failed task is a rejection that keeps the worker's message and result", func(t *testing.T) {
 		t.Parallel()
-		workers := &scriptedWorkers{status: "failed", reason: "card declined"}
+		task := &workertask.Result{AssignmentID: "task-1", Status: "failed", Error: "card declined", Output: json.RawMessage(`{"partial":1}`)}
+		workers := &scriptedWorkers{task: task}
 
 		result, err := Call(context.Background(), workerTargetFor(workers), nil, testOptions())
 
@@ -92,7 +90,16 @@ func TestWorkerTarget(t *testing.T) {
 		assert.Zero(t, rejected.Status)
 		assert.Equal(t, "card declined", rejected.Error())
 		assert.True(t, rejected.Retryable())
-		assert.True(t, result.Answered)
-		assert.Equal(t, "task-handle", result.WorkerTask)
+		assert.Same(t, task, result.WorkerTask)
+		assert.Empty(t, result.Output)
+	})
+
+	t.Run("an empty answer is a failed task, not a missing worker", func(t *testing.T) {
+		t.Parallel()
+
+		result, err := Call(context.Background(), workerTargetFor(&scriptedWorkers{}), nil, testOptions())
+
+		assert.Equal(t, "worker returned malformed or empty result", requireRejected(t, err).Error())
+		assert.Equal(t, &workertask.Result{}, result.WorkerTask)
 	})
 }

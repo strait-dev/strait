@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -11,6 +10,7 @@ import (
 
 	workergrpc "strait/internal/api/grpc"
 	straitcrypto "strait/internal/crypto"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -69,15 +69,11 @@ type keyRecordingWorkers struct {
 	keys []string
 }
 
-func (w *keyRecordingWorkers) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (any, error) {
+func (w *keyRecordingWorkers) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
 	key, _ := workergrpc.IdempotencyKeyFromContext(ctx)
 	w.keys = append(w.keys, key)
-	return struct{}{}, nil
+	return &workertask.Result{Status: workertask.StatusSuccess}, nil
 }
-
-func (w *keyRecordingWorkers) ResultStatus(any) string          { return workerResultStatusSuccess }
-func (w *keyRecordingWorkers) ResultError(any) string           { return "" }
-func (w *keyRecordingWorkers) ResultOutput(any) json.RawMessage { return nil }
 
 func TestIdempotencyKeyOnEveryCall(t *testing.T) {
 	t.Parallel()

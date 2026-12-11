@@ -9,6 +9,7 @@ import (
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -62,7 +63,7 @@ type handedRunDispatcher struct {
 	run domain.JobRun
 }
 
-func (d *handedRunDispatcher) WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (any, error) {
+func (d *handedRunDispatcher) WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (*workertask.Result, error) {
 	d.run = *run
 	return d.fakeWorkerDispatcher.WorkerDispatch(ctx, run, job)
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 )
 
@@ -36,11 +37,8 @@ type Result struct {
 	// StatusCode is the HTTP status of the answer, zero when there was none or
 	// the target is not HTTP.
 	StatusCode int
-	// Answered reports that a worker returned a task result.
-	Answered bool
-	// WorkerTask is the opaque handle of that task result, passed back to the
-	// worker plane to close the task.
-	WorkerTask any
+	// WorkerTask is what a worker answered. It is nil when no worker did.
+	WorkerTask *workertask.Result
 	// AttemptExpired reports that the attempt time ran out.
 	AttemptExpired bool
 	// NotSent reports that the call was refused before anything was sent: it

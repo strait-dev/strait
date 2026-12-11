@@ -6,6 +6,7 @@ import (
 	"time"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +15,7 @@ import (
 
 // dispatchOneRun hands one run to a registered worker, delivers its result with deliver, and
 // returns what the dispatcher answered and how many times it marked the result received.
-func dispatchOneRun(t *testing.T, deliver func(rc *ResultChannelRegistry, result *workerv1.TaskResult)) (*WorkerTaskResult, int) {
+func dispatchOneRun(t *testing.T, deliver func(rc *ResultChannelRegistry, result *workerv1.TaskResult)) (*workertask.Result, int) {
 	t.Helper()
 	registry := NewConnectionRegistry()
 	sendCh := make(chan *workerv1.ServerMessage, 32)
@@ -28,7 +29,7 @@ func dispatchOneRun(t *testing.T, deliver func(rc *ResultChannelRegistry, result
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	type outcome struct {
-		out any
+		out *workertask.Result
 		err error
 	}
 	done := make(chan outcome, 1)
@@ -52,11 +53,9 @@ func dispatchOneRun(t *testing.T, deliver func(rc *ResultChannelRegistry, result
 	select {
 	case got := <-done:
 		require.NoError(t, got.err)
-		wrapped, ok := got.out.(*WorkerTaskResult)
-		require.True(t, ok)
 		queries.mu.Lock()
 		defer queries.mu.Unlock()
-		return wrapped, queries.markCalls
+		return got.out, queries.markCalls
 	case <-ctx.Done():
 		require.Fail(t, "timed out waiting for the dispatch")
 	}
@@ -79,7 +78,7 @@ func TestWorkerDispatch_AResultHandedOffDurablyIsNotMarkedAgain(t *testing.T) {
 	})
 	assert.Equal(t, 1, handedOff)
 	assert.Equal(t, 0, marks, "the dispatcher repeated a write the handoff made")
-	assert.Equal(t, "success", wrapped.Result.Status)
+	assert.Equal(t, "success", wrapped.Status)
 }
 
 // A result that reached the channel without the durable handoff is still marked by the dispatcher,
@@ -90,7 +89,7 @@ func TestWorkerDispatch_AResultWithoutAHandoffIsMarkedByTheDispatcher(t *testing
 		require.True(t, rc.Send("run-1", "proj-a", "w1", result))
 	})
 	assert.Equal(t, 1, marks)
-	assert.Equal(t, "success", wrapped.Result.Status)
+	assert.Equal(t, "success", wrapped.Status)
 }
 
 // A handoff that did not store the result delivers nothing, so nothing is skipped.

@@ -202,7 +202,8 @@ Around the table:
 
 - Every module may use the shared packages: `domain`, `store`, the generated worker protocol
   types, `crypto`, `config`, `deadletter`, `telemetry`, `testutil`, `errors`, `redisadapter`,
-  `crashpoint`, `pgtuning`, and `wake`. `rules`
+  `crashpoint`, `pgtuning`, `wake`, and `dispatch/workertask` (the worker task result `dispatch`
+  and the worker plane exchange). `rules`
   keeps only `domain` and `errors`, and may not read the clock, the network, or the process.
 - `domain`, `crypto`, and `errors` import no module.
 - Only `internal/store` imports the database driver (`pgx`), and `internal/wake`, which hooks

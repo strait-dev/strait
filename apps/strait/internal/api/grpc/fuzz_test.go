@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -122,38 +123,28 @@ func FuzzReplicaID(f *testing.F) {
 	})
 }
 
-// FuzzTaskResultStatus verifies that TaskResultStatus / TaskResultError
-// extract proto fields safely for any input — including nil, wrong types,
-// and arbitrary status / error byte content. Used by the worker dispatch
-// path to decide success/failure routing, so a panic here would crash the
-// executor.
-func FuzzTaskResultStatus(f *testing.F) {
-	f.Add("", "")
-	f.Add("success", "")
-	f.Add("failed", "boom")
-	f.Add("\x00\x01", "\x00")
-	f.Add(strings.Repeat("s", 10000), strings.Repeat("e", 10000))
-	f.Add("status with\nnewline", "err\twith\ttab")
+// FuzzTaskResult verifies that any status, error and output a worker sends makes a
+// result the executor can route: the fields are kept, and a success never carries
+// an output that is not JSON.
+func FuzzTaskResult(f *testing.F) {
+	f.Add("", "", []byte(nil))
+	f.Add("success", "", []byte(`{"ok":true}`))
+	f.Add("success", "", []byte(`{"ok":`))
+	f.Add("failed", "boom", []byte("not json"))
+	f.Add("\x00\x01", "\x00", []byte{0})
+	f.Add(strings.Repeat("s", 10000), strings.Repeat("e", 10000), []byte(nil))
+	f.Add("status with\nnewline", "err\twith\ttab", []byte(`1`))
 
-	f.Fuzz(func(t *testing.T, status, errMsg string) {
-		assert.Empty(t,
-			TaskResultStatus("not a proto"))
-		assert.Empty(t,
-			TaskResultError(42))
-		assert.Empty(t,
-			TaskResultStatus(nil))
-		assert.Empty(t,
-			TaskResultError(nil))
+	f.Fuzz(func(t *testing.T, status, errMsg string, output []byte) {
+		got := taskResult("task-1", &workerv1.TaskResult{Status: status, ErrorMessage: errMsg, OutputJson: output})
 
-		// Wrong-type input must return "" without panic.
-
-		// nil must return "" without panic.
-
-		// Real proto with arbitrary fields must round-trip.
-		tr := &workerv1.TaskResult{Status: status, ErrorMessage: errMsg}
-		assert.Equal(t,
-			status, TaskResultStatus(tr))
-		assert.Equal(t,
-			errMsg, TaskResultError(tr))
+		assert.Equal(t, "task-1", got.AssignmentID)
+		if got.Succeeded() && len(got.Output) > 0 {
+			assert.True(t, json.Valid(got.Output))
+		}
+		if !taskResultOutputInvalid(status, output) {
+			assert.Equal(t, status, got.Status)
+			assert.Equal(t, errMsg, got.Error)
+		}
 	})
 }

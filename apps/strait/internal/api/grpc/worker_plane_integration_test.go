@@ -13,6 +13,7 @@ import (
 	"time"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
@@ -466,7 +467,7 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 	live.send(heartbeatMessage())
 
 	type dispatchOutcome struct {
-		out any
+		out *workertask.Result
 		err error
 	}
 	dispatched := make(chan dispatchOutcome, 1)
@@ -502,9 +503,7 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 	select {
 	case got := <-dispatched:
 		require.NoError(t, got.err)
-		result, ok := got.out.(*WorkerTaskResult)
-		require.True(t, ok)
-		assert.Equal(t, "success", result.Result.Status)
+		assert.Equal(t, "success", got.out.Status)
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "the result did not reach the waiting call")
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	workergrpc "strait/internal/api/grpc"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -19,17 +20,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type noWorkerAvailableDispatcher struct{}
+type noWorkerAvailableDispatcher struct{ closesNothing }
 
-func (noWorkerAvailableDispatcher) WorkerDispatch(context.Context, *domain.JobRun, *domain.Job) (any, error) {
+func (noWorkerAvailableDispatcher) WorkerDispatch(context.Context, *domain.JobRun, *domain.Job) (*workertask.Result, error) {
 	return nil, errors.Join(errors.New("dispatcher unavailable"), workergrpc.ErrNoWorkerAvailable)
 }
 
-func (noWorkerAvailableDispatcher) ResultStatus(any) string { return "" }
+// closesNothing is for fakes with no worker task to close.
+type closesNothing struct{}
 
-func (noWorkerAvailableDispatcher) ResultError(any) string { return "" }
-
-func (noWorkerAvailableDispatcher) ResultOutput(any) json.RawMessage { return nil }
+func (closesNothing) CompleteWorkerTask(context.Context, *workertask.Result, domain.WorkerTaskStatus) error {
+	return nil
+}
 
 type staticQueueSnapshotter struct {
 	queues []domain.WorkerQueueRef
@@ -40,39 +42,27 @@ func (s staticQueueSnapshotter) SnapshotWorkerQueues() []domain.WorkerQueueRef {
 }
 
 type successfulWorkerDispatcher struct {
+	closesNothing
 	calls atomic.Int32
 }
 
-func (d *successfulWorkerDispatcher) WorkerDispatch(context.Context, *domain.JobRun, *domain.Job) (any, error) {
+func (d *successfulWorkerDispatcher) WorkerDispatch(context.Context, *domain.JobRun, *domain.Job) (*workertask.Result, error) {
 	d.calls.Add(1)
-	return "ok", nil
-}
-
-func (*successfulWorkerDispatcher) ResultStatus(any) string { return "success" }
-
-func (*successfulWorkerDispatcher) ResultError(any) string { return "" }
-
-func (*successfulWorkerDispatcher) ResultOutput(any) json.RawMessage {
-	return json.RawMessage(`{"ok":true}`)
+	return &workertask.Result{Status: workertask.StatusSuccess, Output: json.RawMessage(`{"ok":true}`)}, nil
 }
 
 type timeoutWorkerDispatcher struct {
+	closesNothing
 	calls         atomic.Int32
 	cancellations atomic.Int32
 }
 
-func (d *timeoutWorkerDispatcher) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (any, error) {
+func (d *timeoutWorkerDispatcher) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
 	d.calls.Add(1)
 	<-ctx.Done()
 	d.cancellations.Add(1)
 	return nil, ctx.Err()
 }
-
-func (*timeoutWorkerDispatcher) ResultStatus(any) string { return "" }
-
-func (*timeoutWorkerDispatcher) ResultError(any) string { return "" }
-
-func (*timeoutWorkerDispatcher) ResultOutput(any) json.RawMessage { return nil }
 
 func mustCreateWorkerModeJob(t *testing.T, ctx context.Context, st *store.Queries, projectID string) *domain.Job {
 	t.Helper()

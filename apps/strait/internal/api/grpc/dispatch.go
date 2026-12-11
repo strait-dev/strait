@@ -16,6 +16,7 @@ import (
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	straitcrypto "strait/internal/crypto"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -54,11 +55,6 @@ type workerDispatchQueries interface {
 	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
 	MarkWorkerTaskResultReceived(context.Context, string) (bool, error)
 	UpdateWorkerTaskStatus(context.Context, string, domain.WorkerTaskStatus) error
-}
-
-type WorkerTaskResult struct {
-	TaskID string
-	Result *workerv1.TaskResult
 }
 
 // ResultChannelRegistry manages per-run result channels shared between the
@@ -337,15 +333,11 @@ func NewWorkerDispatcher(
 //
 // Callers are responsible for marking the run terminal and recording cost
 // after WorkerDispatch returns.
-//
-// WorkerDispatch satisfies dispatch.Workers: the return value is
-// boxed as interface{} and can be inspected via TaskResultStatus /
-// TaskResultError helpers in this package.
 func (d *WorkerDispatcher) WorkerDispatch(
 	ctx context.Context,
 	run *domain.JobRun,
 	job *domain.Job,
-) (out any, err error) {
+) (out *workertask.Result, err error) {
 	started := time.Now()
 	trace := newDispatchTrace(run, job)
 	defer func() {
@@ -484,11 +476,10 @@ func (d *WorkerDispatcher) WorkerDispatch(
 					return nil, fmt.Errorf("worker dispatch: task assignment closed before result for run %s", run.ID)
 				}
 			}
-			// Return as interface{} so callers in worker package don't need to
-			// import workerv1. The task ID stays attached so the executor marks
-			// worker_tasks terminal only after run result persistence succeeds.
+			// The assignment ID stays attached so the executor marks worker_tasks
+			// terminal only after run result persistence succeeds.
 			trace.Result = "result_received"
-			return &WorkerTaskResult{TaskID: task.ID, Result: result}, nil
+			return taskResult(task.ID, result), nil
 
 		case <-ctx.Done():
 			// The task closes first so a result the worker still sends is rejected
@@ -726,44 +717,18 @@ func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, 
 	return a, nil
 }
 
-// TaskResultStatus returns the status string from an opaque TaskResult
-// returned by WorkerDispatch. Returns "" on nil or wrong type.
-func TaskResultStatus(opaque any) string {
-	r, ok := unwrapTaskResult(opaque)
-	if !ok || r == nil {
-		return ""
+// taskResult is what the worker answered for one assignment. A success whose
+// output is not JSON is a failure.
+func taskResult(assignmentID string, r *workerv1.TaskResult) *workertask.Result {
+	if taskResultOutputInvalid(r.GetStatus(), r.GetOutputJson()) {
+		return &workertask.Result{AssignmentID: assignmentID, Status: "failed", Error: invalidWorkerOutputError}
 	}
-	if taskResultOutputInvalid(r.Status, r.OutputJson) {
-		return "failed"
+	return &workertask.Result{
+		AssignmentID: assignmentID,
+		Status:       r.GetStatus(),
+		Error:        r.GetErrorMessage(),
+		Output:       copyJSONBytes(r.GetOutputJson()),
 	}
-	return r.Status
-}
-
-// TaskResultError returns the error message from an opaque TaskResult.
-func TaskResultError(opaque any) string {
-	r, ok := unwrapTaskResult(opaque)
-	if !ok || r == nil {
-		return ""
-	}
-	if taskResultOutputInvalid(r.Status, r.OutputJson) {
-		return invalidWorkerOutputError
-	}
-	return r.ErrorMessage
-}
-
-// TaskResultOutput returns output_json from an opaque TaskResult.
-// A copy is returned so callers can safely retain it after the proto object is reused.
-func TaskResultOutput(opaque any) json.RawMessage {
-	r, ok := unwrapTaskResult(opaque)
-	if !ok || r == nil || len(r.OutputJson) == 0 {
-		return nil
-	}
-	if taskResultOutputInvalid(r.Status, r.OutputJson) {
-		return nil
-	}
-	out := make([]byte, len(r.OutputJson))
-	copy(out, r.OutputJson)
-	return json.RawMessage(out)
 }
 
 func taskResultOutputInvalid(status string, output []byte) bool {
@@ -779,29 +744,15 @@ func taskResultStatusRequiresJSONOutput(status string) bool {
 	}
 }
 
-func unwrapTaskResult(opaque any) (*workerv1.TaskResult, bool) {
-	switch r := opaque.(type) {
-	case *workerv1.TaskResult:
-		return r, true
-	case *WorkerTaskResult:
-		if r == nil {
-			return nil, false
-		}
-		return r.Result, true
-	default:
-		return nil, false
-	}
-}
-
-func (d *WorkerDispatcher) CompleteWorkerTask(ctx context.Context, opaque any, status domain.WorkerTaskStatus) error {
-	wrapped, ok := opaque.(*WorkerTaskResult)
-	if !ok || wrapped == nil || wrapped.TaskID == "" || d.queries == nil {
+// CompleteWorkerTask closes the assignment of a result once the run holds it.
+func (d *WorkerDispatcher) CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error {
+	if result == nil || result.AssignmentID == "" || d.queries == nil {
 		return nil
 	}
 	if !isTerminalWorkerTaskCompletionStatus(status) {
 		return fmt.Errorf("worker dispatch: unsupported terminal worker task status %q", status)
 	}
-	return d.queries.UpdateWorkerTaskStatus(ctx, wrapped.TaskID, status)
+	return d.queries.UpdateWorkerTaskStatus(ctx, result.AssignmentID, status)
 }
 
 func isTerminalWorkerTaskCompletionStatus(status domain.WorkerTaskStatus) bool {
@@ -811,23 +762,4 @@ func isTerminalWorkerTaskCompletionStatus(status domain.WorkerTaskStatus) bool {
 	default:
 		return false
 	}
-}
-
-// ResultStatus implements worker.WorkerRunDispatcher by delegating to
-// TaskResultStatus. Defined as a method so the worker package can extract
-// the status from the opaque result without importing grpc proto types.
-func (d *WorkerDispatcher) ResultStatus(opaque any) string {
-	return TaskResultStatus(opaque)
-}
-
-// ResultError implements worker.WorkerRunDispatcher by delegating to
-// TaskResultError.
-func (d *WorkerDispatcher) ResultError(opaque any) string {
-	return TaskResultError(opaque)
-}
-
-// ResultOutput implements worker.WorkerRunDispatcher by delegating to
-// TaskResultOutput.
-func (d *WorkerDispatcher) ResultOutput(opaque any) json.RawMessage {
-	return TaskResultOutput(opaque)
 }

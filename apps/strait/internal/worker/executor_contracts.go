@@ -2,9 +2,11 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
+	workergrpc "strait/internal/api/grpc"
+	"strait/internal/dispatch"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
@@ -91,30 +93,16 @@ type WorkflowCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
 }
 
-// WorkerRunDispatcher is implemented by grpc.WorkerDispatcher to avoid a
-// circular import between internal/worker and internal/api/grpc. Injected
-// via ExecutorConfig.WorkerDispatcher.
-//
-// The return value is an opaque result container; callers cast it to extract
-// the status and error message fields they need. Defined as interface{} to
-// keep the worker package free of grpc proto imports; the actual type is
-// *workerv1.TaskResult.
+// WorkerRunDispatcher is the worker plane as the executor uses it: dispatch
+// sends the run, and the executor closes the assignment once the run holds the
+// result. Injected via ExecutorConfig.WorkerDispatcher; grpc.WorkerDispatcher
+// satisfies it.
 type WorkerRunDispatcher interface {
-	WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (any, error)
-	// ResultStatus extracts the status string ("success", "failed", or "")
-	// from an opaque TaskResult. Returns "" for nil or wrong type.
-	ResultStatus(opaque any) string
-	// ResultError extracts the error message from a failed TaskResult.
-	// Returns "" for nil, wrong type, or empty error_message.
-	ResultError(opaque any) string
-	// ResultOutput extracts output_json from a successful TaskResult.
-	// Returns nil for nil, wrong type, or empty output_json.
-	ResultOutput(opaque any) json.RawMessage
+	dispatch.Workers
+	CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error
 }
 
-type workerTaskCompletionDispatcher interface {
-	CompleteWorkerTask(ctx context.Context, opaque any, status domain.WorkerTaskStatus) error
-}
+var _ WorkerRunDispatcher = (*workergrpc.WorkerDispatcher)(nil)
 
 type SecretDecryptor interface {
 	Decrypt([]byte) ([]byte, error)

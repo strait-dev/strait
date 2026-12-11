@@ -97,6 +97,7 @@ var sharedDirs = []string{
 	"internal/crashpoint",
 	"internal/crypto",
 	"internal/deadletter",
+	"internal/dispatch/workertask",
 	"internal/domain",
 	"internal/errors",
 	"internal/pgtuning",

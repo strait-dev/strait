@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	straitcrypto "strait/internal/crypto"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 
@@ -538,71 +540,40 @@ func TestBuildAssignment_CarriesTheAttemptTimeout(t *testing.T) {
 	}
 }
 
-// TestTaskResultStatus_HappyPath_PROTO016 verifies TaskResultStatus extracts status correctly.
-func TestTaskResultStatus_HappyPath_PROTO016(t *testing.T) {
-	result := &workerv1.TaskResult{RunId: "r1", Status: "success"}
-	got := TaskResultStatus(result)
-	assert.Equal(t,
-		"success", got)
-}
+func TestTaskResult(t *testing.T) {
+	t.Parallel()
 
-// TestTaskResultStatus_Nil verifies nil opaque returns empty string.
-func TestTaskResultStatus_Nil(t *testing.T) {
-	got := TaskResultStatus(nil)
-	assert.Empty(t,
-		got)
-}
+	t.Run("WRK-185 PROTO-016 a result is typed and names the assignment it closes", func(t *testing.T) {
+		t.Parallel()
+		got := taskResult("task-1", &workerv1.TaskResult{
+			RunId: "r1", Status: "success", ErrorMessage: "ignored", OutputJson: []byte(`{"ok":true}`),
+		})
 
-// TestTaskResultStatus_WrongType verifies wrong type returns empty string.
-func TestTaskResultStatus_WrongType(t *testing.T) {
-	got := TaskResultStatus("not a TaskResult")
-	assert.Empty(t,
-		got)
-}
+		require.Equal(t, &workertask.Result{
+			AssignmentID: "task-1", Status: workertask.StatusSuccess, Error: "ignored", Output: json.RawMessage(`{"ok":true}`),
+		}, got)
+	})
 
-// TestTaskResultError_HappyPath verifies TaskResultError extracts error message.
-func TestTaskResultError_HappyPath(t *testing.T) {
-	result := &workerv1.TaskResult{RunId: "r1", Status: "failed", ErrorMessage: "something went wrong"}
-	got := TaskResultError(result)
-	assert.Equal(t,
-		"something went wrong",
-		got,
-	)
-}
+	t.Run("a failure keeps the worker's message", func(t *testing.T) {
+		t.Parallel()
+		got := taskResult("task-1", &workerv1.TaskResult{Status: "failed", ErrorMessage: "something went wrong"})
 
-// TestTaskResultError_Nil verifies nil returns empty string.
-func TestTaskResultError_Nil(t *testing.T) {
-	got := TaskResultError(nil)
-	assert.Empty(t,
-		got)
+		require.Equal(t, &workertask.Result{AssignmentID: "task-1", Status: "failed", Error: "something went wrong"}, got)
+	})
 }
 
 func TestTaskResultOutput_HappyPathCopiesPayload_PROTO037(t *testing.T) {
 	result := &workerv1.TaskResult{RunId: "r1", Status: "success", OutputJson: []byte(`{"ok":true}`)}
-	got := TaskResultOutput(result)
-	require.Equal(
-		t, `{"ok":true}`, string(got),
-	)
+	got := taskResult("task-1", result)
 
 	result.OutputJson[6] = 'f'
-	require.Equal(
-		t, `{"ok":true}`, string(got),
-	)
+	require.Equal(t, `{"ok":true}`, string(got.Output))
 }
 
-func TestTaskResultHelpers_InvalidSuccessOutputBecomesFailure(t *testing.T) {
-	result := &workerv1.TaskResult{
-		RunId:      "r1",
-		Status:     "success",
-		OutputJson: []byte(`{"ok":`),
-	}
-	require.Equal(
-		t, "failed", TaskResultStatus(result))
-	require.Equal(
-		t, invalidWorkerOutputError,
+func TestTaskResult_InvalidSuccessOutputBecomesFailure(t *testing.T) {
+	got := taskResult("task-1", &workerv1.TaskResult{RunId: "r1", Status: "success", OutputJson: []byte(`{"ok":`)})
 
-		TaskResultError(result))
-	require.Nil(t, TaskResultOutput(result))
+	require.Equal(t, &workertask.Result{AssignmentID: "task-1", Status: "failed", Error: invalidWorkerOutputError}, got)
 }
 
 func TestTaskResultOutputInvalid(t *testing.T) {
@@ -653,60 +624,6 @@ func TestTaskResultStatusRequiresJSONOutput(t *testing.T) {
 	}
 }
 
-func TestTaskResultHelpers_UnwrapWorkerTaskResult(t *testing.T) {
-	wrapped := &WorkerTaskResult{
-		TaskID: "task-1",
-		Result: &workerv1.TaskResult{
-			RunId:        "r1",
-			Status:       "success",
-			ErrorMessage: "ignored",
-			OutputJson:   []byte(`{"ok":true}`),
-		},
-	}
-	require.Equal(
-		t, "success", TaskResultStatus(wrapped))
-	require.Equal(
-		t, "ignored", TaskResultError(wrapped))
-
-	if got := TaskResultOutput(wrapped); string(got) != `{"ok":true}` {
-		require.Failf(t, "test failure",
-
-			"TaskResultOutput() = %s, want output payload", got)
-	}
-}
-
-func TestTaskResultHelpers_NilWorkerTaskResult(t *testing.T) {
-	t.Parallel()
-
-	var wrapped *WorkerTaskResult
-	require.Empty(t, TaskResultStatus(wrapped))
-	require.Empty(t, TaskResultError(wrapped))
-	require.Nil(t, TaskResultOutput(wrapped))
-
-	require.Empty(t, TaskResultStatus(&WorkerTaskResult{}))
-	require.Empty(t, TaskResultError(&WorkerTaskResult{}))
-	require.Nil(t, TaskResultOutput(&WorkerTaskResult{}))
-}
-
-func TestWorkerDispatcher_ResultAccessorsDelegateToTaskResultHelpers(t *testing.T) {
-	t.Parallel()
-
-	d := &WorkerDispatcher{}
-	result := &WorkerTaskResult{
-		TaskID: "task-1",
-		Result: &workerv1.TaskResult{
-			RunId:        "run-1",
-			Status:       "success",
-			ErrorMessage: "ignored",
-			OutputJson:   []byte(`{"ok":true}`),
-		},
-	}
-
-	require.Equal(t, "success", d.ResultStatus(result))
-	require.Equal(t, "ignored", d.ResultError(result))
-	require.JSONEq(t, `{"ok":true}`, string(d.ResultOutput(result)))
-}
-
 func TestIsTerminalWorkerTaskCompletionStatus_PROTO022(t *testing.T) {
 	t.Parallel()
 
@@ -728,23 +645,6 @@ func TestIsTerminalWorkerTaskCompletionStatus_PROTO022(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tt.want, isTerminalWorkerTaskCompletionStatus(tt.status))
-		})
-	}
-}
-
-func TestTaskResultOutput_NilWrongTypeAndEmpty(t *testing.T) {
-	tests := []struct {
-		name  string
-		input any
-	}{
-		{name: "nil", input: nil},
-		{name: "wrong type", input: "not a TaskResult"},
-		{name: "empty output", input: &workerv1.TaskResult{RunId: "r1", Status: "success"}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Nil(t, TaskResultOutput(tt.input))
 		})
 	}
 }
@@ -822,7 +722,7 @@ func TestWorkerDispatch_AssignsTaskAndReceivesResult(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	type dispatchResult struct {
-		out any
+		out *workertask.Result
 		err error
 	}
 	done := make(chan dispatchResult, 1)
@@ -860,10 +760,8 @@ func TestWorkerDispatch_AssignsTaskAndReceivesResult(t *testing.T) {
 		require.Fail(t, "timed out waiting for worker dispatch")
 	}
 	require.NoError(t, got.err)
-	wrapped, ok := got.out.(*WorkerTaskResult)
-	require.True(t, ok)
-	require.Equal(t, assignment.AssignmentId, wrapped.TaskID)
-	require.Equal(t, "success", wrapped.Result.Status)
+	require.Equal(t, assignment.AssignmentId, got.out.AssignmentID)
+	require.Equal(t, workertask.StatusSuccess, got.out.Status)
 
 	tasks := queries.snapshotTasks()
 	require.Len(t, tasks, 1)
@@ -1174,12 +1072,10 @@ func TestWorkerDispatcher_CompleteWorkerTask_NilSafeInputs(t *testing.T) {
 
 	d := &WorkerDispatcher{queries: &store.Queries{}}
 	require.NoError(t, d.CompleteWorkerTask(context.Background(), nil, domain.WorkerTaskStatusCompleted))
-	require.NoError(t, d.CompleteWorkerTask(context.Background(), "wrong", domain.WorkerTaskStatusCompleted))
-	require.NoError(t, d.CompleteWorkerTask(context.Background(), (*WorkerTaskResult)(nil), domain.WorkerTaskStatusCompleted))
-	require.NoError(t, d.CompleteWorkerTask(context.Background(), &WorkerTaskResult{}, domain.WorkerTaskStatusCompleted))
+	require.NoError(t, d.CompleteWorkerTask(context.Background(), &workertask.Result{}, domain.WorkerTaskStatusCompleted))
 	require.NoError(t, (&WorkerDispatcher{}).CompleteWorkerTask(
 		context.Background(),
-		&WorkerTaskResult{TaskID: "task-1"},
+		&workertask.Result{AssignmentID: "task-1"},
 		domain.WorkerTaskStatusCompleted,
 	))
 }
@@ -1190,7 +1086,7 @@ func TestWorkerDispatcher_CompleteWorkerTask_RejectsNonTerminalStatus(t *testing
 	d := &WorkerDispatcher{queries: &store.Queries{}}
 	err := d.CompleteWorkerTask(
 		context.Background(),
-		&WorkerTaskResult{TaskID: "task-1"},
+		&workertask.Result{AssignmentID: "task-1"},
 		domain.WorkerTaskStatusAssigned,
 	)
 	require.Error(t, err)

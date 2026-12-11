@@ -19,8 +19,6 @@ const (
 	workerRequeueReasonDispatcherUnconfigured = "worker dispatcher not configured"
 	workerRequeueReasonDispatchCancelled      = "worker dispatch cancelled"
 	workerRequeueReasonNoWorker               = "no worker available"
-
-	workerResultStatusSuccess = "success"
 )
 
 func (e *Executor) execute(ctx context.Context, run *domain.JobRun) {
