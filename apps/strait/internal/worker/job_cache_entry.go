@@ -23,6 +23,7 @@ import (
 //nolint:recvcheck // UnmarshalJSON needs a pointer receiver; MarshalJSON takes a value so every cachedJob encodes the hidden fields.
 type cachedJob struct {
 	domain.Job
+
 	signingSecretUnavailable bool
 }
 
@@ -30,6 +31,7 @@ type cachedJob struct {
 // domain.Job omits from its own JSON.
 type cachedJobWire struct {
 	domain.Job
+
 	CachedSigningSecretSealed      string   `json:"cached_signing_secret_sealed,omitempty"`
 	CachedSigningSecretUnavailable bool     `json:"cached_signing_secret_unavailable,omitempty"`
 	CachedPreferredRegions         []string `json:"cached_preferred_regions,omitempty"`

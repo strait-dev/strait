@@ -50,6 +50,7 @@ func (s *stepRepairStore) ResetStuckWebhookDeliveries(context.Context) (int64, e
 // reconcilingCallback records the runs the reaper asked to reconcile.
 type reconcilingCallback struct {
 	mockWorkflowCallback
+
 	reconciled []string
 }
 
@@ -118,6 +119,7 @@ func TestReaperStepRepair(t *testing.T) {
 
 type stalledStore struct {
 	*mockReaperStore
+
 	runs []domain.WorkflowRun
 }
 

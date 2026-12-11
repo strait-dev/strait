@@ -29,6 +29,7 @@ const (
 // relayStack is a stack with two relays.
 type relayStack struct {
 	*Stack
+
 	a, b *Process
 }
 

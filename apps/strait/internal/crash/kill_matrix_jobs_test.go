@@ -816,6 +816,7 @@ const workerQueue = "crash"
 // for fake workers.
 type gatewayStack struct {
 	*Stack
+
 	addrs  []string
 	apiKey string
 	jobID  string

@@ -27,6 +27,7 @@ func (l *testAdvisoryLocker) ReleaseAdvisoryLock(context.Context, int64) error {
 
 type testAdvisoryRunner struct {
 	testAdvisoryLocker
+
 	acquired bool
 	runCalls int
 }

@@ -187,6 +187,7 @@ func TestRelayNeverMarksAnUnexportedRow(t *testing.T) {
 // waitReadStore records the event waits each pass asks for.
 type waitReadStore struct {
 	*relayMemory
+
 	reads [][]string
 }
 

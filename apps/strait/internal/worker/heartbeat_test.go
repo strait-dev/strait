@@ -321,6 +321,7 @@ func waitForNoHeartbeatCalls(t *testing.T, store *mockHeartbeatStore, wait time.
 
 type cancelAwareHeartbeatStore struct {
 	mockHeartbeatStore
+
 	canceled []string
 }
 

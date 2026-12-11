@@ -3760,6 +3760,7 @@ func (r *claimScanErrorRows) Conn() *pgx.Conn { return nil }
 // the claim left blocked.
 type pgQueClaimDB struct {
 	mockDBTX
+
 	claimFn  func() ([]domain.JobRun, []pgQueGenerationRow, error)
 	closeErr error
 	// stillQueued is what the park batch leaves queued and not parked.

@@ -17,6 +17,7 @@ import (
 
 type queueDepthReaperStore struct {
 	*mockReaperStore
+
 	depths []store.QueueJobDepth
 	err    error
 }

@@ -22,6 +22,7 @@ import (
 // state moves.
 type deadlineExecutorStore struct {
 	*mockExecutorStore
+
 	canceledUnder []string
 	late          []json.RawMessage
 }

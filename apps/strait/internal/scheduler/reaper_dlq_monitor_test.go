@@ -22,6 +22,7 @@ var _ ReaperStore = (*store.Queries)(nil)
 // storeDepthReaperStore answers the depth query with the production result type.
 type storeDepthReaperStore struct {
 	*mockReaperStore
+
 	depths []store.DLQJobDepth
 	err    error
 }

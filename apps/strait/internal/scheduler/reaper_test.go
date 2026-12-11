@@ -723,6 +723,7 @@ func TestReaper_ReapStalledWorkflows_FailWorkflow(t *testing.T) {
 // mockNotifierReaperStore composes mockReaperStore with ApprovalNotifierStore and ApprovalReminderStore.
 type mockNotifierReaperStore struct {
 	mockReaperStore
+
 	listEnabledNotificationChannelsFn             func(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	listEnabledNotificationChannelsByProjectIDsFn func(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error)
 	createNotificationDeliveryFn                  func(ctx context.Context, d *domain.NotificationDelivery) error

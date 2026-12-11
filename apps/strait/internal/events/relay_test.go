@@ -1485,6 +1485,7 @@ func TestRelayWebhookEventType(t *testing.T) {
 // relayEndedSession leads and listens, and is gone before it can take the fence.
 type relayEndedSession struct {
 	Listener
+
 	err error
 }
 

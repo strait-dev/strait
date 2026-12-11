@@ -34,6 +34,7 @@ func (m *mockWorkflowTrigger) TriggerWorkflow(ctx context.Context, workflowID, p
 
 type transactionalCronStore struct {
 	*mockCronStore
+
 	tx *cronFakeTx
 }
 

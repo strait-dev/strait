@@ -55,6 +55,7 @@ func (m *mockJobEnqueuer) Enqueue(_ context.Context, run *domain.JobRun) error {
 // boundedJobLookup also knows the settings of the project.
 type boundedJobLookup struct {
 	*mockJobLookup
+
 	maxDepth int
 	err      error
 }

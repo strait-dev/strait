@@ -42,6 +42,7 @@ func (s *rollbackCronStore) WithTx(ctx context.Context, fn func(context.Context,
 // replayWorkflowStore is a store whose workflow fires can be replayed.
 type replayWorkflowStore struct {
 	*mockCronStore
+
 	runExists bool
 	kept      []time.Duration
 }

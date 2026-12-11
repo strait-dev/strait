@@ -12,6 +12,7 @@ import (
 
 type accessKeyPurgeFake struct {
 	ReaperStore
+
 	cutoffs []time.Time
 }
 

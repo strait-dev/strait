@@ -17,6 +17,7 @@ import (
 // batchReaperStore records the statements a run pass makes.
 type batchReaperStore struct {
 	*mockReaperStore
+
 	// refused rows are fenced out alone; a poisoned row, or down, fails the whole statement.
 	refused  map[string]error
 	poisoned map[string]error
@@ -66,6 +67,7 @@ func (c *fakeDeadLetterCap) TrimOnEntry() store.DLQLimits { return c.limits }
 // callbackLog records the runs the workflow engine is told ended.
 type callbackLog struct {
 	mockWorkflowCallback
+
 	ended []string
 }
 
@@ -268,6 +270,7 @@ func TestReaper_ExpiryPassesMoveAsOneBatch(t *testing.T) {
 // batchCallback is a workflow engine that takes the ended runs of a pass together.
 type batchCallback struct {
 	mockWorkflowCallback
+
 	calls  [][]string
 	claims []int64
 	err    error

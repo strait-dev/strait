@@ -62,8 +62,9 @@ func assertRunTokenIssuer(t *testing.T, token, signingKey string) {
 	require.NotEmpty(t, token)
 
 	claims := struct {
-		Attempt int `json:"attempt,omitempty"`
 		jwt.RegisteredClaims
+
+		Attempt int `json:"attempt,omitempty"`
 	}{}
 	parsed, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) {
 		return []byte(signingKey), nil

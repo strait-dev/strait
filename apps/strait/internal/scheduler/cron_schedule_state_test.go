@@ -23,6 +23,7 @@ import (
 // production filter: enabled, not paused, and a non-empty cron.
 type trigJobStore struct {
 	*mockCronStore
+
 	mu      sync.Mutex
 	job     domain.Job
 	deleted bool

@@ -50,6 +50,7 @@ var _ store.DBTX = (*mockDBTX)(nil)
 // mockTxDBTX wraps mockDBTX and adds TxBeginner support for statement timeout tests.
 type mockTxDBTX struct {
 	mockDBTX
+
 	beginFn func(ctx context.Context) (pgx.Tx, error)
 }
 

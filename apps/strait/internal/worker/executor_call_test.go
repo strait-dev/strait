@@ -60,6 +60,7 @@ func TestHTTPCallRunTokenExpiry(t *testing.T) {
 // the worker's run token is minted from.
 type handedRunDispatcher struct {
 	fakeWorkerDispatcher
+
 	run domain.JobRun
 }
 
