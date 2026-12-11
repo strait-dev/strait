@@ -27,13 +27,6 @@ jobs:
       contents: read
       pull-requests: read # commitlint
       actions: read # zizmor's online audits
-    env:
-      # Turbo remote cache. Turbo auto-detects Turbo Cloud when TURBO_TOKEN and
-      # TURBO_TEAM are set; TURBO_API lets you point at a self-hosted cache. When
-      # none are configured, turbo falls back to the local filesystem cache.
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: ${{ vars.TURBO_TEAM }}
-      TURBO_API: ${{ vars.TURBO_API }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -72,6 +65,13 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           REF_NAME: ${{ github.ref_name }}
+          # Turbo remote cache, for the one step that runs turbo. Turbo
+          # auto-detects Turbo Cloud when TURBO_TOKEN and TURBO_TEAM are set;
+          # TURBO_API lets you point at a self-hosted cache. When none are
+          # configured, turbo falls back to the local filesystem cache.
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+          TURBO_API: ${{ vars.TURBO_API }}
         run: |
           set -euo pipefail
           want() { jq -e --arg check "$1" '.[$check] // false' <<<"$CHECKS" >/dev/null; }
