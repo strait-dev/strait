@@ -1,5 +1,7 @@
 package domain
 
+import "slices"
+
 // Realtime feeds of a project. Each is one pub/sub channel.
 const (
 	RealtimeRuns          = "job_runs"
@@ -24,6 +26,12 @@ func RunStreamChannel(runID string) string {
 // state.
 func RunEventType(state RunStateName) string {
 	return "run." + string(state)
+}
+
+// SubscribedTo reports whether a subscription that names types gets eventType. A
+// "*" entry takes every type.
+func SubscribedTo(types []string, eventType string) bool {
+	return slices.Contains(types, eventType) || slices.Contains(types, "*")
 }
 
 // SubscribableWebhookEventTypes returns every event type a webhook subscription

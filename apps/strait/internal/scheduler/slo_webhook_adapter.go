@@ -54,7 +54,7 @@ func (a *SLOWebhookAdapter) NotifySLOBudgetWarning(ctx context.Context, projectI
 	}
 
 	for _, sub := range subs {
-		if !sub.Active || !containsEventType(sub.EventTypes, domain.WebhookEventSLOBudgetWarning) {
+		if !sub.Active || !domain.SubscribedTo(sub.EventTypes, domain.WebhookEventSLOBudgetWarning) {
 			continue
 		}
 

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"slices"
 	"time"
 
 	"strait/internal/clickhouse"
@@ -113,7 +112,7 @@ func workflowHooks(targets []store.OutboxWebhookTarget, state domain.WorkflowRun
 	}
 	var matches []hookMatch
 	for _, target := range targets {
-		if slices.Contains(target.EventTypes, eventType) || slices.Contains(target.EventTypes, "*") {
+		if domain.SubscribedTo(target.EventTypes, eventType) {
 			matches = append(matches, hookMatch{target: target, eventType: eventType})
 		}
 	}

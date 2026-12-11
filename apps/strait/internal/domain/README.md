@@ -21,6 +21,7 @@ values. Step and action states, run kind and risk tier have none yet.
 | Canceled calls | `ErrRunCanceled`, the cause of a call context ended by a cancel |
 | Run tokens (used by `api`, `api/grpc` and `worker`) | `RunTokenIssuer`, `RunTokenExpiry` |
 | Job canaries | `CanaryBucket` |
+| Webhook event types (used by `api`, `events` and `scheduler`) | `RunEventType`, `SubscribableWebhookEventTypes`, `SubscribedTo` (a named type or `*`) |
 | Step and action states | `StepState`, `TransitionStep`, `ActionState`, `ActionMode`, `TransitionAction`, `CheckActionRunState` |
 | Run kind and risk tier | `RunKind`, `CheckRunDefinition`, `RiskTier` |
 | Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |

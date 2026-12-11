@@ -250,15 +250,12 @@ func (r *Relay) webhookDelivery(event store.OutboxEvent, target store.OutboxWebh
 // run.failed, and an expired run a canceled one to a subscription that names
 // run.canceled.
 func subscribedType(types []string, state domain.RunStateName) string {
-	asks := func(eventType string) bool {
-		return slices.Contains(types, eventType) || slices.Contains(types, "*")
-	}
 	switch {
-	case state == domain.RunStateDeadLetter && asks(domain.WebhookEventRunFailed):
+	case state == domain.RunStateDeadLetter && domain.SubscribedTo(types, domain.WebhookEventRunFailed):
 		return domain.WebhookEventRunFailed
-	case state == domain.RunStateExpired && asks(domain.WebhookEventRunCanceled):
+	case state == domain.RunStateExpired && domain.SubscribedTo(types, domain.WebhookEventRunCanceled):
 		return domain.WebhookEventRunCanceled
-	case asks(domain.RunEventType(state)):
+	case domain.SubscribedTo(types, domain.RunEventType(state)):
 		return domain.RunEventType(state)
 	default:
 		return ""
