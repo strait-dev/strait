@@ -15,9 +15,8 @@ func disableSentryForTest() func() {
 	return func() { sentryOff.Store(false) }
 }
 
+//nolint:paralleltest // turns Sentry off for the whole process, so it must not overlap the parallel breadcrumb tests
 func TestSentryBreadcrumbsOffRecordsNothing(t *testing.T) {
-	t.Parallel()
-
 	ctx, hub := contextWithSentryHub()
 	restore := disableSentryForTest()
 	t.Cleanup(restore)
