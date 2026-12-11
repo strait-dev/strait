@@ -649,11 +649,21 @@ func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, scope TenantScope,
 		return 0, nil
 	}
 
+	// A plain UPDATE locks rows in the order its scan returns them, which differs between
+	// batches and made overlapping ones deadlock. Every batch locks in id order first, with
+	// the lock the UPDATE itself takes, so runs can still be created for these jobs.
 	tag, err := q.db.Exec(ctx, `
+		WITH locked AS MATERIALIZED (
+			SELECT id FROM jobs
+			WHERE id = ANY($2) AND project_id = $3
+			  AND ($4::text = '' OR environment_id = NULLIF($4::text, '')::uuid)
+			  AND `+liveProject("$3")+`
+			ORDER BY id
+			FOR NO KEY UPDATE
+		)
 		UPDATE jobs SET enabled = $1, updated_at = NOW()
-		WHERE id = ANY($2) AND project_id = $3
-		  AND ($4::text = '' OR environment_id = NULLIF($4::text, '')::uuid)
-		  AND `+liveProject("$3"), enabled, ids, projectID, environmentID)
+		FROM locked
+		WHERE jobs.id = locked.id`, enabled, ids, projectID, environmentID)
 	if err != nil {
 		return 0, fmt.Errorf("batch update jobs enabled: %w", err)
 	}
