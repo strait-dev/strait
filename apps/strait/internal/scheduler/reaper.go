@@ -376,8 +376,42 @@ func reaperScanTicks(interval, staleThreshold time.Duration) (tick time.Duration
 	return interval / time.Duration(cycleEach), cycleEach
 }
 
-// Job looks for stale runs every tick and runs the rest of the maintenance
-// cycle every configured interval.
+// The reaper's passes run as three jobs, each under its own lock, so a slow
+// delete or pipeline repair does not hold up the look for stale runs.
+const (
+	pipelineRepairLockID     int64 = 900_100_071
+	reaperHousekeepingLockID int64 = 900_100_072
+)
+
+// Jobs returns the reaper's passes: run recovery, pipeline repair and
+// housekeeping.
+func (r *Reaper) Jobs() []Job {
+	return []Job{
+		r.Job(),
+		{
+			Name: "pipeline_repair", Loop: "pipeline_repair", Interval: r.interval, Logger: r.logger,
+			LockID: pipelineRepairLockID, Locker: r.advisoryLocker,
+			Pass: func(ctx context.Context) error {
+				r.repairPipelines(ctx)
+				return nil
+			},
+		},
+		{
+			Name: "reaper_housekeeping", Loop: "reaper_housekeeping", Interval: r.interval, Logger: r.logger,
+			LockID: reaperHousekeepingLockID, Locker: r.advisoryLocker,
+			Pass: func(ctx context.Context) error {
+				r.keepHouse(ctx)
+				if r.retentionEnabled {
+					r.reapOutboxRetention(ctx)
+				}
+				return nil
+			},
+		},
+	}
+}
+
+// Job looks for stale runs every tick and runs the rest of run recovery every
+// configured interval.
 func (r *Reaper) Job() Job {
 	tick, cycleEach := reaperScanTicks(r.interval, r.staleThreshold)
 	// ticks counts the passes that took the lock; only the job's goroutine
@@ -392,28 +426,40 @@ func (r *Reaper) Job() Job {
 				r.reapStale(ctx)
 				return nil
 			}
-			r.runMaintenanceCycle(ctx)
-			if r.retentionEnabled {
-				r.reapOutboxRetention(ctx)
-			}
+			r.recoverRuns(ctx)
 			return nil
 		},
 	}
 }
 
 func (r *Reaper) runMaintenanceCycle(ctx context.Context) {
+	r.recoverRuns(ctx)
+	r.repairPipelines(ctx)
+	r.keepHouse(ctx)
+}
+
+// recoverRuns also rotates API keys: a rotation has no guard of its own, and
+// this lock is the one a node of an earlier release rotates under.
+func (r *Reaper) recoverRuns(ctx context.Context) {
 	r.reapStale(ctx)
 	r.reapExpired(ctx)
+	r.reapStuckWebhookDeliveries(ctx)
+	r.autoRotateAPIKeys(ctx)
+}
+
+func (r *Reaper) repairPipelines(ctx context.Context) {
 	r.reapApprovalReminders(ctx)
 	r.reapInconsistentEventTriggers(ctx)
 	r.reapStalledWorkflows(ctx)
+	r.reapOrphanedStepRuns(ctx)
+}
+
+// keepHouse holds both depth monitors, which share the cooldown pruning.
+func (r *Reaper) keepHouse(ctx context.Context) {
 	r.reapOldWorkflowRuns(ctx)
 	r.reapOldEventTriggers(ctx)
 	r.monitorDLQDepth(ctx)
-	r.reapOrphanedStepRuns(ctx)
-	r.reapStuckWebhookDeliveries(ctx)
 	r.monitorQueueDepth(ctx)
-	r.autoRotateAPIKeys(ctx)
 	r.purgeDeadAPIKeys(ctx)
 	r.reclaimAuditDeadletter(ctx)
 	r.reapDeadletter(ctx)

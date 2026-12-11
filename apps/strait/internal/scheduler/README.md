@@ -16,7 +16,8 @@ and dispatched by `internal/worker`.
   checks in with Sentry and logs a failed pass; `Job.RunOnce` makes one pass. A component gives its
   `Job()`, `Retention.Jobs` gives one per delete, and `CanaryJob` wraps the canary evaluator.
 - Options: `WithJobs` adds jobs; a job with no pass does not start. `New` builds the jobs every
-  worker runs (poller, reaper, index maintainer, debounce, batch, stats) and `cmd/strait` adds the
+  worker runs (poller, the reaper's three, index maintainer, debounce, batch, stats) and
+  `cmd/strait` adds the
   rest. `WithTimers` (the timer leader of `internal/workflow`) and `WithSLOEvaluator` have loops of
   their own, as the schedule leader does, because they also wake between ticks.
 - `AdvisoryLocker` and `AdvisoryLockRunner`: how a loop becomes a singleton. The store implements
@@ -28,7 +29,7 @@ and dispatched by `internal/worker`.
 ## Hides
 
 Which loops share a lock, how batches are sized, how the reaper splits its interval into scan
-ticks, and the order of the passes in one maintenance cycle.
+ticks, and the order of the passes in each reaper job.
 
 ## Seams
 
@@ -68,12 +69,14 @@ tables to decide moves.
    project's admission lock ([specs/cron-shards](../../specs/cron-shards/README.md),
    [specs/schedules](../../specs/schedules/README.md)). A leader holds the lock for one 30 s term
    and asks again.
-3. **Reaper** (`reaper.go`). One node at a time runs a maintenance cycle: stale runs (heartbeat
-   lost) are requeued with backoff or ended with failure reason `crash` once their attempts are
-   spent, using batched run moves; expired runs end; stalled pipelines, orphaned step runs, stuck
-   webhook deliveries, old audit rows, dead letters and API key rotation are repaired or pruned.
-   Stale detection runs on shorter scan ticks than the rest of the cycle so a lost run is found
-   within a quarter of the stale threshold.
+3. **Reaper** (`reaper.go`). Three jobs (`Reaper.Jobs`), each on one node at a time. `reaper`
+   recovers runs: stale runs (heartbeat lost) are requeued with backoff or ended with failure reason
+   `crash` once their attempts are spent, using batched run moves; expired runs end; stuck webhook
+   deliveries are reset; API keys due are rotated. Stale detection runs on shorter scan ticks than
+   the rest so a lost run is found within a quarter of the stale threshold. `pipeline_repair`
+   handles approval reminders, stalled pipelines, orphaned step runs and received events a step
+   missed. `reaper_housekeeping` deletes what is past its window, replays the audit dead letter and
+   reports job queue depth.
 4. **Ready-run reconciler** (`ready_run_reconciler.go`). Every 10 s it re-emits ready events for
    `queued` runs that lost theirs, releases parked runs that have room and runs behind endpoint
    gates that opened. It is the repair for a crash between a run's row and its event.

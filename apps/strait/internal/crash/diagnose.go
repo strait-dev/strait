@@ -69,13 +69,17 @@ const (
 	reaperLockObj   int64 = 0x69745265
 )
 
+// pipelineRepairLock is the scheduler's pipelineRepairLockID, under which the
+// reaper repairs the pipelines a stalled process left.
+const pipelineRepairLock int64 = 900_100_071
+
 // activateDueRunsLock is the name the queue hashes into the advisory lock of
 // the loop that releases due retries and delayed runs.
 const activateDueRunsLock = "strait:activate-due-runs"
 
 // takeoverLockHeld reports whether some session holds a lock that another
-// process needs to take over a stalled one's runs: the reaper's, or that of
-// the due-run activation which releases the retry. Only one engine process
+// process needs to take over a stalled one's runs: either of the reaper's, or
+// that of the due-run activation which releases the retry. Only one engine process
 // does each at a time, and a process paused (SIGSTOP) while it holds one keeps
 // every other process from it.
 func (s *Stack) takeoverLockHeld(ctx context.Context) (bool, error) {
@@ -85,8 +89,8 @@ func (s *Stack) takeoverLockHeld(ctx context.Context) (bool, error) {
 			SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
 			WHERE a.datname = current_database() AND l.locktype = 'advisory' AND l.granted
 			  AND ((l.classid::bigint = $1 AND l.objid::bigint = $2)
-			       OR (l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint = hashtextextended($3, 0))))`,
-		reaperLockClass, reaperLockObj, activateDueRunsLock).Scan(&held)
+			       OR (l.objsubid = 1 AND (l.classid::bigint << 32) | l.objid::bigint IN (hashtextextended($3, 0), $4))))`,
+		reaperLockClass, reaperLockObj, activateDueRunsLock, pipelineRepairLock).Scan(&held)
 	if err != nil {
 		return false, fmt.Errorf("read takeover locks: %w", err)
 	}

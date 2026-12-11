@@ -25,6 +25,8 @@ var leaderLocks = map[string]int64{
 	"cronLeaderLockID":                 cronLeaderLockID,
 	"chainRelayAdvisoryLockID":         chainRelayAdvisoryLockID,
 	"reaperAdvisoryLockID":             reaperAdvisoryLockID,
+	"pipelineRepairLockID":             pipelineRepairLockID,
+	"reaperHousekeepingLockID":         reaperHousekeepingLockID,
 	"anomalyMonitorLockID":             anomalyMonitorLockID,
 	"batchAdvisoryLockID":              batchAdvisoryLockID,
 	"debounceAdvisoryLockID":           debounceAdvisoryLockID,

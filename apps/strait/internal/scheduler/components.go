@@ -28,10 +28,11 @@ func (s *Scheduler) trackComponents(ctx context.Context, components []schedulerC
 }
 
 func (s *Scheduler) components() []schedulerComponent {
+	reaper := s.reaper.Jobs()
 	components := []schedulerComponent{
 		component("cron_leader", s.cron.Run),
 		jobComponent(s.poller.Job()),
-		jobComponent(s.reaper.Job()),
+		jobComponent(reaper[0]),
 		jobComponent(s.indexMaintainer.Job()),
 		jobComponent(s.debouncePoller.Job()),
 		jobComponent(s.batchFlusher.Job()),
@@ -43,7 +44,7 @@ func (s *Scheduler) components() []schedulerComponent {
 	if s.sloEvaluator != nil {
 		components = append(components, component("slo_evaluator", s.runSLOEvaluator))
 	}
-	for _, job := range s.jobs {
+	for _, job := range append(reaper[1:], s.jobs...) {
 		if job.Pass != nil {
 			components = append(components, jobComponent(job))
 		}
