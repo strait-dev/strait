@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
 )
 
 func defaultServerConfig(t *testing.T) *config.Config {

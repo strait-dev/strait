@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // The cost and lease paths never claim work from a queue, and none of them skips a locked row.

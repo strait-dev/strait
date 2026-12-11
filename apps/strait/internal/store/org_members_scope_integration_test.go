@@ -6,12 +6,12 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // Offboarding reaches every project of the organization, also when the request

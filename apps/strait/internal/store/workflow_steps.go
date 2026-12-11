@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 func (q *Queries) CreateWorkflowStep(ctx context.Context, step *domain.WorkflowStep) error {

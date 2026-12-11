@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 func (q *Queries) UpsertWorkflowPolicy(ctx context.Context, p *domain.WorkflowPolicy) error {

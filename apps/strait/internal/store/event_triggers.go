@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 // CreateEventTrigger inserts a new event trigger row.

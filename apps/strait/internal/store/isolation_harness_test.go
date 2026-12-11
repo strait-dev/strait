@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
-
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // The harness reads the catalog for every table with a project_id column. Each

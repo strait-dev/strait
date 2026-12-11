@@ -7,11 +7,11 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 // BenchmarkAuditAppendPerHandoff is the cost the worker plane stopped paying for each task it

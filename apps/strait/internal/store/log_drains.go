@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 var ErrLogDrainNotFound = errors.New("log drain not found")

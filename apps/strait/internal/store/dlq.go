@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // The dead letter queue is the dead_letter runs no replay has been made of. A

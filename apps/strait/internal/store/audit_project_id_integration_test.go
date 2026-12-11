@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // An audit event with no project is stored under the nil uuid, keeps an empty

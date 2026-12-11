@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // MarkApprovalStepWaiting puts an approval step in `waiting` and creates its

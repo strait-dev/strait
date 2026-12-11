@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/golang-jwt/jwt/v5"
+
+	"strait/internal/domain"
 )
 
 // RunTokenClaims is what a run token says: the run (the subject), the attempt,

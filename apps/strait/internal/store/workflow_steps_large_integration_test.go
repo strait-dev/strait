@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestIntegration_ListStepsByWorkflow_ReturnsMoreThanFiveHundredSteps(t *testing.T) {

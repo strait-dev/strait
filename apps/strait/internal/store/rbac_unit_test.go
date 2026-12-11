@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func projectRoleScanFn(now time.Time, withParent bool, isSystem bool) func(dest ...any) error {

@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 func (q *Queries) CreateWorkflowStepDecision(ctx context.Context, d *domain.WorkflowStepDecision) error {

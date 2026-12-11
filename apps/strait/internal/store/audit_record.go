@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -24,6 +22,8 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"golang.org/x/crypto/hkdf"
+
+	"strait/internal/domain"
 )
 
 // The Record is one hash chain per project. An entry's entry_hash covers every

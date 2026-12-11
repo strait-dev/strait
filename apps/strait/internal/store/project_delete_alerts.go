@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // The operator hears of a project delete from project_tombstones, which a

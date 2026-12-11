@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	"strait/internal/config"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"strait/internal/config"
 )
 
 // Row level security shows a session the rows of the project it names. A context

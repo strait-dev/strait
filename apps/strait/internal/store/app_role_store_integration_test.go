@@ -6,12 +6,12 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // platformDefaultPool is the application role's scoped pool for tests. A context

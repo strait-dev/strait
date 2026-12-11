@@ -5,11 +5,11 @@ package store_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/crypto"
 	"strait/internal/projects"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // testSealer seals with the local key provider, as a self-hosted server does.

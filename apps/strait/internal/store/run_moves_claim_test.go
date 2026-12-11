@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/domain"
 )
 
 func TestRunAlreadyMovedByClaimHolder(t *testing.T) {

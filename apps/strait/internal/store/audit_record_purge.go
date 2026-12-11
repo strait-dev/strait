@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // ListPurgedRecordChains returns the purged projects whose Record can be removed

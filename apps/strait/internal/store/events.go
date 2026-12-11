@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // timelineEventsSQL appends events to the timeline of the run `held` selects, counting them

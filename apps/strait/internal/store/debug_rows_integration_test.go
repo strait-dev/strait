@@ -7,11 +7,11 @@ import (
 	"encoding/json"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 func seedDebugCapture(t *testing.T, ctx context.Context, runID string, label string) {

@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // ActiveWorkerRef identifies a live worker stream by its tenant-local worker ID.

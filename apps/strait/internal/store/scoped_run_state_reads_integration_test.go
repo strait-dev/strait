@@ -6,11 +6,11 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // A request that lists the state of a run reads it through the project of the caller. The state of

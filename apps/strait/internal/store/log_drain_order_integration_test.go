@@ -6,11 +6,11 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // The drain pages by feed row and then by event id, never by a timestamp, so

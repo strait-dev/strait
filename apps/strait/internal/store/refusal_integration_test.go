@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // RefusalOf recognizes the errors a real server and driver produce, for a

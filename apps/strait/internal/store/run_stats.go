@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // run_stats holds the finished runs of each job twice: in buckets of five

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 // Fuzz tests for run methods.

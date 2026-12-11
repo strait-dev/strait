@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 func TestDB068MigrationsUseADirectConnection(t *testing.T) {

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/config"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"strait/internal/config"
 )
 
 // NewPoolConfig builds the pgx pool configuration for every pool the server

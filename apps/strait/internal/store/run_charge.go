@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strconv"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // A run owes the flat compute cost of its dispatch mode once, when it ends, if it made a call,

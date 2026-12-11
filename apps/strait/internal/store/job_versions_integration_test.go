@@ -9,11 +9,11 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestCreateJobWritesItsFirstVersion(t *testing.T) {

@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 // cronFireRunIndex is the unique index on the fire key of cron workflow runs.

@@ -6,10 +6,10 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // schemaBigTables carry no foreign keys: the application keeps them consistent

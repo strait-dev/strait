@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 func (q *Queries) CreateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error {

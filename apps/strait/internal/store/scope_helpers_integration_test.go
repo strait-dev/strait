@@ -6,9 +6,9 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 func scopedProject(projectID string) store.ProjectScope {

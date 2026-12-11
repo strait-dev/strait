@@ -9,13 +9,13 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // seedEventWaits gives a run `open` event waits that wait and `closed` ones that have ended, the

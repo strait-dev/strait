@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 const defaultJobQueueName = "default"

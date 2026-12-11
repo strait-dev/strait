@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 // The run calls a request makes on behalf of a tenant. A run outside the scope is ErrRunNotFound,

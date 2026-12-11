@@ -3,11 +3,11 @@ package store_test
 import (
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
 )
 
 func splitConfig(mode string, maxConns int32) *config.Config {

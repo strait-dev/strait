@@ -6,10 +6,10 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // A pass holds the session of its leader lock until it returns. Asking for a second one

@@ -12,11 +12,11 @@ import (
 	"io"
 	"log/slog"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 	"golang.org/x/crypto/hkdf"
+
+	"strait/internal/domain"
 )
 
 // DeriveAuditSigningKeyForEpoch derives a 32-byte HMAC signing key for a

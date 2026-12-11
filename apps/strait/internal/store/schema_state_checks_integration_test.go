@@ -8,11 +8,11 @@ import (
 	"slices"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 // schemaStateColumns is every state column with a CHECK, with the domain values

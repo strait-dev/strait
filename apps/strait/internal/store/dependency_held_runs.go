@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 // HeldRunCursor is the place a pass of the held-run sweep stopped: the last run it read. The

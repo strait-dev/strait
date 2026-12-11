@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/queue"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // enqueueRows counts what enqueuing one run writes.

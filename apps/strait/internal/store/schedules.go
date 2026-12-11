@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // A row of schedules says when the schedule leader looks at one job or workflow

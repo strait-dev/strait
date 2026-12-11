@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 const jobCanaryColumns = `c.id, c.job_id, c.project_id, c.source_version, c.target_version,

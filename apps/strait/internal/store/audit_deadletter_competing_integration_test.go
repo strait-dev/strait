@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 func TestDeleteAuditDeadletterOlderThanWithAudit_CompetingReapers(t *testing.T) {

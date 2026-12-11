@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // A usage lease lets one node count against a meter without touching its daily row. The

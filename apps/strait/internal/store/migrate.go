@@ -12,8 +12,6 @@ import (
 	"strconv"
 	"time"
 
-	"strait/migrations"
-
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database"
 	pgmigrate "github.com/golang-migrate/migrate/v4/database/postgres"
@@ -21,6 +19,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver the migration connection uses
+
+	"strait/migrations"
 )
 
 // MigrationsTable is the table the runner records the applied version in.

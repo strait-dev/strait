@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // A dead_letter run is visible while visible_until is NULL; masking sets it. idx_runs_dead_letter

@@ -9,15 +9,15 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 func runTimelineTypes(t *testing.T, ctx context.Context, runID string) []string {

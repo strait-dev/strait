@@ -6,12 +6,12 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // Adversarial tests for concurrent and edge-case run operations.

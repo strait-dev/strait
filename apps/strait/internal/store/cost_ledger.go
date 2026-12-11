@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // costRunCounts is the clause that says a reservation of runs u still counts: the claim it

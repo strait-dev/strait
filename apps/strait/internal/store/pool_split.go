@@ -3,9 +3,9 @@ package store
 import (
 	"fmt"
 
-	"strait/internal/config"
-
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"strait/internal/config"
 )
 
 // PoolClass names the path a connection pool serves. Each path has a pool of its

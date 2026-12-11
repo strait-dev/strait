@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/crypto"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/crypto"
 )
 
 // ErrDeviceCodeNotFound is returned when a device code lookup finds no rows.

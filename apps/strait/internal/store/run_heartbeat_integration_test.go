@@ -6,11 +6,11 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // attemptClaim is the claim generation the open attempt of the run was taken under.

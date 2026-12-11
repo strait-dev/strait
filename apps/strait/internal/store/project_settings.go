@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"io"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // SettingsDecodeError means a stored jsonb setting does not match its type.

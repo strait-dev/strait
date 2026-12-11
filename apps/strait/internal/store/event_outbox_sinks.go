@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // The statements the event relay runs once per pass for all of its events: one

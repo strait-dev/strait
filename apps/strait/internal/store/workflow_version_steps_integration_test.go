@@ -6,12 +6,12 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 // A version's steps are its own: editing the workflow, which replaces the live

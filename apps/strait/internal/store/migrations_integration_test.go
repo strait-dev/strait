@@ -15,10 +15,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"strait/internal/store"
-	"strait/internal/testutil"
-	"strait/migrations"
-
 	"github.com/golang-migrate/migrate/v4/database"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -26,6 +22,10 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
+
+	"strait/internal/store"
+	"strait/internal/testutil"
+	"strait/migrations"
 )
 
 // blankDatabase creates an empty database on the shared test server and returns

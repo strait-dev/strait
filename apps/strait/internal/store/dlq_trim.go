@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"log/slog"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/domain"
 )
 
 // dlqTrimLockSQL takes the trim lock of every project of the runs, in key order. A trim that waits

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // CostAnalytics holds aggregated cost data for a project over a time range.

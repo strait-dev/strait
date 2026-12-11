@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // The statements below are the effects of fired timers. Each one changes only a

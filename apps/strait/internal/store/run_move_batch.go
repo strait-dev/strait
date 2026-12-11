@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/domain"
 )
 
 // A batch of moves is one statement on the core every set move shares (moveRunsSQL), so it costs

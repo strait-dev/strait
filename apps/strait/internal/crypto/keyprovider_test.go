@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/crypto"
 	"strait/internal/crypto/keyprovidertest"
 	"strait/internal/crypto/kmsfake"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestKeyProviderContract(t *testing.T) {

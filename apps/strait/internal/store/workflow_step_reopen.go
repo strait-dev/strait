@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // StepReopen is one step run to take back to pending, with the dependencies it has counted once

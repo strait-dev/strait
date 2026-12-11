@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // The log drain's feed and cursors. The models are specs/logdrain/LogDrain.tla

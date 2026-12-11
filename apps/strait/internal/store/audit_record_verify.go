@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"slices"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 const (

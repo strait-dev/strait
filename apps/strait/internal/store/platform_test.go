@@ -4,11 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
 )
 
 // Only the dispatch and background pools connect with the platform scope. It

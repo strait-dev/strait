@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 
-	"strait/internal/crypto"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
 )
 
 // The secrets table holds one sealed value per name and scope. Scope kind

@@ -6,9 +6,9 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // The probe must see a table grant and a grant on a single column: either lets

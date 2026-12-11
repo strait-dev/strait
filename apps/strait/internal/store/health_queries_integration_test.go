@@ -6,11 +6,11 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 func TestREST170_HealthQueriesDoNotGrowWithTheBacklog(t *testing.T) {

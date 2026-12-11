@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 // Run writes. A change to a run's state is one statement that also writes the timeline row, the

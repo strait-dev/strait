@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"slices"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // Tenancy is scoped in the app. A scoped statement takes one of the scope

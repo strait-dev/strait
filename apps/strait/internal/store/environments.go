@@ -7,14 +7,14 @@ import (
 	"maps"
 	"slices"
 
-	"strait/internal/crypto"
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/crypto"
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 // maxEnvironmentDepth is the longest inheritance chain, the environment itself

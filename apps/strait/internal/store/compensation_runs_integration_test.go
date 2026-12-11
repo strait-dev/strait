@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestIntegration_CompensationRunsTrackTerminalJobResult(t *testing.T) {

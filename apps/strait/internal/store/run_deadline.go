@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/dbscan"
-
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
 )
 
 // maxRunDescendantDepth bounds the walk from a run to its descendants.

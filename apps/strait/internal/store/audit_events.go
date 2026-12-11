@@ -8,14 +8,14 @@ import (
 	"io"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/crypto/hkdf"
+
+	"strait/internal/domain"
 )
 
 // ZeroHash is the prev_hash of the first entry in a chain.

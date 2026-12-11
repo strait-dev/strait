@@ -5,9 +5,9 @@ import (
 	"math"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestDeploymentVersion_OverflowVersion verifies that MaxInt canary percent does not panic.

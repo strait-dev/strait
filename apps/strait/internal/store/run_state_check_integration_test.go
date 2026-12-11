@@ -7,12 +7,12 @@ import (
 	"regexp"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 var runCheckLiteral = regexp.MustCompile(`'([a-z_]+)'::text`)

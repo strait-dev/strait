@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // A request that only reads has no transaction to poison, so the scope itself

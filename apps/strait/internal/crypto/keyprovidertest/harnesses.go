@@ -5,10 +5,10 @@ import (
 	"encoding/hex"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/crypto"
 	"strait/internal/crypto/kmsfake"
-
-	"github.com/stretchr/testify/require"
 )
 
 // Harnesses returns one harness per adapter: the local key and AWS KMS against

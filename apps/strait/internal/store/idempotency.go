@@ -16,11 +16,11 @@ import (
 	"slices"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // IdempotencyStatus represents the result of trying to acquire an idempotency key.

@@ -3,10 +3,10 @@ package store_test
 import (
 	"testing"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // FuzzDeriveAuditSigningKey asserts that DeriveAuditSigningKey is total

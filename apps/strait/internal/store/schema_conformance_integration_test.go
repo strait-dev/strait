@@ -6,10 +6,10 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // Tables keyed by what they describe. They have no id of their own.

@@ -9,11 +9,11 @@ import (
 	"io"
 	"strings"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/domain"
 )
 
 // BlobStore holds the bytes of values that are too large for a database row.

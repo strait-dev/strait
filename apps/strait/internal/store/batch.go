@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 func (q *Queries) InsertBatchBufferItem(ctx context.Context, item *domain.BatchBufferItem) error {

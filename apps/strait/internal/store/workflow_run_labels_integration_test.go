@@ -6,9 +6,9 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestCreateWorkflowRunLabels(t *testing.T) {

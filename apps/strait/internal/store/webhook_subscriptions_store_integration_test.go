@@ -10,12 +10,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 func TestCreateWebhookSubscription(t *testing.T) {

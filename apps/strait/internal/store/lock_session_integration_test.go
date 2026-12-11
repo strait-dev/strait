@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-	"strait/internal/testutil/netfault"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
+	"strait/internal/testutil/netfault"
 )
 
 const lockSessionTestID int64 = 900_100_990

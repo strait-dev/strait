@@ -4,12 +4,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crypto"
-	"strait/internal/domain"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
 )
 
 const runTokenTestKey = "0123456789abcdef0123456789abcdef"

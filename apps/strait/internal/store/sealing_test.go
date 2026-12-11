@@ -5,12 +5,12 @@ import (
 	"errors"
 	"testing"
 
-	"strait/internal/crypto"
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
 )
 
 type recordingSealer struct {

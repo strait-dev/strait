@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/wake"
-
 	"github.com/jackc/pgx/v5"
+
+	"strait/internal/wake"
 )
 
 const (

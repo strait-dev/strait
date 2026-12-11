@@ -9,13 +9,13 @@ import (
 	"log/slog"
 	"time"
 
-	"strait/internal/crypto"
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
 )
 
 var (

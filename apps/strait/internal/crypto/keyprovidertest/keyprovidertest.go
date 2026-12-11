@@ -6,10 +6,10 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/crypto"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crypto"
 )
 
 // Harness describes one adapter to the suite.

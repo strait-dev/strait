@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"strait/internal/dbscan"
 	"strait/internal/domain"
-
-	"go.opentelemetry.io/otel"
 )
 
 // StreamJobsScoped iterates the jobs the scope can see, calling fn per row.

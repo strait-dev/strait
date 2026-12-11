@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/domain"
 )
 
 // costHistoryLimit is the number of recent completed runs used to compute the

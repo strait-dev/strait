@@ -9,10 +9,10 @@ import (
 	"maps"
 	"time"
 
+	"github.com/google/uuid"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
 )
 
 // chainKeyPrefix starts the trigger key under which a finished run starts what

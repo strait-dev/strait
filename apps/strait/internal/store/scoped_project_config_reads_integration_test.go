@@ -8,11 +8,11 @@ import (
 	"errors"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // The reads of a project's log drains, event sources, workers, API keys, notification channels and

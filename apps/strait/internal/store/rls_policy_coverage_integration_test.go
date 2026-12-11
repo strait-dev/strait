@@ -8,12 +8,12 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // rlsSeeds is the tenant tables, each with the insert that seeds it.

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"strait/internal/crypto"
 	"strait/internal/domain"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // ValueSealer seals and opens the values the store keeps in "_sealed" columns.

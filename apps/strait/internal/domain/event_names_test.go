@@ -3,9 +3,9 @@ package domain_test
 import (
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/domain"
 )
 
 func TestSubscribedTo(t *testing.T) {

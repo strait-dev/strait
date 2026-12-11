@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/crypto"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
 )
 
 var (
