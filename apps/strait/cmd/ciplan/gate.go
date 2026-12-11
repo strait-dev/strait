@@ -81,9 +81,10 @@ type pull struct {
 
 type workflowRuns struct {
 	Runs []struct {
-		Event        string `json:"event"`
-		HeadBranch   string `json:"head_branch"`
-		CheckSuiteID int64  `json:"check_suite_id"`
+		Event          string     `json:"event"`
+		HeadBranch     string     `json:"head_branch"`
+		HeadRepository repository `json:"head_repository"`
+		CheckSuiteID   int64      `json:"check_suite_id"`
 	} `json:"workflow_runs"`
 }
 
@@ -138,12 +139,13 @@ func releaseHead(pulls []pull, sha, repo string) (headSHA, headRef string, err e
 }
 
 // releaseVerdict passes when the newest ci-gate of a pull request run of the
-// release branch succeeded. Another branch at the same commit does not count:
-// its gate did not need the full suite.
-func releaseVerdict(runs workflowRuns, checks checkRuns, ref string) error {
+// release branch of repo succeeded. Another branch at the same commit does not
+// count, nor does a fork's branch of the same name: neither gate needed the full
+// suite.
+func releaseVerdict(runs workflowRuns, checks checkRuns, ref, repo string) error {
 	suites := make(map[int64]bool)
 	for _, r := range runs.Runs {
-		if r.Event == eventPullRequest && r.HeadBranch == ref {
+		if r.Event == eventPullRequest && r.HeadBranch == ref && r.HeadRepository.FullName == repo {
 			suites[r.CheckSuiteID] = true
 		}
 	}

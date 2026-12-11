@@ -403,12 +403,14 @@ func TestTheImagesPublishOnlyForAReleaseThatPassed(t *testing.T) {
 		require.ErrorContains(t, err, "not the merge of a release pull request")
 	})
 
-	runs := func(branch string) workflowRuns {
+	runsFrom := func(branch, repo string) workflowRuns {
 		var w workflowRuns
 		require.NoError(t, json.Unmarshal(fmt.Appendf(nil,
-			`{"workflow_runs":[{"event":"pull_request","head_branch":%q,"check_suite_id":7}]}`, branch), &w))
+			`{"workflow_runs":[{"event":"pull_request","head_branch":%q,"head_repository":{"full_name":%q},"check_suite_id":7}]}`,
+			branch, repo), &w))
 		return w
 	}
+	runs := func(branch string) workflowRuns { return runsFrom(branch, "o/r") }
 	check := func(id, suite int, name, conclusion string) string {
 		return fmt.Sprintf(`{"id":%d,"name":%q,"status":"completed","conclusion":%q,"app":{"slug":"github-actions"},"check_suite":{"id":%d}}`,
 			id, name, conclusion, suite)
@@ -421,16 +423,23 @@ func TestTheImagesPublishOnlyForAReleaseThatPassed(t *testing.T) {
 
 	t.Run("TOOL-087 the newest gate of the release branch decides", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, releaseVerdict(runs(ref), checks(check(1, 7, gateCheck, "failure"), check(2, 7, gateCheck, "success")), ref))
+		require.NoError(t, releaseVerdict(runs(ref), checks(check(1, 7, gateCheck, "failure"), check(2, 7, gateCheck, "success")), ref, "o/r"))
 		require.ErrorContains(t,
-			releaseVerdict(runs(ref), checks(check(2, 7, gateCheck, "failure"), check(1, 7, gateCheck, "success")), ref),
+			releaseVerdict(runs(ref), checks(check(2, 7, gateCheck, "failure"), check(1, 7, gateCheck, "success")), ref, "o/r"),
 			"is failure")
 	})
 	t.Run("TOOL-087 a gate of another branch or another name does not count", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorContains(t, releaseVerdict(runs("feature"), checks(check(1, 7, gateCheck, "success")), ref), "is missing")
-		require.ErrorContains(t, releaseVerdict(runs(ref), checks(check(1, 8, gateCheck, "success")), ref), "is missing")
-		require.ErrorContains(t, releaseVerdict(runs(ref), checks(check(1, 7, "ci-gate-manual", "success")), ref), "is missing")
+		require.ErrorContains(t, releaseVerdict(runs("feature"), checks(check(1, 7, gateCheck, "success")), ref, "o/r"), "is missing")
+		require.ErrorContains(t, releaseVerdict(runs(ref), checks(check(1, 8, gateCheck, "success")), ref, "o/r"), "is missing")
+		require.ErrorContains(t, releaseVerdict(runs(ref), checks(check(1, 7, "ci-gate-manual", "success")), ref, "o/r"), "is missing")
+	})
+
+	t.Run("TOOL-150 a green gate of a fork's branch of the same name does not count", func(t *testing.T) {
+		t.Parallel()
+		green := checks(check(1, 7, gateCheck, "success"))
+		require.ErrorContains(t, releaseVerdict(runsFrom(ref, "fork/r"), green, ref, "o/r"), "is missing")
+		require.ErrorContains(t, releaseVerdict(runsFrom(ref, ""), green, ref, "o/r"), "is missing")
 	})
 
 	commitOf := func(tree string) commit {
@@ -453,8 +462,9 @@ func TestTheImagesPublishOnlyForAReleaseThatPassed(t *testing.T) {
 			return path
 		}
 		args := []string{
-			"release-gate", "-ref", ref,
-			"-runs", file("runs.json", fmt.Sprintf(`{"workflow_runs":[{"event":"pull_request","head_branch":%q,"check_suite_id":7}]}`, ref)),
+			"release-gate", "-ref", ref, "-repo", "o/r",
+			"-runs", file("runs.json", fmt.Sprintf(
+				`{"workflow_runs":[{"event":"pull_request","head_branch":%q,"head_repository":{"full_name":"o/r"},"check_suite_id":7}]}`, ref)),
 			"-checks", file("checks.json", `{"check_runs":[`+check(1, 7, gateCheck, "success")+`]}`),
 			"-head", file("head.json", `{"commit":{"tree":{"sha":"tested"}}}`),
 			"-tagged",

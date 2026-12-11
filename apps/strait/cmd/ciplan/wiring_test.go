@@ -210,6 +210,7 @@ func TestTheReleaseFlow(t *testing.T) {
 		jobs := jobBlocks(t, repoFile(t, ".github/workflows/publish-images.yml"))
 		assert.Contains(t, jobs["check-ci"], "go run ./cmd/ciplan release-head")
 		assert.Contains(t, jobs["check-ci"], "go run ./cmd/ciplan release-gate")
+		assert.Contains(t, jobs["check-ci"], `-ref "$head_ref" -repo "$REPO"`)
 		assert.Contains(t, jobs["check-ci"], `-tagged "$RUNNER_TEMP/tagged.json" -head "$RUNNER_TEMP/head.json"`)
 		for _, image := range []string{"api", "strait-app"} {
 			assert.Contains(t, jobs[image], "needs: check-ci", image)

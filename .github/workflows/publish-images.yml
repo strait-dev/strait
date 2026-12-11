@@ -61,7 +61,7 @@ jobs:
           gh api "repos/$REPO/commits/$head_sha/check-runs?check_name=ci-gate&per_page=100" >"$RUNNER_TEMP/checks.json"
           gh api "repos/$REPO/commits/$SHA" >"$RUNNER_TEMP/tagged.json"
           gh api "repos/$REPO/commits/$head_sha" >"$RUNNER_TEMP/head.json"
-          go run ./cmd/ciplan release-gate -runs "$RUNNER_TEMP/runs.json" -checks "$RUNNER_TEMP/checks.json" -ref "$head_ref" \
+          go run ./cmd/ciplan release-gate -runs "$RUNNER_TEMP/runs.json" -checks "$RUNNER_TEMP/checks.json" -ref "$head_ref" -repo "$REPO" \
             -tagged "$RUNNER_TEMP/tagged.json" -head "$RUNNER_TEMP/head.json"
 
   api:
