@@ -229,11 +229,11 @@ func nilIfEmpty(s string) *string {
 // DebounceStore defines debounce operations for the scheduler.
 type DebounceStore interface {
 	ListDueDebouncePending(ctx context.Context) ([]domain.DebouncePending, error)
-	DeleteDebouncePending(ctx context.Context, id string) error
-	ClaimDueDebouncePending(ctx context.Context, id string) (*domain.DebouncePending, bool, error)
-	CompleteDebouncePending(ctx context.Context, id string, fireAt time.Time) (bool, error)
+	// The claim, the run and the delete of a due trigger commit together.
+	WithTx(ctx context.Context, fn func(context.Context, DBTX) error) error
+	ClaimDueDebouncePendingInTx(ctx context.Context, tx DBTX, id string) (*domain.DebouncePending, bool, error)
+	CompleteDebouncePendingInTx(ctx context.Context, tx DBTX, id string, fireAt time.Time) (bool, error)
 	RescheduleDebouncePending(ctx context.Context, id string, oldFireAt, nextFireAt time.Time) (bool, error)
-	InsertDebouncePendingIfAbsent(ctx context.Context, d *domain.DebouncePending) (bool, error)
 	GetJobScoped(ctx context.Context, scope TenantScope, id string) (*domain.Job, error)
 	GetRunScoped(ctx context.Context, scope TenantScope, id string) (*domain.JobRun, error)
 	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
@@ -241,7 +241,6 @@ type DebounceStore interface {
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID, timezone string) (int64, error)
-	CreateRun(ctx context.Context, run *domain.JobRun) error
 	TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error)
 	ReleaseAdvisoryLock(ctx context.Context, lockID int64) error
 }
@@ -249,11 +248,10 @@ type DebounceStore interface {
 // BatchStore defines batch buffer operations for the scheduler.
 type BatchStore interface {
 	ListFlushableBatches(ctx context.Context) ([]FlushableBatch, error)
-	DrainBatchBuffer(ctx context.Context, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error)
-	ListBatchBufferItems(ctx context.Context, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error)
-	DeleteBatchBufferItems(ctx context.Context, ids []string) error
+	// The drain of the buffered items and the run that carries them commit together.
+	WithTx(ctx context.Context, fn func(context.Context, DBTX) error) error
+	DrainBatchBufferInTx(ctx context.Context, tx DBTX, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error)
 	GetJobScoped(ctx context.Context, scope TenantScope, id string) (*domain.Job, error)
-	CreateRun(ctx context.Context, run *domain.JobRun) error
 	TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error)
 	ReleaseAdvisoryLock(ctx context.Context, lockID int64) error
 }

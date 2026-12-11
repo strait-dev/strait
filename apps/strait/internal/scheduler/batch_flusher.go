@@ -25,11 +25,6 @@ type BatchFlusher struct {
 	interval time.Duration
 }
 
-type transactionalBatchStore interface {
-	WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error
-	DrainBatchBufferInTx(ctx context.Context, tx store.DBTX, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error)
-}
-
 func NewBatchFlusher(s store.BatchStore, q queue.Queue, interval time.Duration) *BatchFlusher {
 	if interval <= 0 {
 		interval = time.Second
@@ -104,64 +99,9 @@ func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch, jo
 		limit = batch.ItemCount
 	}
 
-	if txStore, ok := f.store.(transactionalBatchStore); ok {
-		return f.flushInTx(ctx, txStore, batch, job, limit)
-	}
-
-	items, err := f.store.ListBatchBufferItems(ctx, batch.JobID, batch.BatchKey, limit)
-	if err != nil {
-		return err
-	}
-	if len(items) == 0 {
-		return nil
-	}
-
-	batchPayload, err := marshalBatchPayload(items)
-	if err != nil {
-		return err
-	}
-
-	now := time.Now()
-	expiresAt := now.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-	if job.RunTTLSecs > 0 {
-		expiresAt = now.Add(time.Duration(job.RunTTLSecs) * time.Second)
-	}
-
-	run := &domain.JobRun{
-		ID:             uuid.Must(uuid.NewV7()).String(),
-		JobID:          batch.JobID,
-		ProjectID:      batch.ProjectID,
-		Tags:           job.Tags,
-		Status:         domain.RunStateQueued,
-		Attempt:        1,
-		Payload:        batchPayload,
-		TriggeredBy:    "batch",
-		Priority:       items[0].Priority,
-		JobVersion:     job.Version,
-		JobVersionID:   job.VersionID,
-		ExpiresAt:      &expiresAt,
-		CreatedBy:      items[0].CreatedBy,
-		ExecutionMode:  job.ExecutionMode,
-		QueueName:      job.Queue,
-		IdempotencyKey: batchIdempotencyKey(batch, items),
-	}
-
-	err = triggerAcceptedRun(ctx, f.queue, nil, run)
-	if err != nil && !errors.Is(err, domain.ErrIdempotencyConflict) {
-		return err
-	}
-	return f.store.DeleteBatchBufferItems(ctx, batchItemIDs(items))
-}
-
-func (f *BatchFlusher) flushInTx(
-	ctx context.Context,
-	txStore transactionalBatchStore,
-	batch store.FlushableBatch,
-	job *domain.Job,
-	limit int,
-) error {
-	return txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
-		items, err := txStore.DrainBatchBufferInTx(txCtx, tx, batch.JobID, batch.BatchKey, limit)
+	// A refused enqueue rolls the drain back, so the items stay buffered.
+	return f.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+		items, err := f.store.DrainBatchBufferInTx(txCtx, tx, batch.JobID, batch.BatchKey, limit)
 		if err != nil {
 			return err
 		}
@@ -251,14 +191,6 @@ func invalidBatchPayloadItemError(items []domain.BatchBufferItem) error {
 		}
 	}
 	return fmt.Errorf("batch payload: invalid JSON")
-}
-
-func batchItemIDs(items []domain.BatchBufferItem) []string {
-	ids := make([]string, 0, len(items))
-	for _, item := range items {
-		ids = append(ids, item.ID)
-	}
-	return ids
 }
 
 func batchIdempotencyKey(batch store.FlushableBatch, items []domain.BatchBufferItem) string {

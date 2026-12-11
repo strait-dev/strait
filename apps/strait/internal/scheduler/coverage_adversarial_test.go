@@ -194,24 +194,18 @@ func (m *covMockBatchStoreWithJobError) ListFlushableBatches(_ context.Context) 
 	return m.flushable, nil
 }
 
-func (m *covMockBatchStoreWithJobError) DrainBatchBuffer(_ context.Context, _, _ string, _ int) ([]domain.BatchBufferItem, error) {
-	return nil, nil
+func (m *covMockBatchStoreWithJobError) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
+	return fn(ctx, nil)
 }
 
-func (m *covMockBatchStoreWithJobError) ListBatchBufferItems(_ context.Context, _, _ string, _ int) ([]domain.BatchBufferItem, error) {
+func (m *covMockBatchStoreWithJobError) DrainBatchBufferInTx(
+	context.Context, store.DBTX, string, string, int,
+) ([]domain.BatchBufferItem, error) {
 	return nil, nil
-}
-
-func (m *covMockBatchStoreWithJobError) DeleteBatchBufferItems(_ context.Context, _ []string) error {
-	return nil
 }
 
 func (m *covMockBatchStoreWithJobError) GetJobScoped(_ context.Context, _ store.TenantScope, _ string) (*domain.Job, error) {
 	return nil, errors.New("job not found")
-}
-
-func (m *covMockBatchStoreWithJobError) CreateRun(_ context.Context, _ *domain.JobRun) error {
-	return nil
 }
 
 func (m *covMockBatchStoreWithJobError) TryAdvisoryLock(_ context.Context, _ int64) (bool, error) {

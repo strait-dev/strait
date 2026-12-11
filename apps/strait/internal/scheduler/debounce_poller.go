@@ -26,16 +26,6 @@ type DebouncePoller struct {
 	interval time.Duration
 }
 
-// debounceTxStore lets the poller claim a pending trigger, create its run and
-// delete it in one transaction.
-type debounceTxStore interface {
-	WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error
-	ClaimDueDebouncePendingInTx(ctx context.Context, tx store.DBTX, id string) (*domain.DebouncePending, bool, error)
-	CompleteDebouncePendingInTx(ctx context.Context, tx store.DBTX, id string, fireAt time.Time) (bool, error)
-}
-
-var _ debounceTxStore = (*store.Queries)(nil)
-
 func NewDebouncePoller(s store.DebounceStore, q queue.Queue, interval time.Duration) *DebouncePoller {
 	if interval <= 0 {
 		interval = time.Second
@@ -86,7 +76,7 @@ func (p *DebouncePoller) pollLocked(ctx context.Context) error {
 func (p *DebouncePoller) fireDue(ctx context.Context, item domain.DebouncePending) {
 	var claimed *domain.DebouncePending
 	err := p.inFireTx(ctx, item.ProjectID, func(txCtx context.Context, tx store.DBTX) error {
-		pending, ok, err := p.claimPending(txCtx, tx, item.ID)
+		pending, ok, err := p.store.ClaimDueDebouncePendingInTx(txCtx, tx, item.ID)
 		if err != nil || !ok {
 			return err
 		}
@@ -133,20 +123,9 @@ func (p *DebouncePoller) settleFailedFire(ctx context.Context, d domain.Debounce
 	}
 }
 
-func (p *DebouncePoller) claimPending(ctx context.Context, tx store.DBTX, id string) (*domain.DebouncePending, bool, error) {
-	if txStore, ok := p.store.(debounceTxStore); ok && tx != nil {
-		return txStore.ClaimDueDebouncePendingInTx(ctx, tx, id)
-	}
-	return p.store.ClaimDueDebouncePending(ctx, id)
-}
-
 // completeApart completes a pending trigger whose fire transaction rolled back.
 func (p *DebouncePoller) completeApart(ctx context.Context, d domain.DebouncePending, rejected string) error {
-	txStore, ok := p.store.(debounceTxStore)
-	if !ok {
-		return p.completePending(ctx, nil, d, rejected)
-	}
-	return txStore.WithTx(ctx, func(ctx context.Context, tx store.DBTX) error {
+	return p.store.WithTx(ctx, func(ctx context.Context, tx store.DBTX) error {
 		return p.completePending(ctx, tx, d, rejected)
 	})
 }
@@ -155,15 +134,7 @@ func (p *DebouncePoller) completeApart(ctx context.Context, d domain.DebouncePen
 // rejected is set when the trigger is dropped without a run, and is recorded
 // with the delete.
 func (p *DebouncePoller) completePending(ctx context.Context, tx store.DBTX, d domain.DebouncePending, rejected string) error {
-	var (
-		completed bool
-		err       error
-	)
-	if txStore, ok := p.store.(debounceTxStore); ok && tx != nil {
-		completed, err = txStore.CompleteDebouncePendingInTx(ctx, tx, d.ID, d.FireAt)
-	} else {
-		completed, err = p.store.CompleteDebouncePending(ctx, d.ID, d.FireAt)
-	}
+	completed, err := p.store.CompleteDebouncePendingInTx(ctx, tx, d.ID, d.FireAt)
 	if err != nil {
 		return fmt.Errorf("complete debounce pending: %w", err)
 	}
@@ -228,13 +199,8 @@ func (p *DebouncePoller) fireDebounce(ctx context.Context, tx store.DBTX, d doma
 
 // inFireTx runs fn in a transaction that holds the project's admission lock, so
 // the limit checks and the run insert cannot interleave with another admission.
-// A store without transactions runs fn directly.
 func (p *DebouncePoller) inFireTx(ctx context.Context, projectID string, fn func(context.Context, store.DBTX) error) error {
-	txStore, ok := p.store.(debounceTxStore)
-	if !ok {
-		return fn(ctx, nil)
-	}
-	return txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+	return p.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
 		if err := store.LockProjectAdmission(txCtx, tx, projectID); err != nil {
 			return fmt.Errorf("acquire debounce admission lock: %w", err)
 		}

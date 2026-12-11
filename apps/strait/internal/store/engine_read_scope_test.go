@@ -40,7 +40,6 @@ var engineUnscopedReads = map[string]string{
 	"scheduler.ListAllJobSLOs":                              "platform loop: reads rows of every project and takes no request scope",
 	"scheduler.ListApprovalsPastReminderPoint":              "platform loop: reads rows of every project and takes no request scope",
 	"scheduler.ListAuditEventsDeadletterWithAttempts":       "platform loop: reads rows of every project and takes no request scope",
-	"scheduler.ListBatchBufferItems":                        "keyed by the job and batch key of a flushable batch the loop listed",
 	"scheduler.ListDLQDepthByJob":                           "platform loop: reads rows of every project and takes no request scope",
 	"scheduler.ListDueDebouncePending":                      "platform loop: reads rows of every project and takes no request scope",
 	"scheduler.ListEnabledNotificationChannels":             "binds the project id as a string",

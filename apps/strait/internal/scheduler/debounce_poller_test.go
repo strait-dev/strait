@@ -38,10 +38,6 @@ type mockDebounceStore struct {
 	txLockIDs         []store.AdmissionLockKey
 }
 
-type nonTransactionalDebounceStore struct {
-	store.DebounceStore
-}
-
 type debounceReschedule struct {
 	id         string
 	oldFireAt  time.Time
@@ -266,47 +262,6 @@ func TestDebouncePoller_FiresDuePending_RUNS043(t *testing.T) {
 	require.Empty(t, ds.restored)
 	require.Equal(t, 1, ds.txCalls)
 	require.Equal(t, []store.AdmissionLockKey{store.ProjectAdmissionLockKey("proj-1")}, ds.txLockIDs)
-}
-
-func TestDebouncePoller_FiresDuePendingWithoutTransactionalStore(t *testing.T) {
-	t.Parallel()
-
-	ds := &mockDebounceStore{
-		duePending: []domain.DebouncePending{
-			{
-				ID:          "dp-1",
-				JobID:       "job-1",
-				ProjectID:   "proj-1",
-				DebounceKey: "key-1",
-				Payload:     json.RawMessage(`{"action":"sync"}`),
-				FireAt:      time.Now().Add(-time.Second),
-			},
-		},
-		jobs: map[string]*domain.Job{
-			"job-1": {
-				ID:          "job-1",
-				ProjectID:   "proj-1",
-				Enabled:     true,
-				TimeoutSecs: 60,
-			},
-		},
-	}
-
-	var enqueued []*domain.JobRun
-	q := &mockQueue{
-		enqueueFn: func(_ context.Context, run *domain.JobRun) error {
-			enqueued = append(enqueued, run)
-			return nil
-		},
-	}
-	poller := NewDebouncePoller(nonTransactionalDebounceStore{DebounceStore: ds}, q, time.Second)
-	poller.poll(context.Background())
-
-	require.Len(t, enqueued, 1)
-	require.Equal(t, "dp-1", enqueued[0].ID)
-	require.Equal(t, []string{"dp-1"}, ds.completed)
-	require.Equal(t, 0, ds.txCalls)
-	require.Empty(t, ds.txLockIDs)
 }
 
 func TestDebouncePoller_SkipsDisabledJob(t *testing.T) {

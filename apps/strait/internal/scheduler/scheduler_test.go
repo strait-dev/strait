@@ -171,17 +171,19 @@ func (m *mockSchedulerStore) CancelJobRunsByWorkflowRun(ctx context.Context, wor
 func (m *mockSchedulerStore) ListDueDebouncePending(_ context.Context) ([]domain.DebouncePending, error) {
 	return nil, nil
 }
-func (m *mockSchedulerStore) DeleteDebouncePending(_ context.Context, _ string) error { return nil }
-func (m *mockSchedulerStore) ClaimDueDebouncePending(_ context.Context, _ string) (*domain.DebouncePending, bool, error) {
+func (m *mockSchedulerStore) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
+	return fn(ctx, nil)
+}
+func (m *mockSchedulerStore) ClaimDueDebouncePendingInTx(context.Context, store.DBTX, string) (*domain.DebouncePending, bool, error) {
 	return nil, false, nil
 }
-func (m *mockSchedulerStore) CompleteDebouncePending(_ context.Context, _ string, _ time.Time) (bool, error) {
+func (m *mockSchedulerStore) CompleteDebouncePendingInTx(context.Context, store.DBTX, string, time.Time) (bool, error) {
 	return false, nil
+}
+func (m *mockSchedulerStore) DrainBatchBufferInTx(context.Context, store.DBTX, string, string, int) ([]domain.BatchBufferItem, error) {
+	return nil, nil
 }
 func (m *mockSchedulerStore) RescheduleDebouncePending(_ context.Context, _ string, _, _ time.Time) (bool, error) {
-	return false, nil
-}
-func (m *mockSchedulerStore) InsertDebouncePendingIfAbsent(_ context.Context, _ *domain.DebouncePending) (bool, error) {
 	return false, nil
 }
 func (m *mockSchedulerStore) GetJob(_ context.Context, _ string) (*domain.Job, error) {
@@ -208,7 +210,6 @@ func (m *mockSchedulerStore) CountRunsForJobSince(context.Context, string, time.
 func (m *mockSchedulerStore) SumProjectDailyCostMicrousd(context.Context, string, string) (int64, error) {
 	return 0, nil
 }
-func (m *mockSchedulerStore) CreateRun(_ context.Context, _ *domain.JobRun) error { return nil }
 func (m *mockSchedulerStore) TryAdvisoryLock(_ context.Context, _ int64) (bool, error) {
 	return false, nil
 }
@@ -217,15 +218,6 @@ func (m *mockSchedulerStore) ReleaseAdvisoryLock(_ context.Context, _ int64) err
 // BatchStore methods (no-op for tests).
 func (m *mockSchedulerStore) ListFlushableBatches(_ context.Context) ([]store.FlushableBatch, error) {
 	return nil, nil
-}
-func (m *mockSchedulerStore) DrainBatchBuffer(_ context.Context, _, _ string, _ int) ([]domain.BatchBufferItem, error) {
-	return nil, nil
-}
-func (m *mockSchedulerStore) ListBatchBufferItems(_ context.Context, _, _ string, _ int) ([]domain.BatchBufferItem, error) {
-	return nil, nil
-}
-func (m *mockSchedulerStore) DeleteBatchBufferItems(_ context.Context, _ []string) error {
-	return nil
 }
 
 // StatsAggregatorStore methods (no-op for tests).
