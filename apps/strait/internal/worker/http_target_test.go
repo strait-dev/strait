@@ -1,3 +1,4 @@
+//nolint:forcetypeassert // a wrong type in a test double fails the test either way
 package worker
 
 import (

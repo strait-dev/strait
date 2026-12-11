@@ -76,7 +76,7 @@ func (c *executorMetadataCache[T]) Load(ctx context.Context, key string, loader 
 		var zero T
 		return zero, err
 	}
-	return value.(T), nil
+	return value.(T), nil //nolint:forcetypeassert // the group function above returns only a T or an error
 }
 
 func (c *executorMetadataCache[T]) Set(key string, value T) {
