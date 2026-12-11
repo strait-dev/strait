@@ -62,7 +62,10 @@ type ListDeadletterResponse struct {
 // deadletterMaxLimit bounds how many rows a single list call can fetch.
 // Matches other audit admin surfaces; pagination via cursor is the
 // supported way to walk a larger DLQ backlog.
-const deadletterMaxLimit = 200
+const (
+	deadletterDefaultLimit = 50
+	deadletterMaxLimit     = 200
+)
 
 // requireAdmin enforces the internal-secret auth pattern for DLQ admin
 // endpoints. Only requests positively identified as internal-secret callers
@@ -123,16 +126,9 @@ func (s *Server) handleListDeadletter(ctx context.Context, input *ListDeadletter
 		return nil, huma.Error404NotFound("deadletter queue not found")
 	}
 
-	limit := 50
-	if input.Limit != "" {
-		n, err := strconv.Atoi(input.Limit)
-		if err != nil || n <= 0 {
-			return nil, huma.Error400BadRequest("limit must be a positive integer")
-		}
-		if n > deadletterMaxLimit {
-			n = deadletterMaxLimit
-		}
-		limit = n
+	limit, err := parseDeadletterLimit(input.Limit)
+	if err != nil {
+		return nil, err
 	}
 
 	events, _, cursors, err := s.store.ListAuditEventsDeadletterByProject(ctx, projectID, limit, input.Cursor)
@@ -143,8 +139,38 @@ func (s *Server) handleListDeadletter(ctx context.Context, input *ListDeadletter
 		return nil, internalError("failed to list deadletter", err)
 	}
 
+	entries := deadletterEntries(events)
+
+	var next string
+	if len(cursors) == limit && len(cursors) > 0 {
+		next = cursors[len(cursors)-1]
+	}
+
+	s.emitAuditEvent(ctx, domain.AuditActionDeadletterRead, "audit_deadletter", projectID, map[string]any{
+		"filter": redactDeadletterFilter(input.ProjectID, input.Limit, input.Cursor),
+		"count":  len(entries),
+	})
+
+	return &ListDeadletterOutput{Body: ListDeadletterResponse{Entries: entries, NextCursor: next}}, nil
+}
+
+// parseDeadletterLimit reads the page size of a deadletter listing, which is
+// capped rather than refused when too large.
+func parseDeadletterLimit(raw string) (int, error) {
+	if raw == "" {
+		return deadletterDefaultLimit, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0, huma.Error400BadRequest("limit must be a positive integer")
+	}
+	return min(n, deadletterMaxLimit), nil
+}
+
+func deadletterEntries(events []domain.AuditEvent) []DeadletterEntry {
 	entries := make([]DeadletterEntry, 0, len(events))
-	for _, ev := range events {
+	for i := range events {
+		ev := &events[i]
 		entries = append(entries, DeadletterEntry{
 			ID:            ev.ID,
 			ProjectID:     ev.ProjectID,
@@ -158,18 +184,7 @@ func (s *Server) handleListDeadletter(ctx context.Context, input *ListDeadletter
 			SchemaVersion: ev.SchemaVersion,
 		})
 	}
-
-	var next string
-	if len(cursors) == limit && len(cursors) > 0 {
-		next = cursors[len(cursors)-1]
-	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionDeadletterRead, "audit_deadletter", projectID, map[string]any{
-		"filter": redactDeadletterFilter(input.ProjectID, input.Limit, input.Cursor),
-		"count":  len(entries),
-	})
-
-	return &ListDeadletterOutput{Body: ListDeadletterResponse{Entries: entries, NextCursor: next}}, nil
+	return entries
 }
 
 // ReplayDeadletterInput identifies a single DLQ row to move into the chain.

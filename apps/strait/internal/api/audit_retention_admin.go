@@ -7,6 +7,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/record"
+	"strait/internal/store"
 )
 
 // Admin-only endpoints for a project's Record retention, the same setting as
@@ -131,34 +132,8 @@ func (s *Server) handleSetAuditRetention(ctx context.Context, input *UpdateAudit
 		return nil, err
 	}
 
-	// Capture the previous setting for the self-audit payload.
-	settings, err := s.projectService().Settings(ctx, scope)
-	if err != nil {
-		return nil, projectAPIError(err, "read the audit retention of")
-	}
-	oldDays := settings.RetentionRecordDays
-	if settings.RetentionRecordForever {
-		oldDays = 0
-	}
-
-	audit, err := s.buildAuditEvent(ctx, domain.AuditActionRetentionUpdated, "project_settings", projectID, map[string]any{
-		"old_days": oldDays,
-		"new_days": input.Body.Days,
-	})
-	if err != nil {
-		return nil, internalError("failed to audit retention update", err)
-	}
-	if audit == nil {
-		return nil, huma.Error500InternalServerError("failed to audit retention update")
-	}
-
-	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.UpdateProjectSettings(ctx, scope, patch); err != nil {
-			return err
-		}
-		return record.Append(ctx, txStore, audit)
-	}); err != nil {
-		return nil, internalError("failed to update retention", err)
+	if err := s.commitAuditRetention(ctx, scope, projectID, input.Body.Days, patch); err != nil {
+		return nil, err
 	}
 
 	if s.quotaCache != nil {
@@ -169,6 +144,40 @@ func (s *Server) handleSetAuditRetention(ctx context.Context, input *UpdateAudit
 		ProjectID: projectID,
 		Days:      input.Body.Days,
 	}}, nil
+}
+
+// commitAuditRetention writes the retention and the entry that names the old and
+// new setting on one transaction.
+func (s *Server) commitAuditRetention(ctx context.Context, scope store.ProjectScope, projectID string, days int, patch domain.ProjectSettingsPatch) error {
+	settings, err := s.projectService().Settings(ctx, scope)
+	if err != nil {
+		return projectAPIError(err, "read the audit retention of")
+	}
+	oldDays := settings.RetentionRecordDays
+	if settings.RetentionRecordForever {
+		oldDays = 0
+	}
+
+	audit, err := s.buildAuditEvent(ctx, domain.AuditActionRetentionUpdated, "project_settings", projectID, map[string]any{
+		"old_days": oldDays,
+		"new_days": days,
+	})
+	if err != nil {
+		return internalError("failed to audit retention update", err)
+	}
+	if audit == nil {
+		return huma.Error500InternalServerError("failed to audit retention update")
+	}
+
+	if err := s.runInTx(ctx, func(txStore APIStore) error {
+		if err := txStore.UpdateProjectSettings(ctx, scope, patch); err != nil {
+			return err
+		}
+		return record.Append(ctx, txStore, audit)
+	}); err != nil {
+		return internalError("failed to update retention", err)
+	}
+	return nil
 }
 
 // auditRetentionPatch is the settings change for a retention of days, zero to

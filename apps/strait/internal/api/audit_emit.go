@@ -220,25 +220,31 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 		}
 	}()
 
-	// Retry loop: N+1 attempts total (one initial + len(auditRetryDelays)
-	// retries). Between attempts, sleep by the configured backoff. If all
-	// attempts fail, spill to the deadletter table; if THAT also fails,
-	// log the full event as a last-resort forensic record.
-	//
-	// Per-event ctx is derived from the long-lived s.drainCtx so a shutdown
-	// cancellation propagates into any in-flight DB call. Without this the
-	// 10s per-event timeout could outlast the 5s shutdown budget and force
+	// Per-event contexts derive from the long-lived drain context so a shutdown
+	// cancellation propagates into any in-flight DB call. Without this the 10s
+	// per-event timeout could outlast the 5s shutdown budget and force
 	// stopAuditAsyncDrain to abandon work that is still pending in the DB.
 	parent := s.drainContext()
+	if err := s.appendAuditWithRetry(parent, ev); err != nil && !errors.Is(err, errAuditDrainStopped) {
+		s.spillAuditEvent(parent, ev, err)
+	}
+}
+
+// errAuditDrainStopped reports that a shutdown ended the retries of a write.
+var errAuditDrainStopped = errors.New("audit drain stopped")
+
+// appendAuditWithRetry writes the event to the Record: one try and one more
+// after each of auditRetryDelays. It returns the last failure, or
+// errAuditDrainStopped when parent ended while it waited.
+func (s *Server) appendAuditWithRetry(parent context.Context, ev *domain.AuditEvent) error {
 	var lastErr error
-	attempts := len(auditRetryDelays) + 1
-	for attempt := range attempts {
+	for attempt := range len(auditRetryDelays) + 1 {
 		if attempt > 0 {
 			t := time.NewTimer(auditRetryDelays[attempt-1])
 			select {
 			case <-parent.Done():
 				t.Stop()
-				return
+				return errAuditDrainStopped
 			case <-t.C:
 			}
 		}
@@ -248,25 +254,12 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 		// The id was given at enqueue, so finding it in the Record means an
 		// earlier try committed although it reported an error.
 		if err == nil || errors.Is(err, record.ErrEntryExists) {
-			if attempt > 0 && s.metrics != nil && s.metrics.AuditRetryAttempts != nil {
-				s.metrics.AuditRetryAttempts.Add(context.Background(), 1,
-					metric.WithAttributes(
-						attribute.Int("attempt", attempt),
-						attribute.String("outcome", "success")))
-			}
-			if s.metrics != nil && s.metrics.AuditEventsEmitted != nil {
-				s.metrics.AuditEventsEmitted.Add(context.Background(), 1,
-					metric.WithAttributes(attribute.String("mode", "async")))
-			}
-			return
+			s.countAuditRetry(attempt, "success")
+			s.countAuditEmitted()
+			return nil
 		}
 		lastErr = err
-		if attempt > 0 && s.metrics != nil && s.metrics.AuditRetryAttempts != nil {
-			s.metrics.AuditRetryAttempts.Add(context.Background(), 1,
-				metric.WithAttributes(
-					attribute.Int("attempt", attempt),
-					attribute.String("outcome", "failed")))
-		}
+		s.countAuditRetry(attempt, "failed")
 		slog.Warn("audit event write attempt failed",
 			"action", ev.Action,
 			"resource_type", ev.ResourceType,
@@ -274,17 +267,41 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 			"attempt", attempt+1,
 			"error", err)
 	}
+	return lastErr
+}
 
-	// All retries exhausted — spill to deadletter. The DLQ insert also
-	// derives from the drain's parent context so a shutdown cancellation
-	// reaches it even after the primary chain insert is abandoned.
-	dlqCtx, dlqCancel := context.WithTimeout(parent, 10*time.Second)
-	defer dlqCancel()
-	lastErrStr := ""
-	if lastErr != nil {
-		lastErrStr = lastErr.Error()
+// countAuditRetry counts the outcome of a retry; the first try is not one.
+//
+//nolint:contextcheck,nolintlint // the counters are recorded after the write's context has ended.
+func (s *Server) countAuditRetry(attempt int, outcome string) {
+	if attempt == 0 || s.metrics == nil || s.metrics.AuditRetryAttempts == nil {
+		return
 	}
-	if dlqErr := s.store.CreateAuditEventDeadletter(dlqCtx, ev, lastErrStr, len(auditRetryDelays)); dlqErr != nil {
+	s.metrics.AuditRetryAttempts.Add(context.Background(), 1,
+		metric.WithAttributes(
+			attribute.Int("attempt", attempt),
+			attribute.String("outcome", outcome)))
+}
+
+//nolint:contextcheck,nolintlint // the counters are recorded after the write's context has ended.
+func (s *Server) countAuditEmitted() {
+	if s.metrics == nil || s.metrics.AuditEventsEmitted == nil {
+		return
+	}
+	s.metrics.AuditEventsEmitted.Add(context.Background(), 1,
+		metric.WithAttributes(attribute.String("mode", "async")))
+}
+
+// spillAuditEvent keeps an event the Record would not take in the deadletter
+// table. When that fails too, the log holds the whole event.
+//
+//nolint:contextcheck,nolintlint // the counters are recorded after the write's context has ended.
+func (s *Server) spillAuditEvent(parent context.Context, ev *domain.AuditEvent, cause error) {
+	// The insert also derives from the drain's parent context so a shutdown
+	// cancellation reaches it after the primary chain insert is abandoned.
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	if dlqErr := s.store.CreateAuditEventDeadletter(ctx, ev, cause.Error(), len(auditRetryDelays)); dlqErr != nil {
 		slog.Error("audit event deadletter write ALSO failed — event lost",
 			"action", ev.Action,
 			"resource_type", ev.ResourceType,
@@ -292,7 +309,7 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 			"project_id", ev.ProjectID,
 			"actor_id", ev.ActorID,
 			"details", string(ev.Details),
-			"primary_error", lastErrStr,
+			"primary_error", cause.Error(),
 			"deadletter_error", dlqErr)
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(context.Background(), 1,
@@ -305,7 +322,7 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 		"resource_type", ev.ResourceType,
 		"resource_id", ev.ResourceID,
 		"retry_count", len(auditRetryDelays),
-		"primary_error", lastErrStr)
+		"primary_error", cause.Error())
 	if s.metrics != nil && s.metrics.AuditEventsDeadlettered != nil {
 		s.metrics.AuditEventsDeadlettered.Add(context.Background(), 1,
 			metric.WithAttributes(attribute.String("reason", "write_failed")))
