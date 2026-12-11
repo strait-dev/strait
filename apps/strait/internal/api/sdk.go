@@ -200,115 +200,141 @@ func (s *Server) sdkResponseHeaders(next http.Handler) http.Handler {
 
 func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth := r.Header.Get("Authorization")
-		if auth == "" || !strings.HasPrefix(auth, "Bearer ") {
-			recordAuthDecision(r.Context(), "jwt", "failure")
-			respondError(w, r, http.StatusUnauthorized, "missing or invalid authorization header")
+		claims, issuerPresent, ok := s.runTokenClaims(w, r)
+		if !ok {
 			return
 		}
-		tokenString := strings.TrimPrefix(auth, "Bearer ")
-		issuerPresent := runTokenIssuerPresent(tokenString)
-		// The issuer binding keeps a token issued for another audience, such as
-		// an SSE token, off the SDK plane.
-		claims, err := straitcrypto.ParseRunToken(s.config.JWTSigningKey, tokenString, s.authNow)
-		if err != nil {
-			recordAuthDecision(r.Context(), "jwt", "failure")
-			respondError(w, r, http.StatusUnauthorized, "invalid run token")
+		projectID, ok := s.admitRunToken(w, r, claims, issuerPresent)
+		if !ok {
 			return
-		}
-		subject := claims.Subject
-		if subject == "" {
-			recordAuthDecision(r.Context(), "jwt", "failure")
-			respondError(w, r, http.StatusUnauthorized, "missing run ID in token")
-			return
-		}
-		if claims.Attempt <= 0 {
-			recordAuthDecision(r.Context(), "jwt", "failure")
-			respondError(w, r, http.StatusUnauthorized, "missing run attempt in token")
-			return
-		}
-		if claims.Claim <= 0 {
-			recordAuthDecision(r.Context(), "jwt", "failure")
-			respondError(w, r, http.StatusUnauthorized, "missing run claim in token")
-			return
-		}
-		// This runs before requireUUIDPath, and must compare the same id the
-		// handler gets from it.
-		urlRunID := chi.URLParam(r, "runID")
-		if s.txPool != nil {
-			if id, ok := canonicalPathID(r, urlRunID); ok {
-				urlRunID = id
-			}
-		}
-		if urlRunID != "" && subject != urlRunID {
-			recordAuthDecision(r.Context(), "jwt", "failure")
-			respondError(w, r, http.StatusForbidden, "token does not match run ID")
-			return
-		}
-		// Reject run tokens for runs that have already reached a terminal
-		// state. The token's exp typically outlives the run, so without this
-		// guard a stolen token could keep writing logs/state/memory long
-		// after the runtime is gone. We use the lightweight GetRunStatus
-		// (single indexed lookup) so this stays cheap on hot SDK paths like
-		// heartbeat. Read-only post-mortem fetches must use the regular API
-		// key plane, not the run-token plane.
-		// The token names a run, not a project: the run says which project it is.
-		current, statusErr := s.getRunTokenState(store.PlatformContext(r.Context(), store.PlatformCredential), subject)
-		projectID := current.ProjectID
-		if statusErr != nil {
-			if errors.Is(statusErr, store.ErrRunNotFound) {
-				recordAuthDecision(r.Context(), "jwt", "failure")
-				respondError(w, r, http.StatusNotFound, "run not found")
-				return
-			}
-			if errors.Is(statusErr, errRunTokenStateUnsupported) {
-				recordAuthDecision(r.Context(), "jwt", "failure")
-				respondError(w, r, http.StatusUnauthorized, "run token state lookup unavailable")
-				return
-			}
-			recordAuthDecision(r.Context(), "jwt", "failure")
-			respondServerError(w, r, "failed to verify run status", statusErr)
-			return
-		}
-		if current.State.IsFinal() {
-			recordAuthDecision(r.Context(), "jwt", "failure")
-			s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "terminal_run", issuerPresent)
-			respondError(w, r, http.StatusGone, "run has reached a terminal state")
-			return
-		}
-		if runClaimSuperseded(current, claims.Attempt, claims.Claim) {
-			recordAuthDecision(r.Context(), "jwt", "failure")
-			s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "stale_claim", issuerPresent)
-			respondError(w, r, http.StatusConflict, staleRunClaimMessage)
-			return
-		}
-		if claims.AssignmentID != "" {
-			if err := s.verifyRunTokenAssignment(store.ProjectScopedContext(r.Context(), projectID), subject, projectID, claims.AssignmentID); err != nil {
-				recordAuthDecision(r.Context(), "jwt", "failure")
-				s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "assignment_mismatch", issuerPresent)
-				respondError(w, r, http.StatusUnauthorized, err.Error())
-				return
-			}
 		}
 		recordAuthDecision(r.Context(), "jwt", "success")
 		if claims.IssuedAt != nil {
 			recordAuthTokenAge(r.Context(), "jwt", claims.IssuedAt.Time)
 		}
-		sdkVersion := strings.TrimSpace(r.Header.Get("X-Sdk-Version"))
-		sdkCaps := resolveSDKCapabilities(sdkVersion)
-		ctx := context.WithValue(r.Context(), ctxRunIDKey, subject)
-		ctx = context.WithValue(ctx, ctxRunAttemptKey, claims.Attempt)
-		ctx = context.WithValue(ctx, ctxRunClaimKey, claims.Claim)
-		// The store checks the claim again in the statement that writes, which
-		// is what orders a write against a reclaim.
-		ctx = store.WithRunClaim(ctx, subject, claims.Claim)
-		ctx = context.WithValue(ctx, ctxSDKVersionKey, sdkVersion)
-		ctx = context.WithValue(ctx, ctxSDKCapabilitiesKey, sdkCaps)
-		ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
-		ctx = context.WithValue(ctx, ctxActorTypeKey, "run_token")
-		ctx = context.WithValue(ctx, ctxActorIDKey, "run:"+subject)
+		ctx := withRunTokenIdentity(r.Context(), r, claims, projectID)
 		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
+}
+
+func refuseRunToken(w http.ResponseWriter, r *http.Request, status int, message string) {
+	recordAuthDecision(r.Context(), "jwt", "failure")
+	respondError(w, r, status, message)
+}
+
+// runTokenClaims reads and checks the token itself. It answers the request
+// when the token is refused.
+func (s *Server) runTokenClaims(w http.ResponseWriter, r *http.Request) (claims *straitcrypto.RunTokenClaims, issuerPresent, ok bool) {
+	auth := r.Header.Get("Authorization")
+	if auth == "" || !strings.HasPrefix(auth, "Bearer ") {
+		refuseRunToken(w, r, http.StatusUnauthorized, "missing or invalid authorization header")
+		return nil, false, false
+	}
+	tokenString := strings.TrimPrefix(auth, "Bearer ")
+	issuerPresent = runTokenIssuerPresent(tokenString)
+	// The issuer binding keeps a token issued for another audience, such as
+	// an SSE token, off the SDK plane.
+	claims, err := straitcrypto.ParseRunToken(s.config.JWTSigningKey, tokenString, s.authNow)
+	if err != nil {
+		refuseRunToken(w, r, http.StatusUnauthorized, "invalid run token")
+		return nil, false, false
+	}
+	subject := claims.Subject
+	if subject == "" {
+		refuseRunToken(w, r, http.StatusUnauthorized, "missing run ID in token")
+		return nil, false, false
+	}
+	if claims.Attempt <= 0 {
+		refuseRunToken(w, r, http.StatusUnauthorized, "missing run attempt in token")
+		return nil, false, false
+	}
+	if claims.Claim <= 0 {
+		refuseRunToken(w, r, http.StatusUnauthorized, "missing run claim in token")
+		return nil, false, false
+	}
+	// This runs before requireUUIDPath, and must compare the same id the
+	// handler gets from it.
+	urlRunID := chi.URLParam(r, "runID")
+	if s.txPool != nil {
+		if id, ok := canonicalPathID(r, urlRunID); ok {
+			urlRunID = id
+		}
+	}
+	if urlRunID != "" && subject != urlRunID {
+		refuseRunToken(w, r, http.StatusForbidden, "token does not match run ID")
+		return nil, false, false
+	}
+	return claims, issuerPresent, true
+}
+
+// admitRunToken checks the token against the run as it stands and returns the
+// run's project. It answers the request when the token is refused.
+func (s *Server) admitRunToken(w http.ResponseWriter, r *http.Request, claims *straitcrypto.RunTokenClaims, issuerPresent bool) (string, bool) {
+	subject := claims.Subject
+	// Reject run tokens for runs that have already reached a terminal
+	// state. The token's exp typically outlives the run, so without this
+	// guard a stolen token could keep writing logs/state/memory long
+	// after the runtime is gone. We use the lightweight GetRunStatus
+	// (single indexed lookup) so this stays cheap on hot SDK paths like
+	// heartbeat. Read-only post-mortem fetches must use the regular API
+	// key plane, not the run-token plane.
+	// The token names a run, not a project: the run says which project it is.
+	current, statusErr := s.getRunTokenState(store.PlatformContext(r.Context(), store.PlatformCredential), subject)
+	projectID := current.ProjectID
+	if statusErr != nil {
+		if errors.Is(statusErr, store.ErrRunNotFound) {
+			refuseRunToken(w, r, http.StatusNotFound, "run not found")
+			return "", false
+		}
+		if errors.Is(statusErr, errRunTokenStateUnsupported) {
+			refuseRunToken(w, r, http.StatusUnauthorized, "run token state lookup unavailable")
+			return "", false
+		}
+		recordAuthDecision(r.Context(), "jwt", "failure")
+		respondServerError(w, r, "failed to verify run status", statusErr)
+		return "", false
+	}
+	if current.State.IsFinal() {
+		recordAuthDecision(r.Context(), "jwt", "failure")
+		s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "terminal_run", issuerPresent)
+		respondError(w, r, http.StatusGone, "run has reached a terminal state")
+		return "", false
+	}
+	if runClaimSuperseded(current, claims.Attempt, claims.Claim) {
+		recordAuthDecision(r.Context(), "jwt", "failure")
+		s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "stale_claim", issuerPresent)
+		respondError(w, r, http.StatusConflict, staleRunClaimMessage)
+		return "", false
+	}
+	if claims.AssignmentID != "" {
+		if err := s.verifyRunTokenAssignment(store.ProjectScopedContext(r.Context(), projectID), subject, projectID, claims.AssignmentID); err != nil {
+			recordAuthDecision(r.Context(), "jwt", "failure")
+			s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "assignment_mismatch", issuerPresent)
+			respondError(w, r, http.StatusUnauthorized, err.Error())
+			return "", false
+		}
+	}
+	return projectID, true
+}
+
+// withRunTokenIdentity puts the run the token names, and its claim, on the
+// request's context.
+func withRunTokenIdentity(ctx context.Context, r *http.Request, claims *straitcrypto.RunTokenClaims, projectID string) context.Context {
+	subject := claims.Subject
+	sdkVersion := strings.TrimSpace(r.Header.Get("X-Sdk-Version"))
+	sdkCaps := resolveSDKCapabilities(sdkVersion)
+	ctx = context.WithValue(ctx, ctxRunIDKey, subject)
+	ctx = context.WithValue(ctx, ctxRunAttemptKey, claims.Attempt)
+	ctx = context.WithValue(ctx, ctxRunClaimKey, claims.Claim)
+	// The store checks the claim again in the statement that writes, which
+	// is what orders a write against a reclaim.
+	ctx = store.WithRunClaim(ctx, subject, claims.Claim)
+	ctx = context.WithValue(ctx, ctxSDKVersionKey, sdkVersion)
+	ctx = context.WithValue(ctx, ctxSDKCapabilitiesKey, sdkCaps)
+	ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
+	ctx = context.WithValue(ctx, ctxActorTypeKey, "run_token")
+	ctx = context.WithValue(ctx, ctxActorIDKey, "run:"+subject)
+	return ctx
 }
 
 func runTokenIssuerPresent(tokenString string) bool {
