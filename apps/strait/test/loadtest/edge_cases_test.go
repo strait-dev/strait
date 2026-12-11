@@ -125,7 +125,7 @@ func TestEdge_InvalidSDKToken(t *testing.T) {
 }
 
 func TestEdge_ValidationErrors(t *testing.T) {
-	newProject(t)
+	projectID := newProject(t)
 
 	type invalidReq struct {
 		method string
@@ -136,7 +136,8 @@ func TestEdge_ValidationErrors(t *testing.T) {
 	invalidRequests := []invalidReq{
 		{"POST", "/v1/jobs/", `{}`},
 		{"POST", "/v1/jobs/", `{"name":"no-slug"}`},
-		{"POST", "/v1/jobs/", `{"project_id":"p","name":"n","slug":"s"}`},
+		// No endpoint_url.
+		{"POST", "/v1/jobs/", fmt.Sprintf(`{"project_id":%q,"name":"n","slug":"s"}`, projectID)},
 		{"POST", "/v1/workflows/", `{}`},
 		{"POST", "/v1/roles", `{}`},
 		{"POST", "/v1/environments/", `{}`},
