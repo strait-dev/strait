@@ -11,6 +11,8 @@ import (
 )
 
 func TestMetricsCollectorRecordsWriteErrors(t *testing.T) {
+	t.Parallel()
+
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
 		OutputDir: t.TempDir(),
 		Interval:  time.Hour,

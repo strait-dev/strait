@@ -569,19 +569,19 @@ func TestReadStream(t *testing.T) {
 }
 
 func capacityCells() []*cellResult {
-	mk := func(area, binary, config string, round int, max float64, p99 float64, note string) *cellResult {
-		cr := cellOf(area, binary, max, p99)
+	mk := func(area, binary, config string, round int, maxLoad, p99 float64, note string) *cellResult {
+		cr := cellOf(area, binary, maxLoad, p99)
 		cr.Config = config
 		cr.Round = round
 		cr.Unit = "triggers/s"
 		cr.Kind = "rate"
 		cr.VCPU = 4
 		cr.StatementTrack = "top"
-		cr.MaxUnitsPerSec = max * 0.97
+		cr.MaxUnitsPerSec = maxLoad * 0.97
 		cr.Common.Cost = cost{Units: 100, Statements: 40, Commits: 6, WALBytes: 9000, PostgresCPUMs: 3.5}
 		cr.Common.Values = map[string]float64{"never_started": 0}
 		cr.Common.Latencies["stage_queued_to_claimed"] = lat(p99/4, p99/2)
-		cr.Steps = []stepOut{*cr.Common, {Load: max * 2, Held: false, Why: note}}
+		cr.Steps = []stepOut{*cr.Common, {Load: maxLoad * 2, Held: false, Why: note}}
 		return cr
 	}
 	return []*cellResult{

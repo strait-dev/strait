@@ -512,7 +512,7 @@ func (e *env) closeConns(ctx context.Context) {
 
 // triggerToStart is the latency from each trigger's send to the endpoint's
 // first call, and how many runs never called.
-func (e *env) triggerToStart(samples []sample) ([]time.Duration, int) {
+func (e *env) triggerToStart(samples []sample) (delays []time.Duration, unstarted int) {
 	out := make([]time.Duration, 0, len(samples))
 	missing := 0
 	for _, s := range samples {

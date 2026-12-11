@@ -74,7 +74,7 @@ func startProfiler(ctx context.Context, cfg Config) *profiler {
 
 // finish waits for the CPU profile, which runs at most CPUSeconds past its
 // start, takes the instant profiles and lists the functions of each.
-func (p *profiler) finish(ctx context.Context, notes []string) ([]Profile, []string) {
+func (p *profiler) finish(ctx context.Context, notes []string) (profiles []Profile, allNotes []string) {
 	// The CPU capture may still be running when the window closes; let it end,
 	// because cutting it short would lose the profile.
 	p.wg.Wait()

@@ -14,6 +14,8 @@ import (
 )
 
 func TestTenantSimulator_TimeOfDayMultiplierUsesConfiguredTrough(t *testing.T) {
+	t.Parallel()
+
 	sim := NewTenantSimulator(TenantSimulatorConfig{
 		PeakHourUTC:   14,
 		TroughHourUTC: 4,
@@ -36,6 +38,8 @@ func TestTenantSimulator_TimeOfDayMultiplierUsesConfiguredTrough(t *testing.T) {
 }
 
 func TestTenantSimulator_RunWaitsForInFlightTriggers(t *testing.T) {
+	t.Parallel()
+
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	started := make(chan struct{})

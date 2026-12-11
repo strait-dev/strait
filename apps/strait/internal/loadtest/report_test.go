@@ -16,6 +16,8 @@ import (
 )
 
 func TestReportGenerator_EmptyInput(t *testing.T) {
+	t.Parallel()
+
 	inputDir := t.TempDir()
 	outputDir := t.TempDir()
 
@@ -62,6 +64,8 @@ func TestReportGenerator_EmptyInput(t *testing.T) {
 }
 
 func TestReportGenerator_WithThroughputData(t *testing.T) {
+	t.Parallel()
+
 	inputDir := t.TempDir()
 	outputDir := t.TempDir()
 
@@ -130,6 +134,8 @@ func TestReportGenerator_WithThroughputData(t *testing.T) {
 }
 
 func TestReportGenerator_BuildSummary(t *testing.T) {
+	t.Parallel()
+
 	rg := &ReportGenerator{}
 
 	tests := []struct {
@@ -188,6 +194,7 @@ func TestReportGenerator_BuildSummary(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			summary := rg.buildSummary(tt.report)
 			assert.Equal(t, tt.
 				wantVerdict,
@@ -210,6 +217,8 @@ func TestReportGenerator_BuildSummary(t *testing.T) {
 }
 
 func TestReportGenerator_DiffReport(t *testing.T) {
+	t.Parallel()
+
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 	outputDir := t.TempDir()
@@ -220,7 +229,7 @@ func TestReportGenerator_DiffReport(t *testing.T) {
 
 	writeJSON := func(dir, filename string, v any) {
 		data, _ := json.MarshalIndent(v, "", "  ")
-		os.WriteFile(filepath.Join(dir, filename), data, 0o644)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, filename), data, 0o644))
 	}
 
 	writeJSON(dirA, "throughput_ceiling.json", throughputA)
@@ -270,6 +279,8 @@ func TestReportGenerator_DiffReport(t *testing.T) {
 }
 
 func TestMetricsCollector_StartStop(t *testing.T) {
+	t.Parallel()
+
 	outputDir := t.TempDir()
 
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
@@ -290,6 +301,8 @@ func TestMetricsCollector_StartStop(t *testing.T) {
 }
 
 func TestMetricsCollector_CollectsGoMetrics(t *testing.T) {
+	t.Parallel()
+
 	outputDir := t.TempDir()
 
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
@@ -334,6 +347,8 @@ func TestMetricsCollector_CollectsGoMetrics(t *testing.T) {
 }
 
 func TestMetricsCollector_FileRotation(t *testing.T) {
+	t.Parallel()
+
 	outputDir := t.TempDir()
 
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
@@ -377,6 +392,8 @@ func TestMetricsCollector_FileRotation(t *testing.T) {
 }
 
 func TestMetricsCollector_Snapshots(t *testing.T) {
+	t.Parallel()
+
 	outputDir := t.TempDir()
 
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
@@ -421,6 +438,8 @@ func TestMetricsCollector_Snapshots(t *testing.T) {
 }
 
 func TestLatencyTracker_ReservoirSampling(t *testing.T) {
+	t.Parallel()
+
 	lt := newLatencyTracker()
 
 	// Record more than reservoirSize samples
@@ -458,6 +477,8 @@ func TestLatencyTracker_ReservoirSampling(t *testing.T) {
 }
 
 func TestLatencyTracker_Empty(t *testing.T) {
+	t.Parallel()
+
 	lt := newLatencyTracker()
 
 	assert.Equal(t, time.Duration(0), lt.percentile(50))
@@ -465,6 +486,8 @@ func TestLatencyTracker_Empty(t *testing.T) {
 }
 
 func TestLatencyTracker_SingleSample(t *testing.T) {
+	t.Parallel()
+
 	lt := newLatencyTracker()
 	lt.record(42 * time.Millisecond)
 

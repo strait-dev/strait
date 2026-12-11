@@ -34,6 +34,7 @@ func TestGRPCTransportCredentials_AllowsPlaintextOnlyForLoopbackOrOverride(t *te
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			creds := grpcTransportCredentials(tt.cfg)
 			require.Equal(t, tt.want, creds.Info().SecurityProtocol)
 		})
@@ -56,7 +57,7 @@ func TestTestServer_BindsLoopbackAndRequiresSignature(t *testing.T) {
 		"0.0.0.0") || strings.HasPrefix(srv.Addr(), "[::]"))
 
 	client := &http.Client{Timeout: 5 * time.Second}
-	unsignedReq, err := http.NewRequest(http.MethodPost, srv.URL("/fast-echo"), strings.NewReader(`{"unsigned":true}`))
+	unsignedReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL("/fast-echo"), strings.NewReader(`{"unsigned":true}`))
 	require.NoError(t,
 
 		err)
@@ -77,7 +78,7 @@ func TestTestServer_BindsLoopbackAndRequiresSignature(t *testing.T) {
 
 	body := []byte(`{"signed":true}`)
 	ts, sig := SignStraitDispatch(secret, body)
-	signedReq, err := http.NewRequest(http.MethodPost, srv.URL("/fast-echo"), strings.NewReader(string(body)))
+	signedReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL("/fast-echo"), strings.NewReader(string(body)))
 	require.NoError(t,
 
 		err)
@@ -98,6 +99,7 @@ func TestTestServer_BindsLoopbackAndRequiresSignature(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // it swaps the package random source
 func TestGenerateLoadTestSecretPanicsWhenCryptoRandomFails(t *testing.T) {
 	orig := loadtestRandRead
 	loadtestRandRead = func([]byte) (int, error) {
@@ -114,6 +116,8 @@ func TestGenerateLoadTestSecretPanicsWhenCryptoRandomFails(t *testing.T) {
 }
 
 func TestGenerateLoadTestSecretUsesCryptoRandomLength(t *testing.T) {
+	t.Parallel()
+
 	secret := generateLoadTestSecret()
 	require.True(t, strings.HasPrefix(secret,
 		"loadtest_",
@@ -132,6 +136,7 @@ func TestValidateLoadTestEndpointURLRejectsWildcardHosts(t *testing.T) {
 	}
 	for _, endpointURL := range tests {
 		t.Run(endpointURL, func(t *testing.T) {
+			t.Parallel()
 			require.Error(t, validateLoadTestEndpointURL(endpointURL))
 		})
 	}
@@ -147,6 +152,7 @@ func TestValidateLoadTestEndpointURLAllowsLoopbackAndRemoteHosts(t *testing.T) {
 	}
 	for _, endpointURL := range tests {
 		t.Run(endpointURL, func(t *testing.T) {
+			t.Parallel()
 			require.NoError(t,
 
 				validateLoadTestEndpointURL(endpointURL))

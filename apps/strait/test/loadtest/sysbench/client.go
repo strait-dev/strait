@@ -221,7 +221,7 @@ func (c *client) createJob(ctx context.Context, spec jobSpec) (string, error) {
 }
 
 // triggerJob triggers one run and returns its id and the status code.
-func (c *client) triggerJob(ctx context.Context, project, jobID string) (string, int, error) {
+func (c *client) triggerJob(ctx context.Context, project, jobID string) (runID string, httpStatus int, err error) {
 	var run idResponse
 	status, err := c.do(ctx, http.MethodPost, "/v1/jobs/"+jobID+"/trigger", project,
 		map[string]any{"payload": map[string]any{"bench": true}}, &run)

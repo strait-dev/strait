@@ -109,7 +109,7 @@ func TestQuickValidation(t *testing.T) {
 	t.Logf("total operations: %d", result.TotalOperations)
 	t.Logf("total errors: %d", result.TotalErrors)
 	t.Logf("duration: %s", result.Duration)
-	assert.NoError(t, h.WriteResult("quick_validation.json",
+	require.NoError(t, h.WriteResult("quick_validation.json",
 
 		result))
 	assert.GreaterOrEqual(t,
@@ -209,7 +209,8 @@ func TestConcurrencyCeiling(t *testing.T) {
 func TestProductionSimulation(t *testing.T) {
 	tenantCount := 500
 	if v := os.Getenv("LOADTEST_TENANTS"); v != "" {
-		fmt.Sscanf(v, "%d", &tenantCount)
+		_, err := fmt.Sscanf(v, "%d", &tenantCount)
+		require.NoError(t, err, "LOADTEST_TENANTS is a number")
 	}
 
 	duration := 4 * time.Hour
@@ -303,7 +304,7 @@ func TestBreakingPoint(t *testing.T) {
 				TimeOfDayCurve: false, // Disable for consistent measurement
 				Duration:       30 * time.Minute,
 			},
-			func(ctx context.Context, tenant loadtest.TenantProfile, jobType string) error {
+			func(ctx context.Context, tenant loadtest.TenantProfile, _ string) error {
 				return h.TriggerJob(ctx, tenant.ID, testutil.ID("loadtest-fast-echo"), map[string]any{
 					"tenant":    tenant.ID,
 					"timestamp": time.Now().UnixMilli(),
@@ -339,7 +340,7 @@ func TestBreakingPoint(t *testing.T) {
 	}
 
 	result.MaxTenants = maxTenants
-	assert.NoError(t, h.WriteResult("breaking_point.json",
+	require.NoError(t, h.WriteResult("breaking_point.json",
 
 		result))
 
@@ -369,7 +370,8 @@ func TestEndurance(t *testing.T) {
 	}
 
 	if v := os.Getenv("LOADTEST_TARGET_RATE"); v != "" {
-		fmt.Sscanf(v, "%d", &targetRate)
+		_, err := fmt.Sscanf(v, "%d", &targetRate)
+		require.NoError(t, err, "LOADTEST_TARGET_RATE is a number")
 	}
 
 	h := setupHarness(t)
@@ -531,10 +533,10 @@ func TestTestServerEndpoints(t *testing.T) {
 			var err error
 
 			if ep.method == "POST" {
-				req, err = http.NewRequest(http.MethodPost, url, bytes.NewBufferString(ep.body))
+				req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewBufferString(ep.body))
 				req.Header.Set("Content-Type", "application/json")
 			} else {
-				req, err = http.NewRequest(http.MethodGet, url, nil)
+				req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
 			}
 			require.NoError(t, err)
 
@@ -664,7 +666,8 @@ func TestEnduranceWeekend(t *testing.T) {
 		}
 	}
 	if v := os.Getenv("LOADTEST_TARGET_RATE"); v != "" {
-		fmt.Sscanf(v, "%d", &targetRate)
+		_, err := fmt.Sscanf(v, "%d", &targetRate)
+		require.NoError(t, err, "LOADTEST_TARGET_RATE is a number")
 	}
 
 	h := setupHarness(t)

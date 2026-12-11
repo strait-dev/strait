@@ -261,7 +261,7 @@ func TestEdge_DuplicateSlug(t *testing.T) {
 	slug := "dup-slug-" + newID()
 
 	httpDo(t, "POST", "/v1/jobs/", fmt.Sprintf(
-		`{"project_id":"%s","name":"original","slug":"%s","endpoint_url":"https://example.com/orig","max_attempts":1,"timeout_secs":30}`,
+		`{"project_id":%q,"name":"original","slug":%q,"endpoint_url":"https://example.com/orig","max_attempts":1,"timeout_secs":30}`,
 		projectID, slug,
 	), nil)
 

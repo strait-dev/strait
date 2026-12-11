@@ -37,7 +37,7 @@ func seedExecutingRun(t *testing.T, jobID string) (runID, runToken string) {
 
 // seedManyExecutingRuns creates n executing runs and returns parallel slices of
 // (runIDs, runTokens).
-func seedManyExecutingRuns(t *testing.T, jobID string, n int) ([]string, []string) {
+func seedManyExecutingRuns(t *testing.T, jobID string, n int) (runIDs, runTokens []string) {
 	t.Helper()
 	ids := make([]string, n)
 	tokens := make([]string, n)
@@ -303,7 +303,7 @@ func TestSDK_Spawn(t *testing.T) {
 	// Child job that gets spawned — must exist before spawn call
 	childSlug := "child-" + newID()
 	httpDo(t, "POST", "/v1/jobs/", fmt.Sprintf(
-		`{"project_id":"%s","name":"child-%s","slug":"%s","endpoint_url":"https://example.com/child","max_attempts":1,"timeout_secs":30}`,
+		`{"project_id":%q,"name":"child-%s","slug":%q,"endpoint_url":"https://example.com/child","max_attempts":1,"timeout_secs":30}`,
 		projectID, childSlug, childSlug,
 	), nil)
 

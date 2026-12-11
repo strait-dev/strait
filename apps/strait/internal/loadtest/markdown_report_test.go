@@ -14,6 +14,8 @@ import (
 )
 
 func TestWriteMarkdownReport_CreatesFileWithMetrics(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	finished := time.Date(2026, 4, 12, 10, 30, 0, 0, time.UTC)
 	started := finished.Add(-15 * time.Minute)
@@ -61,6 +63,8 @@ func TestWriteMarkdownReport_CreatesFileWithMetrics(t *testing.T) {
 }
 
 func TestWriteMarkdownReport_ZeroValuesRenderNA(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path, err := WriteMarkdownReport(dir, MarkdownSummary{Scenario: "empty"})
 	require.NoError(t,
@@ -77,6 +81,8 @@ func TestWriteMarkdownReport_ZeroValuesRenderNA(t *testing.T) {
 }
 
 func TestSafeFilename(t *testing.T) {
+	t.Parallel()
+
 	cases := map[string]string{
 		"simple":        "simple",
 		"with spaces":   "with_spaces",
@@ -89,6 +95,8 @@ func TestSafeFilename(t *testing.T) {
 }
 
 func TestNewScenarioRegistry(t *testing.T) {
+	t.Parallel()
+
 	names := map[string]bool{}
 	for _, s := range AllScenarios() {
 		names[s.Name] = true

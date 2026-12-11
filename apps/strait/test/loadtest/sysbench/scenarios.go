@@ -241,7 +241,7 @@ func runSlowEndpoint(ctx context.Context, e *env, res *result) error {
 		Samples: all, Requests: slow.Requests + fast.Requests, Started: slow.Started, Ended: slow.Ended,
 		Codes: map[string]int{},
 	}
-	for _, o := range []attackOut{slow, fast} {
+	for _, o := range []*attackOut{&slow, &fast} {
 		for code, n := range o.Codes {
 			merged.Codes[code] += n
 		}

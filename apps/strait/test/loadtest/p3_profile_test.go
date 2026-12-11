@@ -95,7 +95,7 @@ func TestP3HotPathProfile(t *testing.T) {
 
 // saveProfile fetches one pprof profile from the server and writes it to path.
 func (s *p0Stack) saveProfile(path, endpoint string) error {
-	req, err := http.NewRequest(http.MethodGet, s.URL+"/debug/pprof/"+endpoint, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.URL+"/debug/pprof/"+endpoint, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("build profile request %s: %w", endpoint, err)
 	}

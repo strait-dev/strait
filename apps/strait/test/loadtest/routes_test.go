@@ -125,7 +125,7 @@ func queueRun(jobID, projectID string, i int) *domain.JobRun {
 // runs. Consumers keep polling after want is reached until queueQuietPolls
 // empty polls in a row, so a run dequeued twice after the last distinct run is
 // still counted.
-func dequeueAll(t *testing.T, want int) (int, int, time.Duration) {
+func dequeueAll(t *testing.T, want int) (received, dups int, took time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), queueDequeueTimeout)
 	defer cancel()
@@ -163,7 +163,8 @@ func dequeueAll(t *testing.T, want int) (int, int, time.Duration) {
 				}
 				mu.Lock()
 				quiet = 0
-				for _, r := range runs {
+				for i := range runs {
+					r := &runs[i]
 					if _, dup := seen[r.ID]; dup {
 						duplicates++
 						continue

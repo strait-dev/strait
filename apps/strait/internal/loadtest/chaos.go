@@ -180,7 +180,7 @@ func runEventFloodEventsFromEnv() int64 {
 }
 
 var listDockerContainerNames = func() ([]string, error) {
-	out, err := exec.Command("docker", "ps", "--format", "{{.Names}}").Output() //nolint:gosec // arguments are fixed
+	out, err := exec.Command("docker", "ps", "--format", "{{.Names}}").Output()
 	if err != nil {
 		return nil, fmt.Errorf("docker ps failed: %w", err)
 	}
@@ -244,18 +244,6 @@ func chaosCleanupContext() (context.Context, context.CancelFunc) {
 // millions of rows after the scenario's own context ends.
 func runEventFloodCleanupContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 20*time.Minute)
-}
-
-func (ce *ChaosEngine) findPostgresContainer() (string, error) {
-	return findContainer("postgres")
-}
-
-func (ce *ChaosEngine) findRedisContainer() (string, error) {
-	return findContainer("redis")
-}
-
-func (ce *ChaosEngine) findStraitContainer() (string, error) {
-	return findContainer("strait")
 }
 
 // AllChaosScenarios returns the defined chaos scenarios.
@@ -404,6 +392,18 @@ func (ce *ChaosEngine) RunScenario(ctx context.Context, scenario ChaosScenario) 
 		result.Verdict = "FAIL"
 	}
 	return result
+}
+
+func (ce *ChaosEngine) findPostgresContainer() (string, error) {
+	return findContainer("postgres")
+}
+
+func (ce *ChaosEngine) findRedisContainer() (string, error) {
+	return findContainer("redis")
+}
+
+func (ce *ChaosEngine) findStraitContainer() (string, error) {
+	return findContainer("strait")
 }
 
 func (ce *ChaosEngine) runChaosAction(ctx context.Context, name string) error {
@@ -676,7 +676,7 @@ const maxPoolExhaustionConns = 1000
 
 func (ce *ChaosEngine) chaosPoolExhaustion(ctx context.Context) error {
 	if ce.harness.Pool == nil {
-		return fmt.Errorf("no database pool available")
+		return errors.New("no database pool available")
 	}
 	dsn := ce.harness.Config.DatabaseURL
 
@@ -757,7 +757,7 @@ func randomSuffix() (string, error) {
 
 func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 	if ce.harness.Pool == nil {
-		return fmt.Errorf("no database pool available")
+		return errors.New("no database pool available")
 	}
 
 	suffix, err := randomSuffix()
@@ -923,7 +923,7 @@ func parseDiskFree(out string) (size, free int64, err error) {
 }
 
 func dockerOutput(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput() //nolint:gosec // fixed commands against exact chaos stack containers
+	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("docker %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
@@ -996,7 +996,7 @@ func giveDiskBack(ctx context.Context, postgres string) error {
 // holds it, gives the space back, and then reads every table and index.
 func (ce *ChaosEngine) chaosDiskFull(ctx context.Context) error {
 	if ce.harness.Pool == nil {
-		return fmt.Errorf("no database pool available")
+		return errors.New("no database pool available")
 	}
 	postgres, err := ce.findPostgresContainer()
 	if err != nil {
@@ -1112,7 +1112,7 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 	// time-dependent components (cron scheduling, retention, budget enforcement)
 	// handle future timestamps gracefully without panicking or corrupting data.
 	if ce.harness.Pool == nil {
-		return fmt.Errorf("no database pool available for clock skew simulation")
+		return errors.New("no database pool available for clock skew simulation")
 	}
 
 	ce.markFaultStart()
@@ -1274,7 +1274,7 @@ func (ce *ChaosEngine) chaosCascadingFailure(ctx context.Context) error {
 	return nil
 }
 
-func (ce *ChaosEngine) runTrafficSpike(ctx context.Context, duration, interval time.Duration) (int64, int64, error) {
+func (ce *ChaosEngine) runTrafficSpike(ctx context.Context, duration, interval time.Duration) (attempted, succeeded int64, err error) {
 	if duration <= 0 {
 		return 0, 0, errors.New("traffic spike duration must be positive")
 	}
@@ -1352,7 +1352,7 @@ const (
 
 func (ce *ChaosEngine) chaosAdvisoryLockHold(ctx context.Context) error {
 	if ce.harness.Pool == nil {
-		return fmt.Errorf("no database pool available")
+		return errors.New("no database pool available")
 	}
 	dsn := ce.harness.Config.DatabaseURL
 	cleanupCtx, cleanupCancel := chaosCleanupContext()

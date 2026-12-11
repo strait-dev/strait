@@ -12,6 +12,8 @@ import (
 )
 
 func TestRampEngine_MarksBreakingStep(t *testing.T) {
+	t.Parallel()
+
 	engine := NewRampEngine(RampConfig{
 		Mode:         RampConcurrency,
 		StartRate:    1,

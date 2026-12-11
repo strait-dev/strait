@@ -1936,6 +1936,10 @@ linters:
           - mnd
           - nestif
           - unparam
+      # The load suites drive one running server and its database, which each
+      # test owns while it runs, so they run one at a time.
+      - path: ^(test/loadtest/[^/]+_test\.go|internal/loadtest/loadtest_test\.go)$
+        linters: [paralleltest, tparallel]
       # The module table reads best as literal names and directories.
       - path: internal/depguardcheck/model\.go
         linters: [goconst]

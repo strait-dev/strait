@@ -227,7 +227,8 @@ func (cfg *configReport) trim() {
 		small := *c
 		small.Common = nil
 		small.Steps = make([]stepOut, len(c.Steps))
-		for i, step := range c.Steps {
+		for i := range c.Steps {
+			step := c.Steps[i]
 			step.Codes = nil
 			step.Latencies = maps.Clone(step.Latencies)
 			maps.DeleteFunc(step.Latencies, func(name string, _ latency) bool { return !slices.Contains(reportLatencies, name) })
@@ -314,7 +315,7 @@ func representative(rounds []*cellResult) *cellResult {
 
 // noisyColumn reports whether the rounds of a column disagree by more than 2x in
 // the maximum load, or in the p99 of the primary latency at the common load.
-func noisyColumn(rounds []*cellResult) (bool, string) {
+func noisyColumn(rounds []*cellResult) (noisy bool, reason string) {
 	good := usableRounds(rounds)
 	if len(good) < 2 {
 		return false, ""
@@ -427,7 +428,7 @@ func chartRows(ar *areaReport) []chartRow {
 }
 
 // usable reports whether a cell produced figures that can be compared.
-func usable(c *cellResult) (bool, string) {
+func usable(c *cellResult) (valid bool, reason string) {
 	switch {
 	case c == nil:
 		return false, "not run"
@@ -695,8 +696,8 @@ func figuresFor(area string) []figure {
 		}},
 		figure{"Endpoint circuits open (a cell with any is invalid)", "open_circuits", func(c *cellResult) (float64, bool) {
 			n := 0
-			for _, s := range c.Steps {
-				n = max(n, s.OpenCircuits)
+			for i := range c.Steps {
+				n = max(n, c.Steps[i].OpenCircuits)
 			}
 			return float64(n), true
 		}},
@@ -756,8 +757,8 @@ func brokenAt(c *cellResult) string {
 		return why
 	}
 	//nolint:nilaway // usable is false for a nil cell
-	for _, s := range c.Steps {
-		if !s.Held {
+	for i := range c.Steps {
+		if s := &c.Steps[i]; !s.Held {
 			return fmt.Sprintf("%g: %s", s.Load, s.Why)
 		}
 	}

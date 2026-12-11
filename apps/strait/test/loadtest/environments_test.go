@@ -166,14 +166,14 @@ func TestEnvironments_NestedInheritance(t *testing.T) {
 
 	parentSlug := "parent-" + newID()
 	parentResp := httpDo(t, "POST", "/v1/environments/", fmt.Sprintf(
-		`{"project_id":"%s","name":"parent","slug":"%s","variables":{"BASE_URL":"https://api.example.com","LOG_LEVEL":"info"}}`,
+		`{"project_id":%q,"name":"parent","slug":%q,"variables":{"BASE_URL":"https://api.example.com","LOG_LEVEL":"info"}}`,
 		projectID, parentSlug,
 	), nil)
 	parentID := parentResp["id"].(string)
 
 	childSlug := "child-" + newID()
 	childResp := httpDo(t, "POST", "/v1/environments/", fmt.Sprintf(
-		`{"project_id":"%s","name":"child","slug":"%s","parent_id":"%s","variables":{"LOG_LEVEL":"debug","DB_HOST":"localhost"}}`,
+		`{"project_id":%q,"name":"child","slug":%q,"parent_id":%q,"variables":{"LOG_LEVEL":"debug","DB_HOST":"localhost"}}`,
 		projectID, childSlug, parentID,
 	), nil)
 	childID := childResp["id"].(string)

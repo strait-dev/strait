@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -151,6 +152,7 @@ func p0ServerBinary(t *testing.T) string {
 			p0BinaryPath = bin
 			return
 		}
+		//nolint:usetesting // the binary is shared by every test of the run, and TestMain removes it
 		dir, err := os.MkdirTemp("", "strait-p0-bin-")
 		if err != nil {
 			p0BinaryErr = fmt.Errorf("create binary dir: %w", err)
@@ -158,7 +160,7 @@ func p0ServerBinary(t *testing.T) string {
 		}
 		p0BinaryDir = dir
 		p0BinaryPath = filepath.Join(dir, "strait")
-		cmd := exec.Command("go", "build", "-o", p0BinaryPath, "./cmd/strait")
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-o", p0BinaryPath, "./cmd/strait")
 		cmd.Dir = filepath.Join("..", "..")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -184,7 +186,9 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 	logFile, err := os.Create(logPath)
 	require.NoError(t, err)
 
-	cmd := exec.Command(bin)
+	// The test's cleanup stops the server gracefully; a context that ended
+	// with the test would kill it first.
+	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), bin)
 	cmd.Env = p0ServerEnv(port, extraEnv...)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -242,7 +246,7 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 func p0ServerEnv(port int, extraEnv ...map[string]string) []string {
 	settings := map[string]string{
 		"MODE":                        "all",
-		"PORT":                        fmt.Sprintf("%d", port),
+		"PORT":                        strconv.Itoa(port),
 		"STRAIT_ENV":                  "development",
 		"LOG_LEVEL":                   "warn",
 		"DATABASE_URL":                testEnv.DB.ConnStr,
@@ -274,7 +278,11 @@ func p0ServerEnv(port int, extraEnv ...map[string]string) []string {
 }
 
 func (s *p0Stack) healthy() bool {
-	resp, err := s.client.Get(s.URL + "/health")
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.URL+"/health", http.NoBody)
+	if err != nil {
+		return false
+	}
+	resp, err := s.client.Do(req)
 	if err != nil {
 		return false
 	}
@@ -284,29 +292,29 @@ func (s *p0Stack) healthy() bool {
 }
 
 // do sends an authenticated request to the server and decodes the JSON reply.
-func (s *p0Stack) do(t *testing.T, method, path string, body any, out any) {
+func (s *p0Stack) do(t *testing.T, method, path string, body, out any) {
 	t.Helper()
 	require.NoError(t, s.doErr(method, path, body, out))
 }
 
 // doErr is do for goroutines, where require must not be called.
-func (s *p0Stack) doErr(method, path string, body any, out any) error {
+func (s *p0Stack) doErr(method, path string, body, out any) error {
 	return s.send(method, path, body, out, true)
 }
 
 // doUnscopedErr sends the request without X-Project-Id, so the server does
 // not wrap it in a per-request RLS transaction. The recorded baseline was
 // measured this way (docs/v2/research/10-baseline.md).
-func (s *p0Stack) doUnscopedErr(method, path string, body any, out any) error {
+func (s *p0Stack) doUnscopedErr(method, path string, body, out any) error {
 	return s.send(method, path, body, out, false)
 }
 
-func (s *p0Stack) send(method, path string, body any, out any, projectScoped bool) error {
+func (s *p0Stack) send(method, path string, body, out any, projectScoped bool) error {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("marshal %s %s: %w", method, path, err)
 	}
-	req, err := http.NewRequest(method, s.URL+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(context.Background(), method, s.URL+path, bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("build %s %s: %w", method, path, err)
 	}
@@ -421,7 +429,7 @@ func (s *p0Stack) attackPath(t *testing.T, path string, load p0Load) attackResul
 	for r := range attacker.Attack(targeter, pacer, load.Duration, load.Name) {
 		metrics.Add(r)
 		res.Requests++
-		res.Codes[fmt.Sprintf("%d", r.Code)]++
+		res.Codes[strconv.FormatUint(uint64(r.Code), 10)]++
 		if r.Code != http.StatusCreated && r.Code != http.StatusOK {
 			res.Failures++
 			if res.FirstError == nil {
@@ -447,7 +455,7 @@ func (s *p0Stack) attackPath(t *testing.T, path string, load p0Load) attackResul
 // startLatencies waits until every sampled run reached the endpoint or the
 // timeout passed, then returns the trigger to start latency of each started
 // run and the count of runs that never started.
-func (s *p0Stack) startLatencies(samples []triggerSample, timeout time.Duration) ([]time.Duration, int) {
+func (s *p0Stack) startLatencies(samples []triggerSample, timeout time.Duration) (startDelays []time.Duration, unstarted int) {
 	deadline := time.Now().Add(timeout)
 	for s.Endpoint.countStarted(samples) < len(samples) && time.Now().Before(deadline) {
 		time.Sleep(p0PollInterval)
@@ -581,7 +589,8 @@ func (r *startRecorder) startedBetween(samples []triggerSample, from, to time.Ti
 
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())

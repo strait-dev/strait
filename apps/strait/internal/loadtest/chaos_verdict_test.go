@@ -337,7 +337,7 @@ func TestSummarizeOutcomes(t *testing.T) {
 
 	faultStart := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	faultCleared := faultStart.Add(30 * time.Second)
-	at := func(d time.Duration) time.Time { return faultStart.Add(d) }
+	at := faultStart.Add
 
 	t.Run("DUR-098 a run with no row or no terminal state counts as lost", func(t *testing.T) {
 		t.Parallel()
@@ -402,7 +402,7 @@ func TestDUR098_DispatchLedgerCountsDeliveriesPerRun(t *testing.T) {
 	ts := NewTestServer(0, WithUnsignedDispatch())
 	handler := ts.srv.Handler
 	deliver := func(runID string) {
-		req := httptest.NewRequest(http.MethodPost, "/fast-echo", strings.NewReader(`{}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/fast-echo", strings.NewReader(`{}`))
 		req.Header.Set("X-Run-Id", runID)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)

@@ -387,7 +387,7 @@ func TestJobs_ListDependencies(t *testing.T) {
 	for range 5 {
 		depJobID := seedJob(t, projectID)
 		httpDo(t, "POST", "/v1/jobs/"+jobID+"/dependencies",
-			fmt.Sprintf(`{"depends_on_job_id":"%s"}`, depJobID), nil)
+			fmt.Sprintf(`{"depends_on_job_id":%q}`, depJobID), nil)
 	}
 
 	tgt := newTargeter("GET", "/v1/jobs/"+jobID+"/dependencies", nil)
@@ -493,7 +493,7 @@ func TestJobs_DeleteDependency(t *testing.T) {
 	depIDs := make([]string, baselineRequests())
 	for i := range depIDs {
 		dependsOnJobID := seedJob(t, projectID)
-		resp := httpDo(t, "POST", "/v1/jobs/"+jobID+"/dependencies", fmt.Sprintf(`{"depends_on_job_id":"%s"}`, dependsOnJobID), nil)
+		resp := httpDo(t, "POST", "/v1/jobs/"+jobID+"/dependencies", fmt.Sprintf(`{"depends_on_job_id":%q}`, dependsOnJobID), nil)
 		depID, ok := resp["id"].(string)
 		require.False(t, !ok ||
 			depID ==

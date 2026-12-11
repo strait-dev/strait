@@ -273,7 +273,7 @@ func TestWorkflows_ListWorkflowRuns(t *testing.T) {
 	wfID := seedWorkflow(t, projectID)
 	for range 10 {
 		httpDo(t, "POST", "/v1/workflows/"+wfID+"/trigger",
-			fmt.Sprintf(`{"payload":{"id":"%s"}}`, newID()), nil)
+			fmt.Sprintf(`{"payload":{"id":%q}}`, newID()), nil)
 	}
 
 	tgt := newTargeter("GET", "/v1/workflows/"+wfID+"/runs", nil)
@@ -301,7 +301,7 @@ func TestWorkflows_ListWorkflowRunsByProject(t *testing.T) {
 		wfID := seedWorkflow(t, projectID)
 		for range 5 {
 			httpDo(t, "POST", "/v1/workflows/"+wfID+"/trigger",
-				fmt.Sprintf(`{"payload":{"id":"%s"}}`, newID()), nil)
+				fmt.Sprintf(`{"payload":{"id":%q}}`, newID()), nil)
 		}
 	}
 

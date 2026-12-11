@@ -38,7 +38,7 @@ type stepBody struct {
 }
 
 // stepCalls indexes the endpoint's recorded calls by workflow run and step.
-func (e *env) stepCalls() (map[stepKey]call, int) {
+func (e *env) stepCalls() (byStep map[stepKey]call, malformed int) {
 	calls := map[stepKey]call{}
 	unparsed := 0
 	for _, c := range e.endpoint.snapshot() {
@@ -60,7 +60,7 @@ type workflowRun struct {
 
 // startWorkflowRuns triggers count runs of a workflow from a bounded pool and
 // returns the ones the engine accepted.
-func (e *env) startWorkflowRuns(ctx context.Context, project, workflowID, prefix string, count int) ([]workflowRun, int) {
+func (e *env) startWorkflowRuns(ctx context.Context, project, workflowID, prefix string, count int) (started []workflowRun, refused int) {
 	var mu sync.Mutex
 	runs := make([]workflowRun, 0, count)
 	failed := 0

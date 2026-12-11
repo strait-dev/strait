@@ -108,7 +108,7 @@ func (e *endpoint) close(ctx context.Context) {
 }
 
 // parsePath reads /delay/<ms>/<tag>.
-func parsePath(path string) (time.Duration, string) {
+func parsePath(path string) (wait time.Duration, label string) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) < 2 || parts[0] != "delay" {
 		return 0, ""

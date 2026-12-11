@@ -108,6 +108,7 @@ func TestDUR106_ChaosHarnessDatabaseFaultsStayInTheTestDatabase(t *testing.T) {
 	assert.Contains(t, source, "pg_try_advisory_lock($1, k)")
 }
 
+//nolint:paralleltest // it swaps the package docker container lister
 func TestDUR106_FindContainerRequiresExactLoadtestContainerName(t *testing.T) {
 	restore := stubDockerContainerNames(t, []string{
 		"customer-postgres",
@@ -122,6 +123,7 @@ func TestDUR106_FindContainerRequiresExactLoadtestContainerName(t *testing.T) {
 	assert.Equal(t, "strait-postgres", got)
 }
 
+//nolint:paralleltest // it swaps the package docker container lister
 func TestDUR106_FindContainerFailsClosedWhenOnlySubstringMatches(t *testing.T) {
 	restore := stubDockerContainerNames(t, []string{
 		"customer-postgres",
@@ -150,6 +152,7 @@ func TestDUR106_FindContainerUsesExplicitLoadtestOverrideExactly(t *testing.T) {
 	assert.Equal(t, "strait-pr-147-redis", got)
 }
 
+//nolint:paralleltest // it swaps the package docker container lister
 func TestDUR106_FindContainerPropagatesDockerListError(t *testing.T) {
 	want := errors.New("docker unavailable")
 
@@ -184,6 +187,7 @@ func TestDUR106_DiskFullFillsOnlyABoundedLoopImage(t *testing.T) {
 	require.Error(t, err)
 }
 
+//nolint:paralleltest // it swaps the package docker container lister
 func TestDUR104_CascadingFailureFailsClosedWhenRedisMissing(t *testing.T) {
 	restore := stubDockerContainerNames(t, []string{"strait"})
 	defer restore()

@@ -68,7 +68,7 @@ func (l *chaosLedger) acceptedCount() int64 {
 }
 
 // snapshot returns copies of the accepted run IDs and the refusal counts.
-func (l *chaosLedger) snapshot() ([]string, map[string]int64) {
+func (l *chaosLedger) snapshot() (accepted []string, refusals map[string]int64) {
 	if l == nil {
 		return nil, map[string]int64{}
 	}
@@ -139,7 +139,7 @@ func (h *Harness) RunOutcomes(ctx context.Context, runIDs []string) (map[string]
 
 // Healthy reports whether the Strait API answers its health check.
 func (h *Harness) Healthy(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/health", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/health", http.NoBody)
 	if err != nil {
 		return fmt.Errorf("creating health request: %w", err)
 	}
@@ -162,7 +162,7 @@ const reaperCyclesMetric = "strait_reaper_operations_total"
 // ReaperCycles reads the number of reaper leader cycles from the Strait
 // metrics endpoint. It returns 0 before the first cycle.
 func (h *Harness) ReaperCycles(ctx context.Context) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/metrics", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/metrics", http.NoBody)
 	if err != nil {
 		return 0, fmt.Errorf("creating metrics request: %w", err)
 	}
@@ -209,7 +209,7 @@ func parseReaperCycles(r io.Reader) (int64, error) {
 // data frame arrives. Run events reach the stream through Redis pub/sub, so a
 // frame proves the realtime path works end to end.
 func (h *Harness) WaitRunStreamEvent(ctx context.Context, projectID, runID string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/v1/runs/"+runID+"/stream", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/v1/runs/"+runID+"/stream", http.NoBody)
 	if err != nil {
 		return fmt.Errorf("creating stream request: %w", err)
 	}

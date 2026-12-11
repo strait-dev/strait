@@ -38,7 +38,9 @@ const (
 
 // TestP0QuickValidation is the low rate smoke that runs on pull requests.
 //
-// Full tier: LOADTEST_TIER=full go test -tags loadtest,integration -run '^TestP0' ./test/loadtest/
+// The full tier runs with LOADTEST_TIER=full:
+//
+//	LOADTEST_TIER=full go test -tags loadtest,integration -run '^TestP0' ./test/loadtest/
 func TestP0QuickValidation(t *testing.T) {
 	tier := p0TierFromEnv()
 

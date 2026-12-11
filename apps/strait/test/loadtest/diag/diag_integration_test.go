@@ -63,6 +63,8 @@ func startStatsPostgres(t *testing.T) (appDSN, adminDSN string) {
 }
 
 func TestSessionRecordsLockWaitsAndStatementsPerRun(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	appDSN, adminDSN := startStatsPostgres(t)
 
@@ -130,6 +132,8 @@ func TestSessionRecordsLockWaitsAndStatementsPerRun(t *testing.T) {
 }
 
 func TestSessionNotesAMissingStatementsView(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	appDSN, _ := startStatsPostgres(t)
 

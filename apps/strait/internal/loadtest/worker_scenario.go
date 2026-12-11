@@ -15,6 +15,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -142,7 +143,7 @@ func workerScenarioImpl(ctx context.Context, cfg WorkerConfig) (*WorkerScenarioR
 		dispatched atomic.Int64
 		succeeded  atomic.Int64
 		failed     atomic.Int64
-		errors     atomic.Int64
+		errCount   atomic.Int64
 	)
 
 	start := time.Now()
@@ -151,7 +152,7 @@ func workerScenarioImpl(ctx context.Context, cfg WorkerConfig) (*WorkerScenarioR
 	for i := range cfg.WorkerCount {
 		workerID := fmt.Sprintf("loadtest-worker-%04d", i)
 		wg.Add(1)
-		go runWorkerAndDone(ctx, cfg, workerID, &dispatched, &succeeded, &failed, &errors, &wg)
+		go runWorkerAndDone(ctx, cfg, workerID, &dispatched, &succeeded, &failed, &errCount, &wg)
 	}
 
 	wg.Wait()
@@ -167,7 +168,7 @@ func workerScenarioImpl(ctx context.Context, cfg WorkerConfig) (*WorkerScenarioR
 		Dispatched:    total,
 		Succeeded:     succeeded.Load(),
 		Failed:        failed.Load(),
-		Errors:        errors.Load(),
+		Errors:        errCount.Load(),
 		Duration:      elapsed,
 		ThroughputRPS: rps,
 	}, nil
@@ -178,11 +179,11 @@ func runWorkerAndDone(
 	ctx context.Context,
 	cfg WorkerConfig,
 	workerID string,
-	dispatched, succeeded, failed, errors *atomic.Int64,
+	dispatched, succeeded, failed, errCount *atomic.Int64,
 	wg *sync.WaitGroup,
 ) {
 	defer wg.Done()
-	runSimulatedWorker(ctx, cfg, workerID, dispatched, succeeded, failed, errors)
+	runSimulatedWorker(ctx, cfg, workerID, dispatched, succeeded, failed, errCount)
 }
 
 // runSimulatedWorker dials, registers, and processes tasks in a reconnect loop
@@ -192,7 +193,7 @@ func runSimulatedWorker(
 	ctx context.Context,
 	cfg WorkerConfig,
 	workerID string,
-	dispatched, succeeded, failed, errors *atomic.Int64,
+	dispatched, succeeded, failed, errCount *atomic.Int64,
 ) {
 	backoff := 250 * time.Millisecond
 
@@ -212,7 +213,7 @@ func runSimulatedWorker(
 			return
 		default:
 			// Transient error — reconnect with exponential backoff.
-			errors.Add(1)
+			errCount.Add(1)
 			slog.Warn("worker stream error; reconnecting",
 				"worker_id", workerID,
 				"error", streamErr,
@@ -255,7 +256,7 @@ func connectAndStream(
 	if err != nil {
 		return fmt.Errorf("dial %s: %w", cfg.GRPCAddr, err)
 	}
-	defer conn.Close() //nolint:errcheck
+	defer conn.Close()
 
 	client := workerv1.NewWorkerServiceClient(conn)
 
@@ -278,8 +279,8 @@ func connectAndStream(
 				WorkerId:       workerID,
 				Name:           "loadtest-worker",
 				Queues:         []string{cfg.QueueName},
-				SlotsTotal:     int32(cfg.SlotsPerWorker), //nolint:gosec
-				SlotsAvailable: int32(cfg.SlotsPerWorker), //nolint:gosec
+				SlotsTotal:     int32(cfg.SlotsPerWorker),
+				SlotsAvailable: int32(cfg.SlotsPerWorker),
 				SdkVersion:     "loadtest/1.0",
 				SdkLanguage:    "go",
 				Hostname:       "loadtest-host",
@@ -334,7 +335,7 @@ func connectAndStream(
 			if err := stream.Send(&workerv1.WorkerMessage{
 				Payload: &workerv1.WorkerMessage_Heartbeat{
 					Heartbeat: &workerv1.Heartbeat{
-						SlotsAvailable: int32(cfg.SlotsPerWorker), //nolint:gosec
+						SlotsAvailable: int32(cfg.SlotsPerWorker),
 						TimestampUnix:  time.Now().Unix(),
 					},
 				},
@@ -388,7 +389,7 @@ func simulateTask(ctx context.Context, cfg WorkerConfig, ta *workerv1.TaskAssign
 	}
 
 	// Random work duration: 10%–90% of timeout, capped at 10s for load test sanity.
-	fraction := 0.1 + rand.Float64()*0.8 //nolint:gosec
+	fraction := 0.1 + rand.Float64()*0.8
 	workDuration := time.Duration(float64(timeoutSecs) * fraction * float64(time.Second))
 	const defaultMaxWork = 10 * time.Second
 	maxWork := defaultMaxWork
@@ -409,7 +410,7 @@ func simulateTask(ctx context.Context, cfg WorkerConfig, ta *workerv1.TaskAssign
 
 	taskStatus := "success"
 	var errMsg string
-	if rand.Float64() < cfg.FailRate { //nolint:gosec
+	if rand.Float64() < cfg.FailRate {
 		taskStatus = "failed"
 		errMsg = "simulated failure (loadtest)"
 	}
@@ -444,11 +445,8 @@ func isStreamClosedErr(err error) bool {
 	if !ok {
 		return false
 	}
-	switch s.Code() { //nolint:exhaustive // only clean terminal codes should bypass reconnect
-	case codes.OK:
-		return true
-	}
-	return false
+	// Only a clean end of the stream bypasses the reconnect.
+	return s.Code() == codes.OK
 }
 
 const (
@@ -506,8 +504,8 @@ func VerifyStraitDispatchSignature(secret string, body []byte, r *http.Request) 
 // SignStraitDispatch produces Strait dispatch signature header values for the
 // given body. The returned values must be sent as X-Strait-Timestamp and
 // X-Strait-Signature respectively.
-func SignStraitDispatch(secret string, body []byte) (string, string) {
-	ts := fmt.Sprintf("%d", time.Now().Unix())
+func SignStraitDispatch(secret string, body []byte) (timestamp, signature string) {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	payload := append([]byte(ts+"."), body...)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(payload)

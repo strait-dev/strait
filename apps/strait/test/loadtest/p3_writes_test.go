@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -103,7 +104,7 @@ func TestP3WritesPerRun(t *testing.T) {
 	path := cmp.Or(os.Getenv("WRITES_PATH"), "http")
 	var env map[string]string
 	if path == "worker" {
-		env = map[string]string{"GRPC_ALLOW_PLAINTEXT": "true", "GRPC_PORT": fmt.Sprint(freeTCPPort(t)), "GRPC_BIND_ADDR": "127.0.0.1"}
+		env = map[string]string{"GRPC_ALLOW_PLAINTEXT": "true", "GRPC_PORT": strconv.Itoa(freeTCPPort(t)), "GRPC_BIND_ADDR": "127.0.0.1"}
 	}
 	stack := startP0Stack(t, env)
 	sc := newWritesScenario(t, stack, path, env)

@@ -393,7 +393,8 @@ func (cr *cellResult) finish() {
 		first := cr.Steps[0]
 		cr.Common = &first
 	}
-	for _, s := range cr.Steps {
+	for i := range cr.Steps {
+		s := &cr.Steps[i]
 		if s.Held && s.Load >= cr.MaxLoad {
 			cr.MaxLoad = s.Load
 			cr.MaxUnitsPerSec = s.UnitsPerSec
@@ -456,7 +457,8 @@ func runCapacity(ctx context.Context, rawBins []string, only, configs, outDir st
 
 	wanted := strings.Split(configs, ",")
 	for round := 1; round <= max(plan.Rounds, 1); round++ {
-		for idx, a := range areas {
+		for idx := range areas {
+			a := &areas[idx]
 			if round > roundsFor(a.Name, plan.Rounds, plan.Single) {
 				continue
 			}
@@ -474,7 +476,7 @@ func runCapacity(ctx context.Context, rawBins []string, only, configs, outDir st
 						log.Printf("capacity: %s on %s (%s, round %d) is already measured", a.Name, bin.Label, config, round)
 						continue
 					}
-					cr := runCell(ctx, in, a, bin, config, round, logDir, sc)
+					cr := runCell(ctx, in, *a, bin, config, round, logDir, sc)
 					if err := writeCell(outDir, cr); err != nil {
 						return err
 					}
@@ -531,9 +533,9 @@ func selectAreas(only string) ([]area, error) {
 	for name := range strings.SplitSeq(only, ",") {
 		name = strings.TrimSpace(name)
 		found := false
-		for _, a := range all {
-			if a.Name == name {
-				picked = append(picked, a)
+		for i := range all {
+			if all[i].Name == name {
+				picked = append(picked, all[i])
 				found = true
 			}
 		}

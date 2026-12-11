@@ -154,9 +154,9 @@ func failureNotes(r result) []string {
 func buildSummary(results []result) summary {
 	s := summary{}
 	labels := map[string]bool{}
-	for _, r := range results {
-		labels[r.Binary] = true
-		s.VCPU = max(s.VCPU, r.VCPU)
+	for i := range results {
+		labels[results[i].Binary] = true
+		s.VCPU = max(s.VCPU, results[i].VCPU)
 	}
 	s.Binaries = make([]string, 0, len(labels))
 	for l := range labels {
@@ -179,8 +179,8 @@ func buildSummary(results []result) summary {
 		order[sc.Name] = i
 	}
 	byScenario := map[string][]result{}
-	for _, r := range results {
-		byScenario[r.Scenario] = append(byScenario[r.Scenario], r)
+	for i := range results {
+		byScenario[results[i].Scenario] = append(byScenario[results[i].Scenario], results[i])
 	}
 	names := make([]string, 0, len(byScenario))
 	for n := range byScenario {
@@ -211,17 +211,18 @@ func summarizeScenario(name, title string, results []result, binaries []string) 
 	meta := map[string]metricRow{}
 	var rowOrder []string
 	for _, binary := range binaries {
-		for _, r := range results {
+		for i := range results {
+			r := &results[i]
 			if r.Binary != binary {
 				continue
 			}
-			if failed := failureNotes(r); len(failed) > 0 {
+			if failed := failureNotes(*r); len(failed) > 0 {
 				ss.Failed[binary] = append(ss.Failed[binary], failed...)
 				continue
 			}
 			ss.Rounds[binary]++
 			ss.Notes[binary] = append(ss.Notes[binary], r.Notes...)
-			for _, row := range rowsOf(r) {
+			for _, row := range rowsOf(*r) {
 				if _, seen := meta[row.Name]; !seen {
 					meta[row.Name] = row
 					rowOrder = append(rowOrder, row.Name)

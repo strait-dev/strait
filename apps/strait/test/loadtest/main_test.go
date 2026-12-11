@@ -270,8 +270,7 @@ func assertAdmittedSuccessRate(t *testing.T, m vegeta.Metrics, minRate float64) 
 func assertNoServerErrors(t *testing.T, m vegeta.Metrics) {
 	t.Helper()
 	for code := range m.StatusCodes {
-		assert.False(t, len(code) >
-			0 && code[0] == '5')
+		assert.False(t, code != "" && code[0] == '5')
 	}
 }
 
@@ -362,7 +361,7 @@ func seedJob(t *testing.T, projectID string) string {
 	t.Helper()
 	slug := "load-" + newID()
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-%s","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60}`,
+		`{"project_id":%q,"name":"load-%s","slug":%q,"endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60}`,
 		projectID, slug, slug, slug,
 	)
 	resp := httpDo(t, "POST", "/v1/jobs/", body, nil)
@@ -375,7 +374,7 @@ func seedJobWithTags(t *testing.T, projectID string, tags map[string]string) str
 	slug := "load-" + newID()
 	tagsJSON, _ := json.Marshal(tags)
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-%s","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60,"tags":%s}`,
+		`{"project_id":%q,"name":"load-%s","slug":%q,"endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60,"tags":%s}`,
 		projectID, slug, slug, slug, tagsJSON,
 	)
 	resp := httpDo(t, "POST", "/v1/jobs/", body, nil)
@@ -488,7 +487,7 @@ func seedSecret(t *testing.T, projectID string) string {
 	t.Helper()
 	secretKey := "secret-" + newID()
 	body := fmt.Sprintf(
-		`{"project_id":"%s","secret_key":"%s","value":"val-%s"}`,
+		`{"project_id":%q,"secret_key":%q,"value":"val-%s"}`,
 		projectID, secretKey, newID(),
 	)
 	resp := httpDo(t, "POST", "/v1/secrets/", body, nil)
@@ -532,7 +531,7 @@ func seedAPIKey(t *testing.T, projectID string, scopes []string) (keyID, rawKey 
 	t.Helper()
 	scopesJSON, _ := json.Marshal(scopes)
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-key-%s","scopes":%s,"expires_in_days":30}`,
+		`{"project_id":%q,"name":"load-key-%s","scopes":%s,"expires_in_days":30}`,
 		projectID, newID(), scopesJSON,
 	)
 	resp := httpDo(t, "POST", "/v1/api-keys/", body, nil)
@@ -544,7 +543,7 @@ func seedEnvironment(t *testing.T, projectID string) string {
 	t.Helper()
 	slug := "env-" + newID()
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-env-%s","slug":"%s","variables":{"KEY":"value","DB_HOST":"localhost"}}`,
+		`{"project_id":%q,"name":"load-env-%s","slug":%q,"variables":{"KEY":"value","DB_HOST":"localhost"}}`,
 		projectID, slug, slug,
 	)
 	resp := httpDo(t, "POST", "/v1/environments/", body, nil)
@@ -556,7 +555,7 @@ func seedJobGroup(t *testing.T, projectID string) string {
 	t.Helper()
 	slug := "grp-" + newID()
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-group-%s","slug":"%s"}`,
+		`{"project_id":%q,"name":"load-group-%s","slug":%q}`,
 		projectID, slug, slug,
 	)
 	resp := httpDo(t, "POST", "/v1/job-groups/", body, nil)
@@ -567,7 +566,7 @@ func seedJobGroup(t *testing.T, projectID string) string {
 func seedWebhookSubscription(t *testing.T, projectID string) string {
 	t.Helper()
 	body := fmt.Sprintf(
-		`{"project_id":"%s","webhook_url":"https://example.com/webhook-%s","event_types":["run.completed","run.failed"],"secret":"whsec-%s"}`,
+		`{"project_id":%q,"webhook_url":"https://example.com/webhook-%s","event_types":["run.completed","run.failed"],"secret":"whsec-%s"}`,
 		projectID, newID(), newID(),
 	)
 	resp := httpDo(t, "POST", "/v1/webhooks/subscriptions/", body, nil)

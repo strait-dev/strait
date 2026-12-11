@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -113,7 +114,7 @@ func intOrNA(n int) string {
 	if n == 0 {
 		return "n/a"
 	}
-	return fmt.Sprintf("%d", n)
+	return strconv.Itoa(n)
 }
 
 func floatOrNA(f float64) string {

@@ -15,6 +15,8 @@ import (
 )
 
 func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
+	t.Parallel()
+
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	var wg conc.WaitGroup
@@ -46,9 +48,9 @@ func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
+	// The second trigger joins wg once the first frees its slot, so wg is
+	// waited on only after that join.
 	close(release)
-	wg.Wait()
-
 	select {
 	case <-secondReturned:
 	case <-time.After(time.Second):
@@ -58,6 +60,8 @@ func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 }
 
 func TestSleepWithContextReturnsOnCancellation(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 

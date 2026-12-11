@@ -342,7 +342,7 @@ func (ei *ErrorInjector) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			scenario := scenarios[rand.IntN(len(scenarios))] //nolint:gosec // non-cryptographic use for load test randomization
+			scenario := scenarios[rand.IntN(len(scenarios))]
 			startTrackedLoadtestTrigger(ctx, &triggerWG, triggerSlots, func(ctx context.Context) error {
 				return ei.harness.TriggerJob(ctx, ei.projectID, errorJobID, map[string]any{
 					"scenario": scenario,

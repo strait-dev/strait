@@ -67,8 +67,9 @@ func main() {
 		for _, s := range allScenarios() {
 			fmt.Printf("%-12s %s\n", s.Name, s.Title)
 		}
-		for _, a := range allAreas() {
-			fmt.Printf("%-16s capacity: %s\n", a.Name, a.Title)
+		areas := allAreas()
+		for i := range areas {
+			fmt.Printf("%-16s capacity: %s\n", areas[i].Name, areas[i].Title)
 		}
 		return
 	}

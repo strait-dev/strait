@@ -89,6 +89,7 @@ func TestAuditLoad_Burst(t *testing.T) {
 // as a database that stalls does.
 type heldAuditStore struct {
 	*loadtest.MemoryAuditStore
+
 	appends atomic.Int64
 	release chan struct{}
 }

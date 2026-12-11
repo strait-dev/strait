@@ -8,10 +8,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestStandardLoadTestJobConfigsIncludeEnduranceAndErrorJobs(t *testing.T) {
+	t.Parallel()
+
 	configs := standardLoadTestJobConfigs("project-1", "http://127.0.0.1:9000", "secret")
 	bySlug := make(map[string]JobConfig, len(configs))
 	for _, cfg := range configs {
@@ -31,6 +34,8 @@ func TestStandardLoadTestJobConfigsIncludeEnduranceAndErrorJobs(t *testing.T) {
 }
 
 func TestHarnessResolveJobIDUsesSetupIDs(t *testing.T) {
+	t.Parallel()
+
 	h := &Harness{
 		jobIDs: map[string]string{
 			"loadtest-fast-echo": "job-uuid",
@@ -75,7 +80,7 @@ func TestHarnessGetQueueStats_DecodesValidStats(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "project-1", r.Header.Get("X-Project-Id"))
+		assert.Equal(t, "project-1", r.Header.Get("X-Project-Id"))
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"queued":2,"running":1,"scheduled":3,"failed":4,"completed":5}`))
 	}))

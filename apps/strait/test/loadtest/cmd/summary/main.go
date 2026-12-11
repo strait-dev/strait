@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func parseInputFile(path string) (map[string]*testResult, map[string]string, error) {
+func parseInputFile(path string) (tests map[string]*testResult, packages map[string]string, err error) {
 	cleanPath := filepath.Clean(path)
 	f, err := os.Open(cleanPath)
 	if err != nil {
