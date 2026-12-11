@@ -30,6 +30,8 @@ in a request; `internal/worker` reaches it through `internal/dispatch`.
   streams.
 - A stream's disconnect cleanup waits for the message handler that is running, so a result sent
   just before a close is not requeued over.
+- A panic in a goroutine of a stream closes that stream with `Internal` (disconnect reason
+  `panic`), so no stream goes on without its revocation or expiry listener.
 - A node records liveness for all its streams in one batch per interval. The stored lease counts
   from the heartbeat, not from the batch ([specs/workerliveness](../../../specs/workerliveness/README.md)).
 - A worker lifecycle audit event is committed before its stream counts as connected

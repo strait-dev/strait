@@ -340,7 +340,13 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	reg := cfg.registration
 	disconnectSub := s.subscribeWorkerDisconnect(cfg.ctx, cfg.projectID, reg.WorkerId)
 
-	var wg conc.WaitGroup
+	// The listeners end with listenCtx, so they are waited for here. The send
+	// and receive loops block on the transport, which only the return of the
+	// handler ends, so waiting for them here could not return.
+	listenCtx, stopListeners := context.WithCancel(cfg.ctx)
+	var listeners, transport conc.WaitGroup
+	defer listeners.Wait()
+	defer stopListeners()
 	// One extra slot: the send stall watchdog reports from a timer callback in
 	// addition to the loop goroutines, and no sender may ever block.
 	streamErr := make(chan error, workerStreamGoroutineCount(
@@ -350,25 +356,25 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	)+1)
 
 	if disconnectSub != nil {
-		listenForWorkerForceDisconnect(cfg.ctx, &wg, streamErr, disconnectSub, reg.WorkerId, cfg.projectID)
+		listenForWorkerForceDisconnect(listenCtx, &listeners, streamErr, disconnectSub, reg.WorkerId, cfg.projectID)
 	}
 	if cfg.revokeKeySub != nil {
 		*cfg.closeRevokeSubOnEarlyReturn = false
-		s.listenForAPIKeyRevocation(cfg.ctx, &wg, streamErr, cfg.revokeKeySub, cfg.registered.worker, cfg.apiKeyID, reg.WorkerId, cfg.projectID)
+		s.listenForAPIKeyRevocation(listenCtx, &listeners, streamErr, cfg.revokeKeySub, cfg.registered.worker, cfg.apiKeyID, reg.WorkerId, cfg.projectID)
 	}
 	if cfg.apiKeyHasExpiry || cfg.expireKeySub != nil {
 		*cfg.closeExpireSubOnEarlyReturn = false
-		s.listenForAPIKeyExpiry(cfg.ctx, &wg, streamErr, cfg.apiKeyExpiresAt, cfg.apiKeyHasExpiry, cfg.expireKeySub, cfg.registered.worker, cfg.apiKeyID, reg.WorkerId, cfg.projectID)
+		s.listenForAPIKeyExpiry(listenCtx, &listeners, streamErr, cfg.apiKeyExpiresAt, cfg.apiKeyHasExpiry, cfg.expireKeySub, cfg.registered.worker, cfg.apiKeyID, reg.WorkerId, cfg.projectID)
 	}
 	cw := cfg.registered.worker
-	startWorkerSendLoop(cfg.ctx, &wg, streamErr, cfg.registered.sendCh, cfg.stream,
+	startWorkerSendLoop(cfg.ctx, &transport, streamErr, cfg.registered.sendCh, cfg.stream,
 		withSendAbort(cw.abortCh, cw.abortReason),
 		withSendHandoff(cw.handoff),
 	)
 	s.startWorkerRecvLoop(
 		cfg.ctx,
 		cfg.handlerGate,
-		&wg,
+		&transport,
 		streamErr,
 		cfg.stream,
 		reg.WorkerId,
@@ -576,7 +582,7 @@ func startWorkerSendLoop(
 	if cfg.stallTimeout > 0 {
 		watch = newSendStallWatch(cfg.stallTimeout, sendCh, streamErr)
 	}
-	wg.Go(func() {
+	goStreamLoop(wg, "send", reportStreamEnd(streamErr), func() {
 		defer watch.disarm()
 		for {
 			select {
@@ -681,7 +687,7 @@ func (s *workerService) startWorkerRecvLoop(
 	for _, opt := range opts {
 		guard = opt(guard)
 	}
-	wg.Go(func() {
+	goStreamLoop(wg, "receive", reportStreamEnd(streamErr), func() {
 		defer gate.markRecvDone()
 		for {
 			msg, err := stream.Recv()
@@ -743,7 +749,7 @@ func listenForWorkerForceDisconnect(
 	workerID string,
 	projectID string,
 ) {
-	wg.Go(func() {
+	goStreamLoop(wg, "force disconnect listener", reportStreamEnd(streamErr), func() {
 		defer disconnectSub.Close()
 		signalCh := disconnectSub.Ch
 		for {
@@ -778,7 +784,7 @@ func (s *workerService) listenForAPIKeyRevocation(
 	workerID string,
 	projectID string,
 ) {
-	wg.Go(func() {
+	goStreamLoop(wg, "api key revocation listener", reportStreamEnd(streamErr), func() {
 		defer revokeKeySub.Close()
 		signalCh := revokeKeySub.Ch
 		for {
@@ -827,7 +833,7 @@ func (s *workerService) listenForAPIKeyExpiry(
 	workerID string,
 	projectID string,
 ) {
-	wg.Go(func() {
+	goStreamLoop(wg, "api key expiry listener", reportStreamEnd(streamErr), func() {
 		var timer *time.Timer
 		var timerCh <-chan time.Time
 		resetTimer := func(deadline time.Time) bool {
@@ -1047,7 +1053,9 @@ func recvWorkerRegistrationMessage(
 	}
 	recvCh := make(chan recvResult, 1)
 	var recvWG conc.WaitGroup
-	recvWG.Go(func() {
+	// A Recv still blocked when this returns is ended by the return of the
+	// handler, so only one that delivered is waited for.
+	goStreamLoop(&recvWG, "registration receive", func(err error) { recvCh <- recvResult{err: err} }, func() {
 		msg, err := stream.Recv()
 		recvCh <- recvResult{msg: msg, err: err}
 	})
@@ -1055,6 +1063,7 @@ func recvWorkerRegistrationMessage(
 	for {
 		select {
 		case res := <-recvCh:
+			recvWG.Wait()
 			return res.msg, res.err
 		case _, ok := <-revokeCh:
 			if !ok {
