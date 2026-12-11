@@ -52,6 +52,38 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 	if err != nil {
 		return nil, err
 	}
+	plan, err := s.planCompensation(ctx, scope, wfRun)
+	if err != nil {
+		return nil, err
+	}
+
+	compensationRuns, jobRuns, err := buildManualCompensationRuns(wfRun, plan)
+	if err != nil {
+		workflow.RecordWorkflowCompensation(ctx, "failure")
+		return nil, internalError("failed to build compensation jobs", err)
+	}
+
+	if err := s.startCompensation(ctx, scope, wfRun, compensationRuns); err != nil {
+		workflow.RecordWorkflowCompensation(ctx, "failure")
+		return nil, internalError("failed to start compensation", err)
+	}
+
+	if err := s.enqueueCompensationRuns(ctx, scope, wfRun, compensationRuns, jobRuns); err != nil {
+		return nil, err
+	}
+	workflow.RecordWorkflowCompensation(ctx, "success")
+
+	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunCompensated, "workflow_run", wfRun.ID, map[string]any{
+		"workflow_id":     wfRun.WorkflowID,
+		"previous_status": string(wfRun.Status),
+		"plan_steps":      len(plan.Steps),
+	})
+
+	return &CompensateWorkflowRunOutput{Body: plan}, nil
+}
+
+// planCompensation is what undoes the run's finished steps.
+func (s *Server) planCompensation(ctx context.Context, scope store.ProjectScope, wfRun *domain.WorkflowRun) (*workflow.CompensationPlan, error) {
 	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
 	if err != nil {
 		workflow.RecordWorkflowCompensation(ctx, "failure")
@@ -73,14 +105,13 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 		workflow.RecordWorkflowCompensation(ctx, "skipped")
 		return nil, huma.Error400BadRequest("no steps require compensation")
 	}
+	return plan, nil
+}
 
-	compensationRuns, jobRuns, err := buildManualCompensationRuns(wfRun, plan)
-	if err != nil {
-		workflow.RecordWorkflowCompensation(ctx, "failure")
-		return nil, internalError("failed to build compensation jobs", err)
-	}
-
-	if err := s.runInTx(ctx, func(txStore APIStore) error {
+// startCompensation moves the run to compensating and records its compensation
+// runs in one transaction.
+func (s *Server) startCompensation(ctx context.Context, scope store.ProjectScope, wfRun *domain.WorkflowRun, compensationRuns []domain.CompensationRun) error {
+	return s.runInTx(ctx, func(txStore APIStore) error {
 		if err := txStore.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, wfRun.Status, domain.WfStatusCompensating, map[string]any{
 			"error": "compensation triggered manually",
 		}); err != nil {
@@ -96,38 +127,28 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 			}
 		}
 		return nil
-	}); err != nil {
-		workflow.RecordWorkflowCompensation(ctx, "failure")
-		return nil, internalError("failed to start compensation", err)
-	}
+	})
+}
 
+func (s *Server) enqueueCompensationRuns(ctx context.Context, scope store.ProjectScope, wfRun *domain.WorkflowRun, compensationRuns []domain.CompensationRun, jobRuns []*domain.JobRun) error {
+	fail := func(reason, message string, err error) error {
+		workflow.RecordWorkflowCompensation(ctx, "failure")
+		_ = s.store.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
+			"error": reason,
+		})
+		return internalError(message, err)
+	}
 	for i := range jobRuns {
 		if err := queue.EnqueueWithRetry(ctx, s.queue, jobRuns[i], queue.DefaultInternalEnqueueRetryConfig()); err != nil {
-			workflow.RecordWorkflowCompensation(ctx, "failure")
-			_ = s.store.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
-				"error": "failed to enqueue compensation job for step " + compensationRuns[i].StepRef,
-			})
-			return nil, internalError("failed to enqueue compensation job", err)
+			return fail("failed to enqueue compensation job for step "+compensationRuns[i].StepRef, "failed to enqueue compensation job", err)
 		}
 		if compStore, ok := s.store.(workflowCompensationRunStore); ok {
 			if err := compStore.MarkCompensationRunStarted(ctx, compensationRuns[i].ID, jobRuns[i].ID, time.Now()); err != nil {
-				workflow.RecordWorkflowCompensation(ctx, "failure")
-				_ = s.store.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
-					"error": "failed to persist compensation job for step " + compensationRuns[i].StepRef,
-				})
-				return nil, internalError("failed to persist compensation job", err)
+				return fail("failed to persist compensation job for step "+compensationRuns[i].StepRef, "failed to persist compensation job", err)
 			}
 		}
 	}
-	workflow.RecordWorkflowCompensation(ctx, "success")
-
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunCompensated, "workflow_run", wfRun.ID, map[string]any{
-		"workflow_id":     wfRun.WorkflowID,
-		"previous_status": string(wfRun.Status),
-		"plan_steps":      len(plan.Steps),
-	})
-
-	return &CompensateWorkflowRunOutput{Body: plan}, nil
+	return nil
 }
 
 func buildManualCompensationRuns(wfRun *domain.WorkflowRun, plan *workflow.CompensationPlan) ([]domain.CompensationRun, []*domain.JobRun, error) {
