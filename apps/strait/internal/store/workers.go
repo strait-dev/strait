@@ -466,6 +466,34 @@ func (q *Queries) UpdateWorkerTaskStatus(ctx context.Context, taskID string, sta
 	return nil
 }
 
+// AcknowledgeWorkerTask records that a worker took the task it was assigned for a
+// run. It is one conditional update, so a task that moved on while the
+// acknowledgement was on its way (its result arrived, or the dispatch gave up on
+// it) is left as it is.
+func (q *Queries) AcknowledgeWorkerTask(ctx context.Context, scope ProjectScope, workerID, runID string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.AcknowledgeWorkerTask")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("acknowledge worker task: %w", err)
+	}
+	_, err = q.db.Exec(ctx,
+		`UPDATE worker_tasks SET status = 'accepted', accepted_at = NOW()
+		 WHERE id = (SELECT id FROM worker_tasks
+		             WHERE worker_id = $1 AND project_id = $2 AND run_id = $3
+		               AND status IN ('assigned', 'accepted')
+		             ORDER BY assigned_at DESC
+		             LIMIT 1)
+		   AND status = 'assigned'`,
+		workerID, projectID, runID,
+	)
+	if err != nil {
+		return fmt.Errorf("acknowledge worker task: %w", err)
+	}
+	return nil
+}
+
 // MarkWorkerTaskResultReceivedByAssignment durably records a worker result for
 // one exact assignment before the in-memory dispatch waiter is notified. It
 // closes the assignment to disconnect requeue; the executor moves the row to

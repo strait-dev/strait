@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
@@ -393,6 +395,42 @@ func TestIntegration_HandleAck_MarksOpenWorkerTaskAccepted(t *testing.T) {
 
 		task.AcceptedAt,
 	)
+}
+
+// An acknowledgement and the end of its task can cross on their way to the row.
+func TestIntegration_HandleAck_LeavesATaskThatMovedOn(t *testing.T) {
+	t.Run("WRK-187 an acknowledgement racing the end of its task does not reopen it", func(t *testing.T) {
+		ctx := context.Background()
+		env := cleanIntegrationEnv(t, ctx)
+		q := store.New(env.DB.Pool)
+		projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+		svc := fallbackService(q)
+
+		tx, err := env.DB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(ctx) }()
+		_, err = tx.Exec(ctx, `UPDATE worker_tasks SET status = 'failed' WHERE id = $1`, taskID)
+		require.NoError(t, err)
+
+		var wg conc.WaitGroup
+		defer wg.Wait()
+		wg.Go(func() {
+			assert.NoError(t, svc.handleAck(ctx, workerID, projectID, &workerv1.Acknowledged{Id: runID}))
+		})
+		require.Eventually(t, func() bool {
+			var waiting bool
+			err := env.DB.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting)
+			return err == nil && waiting
+		}, 10*time.Second, 10*time.Millisecond, "the acknowledgement did not reach the locked row")
+		require.NoError(t, tx.Commit(ctx))
+		wg.Wait()
+
+		task, err := q.GetWorkerTask(ctx, taskID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.WorkerTaskStatusFailed, task.Status)
+		assert.Nil(t, task.AcceptedAt)
+	})
 }
 
 // TestIntegration_HandleTaskResult_Fallback_FailedUpdatesWorkerTask_WRK079 asserts the

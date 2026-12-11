@@ -70,29 +70,13 @@ func (s *unitWorkerStream) SendMsg(any) error            { return nil }
 func (s *unitWorkerStream) RecvMsg(any) error            { return nil }
 
 type fakeWorkerAckQueries struct {
-	task         *domain.WorkerTask
-	getErr       error
-	updateErr    error
-	getCalls     int
-	updateTaskID string
-	updateStatus domain.WorkerTaskStatus
+	err   error
+	acked [][]string
 }
 
-func (f *fakeWorkerAckQueries) GetOpenWorkerTaskByRunID(_ context.Context, workerID, projectID, runID string) (*domain.WorkerTask, error) {
-	f.getCalls++
-	if f.getErr != nil {
-		return nil, f.getErr
-	}
-	return f.task, nil
-}
-
-func (f *fakeWorkerAckQueries) UpdateWorkerTaskStatus(_ context.Context, taskID string, status domain.WorkerTaskStatus) error {
-	if f.updateErr != nil {
-		return f.updateErr
-	}
-	f.updateTaskID = taskID
-	f.updateStatus = status
-	return nil
+func (f *fakeWorkerAckQueries) AcknowledgeWorkerTask(_ context.Context, scope store.ProjectScope, workerID, runID string) error {
+	f.acked = append(f.acked, []string{workerID, scope.ProjectID(), runID})
+	return f.err
 }
 
 func TestHandleWorkerAck_WRK065(t *testing.T) {
@@ -104,7 +88,7 @@ func TestHandleWorkerAck_WRK065(t *testing.T) {
 		queries := &fakeWorkerAckQueries{}
 		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", nil))
 		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{}))
-		require.Zero(t, queries.getCalls)
+		require.Empty(t, queries.acked)
 	})
 
 	t.Run("oversized run id skips store", func(t *testing.T) {
@@ -114,48 +98,21 @@ func TestHandleWorkerAck_WRK065(t *testing.T) {
 		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{
 			Id: strings.Repeat("r", maxRunIDLen+1),
 		}))
-		require.Zero(t, queries.getCalls)
+		require.Empty(t, queries.acked)
 	})
 
-	t.Run("get error propagates", func(t *testing.T) {
+	t.Run("an ack is one write for the stream's own worker and project", func(t *testing.T) {
 		t.Parallel()
 
-		queries := &fakeWorkerAckQueries{getErr: errors.New("lookup failed")}
-		err := handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{Id: "run-1"})
-		require.ErrorContains(t, err, "lookup failed")
-		require.Empty(t, queries.updateTaskID)
-	})
-
-	t.Run("missing and non-assigned task skip update", func(t *testing.T) {
-		t.Parallel()
-
-		for _, task := range []*domain.WorkerTask{
-			nil,
-			{ID: "task-1", Status: domain.WorkerTaskStatusAccepted},
-			{ID: "task-2", Status: domain.WorkerTaskStatusCompleted},
-		} {
-			queries := &fakeWorkerAckQueries{task: task}
-			require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{Id: "run-1"}))
-			require.Empty(t, queries.updateTaskID)
-		}
-	})
-
-	t.Run("assigned task is accepted", func(t *testing.T) {
-		t.Parallel()
-
-		queries := &fakeWorkerAckQueries{task: &domain.WorkerTask{ID: "task-1", Status: domain.WorkerTaskStatusAssigned}}
+		queries := &fakeWorkerAckQueries{}
 		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{Id: "run-1"}))
-		require.Equal(t, "task-1", queries.updateTaskID)
-		require.Equal(t, domain.WorkerTaskStatusAccepted, queries.updateStatus)
+		require.Equal(t, [][]string{{"worker-1", "proj-1", "run-1"}}, queries.acked)
 	})
 
-	t.Run("update error propagates", func(t *testing.T) {
+	t.Run("a store error propagates", func(t *testing.T) {
 		t.Parallel()
 
-		queries := &fakeWorkerAckQueries{
-			task:      &domain.WorkerTask{ID: "task-1", Status: domain.WorkerTaskStatusAssigned},
-			updateErr: errors.New("update failed"),
-		}
+		queries := &fakeWorkerAckQueries{err: errors.New("update failed")}
 		err := handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{Id: "run-1"})
 		require.ErrorContains(t, err, "update failed")
 	})

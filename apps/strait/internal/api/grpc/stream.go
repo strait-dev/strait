@@ -332,8 +332,7 @@ type workerStreamLoopConfig struct {
 }
 
 type workerAckQueries interface {
-	GetOpenWorkerTaskByRunID(ctx context.Context, workerID, projectID, runID string) (*domain.WorkerTask, error)
-	UpdateWorkerTaskStatus(ctx context.Context, taskID string, status domain.WorkerTaskStatus) error
+	AcknowledgeWorkerTask(ctx context.Context, scope store.ProjectScope, workerID, runID string) error
 }
 
 func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
@@ -1135,18 +1134,11 @@ func handleWorkerAck(ctx context.Context, q workerAckQueries, workerID, projectI
 			"worker_id", workerID, "run_id_len", len(ack.Id))
 		return nil
 	}
-	task, err := q.GetOpenWorkerTaskByRunID(ctx, workerID, projectID, ack.Id)
+	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		return err
+		return fmt.Errorf("acknowledge worker task: %w", err)
 	}
-	if task == nil || !canAcknowledgeWorkerTaskStatus(task.Status) {
-		return nil
-	}
-	return q.UpdateWorkerTaskStatus(ctx, task.ID, domain.WorkerTaskStatusAccepted)
-}
-
-func canAcknowledgeWorkerTaskStatus(status domain.WorkerTaskStatus) bool {
-	return status == domain.WorkerTaskStatusAssigned
+	return q.AcknowledgeWorkerTask(ctx, scope, workerID, ack.Id)
 }
 
 // handleHeartbeat only notes the time. The liveness flush renews the stream
