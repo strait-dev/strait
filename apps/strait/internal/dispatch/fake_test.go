@@ -34,8 +34,8 @@ type FakeCall struct {
 
 var _ Target = (*FakeTarget)(nil)
 
-// FakeTarget is the in-memory target other modules test against. It answers
-// from a script and records every call. It is safe for concurrent use.
+// FakeTarget is the in-memory target of this package's tests. It answers from a
+// script and records every call. It is safe for concurrent use.
 type FakeTarget struct {
 	mu     sync.Mutex
 	script []FakeAnswer

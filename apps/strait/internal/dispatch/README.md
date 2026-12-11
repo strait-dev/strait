@@ -11,7 +11,7 @@ state.
   required. `Options.Timeout` and `Options.Deadline` bound the call, and the deadline wins.
 - `Fallback(ctx, target, payload, opts, primaryErr)` makes the second call of an attempt. Pass
   a context the primary call has not spent.
-- `Target` has one method, `Send`. `HTTPTarget`, `WorkerTarget` and `FakeTarget` implement it.
+- `Target` has one method, `Send`. `HTTPTarget` and `WorkerTarget` implement it.
 - `EndpointKey` and `GuardCache` hold the state of the guards on an endpoint. The circuit itself is a database row the worker keeps, with the defaults `DefaultCircuitFailureThreshold` and `DefaultCircuitOpenDuration`.
 - `NewHTTPClient` builds the only client that may call a customer endpoint.
 
@@ -37,8 +37,7 @@ the shape of transport errors, and how the worker plane reports a lost worker.
 
 ## Seams
 
-`Target` is the seam, with three adapters: HTTP, worker, and the fake that other modules test
-against. `Workers` is the part of the worker plane `WorkerTarget` uses; `grpc.WorkerDispatcher`
+`Target` is the seam, with two adapters: HTTP and worker. `Workers` is the part of the worker plane `WorkerTarget` uses; `grpc.WorkerDispatcher`
 satisfies it.
 
 ## Edges
@@ -81,7 +80,7 @@ None. Circuit and health rows are written by `worker` through `store`, keyed by 
 
 ## Testing
 
-Unit tests use `FakeTarget`, `httptest` servers and a fake `Workers`. The integration test runs
+Unit tests use an in-memory target (`fake_test.go`), `httptest` servers and a fake `Workers`. The integration test runs
 an executor against PostgreSQL and scans logs, run rows and events for secret values. Scenario
 IDs use the `DISP` prefix.
 
