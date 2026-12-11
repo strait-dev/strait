@@ -15,6 +15,9 @@ import (
 	"strait/internal/crashpoint"
 )
 
+// secondSeedMix derives the generator's second seed word from the plan's seed.
+const secondSeedMix = 0x9e3779b97f4a7c15
+
 // SeedEnv names the environment variable that fixes the random choices of a
 // scheduled kill loop, so a failing run can be repeated.
 const SeedEnv = "STRAIT_CRASH_SEED"
@@ -88,7 +91,8 @@ func killSchedule(order []string, points map[string][]crashpoint.Point, blockLen
 		}
 		length := blockLen
 		if length <= 0 {
-			length = max(len(list), 3)
+			const minBlockLen = 3
+			length = max(len(list), minBlockLen)
 		}
 		block := make([]pointKill, 0, length)
 		for i := range length {
@@ -154,7 +158,7 @@ func newScheduledLoop(ctx context.Context, plan ScheduledKillPlan) *scheduledLoo
 	l := &scheduledLoop{
 		ctx:    ctx,
 		plan:   plan,
-		rng:    rand.New(rand.NewPCG(plan.Seed, plan.Seed^0x9e3779b97f4a7c15)), //nolint:gosec // reproducible kill timing needs no cryptographic randomness
+		rng:    rand.New(rand.NewPCG(plan.Seed, plan.Seed^secondSeedMix)), //nolint:gosec // reproducible kill timing needs no cryptographic randomness
 		byName: make(map[string]*Process, len(plan.Targets)),
 		stats:  KillStats{ByPoint: make(map[crashpoint.Point]int)},
 		hits:   make(map[*Process]map[crashpoint.Point]int, len(plan.Targets)),

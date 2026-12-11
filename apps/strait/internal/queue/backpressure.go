@@ -184,12 +184,15 @@ func (b *Backpressure) PrepareLease(ctx context.Context, projectID string, want 
 	}
 }
 
+// preparedLeaseBucketShare divides the bucket into the most one process may hold.
+const preparedLeaseBucketShare = 8
+
 // maxPreparedLease bounds the tokens a process holds for a project that it took
 // ahead of its transactions. They stay in memory until spent and no other
 // process can use them, so the bound is an eighth of the bucket, and never below
 // a lease.
 func (b *Backpressure) maxPreparedLease() int {
-	return min(max(b.cfg.DefaultMaxTokens/8, b.localLeaseSize()), maxPreparedLeaseTokens)
+	return min(max(b.cfg.DefaultMaxTokens/preparedLeaseBucketShare, b.localLeaseSize()), maxPreparedLeaseTokens)
 }
 
 // maxPreparedLeaseTokens is the largest lease PrepareLease builds whatever the bucket holds.

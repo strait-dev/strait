@@ -87,6 +87,9 @@ func (e *Executor) dispatchHeaders(ctx context.Context, job *domain.Job, run *do
 	return buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint), nil
 }
 
+// maxCheckpointHeaderBytes leaves a larger checkpoint out of the request.
+const maxCheckpointHeaderBytes = 64 << 10
+
 // buildDispatchHeaders returns the headers a job adds to an HTTP call: its
 // decrypted secrets (X-Secret-*) and, on retries, the durable-resume headers
 // (X-Last-Checkpoint / X-Checkpoint-At / X-Previous-Error). The primary and
@@ -105,7 +108,7 @@ func buildDispatchHeaders(run *domain.JobRun, secrets []domain.JobSecret, cp *do
 	if run.Attempt > 1 {
 		if cp != nil {
 			data, _ := json.Marshal(cp.State) //nolint:errchkjson // read from jsonb; anything else sends an empty header
-			if len(data) <= 65536 {
+			if len(data) <= maxCheckpointHeaderBytes {
 				headers["X-Last-Checkpoint"] = string(data)
 				headers["X-Checkpoint-At"] = cp.CreatedAt.Format(time.RFC3339)
 			}

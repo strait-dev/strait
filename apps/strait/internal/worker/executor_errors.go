@@ -113,6 +113,9 @@ func isConnectionError(err error) bool {
 	return errors.As(err, &opErr)
 }
 
+// errorHashRunes is how much of an error message identifies it.
+const errorHashRunes = 200
+
 // errorHash returns a 16-char hex digest of the first 200 runes of an error
 // message. Used for poison pill detection to identify identical errors across
 // retry attempts without storing the full error string in metadata. Truncates
@@ -121,7 +124,7 @@ func errorHash(errMsg string) string {
 	end := len(errMsg)
 	runeCount := 0
 	for idx := range errMsg {
-		if runeCount == 200 {
+		if runeCount == errorHashRunes {
 			end = idx
 			break
 		}

@@ -224,7 +224,9 @@ func marshalPgQueReadyEvent(event pgQueReadyEvent) []byte {
 
 func marshalPgQueReadyEventText(event pgQueReadyEvent) string {
 	var out strings.Builder
-	out.Grow(len(event.RunID) + len(event.RouteKey) + 72)
+	// The member names, quotes and two numbers around the two strings.
+	const envelopeLen = 72
+	out.Grow(len(event.RunID) + len(event.RouteKey) + envelopeLen)
 	out.WriteString(`{"run_id":`)
 	writePgQueJSONString(&out, event.RunID)
 	out.WriteString(`,"route_key":`)
@@ -276,7 +278,7 @@ func writePgQueJSONString(out *strings.Builder, value string) {
 			out.WriteString(`\t`)
 			start = i + 1
 		default:
-			if c < 0x20 {
+			if c < firstPrintableByte {
 				out.WriteString(value[start:i])
 				out.WriteString(`\u00`)
 				out.WriteByte(hex[c>>4])

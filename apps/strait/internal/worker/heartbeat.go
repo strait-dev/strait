@@ -185,7 +185,8 @@ func (h *HeartbeatManager) flush(ctx context.Context) {
 		if heartbeatFlushErrors != nil {
 			heartbeatFlushErrors.Add(ctx, 1)
 		}
-		if h.consecutiveFailures >= 3 {
+		const warnAfterFailures = 3
+		if h.consecutiveFailures >= warnAfterFailures {
 			slog.Warn("heartbeat flush failing repeatedly",
 				"consecutive_failures", h.consecutiveFailures,
 				"run_count", len(ids),

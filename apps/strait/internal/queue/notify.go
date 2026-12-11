@@ -268,7 +268,8 @@ func (n *QueueNotifier) backoffDelay(attempt int) time.Duration {
 		base = float64(n.maxDelay)
 	}
 	// Add jitter: 75% - 125% of base. Weak randomness is fine for backoff timing.
-	jitter := 0.75 + rand.Float64()*0.5 //nolint:gosec // G404: jitter does not need cryptographic randomness
+	const jitterFloor, jitterSpread = 0.75, 0.5
+	jitter := jitterFloor + rand.Float64()*jitterSpread //nolint:gosec // G404: jitter does not need cryptographic randomness
 	return time.Duration(base * jitter)
 }
 

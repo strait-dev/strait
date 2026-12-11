@@ -56,11 +56,14 @@ func advancedSchedule(s store.Schedule, next time.Time) store.ScheduleMove {
 	return store.ScheduleMove{Key: s.Key, Seen: s.NextFireAt, Next: next}
 }
 
+// cronRetryDoublings is how often the delay doubles before it stays at cronRetryMax.
+const cronRetryDoublings = 5
+
 // deferredSchedule puts an undecided schedule off. The watermark is kept, so the
 // next pass plans the same times again.
 func deferredSchedule(s store.Schedule, now, next time.Time) store.ScheduleMove {
 	delay := cronRetryMax
-	if s.Attempts < 5 {
+	if s.Attempts < cronRetryDoublings {
 		delay = cronRetryBase << s.Attempts
 	}
 	at := now.Add(delay)

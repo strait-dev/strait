@@ -28,6 +28,12 @@ import (
 	"strait/internal/testutil"
 )
 
+// Random bytes behind each hex value, which has twice as many characters.
+const (
+	encryptionKeyBytes = 16
+	secretBytes        = 32
+)
+
 // BinaryEnv names an environment variable that points at a prebuilt strait
 // binary. When unset, the harness builds one with -tags crash.
 const BinaryEnv = "STRAIT_CRASH_BINARY"
@@ -294,7 +300,7 @@ func Start(tb testing.TB, cfg Config) *Stack {
 func (s *Stack) baseEnv() map[string]string {
 	redisURL := fmt.Sprintf("redis://%s/%d", s.env.Redis.Addr, s.env.Redis.DB)
 	// 16 random bytes in hex: the 32-character key the encryptors expect.
-	encryptionKey := randomHex(16)
+	encryptionKey := randomHex(encryptionKeyBytes)
 	return map[string]string{
 		"DATABASE_URL":    s.appURL,
 		"MIGRATION_MODE":  "validate",
@@ -439,7 +445,7 @@ func randomHex(n int) string {
 
 // randomSecret returns a 64-character secret, above every length minimum the
 // config validator sets.
-func randomSecret() string { return randomHex(32) }
+func randomSecret() string { return randomHex(secretBytes) }
 
 // freePort asks the kernel for an unused loopback port.
 //

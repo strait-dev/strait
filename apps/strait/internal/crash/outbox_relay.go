@@ -26,6 +26,9 @@ import (
 	"strait/internal/events"
 )
 
+// feedBufferSize holds every update of a test, so a slow reader drops none.
+const feedBufferSize = 20_000
+
 // RelayFailoverBound is how long another relay may take to publish after the
 // leader is gone: the failover bar of every background singleton.
 const RelayFailoverBound = 45 * time.Second
@@ -444,7 +447,7 @@ func (s *Stack) watchLive(ctx context.Context, channel string) (*RelayFeed, erro
 		return nil, errors.Join(fmt.Errorf("watch live updates: %w", err), sub.Close(), client.Close())
 	}
 	f := &RelayFeed{}
-	messages := sub.Channel(redis.WithChannelSize(20_000))
+	messages := sub.Channel(redis.WithChannelSize(feedBufferSize))
 	var readers conc.WaitGroup
 	readers.Go(func() {
 		for message := range messages {

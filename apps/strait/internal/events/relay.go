@@ -697,12 +697,15 @@ func (r *Relay) failure(ctx context.Context, event store.OutboxEvent, cause erro
 	return outcome
 }
 
+// maxBackoffDoublings is past maxBackoff, and keeps the shift from overflowing.
+const maxBackoffDoublings = 16
+
 // backoff doubles from one second.
 func backoff(attempts int) time.Duration {
 	if attempts < 1 {
 		attempts = 1
 	}
-	if attempts > 16 {
+	if attempts > maxBackoffDoublings {
 		return maxBackoff
 	}
 	return min(time.Second<<(attempts-1), maxBackoff)

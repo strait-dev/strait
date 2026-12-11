@@ -67,6 +67,14 @@ type loadParams struct {
 	prefix            string
 }
 
+// The default trigger rate a second and the triggers in flight of each load.
+const (
+	runLoadRate             = 20
+	runLoadConcurrency      = 16
+	pipelineLoadRate        = 2
+	pipelineLoadConcurrency = 8
+)
+
 func (p loadParams) withDefaults(rate, concurrency int, prefix string) loadParams {
 	if p.rate <= 0 {
 		p.rate = rate
@@ -87,7 +95,7 @@ func (p loadParams) withDefaults(rate, concurrency int, prefix string) loadParam
 // own key and retries with that key until it gets a run ID. The load stops
 // with the stack when the test did not stop it.
 func (s *Stack) StartLoad(ctx context.Context, cfg LoadConfig) *Load {
-	p := loadParams{cfg.Rate, cfg.Concurrency, cfg.TriggerTimeout, cfg.KeyPrefix}.withDefaults(20, 16, "run")
+	p := loadParams{cfg.Rate, cfg.Concurrency, cfg.TriggerTimeout, cfg.KeyPrefix}.withDefaults(runLoadRate, runLoadConcurrency, "run")
 	return s.startLoad(ctx, p, func(ctx context.Context, key string) (string, error) {
 		return s.TriggerRun(ctx, cfg.JobID, key)
 	})
@@ -96,7 +104,7 @@ func (s *Stack) StartLoad(ctx context.Context, cfg LoadConfig) *Load {
 // StartPipelineLoad starts triggering pipeline runs in the background, with
 // the same key and retry rules as StartLoad.
 func (s *Stack) StartPipelineLoad(ctx context.Context, cfg PipelineLoadConfig) *PipelineLoad {
-	p := loadParams{cfg.Rate, cfg.Concurrency, cfg.TriggerTimeout, cfg.KeyPrefix}.withDefaults(2, 8, "pipeline")
+	p := loadParams{cfg.Rate, cfg.Concurrency, cfg.TriggerTimeout, cfg.KeyPrefix}.withDefaults(pipelineLoadRate, pipelineLoadConcurrency, "pipeline")
 	return s.startLoad(ctx, p, func(ctx context.Context, key string) (string, error) {
 		return s.TriggerPipeline(ctx, cfg.PipelineID, key)
 	})

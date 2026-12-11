@@ -8,6 +8,12 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	int64Bits = 64
+	// firstPrintableByte ends the control characters JSON has to escape.
+	firstPrintableByte = 0x20
+)
+
 var errPgQueReadyEventSyntax = errors.New("pgque: malformed ready event")
 
 // decodePgQueReadyEvent reads the payload marshalPgQueReadyEventText writes: one
@@ -60,7 +66,7 @@ func (r *pgQuePayloadReader) member(name string, event *pgQueReadyEvent) bool {
 	case "route_key":
 		event.RouteKey, ok = r.text()
 	case "generation":
-		event.Generation, ok = r.integer(64)
+		event.Generation, ok = r.integer(int64Bits)
 	case "priority":
 		var priority int64
 		priority, ok = r.integer(strconv.IntSize)
@@ -110,7 +116,7 @@ func (r *pgQuePayloadReader) text() (string, bool) {
 		case c == '\\':
 			escaped = true
 			i++
-		case c < 0x20:
+		case c < firstPrintableByte:
 			return "", false
 		}
 	}
@@ -149,7 +155,7 @@ func (r *pgQuePayloadReader) skipScalar() bool {
 		_, ok := r.text()
 		return ok
 	}
-	_, ok := r.integer(64)
+	_, ok := r.integer(int64Bits)
 	return ok
 }
 
@@ -179,10 +185,11 @@ func unescapePgQueString(value string) (string, bool) {
 		case 't':
 			out = append(out, '\t')
 		case 'u':
-			if len(value)-i < 5 {
+			const escapeLen = len("uXXXX")
+			if len(value)-i < escapeLen {
 				return "", false
 			}
-			code, err := strconv.ParseUint(value[i+1:i+5], 16, 16)
+			code, err := strconv.ParseUint(value[i+1:i+escapeLen], 16, 16)
 			// The encoder escapes only control characters, so half of a
 			// surrogate pair is not a payload of ours.
 			if err != nil || utf16.IsSurrogate(rune(code)) {

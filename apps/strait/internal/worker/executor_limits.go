@@ -115,7 +115,8 @@ func admissionFailures(run *domain.JobRun) int {
 		return 0
 	}
 	// 64 doublings are past the cap many times over.
-	return min(max(failures, 0), 64)
+	const maxDoublings = 64
+	return min(max(failures, 0), maxDoublings)
 }
 
 // admissionBackoff is the wait after the given number of failed checks in a row.

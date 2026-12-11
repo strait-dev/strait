@@ -70,7 +70,8 @@ func (s trigEverySchedule) Next(t time.Time) time.Time {
 // trigHourFieldMatchesAll reports whether every hour of the day matches. The
 // star bit is ignored: "*" and "0-23" behave the same.
 func trigHourFieldMatchesAll(s *cron.SpecSchedule) bool {
-	const allHours = (1 << 24) - 1
+	const hoursPerDay = 24
+	const allHours = (1 << hoursPerDay) - 1
 	return s.Hour&allHours == allHours
 }
 

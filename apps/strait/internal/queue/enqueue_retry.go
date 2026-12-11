@@ -94,10 +94,13 @@ func defaultInternalEnqueueRetryMax() time.Duration {
 	return 250 * time.Millisecond
 }
 
+// maxRetryDelayDoublings bounds the shift; MaxDelay is reached well before it.
+const maxRetryDelayDoublings = 8
+
 func backpressureRetryDelay(err error, attempt int, cfg EnqueueRetryConfig) time.Duration {
 	delay := cfg.BaseDelay
 	if attempt > 0 {
-		delay *= time.Duration(1 << minInt(attempt, 8))
+		delay *= time.Duration(1 << minInt(attempt, maxRetryDelayDoublings))
 	}
 	if delay > cfg.MaxDelay {
 		delay = cfg.MaxDelay

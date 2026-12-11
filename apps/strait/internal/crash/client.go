@@ -209,7 +209,7 @@ func (s *Stack) postAs(ctx context.Context, path, idempotencyKey, actor string, 
 	if err != nil {
 		return resp.StatusCode, fmt.Errorf("read response: %w", err)
 	}
-	if resp.StatusCode >= 300 {
+	if resp.StatusCode >= http.StatusMultipleChoices {
 		return resp.StatusCode, fmt.Errorf("post %s: status %d: %s", path, resp.StatusCode, bytes.TrimSpace(raw))
 	}
 	if out != nil {

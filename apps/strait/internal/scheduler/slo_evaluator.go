@@ -265,7 +265,8 @@ func metricValue(metric string, stats *store.JobHealthStats) float64 {
 	case domain.SLOMetricSuccessRate:
 		// SuccessRate from the health stats is a percentage (0-100);
 		// CalculateErrorBudget expects a fraction (0-1).
-		return stats.SuccessRate / 100.0
+		const percent = 100.0
+		return stats.SuccessRate / percent
 	case domain.SLOMetricP95LatencySecs:
 		return stats.P95DurationSecs
 	case domain.SLOMetricP99LatencySecs:

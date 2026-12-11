@@ -61,12 +61,15 @@ func newWorkerJobVersionL2(client redis.Cmdable) straitcache.L2[jobVersionKey, *
 	)
 }
 
+// stackKeyBytes is the longest cache key built without allocating a buffer.
+const stackKeyBytes = 64
+
 func workerJobVersionKeyString(key jobVersionKey) string {
 	const maxIntDigits = 20
 	const sepLen = 1
 	size := len(key.JobID) + sepLen + maxIntDigits
-	if size <= 64 {
-		var buf [64]byte
+	if size <= stackKeyBytes {
+		var buf [stackKeyBytes]byte
 		out := append(buf[:0], key.JobID...)
 		out = append(out, 0)
 		out = strconv.AppendInt(out, int64(key.Version), 10)
