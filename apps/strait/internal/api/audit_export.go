@@ -44,7 +44,7 @@ const defaultMaxExportRows int64 = 1_000_000
 // precedence is per-project override > configured default > package
 // default. 0 at any level means "fall through to the next tier".
 func (s *Server) resolveExportRowCap(ctx context.Context, projectID string) int64 {
-	if rowCap, err := s.store.GetAuditExportRowCap(ctx, projectID); err == nil && rowCap > 0 {
+	if rowCap, err := s.auditStore().GetAuditExportRowCap(ctx, projectID); err == nil && rowCap > 0 {
 		return rowCap
 	}
 	if s.config != nil && s.config.AuditExportRowCapDefault > 0 {

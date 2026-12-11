@@ -58,7 +58,7 @@ func (s *Server) handleExportJobs(ctx context.Context, input *ExportJobsInput) (
 func (s *Server) writeJobExport(ctx context.Context, w http.ResponseWriter, scope store.TenantScope, format string) {
 	flusher, canFlush := w.(http.Flusher)
 	stream := func(write func(any) error) error {
-		return s.store.StreamJobsScoped(ctx, scope, func(job *domain.Job) error {
+		return s.exportStore().StreamJobsScoped(ctx, scope, func(job *domain.Job) error {
 			job.WebhookSecret = ""
 			return write(job)
 		})
@@ -162,7 +162,7 @@ func parseRunExportWindow(rawFrom, rawTo string) (from, to time.Time, err error)
 func (s *Server) writeRunExport(ctx context.Context, w http.ResponseWriter, scope store.TenantScope, from, to time.Time, format string) {
 	flusher, canFlush := w.(http.Flusher)
 	stream := func(write func(*domain.JobRun) error) error {
-		return s.store.StreamRunsScoped(ctx, scope, from, to, write)
+		return s.exportStore().StreamRunsScoped(ctx, scope, from, to, write)
 	}
 	interrupted := func(err error) {
 		slog.Error("export stream interrupted", "type", "runs", fieldFormat, format, fieldProjectID, projectIDFromContext(ctx), fieldError, err)
@@ -239,7 +239,7 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Content-Disposition", "attachment; filename=workflows.ndjson")
 		enc := json.NewEncoder(w)
-		if err := s.store.StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
+		if err := s.exportStore().StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
 			if err := enc.Encode(wf); err != nil {
 				return err
 			}
@@ -254,7 +254,7 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 		w.Header().Set("Content-Type", mediaTypeJSON)
 		w.Header().Set("Content-Disposition", "attachment; filename=workflows.json")
 		streamJSON(w, flusher, canFlush, func(write func(any) error) error {
-			return s.store.StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
+			return s.exportStore().StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
 				return write(wf)
 			})
 		})

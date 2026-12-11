@@ -59,7 +59,6 @@ type APIStore interface {
 	activeRunMutationStore
 	RunAnalyticsStore
 	DeploymentStore
-	RBACStore
 	ProjectStore
 	WorkerStore
 	JobStore
@@ -91,6 +90,9 @@ type APIStore interface {
 	PolicyStore
 	OrgReadStore
 	ResourceCountStore
+	AuditStore
+	AuditDeadletterStore
+	ExportStore
 }
 
 // WorkerStore handles worker read operations needed by the API.
@@ -142,36 +144,6 @@ type DeploymentStore interface {
 	FinalizeDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error)
 	PromoteDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 	RollbackDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
-}
-
-// RBACStore handles role-based access control.
-type RBACStore interface {
-	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
-	CreateAuditEventDeadletter(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error
-	CountAuditEventsDeadletter(ctx context.Context) (int64, error)
-	ListAuditEventsDeadletterByProject(ctx context.Context, projectID string, limit int, cursor string) ([]domain.AuditEvent, []string, []string, error)
-	GetAuditEventDeadletter(ctx context.Context, id, projectID string) (*domain.AuditEvent, error)
-	DeleteAuditEventDeadletter(ctx context.Context, id, projectID string) error
-	MarkAuditDeadletterReclaimed(ctx context.Context, dlqID, newEventID string) error
-	ListAuditEventsScoped(
-		ctx context.Context,
-		scope store.ProjectScope,
-		actorID, resourceType, resourceID string,
-		limit int,
-		cursor *domain.PageCursor, from, to *time.Time,
-		ascending bool,
-	) ([]domain.AuditEvent, error)
-	GetAuditEventScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.AuditEvent, error)
-	StreamAuditEvents(ctx context.Context, projectID string, filter store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error
-	GetRecordHead(ctx context.Context, scope store.ProjectScope) (store.RecordHead, error)
-	VerifyAuditChain(ctx context.Context, projectID string) (*domain.AuditChainVerification, error)
-	VerifyAuditChainIncremental(ctx context.Context, projectID string) (*domain.AuditChainVerification, error)
-	GetAuditExportRowCap(ctx context.Context, projectID string) (int64, error)
-	SetAuditExportRowCap(ctx context.Context, projectID string, rowCap int64) error
-	RotateAuditSigningKey(ctx context.Context, projectID, actorID string) (int, error)
-	StreamJobsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Job) error) error
-	StreamRunsScoped(ctx context.Context, scope store.TenantScope, from, to time.Time, fn func(*domain.JobRun) error) error
-	StreamWorkflowsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Workflow) error) error
 }
 
 // ActorSyncer lazily persists actor profile information from request headers.

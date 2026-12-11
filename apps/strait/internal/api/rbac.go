@@ -1081,7 +1081,7 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 	if err != nil {
 		return nil, err
 	}
-	events, err := s.store.ListAuditEventsScoped(ctx, scope, input.ActorID, input.ResourceType, input.ResourceID, limit+1, cursor, from, to, ascending)
+	events, err := s.auditStore().ListAuditEventsScoped(ctx, scope, input.ActorID, input.ResourceType, input.ResourceID, limit+1, cursor, from, to, ascending)
 	if err != nil {
 		return nil, internalError("failed to list audit events", err)
 	}

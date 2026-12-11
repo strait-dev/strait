@@ -131,7 +131,7 @@ func (s *Server) handleListDeadletter(ctx context.Context, input *ListDeadletter
 		return nil, err
 	}
 
-	events, _, cursors, err := s.store.ListAuditEventsDeadletterByProject(ctx, projectID, limit, input.Cursor)
+	events, _, cursors, err := s.auditDeadletterStore().ListAuditEventsDeadletterByProject(ctx, projectID, limit, input.Cursor)
 	if errors.Is(err, store.ErrInvalidAuditDeadletterCursor) {
 		return nil, huma.Error400BadRequest("invalid cursor format")
 	}

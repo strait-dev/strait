@@ -37,7 +37,7 @@ func (s *Server) handleGetAuditEvent(ctx context.Context, input *GetAuditEventIn
 		return nil, err
 	}
 
-	ev, err := s.store.GetAuditEventScoped(ctx, scope, input.ID)
+	ev, err := s.auditStore().GetAuditEventScoped(ctx, scope, input.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrAuditEventNotFound) {
 			return nil, huma.Error404NotFound("audit event not found")

@@ -68,12 +68,12 @@ func (s *Server) handleUpdateAuditExportCap(ctx context.Context, input *UpdateAu
 		return nil, huma.Error400BadRequest("row_cap must be >= 0 (0 re-inherits the default)")
 	}
 
-	oldCap, err := s.store.GetAuditExportRowCap(ctx, projectID)
+	oldCap, err := s.auditStore().GetAuditExportRowCap(ctx, projectID)
 	if err != nil {
 		return nil, internalError("failed to read current cap", err)
 	}
 
-	if err := s.store.SetAuditExportRowCap(ctx, projectID, input.Body.RowCap); err != nil {
+	if err := s.auditStore().SetAuditExportRowCap(ctx, projectID, input.Body.RowCap); err != nil {
 		return nil, internalError("failed to update cap", err)
 	}
 	if s.quotaCache != nil {

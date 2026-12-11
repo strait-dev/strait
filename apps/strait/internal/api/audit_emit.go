@@ -384,7 +384,7 @@ func (s *Server) countAuditDropped(reason string) {
 //
 //nolint:contextcheck,nolintlint // the counters are recorded after the write's context has ended.
 func (s *Server) spillAuditEvent(ctx context.Context, ev *domain.AuditEvent, cause error) {
-	if dlqErr := s.store.CreateAuditEventDeadletter(ctx, ev, cause.Error(), len(auditRetryDelays)); dlqErr != nil {
+	if dlqErr := s.auditDeadletterStore().CreateAuditEventDeadletter(ctx, ev, cause.Error(), len(auditRetryDelays)); dlqErr != nil {
 		slog.Error("audit event deadletter write ALSO failed — event lost",
 			"action", ev.Action,
 			fieldResourceType, ev.ResourceType,
