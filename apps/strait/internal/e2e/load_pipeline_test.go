@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 func TestLoadPipeline_TriggerDequeueComplete(t *testing.T) {

@@ -9,14 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/testutil/leakcheck"
-
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/pubsub"
 	"strait/internal/testutil"
+	"strait/internal/testutil/leakcheck"
 )
 
 var testRedis *testutil.TestRedis

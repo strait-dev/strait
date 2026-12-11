@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/samber/lo"
+
 	"strait/internal/config"
 	"strait/internal/crypto"
 	"strait/internal/projects"
-
-	"github.com/samber/lo"
 )
 
 // newSealer builds what seals secrets and connection tokens. The local provider

@@ -8,11 +8,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/httputil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/httputil"
 )
 
 // privateDrainServer is a collector on loopback, the private destination every

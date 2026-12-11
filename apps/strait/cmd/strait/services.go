@@ -12,6 +12,16 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5/multitracer"
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/redis/go-redis/v9"
+	"github.com/sourcegraph/conc/pool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"strait/internal/api"
 	grpcserver "strait/internal/api/grpc"
 	straitcache "strait/internal/cache"
@@ -42,17 +52,6 @@ import (
 	"strait/internal/webhook"
 	"strait/internal/worker"
 	"strait/internal/workflow"
-
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
-
-	"github.com/exaring/otelpgx"
-	"github.com/jackc/pgx/v5/multitracer"
-	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc/pool"
 )
 
 func shutdownReason(err error) string {

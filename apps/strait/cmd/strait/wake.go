@@ -3,9 +3,9 @@ package main
 import (
 	"context"
 
-	"strait/internal/wake"
-
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/wake"
 )
 
 // startWaker sends the node's wakes until the returned function is called. It

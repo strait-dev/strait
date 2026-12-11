@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/record"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func (f recordFixture) export(t *testing.T, project string, req record.ExportRequest) ([]domain.AuditEvent, record.ExportPage) {

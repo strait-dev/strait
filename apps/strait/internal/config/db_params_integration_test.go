@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/testutil"
 )
 
 // TestApplyDBRuntimeParams_ActualSession verifies that the runtime params

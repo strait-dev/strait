@@ -14,15 +14,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/deadletter"
-	"strait/internal/domain"
-	"strait/internal/httputil"
-
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/circuitbreaker"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/deadletter"
+	"strait/internal/domain"
+	"strait/internal/httputil"
 )
 
 // Default batching and flushing tunables for the SIEM drain. These are used

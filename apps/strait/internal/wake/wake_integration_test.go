@@ -13,13 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/testutil/leakcheck"
-
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/testutil"
-	"strait/internal/wake"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -27,6 +20,12 @@ import (
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
+	"strait/internal/testutil/leakcheck"
+	"strait/internal/wake"
 )
 
 var wakeDB *testutil.TestDB

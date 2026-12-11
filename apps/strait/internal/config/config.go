@@ -14,9 +14,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"strait/internal/domain"
-
 	"github.com/cristalhq/aconfig"
+
+	"strait/internal/domain"
 )
 
 type Config struct {

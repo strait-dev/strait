@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/pubsub"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/pubsub"
 )
 
 // outageBusPublisher refuses or ends subscriptions the way Redis does while it

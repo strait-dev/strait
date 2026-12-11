@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"testing"
 
-	"strait/internal/wake"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/wake"
 )
 
 // WakingPool opens a pool that sends the wakes its commits owe, as the server's

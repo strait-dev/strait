@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
+
+	"strait/internal/redisadapter"
 )
 
 // The breaker's whole use of Redis: one flag per open endpoint, expiring with

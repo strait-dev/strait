@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 type blockingAuditStore struct {

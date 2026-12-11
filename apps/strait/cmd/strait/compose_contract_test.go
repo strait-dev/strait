@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/pgtuning"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v4"
+
+	"strait/internal/pgtuning"
 )
 
 func TestComposeRuntimeContract(t *testing.T) {

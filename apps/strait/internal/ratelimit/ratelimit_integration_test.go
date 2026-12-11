@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/testutil/leakcheck"
-
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -19,6 +17,7 @@ import (
 
 	"strait/internal/ratelimit"
 	"strait/internal/testutil"
+	"strait/internal/testutil/leakcheck"
 )
 
 var testRedis *testutil.TestRedis

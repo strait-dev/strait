@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
+
+	"strait/internal/redisadapter"
 )
 
 // RedisPoolOptions bounds the go-redis connection pool and per-op timeouts.

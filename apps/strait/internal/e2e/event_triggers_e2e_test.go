@@ -9,11 +9,11 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/testutil"
 	"strait/internal/workflow"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {

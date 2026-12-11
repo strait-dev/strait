@@ -12,11 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crypto"
-	"strait/internal/crypto/keyprovidertest"
-	"strait/internal/crypto/kmsfake"
-	"strait/internal/projects"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -25,6 +20,11 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"strait/internal/crypto"
+	"strait/internal/crypto/keyprovidertest"
+	"strait/internal/crypto/kmsfake"
+	"strait/internal/projects"
 )
 
 var sealScope = projects.Scope{ProjectID: "project-a", EnvironmentID: "environment-a"}

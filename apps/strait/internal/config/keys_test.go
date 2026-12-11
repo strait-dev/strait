@@ -3,11 +3,11 @@ package config
 import (
 	"testing"
 
-	"strait/internal/crypto"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
 )
 
 // PROJ-063: a deployment that requires KMS does not start on the local key, and

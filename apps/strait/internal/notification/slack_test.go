@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/httputil"
-
 	"github.com/jarcoal/httpmock"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/httputil"
 )
 
 func newSlackChannel(webhookURL string) *domain.NotificationChannel {

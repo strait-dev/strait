@@ -3,10 +3,10 @@ package config
 import (
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // The route limit multiplier exists for a test backend. A deployment that sets it is refused at

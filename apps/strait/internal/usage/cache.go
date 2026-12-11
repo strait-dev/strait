@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
+
+	"strait/internal/redisadapter"
 )
 
 // CacheBackend is the seam under the count cache: a counter store with expiry. MemoryCache

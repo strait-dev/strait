@@ -3,10 +3,10 @@ package config
 import (
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestValidateUsageConfig(t *testing.T) {

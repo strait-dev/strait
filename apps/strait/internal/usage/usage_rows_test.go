@@ -8,10 +8,10 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestUSE015_AmountBoundaries(t *testing.T) {

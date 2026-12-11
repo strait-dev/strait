@@ -8,11 +8,11 @@ import (
 	"slices"
 	"testing"
 
-	"strait/internal/deadletter"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/deadletter"
+	"strait/internal/domain"
 )
 
 // dlqModel is a dead-letter queue: the visible runs of each scope, oldest first.

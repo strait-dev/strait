@@ -29,12 +29,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/clickhouse"
-	"strait/internal/deadletter"
-	"strait/internal/domain"
-	"strait/internal/httputil"
-	"strait/internal/telemetry"
-
 	"github.com/getsentry/sentry-go"
 	concpool "github.com/sourcegraph/conc/pool"
 	"go.opentelemetry.io/otel"
@@ -42,6 +36,12 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/clickhouse"
+	"strait/internal/deadletter"
+	"strait/internal/domain"
+	"strait/internal/httputil"
+	"strait/internal/telemetry"
 )
 
 // DeliveryStore is the subset of store operations needed by the webhook worker.

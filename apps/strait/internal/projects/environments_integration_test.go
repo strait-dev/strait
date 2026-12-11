@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/projects"
-	"strait/internal/store"
-
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/projects"
+	"strait/internal/store"
 )
 
 func TestArchiveEnvironment(t *testing.T) {

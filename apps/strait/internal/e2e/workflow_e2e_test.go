@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/testutil"
 	"strait/internal/workflow"
-
-	"github.com/stretchr/testify/require"
 )
 
 // mustCleanWf is mustClean for the workflow tests: a server still writing its audit entries

@@ -8,15 +8,15 @@ import (
 	"log/slog"
 	"testing"
 
-	"strait/internal/crypto"
-	"strait/internal/crypto/keyprovidertest"
-	"strait/internal/crypto/kmsfake"
-	"strait/internal/projects"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/crypto"
+	"strait/internal/crypto/keyprovidertest"
+	"strait/internal/crypto/kmsfake"
+	"strait/internal/projects"
 )
 
 // rotationSteps drives one adapter through a rotation: keys returns the

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
+
+	"strait/internal/redisadapter"
 )
 
 // AuthCheck is what one look at a client address found: whether it is locked

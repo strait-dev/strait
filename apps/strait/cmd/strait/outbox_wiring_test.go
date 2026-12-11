@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
 )
 
 // A sink that is not configured must not be wired as a typed nil, which the

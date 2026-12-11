@@ -11,12 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crypto"
-	"strait/internal/domain"
-	"strait/internal/projects"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -24,6 +18,12 @@ import (
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
+	"strait/internal/projects"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // serviceFixture is a Service over a real database, with the key provider the

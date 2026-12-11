@@ -20,8 +20,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
 	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -29,6 +27,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
 // WorkerConfig holds all tunables for the worker-mode load test scenario.

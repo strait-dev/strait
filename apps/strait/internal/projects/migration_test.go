@@ -4,12 +4,12 @@ import (
 	"encoding/hex"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/crypto"
 	"strait/internal/crypto/kmsfake"
 	"strait/internal/projects"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // Values encrypted directly with the application key are not envelopes. They

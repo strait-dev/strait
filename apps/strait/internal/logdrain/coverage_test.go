@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
+
+	"strait/internal/domain"
 )
 
 func TestWithEventsCounter(t *testing.T) {

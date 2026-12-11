@@ -8,11 +8,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/httputil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/httputil"
 )
 
 // secRedirectFixture serves a 302 to a second server that counts its hits.

@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestWebhookResilience_ExactTimeoutBoundary_EVT241 verifies that a webhook endpoint

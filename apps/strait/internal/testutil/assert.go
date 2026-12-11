@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/samber/lo"
 )
 
 func AssertRunStatus(tb testing.TB, ctx context.Context, s store.Store, runID string, expected domain.RunStateName) {

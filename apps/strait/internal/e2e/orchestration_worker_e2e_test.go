@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) {

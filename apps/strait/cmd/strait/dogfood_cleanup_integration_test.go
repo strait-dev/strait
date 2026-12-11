@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // CFG-057: the dashboard's end to end harness deletes its old rows with SQL of

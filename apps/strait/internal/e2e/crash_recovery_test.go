@@ -10,17 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // TestCrashRecovery_MigrationIdempotency verifies that running migrations a

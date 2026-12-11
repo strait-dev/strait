@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/pubsub"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/pubsub"
 )
 
 type memoryBusPublisher struct {

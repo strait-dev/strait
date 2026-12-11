@@ -10,12 +10,12 @@ import (
 	"net/url"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/httputil"
-
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/httputil"
 )
 
 // A channel's webhook URL token and signing secret must not reach last_error or

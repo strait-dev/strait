@@ -7,13 +7,13 @@ import (
 	"log/slog"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 const (

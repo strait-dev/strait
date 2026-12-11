@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // stubNotificationStore implements store.NotificationStore with no-ops.

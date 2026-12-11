@@ -6,13 +6,13 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	concpool "github.com/sourcegraph/conc/pool"
+
 	"strait/internal/config"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/workflow"
-
-	"github.com/jackc/pgx/v5/pgxpool"
-	concpool "github.com/sourcegraph/conc/pool"
 )
 
 // databasePools are the connection pools of one process, one per path. A path

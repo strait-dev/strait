@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-	"strait/internal/usage"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
+	"strait/internal/usage"
 )
 
 // quiet keeps a node's maintenance out of the way, so a test sees the lease rows exactly

@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // TestDoS_ConnectionPoolSaturation exhausts all database pool connections and

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+
 	"strait/internal/domain"
 	"strait/internal/httputil"
-
-	"github.com/stretchr/testify/assert"
 )
 
 // lockedClaimStore waits inside the claim as a statement does while another

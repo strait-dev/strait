@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // DBTX is the part of pgx the Postgres meter sink needs. A pool, a connection, and a

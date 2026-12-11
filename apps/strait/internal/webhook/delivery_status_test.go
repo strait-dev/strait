@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace/noop"
+
+	"strait/internal/domain"
 )
 
 func trigNewDelivery(url string, maxAttempts int) *domain.WebhookDelivery {

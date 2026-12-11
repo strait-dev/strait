@@ -11,15 +11,15 @@ import (
 	"strconv"
 	"strings"
 
-	"strait/internal/config"
-	"strait/internal/store"
-	"strait/migrations"
-
 	"github.com/golang-migrate/migrate/v4"
 	pgmigrate "github.com/golang-migrate/migrate/v4/database/postgres"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/spf13/cobra"
+
+	"strait/internal/config"
+	"strait/internal/store"
+	"strait/migrations"
 )
 
 func newMigrateCommand() *cobra.Command {

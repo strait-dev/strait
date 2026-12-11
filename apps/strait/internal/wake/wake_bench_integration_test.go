@@ -8,14 +8,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/testutil"
-	"strait/internal/wake"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
+	"strait/internal/wake"
 )
 
 // countingSender counts the statements a Waker sends.

@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/pubsub"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/pubsub"
 )
 
 // gapBusPublisher hands out one subscription whose gap signals the test fires.

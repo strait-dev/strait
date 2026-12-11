@@ -16,11 +16,6 @@ import (
 	"testing"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,6 +25,11 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // splitStack is an api process and a worker process of the server, sharing one

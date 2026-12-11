@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"strait/internal/store"
-	"strait/migrations"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
+	"strait/migrations"
 )
 
 func TestDB068MigrateCommandRefusesAPooler(t *testing.T) {

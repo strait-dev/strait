@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
+
+	"strait/internal/redisadapter"
 )
 
 const (

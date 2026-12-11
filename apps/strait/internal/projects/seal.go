@@ -14,8 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/crypto"
-
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/sourcegraph/conc/pool"
@@ -24,6 +22,8 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/crypto"
 )
 
 // Scope is the project and environment a sealed value belongs to.

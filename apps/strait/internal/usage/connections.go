@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"strait/internal/domain"
 	"strait/internal/redisadapter"
-
-	"github.com/redis/go-redis/v9"
 )
 
 // ConnectionLimiter caps live worker connections per project by the "workers" limit. A

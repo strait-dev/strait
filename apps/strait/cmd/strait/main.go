@@ -9,6 +9,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lmittmann/tint"
+	"github.com/redis/go-redis/v9"
+	concpool "github.com/sourcegraph/conc/pool"
+	"go.opentelemetry.io/otel"
+	otelattr "go.opentelemetry.io/otel/attribute"
+	otelmetric "go.opentelemetry.io/otel/metric"
+
 	"strait/internal/api"
 	grpcserver "strait/internal/api/grpc"
 	"strait/internal/clickhouse"
@@ -24,13 +31,6 @@ import (
 	"strait/internal/wake"
 	"strait/internal/webhook"
 	"strait/internal/workflow"
-
-	"github.com/lmittmann/tint"
-	"github.com/redis/go-redis/v9"
-	concpool "github.com/sourcegraph/conc/pool"
-	"go.opentelemetry.io/otel"
-	otelattr "go.opentelemetry.io/otel/attribute"
-	otelmetric "go.opentelemetry.io/otel/metric"
 )
 
 var (

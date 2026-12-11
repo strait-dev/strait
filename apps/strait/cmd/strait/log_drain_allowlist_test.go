@@ -3,11 +3,11 @@ package main
 import (
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
 )
 
 // The list lets log drains reach private destinations. It is read once at startup, and a bad

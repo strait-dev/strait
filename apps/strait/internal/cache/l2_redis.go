@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
+
+	"strait/internal/redisadapter"
 )
 
 const defaultMaxRedisValueBytes = 1 << 20

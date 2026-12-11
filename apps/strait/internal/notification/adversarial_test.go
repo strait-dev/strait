@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/httputil"
-	"strait/internal/store"
-
 	"github.com/jarcoal/httpmock"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/httputil"
+	"strait/internal/store"
 )
 
 // Helpers

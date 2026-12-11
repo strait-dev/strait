@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/deadletter"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/deadletter"
+	"strait/internal/domain"
 )
 
 type warnSpy struct{ called atomic.Bool }

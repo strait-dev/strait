@@ -5,11 +5,11 @@ import (
 	"errors"
 	"testing"
 
-	"strait/internal/deadletter"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/deadletter"
+	"strait/internal/domain"
 )
 
 // fakeStore counts one job's and one project's dead letters.

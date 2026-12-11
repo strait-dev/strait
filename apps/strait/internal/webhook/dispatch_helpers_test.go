@@ -6,9 +6,9 @@ import (
 	"net/url"
 	"strings"
 
-	"strait/internal/domain"
-
 	concpool "github.com/sourcegraph/conc/pool"
+
+	"strait/internal/domain"
 )
 
 // processBatch runs one claim of up to 100 deliveries to completion, for tests

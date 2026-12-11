@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
+
+	"strait/internal/redisadapter"
 )
 
 // countScript counts one request in a fixed window.

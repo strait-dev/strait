@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
+	"github.com/sourcegraph/conc/pool"
+	"github.com/stretchr/testify/require"
+
 	grpcserver "strait/internal/api/grpc"
 	"strait/internal/config"
 	"strait/internal/pubsub"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/worker"
-
-	"github.com/sourcegraph/conc"
-	"github.com/sourcegraph/conc/pool"
-	"github.com/stretchr/testify/require"
 )
 
 func TestWorkerShutdownTelemetryLogsContainExpectedFields(t *testing.T) {

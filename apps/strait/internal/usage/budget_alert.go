@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/samber/lo"
+
+	"strait/internal/domain"
 )
 
 // ThresholdDeliveryStore is the part of the notification store a threshold

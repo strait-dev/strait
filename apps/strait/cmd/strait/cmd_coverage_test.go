@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/insights"
-	"strait/internal/usage"
-
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/insights"
+	"strait/internal/usage"
 )
 
 // root.go

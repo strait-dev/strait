@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/testutil"
-
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/testutil"
 )
 
 // TenantPlan represents the plan tier a tenant is on.

@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/crypto"
@@ -25,9 +28,6 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/usage"
-
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
 )
 
 var (

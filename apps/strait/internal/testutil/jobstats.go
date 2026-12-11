@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // RollUpRuns adds every finished run in the database to the job health rollup,

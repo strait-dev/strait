@@ -23,14 +23,13 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/httputil"
-
-	"github.com/sourcegraph/conc"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

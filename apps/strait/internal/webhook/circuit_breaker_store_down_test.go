@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace/noop"
+
+	"strait/internal/domain"
 )
 
 // trigDownRedis returns a client whose server is already stopped.

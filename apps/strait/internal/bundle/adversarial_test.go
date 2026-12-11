@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestExportBundle_EmptyJobs verifies exporting with no jobs produces empty job list.

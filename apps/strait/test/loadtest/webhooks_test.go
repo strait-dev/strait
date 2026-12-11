@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 func TestWebhooks_ListDeliveries(t *testing.T) {

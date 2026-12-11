@@ -11,16 +11,16 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc"
 	"github.com/sourcegraph/conc/panics"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // The worker's use of the cursor is modeled in specs/logdrain/LogDrain.tla.

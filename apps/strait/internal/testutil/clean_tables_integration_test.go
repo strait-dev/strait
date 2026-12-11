@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/testutil"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // A write still in flight from the previous test holds some table when the next test cleans.

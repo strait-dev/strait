@@ -1,9 +1,9 @@
 package webhook
 
 import (
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
+
+	"strait/internal/domain"
 )
 
 // eventIDHeader names the event a delivery announces. Every delivery of one

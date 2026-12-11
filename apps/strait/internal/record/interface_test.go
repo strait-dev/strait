@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"strait/internal/record"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/assert"
 )
 
 func methodNames(of reflect.Type) []string {

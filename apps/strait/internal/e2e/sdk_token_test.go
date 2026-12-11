@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func makeE2ERunToken(t *testing.T, runID string) string {

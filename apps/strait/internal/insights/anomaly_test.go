@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/usage"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/usage"
 )
 
 type mockAnomalyStore struct {

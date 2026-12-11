@@ -10,15 +10,15 @@ import (
 	"sync"
 	"time"
 
+	concpool "github.com/sourcegraph/conc/pool"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"strait/internal/crashpoint"
 	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
-
-	concpool "github.com/sourcegraph/conc/pool"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 )
 
 // Worker polls for pending notification deliveries and dispatches them.

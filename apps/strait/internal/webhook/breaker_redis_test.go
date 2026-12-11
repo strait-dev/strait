@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/redisadapter"
 )
 
 // The breaker's Redis calls count against the adapter breaker of its own use, so

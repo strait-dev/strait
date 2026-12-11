@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/crypto"
 	"strait/internal/crypto/keyprovidertest"
 	"strait/internal/domain"
 	"strait/internal/projects"
-
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // unreachableKeys keeps its provider's name and fails every key call, like a

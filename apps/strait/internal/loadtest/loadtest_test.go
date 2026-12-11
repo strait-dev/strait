@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/loadtest"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/loadtest"
+	"strait/internal/testutil"
 )
 
 func envOrDefault(key, def string) string {

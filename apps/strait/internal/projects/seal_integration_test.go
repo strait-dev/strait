@@ -8,17 +8,17 @@ import (
 	"os"
 	"testing"
 
-	"strait/internal/crypto"
-	"strait/internal/crypto/keyprovidertest"
-	"strait/internal/crypto/kmsfake"
-	"strait/internal/projects"
-	"strait/internal/testutil"
-
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crypto"
+	"strait/internal/crypto/keyprovidertest"
+	"strait/internal/crypto/kmsfake"
+	"strait/internal/projects"
+	"strait/internal/testutil"
 )
 
 // sealedColumn is a scratch table shaped like a "_sealed" column with its key

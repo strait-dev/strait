@@ -6,11 +6,11 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestRoundTrips(t *testing.T) {

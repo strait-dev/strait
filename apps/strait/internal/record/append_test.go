@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // dataOfSize returns a JSON object that encodes to exactly n bytes.

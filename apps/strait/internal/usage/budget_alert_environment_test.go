@@ -4,11 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/usage"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/usage"
 )
 
 type environmentChannelStore struct{ queued []string }

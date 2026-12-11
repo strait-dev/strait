@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
-	"strait/internal/store"
-
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/store"
 )
 
 // Count is an admission that needs no read of the database, made by the statement that

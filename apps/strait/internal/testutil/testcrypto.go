@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/golang-jwt/jwt/v5"
+
+	"strait/internal/domain"
 )
 
 // GenerateTestSecret generates a cryptographically random hex-encoded secret

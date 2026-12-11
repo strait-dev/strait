@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/redisadapter"
-
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/redisadapter"
 )
 
 // The node holds one pattern subscription for each of these groups and routes

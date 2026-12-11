@@ -15,17 +15,16 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/testutil/leakcheck"
+	"github.com/google/uuid"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/logdrain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil/leakcheck"
 )
 
 var testDB *testutil.TestDB

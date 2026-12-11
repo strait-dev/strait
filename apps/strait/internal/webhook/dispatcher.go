@@ -7,14 +7,14 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc"
 	"github.com/sourcegraph/conc/panics"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
 )
 
 const (

@@ -9,11 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/httputil"
-
 	"github.com/sourcegraph/conc"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/httputil"
 )
 
 // ExporterConfig controls the async export worker behavior.

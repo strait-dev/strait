@@ -6,10 +6,10 @@ import (
 	"log/slog"
 	"testing"
 
-	"strait/internal/pgtuning"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/pgtuning"
 )
 
 func settingNamed(t *testing.T, name string) pgtuning.Setting {

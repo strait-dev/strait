@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/usage"
-
 	"github.com/jackc/pgx/v5"
+
+	"strait/internal/usage"
 )
 
 // SettingsStore holds the per-org anomaly config and lists the orgs the

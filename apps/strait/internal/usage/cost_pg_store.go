@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // querier is the subset of pgxpool.Pool and pgx.Tx that the usage queries
