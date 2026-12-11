@@ -49,7 +49,7 @@ cd apps/strait/monitoring/grafana
 ```
 
 The script starts a disposable Grafana container, loads the provisioning files,
-checks the Prometheus datasource, and verifies that all ten dashboards are
+checks the Prometheus datasource, and verifies that all nine dashboards are
 available through Grafana's API with datasource and interval variables.
 
 To compare the dashboards and alert rules against a live Strait metrics scrape:
