@@ -64,10 +64,11 @@ func openBatches(t *testing.T, reader sdkmetric.Reader, provider, unwrap string)
 
 // TestSealerOpenAllIsMeasured pins PROJ-056: every batch records how many values
 // it opened and whether the key store took them in one call or one at a time. It
-// is serial because it installs the meter provider and reads totals.
+// is serial because it installs the meter provider and reads totals; its subtests
+// read different series, so they run together.
+//
+//nolint:paralleltest,tparallel // the totals it compares are shared with every test that opens a batch
 func TestSealerOpenAllIsMeasured(t *testing.T) {
-	t.Parallel()
-
 	reader := sealMetricReader()
 	fake := kmsfake.New()
 	t.Cleanup(fake.Close)
