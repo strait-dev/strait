@@ -149,6 +149,7 @@ func MarshalAutoPromoteConfig(config *AutoPromoteConfig) json.RawMessage {
 	if config == nil {
 		return nil
 	}
-	data, _ := json.Marshal(config)
+	// The config is decoded from a JSON request, so it holds no NaN or infinity.
+	data, _ := json.Marshal(config) //nolint:errchkjson // Every value it can hold encodes.
 	return data
 }
