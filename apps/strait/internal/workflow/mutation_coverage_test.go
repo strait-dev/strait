@@ -43,7 +43,7 @@ func (s *fallbackCompletionCountStore) ListFailedStepRunRefsScoped(context.Conte
 	return s.failedRefs, nil
 }
 
-func TestMutationCoverage_ConditionResultHelpers(t *testing.T) {
+func TestMutationCoverage_StepStatusCondition(t *testing.T) {
 	t.Parallel()
 
 	statuses := map[string]domain.StepRunStatus{
@@ -51,83 +51,83 @@ func TestMutationCoverage_ConditionResultHelpers(t *testing.T) {
 		"failed":    domain.StepFailed,
 	}
 
-	got, err := evaluateStepStatusConditionResult(
+	got, err := evaluateStepStatusCondition(
 		gjson.Parse(`{"type":"step_status","step_ref":"completed","status":"completed"}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	got, err = evaluateStepStatusConditionResult(
+	got, err = evaluateStepStatusCondition(
 		gjson.Parse(`{"type":"step_status","step_ref":"completed","status":"failed"}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.False(t, got)
 
-	_, err = evaluateStepStatusConditionResult(gjson.Parse(`{"type":"step_status","status":"completed"}`), statuses)
+	_, err = evaluateStepStatusCondition(gjson.Parse(`{"type":"step_status","status":"completed"}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "step_ref is required")
 
-	_, err = evaluateStepStatusConditionResult(
+	_, err = evaluateStepStatusCondition(
 		gjson.Parse(`{"type":"step_status","step_ref":"missing","status":"completed"}`),
 		statuses,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `step "missing" not found`)
 
-	_, err = evaluateStepStatusConditionResult(gjson.Parse(`{"type":"step_status","step_ref":1}`), statuses)
+	_, err = evaluateStepStatusCondition(gjson.Parse(`{"type":"step_status","step_ref":1}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unmarshal step_status condition")
 }
 
-func TestMutationCoverage_RawConditionBranches(t *testing.T) {
+func TestMutationCoverage_ConditionBranches(t *testing.T) {
 	t.Parallel()
 
 	statuses := map[string]domain.StepRunStatus{"step": domain.StepCompleted}
 
 	got, err := evaluateStepStatusInCondition(
-		[]byte(`{"type":"step_status_in","step_ref":"step","statuses":["failed","completed"]}`),
+		gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed","completed"]}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.True(t, got)
 
 	got, err = evaluateStepStatusInCondition(
-		[]byte(`{"type":"step_status_in","step_ref":"step","statuses":["failed"]}`),
+		gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed"]}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.False(t, got)
 
 	_, err = evaluateStepStatusInCondition(
-		[]byte(`{"type":"step_status_in","step_ref":"step","statuses":["failed",1]}`),
+		gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed",1]}`),
 		statuses,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unmarshal step_status_in condition")
 
-	got, err = evaluateBinaryCondition("eq", []byte(`{"type":"eq","left":1,"right":1}`), statuses)
+	got, err = evaluateBinaryCondition("eq", gjson.Parse(`{"type":"eq","left":1,"right":1}`), statuses)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	got, err = evaluateBinaryCondition("eq", []byte(`{"type":"eq","left":1,"right":2}`), statuses)
+	got, err = evaluateBinaryCondition("eq", gjson.Parse(`{"type":"eq","left":1,"right":2}`), statuses)
 	require.NoError(t, err)
 	assert.False(t, got)
 
-	got, err = evaluateBinaryCondition("ne", []byte(`{"type":"ne","left":1,"right":2}`), statuses)
+	got, err = evaluateBinaryCondition("ne", gjson.Parse(`{"type":"ne","left":1,"right":2}`), statuses)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	got, err = evaluateBinaryCondition("ne", []byte(`{"type":"ne","left":"same","right":"same"}`), statuses)
+	got, err = evaluateBinaryCondition("ne", gjson.Parse(`{"type":"ne","left":"same","right":"same"}`), statuses)
 	require.NoError(t, err)
 	assert.False(t, got)
 
-	got, err = evaluateBinaryCondition("eq", []byte(`{"type":"eq","left":[1],"right":[1]}`), statuses)
+	got, err = evaluateBinaryCondition("eq", gjson.Parse(`{"type":"eq","left":[1],"right":[1]}`), statuses)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	got, err = evaluateBinaryCondition("ne", []byte(`{"type":"ne","left":[1],"right":[2]}`), statuses)
+	got, err = evaluateBinaryCondition("ne", gjson.Parse(`{"type":"ne","left":[1],"right":[2]}`), statuses)
 	require.NoError(t, err)
 	assert.True(t, got)
 
@@ -449,34 +449,34 @@ func TestMutationCoverage_StepStatusInResultBranches(t *testing.T) {
 
 	statuses := map[string]domain.StepRunStatus{"step": domain.StepCompleted}
 	cond := gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed","completed"]}`)
-	got, err := evaluateStepStatusInConditionResult(cond, statuses)
+	got, err := evaluateStepStatusInCondition(cond, statuses)
 	require.NoError(t, err)
 	assert.True(t, got)
 
 	cond = gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed"]}`)
-	got, err = evaluateStepStatusInConditionResult(cond, statuses)
+	got, err = evaluateStepStatusInCondition(cond, statuses)
 	require.NoError(t, err)
 	assert.False(t, got)
 
-	_, err = evaluateStepStatusInConditionResult(gjson.Parse(`{"type":"step_status_in","statuses":["completed"]}`), statuses)
+	_, err = evaluateStepStatusInCondition(gjson.Parse(`{"type":"step_status_in","statuses":["completed"]}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "step_ref is required")
 
-	_, err = evaluateStepStatusInConditionResult(
+	_, err = evaluateStepStatusInCondition(
 		gjson.Parse(`{"type":"step_status_in","step_ref":"missing","statuses":["completed"]}`),
 		statuses,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `step "missing" not found`)
 
-	_, err = evaluateStepStatusInConditionResult(
+	_, err = evaluateStepStatusInCondition(
 		gjson.Parse(`{"type":"step_status_in","step_ref":"step","statuses":["failed",1]}`),
 		statuses,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unmarshal step_status_in condition")
 
-	_, err = evaluateStepStatusInConditionResult(
+	_, err = evaluateStepStatusInCondition(
 		gjson.Parse(`{"type":"step_status_in","step_ref":1,"statuses":["completed"]}`),
 		statuses,
 	)
@@ -492,39 +492,39 @@ func TestMutationCoverage_CompositeConditionResultBranches(t *testing.T) {
 		"b": domain.StepFailed,
 	}
 
-	got, err := evaluateNotConditionResult(
+	got, err := evaluateNotCondition(
 		gjson.Parse(`{"type":"not","condition":{"type":"step_status","step_ref":"a","status":"failed"}}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	_, err = evaluateNotConditionResult(gjson.Parse(`{"type":"not"}`), statuses)
+	_, err = evaluateNotCondition(gjson.Parse(`{"type":"not"}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "condition is required")
 
-	_, err = evaluateNotConditionResult(
+	_, err = evaluateNotCondition(
 		gjson.Parse(`{"type":"not","condition":{"type":"step_status","step_ref":"missing","status":"completed"}}`),
 		statuses,
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `step "missing" not found`)
 
-	got, err = evaluateAllOfConditionResult(
+	got, err = evaluateAllOfCondition(
 		gjson.Parse(`{"type":"all_of","conditions":[{"type":"step_status","step_ref":"a","status":"completed"},{"type":"step_status","step_ref":"b","status":"completed"}]}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.False(t, got)
 
-	got, err = evaluateAnyOfConditionResult(
+	got, err = evaluateAnyOfCondition(
 		gjson.Parse(`{"type":"any_of","conditions":[{"type":"step_status","step_ref":"a","status":"failed"},{"type":"step_status","step_ref":"b","status":"failed"}]}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	_, err = compositeConditionsResult(gjson.Parse(`{"type":"all_of","conditions":{}}`), "all_of")
+	_, err = compositeConditions(gjson.Parse(`{"type":"all_of","conditions":{}}`), "all_of")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unmarshal all_of condition")
 }
@@ -558,28 +558,28 @@ func TestMutationCoverage_BinaryConditionResultBranches(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := evaluateBinaryConditionResult(tt.condType, gjson.Parse(tt.cond), statuses)
+			got, err := evaluateBinaryCondition(tt.condType, gjson.Parse(tt.cond), statuses)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
 	}
 
-	_, err := evaluateBinaryConditionResult("gt", gjson.Parse(`{"type":"gt","left":"x","right":2}`), statuses)
+	_, err := evaluateBinaryCondition("gt", gjson.Parse(`{"type":"gt","left":"x","right":2}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "numeric comparison requires")
 
-	_, err = evaluateBinaryConditionResult("in", gjson.Parse(`{"type":"in","left":"x","right":"not-array"}`), statuses)
+	_, err = evaluateBinaryCondition("in", gjson.Parse(`{"type":"in","left":"x","right":"not-array"}`), statuses)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "in requires right operand array")
 
-	got, err := evaluateExistsConditionResult(
+	got, err := evaluateExistsCondition(
 		gjson.Parse(`{"type":"exists","operand":{"step_ref":"step"}}`),
 		statuses,
 	)
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	got, err = evaluateExistsConditionResult(
+	got, err = evaluateExistsCondition(
 		gjson.Parse(`{"type":"exists","operand":{"step_ref":"missing"}}`),
 		statuses,
 	)
@@ -592,17 +592,17 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 
 	statuses := map[string]domain.StepRunStatus{"step": domain.StepCompleted}
 	cond := gjson.Parse(`{"left":{"step_ref":"step"},"right":"completed"}`)
-	got, handled, err := evaluateFastStringBinaryConditionResult("eq", cond, statuses)
+	got, handled, err := evaluateFastStringBinaryCondition("eq", cond, statuses)
 	require.NoError(t, err)
 	assert.True(t, handled)
 	assert.True(t, got)
 
-	got, handled, err = evaluateFastStringBinaryConditionResult("ne", cond, statuses)
+	got, handled, err = evaluateFastStringBinaryCondition("ne", cond, statuses)
 	require.NoError(t, err)
 	assert.True(t, handled)
 	assert.False(t, got)
 
-	got, handled, err = evaluateFastStringBinaryConditionResult(
+	got, handled, err = evaluateFastStringBinaryCondition(
 		"contains",
 		gjson.Parse(`{"left":"workflow-step","right":"step"}`),
 		statuses,
@@ -611,7 +611,7 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	assert.True(t, handled)
 	assert.True(t, got)
 
-	got, handled, err = evaluateFastStringBinaryConditionResult(
+	got, handled, err = evaluateFastStringBinaryCondition(
 		"regex",
 		gjson.Parse(`{"left":"job-123","right":"^job-[0-9]+$"}`),
 		statuses,
@@ -620,7 +620,7 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	assert.True(t, handled)
 	assert.True(t, got)
 
-	_, handled, err = evaluateFastStringBinaryConditionResult(
+	_, handled, err = evaluateFastStringBinaryCondition(
 		"regex",
 		gjson.Parse(`{"left":"job","right":"["}`),
 		statuses,
@@ -628,7 +628,7 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, handled)
 
-	_, handled, err = evaluateFastStringBinaryConditionResult(
+	_, handled, err = evaluateFastStringBinaryCondition(
 		"regex",
 		gjson.Parse(`{"left":"job","right":"`+strings.Repeat("a", maxRegexPatternLen+1)+`"}`),
 		statuses,
@@ -636,7 +636,7 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, handled)
 
-	_, handled, err = evaluateFastStringBinaryConditionResult(
+	_, handled, err = evaluateFastStringBinaryCondition(
 		"regex",
 		gjson.Parse(`{"left":"`+strings.Repeat("a", maxRegexInputLen+1)+`","right":"a+"}`),
 		statuses,
@@ -644,7 +644,7 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, handled)
 
-	got, handled, err = evaluateFastStringBinaryConditionResult(
+	got, handled, err = evaluateFastStringBinaryCondition(
 		"gt",
 		gjson.Parse(`{"left":"a","right":"b"}`),
 		statuses,
@@ -653,11 +653,11 @@ func TestMutationCoverage_FastStringConditionBranches(t *testing.T) {
 	assert.False(t, got)
 	assert.False(t, handled)
 
-	_, handled, err = evaluateFastStringBinaryConditionResult("eq", gjson.Parse(`{"right":"b"}`), statuses)
+	_, handled, err = evaluateFastStringBinaryCondition("eq", gjson.Parse(`{"right":"b"}`), statuses)
 	require.NoError(t, err)
 	assert.False(t, handled)
 
-	_, handled, err = evaluateFastStringBinaryConditionResult("eq", gjson.Parse(`{"left":"a"}`), statuses)
+	_, handled, err = evaluateFastStringBinaryCondition("eq", gjson.Parse(`{"left":"a"}`), statuses)
 	require.NoError(t, err)
 	assert.False(t, handled)
 }
