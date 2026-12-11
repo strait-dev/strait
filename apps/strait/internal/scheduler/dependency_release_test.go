@@ -50,7 +50,8 @@ func (f *fakeHeldRuns) ListHeldRuns(_ context.Context, _ store.SystemScope, afte
 	defer f.mu.Unlock()
 	f.afters = append(f.afters, after)
 	var page []domain.JobRun
-	for _, run := range f.runs {
+	for i := range f.runs {
+		run := f.runs[i]
 		if after != nil && !run.CreatedAt.After(after.CreatedAt) {
 			continue
 		}
@@ -90,7 +91,8 @@ func (f *fakeHeldRuns) movesSnapshot() []store.RunMove {
 
 func heldMoveIDs(moves []store.RunMove) []string {
 	ids := make([]string, 0, len(moves))
-	for _, move := range moves {
+	for i := range moves {
+		move := moves[i]
 		ids = append(ids, move.RunID)
 	}
 	return ids

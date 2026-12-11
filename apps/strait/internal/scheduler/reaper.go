@@ -509,7 +509,8 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 		}
 	}
 
-	for _, approval := range approvals {
+	for i := range approvals {
+		approval := &approvals[i]
 		if _, sent := r.reminderSent[approval.ID]; sent {
 			continue
 		}
@@ -517,18 +518,22 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 		if wfRun == nil {
 			continue
 		}
-		r.sendApprovalReminder(ctx, approval, wfRun, channelsByProject, now)
+		r.sendApprovalReminder(ctx, *approval, wfRun, channelsByProject, now)
 	}
 }
 
 // approvalReminderRuns reads the workflow runs of the approvals still to be
 // reminded, and the projects of those runs. A run that cannot be read is left
 // out.
-func (r *Reaper) approvalReminderRuns(ctx context.Context, approvals []domain.WorkflowStepApproval) (map[string]*domain.WorkflowRun, []string) {
-	workflowRuns := make(map[string]*domain.WorkflowRun)
-	projectIDs := make([]string, 0, len(approvals))
+func (r *Reaper) approvalReminderRuns(
+	ctx context.Context,
+	approvals []domain.WorkflowStepApproval,
+) (workflowRuns map[string]*domain.WorkflowRun, projectIDs []string) {
+	workflowRuns = make(map[string]*domain.WorkflowRun)
+	projectIDs = make([]string, 0, len(approvals))
 	seenProjectIDs := make(map[string]struct{})
-	for _, approval := range approvals {
+	for i := range approvals {
+		approval := &approvals[i]
 		if _, sent := r.reminderSent[approval.ID]; sent {
 			continue
 		}
@@ -602,7 +607,8 @@ func (r *Reaper) sendApprovalReminder(
 		return
 	}
 
-	for _, ch := range channels {
+	for i := range channels {
+		ch := &channels[i]
 		if !ch.Receives(wfRun.EnvironmentID) {
 			continue
 		}
@@ -642,14 +648,15 @@ func (r *Reaper) reapInconsistentEventTriggers(ctx context.Context) {
 		return
 	}
 
-	for _, trigger := range triggers {
+	for i := range triggers {
+		trigger := &triggers[i]
 		switch trigger.SourceType {
 		case domain.EventSourceWorkflowStep:
 			if r.workflowCallback != nil {
 				// Sleep triggers use OnStepCompleted; event triggers use OnEventReceived.
 				if trigger.TriggerType == domain.TriggerTypeSleep {
 					r.workflowCallback.OnStepCompleted(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)
-				} else if err := r.workflowCallback.OnEventReceived(ctx, &trigger); err != nil {
+				} else if err := r.workflowCallback.OnEventReceived(ctx, trigger); err != nil {
 					slog.Error("failed to reconcile event trigger step completion", "trigger_id", trigger.ID, "error", err)
 					continue
 				}
@@ -680,7 +687,8 @@ func (r *Reaper) reapStalledWorkflows(ctx context.Context) {
 		slog.Error("failed to list stalled workflow runs", "error", err)
 		return
 	}
-	for _, run := range runs {
+	for i := range runs {
+		run := &runs[i]
 		slog.Warn("detected stalled workflow run", "workflow_run_id", run.ID, "workflow_id", run.WorkflowID, "started_at", run.StartedAt, "action", r.stalledAction)
 		if r.metrics != nil {
 			r.metrics.WorkflowStalledRuns.Add(ctx, 1)
@@ -773,7 +781,8 @@ func (r *Reaper) reapStale(ctx context.Context) {
 	crashpoint.Hit(crashpoint.SchedulerAfterStaleMoves)
 
 	var ended []*domain.JobRun
-	for i, move := range moves {
+	for i := range moves {
+		move := &moves[i]
 		run := moving[i] //nolint:nilaway // moving is parallel to moves, and results is nil only with no moves
 		//nolint:nilaway // moving is parallel to moves, and results is nil only with no moves
 		if err := results[i]; err != nil {

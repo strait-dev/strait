@@ -355,9 +355,9 @@ func (cs *CronScheduler) settleRefusedWorkflowFire(
 
 // processCanceledRuns notifies the workflow engine of the runs the cancel_running
 // overlap policy canceled. The reaper's orphaned step pass covers a lost notice.
-func (cs *CronScheduler) processCanceledRuns(ctx context.Context, jobID string, runs []store.CanceledRun) {
+func (cs *CronScheduler) processCanceledRuns(ctx context.Context, jobID string, canceled []store.CanceledRun) {
 	if cs.workflowCallback != nil {
-		for _, cr := range runs {
+		for _, cr := range canceled {
 			canceledRun := &domain.JobRun{
 				ID:                cr.ID,
 				JobID:             cr.JobID,

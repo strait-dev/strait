@@ -428,8 +428,8 @@ func readQueuedRuns(results pgx.BatchResults) (map[string]queuedRun, error) {
 // generation the event names, one per run.
 func waitingCandidates(candidates []pgQueCandidate, claimed []domain.JobRun, queued map[string]queuedRun) []pgQueCandidate {
 	taken := make(map[string]struct{}, len(claimed))
-	for _, run := range claimed {
-		taken[run.ID] = struct{}{}
+	for i := range claimed {
+		taken[claimed[i].ID] = struct{}{}
 	}
 	var waiting []pgQueCandidate
 	for _, candidate := range candidates {

@@ -195,8 +195,8 @@ func (r *Reaper) reclaimAuditDeadletter(ctx context.Context) {
 	}
 
 	var tally reclaimTally
-	for i, ev := range events {
-		tally.add(r.reclaimAuditRow(ctx, ev, ids[i], attempts[i]))
+	for i := range events {
+		tally.add(r.reclaimAuditRow(ctx, events[i], ids[i], attempts[i]))
 	}
 	reclaimed, insertFailed := tally[reclaimDone], tally[reclaimInsertFailed]
 	deleteFailed, abandoned := tally[reclaimDeleteFailed], tally[reclaimGivenUp]

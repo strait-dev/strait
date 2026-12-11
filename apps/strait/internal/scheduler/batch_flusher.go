@@ -144,7 +144,8 @@ func buildBatchRun(batch store.FlushableBatch, job *domain.Job, items []domain.B
 
 func marshalBatchPayload(items []domain.BatchBufferItem) (json.RawMessage, error) {
 	size := len(`{"items":[]}`)
-	for _, item := range items {
+	for i := range items {
+		item := &items[i]
 		if item.Payload == nil {
 			size += len("null")
 			continue
@@ -157,7 +158,8 @@ func marshalBatchPayload(items []domain.BatchBufferItem) (json.RawMessage, error
 
 	out := make([]byte, 0, size)
 	out = append(out, `{"items":[`...)
-	for i, item := range items {
+	for i := range items {
+		item := &items[i]
 		if i > 0 {
 			out = append(out, ',')
 		}
@@ -175,7 +177,8 @@ func marshalBatchPayload(items []domain.BatchBufferItem) (json.RawMessage, error
 }
 
 func invalidBatchPayloadItemError(items []domain.BatchBufferItem) error {
-	for _, item := range items {
+	for i := range items {
+		item := &items[i]
 		if item.Payload != nil && !json.Valid(item.Payload) {
 			return fmt.Errorf("batch payload item %s: invalid JSON", item.ID)
 		}

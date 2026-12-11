@@ -237,14 +237,14 @@ func (m *mockCronStore) CountRunsForJobSince(ctx context.Context, jobID string, 
 	return 0, nil
 }
 
-func (m *mockCronStore) SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error) {
+func (m *mockCronStore) SumProjectDailyCostMicrousd(ctx context.Context, projectID, timezone string) (int64, error) {
 	if m.sumProjectDailyCostFn != nil {
 		return m.sumProjectDailyCostFn(ctx, projectID, timezone)
 	}
 	return 0, nil
 }
 
-func (m *mockCronStore) TryAcquireCronFire(ctx context.Context, projectID string, key string, ttl time.Duration) (bool, error) {
+func (m *mockCronStore) TryAcquireCronFire(ctx context.Context, projectID, key string, ttl time.Duration) (bool, error) {
 	if m.tryAcquireCronFireFn != nil {
 		return m.tryAcquireCronFireFn(ctx, projectID, key, ttl)
 	}
@@ -341,7 +341,8 @@ func (m *mockReaperStore) UpdateRunStatus(ctx context.Context, id string, from, 
 // MoveRuns applies each move through UpdateRunStatus, under the fences it names.
 func (m *mockReaperStore) MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error) {
 	results := make([]error, len(moves))
-	for i, move := range moves {
+	for i := range moves {
+		move := moves[i]
 		moveCtx := ctx
 		if move.Claim != 0 {
 			moveCtx = store.WithRunClaim(moveCtx, move.RunID, move.Claim)
@@ -425,7 +426,7 @@ func (m *mockReaperStore) GetStepRunByWorkflowRunAndRef(ctx context.Context, wor
 	return nil, nil
 }
 
-func (m *mockReaperStore) UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error {
+func (m *mockReaperStore) UpdateWorkflowStepApproval(ctx context.Context, id, status, approvedBy string, approvedAt *time.Time, errMsg string) error {
 	if m.updateWorkflowApprovalFn != nil {
 		return m.updateWorkflowApprovalFn(ctx, id, status, approvedBy, approvedAt, errMsg)
 	}
@@ -439,7 +440,7 @@ func (m *mockReaperStore) DeleteWorkflowRunsFinishedBefore(ctx context.Context, 
 	return 0, nil
 }
 
-func (m *mockReaperStore) UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
+func (m *mockReaperStore) UpdateEventTriggerStatus(ctx context.Context, id, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
 	if m.updateEventTriggerStatusFn != nil {
 		return m.updateEventTriggerStatusFn(ctx, id, status, responsePayload, receivedAt, errMsg)
 	}
@@ -586,13 +587,13 @@ func (m *mockWorkflowCallback) OnEventReceived(ctx context.Context, trigger *dom
 	return nil
 }
 
-func (m *mockWorkflowCallback) OnStepCompleted(ctx context.Context, workflowRunID string, stepRunID string) {
+func (m *mockWorkflowCallback) OnStepCompleted(ctx context.Context, workflowRunID, stepRunID string) {
 	if m.onStepCompletedFn != nil {
 		m.onStepCompletedFn(ctx, workflowRunID, stepRunID)
 	}
 }
 
-func (m *mockWorkflowCallback) OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string) {
+func (m *mockWorkflowCallback) OnStepFailed(ctx context.Context, workflowRunID, stepRunID string) {
 	if m.onStepFailedFn != nil {
 		m.onStepFailedFn(ctx, workflowRunID, stepRunID)
 	}

@@ -101,7 +101,8 @@ func buildDispatchHeaders(run *domain.JobRun, secrets []domain.JobSecret, cp *do
 		headerCount += 3
 	}
 	headers := make(map[string]string, headerCount)
-	for _, secret := range secrets {
+	for i := range secrets {
+		secret := &secrets[i]
 		headers["X-Secret-"+secret.SecretKey] = string(secret.Value.Reveal())
 	}
 

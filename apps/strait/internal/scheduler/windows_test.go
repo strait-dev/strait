@@ -13,6 +13,8 @@ import (
 )
 
 // windowFire runs one cron fire of job at the given instant and returns its run.
+//
+//nolint:gocritic // the helper takes its own copy of the job
 func windowFire(t *testing.T, st *mockCronStore, job domain.Job, at time.Time) domain.JobRun {
 	t.Helper()
 	sink := &trigRunSink{}

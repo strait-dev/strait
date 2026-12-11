@@ -53,7 +53,8 @@ func (a *SLOWebhookAdapter) NotifySLOBudgetWarning(ctx context.Context, projectI
 		return fmt.Errorf("list webhook subscriptions: %w", err)
 	}
 
-	for _, sub := range subs {
+	for i := range subs {
+		sub := &subs[i]
 		if !sub.Active || !domain.SubscribedTo(sub.EventTypes, domain.WebhookEventSLOBudgetWarning) {
 			continue
 		}

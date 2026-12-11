@@ -54,8 +54,8 @@ func (p *DebouncePoller) pollLocked(ctx context.Context) error {
 		return nil
 	}
 
-	for _, item := range items {
-		p.fireDue(ctx, item)
+	for i := range items {
+		p.fireDue(ctx, items[i])
 	}
 	return nil
 }

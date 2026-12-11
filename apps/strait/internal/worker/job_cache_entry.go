@@ -52,6 +52,7 @@ func cloneCachedJob(c *cachedJob) *cachedJob {
 	return &cachedJob{Job: *cloneJob(&c.Job), signingSecretUnavailable: c.signingSecretUnavailable}
 }
 
+//nolint:gocritic // a value receiver, so a cachedJob value never encodes past the sealing rules
 func (c cachedJob) MarshalJSON() ([]byte, error) {
 	wire := cachedJobWire{
 		Job:                    c.Job,

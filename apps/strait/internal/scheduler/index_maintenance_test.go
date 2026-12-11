@@ -69,14 +69,14 @@ func TestIndexMaintainer_ReindexErrorStillContinues(t *testing.T) {
 func TestIndexMaintainer_Run_RespectsInterval(t *testing.T) {
 	t.Parallel()
 
-	store := &mockIndexMaintenanceStore{}
-	maintainer := NewIndexMaintainer(store, 20*time.Millisecond)
+	st := &mockIndexMaintenanceStore{}
+	maintainer := NewIndexMaintainer(st, 20*time.Millisecond)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Millisecond)
 	defer cancel()
 
 	maintainer.Job().Run(ctx)
-	require.GreaterOrEqual(t, store.
+	require.GreaterOrEqual(t, st.
 		callCount(), len(defaultReindexTargets))
 }
 
@@ -113,13 +113,13 @@ func TestIndexMaintainer_AdvisoryLock_Acquired(t *testing.T) {
 		},
 	}
 
-	store := &mockIndexMaintenanceStore{}
-	maintainer := NewIndexMaintainer(store, 20*time.Millisecond).WithAdvisoryLocker(locker)
+	st := &mockIndexMaintenanceStore{}
+	maintainer := NewIndexMaintainer(st, 20*time.Millisecond).WithAdvisoryLocker(locker)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Millisecond)
 	defer cancel()
 	maintainer.Job().Run(ctx)
-	require.GreaterOrEqual(t, store.
+	require.GreaterOrEqual(t, st.
 		callCount(), len(defaultReindexTargets))
 
 	mu.Lock()
@@ -153,14 +153,14 @@ func TestIndexMaintainer_AdvisoryLock_NotAcquired(t *testing.T) {
 		},
 	}
 
-	store := &mockIndexMaintenanceStore{}
-	maintainer := NewIndexMaintainer(store, 20*time.Millisecond).WithAdvisoryLocker(locker)
+	st := &mockIndexMaintenanceStore{}
+	maintainer := NewIndexMaintainer(st, 20*time.Millisecond).WithAdvisoryLocker(locker)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Millisecond)
 	defer cancel()
 	maintainer.Job().Run(ctx)
 	require.Equal(t, 0,
-		store.callCount(),
+		st.callCount(),
 	)
 
 	mu.Lock()

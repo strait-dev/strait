@@ -115,7 +115,7 @@ func (m *mockSchedulerStore) CronFireKept(ctx context.Context, projectID, key st
 	return m.cron.CronFireKept(ctx, projectID, key, lease)
 }
 
-func (m *mockSchedulerStore) TryAcquireCronFire(ctx context.Context, projectID string, key string, ttl time.Duration) (bool, error) {
+func (m *mockSchedulerStore) TryAcquireCronFire(ctx context.Context, projectID, key string, ttl time.Duration) (bool, error) {
 	return m.cron.TryAcquireCronFire(ctx, projectID, key, ttl)
 }
 
@@ -155,7 +155,7 @@ func (m *mockSchedulerStore) GetStepRunByWorkflowRunAndRef(ctx context.Context, 
 	return m.reaper.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
 }
 
-func (m *mockSchedulerStore) UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error {
+func (m *mockSchedulerStore) UpdateWorkflowStepApproval(ctx context.Context, id, status, approvedBy string, approvedAt *time.Time, errMsg string) error {
 	return m.reaper.UpdateWorkflowStepApproval(ctx, id, status, approvedBy, approvedAt, errMsg)
 }
 
@@ -171,7 +171,7 @@ func (m *mockSchedulerStore) GetJobsByIDs(_ context.Context, _ store.SystemScope
 	return make(map[string]*domain.Job, len(ids)), nil
 }
 
-func (m *mockSchedulerStore) UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
+func (m *mockSchedulerStore) UpdateEventTriggerStatus(ctx context.Context, id, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
 	return m.reaper.UpdateEventTriggerStatus(ctx, id, status, responsePayload, receivedAt, errMsg)
 }
 
@@ -350,27 +350,27 @@ func testSchedulerConfig() *config.Config {
 
 func TestScheduler_New(t *testing.T) {
 	t.Parallel()
-	store := &mockSchedulerStore{
+	st := &mockSchedulerStore{
 		cron:   &mockCronStore{},
 		poller: &mockPollerStore{},
 		reaper: &mockReaperStore{},
 		index:  &mockIndexMaintenanceStore{},
 	}
 
-	s := New(context.Background(), testSchedulerConfig(), store, &mockQueue{}, nil, nil)
+	s := New(context.Background(), testSchedulerConfig(), st, &mockQueue{}, nil, nil)
 	require.NotNil(t, s)
 }
 
 func TestScheduler_Components_RegistersRequiredLoops(t *testing.T) {
 	t.Parallel()
 
-	store := &mockSchedulerStore{
+	st := &mockSchedulerStore{
 		cron:   &mockCronStore{},
 		poller: &mockPollerStore{},
 		reaper: &mockReaperStore{},
 		index:  &mockIndexMaintenanceStore{},
 	}
-	s := New(context.Background(), testSchedulerConfig(), store, &mockQueue{}, nil, nil)
+	s := New(context.Background(), testSchedulerConfig(), st, &mockQueue{}, nil, nil)
 
 	components := s.components()
 	names := schedulerComponentNames(components)
@@ -396,13 +396,13 @@ func TestScheduler_Components_RegistersRequiredLoops(t *testing.T) {
 func TestScheduler_Components_SkipsUnsetOptionalLoops(t *testing.T) {
 	t.Parallel()
 
-	store := &mockSchedulerStore{
+	st := &mockSchedulerStore{
 		cron:   &mockCronStore{},
 		poller: &mockPollerStore{},
 		reaper: &mockReaperStore{},
 		index:  &mockIndexMaintenanceStore{},
 	}
-	s := New(context.Background(), testSchedulerConfig(), store, &mockQueue{}, nil, nil)
+	s := New(context.Background(), testSchedulerConfig(), st, &mockQueue{}, nil, nil)
 
 	names := schedulerComponentNames(s.components())
 	for _, name := range []string{
@@ -488,7 +488,7 @@ func TestWithSLOEvaluator_WiresSchedulerComponent(t *testing.T) {
 
 func TestScheduler_Start_Success(t *testing.T) {
 	t.Parallel()
-	store := &mockSchedulerStore{
+	st := &mockSchedulerStore{
 		cron: &mockCronStore{
 			listCronJobsFn: func(context.Context) ([]domain.Job, error) { return []domain.Job{}, nil },
 		},
@@ -497,7 +497,7 @@ func TestScheduler_Start_Success(t *testing.T) {
 		index:  &mockIndexMaintenanceStore{},
 	}
 
-	s := New(context.Background(), testSchedulerConfig(), store, &mockQueue{}, nil, nil)
+	s := New(context.Background(), testSchedulerConfig(), st, &mockQueue{}, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	require.NoError(t,
 		s.Start(ctx))
@@ -508,7 +508,7 @@ func TestScheduler_Start_Success(t *testing.T) {
 
 func TestScheduler_Stop(t *testing.T) {
 	t.Parallel()
-	store := &mockSchedulerStore{
+	st := &mockSchedulerStore{
 		cron: &mockCronStore{
 			listCronJobsFn: func(context.Context) ([]domain.Job, error) { return []domain.Job{}, nil },
 		},
@@ -517,7 +517,7 @@ func TestScheduler_Stop(t *testing.T) {
 		index:  &mockIndexMaintenanceStore{},
 	}
 
-	s := New(context.Background(), testSchedulerConfig(), store, &mockQueue{}, nil, nil)
+	s := New(context.Background(), testSchedulerConfig(), st, &mockQueue{}, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	require.NoError(t,
 		s.Start(ctx))
@@ -530,7 +530,7 @@ func TestScheduler_Stop_CompletesWithinTimeout(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()
-	store := &mockSchedulerStore{
+	st := &mockSchedulerStore{
 		cron: &mockCronStore{
 			listCronJobsFn: func(context.Context) ([]domain.Job, error) { return []domain.Job{}, nil },
 		},
@@ -539,7 +539,7 @@ func TestScheduler_Stop_CompletesWithinTimeout(t *testing.T) {
 		index:  &mockIndexMaintenanceStore{},
 	}
 
-	s := New(context.Background(), testSchedulerConfig(), store, &mockQueue{}, nil, nil)
+	s := New(context.Background(), testSchedulerConfig(), st, &mockQueue{}, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	require.NoError(t,
 		s.Start(ctx))
@@ -562,7 +562,7 @@ func TestScheduler_Stop_CompletesWithinTimeout(t *testing.T) {
 
 func TestScheduler_Stop_CalledTwice_NoPanic(t *testing.T) {
 	t.Parallel()
-	store := &mockSchedulerStore{
+	st := &mockSchedulerStore{
 		cron: &mockCronStore{
 			listCronJobsFn: func(context.Context) ([]domain.Job, error) { return []domain.Job{}, nil },
 		},
@@ -571,7 +571,7 @@ func TestScheduler_Stop_CalledTwice_NoPanic(t *testing.T) {
 		index:  &mockIndexMaintenanceStore{},
 	}
 
-	s := New(context.Background(), testSchedulerConfig(), store, &mockQueue{}, nil, nil)
+	s := New(context.Background(), testSchedulerConfig(), st, &mockQueue{}, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	require.NoError(t,
 		s.Start(ctx))

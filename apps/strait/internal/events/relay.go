@@ -422,8 +422,8 @@ func (r *Relay) afterCommit(ctx context.Context, batch publishedBatch) {
 		recordCounted(ctx, delivered)
 		r.wakeSLOs(delivered)
 	}
-	for _, entry := range batch.forward {
-		r.cfg.Drain.Enqueue(entry)
+	for i := range batch.forward {
+		r.cfg.Drain.Enqueue(batch.forward[i])
 	}
 	if r.cfg.Drain == nil {
 		return
@@ -448,8 +448,8 @@ func (r *Relay) outcomes(ctx context.Context, done handled) []store.OutboxOutcom
 			ExportDone: r.cfg.Analytics != nil && e.exportsNothing(),
 		})
 	}
-	for _, failed := range done.failed {
-		outcomes = append(outcomes, r.failure(ctx, failed.event, failed.cause))
+	for i := range done.failed {
+		outcomes = append(outcomes, r.failure(ctx, done.failed[i].event, done.failed[i].cause))
 	}
 	return outcomes
 }

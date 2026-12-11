@@ -107,7 +107,8 @@ func contractStore(project string, events []namedEvent) *relayMemory {
 		"wait-sleep": {ProjectID: project, EventKey: "s", TriggerType: domain.TriggerTypeSleep, RequestedAt: workflowEventTime},
 	}
 	memory.details = map[string]store.OutboxRunDetail{}
-	for i, e := range events {
+	for i := range events {
+		e := events[i]
 		// Every other run is gone, so both kinds of finished run are covered.
 		if i%2 == 0 {
 			memory.details[e.event.AggregateID] = store.OutboxRunDetail{ProjectID: project, CreatedAt: workflowEventTime}

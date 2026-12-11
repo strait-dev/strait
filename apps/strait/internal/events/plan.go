@@ -112,12 +112,12 @@ func (r *Relay) admit(batch []store.OutboxEvent) (admitted []*batchEvent, announ
 	admitted = make([]*batchEvent, 0, len(batch))
 	waiting := make(map[aggregateKey]bool)
 	var forwarded int64
-	for _, event := range batch {
-		e := decodeEvent(event)
+	for i := range batch {
+		e := decodeEvent(batch[i])
 		if waiting[e.aggregate()] {
 			continue
 		}
-		if appended, ok := r.announces(event); ok {
+		if appended, ok := r.announces(batch[i]); ok {
 			size := appended.LastSeq - appended.FirstSeq + 1
 			if forwarded > 0 && forwarded+size > int64(r.cfg.BatchSize) {
 				waiting[e.aggregate()] = true

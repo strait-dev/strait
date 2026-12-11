@@ -72,7 +72,8 @@ func (p clockProbe) delayed(ctx context.Context, t *testing.T, s *Stack, prefix 
 	all, err := s.TimerWakes(ctx)
 	require.NoError(t, err)
 	var out []TimerWake
-	for _, w := range all {
+	for i := range all {
+		w := all[i]
 		if strings.HasPrefix(w.Key, prefix+"-") {
 			out = append(out, w)
 		}

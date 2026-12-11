@@ -24,12 +24,15 @@ func slotAt(expr, timezone string, now time.Time) cronFire {
 }
 
 // triggerJob decides the due time of one job the way a batch of one does.
+//
+//nolint:gocritic // the helper takes its own copy of the job, as a batch does
 func (cs *CronScheduler) triggerJob(ctx context.Context, job domain.Job) {
 	cs.fireJobSlot(ctx, job, slotAt(job.Cron, job.Timezone, cs.now()))
 }
 
+//nolint:gocritic // the helper takes its own copy of the job, as a batch does
 func (cs *CronScheduler) fireJobSlot(ctx context.Context, job domain.Job, fire cronFire) {
-	f := newCronJobFire(job, fire, cs.now())
+	f := newCronJobFire(&job, fire, cs.now())
 	fireOnce := func() error {
 		return cs.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
 			return cs.fireJobsInTx(txCtx, tx, []*cronJobFire{f})

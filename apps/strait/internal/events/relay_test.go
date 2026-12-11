@@ -137,7 +137,8 @@ func (m *relayMemory) HoldOutboxFence(context.Context, store.SystemScope, int64)
 func (m *relayMemory) ListPendingOutboxEvents(_ context.Context, _ store.SystemScope, limit int) ([]store.OutboxEvent, error) {
 	var out []store.OutboxEvent
 	waiting := map[aggregateKey]bool{}
-	for _, event := range m.events {
+	for i := range m.events {
+		event := m.events[i]
 		if m.published[event.ID] || m.outcomes[event.ID].Failed {
 			continue
 		}
@@ -178,7 +179,8 @@ func (m *relayMemory) MarkOutboxEvents(_ context.Context, _ store.SystemScope, o
 
 func (m *relayMemory) ListUnexportedOutboxEvents(_ context.Context, _ store.SystemScope, limit int) ([]store.OutboxEvent, error) {
 	var out []store.OutboxEvent
-	for _, event := range m.events {
+	for i := range m.events {
+		event := m.events[i]
 		if m.published[event.ID] && !m.exported[event.ID] && len(out) < limit {
 			out = append(out, event)
 		}
@@ -216,7 +218,8 @@ func (m *relayMemory) ListOutboxRunDetails(_ context.Context, _ store.SystemScop
 	m.detailIDs = append(m.detailIDs, slices.Clone(runIDs))
 	m.resultIDs = append(m.resultIDs, slices.Clone(withResult))
 	details := maps.Clone(m.details)
-	for id, detail := range details {
+	for id := range details {
+		detail := details[id]
 		if !slices.Contains(withResult, id) {
 			detail.Result = nil
 			details[id] = detail
@@ -248,14 +251,16 @@ func (m *relayMemory) ListOutboxRunEvents(context.Context, store.SystemScope, []
 func (m *relayMemory) ListOutboxSinkTargets(_ context.Context, _ store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error) {
 	m.targetReads++
 	var targets store.OutboxSinkTargets
-	for _, sub := range m.subscriptions {
+	for i := range m.subscriptions {
+		sub := m.subscriptions[i]
 		if sub.Active && slices.Contains(projectIDs, sub.ProjectID) {
 			targets.Webhooks = append(targets.Webhooks, store.OutboxWebhookTarget{
 				ID: sub.ID, ProjectID: sub.ProjectID, URL: sub.WebhookURL, EventTypes: sub.EventTypes,
 			})
 		}
 	}
-	for _, channel := range m.channels {
+	for i := range m.channels {
+		channel := m.channels[i]
 		if channel.Enabled && slices.Contains(projectIDs, channel.ProjectID) {
 			targets.Channels = append(targets.Channels, store.OutboxChannelTarget{ID: channel.ID, ProjectID: channel.ProjectID})
 		}
@@ -281,12 +286,14 @@ func (m *relayMemory) CreateOutboxWebhookDeliveries(_ context.Context, _ store.S
 	if err := m.fail["webhook"]; err != nil {
 		return err
 	}
-	for _, d := range deliveries {
+	for i := range deliveries {
+		d := deliveries[i]
 		if m.poisoned != "" && d.Delivery.RunID == m.poisoned {
 			return errors.New("the delivery cannot be inserted")
 		}
 	}
-	for _, d := range deliveries {
+	for i := range deliveries {
+		d := deliveries[i]
 		m.webhooks = append(m.webhooks, d.Delivery)
 	}
 	return nil
@@ -314,7 +321,8 @@ func (m *relayMemory) ListRecordRanges(_ context.Context, _ store.SystemScope, r
 		return nil, err
 	}
 	var found []domain.AuditEvent
-	for _, entry := range m.entries {
+	for i := range m.entries {
+		entry := m.entries[i]
 		chain := cmp.Or(entry.ProjectID, uuid.Nil.String())
 		if slices.ContainsFunc(ranges, func(r store.RecordRange) bool {
 			return r.ProjectID == chain && entry.Seq >= r.FirstSeq && entry.Seq <= r.LastSeq

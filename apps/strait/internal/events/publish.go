@@ -189,8 +189,8 @@ func checkScope(scope string, rows []store.OutboxEvent) error {
 	if scope == "" {
 		return nil
 	}
-	for _, row := range rows {
-		if !strings.EqualFold(row.ProjectID, scope) {
+	for i := range rows {
+		if !strings.EqualFold(rows[i].ProjectID, scope) {
 			return ErrForeignProject
 		}
 	}

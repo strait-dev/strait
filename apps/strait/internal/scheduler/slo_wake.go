@@ -76,7 +76,8 @@ func (e *SLOEvaluator) evaluateWoken(ctx context.Context) error {
 			e.logger.Warn("list slos for early evaluation", "job_id", jobID, "error", err)
 			continue
 		}
-		for _, objective := range objectives {
+		for i := range objectives {
+			objective := &objectives[i]
 			slos = append(slos, objective.JobSLO)
 			warned = append(warned, objective.BudgetRemaining != nil && budgetBelowWarning(*objective.BudgetRemaining))
 		}

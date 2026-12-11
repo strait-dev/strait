@@ -57,10 +57,10 @@ type cronJobFire struct {
 	replaced []store.CanceledRun
 }
 
-func newCronJobFire(job domain.Job, fire cronFire, now time.Time) *cronJobFire {
+func newCronJobFire(job *domain.Job, fire cronFire, now time.Time) *cronJobFire {
 	key := cronFireKey(job.ID, fire.scheduledAt)
 	return &cronJobFire{
-		job:  job,
+		job:  *job,
 		fire: fire,
 		key:  key,
 		now:  now,
@@ -279,7 +279,7 @@ func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
 		case s.Key.Kind == store.ScheduleKindJob:
 			batch.moves = append(batch.moves, advancedSchedule(s, plan.next))
 			batch.jobs = append(batch.jobs, cronScheduledJob{
-				schedule: s, next: plan.next, fire: newCronJobFire(*s.Job, plan.fire, due.Now),
+				schedule: s, next: plan.next, fire: newCronJobFire(s.Job, plan.fire, due.Now),
 			})
 		case cs.workflowTrigger == nil:
 			batch.moves = append(batch.moves, advancedSchedule(s, plan.next))
@@ -315,7 +315,8 @@ func (cs *CronScheduler) fireWorkflows(ctx context.Context, batch cronBatch) {
 		return
 	}
 	workers := pool.NewWithResults[store.ScheduleMove]().WithMaxGoroutines(cronWorkflowParallelism)
-	for _, scheduled := range batch.workflows {
+	for i := range batch.workflows {
+		scheduled := &batch.workflows[i]
 		workers.Go(func() store.ScheduleMove {
 			if cs.startCronWorkflowRun(ctx, scheduled.workflow, scheduled.fire, batch.now) {
 				return advancedSchedule(scheduled.schedule, scheduled.next)

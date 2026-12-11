@@ -70,7 +70,7 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 		return
 	}
 
-	for _, oldKey := range keys {
+	for _, oldKey := range keys { //nolint:gocritic // rotation works on its own copy of each key
 		if oldKey.RotationWebhookURL == "" {
 			r.logger.Warn("skipping api key auto-rotation without rotation webhook", "key_id", oldKey.ID, "project_id", oldKey.ProjectID)
 			if err := rotateStore.DisableAPIKeyAutoRotation(ctx, oldKey.ID); err != nil {

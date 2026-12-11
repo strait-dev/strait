@@ -170,13 +170,13 @@ func (f *OutboxFlusher) flushOnceWithSavepoints(ctx context.Context) error {
 
 	promoted := make([]string, 0, len(rows))
 	qm, _ := queue.Metrics()
-	for i, row := range rows {
-		ok, err := f.promoteRow(ctx, tx, qm, fmt.Sprintf("outbox_row_%d", i), row)
+	for i := range rows {
+		ok, err := f.promoteRow(ctx, tx, qm, fmt.Sprintf("outbox_row_%d", i), rows[i])
 		if err != nil {
 			return err
 		}
 		if ok {
-			promoted = append(promoted, row.ID)
+			promoted = append(promoted, rows[i].ID)
 		}
 	}
 	if err := f.commitPromoted(ctx, tx, promoted); err != nil {
@@ -296,15 +296,16 @@ func (f *OutboxFlusher) flushOnceClaimFast(ctx context.Context) error {
 
 	promoted := make([]string, 0, len(rows))
 	qm, _ := queue.Metrics()
-	for _, row := range rows {
-		run, err := f.toJobRun(row)
+	for i := range rows {
+		row := &rows[i]
+		run, err := f.toJobRun(*row)
 		if err != nil {
 			return fmt.Errorf("outbox flusher fast path invalid row %s: %w", row.ID, err)
 		}
 		if err := f.queue.EnqueueInTx(ctx, tx, run); err != nil {
 			return fmt.Errorf("outbox flusher fast path enqueue row %s: %w", row.ID, err)
 		}
-		recordOutboxLag(ctx, qm, row)
+		recordOutboxLag(ctx, qm, *row)
 		promoted = append(promoted, row.ID)
 	}
 	if err := f.commitPromoted(ctx, tx, promoted); err != nil {

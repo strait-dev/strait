@@ -71,7 +71,8 @@ func (m *mockBatchStore) DrainBatchBufferInTx(
 	_ context.Context, _ store.DBTX, _, _ string, _ int,
 ) ([]domain.BatchBufferItem, error) {
 	m.drainTxCalled = true
-	for _, item := range m.drainedItems {
+	for i := range m.drainedItems {
+		item := m.drainedItems[i]
 		m.drained = append(m.drained, item.ID)
 	}
 	return m.drainedItems, nil

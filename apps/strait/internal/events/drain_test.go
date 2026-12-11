@@ -38,7 +38,8 @@ func relayRecordEvent(t *testing.T, seq int, projectID string, first, last int) 
 
 func forwardedIDs(drain *relayDrain) []string {
 	ids := make([]string, 0, len(drain.entries))
-	for _, entry := range drain.entries {
+	for i := range drain.entries {
+		entry := drain.entries[i]
 		ids = append(ids, entry.ID)
 	}
 	return ids

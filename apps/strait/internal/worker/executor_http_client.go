@@ -8,7 +8,7 @@ import (
 
 const defaultExecutorHTTPTimeout = dispatch.DefaultHTTPTimeout
 
-func resolveExecutorHTTPClient(cfg ExecutorConfig) *http.Client {
+func resolveExecutorHTTPClient(cfg ExecutorConfig) *http.Client { //nolint:gocritic // reads a copy of the config the executor is built from
 	if cfg.HTTPClient != nil {
 		return cfg.HTTPClient
 	}

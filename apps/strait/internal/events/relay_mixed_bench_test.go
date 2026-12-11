@@ -27,7 +27,9 @@ func mixedBatch(b *testing.B) (*relayMemory, []store.OutboxEvent) {
 	project := testutil.ID("relay-mixed-bench-project")
 	events := make([]store.OutboxEvent, 0, 25*18)
 	for range 25 {
-		for _, sample := range exportSamples(t, project) {
+		samples := exportSamples(t, project)
+		for i := range samples {
+			sample := samples[i]
 			events = append(events, sample.event)
 		}
 		events = append(events,
@@ -87,7 +89,8 @@ func BenchmarkMixedExportBatch(b *testing.B) {
 		b.Fatal(err)
 	}
 	memory.events = events
-	for _, event := range events {
+	for i := range events {
+		event := events[i]
 		memory.published[event.ID] = true
 	}
 	ctx := context.Background()

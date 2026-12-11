@@ -28,7 +28,8 @@ func scheduleSpread(prefix string, n int, first time.Time, window time.Duration)
 // lateness returns how late each woken timer fired, and the timers that never
 // woke.
 func lateness(wakes []TimerWake) (late []time.Duration, unwoken []string) {
-	for _, w := range wakes {
+	for i := range wakes {
+		w := wakes[i]
 		if w.WokeAt.IsZero() {
 			unwoken = append(unwoken, w.RunID)
 			continue
@@ -51,7 +52,8 @@ func samplePercentile(t *testing.T, samples []time.Duration, want int, p float64
 // delayed_due ready event.
 func firedMoreThanOnce(wakes []TimerWake) []string {
 	var out []string
-	for _, w := range wakes {
+	for i := range wakes {
+		w := wakes[i]
 		if w.Wakes > 1 || w.ReadyEvents > 1 {
 			out = append(out, fmt.Sprintf("%s wakes=%d ready_events=%d", w.RunID, w.Wakes, w.ReadyEvents))
 		}

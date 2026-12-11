@@ -209,7 +209,9 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 	// notification to a channel that's enabled on multiple projects.
 	seen := make(map[string]bool)
 	for _, projectID := range projectIDs {
-		for _, ch := range channelsByProject[projectID] {
+		channels := channelsByProject[projectID]
+		for i := range channels {
+			ch := &channels[i]
 			// A spend anomaly is of the whole project, which a channel pinned to
 			// one environment does not hear of.
 			if seen[ch.ID] || !ch.Receives("") {

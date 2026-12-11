@@ -42,7 +42,8 @@ func (s *batchReaperStore) MoveRuns(_ context.Context, moves []store.RunMove) ([
 		return nil, s.down
 	}
 	results := make([]error, len(moves))
-	for i, move := range moves {
+	for i := range moves {
+		move := moves[i]
 		if err := s.poisoned[move.RunID]; err != nil {
 			return nil, err
 		}

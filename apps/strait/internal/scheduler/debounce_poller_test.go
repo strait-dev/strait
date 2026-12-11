@@ -107,7 +107,8 @@ func (m *mockDebounceStore) RescheduleDebouncePending(_ context.Context, id stri
 func (m *mockDebounceStore) InsertDebouncePendingIfAbsent(_ context.Context, d *domain.DebouncePending) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, existing := range m.duePending {
+	for i := range m.duePending {
+		existing := m.duePending[i]
 		if existing.JobID == d.JobID && existing.DebounceKey == d.DebounceKey {
 			return false, nil
 		}

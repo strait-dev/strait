@@ -82,6 +82,7 @@ func (r *trigRunSink) snapshot() []domain.JobRun {
 	return append([]domain.JobRun(nil), r.runs...)
 }
 
+//nolint:gocritic // the store takes its own copy of the job and enables it
 func trigNewJobStore(job domain.Job) *trigJobStore {
 	job.Enabled = true
 	st := &trigJobStore{mockCronStore: &mockCronStore{}, job: job}

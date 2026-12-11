@@ -85,7 +85,8 @@ func checkBar(t *testing.T, id string, measured, bound time.Duration, what strin
 // that woke but never ran shows its times.
 func notCompleted(wakes []TimerWake) []string {
 	var out []string
-	for _, w := range wakes {
+	for i := range wakes {
+		w := wakes[i]
 		if w.Status == domain.RunStateCompleted {
 			continue
 		}

@@ -65,13 +65,15 @@ func (m *mockCronStore) takeDue(ctx context.Context, keys []store.ScheduleKey) (
 	}
 
 	var listed []store.Schedule
-	for _, job := range jobs {
+	for i := range jobs {
+		job := jobs[i]
 		job.Enabled = true
 		listed = append(listed, m.armLocked(
 			store.ScheduleKey{Kind: store.ScheduleKindJob, TargetID: job.ID}, job.ProjectID,
 			job.Cron+"|"+job.Timezone+"|"+job.UpdatedAt.String(), job.UpdatedAt, now, &job, nil))
 	}
-	for _, workflow := range workflows {
+	for i := range workflows {
+		workflow := workflows[i]
 		workflow.Enabled = true
 		listed = append(listed, m.armLocked(
 			store.ScheduleKey{Kind: store.ScheduleKindWorkflow, TargetID: workflow.ID}, workflow.ProjectID,

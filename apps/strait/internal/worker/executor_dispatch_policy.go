@@ -79,9 +79,9 @@ func (e *Executor) resolveExecutionPolicy(ctx context.Context, run *domain.JobRu
 		return fallback, err
 	}
 
-	for _, step := range steps {
-		if step.StepRef == stepRun.StepRef {
-			return withStepSettings(fallback, step), nil
+	for i := range steps {
+		if steps[i].StepRef == stepRun.StepRef {
+			return withStepSettings(fallback, &steps[i]), nil
 		}
 	}
 
@@ -89,7 +89,7 @@ func (e *Executor) resolveExecutionPolicy(ctx context.Context, run *domain.JobRu
 }
 
 // withStepSettings overlays what the workflow step sets on the job's policy.
-func withStepSettings(policy executionPolicy, step domain.WorkflowStep) executionPolicy {
+func withStepSettings(policy executionPolicy, step *domain.WorkflowStep) executionPolicy {
 	if step.RetryMaxAttempts > 0 {
 		policy.maxAttempts = step.RetryMaxAttempts
 	}

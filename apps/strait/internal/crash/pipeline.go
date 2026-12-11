@@ -550,7 +550,8 @@ func (s *Stack) checkPipelines(pipes []PipelineRunState, accepted map[string]str
 		}
 	}
 	for _, p := range pipes {
-		for _, st := range p.Steps {
+		for i := range p.Steps {
+			st := p.Steps[i]
 			if st.JobRuns > 1 {
 				rep.RepeatedStepStarts[st.ID] = st.JobRuns - 1
 			}

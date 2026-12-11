@@ -152,7 +152,7 @@ func resolveTerminalRetryBackoff(initial, maxDelay time.Duration) (resolvedIniti
 	return initial, maxDelay
 }
 
-//nolint:maintidx // wires every executor field once, in one flat list
+//nolint:gocritic,maintidx // taken by value so a caller cannot change a built executor; wires every field once
 func NewExecutor(cfg ExecutorConfig) *Executor {
 	httpClient := resolveExecutorHTTPClient(cfg)
 	queueMetrics := resolveQueueMetrics()

@@ -226,8 +226,8 @@ func (batch *exportBatch) add(ctx context.Context, tx Store, events []store.Outb
 		return err
 	}
 
-	for i, event := range events {
-		row := rows[i]
+	for i := range events {
+		event, row := events[i], rows[i]
 		if row.record != nil {
 			if record, ok := row.record(read); ok {
 				batch.insert(event, record)
@@ -257,8 +257,8 @@ type exportIDs struct {
 func decodeExportRows(events []store.OutboxEvent) ([]exportRow, exportIDs) {
 	rows := make([]exportRow, len(events))
 	var ids exportIDs
-	for i, event := range events {
-		row, ok := decodeEvent(event).exportRow()
+	for i := range events {
+		row, ok := decodeEvent(events[i]).exportRow()
 		if !ok {
 			continue
 		}
@@ -419,12 +419,12 @@ func (r *Relay) markExported(ctx context.Context, fence int64, ids []string, ref
 		if err := holdFence(ctx, tx, fence); err != nil {
 			return err
 		}
-		for _, event := range refused {
-			scope, err := store.NewProjectScope(event.ProjectID)
+		for i := range refused {
+			scope, err := store.NewProjectScope(refused[i].ProjectID)
 			if err != nil {
 				return fmt.Errorf("scope refused event: %w", err)
 			}
-			if err := tx.RecordDeadExport(ctx, scope, event, exportRejected); err != nil {
+			if err := tx.RecordDeadExport(ctx, scope, refused[i], exportRejected); err != nil {
 				return err
 			}
 		}
@@ -443,8 +443,8 @@ func (r *Relay) insertAnalytics(ctx context.Context, pending []pendingExport) ([
 	defer cancel()
 
 	var records []any
-	for _, p := range pending {
-		records = append(records, p.rows...)
+	for i := range pending {
+		records = append(records, pending[i].rows...)
 	}
 	batchErr := r.cfg.Analytics.Insert(ctx, records)
 	if batchErr == nil {
@@ -455,12 +455,12 @@ func (r *Relay) insertAnalytics(ctx context.Context, pending []pendingExport) ([
 	}
 
 	var refused []store.OutboxEvent
-	for _, p := range pending {
-		if err := r.cfg.Analytics.Insert(ctx, p.rows); err != nil {
+	for i := range pending {
+		if err := r.cfg.Analytics.Insert(ctx, pending[i].rows); err != nil {
 			if !r.cfg.Analytics.Healthy(ctx) {
 				return nil, fmt.Errorf("insert analytics row: %w", err)
 			}
-			refused = append(refused, p.event)
+			refused = append(refused, pending[i].event)
 		}
 	}
 	// A store that refuses every one of several events is failing, not judging them.

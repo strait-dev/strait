@@ -12,6 +12,8 @@ import (
 )
 
 // reapOne runs a stale pass over one run of job and returns where it moved.
+//
+//nolint:gocritic // the helper takes its own copy of the run
 func reapOne(t *testing.T, run domain.JobRun, job *domain.Job, callback WorkflowCallback) (to domain.RunStateName, fields map[string]any) {
 	t.Helper()
 	store := &mockReaperStore{
