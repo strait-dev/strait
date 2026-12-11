@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -247,6 +246,7 @@ func (r *Relay) session(ctx context.Context) error {
 }
 
 // Drain takes over from any running relay and publishes everything that is due.
+// The server runs Run; tests use Drain to publish at a known point.
 func (r *Relay) Drain(ctx context.Context) error {
 	fence, err := r.takeFence(ctx)
 	if err != nil {
@@ -513,7 +513,7 @@ func (r *Relay) settle(ctx context.Context, events []*batchEvent, started time.T
 		}
 		err := e.err
 		if err == nil {
-			err = r.writeBarrier(ctx, e.event, &barriers)
+			err = r.writeBarrier(ctx, e.stale, &barriers)
 		}
 		switch {
 		case apart != nil && err == nil && e.writes():
@@ -552,12 +552,8 @@ type barrierPass struct {
 // A Redis that answers slowly is held to the same bound: when the writes of the
 // pass have used up the pass's budget, the rest wait for the next pass, so the
 // transaction is not held for the sum of the slow answers.
-func (r *Relay) writeBarrier(ctx context.Context, event store.OutboxEvent, pass *barrierPass) error {
-	if r.cfg.Barrier == nil {
-		return nil
-	}
-	namespace, key, version, ok := invalidation(event)
-	if !ok {
+func (r *Relay) writeBarrier(ctx context.Context, stale *staleEntry, pass *barrierPass) error {
+	if r.cfg.Barrier == nil || stale == nil {
 		return nil
 	}
 	if pass.down || pass.spent >= pass.budget {
@@ -566,11 +562,12 @@ func (r *Relay) writeBarrier(ctx context.Context, event store.OutboxEvent, pass 
 	}
 	ctx, cancel := context.WithTimeout(ctx, min(barrierTimeout, pass.budget-pass.spent))
 	defer cancel()
-	if aggregate, _ := strings.CutPrefix(event.Topic, cacheTopicPrefix); cacheKeys[aggregate].clocked {
+	version := stale.version
+	if stale.clocked {
 		version = max(version, time.Now().UnixNano())
 	}
 	started := time.Now()
-	err := r.cfg.Barrier.WriteBarrier(ctx, namespace, key, version)
+	err := r.cfg.Barrier.WriteBarrier(ctx, stale.namespace, stale.key, version)
 	pass.spent += time.Since(started)
 	if err != nil {
 		pass.down = true

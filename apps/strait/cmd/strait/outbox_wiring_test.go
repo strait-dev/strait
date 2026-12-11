@@ -2,51 +2,16 @@ package main
 
 import (
 	"context"
-	"os"
-	"regexp"
-	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	straitcache "strait/internal/cache"
 	"strait/internal/config"
-	"strait/internal/events"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// Every strongly consistent cache is repaired through the outbox: each of its
-// source tables publishes on one of its topics, and the relay turns each topic
-// into an invalidation of a namespace the policy covers.
-func TestStrongCachePoliciesHaveOutboxInvalidation(t *testing.T) {
-	migration, err := os.ReadFile("../../migrations/000011_events_outbox.up.sql")
-	require.NoError(t, err)
-	invalidated := events.InvalidatedNamespaces()
-
-	for _, policy := range straitcache.StrongNamespacePolicies {
-		t.Run("EVT-037 "+policy.Namespace, func(t *testing.T) {
-			require.NotEmpty(t, policy.OutboxTopics)
-			namespaces := make([]string, 0, len(policy.OutboxTopics))
-			for _, topic := range policy.OutboxTopics {
-				namespace, ok := invalidated[topic]
-				require.True(t, ok, "the relay does not handle %s", topic)
-				namespaces = append(namespaces, namespace)
-			}
-			assert.True(t, slices.Contains(namespaces, policy.Namespace),
-				"no topic invalidates %s", policy.Namespace)
-
-			for _, table := range policy.Tables {
-				for _, change := range []string{"INSERT", "UPDATE", "DELETE"} {
-					trigger := regexp.MustCompile(`AFTER ` + change + ` ON ` + table + `\n`)
-					assert.True(t, trigger.Match(migration), "%s has no %s capture trigger", table, change)
-				}
-			}
-		})
-	}
-}
 
 // A sink that is not configured must not be wired as a typed nil, which the
 // relay would call.

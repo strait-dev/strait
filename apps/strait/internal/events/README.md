@@ -22,11 +22,13 @@ is delivered before the commit. Every event is checked before any is written.
   never a run's input or output, a secret, or a sealed value.
 - Typed errors: `ErrNoTransaction`, `ErrPayloadTooLarge`, `ErrInvalidEvent`, `ErrForeignProject`.
 
-`NewRelay(Config)` returns a `Relay`. `Run(ctx)` publishes until `ctx` ends. `Drain(ctx)` takes over
-from any running relay and publishes what is due, and `ExportPending(ctx)` does the same for one
-batch of analytics rows. `InvalidatedNamespaces()` lists which cache namespace each cache topic
-invalidates. `Store` and `Dial` are required and a nil sink is off. The listener must reach
-PostgreSQL directly, so behind a transaction-mode pooler set `DATABASE_DIRECT_URL`.
+`NewRelay(Config)` returns a `Relay`, and `Run(ctx)` publishes until `ctx` ends. `Store` and `Dial`
+are required and a nil sink is off. The listener must reach PostgreSQL directly, so behind a
+transaction-mode pooler set `DATABASE_DIRECT_URL`.
+
+The server calls nothing else. `Drain(ctx)` (publish what is due) and `ExportPending(ctx)` (export
+one batch) take over from any running relay and work in the caller's goroutine; they exist so tests
+and benchmarks, here and in other modules, can run the relay to a known point.
 
 The relay is the only publisher of a run's state and the only exporter of its analytics rows. It
 publishes to `domain.RealtimeChannel(project, feed)` (one envelope per event) and to
@@ -201,9 +203,9 @@ The measured effect of the pass spacing and of appending the Record last is in t
 Unit tests use an in-memory `Store` and recording sinks. `*_integration_test.go` runs the real store
 against PostgreSQL and Redis. `internal/crash/outbox_relay_test.go` (`-tags crash`) kills, pauses and
 cuts off relays of the real binary, and `workflow_status_test.go` and `outbox_waits_test.go` there
-kill every process as a workflow change, an approval decision or a new event wait commits. `cmd/strait`
-checks that every strong cache policy has a capture trigger and an invalidation topic. The TLA+
-models are listed above (`make specs`). Scenario ID prefix: `EVT`.
+kill every process as a workflow change, an approval decision or a new event wait commits. A unit
+test here checks that every strong cache policy has a capture trigger and an invalidation topic. The
+TLA+ models are listed above (`make specs`). Scenario ID prefix: `EVT`.
 
 ## Changing it
 

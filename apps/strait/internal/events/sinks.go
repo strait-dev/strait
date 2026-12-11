@@ -455,43 +455,41 @@ var cacheKeys = map[string]struct {
 // state gate answers.
 var projectStateTopics = []string{"project.suspended", "project.resumed", "project.deleted", "project.revived"}
 
-// InvalidatedNamespaces returns the cache namespaces that events invalidate,
-// keyed by topic.
-func InvalidatedNamespaces() map[string]string {
-	out := make(map[string]string, len(cacheKeys)+len(projectStateTopics))
-	for _, topic := range projectStateTopics {
-		out[topic] = domain.ProjectStateCacheNamespace
-	}
-	for aggregate, target := range cacheKeys {
-		out[cacheTopicPrefix+aggregate] = target.namespace
-	}
-	return out
+// staleEntry is the cached value an event makes stale.
+type staleEntry struct {
+	namespace, key string
+	version        int64
+	// clocked is the namespace's flag in cacheKeys.
+	clocked bool
 }
 
-// invalidation returns the cache entry an event makes stale. An event whose row
-// has no addressable key has none.
-func invalidation(event store.OutboxEvent) (namespace, key string, version int64, ok bool) {
+// invalidation returns the cache entry an event makes stale, or nil: for a topic
+// that makes none, and for a row with no addressable key.
+func invalidation(event store.OutboxEvent) *staleEntry {
 	if slices.Contains(projectStateTopics, event.Topic) {
-		return domain.ProjectStateCacheNamespace, event.ProjectID, event.CreatedAt.UnixNano(), event.ProjectID != ""
+		if event.ProjectID == "" {
+			return nil
+		}
+		return &staleEntry{namespace: domain.ProjectStateCacheNamespace, key: event.ProjectID, version: event.CreatedAt.UnixNano()}
 	}
 	aggregate, isCache := strings.CutPrefix(event.Topic, cacheTopicPrefix)
 	target, known := cacheKeys[aggregate]
 	if !isCache || !known {
-		return "", "", 0, false
+		return nil
 	}
 	var payload cachePayload
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return "", "", 0, false
+		return nil
 	}
-	key = target.key(payload)
+	key := target.key(payload)
 	if key == "" {
-		return "", "", 0, false
+		return nil
 	}
-	version = payload.Version
+	version := payload.Version
 	if version <= 0 {
 		version = event.CreatedAt.UnixNano()
 	}
-	return target.namespace, key, version, true
+	return &staleEntry{namespace: target.namespace, key: key, version: version, clocked: target.clocked}
 }
 
 // broadcast publishes live updates and cache invalidations in event order. Both
@@ -510,14 +508,12 @@ func (r *Relay) broadcast(ctx context.Context, delivered []*batchEvent) {
 		if message, ok := statusMessage(e); ok {
 			messages = append(messages, message)
 		}
-		if r.cfg.Cache == nil {
+		if r.cfg.Cache == nil || e.stale == nil {
 			continue
 		}
-		if namespace, key, version, ok := invalidation(event); ok {
-			if err := r.cfg.Cache.PublishInvalidate(ctx, namespace, key, version); err != nil {
-				recordSinkError(ctx, sinkCache)
-				r.cfg.Logger.Warn("publish cache invalidation", "event_id", event.ID, "namespace", namespace, "error", err)
-			}
+		if err := r.cfg.Cache.PublishInvalidate(ctx, e.stale.namespace, e.stale.key, e.stale.version); err != nil {
+			recordSinkError(ctx, sinkCache)
+			r.cfg.Logger.Warn("publish cache invalidation", "event_id", event.ID, "namespace", e.stale.namespace, "error", err)
 		}
 	}
 	if r.cfg.Realtime == nil || len(messages) == 0 {

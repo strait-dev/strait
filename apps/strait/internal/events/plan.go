@@ -28,6 +28,8 @@ type batchEvent struct {
 	workflow *workflowRunPayload
 	// waitID is set for an event wait being created.
 	waitID string
+	// stale is set for an event that makes a cached value stale.
+	stale *staleEntry
 
 	// hooks and channels are the targets the event is to be delivered to, and
 	// drained reports that the project's log drains are to get the run.
@@ -54,7 +56,7 @@ type hookMatch struct {
 }
 
 func decodeEvent(event store.OutboxEvent) *batchEvent {
-	e := &batchEvent{event: event}
+	e := &batchEvent{event: event, stale: invalidation(event)}
 	if run, ok := decodeRun(event); ok {
 		run.ProjectID = event.ProjectID
 		e.run = &run

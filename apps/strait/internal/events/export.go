@@ -46,7 +46,8 @@ func (r *Relay) export(ctx context.Context) {
 }
 
 // ExportPending takes over from any running relay and exports one batch of
-// published events. With no analytics store it does nothing.
+// published events. With no analytics store it does nothing. The server exports
+// from Run; tests use ExportPending to export at a known point.
 func (r *Relay) ExportPending(ctx context.Context) error {
 	if r.cfg.Analytics == nil {
 		return nil
