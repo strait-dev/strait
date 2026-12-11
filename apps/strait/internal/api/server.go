@@ -336,7 +336,6 @@ type WorkflowStore interface {
 	GetWorkflowPolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.WorkflowPolicy, error)
 	CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
-	BulkCancelWorkflowRunsScoped(ctx context.Context, scope store.ProjectScope, ids []string, now time.Time) ([]string, error)
 	LockWorkflowRunLimits(ctx context.Context, scope store.ProjectScope, workflowIDs []string) error
 	MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error)
 	RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error)
@@ -512,6 +511,7 @@ type WorkflowCallback interface {
 	OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string)
 	ApproveStep(ctx context.Context, workflowRunID, stepRef, approver string) error
 	ResumeWorkflowRun(ctx context.Context, workflowRunID string) error
+	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error)
 	ReopenSteps(ctx context.Context, workflowRunID string, stepRefs []string) (int, error)
 	SkipStep(ctx context.Context, workflowRunID, stepRef, reason, actor string) error
 	ForceCompleteStep(ctx context.Context, workflowRunID, stepRef string, result json.RawMessage) error

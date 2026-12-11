@@ -652,24 +652,16 @@ func TestEventTriggerListUnit(t *testing.T) {
 func TestEventTriggerCancelAndRetentionUnit(t *testing.T) {
 	t.Parallel()
 
-	t.Run("cancels workflow and job triggers", func(t *testing.T) {
+	t.Run("cancels job triggers", func(t *testing.T) {
 		t.Parallel()
 
 		var args []any
 		db := &mockDBTX{
-			execFn: func(_ context.Context, sql string, gotArgs ...any) (pgconn.CommandTag, error) {
+			execFn: func(_ context.Context, _ string, gotArgs ...any) (pgconn.CommandTag, error) {
 				args = append([]any(nil), gotArgs...)
-				if strings.Contains(sql, "workflow_run_id") {
-					return pgconn.NewCommandTag("UPDATE 3"), nil
-				}
 				return pgconn.NewCommandTag("UPDATE 1"), nil
 			},
 		}
-
-		affected, err := New(db).CancelEventTriggersByWorkflowRun(context.Background(), "workflow-run-1")
-		require.NoError(t, err)
-		require.EqualValues(t, 3, affected)
-		require.Equal(t, []any{"workflow-run-1"}, args)
 
 		require.NoError(t, New(db).CancelEventTriggerByJobRun(context.Background(), "job-run-1"))
 		require.Equal(t, []any{"job-run-1"}, args)
@@ -678,11 +670,7 @@ func TestEventTriggerCancelAndRetentionUnit(t *testing.T) {
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.CommandTag{}, execErr
 		}
-		_, err = New(db).CancelEventTriggersByWorkflowRun(context.Background(), "workflow-run-1")
-		require.ErrorContains(t, err, "cancel event triggers for workflow run")
-		require.ErrorIs(t, err, execErr)
-
-		err = New(db).CancelEventTriggerByJobRun(context.Background(), "job-run-1")
+		err := New(db).CancelEventTriggerByJobRun(context.Background(), "job-run-1")
 		require.ErrorContains(t, err, "cancel event trigger for job run")
 		require.ErrorIs(t, err, execErr)
 	})

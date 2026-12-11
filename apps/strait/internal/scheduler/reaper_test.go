@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -694,30 +695,29 @@ func TestReaper_WithStalledActionEmptyUsesReconcile(t *testing.T) {
 func TestReaper_ReapStalledWorkflows_FailWorkflow(t *testing.T) {
 	t.Parallel()
 
-	var failed atomic.Int32
 	ms := &mockReaperStore{
 		listStalledWorkflowRunsFn: func(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
 			return []domain.WorkflowRun{{ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}}, nil
 		},
-		updateWorkflowRunStatusFn: func(_ context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
-			require.Equal(t, "wr-1",
-				id)
-			require.False(t, from !=
-				domain.WfStatusRunning ||
-				to !=
-					domain.WfStatusFailed,
-			)
-			require.NotNil(t, fields["finished_at"])
-
-			failed.Add(1)
-			return nil
+	}
+	var ended []domain.WorkflowRunEnd
+	callback := &mockWorkflowCallback{
+		endRunsFn: func(_ context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
+			require.Equal(t, "proj-1", scope.ProjectID())
+			require.Equal(t, []string{"wr-1"}, ids)
+			ended = append(ended, end)
+			return ids, nil
 		},
 	}
 
-	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil).WithStalledAction("fail_workflow")
+	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, callback).WithStalledAction("fail_workflow")
 	r.reapStalledWorkflows(context.Background())
-	require.EqualValues(t, 1,
-		failed.Load())
+
+	require.Equal(t, []domain.WorkflowRunEnd{{
+		Status: domain.WfStatusFailed,
+		Error:  "failed by stalled workflow recovery policy",
+		From:   []domain.WorkflowRunStatus{domain.WfStatusRunning},
+	}}, ended)
 }
 
 // mockNotifierReaperStore composes mockReaperStore with ApprovalNotifierStore and ApprovalReminderStore.

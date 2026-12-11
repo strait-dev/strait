@@ -13,6 +13,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -162,17 +163,20 @@ func TestHandleBulkCancelAll_NoFilters(t *testing.T) {
 func TestHandleBulkCancelWorkflowRuns_Success(t *testing.T) {
 	t.Parallel()
 
-	srv := newTestServer(t, &APIStoreMock{
-		BulkCancelWorkflowRunsScopedFunc: func(ctx context.Context, _ store.ProjectScope, ids []string, now time.Time) ([]string, error) {
-			return ids, nil // all canceled
+	var got domain.WorkflowRunEnd
+	srv := newWorkflowTestServerWithCallback(t, &APIStoreMock{}, &mockQueue{}, nil, &mockWorkflowTrigger{
+		endRunsFn: func(_ context.Context, _ store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
+			got = end
+			return ids, nil
 		},
-		CancelNonTerminalStepRunsScopedFunc: func(ctx context.Context, _ store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-			return 1, nil
-		},
-		CancelJobRunsByWorkflowRunScopedFunc: func(ctx context.Context, _ store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-			return 1, nil
-		},
-	}, &mockQueue{}, nil)
+	}, nil)
+	t.Cleanup(func() {
+		assert.Equal(t, domain.WorkflowRunEnd{
+			Status: domain.WfStatusCanceled,
+			Error:  "canceled by user (bulk)",
+			Reason: "parent workflow canceled (bulk)",
+		}, got)
+	})
 
 	w := httptest.NewRecorder()
 	req := authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-cancel", `{"workflow_run_ids":["wr-1","wr-2"]}`, "proj-1")

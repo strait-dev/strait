@@ -23,6 +23,10 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   at a time (smallest ready ref first), `DependencyOrder` orders positions and ignores unknown dependencies,
   and `Roots` and `Adjacency` describe the shape. Compensation does not use `PlanOrder`: it runs the
   definition's own order backwards when every dependency is listed first, and a breadth-first order otherwise.
+- `EndRuns` ends pipeline runs from outside their steps (a cancel, a recovery policy) as a
+  `domain.WorkflowRunEnd` says, and the timer of a run timeout ends one the same way (`end_run.go`): the run
+  takes the status, its open steps, job runs and event waits are canceled, and the pipeline run waiting for
+  it as a step hears of it, all in one transaction.
 - `OnJobRunsTerminal` is the reaper's batched hand-off: it calls `OnJobRunTerminal` for each run and joins
   the failures instead of stopping at the first.
 - `TimerDriver.Run` fires the `timers` table until its context ends, and retries failed step transitions.

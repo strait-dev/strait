@@ -15,6 +15,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/workflow"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,6 +30,15 @@ type mockWorkflowTrigger struct {
 	onJobRunTerminal    func(ctx context.Context, run *domain.JobRun) error
 	onEventReceivedFn   func(ctx context.Context, trigger *domain.EventTrigger) error
 	onStepFailedFn      func(ctx context.Context, workflowRunID string, stepRunID string)
+	endRunsFn           func(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error)
+}
+
+// EndRuns ends every run it is given unless endRunsFn says otherwise.
+func (m *mockWorkflowTrigger) EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
+	if m.endRunsFn != nil {
+		return m.endRunsFn(ctx, scope, ids, end)
+	}
+	return ids, nil
 }
 
 func (m *mockWorkflowTrigger) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error) {
@@ -1372,8 +1382,6 @@ func TestHandleCancelWorkflowRun(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		getWorkflowRunCalls := 0
-		stepsCanceled := false
-		jobsCanceled := false
 		ms := &APIStoreMock{
 			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 				getWorkflowRunCalls++
@@ -1382,39 +1390,26 @@ func TestHandleCancelWorkflowRun(t *testing.T) {
 				}
 				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusCanceled}, nil
 			},
-			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, from, to domain.WorkflowRunStatus, _ map[string]any) error {
-				require.False(t, from != domain.
-					WfStatusRunning ||
-					to != domain.
-						WfStatusCanceled,
-				)
-
-				return nil
-			},
-			CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, _ store.ProjectScope, workflowRunID string, _ time.Time, _ string) (int64, error) {
-				require.Equal(t, "wr-1", workflowRunID)
-
-				stepsCanceled = true
-				return 1, nil
-			},
-			CancelJobRunsByWorkflowRunScopedFunc: func(_ context.Context, _ store.ProjectScope, workflowRunID string, _ time.Time, _ string) (int64, error) {
-				require.Equal(t, "wr-1", workflowRunID)
-
-				jobsCanceled = true
-				return 1, nil
+		}
+		var ids []string
+		var got domain.WorkflowRunEnd
+		callback := &mockWorkflowTrigger{
+			endRunsFn: func(_ context.Context, _ store.ProjectScope, in []string, end domain.WorkflowRunEnd) ([]string, error) {
+				ids, got = in, end
+				return in, nil
 			},
 		}
 
-		pub := &mockPublisher{}
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, pub, nil)
+		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, &mockPublisher{}, callback, nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/workflow-runs/wr-1", ""))
-		require.Equal(t, http.StatusOK,
-			w.Code)
-		require.True(
-			t, stepsCanceled)
-		require.True(
-			t, jobsCanceled)
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, []string{"wr-1"}, ids)
+		assert.Equal(t, domain.WorkflowRunEnd{
+			Status: domain.WfStatusCanceled,
+			Error:  "canceled by user",
+			Reason: "workflow canceled by user",
+		}, got)
 	})
 
 	t.Run("not found", func(t *testing.T) {
@@ -2181,68 +2176,35 @@ func TestHandleResumeWorkflowRun_ErrorPaths(t *testing.T) {
 
 func TestHandleCancelWorkflowRun_ErrorPaths(t *testing.T) {
 	t.Parallel()
-	t.Run("update_workflow_status_conflict", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
-			},
-			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
-				return errors.New("conflict")
-			},
-		}
 
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, &mockPublisher{}, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/workflow-runs/wr-1", ""))
-		require.Equal(t, http.StatusConflict,
-			w.
-				Code)
-	})
+	for _, tc := range []struct {
+		name  string
+		ended []string
+		err   error
+		code  int
+	}{
+		{name: "the run finished in the meantime", code: http.StatusConflict},
+		{name: "ending the run fails", err: errors.New("db down"), code: http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ms := &APIStoreMock{
+				GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+					return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
+				},
+			}
+			callback := &mockWorkflowTrigger{
+				endRunsFn: func(context.Context, store.ProjectScope, []string, domain.WorkflowRunEnd) ([]string, error) {
+					return tc.ended, tc.err
+				},
+			}
 
-	t.Run("cancel_step_runs_error", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
-			},
-			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
-				return nil
-			},
-			CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
-				return 0, errors.New("db down")
-			},
-		}
-
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/workflow-runs/wr-1", ""))
-		require.Equal(t, http.StatusInternalServerError,
-
-			w.Code)
-	})
-
-	t.Run("cancel_job_runs_error", func(t *testing.T) {
-		t.Parallel()
-		ms := &APIStoreMock{
-			GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
-			},
-			UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
-				return nil
-			},
-			CancelJobRunsByWorkflowRunScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
-				return 0, errors.New("db down")
-			},
-		}
-
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/workflow-runs/wr-1", ""))
-		require.Equal(t, http.StatusInternalServerError,
-
-			w.Code)
-	})
+			srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, callback, nil)
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/workflow-runs/wr-1", ""))
+			require.Equal(t, tc.code, w.Code, w.Body.String())
+		})
+	}
 }
 
 func TestHandleDryRunWorkflow_ErrorPaths(t *testing.T) {

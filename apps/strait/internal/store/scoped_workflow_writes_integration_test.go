@@ -130,16 +130,16 @@ func TestScopedWorkflowWritesHoldTheProject(t *testing.T) {
 		assert.Equal(t, domain.RunStateCanceled, jobRunStatus(t, child.ID))
 	})
 
-	t.Run("DB-008 a bulk workflow run cancel from another project takes none", func(t *testing.T) {
+	t.Run("DB-008 locking workflow runs for another project takes none", func(t *testing.T) {
 		wfRun, _, _ := fixture(t)
-		canceled, err := q.BulkCancelWorkflowRunsScoped(ctx, other, []string{wfRun.ID}, now)
+		locked, err := q.LockWorkflowRunsScoped(ctx, other, []string{wfRun.ID})
 		require.NoError(t, err)
-		assert.Empty(t, canceled)
-		assert.Equal(t, domain.WfStatusRunning, workflowRunStatus(t, wfRun.ID))
+		assert.Empty(t, locked)
 
-		canceled, err = q.BulkCancelWorkflowRunsScoped(ctx, owner, []string{wfRun.ID}, now)
+		locked, err = q.LockWorkflowRunsScoped(ctx, owner, []string{wfRun.ID})
 		require.NoError(t, err)
-		assert.Equal(t, []string{wfRun.ID}, canceled)
+		require.Len(t, locked, 1)
+		assert.Equal(t, wfRun.ID, locked[0].ID)
 	})
 
 	t.Run("DB-008 a bulk cancel by filter reaches the runs of the scope only", func(t *testing.T) {

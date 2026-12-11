@@ -169,6 +169,8 @@ A workflow run has one of these statuses. The `status` field on the run and the 
 
 `completed`, `failed`, `timed_out`, `canceled`, `compensated`, and `compensation_failed` are final. A `failed` or `timed_out` run can still move on to `compensating`.
 
+Canceling a run, its timeout, and the `fail_workflow` stalled-run action all cancel its open steps, job runs, and event waits. When the run is a sub-workflow, the step waiting for it fails and that step's failure policy applies.
+
 ## Versioning
 
 Workflows are versioned. A workflow run keeps using the version it started with, even if you edit the workflow while that run is active.

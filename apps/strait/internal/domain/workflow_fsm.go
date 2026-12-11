@@ -1,5 +1,7 @@
 package domain
 
+import "slices"
+
 var validWorkflowTransitions = map[WorkflowRunStatus][]WorkflowRunStatus{
 	WfStatusPending:            {WfStatusRunning, WfStatusCanceled},
 	WfStatusRunning:            {WfStatusPaused, WfStatusCompleted, WfStatusFailed, WfStatusTimedOut, WfStatusCanceled},
@@ -100,4 +102,25 @@ func ValidateStepReopen(from StepRunStatus) error {
 // has a step to run, and a run that completed, was canceled or compensated is left alone.
 func ReopensWorkflowRun(status WorkflowRunStatus) bool {
 	return status == WfStatusFailed || status == WfStatusTimedOut
+}
+
+// WorkflowRunEnd is how a pipeline run is ended from outside its steps: a cancel,
+// a timeout or a recovery policy.
+type WorkflowRunEnd struct {
+	Status WorkflowRunStatus
+	// Error is stored on the run, and Reason on the steps and job runs the end
+	// cancels. An empty Reason takes Error.
+	Error  string
+	Reason string
+	// From limits the end to runs in one of these statuses. Empty means any run
+	// that has not finished.
+	From []WorkflowRunStatus
+}
+
+// Applies reports whether a run in status from is one the end ends.
+func (e WorkflowRunEnd) Applies(from WorkflowRunStatus) bool {
+	if from.IsTerminal() {
+		return false
+	}
+	return len(e.From) == 0 || slices.Contains(e.From, from)
 }

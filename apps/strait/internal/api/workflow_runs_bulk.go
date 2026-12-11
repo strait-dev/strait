@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -32,6 +30,9 @@ func (s *Server) handleBulkCancelWorkflowRuns(ctx context.Context, input *BulkCa
 		return nil, err
 	}
 
+	if s.workflowCallback == nil {
+		return nil, huma.Error503ServiceUnavailable("workflow engine not available")
+	}
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
 		return nil, err
@@ -42,20 +43,13 @@ func (s *Server) handleBulkCancelWorkflowRuns(ctx context.Context, input *BulkCa
 		return nil, err
 	}
 
-	now := time.Now()
-	canceled, err := s.store.BulkCancelWorkflowRunsScoped(ctx, scope, ids, now)
+	canceled, err := s.workflowCallback.EndRuns(ctx, scope, ids, domain.WorkflowRunEnd{
+		Status: domain.WfStatusCanceled,
+		Error:  "canceled by user (bulk)",
+		Reason: "parent workflow canceled (bulk)",
+	})
 	if err != nil {
 		return nil, internalError("failed to cancel workflow runs", err)
-	}
-
-	// Cancel associated step runs and job runs for each canceled workflow run.
-	for _, wrID := range canceled {
-		if _, err := s.store.CancelNonTerminalStepRunsScoped(ctx, scope, wrID, now, "parent workflow canceled (bulk)"); err != nil {
-			slog.Error("failed to cancel step runs", "workflow_run_id", wrID, "error", err)
-		}
-		if _, err := s.store.CancelJobRunsByWorkflowRunScoped(ctx, scope, wrID, now, "parent workflow canceled (bulk)"); err != nil {
-			slog.Error("failed to cancel job runs", "workflow_run_id", wrID, "error", err)
-		}
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunBulkCancelled, "workflow_run", "", map[string]any{

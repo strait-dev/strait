@@ -740,29 +740,4 @@ func TestWorkflowRunMaintenanceQueries(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []ActiveVersion{{VersionID: "version-2", Version: 2, Pending: 1, Running: 2, Paused: 3, Total: 6}}, got)
 	})
-
-	t.Run("bulk cancel returns ids and wraps scan errors", func(t *testing.T) {
-		t.Parallel()
-
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "RETURNING id")
-				require.Equal(t, unitScopeProjectID, args[2])
-				return &mockRows{scanFns: []func(dest ...any) error{
-					func(dest ...any) error {
-						*(dest[0].(*string)) = "run-1"
-						return nil
-					},
-					func(dest ...any) error {
-						*(dest[0].(*string)) = "run-2"
-						return nil
-					},
-				}}, nil
-			},
-		}
-
-		got, err := New(db).BulkCancelWorkflowRunsScoped(context.Background(), scopedProject(unitScopeProjectID), []string{"run-1", "run-2"}, time.Now().UTC())
-		require.NoError(t, err)
-		require.Equal(t, []string{"run-1", "run-2"}, got)
-	})
 }

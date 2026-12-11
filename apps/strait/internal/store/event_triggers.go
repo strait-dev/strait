@@ -556,8 +556,8 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 	return triggers, nil
 }
 
-// CancelEventTriggersByWorkflowRunScoped is CancelEventTriggersByWorkflowRun for the triggers of
-// the scope.
+// CancelEventTriggersByWorkflowRunScoped cancels the waiting event triggers of a workflow run
+// that are in the scope.
 func (q *Queries) CancelEventTriggersByWorkflowRunScoped(ctx context.Context, scope TenantScope, workflowRunID string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelEventTriggersByWorkflowRunScoped")
 	defer span.End()
@@ -574,25 +574,6 @@ func (q *Queries) CancelEventTriggersByWorkflowRunScoped(ctx context.Context, sc
 	if err != nil {
 		return 0, fmt.Errorf("cancel event triggers for workflow run: %w", err)
 	}
-	return tag.RowsAffected(), nil
-}
-
-// CancelEventTriggersByWorkflowRun cancels all waiting event triggers for a given workflow run.
-func (q *Queries) CancelEventTriggersByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelEventTriggersByWorkflowRun")
-	defer span.End()
-
-	query := `
-		UPDATE event_triggers
-		SET status = 'canceled', error = 'workflow canceled'
-		WHERE workflow_run_id = $1
-		  AND status = 'waiting'`
-
-	tag, err := q.db.Exec(ctx, query, workflowRunID)
-	if err != nil {
-		return 0, fmt.Errorf("cancel event triggers for workflow run: %w", err)
-	}
-
 	return tag.RowsAffected(), nil
 }
 

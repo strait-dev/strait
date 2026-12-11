@@ -243,13 +243,8 @@ type firedTimers struct {
 	approvals    []domain.WorkflowStepApproval
 	autoApprove  []store.Timer
 	runs         []domain.JobRun
-	workflows    []timedOutWorkflow
+	workflows    []closedRun
 	stepAdvances []string
-}
-
-type timedOutWorkflow struct {
-	run  domain.WorkflowRun
-	from domain.WorkflowRunStatus
 }
 
 // apply runs the effects of taken on q, the transaction that deleted them.
@@ -417,31 +412,19 @@ func (d *TimerDriver) timeOutWorkflow(ctx context.Context, q *store.Queries, wor
 	if err != nil {
 		return fmt.Errorf("load pipeline run past its timeout: %w", err)
 	}
-	if run.Status != domain.WfStatusRunning && run.Status != domain.WfStatusPaused {
+	end := domain.WorkflowRunEnd{
+		Status: domain.WfStatusTimedOut,
+		Error:  "workflow timed out",
+		From:   []domain.WorkflowRunStatus{domain.WfStatusRunning, domain.WfStatusPaused},
+	}
+	if !end.Applies(run.Status) {
 		return nil
 	}
-	scope, err := projectScopeOf(run.ProjectID)
+	closed, err := closeRun(ctx, q, *run, end)
 	if err != nil {
 		return err
 	}
-	from, now := run.Status, time.Now()
-	if err := q.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, from, domain.WfStatusTimedOut, map[string]any{
-		"finished_at": now,
-		"error":       "workflow timed out",
-	}); err != nil {
-		return fmt.Errorf("time out pipeline run: %w", err)
-	}
-	if _, err := q.CancelNonTerminalStepRunsScoped(ctx, scope, run.ID, now, "workflow timed out"); err != nil {
-		return fmt.Errorf("cancel steps of a timed out pipeline run: %w", err)
-	}
-	if _, err := q.CancelJobRunsByWorkflowRunScoped(ctx, scope, run.ID, now, "workflow timed out"); err != nil {
-		return fmt.Errorf("cancel runs of a timed out pipeline run: %w", err)
-	}
-	if _, err := q.CancelEventTriggersByWorkflowRun(ctx, run.ID); err != nil {
-		return fmt.Errorf("cancel waits of a timed out pipeline run: %w", err)
-	}
-	run.Status, run.FinishedAt = domain.WfStatusTimedOut, &now
-	fired.workflows = append(fired.workflows, timedOutWorkflow{run: *run, from: from})
+	fired.workflows = append(fired.workflows, closed)
 	return nil
 }
 
@@ -482,11 +465,8 @@ func (d *TimerDriver) advance(ctx context.Context, q *store.Queries, callback *S
 		}
 	}
 	for i := range fired.workflows {
-		timedOut := &fired.workflows[i]
-		projectID := timedOut.run.ProjectID
-		callback.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, projectID, -1) })
-		if err := callback.propagateToParent(ctx, &timedOut.run, nil); err != nil {
-			return fmt.Errorf("propagate pipeline timeout to its parent: %w", err)
+		if err := callback.reportClosedRun(ctx, &fired.workflows[i]); err != nil {
+			return err
 		}
 	}
 	return nil

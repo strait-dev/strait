@@ -10,12 +10,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -110,7 +110,6 @@ func TestWorkflow_StepApprovalWithoutPermission(t *testing.T) {
 func TestWorkflow_CancelRunningWorkflow(t *testing.T) {
 	t.Parallel()
 
-	var stepsCanceled, jobsCanceled bool
 	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
@@ -119,31 +118,20 @@ func TestWorkflow_CancelRunningWorkflow(t *testing.T) {
 				Status:    domain.WfStatusRunning,
 			}, nil
 		},
-		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {
-			return nil
-		},
-		CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
-			stepsCanceled = true
-			return 3, nil
-		},
-		CancelJobRunsByWorkflowRunScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
-			jobsCanceled = true
-			return 2, nil
-		},
-		CancelEventTriggersByWorkflowRunScopedFunc: func(_ context.Context, _ store.TenantScope, _ string) (int64, error) {
-			return 0, nil
+	}
+	var ended []string
+	callback := &mockWorkflowTrigger{
+		endRunsFn: func(_ context.Context, _ store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
+			assert.Equal(t, domain.WfStatusCanceled, end.Status)
+			ended = ids
+			return ids, nil
 		},
 	}
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, &mockPublisher{}, nil)
+	srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, &mockPublisher{}, callback, nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/workflow-runs/wr-active", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code,
-	)
-	require.True(
-		t, stepsCanceled)
-	require.True(
-		t, jobsCanceled)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, []string{"wr-active"}, ended)
 }
 
 // TestWorkflow_TriggerDisabledWorkflow verifies that triggering a disabled

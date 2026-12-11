@@ -364,7 +364,7 @@ job's dedup or rate limit window counts it. Inbound events are kept for `retenti
 | Variable | Default | Description |
 |---|---|---|
 | `WF_STALL_THRESHOLD` | `15m` | How long a running workflow can make no progress before the reaper treats it as stalled. |
-| `WF_STALL_ACTION` | `reconcile` | Action for stalled workflows. `reconcile` resumes persisted workflow state, `log_only` only logs, and `fail_workflow` marks the workflow failed. |
+| `WF_STALL_ACTION` | `reconcile` | Action for stalled workflows. `reconcile` resumes persisted workflow state, `log_only` only logs, and `fail_workflow` marks the workflow failed and cancels its open steps, job runs, and event waits. |
 | `MAX_WORKFLOW_NESTING_DEPTH` | `10` | Max sub-workflow nesting depth. |
 | `DEPENDENCY_STATUS_CACHE_TTL` | `5s` | Cache TTL for dependency status lookups. |
 

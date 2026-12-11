@@ -33,14 +33,18 @@ func (q *Queries) LockWorkflowRuns(ctx context.Context, ids []string) ([]domain.
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRuns")
 	defer span.End()
 
+	return q.lockWorkflowRuns(ctx, `id = ANY($1::uuid[])`, ids)
+}
+
+func (q *Queries) lockWorkflowRuns(ctx context.Context, where string, args ...any) ([]domain.WorkflowRun, error) {
 	rows, err := q.db.Query(ctx, `SELECT `+lockedWorkflowRunColumns+`
-		FROM workflow_runs WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE`, ids)
+		FROM workflow_runs WHERE `+where+` ORDER BY id FOR NO KEY UPDATE`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("lock workflow runs: %w", err)
 	}
 	defer rows.Close()
 
-	runs := make([]domain.WorkflowRun, 0, len(ids))
+	var runs []domain.WorkflowRun
 	for rows.Next() {
 		run, err := scanWorkflowRun(rows)
 		if err != nil {
@@ -52,6 +56,19 @@ func (q *Queries) LockWorkflowRuns(ctx context.Context, ids []string) ([]domain.
 		return nil, fmt.Errorf("lock workflow runs: %w", err)
 	}
 	return runs, nil
+}
+
+// LockWorkflowRunsScoped is LockWorkflowRuns for the runs of the project, so an id
+// a caller was given never locks the run of another.
+func (q *Queries) LockWorkflowRunsScoped(ctx context.Context, scope ProjectScope, ids []string) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRunsScoped")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("lock workflow runs: %w", err)
+	}
+	return q.lockWorkflowRuns(ctx, `id = ANY($1::uuid[]) AND project_id = $2 AND `+liveProject("$2"), ids, projectID)
 }
 
 // LockWorkflowRunsOfTimers locks, in id order, the pipeline runs whose waits,

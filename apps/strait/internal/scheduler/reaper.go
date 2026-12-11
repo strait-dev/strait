@@ -116,6 +116,7 @@ type WorkflowCallback interface {
 	OnStepCompleted(ctx context.Context, workflowRunID string, stepRunID string)
 	OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string)
 	ResumeWorkflowRun(ctx context.Context, workflowRunID string) error
+	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error)
 }
 
 // workflowBatchCallback is a WorkflowCallback that takes the runs a pass ended in
@@ -705,15 +706,18 @@ func (r *Reaper) reapStalledWorkflows(ctx context.Context) {
 		}
 		switch r.stalledAction {
 		case "fail_workflow":
-			now := time.Now()
-			fields := map[string]any{
-				"finished_at": now,
-				"error":       "failed by stalled workflow recovery policy",
+			if r.workflowCallback == nil {
+				slog.Warn("stalled workflow failure requested without callback", "workflow_run_id", run.ID)
+				continue
 			}
 			// The run is failed under its own project, whatever scope the reaper runs under.
 			scope, err := store.NewProjectScope(run.ProjectID)
 			if err == nil {
-				err = r.store.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, run.Status, domain.WfStatusFailed, fields)
+				_, err = r.workflowCallback.EndRuns(ctx, scope, []string{run.ID}, domain.WorkflowRunEnd{
+					Status: domain.WfStatusFailed,
+					Error:  "failed by stalled workflow recovery policy",
+					From:   []domain.WorkflowRunStatus{run.Status},
+				})
 			}
 			if err != nil {
 				slog.Error("failed to fail stalled workflow run", "workflow_run_id", run.ID, "error", err)

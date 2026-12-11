@@ -1827,8 +1827,6 @@ type APIStoreMock struct {
 
 	BulkCancelByFilterScopedFunc func(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
 
-	BulkCancelWorkflowRunsScopedFunc func(ctx context.Context, scope store.ProjectScope, ids []string, now time.Time) ([]string, error)
-
 	CancelChildRunsByParentIDsScopedFunc func(ctx context.Context, scope store.ProjectScope, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
 
 	CancelJobRunsByWorkflowRunScopedFunc func(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
@@ -4669,17 +4667,6 @@ type APIStoreMock struct {
 			// Reason is the reason argument value.
 			Reason string
 		}
-		// BulkCancelWorkflowRunsScoped holds details about calls to the BulkCancelWorkflowRunsScoped method.
-		BulkCancelWorkflowRunsScoped []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.ProjectScope
-			// Ids is the ids argument value.
-			Ids []string
-			// Now is the now argument value.
-			Now time.Time
-		}
 		// CancelChildRunsByParentIDsScoped holds details about calls to the CancelChildRunsByParentIDsScoped method.
 		CancelChildRunsByParentIDsScoped []struct {
 			// Ctx is the ctx argument value.
@@ -4753,7 +4740,6 @@ type APIStoreMock struct {
 	lockCancelNonTerminalStepRunsScoped             sync.RWMutex
 	lockCancelJobRunsByWorkflowRunScoped            sync.RWMutex
 	lockCancelChildRunsByParentIDsScoped            sync.RWMutex
-	lockBulkCancelWorkflowRunsScoped                sync.RWMutex
 	lockBulkCancelByFilterScoped                    sync.RWMutex
 	lockAddOrgMember                                sync.RWMutex
 	lockAggregateCostStatsHourly                    sync.RWMutex
@@ -18351,54 +18337,6 @@ func (mock *APIStoreMock) BulkCancelByFilterScopedCalls() []struct {
 	mock.lockBulkCancelByFilterScoped.RLock()
 	calls = mock.calls.BulkCancelByFilterScoped
 	mock.lockBulkCancelByFilterScoped.RUnlock()
-	return calls
-}
-
-// BulkCancelWorkflowRunsScoped calls BulkCancelWorkflowRunsScopedFunc.
-func (mock *APIStoreMock) BulkCancelWorkflowRunsScoped(ctx context.Context, scope store.ProjectScope, ids []string, now time.Time) ([]string, error) {
-	callInfo := struct {
-		Ctx   context.Context
-		Scope store.ProjectScope
-		Ids   []string
-		Now   time.Time
-	}{
-		Ctx:   ctx,
-		Scope: scope,
-		Ids:   ids,
-		Now:   now,
-	}
-	mock.lockBulkCancelWorkflowRunsScoped.Lock()
-	mock.calls.BulkCancelWorkflowRunsScoped = append(mock.calls.BulkCancelWorkflowRunsScoped, callInfo)
-	mock.lockBulkCancelWorkflowRunsScoped.Unlock()
-	if mock.BulkCancelWorkflowRunsScopedFunc == nil {
-		var (
-			stringsOut []string
-			errOut     error
-		)
-		return stringsOut, errOut
-	}
-	return mock.BulkCancelWorkflowRunsScopedFunc(ctx, scope, ids, now)
-}
-
-// BulkCancelWorkflowRunsScopedCalls gets all the calls that were made to BulkCancelWorkflowRunsScoped.
-// Check the length with:
-//
-//	len(mockedAPIStore.BulkCancelWorkflowRunsScopedCalls())
-func (mock *APIStoreMock) BulkCancelWorkflowRunsScopedCalls() []struct {
-	Ctx   context.Context
-	Scope store.ProjectScope
-	Ids   []string
-	Now   time.Time
-} {
-	var calls []struct {
-		Ctx   context.Context
-		Scope store.ProjectScope
-		Ids   []string
-		Now   time.Time
-	}
-	mock.lockBulkCancelWorkflowRunsScoped.RLock()
-	calls = mock.calls.BulkCancelWorkflowRunsScoped
-	mock.lockBulkCancelWorkflowRunsScoped.RUnlock()
 	return calls
 }
 

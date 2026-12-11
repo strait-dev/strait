@@ -939,36 +939,3 @@ func (q *Queries) listActiveWorkflowVersions(ctx context.Context, workflowID, pr
 	}
 	return versions, rows.Err()
 }
-
-// BulkCancelWorkflowRunsScoped cancels the workflow runs of the project that have not finished. An
-// id outside it is skipped, as one that is already finished is.
-func (q *Queries) BulkCancelWorkflowRunsScoped(ctx context.Context, scope ProjectScope, ids []string, now time.Time) ([]string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.BulkCancelWorkflowRunsScoped")
-	defer span.End()
-
-	q, projectID, _, err := q.forWrite(ctx, scope)
-	if err != nil {
-		return nil, fmt.Errorf("bulk cancel workflow runs: %w", err)
-	}
-	rows, err := q.db.Query(ctx, `
-		UPDATE workflow_runs
-		SET status = 'canceled', finished_at = $2, error = 'canceled by user (bulk)'
-		WHERE id = ANY($1) AND project_id = $3 AND `+liveProject("$3")+`
-		  AND status NOT IN ('completed', 'failed', 'timed_out', 'canceled', 'compensated', 'compensation_failed')
-		RETURNING id
-	`, ids, now, projectID)
-	if err != nil {
-		return nil, fmt.Errorf("bulk cancel workflow runs: %w", err)
-	}
-	defer rows.Close()
-
-	var canceled []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("bulk cancel workflow runs scan: %w", err)
-		}
-		canceled = append(canceled, id)
-	}
-	return canceled, rows.Err()
-}

@@ -71,9 +71,6 @@ func (baseReaperStore) UpdateEventTriggerStatus(_ context.Context, _ string, _ s
 func (baseReaperStore) UpdateEventTriggerStatusFrom(_ context.Context, _, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 	return nil
 }
-func (baseReaperStore) CancelEventTriggersByWorkflowRun(_ context.Context, _ string) (int64, error) {
-	return 0, nil
-}
 func (baseReaperStore) CancelNonTerminalStepRuns(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
 	return 0, nil
 }
@@ -469,6 +466,14 @@ type intMockWorkflowCallback struct {
 	onStepFailedFn     func(ctx context.Context, workflowRunID string, stepRunID string)
 	resumeWorkflowFn   func(ctx context.Context, workflowRunID string) error
 	approveStepFn      func(ctx context.Context, workflowRunID, stepRef, approver string) error
+	endRunsFn          func(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error)
+}
+
+func (m *intMockWorkflowCallback) EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
+	if m.endRunsFn != nil {
+		return m.endRunsFn(ctx, scope, ids, end)
+	}
+	return ids, nil
 }
 
 func (m *intMockWorkflowCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {

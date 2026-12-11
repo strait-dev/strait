@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -114,11 +113,7 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 	ms.GetStepRunByWorkflowRunAndRefFunc = func(_ context.Context, runID, ref string) (*domain.WorkflowStepRun, error) {
 		return &domain.WorkflowStepRun{ID: "sr-" + runID, WorkflowRunID: runID, StepRef: ref, Status: domain.StepCompleted}, nil
 	}
-	ms.CancelNonTerminalStepRunsScopedFunc = func(_ context.Context, _ store.ProjectScope, id string, _ time.Time, _ string) (int64, error) {
-		f.record("cancel steps " + id)
-		return 1, nil
-	}
-	ms.BulkCancelWorkflowRunsScopedFunc = func(_ context.Context, _ store.ProjectScope, ids []string, _ time.Time) ([]string, error) {
+	f.engine.endRunsFn = func(_ context.Context, _ store.ProjectScope, ids []string, _ domain.WorkflowRunEnd) ([]string, error) {
 		for _, id := range ids {
 			f.record("cancel " + id)
 		}
@@ -309,7 +304,7 @@ func TestEnvironmentKeyEditRoutes(t *testing.T) {
 		})
 
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		assert.Equal(t, []string{"cancel run-staging", "cancel steps run-staging"}, f.started)
+		assert.Equal(t, []string{"cancel run-staging"}, f.started)
 	})
 
 	t.Run("ACC-157 an environment key may not compensate a production run", func(t *testing.T) {

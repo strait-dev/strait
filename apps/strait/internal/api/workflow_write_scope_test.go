@@ -31,6 +31,16 @@ func (w *writeScopes) all() []string {
 	return append([]string(nil), w.projects...)
 }
 
+// recordingEnds is a workflow callback that records the project of each end of runs.
+func recordingEnds(recorded *writeScopes) *mockWorkflowTrigger {
+	return &mockWorkflowTrigger{
+		endRunsFn: func(_ context.Context, scope store.ProjectScope, ids []string, _ domain.WorkflowRunEnd) ([]string, error) {
+			recorded.add(scope)
+			return ids, nil
+		},
+	}
+}
+
 func TestDB008_WorkflowRunWritesCarryTheRunsProject(t *testing.T) {
 	t.Parallel()
 
@@ -39,66 +49,32 @@ func TestDB008_WorkflowRunWritesCarryTheRunsProject(t *testing.T) {
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", ProjectID: "proj-9", Status: domain.WfStatusRunning}, nil
 		},
-		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, scope store.ProjectScope, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
-			recorded.add(scope)
-			return nil
-		},
-		CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, scope store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
-			recorded.add(scope)
-			return 0, nil
-		},
-		CancelJobRunsByWorkflowRunScopedFunc: func(_ context.Context, scope store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
-			recorded.add(scope)
-			return 0, nil
-		},
-		CancelEventTriggersByWorkflowRunScopedFunc: func(_ context.Context, scope store.TenantScope, _ string) (int64, error) {
-			recorded.add(scope)
-			return 0, nil
-		},
 	}
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, &mockPublisher{}, nil)
+	srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, &mockPublisher{}, recordingEnds(recorded), nil)
 
 	// An internal caller names no project, so the scope comes from the run it checked.
 	_, err := srv.handleCancelWorkflowRun(context.Background(), &CancelWorkflowRunInput{WorkflowRunID: "wr-1"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"proj-9", "proj-9", "proj-9", "proj-9"}, recorded.all())
+	assert.Equal(t, []string{"proj-9"}, recorded.all())
 }
 
 func TestDB008_BulkWorkflowRunCancelCarriesTheCallersProject(t *testing.T) {
 	t.Parallel()
 
 	recorded := &writeScopes{}
-	ms := &APIStoreMock{
-		BulkCancelWorkflowRunsScopedFunc: func(_ context.Context, scope store.ProjectScope, ids []string, _ time.Time) ([]string, error) {
-			recorded.add(scope)
-			return ids, nil
-		},
-		CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, scope store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
-			recorded.add(scope)
-			return 0, nil
-		},
-		CancelJobRunsByWorkflowRunScopedFunc: func(_ context.Context, scope store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
-			recorded.add(scope)
-			return 0, nil
-		},
-	}
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, &mockPublisher{}, nil)
+	srv := newWorkflowTestServerWithCallback(t, &APIStoreMock{}, &mockQueue{}, &mockPublisher{}, recordingEnds(recorded), nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-3")
 
 	_, err := srv.handleBulkCancelWorkflowRuns(ctx, &BulkCancelWorkflowRunsInput{
 		Body: BulkCancelWorkflowRunsRequest{WorkflowRunIDs: []string{"wr-1"}},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"proj-3", "proj-3", "proj-3"}, recorded.all())
+	assert.Equal(t, []string{"proj-3"}, recorded.all())
 
 	t.Run("DB-013 an internal caller with no project is refused before any write", func(t *testing.T) {
 		t.Parallel()
 		recorded := &writeScopes{}
-		ms := &APIStoreMock{BulkCancelWorkflowRunsScopedFunc: func(_ context.Context, scope store.ProjectScope, ids []string, _ time.Time) ([]string, error) {
-			recorded.add(scope)
-			return ids, nil
-		}}
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, &mockPublisher{}, nil)
+		srv := newWorkflowTestServerWithCallback(t, &APIStoreMock{}, &mockQueue{}, &mockPublisher{}, recordingEnds(recorded), nil)
 		_, err := srv.handleBulkCancelWorkflowRuns(context.Background(), &BulkCancelWorkflowRunsInput{
 			Body: BulkCancelWorkflowRunsRequest{WorkflowRunIDs: []string{"wr-1"}},
 		})

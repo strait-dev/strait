@@ -136,10 +136,6 @@ func (m *mockSchedulerStore) UpdateEventTriggerStatusFrom(ctx context.Context, i
 	return m.reaper.UpdateEventTriggerStatusFrom(ctx, id, from, status, responsePayload, receivedAt, errMsg)
 }
 
-func (m *mockSchedulerStore) CancelEventTriggersByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error) {
-	return m.reaper.CancelEventTriggersByWorkflowRun(ctx, workflowRunID)
-}
-
 func (m *mockSchedulerStore) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error) {
 	return m.reaper.ListReceivedEventTriggersWithStaleSteps(ctx)
 }

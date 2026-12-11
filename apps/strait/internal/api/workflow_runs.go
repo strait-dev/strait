@@ -164,32 +164,24 @@ func (s *Server) handleCancelWorkflowRun(ctx context.Context, input *CancelWorkf
 		return nil, huma.Error400BadRequest("workflow run already in terminal state")
 	}
 
+	if s.workflowCallback == nil {
+		return nil, huma.Error503ServiceUnavailable("workflow engine not available")
+	}
 	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, run.Status, domain.WfStatusCanceled, map[string]any{
-		"finished_at": time.Now(),
-		"error":       "canceled by user",
-	}); err != nil {
+	ended, err := s.workflowCallback.EndRuns(ctx, scope, []string{run.ID}, domain.WorkflowRunEnd{
+		Status: domain.WfStatusCanceled,
+		Error:  "canceled by user",
+		Reason: "workflow canceled by user",
+	})
+	if err != nil {
+		return nil, internalError("failed to cancel workflow run", err)
+	}
+	if len(ended) == 0 {
+		// The run finished since it was read.
 		return nil, huma.Error409Conflict("failed to cancel workflow run")
-	}
-	now := time.Now()
-	reason := "workflow canceled by user"
-
-	// Bulk-cancel all non-terminal step runs in one UPDATE.
-	if _, err := s.store.CancelNonTerminalStepRunsScoped(ctx, scope, run.ID, now, reason); err != nil {
-		return nil, internalError("failed to cancel workflow step runs", err)
-	}
-
-	// Bulk-cancel all non-terminal job runs linked to this workflow run.
-	if _, err := s.store.CancelJobRunsByWorkflowRunScoped(ctx, scope, run.ID, now, reason); err != nil {
-		return nil, internalError("failed to cancel workflow job runs", err)
-	}
-
-	// Cancel any pending event triggers for this workflow (non-fatal).
-	if _, triggerErr := s.store.CancelEventTriggersByWorkflowRunScoped(ctx, scope, run.ID); triggerErr != nil {
-		slog.Warn("failed to cancel event triggers for workflow (non-fatal)", "workflow_run_id", run.ID, "error", triggerErr)
 	}
 
 	updatedRun, err := s.tenantWorkflowRun(ctx, run.ID)

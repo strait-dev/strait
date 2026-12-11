@@ -9487,7 +9487,7 @@ func TestCancelEventTriggersByWorkflowRun_WaitingOnly(t *testing.T) {
 	receivedAt := time.Now().UTC().Add(-time.Minute)
 	received := mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-cancel-wf-received-"+newID(), time.Now().UTC().Add(-time.Minute), &receivedAt)
 
-	affected, err := q.CancelEventTriggersByWorkflowRun(ctx, wfRun.ID)
+	affected, err := q.CancelEventTriggersByWorkflowRunScoped(ctx, scopedProject(projectID), wfRun.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, affected)
 
