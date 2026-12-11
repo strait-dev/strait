@@ -271,3 +271,34 @@ func TestDequeueRuns_LaterClaimFailureKeepsWhatWasClaimed(t *testing.T) {
 		require.Equal(t, []domain.JobRun{{ID: "run-1"}}, runs)
 	})
 }
+
+// An api process runs an executor only for the workers connected to it, so it
+// must never take HTTP runs, with or without partitions.
+func TestWRK171_WorkerQueuesOnlyClaimsNoOtherRuns(t *testing.T) {
+	t.Parallel()
+
+	for name, partitions := range map[string][]string{"all projects": nil, "partitioned": {"proj-1"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := &mockStrategyQueue{dequeueNRuns: []domain.JobRun{{ID: "http-1"}}}
+			p := NewPool(4)
+			t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
+			exec := NewExecutor(ExecutorConfig{
+				JWTSigningKey:    testRunTokenKey,
+				Pool:             p,
+				Queue:            q,
+				Store:            &mockExecutorStore{},
+				PollInterval:     time.Hour,
+				Partitions:       partitions,
+				QueueSnapshotter: staticStrategySnapshotter{queues: []domain.WorkerQueueRef{{ProjectID: "proj-1", QueueName: "default"}}},
+				WorkerQueuesOnly: true,
+			})
+
+			exec.poll(context.Background())
+
+			require.EqualValues(t, 1, q.workerQueueCalled.Load())
+			require.EqualValues(t, 0, q.dequeueNCalled.Load())
+			require.EqualValues(t, 0, q.dequeueNByProject.Load())
+		})
+	}
+}

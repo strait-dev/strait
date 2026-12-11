@@ -31,7 +31,7 @@ not product logic: `main.go` connects dependencies, `pools.go` opens
 
 | Mode | Starts |
 |---|---|
-| `api` | the HTTP API (chi and Huma, `internal/api`), and the gRPC worker plane (`internal/api/grpc`) when `GRPC_ENABLED` is set |
+| `api` | the HTTP API (chi and Huma, `internal/api`), and when `GRPC_ENABLED` is set the gRPC worker plane (`internal/api/grpc`) with an executor that claims only the worker-mode runs of the queues connected to it |
 | `worker` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the notification and log drain workers, the event relay (`internal/events`) |
 | `all` | everything above, for local development and small self-host |
 
@@ -56,7 +56,9 @@ and queue samplers.
    ([`internal/wake`](../../internal/wake/README.md)). In `worker` mode the executor wakes on it
    (`queue.NewQueueNotifier`) or on its poll interval, then claims up to its free capacity
    (`internal/worker/executor_dequeue.go`): HTTP runs first, then runs for worker queues that
-   have a connected worker on this replica. Fair-share mode round-robins across partitions.
+   have a connected worker on this replica. Fair-share mode round-robins across partitions. A
+   worker-mode run is claimed by the process that holds the worker's stream, so an `api`
+   process runs an executor limited to those queues (`startWorkerPlaneExecutor`).
 4. **Dispatch.** The claimed run is `running`; the executor checks the endpoint guards
    (`executor_dispatch_guards.go`), and calls customer code through
    [`internal/dispatch`](../../internal/dispatch/README.md): a signed POST to an HTTP endpoint,

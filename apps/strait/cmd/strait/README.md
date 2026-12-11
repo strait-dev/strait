@@ -47,7 +47,8 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
    refuse a database with missing queue triggers or a bad migration state.
 4. `services.go` has one `start*` function per service, each returning early when the mode does not run
    it: `startAPIServer`, `startGRPCServer`, `startWorker` (executor, scheduler loops, retention, chain
-   relay, timers), the outbox relay, webhook, notification and log drain workers, the cache bus, usage
+   relay, timers), `startWorkerPlaneExecutor` (in `api` mode, the executor of the connected workers'
+   runs), the outbox relay, webhook, notification and log drain workers, the cache bus, usage
    leases and sweeps, and the database and queue samplers.
 5. On a signal the services stop in reverse order: the API drains requests, the executor drains in-flight
    runs up to the drain timeout, the exporter flushes, then pools close.
@@ -67,7 +68,7 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
 ## Testing
 
 Unit tests per wiring unit (`pools_test.go`, `usage_test.go`, `services_test.go`, `root_test.go`) and
-integration tests for pools and job chaining. `outbox_wiring_test.go` keeps the strong cache policies
+integration tests for pools, job chaining, and a split `api` and `worker` deployment. `outbox_wiring_test.go` keeps the strong cache policies
 tied to outbox invalidation. The crash harness (`internal/crash`) runs this binary built with
 `-tags crash`.
 

@@ -102,6 +102,8 @@ type Executor struct {
 	// worker-mode runs filtered to those queues. Injected from the gRPC
 	// ConnectionRegistry via QueueSnapshotter interface (no circular import).
 	queueSnapshotter QueueSnapshotter
+	// workerQueuesOnly drops the HTTP and partition passes of a claim.
+	workerQueuesOnly bool
 	// queueMetrics caches the process-wide queue metrics handle so the
 	// hot-path lifecycle emit/drop paths avoid a sync.Once + error-check
 	// lookup per event. Resolved once in NewExecutor; may be nil if the

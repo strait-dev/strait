@@ -445,7 +445,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		usage:              usageRT,
 		logDrainAllow:      logDrainAllow,
 	})
-	startWorker(workerRuntimeDeps{
+	workerDeps := workerRuntimeDeps{
 		group:       g,
 		config:      cfg,
 		queries:     paths.background.queries,
@@ -469,7 +469,9 @@ func runServe(ctx context.Context, modeOverride string) error {
 		workerPlane:        workerPlane,
 		encryptor:          apiEncryptor,
 		usage:              usageRT,
-	})
+	}
+	startWorkerPlaneExecutor(workerDeps)
+	startWorker(workerDeps)
 	startProfilingServer(g, cfg, rdb, metrics, version)
 
 	if err := g.Wait(); err != nil {

@@ -964,7 +964,6 @@ func startWorker(deps workerRuntimeDeps) {
 	metrics := deps.metrics
 	healthReg := deps.healthRegistry
 	chExporter := deps.clickHouseExporter
-	workerPlane := deps.workerPlane
 
 	if cfg.Mode != "worker" && cfg.Mode != "all" {
 		return
@@ -972,6 +971,34 @@ func startWorker(deps workerRuntimeDeps) {
 
 	deps.sloEvaluator = newSLOEvaluator(queries)
 	startOutboxRelay(deps)
+
+	p := startExecutor(deps, false)
+	registerWorkerHealthChecks(healthReg, p, deps.dispatch.queries, cfg.WorkerConcurrency)
+	registerWorkerMetrics(g, metrics, queries, chExporter)
+
+	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
+		return runWorkerScheduler(ctx, deps)
+	})
+}
+
+// startWorkerPlaneExecutor runs, in an api process, the executor of the runs
+// only that process can dispatch: worker-mode runs of the queues whose workers
+// hold a stream to its gRPC server. A worker process has no streams, so without
+// this a split deployment never dispatches them. It claims nothing else.
+func startWorkerPlaneExecutor(deps workerRuntimeDeps) {
+	if deps.config.Mode != "api" || deps.workerPlane == nil {
+		return
+	}
+	startExecutor(deps, true)
+}
+
+// startExecutor starts the executor, its pool, and the drain that stops them,
+// and returns the pool.
+func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
+	g := deps.group
+	cfg := deps.config
+	metrics := deps.metrics
+	workerPlane := deps.workerPlane
 
 	var poolOpts []worker.PoolOption
 	if cfg.WorkerQueueSize > 0 {
@@ -997,6 +1024,7 @@ func startWorker(deps workerRuntimeDeps) {
 	slog.Info("worker queue listen/notify enabled", "channel", queue.QueueWakeChannel)
 
 	execCfg := buildExecutorConfig(deps, p, wake, notifier, adaptive)
+	execCfg.WorkerQueuesOnly = workerQueuesOnly
 
 	exec := worker.NewExecutor(execCfg)
 	if workerPlane != nil {
@@ -1004,8 +1032,7 @@ func startWorker(deps workerRuntimeDeps) {
 	}
 
 	registerWorkerSubscribers(exec, metrics)
-	registerWorkerHealthChecks(healthReg, p, deps.dispatch.queries, cfg.WorkerConcurrency)
-	registerWorkerMetrics(g, metrics, p, queries, chExporter)
+	registerPoolMetrics(metrics, p)
 
 	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
 		if adaptive != nil {
@@ -1051,10 +1078,7 @@ func startWorker(deps workerRuntimeDeps) {
 		}
 		return err
 	})
-
-	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
-		return runWorkerScheduler(ctx, deps)
-	})
+	return p
 }
 
 func workerDBPressure(dbPool *pgxpool.Pool, cfg *config.Config) bool {
@@ -1438,10 +1462,20 @@ func registerWorkerHealthChecks(
 	}, queueDepthThreshold))
 }
 
+func registerPoolMetrics(metrics *telemetry.Metrics, p *worker.Pool) {
+	if metrics == nil {
+		return
+	}
+	if err := metrics.ObservePool(otel.Meter("strait"), p); err != nil {
+		slog.Warn("failed to register pool metrics callback", "error", err)
+	}
+}
+
+// registerWorkerMetrics records what a worker process measures about the whole
+// queue and delivery backlog.
 func registerWorkerMetrics(
 	g *pool.ContextPool,
 	metrics *telemetry.Metrics,
-	p *worker.Pool,
 	queries *store.Queries,
 	chExporter *clickhouse.Exporter,
 ) {
@@ -1450,9 +1484,6 @@ func registerWorkerMetrics(
 	}
 
 	meter := otel.Meter("strait")
-	if err := metrics.ObservePool(meter, p); err != nil {
-		slog.Warn("failed to register pool metrics callback", "error", err)
-	}
 	if _, err := meter.RegisterCallback(func(callbackCtx context.Context, observer metric.Observer) error {
 		stats, err := queries.QueueStats(store.PlatformContext(callbackCtx, store.PlatformMonitoring))
 		if err != nil {

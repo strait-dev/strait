@@ -81,8 +81,9 @@ func PlanPools(cfg *config.Config) PoolPlan {
 	plan := PoolPlan{API: PoolAPI, Dispatch: PoolDispatch, Background: PoolBackground, Analytics: PoolAnalytics}
 	// Requests are what a node holds connections for under load: a trigger keeps
 	// one from its first statement to its commit. An api node runs no scheduler
-	// and executes no runs, so its other pools only serve the worker plane and
-	// background samplers. A node that runs every path keeps half for requests.
+	// and executes only the worker-mode runs of its connected workers, so its
+	// other pools serve those, the worker plane and background samplers. A node
+	// that runs every path keeps half for requests.
 	apiPercent, dispatchPercent, backgroundPercent, analyticsPercent := int32(50), int32(25), int32(15), int32(10)
 	if cfg.Mode == "api" {
 		apiPercent, dispatchPercent, backgroundPercent, analyticsPercent = 70, 10, 10, 10
