@@ -74,7 +74,9 @@ jobs:
 
           args=()
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            git diff --name-only --no-renames HEAD^1 HEAD >"$RUNNER_TEMP/changed.txt"
+            # -z: without it git quotes a path with non-ASCII bytes, which then
+            # matches no prefix.
+            git diff --name-only --no-renames -z HEAD^1 HEAD >"$RUNNER_TEMP/changed.txt"
             args+=(-changed "$RUNNER_TEMP/changed.txt")
           fi
           plan="$(go run ./cmd/ciplan plan -event "$GITHUB_EVENT_NAME" -payload "$GITHUB_EVENT_PATH" \

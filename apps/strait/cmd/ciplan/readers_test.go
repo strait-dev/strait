@@ -86,3 +86,28 @@ func TestEveryReaderNamesATestedPackage(t *testing.T) {
 		}
 	})
 }
+
+func TestAnyPathReachesTheJobsThatReadIt(t *testing.T) {
+	t.Parallel()
+
+	for name, file := range map[string]string{
+		"a non-ASCII file name": "apps/strait/internal/queue/réclame.go",
+		"a spaced file name":    "apps/strait/internal/queue/claim copy.go",
+	} {
+		t.Run("TOOL-147 "+name+" runs the Go jobs", func(t *testing.T) {
+			t.Parallel()
+			plan, _ := planFor(t, "pull_request", prPayload("feature"), file)
+			for _, job := range []string{"go-lint", "go-security", "go-changed", "static"} {
+				assert.True(t, plan.Run[job], job)
+			}
+			assert.Contains(t, plan.Changed, "strait/internal/queue")
+		})
+	}
+
+	t.Run("TOOL-147 the plan job lists the changed files with NUL ends", func(t *testing.T) {
+		t.Parallel()
+		assert.Contains(t, repoFile(t, ".github/workflows/ci.yml"), "git diff --name-only --no-renames -z HEAD^1 HEAD ")
+		assert.Equal(t, []string{"a b.go", "é.go", "new\nline"}, changedFiles([]byte("a b.go\x00é.go\x00new\nline\x00")))
+		assert.Empty(t, changedFiles(nil))
+	})
+}

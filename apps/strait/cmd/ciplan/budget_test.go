@@ -149,7 +149,7 @@ func planFor(t *testing.T, name, payload string, changed ...string) (Plan, map[s
 	}
 	if len(changed) > 0 {
 		list := filepath.Join(dir, "changed.txt")
-		require.NoError(t, os.WriteFile(list, []byte(strings.Join(changed, "\n")), 0o600))
+		require.NoError(t, os.WriteFile(list, []byte(strings.Join(changed, "\x00")+"\x00"), 0o600))
 		args = append(args, "-changed", list)
 	}
 	var out bytes.Buffer

@@ -77,7 +77,7 @@ func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout
 	dir := flags.String("dir", ".", "Go module directory")
 	event := flags.String("event", "", "event name")
 	payload := flags.String("payload", "", "event payload file")
-	changed := flags.String("changed", "", "file listing the changed files; without it every fast check runs")
+	changed := flags.String("changed", "", "file of git diff -z --name-only output; without it every fast check runs")
 	integration := flags.String("integration", "", "integration shards from testtimings plan")
 	race := flags.String("integration-race", "", "integration race shards from testtimings plan")
 	crash := flags.String("crash-shards", "", "crash shard list; by default the one of the repository")
@@ -99,7 +99,7 @@ func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout
 		if err != nil {
 			return fmt.Errorf("read the changed files: %w", err)
 		}
-		files = strings.Fields(string(data))
+		files = changedFiles(data)
 	}
 
 	g, err := loadGraph(ctx, *dir)
@@ -147,6 +147,12 @@ func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout
 		return err
 	}
 	return writeJSON(stdout, plan)
+}
+
+// changedFiles reads what git diff -z --name-only writes: each path as it is,
+// ended by a NUL.
+func changedFiles(data []byte) []string {
+	return strings.FieldsFunc(string(data), func(r rune) bool { return r == 0 })
 }
 
 func integrationCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout io.Writer) error {
