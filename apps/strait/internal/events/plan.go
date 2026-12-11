@@ -206,18 +206,24 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 			e.hooks = workflowHooks(hooks[e.event.ProjectID], e.workflow.State)
 			continue
 		}
-		state, _ := runState(e.run.State)
-		for _, hook := range hooks[e.event.ProjectID] {
-			if eventType := subscribedType(hook.EventTypes, state); eventType != "" {
-				e.hooks = append(e.hooks, hookMatch{target: hook, eventType: eventType})
-			}
-		}
-		if e.finished() {
-			e.channels = channels[e.event.ProjectID]
-			_, e.drained = drained[e.event.ProjectID]
-		}
+		_, logDrained := drained[e.event.ProjectID]
+		e.matchRunTargets(hooks[e.event.ProjectID], channels[e.event.ProjectID], logDrained)
 	}
 	return nil
+}
+
+// matchRunTargets gives a run event the targets of its project that ask for it.
+func (e *batchEvent) matchRunTargets(hooks []store.OutboxWebhookTarget, channels []store.OutboxChannelTarget, drained bool) {
+	state, _ := runState(e.run.State)
+	for _, hook := range hooks {
+		if eventType := subscribedType(hook.EventTypes, state); eventType != "" {
+			e.hooks = append(e.hooks, hookMatch{target: hook, eventType: eventType})
+		}
+	}
+	if e.finished() {
+		e.channels = channels
+		e.drained = drained
+	}
 }
 
 // listRunDetails reads the runs something is to be sent about, with the result of

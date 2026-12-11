@@ -181,25 +181,11 @@ func (r *Relay) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), listenerCloseWait)
-		defer cancel()
-		if err := listener.Close(closeCtx); err != nil {
-			r.cfg.Logger.Debug("close outbox listener", "error", err)
-		}
-	}()
+	defer r.closeListener(ctx, listener)
 
-	for {
-		leader, err := listener.TryLead(ctx)
-		if err != nil {
-			return err
-		}
-		if leader {
-			break
-		}
-		if !sleep(ctx, r.cfg.PollInterval) {
-			return nil
-		}
+	leader, err := r.awaitLeadership(ctx, listener)
+	if err != nil || !leader {
+		return err
 	}
 
 	// Listen before the first drain, so an event committed during it still wakes
@@ -213,7 +199,32 @@ func (r *Relay) session(ctx context.Context) error {
 	}
 	r.fence.Store(fence)
 	r.cfg.Logger.Info("outbox relay is the leader", "fence", fence)
+	return r.lead(ctx, listener, fence)
+}
 
+func (r *Relay) closeListener(ctx context.Context, listener Listener) {
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), listenerCloseWait)
+	defer cancel()
+	if err := listener.Close(closeCtx); err != nil {
+		r.cfg.Logger.Debug("close outbox listener", "error", err)
+	}
+}
+
+// awaitLeadership tries to lead until it does. It reports false once ctx is canceled.
+func (r *Relay) awaitLeadership(ctx context.Context, listener Listener) (bool, error) {
+	for {
+		leader, err := listener.TryLead(ctx)
+		if err != nil || leader {
+			return leader, err
+		}
+		if !sleep(ctx, r.cfg.PollInterval) {
+			return false, nil
+		}
+	}
+}
+
+// lead publishes until the session breaks, ctx is canceled or another relay takes over.
+func (r *Relay) lead(ctx context.Context, listener Listener, fence int64) error {
 	var maintained, busySince time.Time
 	for {
 		if time.Since(maintained) >= maintainInterval {
@@ -225,13 +236,11 @@ func (r *Relay) session(ctx context.Context) error {
 		if scanned > 0 {
 			busySince = started
 		}
-		if drainErr != nil {
-			if errors.Is(drainErr, errFenced) {
-				return drainErr
-			}
-			if ctx.Err() == nil {
-				r.cfg.Logger.Error("outbox relay pass failed", "error", drainErr)
-			}
+		if errors.Is(drainErr, errFenced) {
+			return drainErr
+		}
+		if drainErr != nil && ctx.Err() == nil {
+			r.cfg.Logger.Error("outbox relay pass failed", "error", drainErr)
 		}
 		// The pause comes before the wait and not after it: notifications that arrive
 		// meanwhile stay on the session, so the wait takes them together and the pass
@@ -342,75 +351,90 @@ type passResult struct {
 // found. It publishes or defers at least the first one it reads, so a drain
 // ends once nothing is due.
 func (r *Relay) pass(ctx context.Context, fence int64) (passResult, error) {
-	var (
-		scanned  int
-		setAside int
-		done     handled
-		forward  []domain.AuditEvent
-	)
+	var batch publishedBatch
 	err := r.cfg.Store.InTx(ctx, func(tx Store) error {
-		if err := tx.EnterPlatformScope(ctx); err != nil {
-			return err
-		}
-		if err := holdFence(ctx, tx, fence); err != nil {
-			return err
-		}
-		batch, err := tx.ListPendingOutboxEvents(ctx, relayScope, r.cfg.BatchSize)
-		if err != nil || len(batch) == 0 {
-			return err
-		}
-		scanned = len(batch)
-
-		events, announced := r.admit(batch)
-		setAside = len(batch) - len(events)
-		if events, err = r.plan(ctx, tx, events); err != nil {
-			return err
-		}
-		// Read before anything is written, so that no chain is locked meanwhile.
-		// An event that announces entries has no rows of its own and so cannot
-		// fail: this pass delivers it.
-		if forward, err = announcedEntries(ctx, tx, announced); err != nil {
-			return err
-		}
-		var triedTogether bool
-		if slices.ContainsFunc(events, func(e *batchEvent) bool { return e.entry != nil }) {
-			ok, err := r.passAppendingLast(ctx, tx, events, &done)
-			if err != nil {
-				return err
-			}
-			if ok {
-				return nil
-			}
-			triedTogether = true
-		}
-		if done, err = r.write(ctx, tx, events, triedTogether); err != nil {
-			return err
-		}
-		outcomes := r.outcomes(ctx, done)
-		r.broadcast(ctx, done.delivered)
-		return tx.MarkOutboxEvents(ctx, relayScope, outcomes, r.cfg.Analytics == nil)
+		return r.publishBatch(ctx, tx, fence, &batch)
 	})
 	if err != nil {
 		return passResult{}, fmt.Errorf("publish outbox batch: %w", err)
 	}
-	if len(done.delivered) > 0 {
-		outboxMetrics().published.Add(ctx, int64(len(done.delivered)))
-		recordCounted(ctx, done.delivered)
-		r.wakeSLOs(done.delivered)
+	r.afterCommit(ctx, batch)
+	return passResult{scanned: batch.scanned, more: batch.scanned >= r.cfg.BatchSize || batch.setAside > 0}, nil
+}
+
+// publishedBatch is what a pass's transaction leaves for after the commit.
+type publishedBatch struct {
+	scanned  int
+	setAside int
+	done     handled
+	forward  []domain.AuditEvent
+}
+
+// publishBatch is the transaction of a pass.
+func (r *Relay) publishBatch(ctx context.Context, tx Store, fence int64, out *publishedBatch) error {
+	if err := tx.EnterPlatformScope(ctx); err != nil {
+		return err
 	}
-	for _, entry := range forward {
+	if err := holdFence(ctx, tx, fence); err != nil {
+		return err
+	}
+	batch, err := tx.ListPendingOutboxEvents(ctx, relayScope, r.cfg.BatchSize)
+	if err != nil || len(batch) == 0 {
+		return err
+	}
+	out.scanned = len(batch)
+
+	events, announced := r.admit(batch)
+	out.setAside = len(batch) - len(events)
+	if events, err = r.plan(ctx, tx, events); err != nil {
+		return err
+	}
+	// Read before anything is written, so that no chain is locked meanwhile.
+	// An event that announces entries has no rows of its own and so cannot
+	// fail: this pass delivers it.
+	if out.forward, err = announcedEntries(ctx, tx, announced); err != nil {
+		return err
+	}
+	var triedTogether bool
+	if slices.ContainsFunc(events, func(e *batchEvent) bool { return e.entry != nil }) {
+		ok, err := r.passAppendingLast(ctx, tx, events, &out.done)
+		if err != nil {
+			return err
+		}
+		if ok {
+			return nil
+		}
+		triedTogether = true
+	}
+	if out.done, err = r.write(ctx, tx, events, triedTogether); err != nil {
+		return err
+	}
+	outcomes := r.outcomes(ctx, out.done)
+	r.broadcast(ctx, out.done.delivered)
+	return tx.MarkOutboxEvents(ctx, relayScope, outcomes, r.cfg.Analytics == nil)
+}
+
+// afterCommit counts what a committed pass delivered and forwards its Record entries.
+func (r *Relay) afterCommit(ctx context.Context, batch publishedBatch) {
+	delivered := batch.done.delivered
+	if len(delivered) > 0 {
+		outboxMetrics().published.Add(ctx, int64(len(delivered)))
+		recordCounted(ctx, delivered)
+		r.wakeSLOs(delivered)
+	}
+	for _, entry := range batch.forward {
 		r.cfg.Drain.Enqueue(entry)
 	}
-	if r.cfg.Drain != nil {
-		// The entries this pass appended were written without a record.appended
-		// event, so they are forwarded from here, once the pass has committed.
-		for _, e := range done.delivered {
-			if e.entry != nil {
-				r.cfg.Drain.Enqueue(*e.entry)
-			}
+	if r.cfg.Drain == nil {
+		return
+	}
+	// The entries this pass appended were written without a record.appended
+	// event, so they are forwarded from here, once the pass has committed.
+	for _, e := range delivered {
+		if e.entry != nil {
+			r.cfg.Drain.Enqueue(*e.entry)
 		}
 	}
-	return passResult{scanned: scanned, more: scanned >= r.cfg.BatchSize || setAside > 0}, nil
 }
 
 // outcomes is what the pass records for each event it handled.
@@ -581,39 +605,24 @@ var errBarrierSkipped = errors.New("an earlier barrier in the pass failed")
 // writeRows writes what the events call for, one statement per table. With withAudit the Record
 // append comes last: it locks the head of each chain it adds to until the pass commits.
 func writeRows(ctx context.Context, tx Store, withAudit bool, events ...*batchEvent) error {
-	var (
-		webhooks      []store.OutboxWebhookDelivery
-		notifications []domain.NotificationDelivery
-		drainRuns     []store.OutboxLogDrainRun
-		samples       []store.JobRunSample
-	)
-	for _, e := range events {
-		webhooks = append(webhooks, e.webhooks...)
-		notifications = append(notifications, e.notifications...)
-		if e.sample != nil {
-			samples = append(samples, *e.sample)
-		}
-		if e.drainRun != nil {
-			drainRuns = append(drainRuns, *e.drainRun)
-		}
-	}
-	if len(webhooks) > 0 {
-		if err := tx.CreateOutboxWebhookDeliveries(ctx, relayScope, webhooks); err != nil {
+	rows := collectSinkRows(events)
+	if len(rows.webhooks) > 0 {
+		if err := tx.CreateOutboxWebhookDeliveries(ctx, relayScope, rows.webhooks); err != nil {
 			return &sinkError{sink: sinkWebhook, err: err}
 		}
 	}
-	if len(notifications) > 0 {
-		if err := tx.CreateOutboxNotificationDeliveries(ctx, relayScope, notifications); err != nil {
+	if len(rows.notifications) > 0 {
+		if err := tx.CreateOutboxNotificationDeliveries(ctx, relayScope, rows.notifications); err != nil {
 			return &sinkError{sink: sinkNotification, err: err}
 		}
 	}
-	if len(samples) > 0 {
-		if err := tx.FoldJobRunStats(ctx, relayScope, samples); err != nil {
+	if len(rows.samples) > 0 {
+		if err := tx.FoldJobRunStats(ctx, relayScope, rows.samples); err != nil {
 			return &sinkError{sink: sinkJobStats, err: err}
 		}
 	}
-	if len(drainRuns) > 0 {
-		if err := tx.CreateOutboxLogDrainRuns(ctx, relayScope, drainRuns); err != nil {
+	if len(rows.drainRuns) > 0 {
+		if err := tx.CreateOutboxLogDrainRuns(ctx, relayScope, rows.drainRuns); err != nil {
 			return &sinkError{sink: sinkLogDrain, err: err}
 		}
 	}
@@ -621,6 +630,29 @@ func writeRows(ctx context.Context, tx Store, withAudit bool, events ...*batchEv
 		return appendEntries(ctx, tx, events)
 	}
 	return nil
+}
+
+// sinkRows are the rows a set of events calls for, apart from the Record entries.
+type sinkRows struct {
+	webhooks      []store.OutboxWebhookDelivery
+	notifications []domain.NotificationDelivery
+	drainRuns     []store.OutboxLogDrainRun
+	samples       []store.JobRunSample
+}
+
+func collectSinkRows(events []*batchEvent) sinkRows {
+	var rows sinkRows
+	for _, e := range events {
+		rows.webhooks = append(rows.webhooks, e.webhooks...)
+		rows.notifications = append(rows.notifications, e.notifications...)
+		if e.sample != nil {
+			rows.samples = append(rows.samples, *e.sample)
+		}
+		if e.drainRun != nil {
+			rows.drainRuns = append(rows.drainRuns, *e.drainRun)
+		}
+	}
+	return rows
 }
 
 // appendEntries appends the Record entries of the events in one statement per chain.

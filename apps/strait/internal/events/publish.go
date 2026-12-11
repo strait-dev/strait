@@ -128,13 +128,9 @@ func outboxRow(e Event) (store.OutboxEvent, error) {
 	if err != nil || projectID == uuid.Nil {
 		return row, fmt.Errorf("%w: project id", ErrInvalidEvent)
 	}
-	environmentID := ""
-	if e.EnvironmentID != "" {
-		parsed, err := uuid.Parse(e.EnvironmentID)
-		if err != nil {
-			return row, fmt.Errorf("%w: environment id", ErrInvalidEvent)
-		}
-		environmentID = parsed.String()
+	environmentID, err := optionalUUID(e.EnvironmentID)
+	if err != nil {
+		return row, fmt.Errorf("%w: environment id", ErrInvalidEvent)
 	}
 	id, err := eventID(e.ID)
 	if err != nil {
@@ -156,6 +152,18 @@ func outboxRow(e Event) (store.OutboxEvent, error) {
 		AggregateID:   e.AggregateID,
 		Payload:       payload,
 	}, nil
+}
+
+// optionalUUID returns raw in canonical form, or empty when raw is empty.
+func optionalUUID(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	parsed, err := uuid.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	return parsed.String(), nil
 }
 
 // eventID returns raw, or a new id when raw is empty. The outbox is partitioned
