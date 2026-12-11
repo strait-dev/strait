@@ -112,3 +112,40 @@ func TestAnyPathReachesTheJobsThatReadIt(t *testing.T) {
 		assert.Empty(t, changedFiles(nil))
 	})
 }
+
+func TestModuleFilesOfNoPackageReachTheirTests(t *testing.T) {
+	t.Parallel()
+	g := moduleGraph(t)
+	pr := pullRequest(t, "feature", false)
+
+	for file, want := range map[string][]string{
+		"apps/strait/monitoring/prometheus-rules.yaml":     {"strait/internal/docscheck", "strait/internal/telemetry"},
+		"apps/strait/monitoring/grafana/audit-events.json": {"strait/internal/docscheck", "strait/internal/telemetry"},
+		"apps/strait/specs/common/RunFSM.tla":              {"strait/internal/docscheck", "strait/internal/domain"},
+		"apps/strait/testdata/signing-vectors.json":        {"strait/internal/crypto"},
+	} {
+		t.Run("TOOL-162 a change to "+file+" runs the tests that read it", func(t *testing.T) {
+			t.Parallel()
+			require.FileExists(t, "../../../../"+file)
+			affected := g.affected([]string{file})
+			assert.Equal(t, want, affected)
+			assert.True(t, choose(pr, []string{file}, true, len(affected) > 0).Run["go-changed"])
+		})
+	}
+
+	t.Run("TOOL-162 a module file that nothing claims runs every unit test", func(t *testing.T) {
+		t.Parallel()
+		for _, file := range []string{"apps/strait/testdata/new-fixture.json", "apps/strait/new-folder/data.yaml"} {
+			assert.Equal(t, g.tested(), g.affected([]string{file}), file)
+		}
+	})
+
+	t.Run("TOOL-163 a change to the allowed imports table runs the test that compares it", func(t *testing.T) {
+		t.Parallel()
+		require.FileExists(t, "../../../../"+importsDoc)
+		affected := g.affected([]string{importsDoc})
+		assert.Equal(t, []string{"strait/internal/depguardcheck"}, affected)
+		s := choose(pr, []string{importsDoc}, true, len(affected) > 0)
+		assert.ElementsMatch(t, []string{"static", "go-changed"}, planned(s))
+	})
+}

@@ -122,9 +122,10 @@ func integrationPackages(plain, integration []goPackage) []string {
 	return names
 }
 
-// readers are the packages whose tests read files outside the module, by what
-// they read. Markdown starts no Go job, so no entry here is for a .md file: the
-// docs checks of the static job cover it.
+// readers are the packages whose tests read files that are no source of theirs:
+// outside the module, or in a directory of it that holds no package. Markdown
+// starts no Go job, as the docs checks of the static job cover it, unless it is
+// importsDoc.
 // Packages more than one reader names.
 const (
 	apiPkg    = "strait/internal/api"
@@ -132,6 +133,10 @@ const (
 	configPkg = "strait/internal/config"
 	straitPkg = "strait/cmd/strait"
 )
+
+// importsDoc holds the table of allowed imports, which a test compares with the
+// rules.
+const importsDoc = moduleRoot + "/docs/architecture/overview.md"
 
 // repositoryScans are the packages whose tests walk the whole repository: the
 // service image pins and the references to removed services.
@@ -141,6 +146,13 @@ var readers = []struct {
 	match    func(string) bool
 	packages []string
 }{
+	{func(p string) bool { return oneOf(p, importsDoc) }, []string{"strait/internal/depguardcheck"}},
+	{under(moduleRoot + "/monitoring/"), []string{"strait/internal/docscheck", "strait/internal/telemetry"}},
+	{under(moduleRoot + "/specs/"), []string{"strait/internal/docscheck", "strait/internal/domain"}},
+	{
+		func(p string) bool { return oneOf(p, moduleRoot+"/testdata/signing-vectors.json") },
+		[]string{"strait/internal/crypto"},
+	},
 	{isComposeInput, []string{straitPkg, configPkg, "strait/internal/events"}},
 	{func(p string) bool { return oneOf(p, ".env.example") }, []string{configPkg, straitPkg}},
 	{under("apps/docs/examples/"), []string{apiPkg}},
@@ -176,7 +188,8 @@ var readers = []struct {
 
 // affected is the packages with unit tests that a change can break: those the
 // changed files belong to, everything that imports them, everything whose tests
-// import any of those, and the packages whose tests read the changed files.
+// import any of those, and the packages whose tests read the changed files. A
+// module file that belongs to no package and has no reader selects them all.
 //
 //nolint:cyclop,gocognit,gocyclo,maintidx // one closure computation over the package graph
 func (g graph) affected(changed []string) []string {
@@ -191,11 +204,13 @@ func (g graph) affected(changed []string) []string {
 	extra := make(map[string]bool)
 	for _, file := range changed {
 		// Documentation, as opposed to a markdown file a test loads.
-		if strings.HasSuffix(file, ".md") && !strings.Contains(file, "/testdata/") {
+		if strings.HasSuffix(file, ".md") && !strings.Contains(file, "/testdata/") && file != importsDoc {
 			continue
 		}
+		read := false
 		for _, r := range readers {
 			if r.match(file) {
+				read = true
 				for _, name := range r.packages {
 					extra[name] = true
 				}
@@ -216,8 +231,9 @@ func (g graph) affected(changed []string) []string {
 		switch name := byDir[dir]; {
 		case name != "":
 			hit[name] = true
-		case strings.HasSuffix(rel, ".go"):
-			// A Go file of no known package, such as the last file of a deleted one.
+		case strings.HasSuffix(rel, ".go") || !read:
+			// A Go file of no known package, such as the last file of a deleted
+			// one, or a file that nothing says who reads.
 			return g.tested()
 		}
 	}
