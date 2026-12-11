@@ -339,7 +339,7 @@ func TestTenantIso_EventTrigger_Stream_RejectsCrossProject(t *testing.T) {
 
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("eventKey", "user.signup")
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/user.signup/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/user.signup/stream", nil)
 	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-aaa")
 	req = req.WithContext(ctx)
@@ -529,7 +529,7 @@ func TestEventTriggerHandlers_ProjectScopedResolution(t *testing.T) {
 
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("eventKey", sharedKey)
-		req := httptest.NewRequest(http.MethodGet, "/v1/events/"+sharedKey+"/stream", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/"+sharedKey+"/stream", nil)
 		ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
 		ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-aaa")
 		reqCtx, reqCancel := context.WithTimeout(ctx, 2*time.Second)

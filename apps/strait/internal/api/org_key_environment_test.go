@@ -54,7 +54,7 @@ func orgKeyProjectStore(orgID, environmentID string, scopes ...string) *APIStore
 func orgKeyCall(t *testing.T, ms *APIStoreMock, method, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	r := httptest.NewRequest(method, path, nil)
+	r := httptest.NewRequestWithContext(t.Context(), method, path, nil)
 	r.Header.Set("Authorization", "Bearer "+orgKeyRaw)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -94,7 +94,7 @@ func TestOrganizationUsageReadsRefuseEnvironmentKeys_ACC137(t *testing.T) {
 			store:   orgKeyProjectStore("org-1", environmentID, domain.ScopeProjectsRead),
 			costSvc: &mockCostService{}, anomalySvc: &mockAnomalyService{},
 		})
-		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		r.Header.Set("Authorization", "Bearer "+orgKeyRaw)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, r)

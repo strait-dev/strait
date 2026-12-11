@@ -69,7 +69,7 @@ func TestOIDC_ProjectHeaderValidUser_ACC065(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-valid")
 	w := httptest.NewRecorder()
@@ -98,7 +98,7 @@ func TestOIDC_ProjectHeaderNoAccess_ACC064(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-forbidden")
 	w := httptest.NewRecorder()
@@ -138,7 +138,7 @@ func TestOIDC_ProjectHeaderEmpty(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	// No X-Project-Id header.
 	w := httptest.NewRecorder()
@@ -171,7 +171,7 @@ func TestOIDC_ProjectHeaderStoreError(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-err")
 	w := httptest.NewRecorder()
@@ -201,7 +201,7 @@ func TestOIDC_ProjectHeaderNullBytes(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-\x00injected")
 	w := httptest.NewRecorder()
@@ -240,7 +240,7 @@ func TestOIDC_ProjectHeaderSQLInjection(t *testing.T) {
 	}
 
 	for _, payload := range payloads {
-		r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 		r.Header.Set("Authorization", "Bearer "+signed)
 		r.Header.Set("X-Project-Id", payload)
 		w := httptest.NewRecorder()
@@ -307,7 +307,7 @@ func FuzzOIDCProjectHeader(f *testing.F) {
 	f.Add("proj-\x00injected")
 
 	f.Fuzz(func(t *testing.T, projectID string) {
-		r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 		r.Header.Set("Authorization", "Bearer "+signed)
 		if projectID != "" {
 			r.Header.Set("X-Project-Id", projectID)

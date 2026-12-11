@@ -101,7 +101,7 @@ func TestDeviceToken_ExpiredCode(t *testing.T) {
 
 	body := `{"device_code":"abc123","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -135,7 +135,7 @@ func TestDeviceToken_AlreadyUsedCode(t *testing.T) {
 
 	body := `{"device_code":"abc123","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -163,7 +163,7 @@ func TestDeviceToken_InvalidGrantType(t *testing.T) {
 
 	body := `{"device_code":"abc123","grant_type":"authorization_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -186,7 +186,7 @@ func TestDeviceToken_EmptyDeviceCode(t *testing.T) {
 
 	body := `{"device_code":"","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)

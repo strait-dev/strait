@@ -468,7 +468,7 @@ func TestOIDCAuth_MissingBearerToken(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	srv := oidcProjectTestServer(t, pubPEM, &APIStoreMock{})
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	// No Authorization header
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -487,7 +487,7 @@ func TestOIDCAuth_EmptyBearerValue(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	srv := oidcProjectTestServer(t, pubPEM, &APIStoreMock{})
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer ")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -519,7 +519,7 @@ func TestOIDCAuth_BearerWithExtraSpaces(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer   "+signed+"  ")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -544,7 +544,7 @@ func TestOIDCAuth_StraitPrefixRoutesToAPIKey_ACC080(t *testing.T) {
 	}
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer strait_fake_key_123")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -581,7 +581,7 @@ func TestOIDCAuth_NilStoreReturns503(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-123")
 	w := httptest.NewRecorder()
@@ -601,7 +601,7 @@ func TestOIDCAuth_ErrorResponseIsJSON(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	srv := oidcProjectTestServer(t, pubPEM, &APIStoreMock{})
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer invalid-token")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -622,7 +622,7 @@ func TestOIDCAuth_DoesNotLeakTokenDetails(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	srv := oidcProjectTestServer(t, pubPEM, &APIStoreMock{})
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer some-secret-looking-token")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
@@ -776,7 +776,7 @@ func FuzzOIDCVerify_AuthorizationHeader(f *testing.F) {
 	f.Add(strings.Repeat("A", 65536))
 
 	f.Fuzz(func(t *testing.T, authHeader string) {
-		r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 		if authHeader != "" {
 			r.Header.Set("Authorization", authHeader)
 		}

@@ -131,7 +131,7 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 }
 
 func (f *envStartFixture) post(path, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+f.rawKey)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

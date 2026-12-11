@@ -32,7 +32,7 @@ func FuzzDecodeBody_REST010(f *testing.F) {
 	f.Add([]byte(`{"emoji":"😀"}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/json")
 
 		// The decoder never panics, whatever the input.

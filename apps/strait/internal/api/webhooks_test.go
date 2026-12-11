@@ -23,7 +23,7 @@ func TestHandleTestWebhook_TargetUnreachable_EVT147(t *testing.T) {
 	// Nothing listens on port 1, so the connection is refused at once. An
 	// address that never answers would hold the test for the client timeout.
 	body, _ := json.Marshal(map[string]string{"url": "https://127.0.0.1:1/webhook"})
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
@@ -43,7 +43,7 @@ func TestHandleTestWebhook_InvalidURL(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
 	body, _ := json.Marshal(map[string]string{"url": "not-a-url"})
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
@@ -58,7 +58,7 @@ func TestHandleTestWebhook_URLValidationErrorIsGeneric(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
 	body, _ := json.Marshal(map[string]string{"url": "https://127.0.0.1:8443/hook?token=secret"})
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
@@ -80,7 +80,7 @@ func TestHandleTestWebhook_MissingURL(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
@@ -115,7 +115,7 @@ func TestHandleReplayWebhookDelivery_Success(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "del-1")
@@ -147,7 +147,7 @@ func TestHandleReplayWebhookDelivery_WrongProject(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "del-1")
 	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
@@ -192,7 +192,7 @@ func TestHandleReplayWebhookDelivery_JobLookupUnavailableDenied(t *testing.T) {
 			}
 			srv := newTestServer(t, ms, nil, nil)
 
-			r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
 			rctx := chi.NewRouteContext()
 			rctx.URLParams.Add("id", "del-1")
 			r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
@@ -263,7 +263,7 @@ func TestHandleReplayWebhookDelivery_NotFound(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/deliveries/del-1/replay", nil)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "del-1")
 	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))

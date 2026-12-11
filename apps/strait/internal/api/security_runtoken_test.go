@@ -74,7 +74,7 @@ func TestSecurityRunToken(t *testing.T) {
 		return srv, st
 	}
 	call := func(srv *Server, rt secSweepRoute, token string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(rt.Method, secRunTokenPath(rt.Route), strings.NewReader(`{}`))
+		r := httptest.NewRequestWithContext(t.Context(), rt.Method, secRunTokenPath(rt.Route), strings.NewReader(`{}`))
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()

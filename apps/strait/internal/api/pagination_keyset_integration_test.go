@@ -62,7 +62,7 @@ func (h *keysetHarness) walk(t *testing.T, path string) []string {
 		if cursor != "" {
 			query.Set("cursor", cursor)
 		}
-		r := httptest.NewRequest(http.MethodGet, path+"?"+query.Encode(), nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path+"?"+query.Encode(), nil)
 		r.Header.Set("X-Internal-Secret", "test-secret-value")
 		r.Header.Set("X-Project-Id", h.projectID)
 		w := httptest.NewRecorder()

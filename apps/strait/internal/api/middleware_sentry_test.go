@@ -17,7 +17,7 @@ import (
 func TestHTTPSentryScope_AttachesActorProjectRouteAndTrace_REST102(t *testing.T) {
 	t.Parallel()
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/runs/run-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/runs/run-1", nil)
 	routeCtx := chi.NewRouteContext()
 	routeCtx.RoutePatterns = []string{"/v1", "/runs/{runID}"}
 	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx)
@@ -74,7 +74,7 @@ func TestHTTPSentryScope_AttachesActorProjectRouteAndTrace_REST102(t *testing.T)
 func TestHTTPSentryScope_AnonymousRequestKeepsRouteAndMethod(t *testing.T) {
 	t.Parallel()
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	routeCtx := chi.NewRouteContext()
 	routeCtx.RoutePatterns = []string{"/health"}
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx))
@@ -108,8 +108,8 @@ func TestSentryHTTPMiddlewareCreatesIsolatedHub(t *testing.T) {
 		secondHub = hub
 	})))
 
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/a", nil))
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/b", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/a", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/b", nil))
 	require.False(t, firstHub ==
 		nil || secondHub ==
 		nil)

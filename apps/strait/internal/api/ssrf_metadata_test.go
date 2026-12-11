@@ -88,7 +88,7 @@ func TestSEC091_URLFieldsRefuseMetadataWithPrivateEndpointsAllowed(t *testing.T)
 			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/log-drains/", body, secSweepCaller))
 			ssrfSweepRefused(t, "log drain "+attack.name, st, start, w)
 
-			req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event",
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event",
 				strings.NewReader(`{"event_key":"order.paid","notify_url":"`+attack.url+`"}`))
 			req.Header.Set("Authorization", "Bearer "+token)
 			req.Header.Set("Content-Type", "application/json")

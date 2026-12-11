@@ -203,7 +203,7 @@ func FuzzSDKTokenRunIDMismatch(f *testing.F) {
 		ms := newFuzzIsolationStore()
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/"+safePathEscape(pathRunID)+"/heartbeat", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/"+safePathEscape(pathRunID)+"/heartbeat", nil)
 		req.Header.Set("Authorization", "Bearer "+signed)
 		req.Header.Set("Content-Type", "application/json")
 		srv.ServeHTTP(w, req)

@@ -17,7 +17,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 	}))
 
 	t.Run("sets all security headers", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 
@@ -40,7 +40,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 	})
 
 	t.Run("no HSTS on plain HTTP", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		assert.Empty(t,
@@ -48,7 +48,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 	})
 
 	t.Run("HSTS set on TLS", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		req.TLS = &tls.ConnectionState{}
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -61,7 +61,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 	t.Run("no HSTS via X-Forwarded-Proto from untrusted peer", func(t *testing.T) {
 		// Regression guard: a spoofed X-Forwarded-Proto from an untrusted direct
 		// peer (no trusted proxies configured) must NOT induce HSTS.
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		req.Header.Set("X-Forwarded-Proto", "https")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -75,7 +75,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 		trustedHandler := srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		req.Header.Set("X-Forwarded-Proto", "https")
 		rec := httptest.NewRecorder()
 		trustedHandler.ServeHTTP(rec, req)
@@ -90,7 +90,7 @@ func TestSecurityHeaders_StripsServerHeader_REST132(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	assert.Empty(t,
@@ -103,7 +103,7 @@ func TestSecurityHeaders_StripsServerHeaderOnImplicitWrite(t *testing.T) {
 		_, _ = w.Write([]byte("ok"))
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	assert.Empty(t,
@@ -120,7 +120,7 @@ func TestSecurityHeaders_StripsServerHeaderOnFlush(t *testing.T) {
 		flusher.Flush()
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	assert.Empty(t,
@@ -142,24 +142,24 @@ func TestRequestIsHTTPS(t *testing.T) {
 		want bool
 	}{
 		{"nil request", noProxy, nil, false},
-		{"plain HTTP", noProxy, httptest.NewRequest(http.MethodGet, "/", nil), false},
+		{"plain HTTP", noProxy, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), false},
 		{"TLS connection", noProxy, func() *http.Request {
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			r.TLS = &tls.ConnectionState{}
 			return r
 		}(), true},
 		{"X-Forwarded-Proto https from untrusted peer", noProxy, func() *http.Request {
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			r.Header.Set("X-Forwarded-Proto", "https")
 			return r
 		}(), false},
 		{"X-Forwarded-Proto https from trusted proxy", withProxy, func() *http.Request {
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			r.Header.Set("X-Forwarded-Proto", "https")
 			return r
 		}(), true},
 		{"X-Forwarded-Proto http from trusted proxy", withProxy, func() *http.Request {
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			r.Header.Set("X-Forwarded-Proto", "http")
 			return r
 		}(), false},

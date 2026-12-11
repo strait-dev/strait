@@ -75,7 +75,7 @@ func (h *refusalHarness) write(srv *Server, status int, slug, resource string) {
 		}
 		w.WriteHeader(status)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/jobs", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, h.projectID)
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:rls-tx-refusal")

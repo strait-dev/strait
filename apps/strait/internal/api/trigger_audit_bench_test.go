@@ -44,7 +44,7 @@ func BenchmarkHandleTriggerJob_AsyncAudit(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			r.RemoteAddr = uniqueRemoteAddr(&reqCount)

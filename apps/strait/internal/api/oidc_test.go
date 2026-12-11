@@ -110,7 +110,7 @@ func TestOIDCAuth_AllowsValidToken(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-oidc")
 	w := httptest.NewRecorder()
@@ -143,7 +143,7 @@ func TestOIDCAuth_RejectsExpiredToken(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-oidc")
 	w := httptest.NewRecorder()
@@ -177,7 +177,7 @@ func TestOIDCAuth_RejectsWrongAudience(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-oidc")
 	w := httptest.NewRecorder()

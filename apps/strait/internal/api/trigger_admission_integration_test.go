@@ -86,7 +86,7 @@ func TestTriggerLimitGuardKeepsTimeoutsInsideTheGuard(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			}))
 
-			req := httptest.NewRequest(http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", nil)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req.WithContext(context.WithValue(req.Context(), ctxProjectIDKey, projectID)))
 			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())

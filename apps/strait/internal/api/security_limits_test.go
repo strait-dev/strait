@@ -63,7 +63,7 @@ func TestSecurityOversizeBodies(t *testing.T) {
 			sent.Add(int64(n))
 			return n, nil
 		})
-		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", body)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", body)
 		r.ContentLength = -1
 		r.Header.Set("X-Internal-Secret", "test-secret-value")
 		r.Header.Set("X-Project-Id", secSweepOwner)
@@ -546,7 +546,7 @@ func TestSecurityBackpressure(t *testing.T) {
 			assert.Equal(t, "1", w.Header().Get("Retry-After"))
 		}
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+		srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 		assert.Equal(t, http.StatusOK, w.Code, "the liveness probe is exempt from shedding")
 	})
 

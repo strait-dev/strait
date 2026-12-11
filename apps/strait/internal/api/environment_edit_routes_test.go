@@ -136,7 +136,7 @@ func newEnvEditFixture(t *testing.T, environmentID string, status domain.Workflo
 }
 
 func (f *envStartFixture) send(route envEditRoute) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(route.method, route.path, strings.NewReader(route.body))
+	req := httptest.NewRequestWithContext(context.Background(), route.method, route.path, strings.NewReader(route.body))
 	req.Header.Set("Authorization", "Bearer "+f.rawKey)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

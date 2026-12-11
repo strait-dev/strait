@@ -118,7 +118,7 @@ func TestSecrets_JWTKeyNotInErrors_REST156(t *testing.T) {
 	signingKey := srv.config.JWTSigningKey
 
 	// Send a request with a bogus JWT to the SDK run endpoint.
-	req := httptest.NewRequest(http.MethodGet, "/v1/sdk/runs/fake-run-id/dequeue", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/sdk/runs/fake-run-id/dequeue", nil)
 	req.Header.Set("Authorization", "Bearer totally-invalid-jwt-token")
 	req.Header.Set("Content-Type", "application/json")
 

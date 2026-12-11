@@ -42,7 +42,7 @@ func TestRequireJSONAccept_REST021(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			if tc.accept != "" {
 				req.Header.Set("Accept", tc.accept)
 			}
@@ -91,7 +91,7 @@ func FuzzRequireJSONAccept(f *testing.F) {
 	handler := requireJSONAccept(inner)
 
 	f.Fuzz(func(t *testing.T, accept string) {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		req.Header.Set("Accept", accept)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
@@ -135,7 +135,7 @@ func BenchmarkRequireJSONAccept(b *testing.B) {
 
 	for _, bm := range benchmarks {
 		b.Run(bm.name, func(b *testing.B) {
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/", nil)
 			if bm.accept != "" {
 				req.Header.Set("Accept", bm.accept)
 			}

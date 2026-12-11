@@ -28,7 +28,7 @@ func TestOpenAPISchema_IncludesAuditAdminEndpoints_REST146(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -76,7 +76,7 @@ func TestOpenAPISchema_DoesNotExposeRemovedLaunchSurfaces(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -160,7 +160,7 @@ func TestOpenAPISchema_DoesNotExposeLaunchInactiveRegionSurface(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -184,7 +184,7 @@ func TestOpenAPISchema_TriggerJobIncludesTraceHeaders_REST143(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -228,7 +228,7 @@ func TestOpenAPISchema_PlanGatedOperationsDeclareForbidden(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -289,7 +289,7 @@ func TestOpenAPISchema_ErrorEnvelope_REST142(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -384,7 +384,7 @@ func TestOpenAPISchema_NamesTheQueueStats(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil))
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var spec struct {
@@ -427,7 +427,7 @@ func TestOpenAPISchema_NamesTheValuesTheDashboardReads(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil))
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var spec struct {

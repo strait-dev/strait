@@ -456,7 +456,7 @@ func TestHandlerListNotificationDeliveries_WithLimitAndCursor(t *testing.T) {
 // 6. handleRunChunkStream (SSE streaming)
 
 func chunkStreamRequest(runID string) *http.Request {
-	r := httptest.NewRequest(http.MethodGet, "/v1/runs/"+runID+"/stream/chunks", nil)
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/runs/"+runID+"/stream/chunks", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("runID", runID)

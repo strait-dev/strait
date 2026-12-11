@@ -347,7 +347,7 @@ func TestProjectEndpoints_RequireAuth(t *testing.T) {
 	for _, ep := range endpoints {
 		t.Run(ep.method+" "+ep.path, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(ep.method, ep.path, nil)
+			r := httptest.NewRequestWithContext(t.Context(), ep.method, ep.path, nil)
 			// No auth header
 			srv.ServeHTTP(w, r)
 			require.Equal(t, http.StatusUnauthorized,
@@ -372,7 +372,7 @@ func TestProjectEndpoints_APIKey_CreateForbidden(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	body := `{"org_id":"org-1","name":"New Project"}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/projects/", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/projects/", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer strait_testkey")
 	req.Header.Set("Content-Type", "application/json")
 
@@ -397,7 +397,7 @@ func TestProjectEndpoints_APIKey_ListForbidden(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/projects/?org_id=org-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects/?org_id=org-1", nil)
 	req.Header.Set("Authorization", "Bearer strait_testkey")
 
 	w := httptest.NewRecorder()
@@ -427,7 +427,7 @@ func TestProjectEndpoints_APIKey_GetOwnProject(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	// Own project: allowed
-	req := httptest.NewRequest(http.MethodGet, "/v1/projects/proj-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects/proj-1", nil)
 	req.Header.Set("Authorization", "Bearer strait_testkey")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -451,7 +451,7 @@ func TestProjectEndpoints_APIKey_GetCrossProjectForbidden(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	// Different project: forbidden
-	req := httptest.NewRequest(http.MethodGet, "/v1/projects/proj-OTHER", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects/proj-OTHER", nil)
 	req.Header.Set("Authorization", "Bearer strait_testkey")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -474,7 +474,7 @@ func TestProjectEndpoints_APIKey_DeleteCrossProjectForbidden(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/projects/proj-OTHER", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/projects/proj-OTHER", nil)
 	req.Header.Set("Authorization", "Bearer strait_testkey")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)

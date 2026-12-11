@@ -64,7 +64,7 @@ func TestBUN018_ExportReadsOnlyTheCallerProject(t *testing.T) {
 			seen = nil
 			mu.Unlock()
 
-			r := httptest.NewRequest(http.MethodGet, path, nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 			r.Header.Set("Authorization", "Bearer strait_testkey123")
 			r.Header.Set("X-Project-Id", "proj-b")
 			w := httptest.NewRecorder()

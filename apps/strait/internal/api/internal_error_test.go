@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,7 +48,7 @@ func decodeAPIError(t *testing.T, rec *httptest.ResponseRecorder) APIError {
 }
 
 func anythingRequest() *http.Request {
-	return httptest.NewRequest(http.MethodPost, "/v1/anything", nil)
+	return httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/anything", nil)
 }
 
 // A handler over a failed statement answers 500. When the database refused a

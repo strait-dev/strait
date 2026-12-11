@@ -77,7 +77,7 @@ func BenchmarkHandleTriggerJob(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			r.RemoteAddr = uniqueRemoteAddr(&reqCount)
@@ -115,7 +115,7 @@ func BenchmarkHandleTriggerJob_EmptyPayload(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			r.RemoteAddr = uniqueRemoteAddr(&reqCount)
@@ -152,7 +152,7 @@ func BenchmarkHandleBulkTrigger(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/job-123/trigger/bulk", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			srv.ServeHTTP(w, r)
@@ -201,7 +201,7 @@ func BenchmarkHandleBulkTrigger_500Items(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/job-123/trigger/bulk", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			srv.ServeHTTP(w, r)
@@ -237,7 +237,7 @@ func BenchmarkHandleBulkCancel(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/runs/bulk-cancel", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/runs/bulk-cancel", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			srv.ServeHTTP(w, r)
@@ -266,7 +266,7 @@ func BenchmarkHandleStats(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/v1/stats", nil)
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			srv.ServeHTTP(w, r)
 			if w.Code != http.StatusOK {
@@ -305,7 +305,7 @@ func BenchmarkHandleListJobs(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/v1/jobs/", nil)
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/v1/jobs/", nil)
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("X-Project-Id", "proj-1")
 			srv.ServeHTTP(w, r)
@@ -344,7 +344,7 @@ func BenchmarkAPIKeyAuth(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/v1/stats", nil)
 			r.Header.Set("Authorization", auth)
 			srv.ServeHTTP(w, r)
 			if w.Code != http.StatusOK {
@@ -757,7 +757,7 @@ func TestAPIKeyAuthConcurrent(t *testing.T) {
 		idx := i
 		wg.Go(func() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 			r.Header.Set("Authorization", "Bearer "+rawKey)
 			srv.ServeHTTP(w, r)
 			if w.Code != http.StatusOK {

@@ -69,7 +69,7 @@ func pathIDRouter(s *Server, call *pathIDCall) http.Handler {
 func servePathID(s *Server, method, path string) (*httptest.ResponseRecorder, *pathIDCall) {
 	call := &pathIDCall{}
 	rec := httptest.NewRecorder()
-	pathIDRouter(s, call).ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	pathIDRouter(s, call).ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), method, path, nil))
 	return rec, call
 }
 
@@ -174,7 +174,7 @@ func TestRequireUUIDPath(t *testing.T) {
 		r.Mount("/jobs/{jobID}/files", mounted)
 		serve := func(path string) int {
 			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 			return rec.Code
 		}
 
@@ -209,7 +209,7 @@ func TestIdempotencyPath(t *testing.T) {
 			r.Post("/events/{eventKey}/send", record)
 			r.Post("/workflows/{workflowID}/versions/{versionID}", record)
 		})
-		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, path, nil))
+		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil))
 		return seen
 	}
 
@@ -244,7 +244,7 @@ func TestRunTokenAuthComparesTheRunNotItsSpelling(t *testing.T) {
 			r.Get("/payload", func(w http.ResponseWriter, r *http.Request) { seen = chi.URLParam(r, "runID") })
 		})
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/sdk/v1/runs/"+segment+"/payload", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sdk/v1/runs/"+segment+"/payload", nil)
 		req.Header.Set("Authorization", "Bearer "+generateRunToken(t, id))
 		mux.ServeHTTP(rec, req)
 		return rec.Code, seen

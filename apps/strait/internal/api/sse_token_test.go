@@ -25,7 +25,7 @@ func TestHandleCreateSSEToken_Success(t *testing.T) {
 		TypedHandler(srv, http.StatusCreated, srv.handleCreateSSEToken),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/sse-token", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sse-token", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRunsRead, domain.ScopeJobsRead})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -69,7 +69,7 @@ func TestHandleCreateSSEToken_PreservesEnvironmentScope(t *testing.T) {
 		TypedHandler(srv, http.StatusCreated, srv.handleCreateSSEToken),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/sse-token", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sse-token", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-prod")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRunsRead})
@@ -113,7 +113,7 @@ func TestHandleCreateSSEToken_UserRBACPermissionsMintUsableToken(t *testing.T) {
 		TypedHandler(srv, http.StatusCreated, srv.handleCreateSSEToken),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/sse-token", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sse-token", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "user-1")
@@ -144,7 +144,7 @@ func TestHandleCreateSSEToken_UserRBACPermissionsMintUsableToken(t *testing.T) {
 	tokenCtx = context.WithValue(tokenCtx, ctxActorTypeKey, "sse_token")
 	tokenCtx = context.WithValue(tokenCtx, ctxActorIDKey, "sse:proj-1")
 	tokenCtx = context.WithValue(tokenCtx, ctxScopesKey, claims.Scopes)
-	tokenReq := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1/stream", nil).WithContext(tokenCtx)
+	tokenReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/runs/run-1/stream", nil).WithContext(tokenCtx)
 	tokenW := httptest.NewRecorder()
 	srv.requirePermission(domain.ScopeRunsRead)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -167,7 +167,7 @@ func TestHandleCreateSSEToken_UserScopesRespectExplicitOIDCUpperBound(t *testing
 		TypedHandler(srv, http.StatusCreated, srv.handleCreateSSEToken),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/sse-token", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sse-token", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "user-1")
@@ -365,7 +365,7 @@ func TestSSETokenAuth_ShortLivedJWT_BypassesAPIKeyAuth(t *testing.T) {
 
 	// Use the SSE token in the query param for an SSE endpoint.
 	// This should authenticate without needing an API key.
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/test-key/stream?token="+signed, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/test-key/stream?token="+signed, nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	assert.NotEqual(t, http.StatusUnauthorized,
@@ -405,7 +405,7 @@ func TestSSETokenAuth_ProjectActivityStreamBypassesAPIKeyAuth(t *testing.T) {
 	signed, err := token.SignedString([]byte(testJWTSigningKey))
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/projects/proj-1/activity/stream/?token="+signed, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects/proj-1/activity/stream/?token="+signed, nil)
 	req.Header.Set("Accept", "text/event-stream")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -453,7 +453,7 @@ func TestSSETokenAuth_RestoresEnvironmentScope(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/test-key/stream?token="+signed, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/test-key/stream?token="+signed, nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNoContent,
@@ -474,7 +474,7 @@ func TestSSETokenAuth_RawAPIKeyQueryParamRejected(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/test-key/stream?token=strait_someapikey", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/test-key/stream?token=strait_someapikey", nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	assert.Equal(
@@ -493,7 +493,7 @@ func TestRequirePermission_SSETokenEmptyScopesRejected(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/key/stream", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "sse_token")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "sse:proj-1")
@@ -515,7 +515,7 @@ func TestRequirePermission_SSETokenNilScopesRejected(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/key/stream", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "sse_token")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "sse:proj-1")
@@ -536,7 +536,7 @@ func TestRequirePermission_SSETokenExplicitScopeAllowed(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/key/stream", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "sse_token")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "sse:proj-1")

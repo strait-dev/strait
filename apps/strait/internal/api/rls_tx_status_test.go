@@ -23,7 +23,7 @@ func serveRLSTxWithStatus(t *testing.T, status int, handler func(w http.Response
 		w.WriteHeader(status)
 	}))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	wrapped.ServeHTTP(w, r)

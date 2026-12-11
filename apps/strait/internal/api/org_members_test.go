@@ -105,7 +105,7 @@ func TestSyncOrgMembers(t *testing.T) {
 		ms.GetAPIKeyByHashFunc = func(context.Context, string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: "key-1", ProjectID: sessTestProject, OrgID: "org-1", Scopes: []string{domain.ScopeAll}}, nil
 		}
-		request := httptest.NewRequest(http.MethodPut, orgSyncPath, nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, orgSyncPath, nil)
 		request.Header.Set("Authorization", "Bearer strait_0123456789abcdef0123456789abcdef")
 
 		w := serveOrgSync(t, ms, request)

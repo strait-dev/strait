@@ -71,7 +71,7 @@ func TestSDKCallsFromASupersededClaim(t *testing.T) {
 		require.NotEmpty(t, routes)
 
 		for _, rt := range routes {
-			r := httptest.NewRequest(rt.Method, secRunTokenPath(rt.Route), nil)
+			r := httptest.NewRequestWithContext(t.Context(), rt.Method, secRunTokenPath(rt.Route), nil)
 			r.Header.Set("Authorization", "Bearer "+token)
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, r)
@@ -87,7 +87,7 @@ func TestSDKCallsFromASupersededClaim(t *testing.T) {
 		claims := secRunTokenClaims(1)
 		claims.Claim = 0
 		claims.Subject = "run-1"
-		r := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/heartbeat", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-1/heartbeat", nil)
 		r.Header.Set("Authorization", "Bearer "+secRunTokenMint(t, srv.config.JWTSigningKey, claims))
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, r)

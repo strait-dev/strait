@@ -44,7 +44,7 @@ func TestDoS_HTTPRequestTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs/slow-job", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs/slow-job", nil)
 	req = req.WithContext(ctx)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 

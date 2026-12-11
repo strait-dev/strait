@@ -30,7 +30,7 @@ func TestWebhookSubscriptions_RunsWriteScopeCannotCreateSubscription_EVT080(t *t
 
 	body := `{"project_id":"proj-1","webhook_url":"https://example.com/hook","event_types":["run.completed"],"secret":"secret"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer strait_runs_write")
 	r.Header.Set("Content-Type", "application/json")
 
@@ -57,7 +57,7 @@ func TestWebhookSubscriptions_WebhooksWriteScopeCanCreateSubscription(t *testing
 
 	body := `{"project_id":"proj-1","webhook_url":"https://example.com/hook","event_types":["run.completed"],"secret":"secret"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer strait_webhooks_write")
 	r.Header.Set("Content-Type", "application/json")
 
@@ -79,7 +79,7 @@ func TestWebhookTest_RunsWriteScopeCannotTestWebhook(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
 	r.Header.Set("Authorization", "Bearer strait_runs_write")
 	r.Header.Set("Content-Type", "application/json")
 
@@ -99,7 +99,7 @@ func TestWebhookTest_WebhooksWriteScopeReachesValidation(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(`{}`))
 	r.Header.Set("Authorization", "Bearer strait_webhooks_write")
 	r.Header.Set("Content-Type", "application/json")
 
@@ -328,7 +328,7 @@ func FuzzWebhookSubURL(f *testing.F) {
 
 		srv := newTestServer(t, webhookSubStore(), &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions", strings.NewReader(body))
 		r.Header.Set("X-Internal-Secret", "test-secret-value")
 		r.Header.Set("Content-Type", "application/json")
 		srv.ServeHTTP(w, r)

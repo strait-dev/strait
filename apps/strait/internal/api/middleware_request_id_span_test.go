@@ -38,7 +38,7 @@ func TestAttachAuditContext_RequestIDOnSpan_REST134(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})))
 
-	req := httptest.NewRequest(http.MethodGet, "/whatever", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/whatever", nil)
 	rr := httptest.NewRecorder()
 
 	tracer2 := tp.Tracer("outer")
@@ -99,7 +99,7 @@ func TestAttachAuditContext_NoSpanWhenTracingDisabled(t *testing.T) {
 			Context()))
 	})))
 
-	req := httptest.NewRequest(http.MethodGet, "/whatever", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/whatever", nil)
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 	require.True(

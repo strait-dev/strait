@@ -75,7 +75,7 @@ func boundaryServer(t *testing.T, key domain.APIKey) (*Server, *boundaryWrites) 
 }
 
 func serveWithAPIKey(srv *Server, method, url, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, url, strings.NewReader(body))
+	req := httptest.NewRequestWithContext(context.Background(), method, url, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer strait_testkey")
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

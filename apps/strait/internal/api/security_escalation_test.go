@@ -23,7 +23,7 @@ func TestInternalSecretAuth_RateLimitedAfterFailures(t *testing.T) {
 
 	// Send 10 requests with wrong internal secret from the same IP.
 	for range 10 {
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		req.Header.Set("X-Internal-Secret", "wrong-secret")
 		req.RemoteAddr = "10.0.1.50:9999"
 		w := httptest.NewRecorder()
@@ -34,7 +34,7 @@ func TestInternalSecretAuth_RateLimitedAfterFailures(t *testing.T) {
 	}
 
 	// 11th request should be rate limited (429).
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("X-Internal-Secret", "another-wrong-secret")
 	req.RemoteAddr = "10.0.1.50:9999"
 	w := httptest.NewRecorder()
@@ -53,7 +53,7 @@ func TestInternalSecretAuth_DifferentIP_NotBlocked(t *testing.T) {
 
 	// Exhaust lockout for one IP with bad internal secrets.
 	for range 10 {
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		req.Header.Set("X-Internal-Secret", "wrong-secret")
 		req.RemoteAddr = "10.0.2.1:9999"
 		w := httptest.NewRecorder()
@@ -61,7 +61,7 @@ func TestInternalSecretAuth_DifferentIP_NotBlocked(t *testing.T) {
 	}
 
 	// Different IP should not be blocked.
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("X-Internal-Secret", "wrong-secret")
 	req.RemoteAddr = "10.0.2.2:9999"
 	w := httptest.NewRecorder()
@@ -78,7 +78,7 @@ func TestInternalSecretAuth_ValidSecret_NotRateLimited(t *testing.T) {
 
 	// Valid secret should always succeed even after many requests.
 	for range 20 {
-		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.RemoteAddr = "10.0.3.1:9999"
 		w := httptest.NewRecorder()

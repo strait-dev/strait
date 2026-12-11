@@ -80,7 +80,7 @@ func TestOpenAPISchema_ListRunsDocumentsTheJobFilter(t *testing.T) {
 		t.Parallel()
 		srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil))
+		srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil))
 		require.Equal(t, http.StatusOK, w.Code)
 
 		var spec struct {

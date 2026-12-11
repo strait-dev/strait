@@ -83,7 +83,7 @@ func TestHandleVerifyAuditChain_CountsValid(t *testing.T) {
 	handler := srv.requirePermission(domain.ScopeRBACManage)(
 		TypedHandler(srv, http.StatusOK, srv.handleVerifyAuditChain),
 	)
-	req := httptest.NewRequest(http.MethodGet, "/v1/audit-events/verify", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit-events/verify", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-ok")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRBACManage})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -134,7 +134,7 @@ func TestHandleVerifyAuditChain_CountsBroken(t *testing.T) {
 	handler := srv.requirePermission(domain.ScopeRBACManage)(
 		TypedHandler(srv, http.StatusOK, srv.handleVerifyAuditChain),
 	)
-	req := httptest.NewRequest(http.MethodGet, "/v1/audit-events/verify", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit-events/verify", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-broken")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRBACManage})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -168,7 +168,7 @@ func TestHandleVerifyAuditChain_CountsVerifierError(t *testing.T) {
 	handler := srv.requirePermission(domain.ScopeRBACManage)(
 		TypedHandler(srv, http.StatusOK, srv.handleVerifyAuditChain),
 	)
-	req := httptest.NewRequest(http.MethodGet, "/v1/audit-events/verify", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit-events/verify", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-err")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRBACManage})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -226,7 +226,7 @@ func TestHandleVerifyAuditChain_IncrementalRoutesToIncrementalStore(t *testing.T
 	)
 
 	dispatch := func(url string) {
-		req := httptest.NewRequest(http.MethodGet, url, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 		ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-inc")
 		ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRBACManage})
 		ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")

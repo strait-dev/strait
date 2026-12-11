@@ -75,7 +75,7 @@ func TestDUR310_RLSRollbackDoesNotRideTheRequestContext(t *testing.T) {
 		if cancelBeforeServe {
 			cancel()
 		}
-		req := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil).WithContext(ctx)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil).WithContext(ctx)
 		handler.ServeHTTP(httptest.NewRecorder(), req)
 	}
 
@@ -102,7 +102,7 @@ func TestDUR310_RLSRollbackDoesNotRideTheRequestContext(t *testing.T) {
 			cancel()
 			w.WriteHeader(http.StatusInternalServerError)
 		}))
-		req := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil).WithContext(ctx)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil).WithContext(ctx)
 		handler.ServeHTTP(httptest.NewRecorder(), req)
 
 		requireDetachedRollback(t, tx)
@@ -120,7 +120,7 @@ func TestDUR310_RLSRollbackDoesNotRideTheRequestContext(t *testing.T) {
 			cancel()
 			_, _ = w.Write(make([]byte, maxRLSBufferedResponseBytes+1))
 		}))
-		req := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil).WithContext(ctx)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil).WithContext(ctx)
 		handler.ServeHTTP(httptest.NewRecorder(), req)
 
 		requireDetachedRollback(t, tx)

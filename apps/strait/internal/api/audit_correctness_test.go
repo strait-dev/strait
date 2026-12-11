@@ -57,7 +57,7 @@ func TestExportRateLimit_FailsClosed_OnRedisError(t *testing.T) {
 	to := now.Format(time.RFC3339)
 	url := "/v1/audit-events/export?format=ndjson&from=" + from + "&to=" + to
 
-	req := httptest.NewRequest(http.MethodGet, url, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "internal:admin")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "internal")

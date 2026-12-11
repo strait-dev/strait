@@ -90,7 +90,7 @@ func makeEventStreamAPIKeyServer(t *testing.T) (*Server, map[string]*domain.APIK
 }
 
 func eventStreamRequest(eventKey, bearerToken string) *http.Request {
-	r := httptest.NewRequest(http.MethodGet, "/v1/events/"+eventKey+"/stream", nil)
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/events/"+eventKey+"/stream", nil)
 	r.Header.Set("Authorization", "Bearer "+bearerToken)
 	r.Header.Set("Accept", "text/event-stream")
 	return r

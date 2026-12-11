@@ -156,7 +156,7 @@ func TestHandleSendEvent_Success(t *testing.T) {
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
 	body := `{"payload":{"result":"approved"}}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/aml-check:app-123/send", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/aml-check:app-123/send", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -185,7 +185,7 @@ func TestHandleSendEvent_NotFound(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/nonexistent/send", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/nonexistent/send", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 
@@ -214,7 +214,7 @@ func TestHandleSendEvent_AlreadyReceived_DifferentPayload(t *testing.T) {
 	srv := newEventTriggersTestServer(t, ms, nil)
 
 	// Different payload -> 409.
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/some-key/send", strings.NewReader(`{"payload":{"different":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/some-key/send", strings.NewReader(`{"payload":{"different":true}}`))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	req.Header.Set("Content-Type", "application/json")
@@ -237,7 +237,7 @@ func TestHandleSendEvent_StoreError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/some-key/send", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/some-key/send", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 
@@ -272,7 +272,7 @@ func TestHandleGetEventTrigger_SuccessInternalSecret(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/aml-check:app-123", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/aml-check:app-123", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 
@@ -300,7 +300,7 @@ func TestHandleGetEventTrigger_NotFound(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/nonexistent", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/nonexistent", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 
@@ -335,7 +335,7 @@ func TestHandleListEventTriggers_Success(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 
 	rr := httptest.NewRecorder()
@@ -361,7 +361,7 @@ func TestHandleListEventTriggers_EnvironmentScopedCallerPassesEnvironmentFilter(
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/events", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 
 	rr := httptest.NewRecorder()
@@ -410,7 +410,7 @@ func TestHandleSendEvent_EmptyBody(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/my-event/send", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	req.ContentLength = 0
@@ -458,7 +458,7 @@ func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -497,7 +497,7 @@ func TestHandleSendEvent_UpdateStatusConflictReturns409(t *testing.T) {
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/race-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/race-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -529,7 +529,7 @@ func TestHandleSendEvent_IdempotentResend(t *testing.T) {
 	srv := newEventTriggersTestServer(t, ms, nil)
 
 	// Same payload -> 200 (idempotent).
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -539,7 +539,7 @@ func TestHandleSendEvent_IdempotentResend(t *testing.T) {
 		w.Code)
 
 	// Different payload -> 409.
-	req2 := httptest.NewRequest(http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":false}}`))
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":false}}`))
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("X-Internal-Secret", "test-secret-value")
 	req2.Header.Set("X-Project-Id", "proj-1")
@@ -575,7 +575,7 @@ func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/prefix/order:/send", strings.NewReader(`{"payload":{"batch":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/prefix/order:/send", strings.NewReader(`{"payload":{"batch":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -603,7 +603,7 @@ func TestHandleSendEventByPrefix_NoMatches(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/prefix/nonexistent:/send", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/prefix/nonexistent:/send", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 
@@ -641,7 +641,7 @@ func TestHandleSendEvent_ProjectScoping_Forbidden(t *testing.T) {
 	srv := newEventTriggersTestServer(t, ms, nil)
 
 	// Use API key auth to set project context.
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 
@@ -776,7 +776,7 @@ func TestHandleCancelEventTrigger(t *testing.T) {
 	}
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/cancel-me", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/cancel-me", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -809,7 +809,7 @@ func TestHandleCancelEventTrigger_NotWaiting(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, &mockWorkflowTrigger{})
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/already-received", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/already-received", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -840,7 +840,7 @@ func TestHandleEventTriggerStream_TerminalState(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/done-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/done-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -958,7 +958,7 @@ func TestHandleEventTriggerStream_NotFound(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/nonexistent/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/nonexistent/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -990,7 +990,7 @@ func TestHandleEventTriggerStream_ProjectMismatch(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/other-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/other-key/stream", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1007,7 +1007,7 @@ func TestHandleGetEventTriggerStats_RequiresProject(t *testing.T) {
 	ms := &APIStoreMock{}
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/stats", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1033,7 +1033,7 @@ func TestHandleGetEventTriggerStats_Success(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/stats", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1068,7 +1068,7 @@ func TestHandleGetEventTriggerStats_EnvironmentScopedCallerPassesEnvironmentFilt
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/stats", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1104,7 +1104,7 @@ func TestHandleGetEventTrigger_ProjectMismatchWithAPIKey(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/my-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/my-key", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1136,7 +1136,7 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/?status=waiting&workflow_run_id=wfr-1&source_type=workflow_step", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/?status=waiting&workflow_run_id=wfr-1&source_type=workflow_step", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1183,7 +1183,7 @@ func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/cancel-job", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/cancel-job", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1233,7 +1233,7 @@ func TestHandleSendEvent_WorkflowStepResume(t *testing.T) {
 	}
 	srv := newEventTriggersTestServer(t, ms, wfCallback)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/wf-event/send", strings.NewReader(`{"payload":{"approved":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/wf-event/send", strings.NewReader(`{"payload":{"approved":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -1266,7 +1266,7 @@ func TestHandleSendEvent_IdempotentResendMatchingPayload(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/idem-key/send", strings.NewReader(`{"payload":{"ok":true}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/idem-key/send", strings.NewReader(`{"payload":{"ok":true}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -1294,7 +1294,7 @@ func TestHandleSendEvent_ConflictDifferentPayload(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/conf-key/send", strings.NewReader(`{"payload":{"ok":false}}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/conf-key/send", strings.NewReader(`{"payload":{"ok":false}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -1318,7 +1318,7 @@ func TestHandleSendEvent_GetTriggerStoreError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/any-key/send", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/any-key/send", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1384,7 +1384,7 @@ func TestHandleEventTriggerStream_ReceivesMessage(t *testing.T) {
 	// Send a terminal message on the channel so the stream reads it and exits.
 	ch <- []byte(`{"id":"evt-stream","project_id":"proj-1","status":"received"}`)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/stream-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/stream-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	// Cancel request after we get the message to avoid hanging.
@@ -1456,7 +1456,7 @@ func TestHandleEventTriggerStream_IgnoresGenericRequestTimeout(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/no-generic-timeout/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/no-generic-timeout/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1500,7 +1500,7 @@ func TestHandleEventTriggerStream_DropsForeignEnvironmentMessage(t *testing.T) {
 
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("eventKey", "env-stream-key")
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/env-stream-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/env-stream-key/stream", nil)
 	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-prod")
@@ -1556,7 +1556,7 @@ func TestHandleEventTriggerStream_ForwardsMatchingEnvironmentMessage_TRIG089(t *
 
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("eventKey", "env-stream-ok-key")
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/env-stream-ok-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/env-stream-ok-key/stream", nil)
 	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-prod")
@@ -1603,7 +1603,7 @@ func TestHandleEventTriggerStream_ContextCancel(t *testing.T) {
 
 	srv := newEventTriggersTestServerWithPubSub(t, ms, nil, pub)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/cancel-stream-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/cancel-stream-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	// Very short timeout to trigger context.Done branch.
@@ -1650,7 +1650,7 @@ func TestHandleEventTriggerStream_ClosedChannel(t *testing.T) {
 
 	srv := newEventTriggersTestServerWithPubSub(t, ms, nil, pub)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/closed-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/closed-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1676,7 +1676,7 @@ func TestHandleEventTriggerStream_NilPubsub(t *testing.T) {
 
 	srv := newEventTriggersTestServerWithPubSub(t, ms, nil, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/nopub-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/nopub-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1710,7 +1710,7 @@ func TestHandleEventTriggerStream_SubscribeError(t *testing.T) {
 
 	srv := newEventTriggersTestServerWithPubSub(t, ms, nil, pub)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/suberr-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/suberr-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1733,7 +1733,7 @@ func TestHandleEventTriggerStream_StoreError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/bad-key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/bad-key/stream", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1760,7 +1760,7 @@ func TestHandleGetEventTriggerStats_StoreError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/stats", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1782,7 +1782,7 @@ func TestHandleCancelEventTrigger_NotFound(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/ghost-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/ghost-key", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1813,7 +1813,7 @@ func TestHandleCancelEventTrigger_ProjectForbidden(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/proj-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/proj-key", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1844,7 +1844,7 @@ func TestHandleCancelEventTrigger_UpdateStatusError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/upderr-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/upderr-key", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1878,7 +1878,7 @@ func TestHandleCancelEventTrigger_UpdateStatusConflictReturns409(t *testing.T) {
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/cancel-race", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/cancel-race", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1900,7 +1900,7 @@ func TestHandleGetEventTrigger_StoreError(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/bad-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/bad-key", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -1930,7 +1930,7 @@ func TestHandleGetEventTrigger_ResponseBody(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/ok-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/ok-key", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("X-Project-Id", "proj-1")
 	rr := httptest.NewRecorder()
@@ -2089,7 +2089,7 @@ func TestHandleEventTriggerStream_RawQueryParamAuthRejected(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/qp-key/stream?token=strait_testapikey123", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/qp-key/stream?token=strait_testapikey123", nil)
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusUnauthorized,
@@ -2105,7 +2105,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		t.Parallel()
 		srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader("{"))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader("{"))
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
 		req.Header.Set("Content-Type", "application/json")
@@ -2119,7 +2119,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		t.Parallel()
 		srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":0}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":0}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2133,7 +2133,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		t.Parallel()
 		srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":36501}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":36501}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2162,7 +2162,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		}
 		srv := newEventTriggersTestServer(t, ms, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2188,7 +2188,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		}
 		srv := newEventTriggersTestServer(t, ms, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2214,7 +2214,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		}
 		srv := newEventTriggersTestServer(t, ms, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2239,7 +2239,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		}
 		srv := newEventTriggersTestServer(t, ms, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", "proj-1")
@@ -2268,7 +2268,7 @@ func TestHandlePurgeEventTriggers(t *testing.T) {
 		}
 		srv := newEventTriggersTestServer(t, ms, nil)
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", strings.NewReader(`{"older_than_days":30,"dry_run":true}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer strait_testapikey123")
 		srv.ServeHTTP(w, req)

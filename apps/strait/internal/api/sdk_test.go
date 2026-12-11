@@ -39,9 +39,9 @@ func sdkRequest(t *testing.T, method, path, runID, body string) *http.Request {
 	t.Helper()
 	var r *http.Request
 	if body != "" {
-		r = httptest.NewRequest(method, path, strings.NewReader(body))
+		r = httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	} else {
-		r = httptest.NewRequest(method, path, nil)
+		r = httptest.NewRequestWithContext(t.Context(), method, path, nil)
 	}
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+generateRunToken(t, runID))
@@ -876,7 +876,7 @@ func TestSDKAuth_MissingToken(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-123/heartbeat", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-123/heartbeat", nil)
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -890,7 +890,7 @@ func TestSDKAuth_InvalidToken(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-123/heartbeat", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-123/heartbeat", nil)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer not-a-jwt")
 
@@ -905,7 +905,7 @@ func TestSDKAuth_TokenRunIDMismatch(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-123/heartbeat", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-123/heartbeat", nil)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+generateRunToken(t, "run-999"))
 	rctx := chi.NewRouteContext()
@@ -923,7 +923,7 @@ func TestSDKAuth_ExpiredToken(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-123/heartbeat", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-123/heartbeat", nil)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+generateExpiredRunToken(t, "run-123"))
 

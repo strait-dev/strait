@@ -11,7 +11,7 @@ import (
 func TestClientIPFromRequestUsesStampedContextAndFallsBack(t *testing.T) {
 	internalProxies := parseTrustedProxies([]string{"10.0.0.0/8"})
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	r.RemoteAddr = "10.0.0.5:443"
 	r.Header.Set("X-Forwarded-For", "198.51.100.7, 10.0.0.8")
 
@@ -58,7 +58,7 @@ func BenchmarkRealIP(b *testing.B) {
 
 	for _, bm := range benchmarks {
 		b.Run(bm.name, func(b *testing.B) {
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/", nil)
 			r.RemoteAddr = bm.addr
 			if bm.xff != "" {
 				r.Header.Set("X-Forwarded-For", bm.xff)
@@ -80,7 +80,7 @@ func BenchmarkRealIP(b *testing.B) {
 
 func BenchmarkClientIPFromRequest(b *testing.B) {
 	internalProxies := parseTrustedProxies([]string{"10.0.0.0/8"})
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/", nil)
 	r.RemoteAddr = "10.0.0.5:443"
 	r.Header.Set("X-Forwarded-For", "198.51.100.7, 10.0.0.7, 10.0.0.8")
 	r = r.WithContext(context.WithValue(r.Context(), ctxRemoteIPKey, "198.51.100.7"))

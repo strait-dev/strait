@@ -24,7 +24,7 @@ func TestCORS_AllowedOrigin_REST133(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	req.Header.Set("Origin", "https://example.com")
 
 	w := httptest.NewRecorder()
@@ -53,7 +53,7 @@ func TestCORS_Preflight(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodOptions, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/v1/jobs", nil)
 	req.Header.Set("Origin", "https://example.com")
 	req.Header.Set("Access-Control-Request-Method", "POST")
 	req.Header.Set("Access-Control-Request-Headers", "Content-Type, Authorization")
@@ -89,7 +89,7 @@ func TestCORS_WildcardOrigin(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	req.Header.Set("Origin", "https://any-domain.com")
 
 	w := httptest.NewRecorder()
@@ -115,7 +115,7 @@ func TestCORS_Credentials(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	req.Header.Set("Origin", "https://example.com")
 
 	w := httptest.NewRecorder()
@@ -140,7 +140,7 @@ func TestCORS_NoOriginHeader(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -164,7 +164,7 @@ func TestCORS_ExposedHeaders(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	req.Header.Set("Origin", "https://example.com")
 
 	w := httptest.NewRecorder()
@@ -188,12 +188,12 @@ func corsProbe(t *testing.T, cfg *config.Config, origin string) (simple, preflig
 	})
 	closeOnCleanup(t, srv)
 
-	get := httptest.NewRequest(http.MethodGet, "/health", nil)
+	get := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	get.Header.Set("Origin", origin)
 	getRec := httptest.NewRecorder()
 	srv.ServeHTTP(getRec, get)
 
-	pre := httptest.NewRequest(http.MethodOptions, "/v1/jobs", nil)
+	pre := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/v1/jobs", nil)
 	pre.Header.Set("Origin", origin)
 	pre.Header.Set("Access-Control-Request-Method", "POST")
 	preRec := httptest.NewRecorder()

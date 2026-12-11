@@ -165,7 +165,7 @@ func TestEventWaitFilter_SDKWait(t *testing.T) {
 				return nil
 			},
 		})
-		req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+makeSDKRunToken(t, "run-1"))
 		rr := httptest.NewRecorder()

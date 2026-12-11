@@ -92,7 +92,7 @@ func (i sessIssuer) serve(t *testing.T, ms *APIStoreMock, request *http.Request)
 }
 
 func sessRequest(token, method, path, body string) *http.Request {
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r := httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Project-Id", sessTestProject)

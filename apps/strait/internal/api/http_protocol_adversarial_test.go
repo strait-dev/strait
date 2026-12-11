@@ -83,7 +83,7 @@ func TestHTTPProtocol_ContentLengthMismatch_REST024(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
 	body := strings.Repeat("x", 50)
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(body))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("Content-Type", "application/json")
 	req.ContentLength = 100 // Claim 100 bytes but only send 50.
@@ -103,7 +103,7 @@ func TestHTTPProtocol_DuplicateContentType_REST020(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(`{"name":"test"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(`{"name":"test"}`))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Add("Content-Type", "application/json")
 	req.Header.Add("Content-Type", "text/plain")
@@ -121,7 +121,7 @@ func TestHTTPProtocol_MissingContentTypeOnPOST_REST019(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(`{"name":"test"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(`{"name":"test"}`))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	// Deliberately omit Content-Type.
 
@@ -140,7 +140,7 @@ func TestHTTPProtocol_ChunkedZeroLength(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(""))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Transfer-Encoding", "chunked")
@@ -163,7 +163,7 @@ func TestHTTPProtocol_UnexpectedMethods(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			t.Parallel()
 
-			req := httptest.NewRequest(method, "/v1/jobs", nil)
+			req := httptest.NewRequestWithContext(t.Context(), method, "/v1/jobs", nil)
 			req.Header.Set("X-Internal-Secret", "test-secret-value")
 
 			rec := httptest.NewRecorder()
@@ -181,7 +181,7 @@ func TestHTTPProtocol_UnexpectedMethods(t *testing.T) {
 	t.Run("OPTIONS", func(t *testing.T) {
 		t.Parallel()
 
-		req := httptest.NewRequest(http.MethodOptions, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/v1/jobs", nil)
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 
 		rec := httptest.NewRecorder()
@@ -199,7 +199,7 @@ func TestHTTPProtocol_VeryLongURLPath_REST025(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
 	longPath := "/v1/jobs/" + strings.Repeat("a", 100*1024)
-	req := httptest.NewRequest(http.MethodGet, longPath, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, longPath, nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 
 	rec := httptest.NewRecorder()
@@ -226,7 +226,7 @@ func TestHTTPProtocol_MassiveQueryParameters(t *testing.T) {
 		fmt.Fprintf(&b, "key%d=val%d", i, i)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, b.String(), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, b.String(), nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 
 	rec := httptest.NewRecorder()
@@ -242,7 +242,7 @@ func TestHTTPProtocol_BodyOnGETRequest(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", strings.NewReader(`{"unexpected":"body"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", strings.NewReader(`{"unexpected":"body"}`))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("Content-Type", "application/json")
 

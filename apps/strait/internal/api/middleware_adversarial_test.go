@@ -58,7 +58,7 @@ func TestProjectContextMiddleware_NoProjectID(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	// No project ID in context -- middleware should still call next.
 	handler.ServeHTTP(w, r)
 	require.True(
@@ -78,7 +78,7 @@ func TestProjectContextMiddleware_WithProjectID(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-123")
 	r = r.WithContext(ctx)
 
@@ -103,7 +103,7 @@ func TestProjectContextMiddleware_SetError(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-123")
 	r = r.WithContext(ctx)
 
@@ -129,7 +129,7 @@ func TestProjectContextMiddleware_ClearError(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-123")
 	r = r.WithContext(ctx)
 
@@ -152,7 +152,7 @@ func TestProjectContextMiddleware_StoreDoesNotImplementSetter(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-123")
 	r = r.WithContext(ctx)
 
@@ -218,7 +218,7 @@ func TestRLSTxMiddleware_NoProjectID_PassThrough(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/test", nil))
+	handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil))
 	require.True(
 		t, called)
 	require.False(t, tx.execCalls !=
@@ -251,7 +251,7 @@ func TestRLSTxMiddleware_HappyPath_BeginsSetsConfigCommits(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -276,7 +276,7 @@ func TestRLSTxMiddleware_BeginFails_FailsClosed(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -297,7 +297,7 @@ func TestRLSTxMiddleware_SetConfigFails_RollsBackAnd500(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -318,7 +318,7 @@ func TestRLSTxMiddleware_HandlerPanic_RollsBack(t *testing.T) {
 		panic("handler blew up")
 	}))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 
@@ -341,7 +341,7 @@ func TestRLSTxMiddleware_NoTxPool_FallsBackToLegacy(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-123"))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -363,7 +363,7 @@ func TestRequestMetrics_NilMetrics(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	handler.ServeHTTP(w, r)
 	require.True(
 		t, called)
@@ -383,7 +383,7 @@ func TestRequestMetrics_RecordsStatusOnSuccess(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/test", nil)
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.StatusCreated,
 		w.Code,
@@ -399,7 +399,7 @@ func TestRequestMetrics_RecordsErrorStatus(t *testing.T) {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.StatusInternalServerError,
 
@@ -810,7 +810,7 @@ func TestHandleCreateProject_ForbiddenForAPIKeyAuth_Adversarial(t *testing.T) {
 
 	body := `{"org_id":"org-1","name":"My Project"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/projects/", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/projects/", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	// Simulate a request with scopes set (API key auth) via internal secret + context.
 	r.Header.Set("X-Internal-Secret", "test-secret-value")

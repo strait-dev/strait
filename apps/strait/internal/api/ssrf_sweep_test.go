@@ -198,7 +198,7 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 		srv, st := newSSRFSweepServer(t, nil)
 		token := generateRunToken(t, "run-1")
 		for _, attack := range ssrfSweepUnsafeURLs {
-			req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event",
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event",
 				strings.NewReader(`{"event_key":"order.paid","notify_url":"`+attack.url+`"}`))
 			req.Header.Set("Authorization", "Bearer "+token)
 			req.Header.Set("Content-Type", "application/json")

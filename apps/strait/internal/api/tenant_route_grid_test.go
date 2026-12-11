@@ -381,7 +381,7 @@ func gridSend(t *testing.T, srv *Server, st *secSweepStore, bodies *secSweepBodi
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	r := httptest.NewRequest(rt.Method, gridPath(rt.Route), strings.NewReader(body)).WithContext(ctx)
+	r := httptest.NewRequestWithContext(t.Context(), rt.Method, gridPath(rt.Route), strings.NewReader(body)).WithContext(ctx)
 	r.Header.Set("Content-Type", "application/json")
 	credential.authorize(t, r, issuers, relation.caller)
 
@@ -465,7 +465,7 @@ func TestTenantRouteGridRunToken(t *testing.T) {
 	send := func(method, path string) (int, int) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		r := httptest.NewRequest(method, path, strings.NewReader(`{}`)).WithContext(ctx)
+		r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(`{}`)).WithContext(ctx)
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()

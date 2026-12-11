@@ -129,7 +129,7 @@ func TestOrgQuery_CrossOrgAccess(t *testing.T) {
 		"/v1/organizations/org-victim/runs",
 		"/v1/organizations/org-victim/jobs",
 	} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+rawKey)
 		w := httptest.NewRecorder()
 
@@ -164,7 +164,7 @@ func TestOrgQuery_ProjectScopedKeyRejectsOrg(t *testing.T) {
 		"/v1/organizations/org-1/runs",
 		"/v1/organizations/org-1/jobs",
 	} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+rawKey)
 		w := httptest.NewRecorder()
 

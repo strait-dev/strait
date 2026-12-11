@@ -1454,7 +1454,7 @@ func TestHealthReady_RedisDownStaysInRotation(t *testing.T) {
 			closeOnCleanup(t, srv)
 
 			w := httptest.NewRecorder()
-			srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+			srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health/ready", nil))
 
 			assert.Equal(t, tc.want, w.Code)
 		})

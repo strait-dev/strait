@@ -67,7 +67,7 @@ func TestSuspendedProjectIsRefusedByEveryNode(t *testing.T) {
 	suspending, connected, cutOff := node(true), node(true), node(false)
 
 	send := func(srv *Server, method, path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.Header.Set("X-Project-Id", projectID)
 		req.Header.Set("Content-Type", "application/json")

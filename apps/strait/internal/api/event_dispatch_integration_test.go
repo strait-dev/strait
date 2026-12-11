@@ -37,7 +37,7 @@ func eventDispatchRequestTx(t *testing.T, srv *Server, body DispatchEventRequest
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/dispatch", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/dispatch", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, body.ProjectID)
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:event-dispatch-test")

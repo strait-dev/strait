@@ -229,7 +229,7 @@ func serveThroughGate(srv *Server, method string) (ran bool, status int) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(method, "/v1/jobs", nil))
+	handler.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), method, "/v1/jobs", nil))
 	return ran, w.Code
 }
 
@@ -316,7 +316,7 @@ func TestDBBackpressureMetric_RecordsOccupancyReason(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/trigger", nil))
 
 	require.Equal(t, http.StatusTooManyRequests, w.Code)
 	require.EqualValues(t, 1, sumDBBackpressureMetric(t, reader, "occupancy"))
@@ -347,7 +347,7 @@ func TestDBBackpressureMetric_RecordsAcquireWaitReason(t *testing.T) {
 	srv.poolBackpressure.sampleOnce()
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/trigger", nil))
 
 	require.Equal(t, http.StatusTooManyRequests, w.Code)
 	require.EqualValues(t, 0, sumDBBackpressureMetric(t, reader, "occupancy"))

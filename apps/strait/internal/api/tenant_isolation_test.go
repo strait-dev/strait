@@ -669,7 +669,7 @@ func TestTenantIsolation_SDKTokenScopedToRun(t *testing.T) {
 	// Heartbeat is simpler (no store calls needed) so middleware rejection
 	// is tested cleanly without needing extra mock setup.
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-b/heartbeat", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-b/heartbeat", nil)
 	req.Header.Set("Authorization", "Bearer "+tokenA)
 	req.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, req)

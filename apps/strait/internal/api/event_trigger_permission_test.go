@@ -43,7 +43,7 @@ func TestEventRoutes_RequirePermission_ReadRoutes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			handler := srv.requirePermission(domain.ScopeJobsRead)(inner)
-			r := httptest.NewRequest(http.MethodGet, "/v1/events/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/", nil)
 			ctx := context.WithValue(r.Context(), ctxScopesKey, tc.scopes)
 			ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 			ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:test-key")
@@ -80,7 +80,7 @@ func TestEventRoutes_RequirePermission_WriteRoutes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			handler := srv.requirePermission(domain.ScopeJobsWrite)(inner)
-			r := httptest.NewRequest(http.MethodPost, "/v1/events/purge", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/purge", nil)
 			ctx := context.WithValue(r.Context(), ctxScopesKey, tc.scopes)
 			ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 			ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:test-key")
@@ -117,7 +117,7 @@ func TestEventRoutes_RequirePermission_TriggerRoutes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			handler := srv.requirePermission(domain.ScopeJobsTrigger)(inner)
-			r := httptest.NewRequest(http.MethodPost, "/v1/events/test-key/send", strings.NewReader(`{"payload":{}}`))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/test-key/send", strings.NewReader(`{"payload":{}}`))
 			r.Header.Set("Content-Type", "application/json")
 			ctx := context.WithValue(r.Context(), ctxScopesKey, tc.scopes)
 			ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -156,10 +156,10 @@ func TestEventRoutes_Integration_InternalSecret_AllowsAll(t *testing.T) {
 			t.Parallel()
 			var r *http.Request
 			if route.body != "" {
-				r = httptest.NewRequest(route.method, route.path, strings.NewReader(route.body))
+				r = httptest.NewRequestWithContext(t.Context(), route.method, route.path, strings.NewReader(route.body))
 				r.Header.Set("Content-Type", "application/json")
 			} else {
-				r = httptest.NewRequest(route.method, route.path, nil)
+				r = httptest.NewRequestWithContext(t.Context(), route.method, route.path, nil)
 			}
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			w := httptest.NewRecorder()

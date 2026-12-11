@@ -57,7 +57,7 @@ func TestPanicCleanupRunsAfterContextCancel(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "panic-cleanup-key")
 	ctx := idempotencyTestCtx(r.Context(), "proj-1")
 	cancellable, cancel := context.WithCancel(ctx)
@@ -112,7 +112,7 @@ func TestPanicCleanupStripsRequestTransactionFromDetachedContext_REST046(t *test
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "panic-cleanup-tx")
 	ctx := store.ContextWithTx(idempotencyTestCtx(r.Context(), "proj-1"), &idempotencyCleanupTx{})
 	r = r.WithContext(ctx)
@@ -165,7 +165,7 @@ func TestNonSuccessCleanupSurvivesTimeout_REST047(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "non-success-cleanup")
 	ctx := idempotencyTestCtx(r.Context(), "proj-1")
 	cancellable, cancel := context.WithCancel(ctx)
@@ -219,7 +219,7 @@ func TestCleanupBoundsCleanupDuration(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "blocking-cleanup")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -278,7 +278,7 @@ func TestSuccessCompletionRunsInsideRLSTx(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "complete-after-commit")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -321,7 +321,7 @@ func TestSuccessKeyIsNotReleasedOutsideTheTxWhenRLSTxCommitFails_REST064(t *test
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "cleanup-after-commit-fail")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()

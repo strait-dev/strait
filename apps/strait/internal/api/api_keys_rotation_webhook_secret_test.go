@@ -81,7 +81,7 @@ func TestCreateAPIKey_RotationWebhookSecret_ReturnedOnce_ACC052(t *testing.T) {
 	srv, captured := newAPIKeyRotationWebhookTestServer(t, enc)
 
 	body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_interval_days":30,"rotation_webhook_url":"https://example.com/hook"}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -160,7 +160,7 @@ func TestCreateAPIKey_RotationWebhookURL_RedactedInAudit(t *testing.T) {
 
 	rawURL := "https://localhost/rotate/super-secret-path?token=opaque-shared-secret"
 	body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_interval_days":30,"rotation_webhook_url":"` + rawURL + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -198,7 +198,7 @@ func TestCreateAPIKey_RotationIntervalRequiresWebhookURL_ACC051(t *testing.T) {
 	srv, _ := newAPIKeyRotationWebhookTestServer(t, roundTripEncryptor{})
 
 	body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_interval_days":30}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -214,7 +214,7 @@ func TestCreateAPIKey_NoRotationWebhookURL_NoSecret(t *testing.T) {
 	srv, captured := newAPIKeyRotationWebhookTestServer(t, roundTripEncryptor{})
 
 	body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -239,7 +239,7 @@ func TestCreateAPIKey_RotationWebhookURL_RequiresEncryptor(t *testing.T) {
 	srv, _ := newAPIKeyRotationWebhookTestServer(t, nil)
 
 	body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_webhook_url":"https://example.com/hook"}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -288,7 +288,7 @@ func TestCreateAPIKey_RotationWebhookURL_RejectsDeliveryInvalidURLs_ACC053(t *te
 			closeOnCleanup(t, srv)
 
 			body := `{"project_id":"proj-1","name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_webhook_url":"` + tc.url + `"}`
-			req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-Internal-Secret", "test-secret-value")
 			w := httptest.NewRecorder()

@@ -76,9 +76,9 @@ func closeOnCleanup(tb testing.TB, srv *Server) {
 func authedRequest(method, path string, body string) *http.Request {
 	var r *http.Request
 	if body != "" {
-		r = httptest.NewRequest(method, path, strings.NewReader(body))
+		r = httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
 	} else {
-		r = httptest.NewRequest(method, path, nil)
+		r = httptest.NewRequestWithContext(context.Background(), method, path, nil)
 	}
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("Content-Type", "application/json")
@@ -97,7 +97,7 @@ func TestHandleHealth(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/health", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
@@ -125,7 +125,7 @@ func TestHandleHealth_PublicResponseFields(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/health", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
 		w.Code)
@@ -158,7 +158,7 @@ func TestHandleAuth_MissingSecret(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/v1/jobs/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs/", nil)
 	// No X-Internal-Secret header
 
 	srv.ServeHTTP(w, r)
@@ -2421,7 +2421,7 @@ func TestDBBackpressure_DoesNotThrottleHealthWhenPoolExhausted(t *testing.T) {
 
 	for _, path := range []string{"/health", "/health/ready"} {
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		require.NotEqual(t, http.StatusTooManyRequests, w.Code)
 	}
 }
@@ -2449,7 +2449,7 @@ func TestDBBackpressure_TriggerRouteShortCircuitsBeforeAuthAndStore(t *testing.T
 	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
 	r.Header.Set("Authorization", "Bearer strait_test")
 	r.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, r)
@@ -2486,7 +2486,7 @@ func TestDBBackpressure_DisabledDoesNotShortCircuitTriggerRoute(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
 	r.Header.Set("Authorization", "Bearer strait_test")
 	r.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, r)
@@ -2512,7 +2512,7 @@ func TestDBBackpressure_AllowsRequestsWhenPoolHealthy(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 	require.NotEqual(t, http.StatusTooManyRequests,
 
 		w.
@@ -2546,7 +2546,7 @@ func TestDBBackpressure_DoesNotThrottleHealthWhenAcquireWaitSpikes(t *testing.T)
 
 	for _, path := range []string{"/health", "/health/ready"} {
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		require.NotEqual(t, http.StatusTooManyRequests, w.Code)
 	}
 }
@@ -2574,7 +2574,7 @@ func TestDBBackpressure_AllowsSmallAcquireWait(t *testing.T) {
 	srv.poolBackpressure.sampleOnce()
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 	require.NotEqual(t, http.StatusTooManyRequests,
 
 		w.
@@ -2646,7 +2646,7 @@ func TestMetrics_Unauthenticated_Returns401(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	require.Equal(t, http.StatusUnauthorized,
 
 		w.Code,
@@ -2668,7 +2668,7 @@ func TestMetrics_Authenticated_Returns200(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
@@ -2690,7 +2690,7 @@ func TestMetrics_AuthorizationBearerInternalSecret_Returns200(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
 	r.Header.Set("Authorization", "Bearer test-secret-value")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,

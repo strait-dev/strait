@@ -196,7 +196,7 @@ func TestHandleAdminRetryOutbox_Unauthorized(t *testing.T) {
 
 	srv := newTestServer(t, &adminOutboxStoreMock{APIStoreMock: &APIStoreMock{}}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/admin/outbox/outbox-1/retry", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/admin/outbox/outbox-1/retry", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusUnauthorized,
 

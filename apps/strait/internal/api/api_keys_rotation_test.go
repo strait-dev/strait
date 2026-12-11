@@ -226,7 +226,7 @@ func TestAPIKeyAuth_RejectsExpiredRotationGrace_ACC041(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer strait_test")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)

@@ -502,7 +502,7 @@ func TestAPIKeyAuth_ValidKey_ACC001(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -555,7 +555,7 @@ func TestAPIKeyAuth_TouchUsesBoundedDetachedContext(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -598,7 +598,7 @@ func TestAPIKeyAuth_ExpiredKey(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -627,7 +627,7 @@ func TestAPIKeyAuth_RevokedKey(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -653,7 +653,7 @@ func TestAPIKeyAuth_InvalidKey_ACC007(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	req.Header.Set("Authorization", "Bearer strait_badkey")
 	w := httptest.NewRecorder()
 
@@ -667,7 +667,7 @@ func TestAPIKeyAuth_MissingHeader_ACC003(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusUnauthorized,
@@ -763,7 +763,7 @@ func TestCreateAPIKey_OrgScoped_RequiresInternalSecret(t *testing.T) {
 	w := httptest.NewRecorder()
 
 	// Using a non-internal-secret auth (no X-Internal-Secret, no valid API key)
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys/", strings.NewReader(`{"project_id":"proj-1","org_id":"org-1","name":"Org key"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys/", strings.NewReader(`{"project_id":"proj-1","org_id":"org-1","name":"Org key"}`))
 	req.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, req)
@@ -797,7 +797,7 @@ func TestOrgScopedKey_CanAccessAllProjectsInOrg(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/organizations/org-1/runs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/organizations/org-1/runs", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -823,7 +823,7 @@ func TestOrgScopedKey_CannotAccessOtherOrg(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/organizations/org-other/runs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/organizations/org-other/runs", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -862,7 +862,7 @@ func TestOrgScopedKey_ListReturnsOrgKeys(t *testing.T) {
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 
 	srv.ServeHTTP(w, req)
@@ -898,7 +898,7 @@ func TestOrgScopedKey_ListRejectsProjectScopedCaller(t *testing.T) {
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusForbidden,
@@ -942,7 +942,7 @@ func TestOrgScopedKey_ListClearsAndRestoresProjectRLSContext(t *testing.T) {
 	wrappedStore := &apiKeyListContextStore{APIStore: base}
 	srv := newTestServer(t, wrappedStore, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)

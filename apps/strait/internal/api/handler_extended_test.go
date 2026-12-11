@@ -366,7 +366,7 @@ func TestHandleAPIReference_Returns200(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	// API reference endpoint is public (no auth required at route level, but let's use authed for consistency)
-	r := httptest.NewRequest(http.MethodGet, "/reference", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -381,7 +381,7 @@ func TestHandleOpenAPISpec_Returns200(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -399,7 +399,7 @@ func TestHandleOpenAPISpec_ContainsOpenAPI(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -412,7 +412,7 @@ func TestHandleOpenAPISpec_ReturnsPrecompressedGzip(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	r.Header.Set("Accept-Encoding", "gzip")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
@@ -443,7 +443,7 @@ func TestHandleOpenAPISpec_YAMLRedirect(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.yaml", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.yaml", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusMovedPermanently,
@@ -485,7 +485,7 @@ func fetchOpenAPISpec(t *testing.T) map[string]any {
 	t.Helper()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,

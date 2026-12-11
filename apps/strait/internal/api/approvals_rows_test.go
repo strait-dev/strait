@@ -42,7 +42,7 @@ func TestApprovalActorRows(t *testing.T) {
 		}
 		srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, cb, cb)
 
-		req := httptest.NewRequest(http.MethodPost, "/v1/workflow-runs/wr-1/steps/gate/approve", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/workflow-runs/wr-1/steps/gate/approve", nil)
 		req.Header.Set("Authorization", "Bearer strait_testkey123")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Actor", "user-victim")

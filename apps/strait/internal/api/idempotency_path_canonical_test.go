@@ -87,7 +87,7 @@ func TestIdempotencyKeySurvivesPathCosmetics(t *testing.T) {
 			wrapped := srv.idempotencyMiddleware(handler)
 
 			for _, p := range pair {
-				r := httptest.NewRequest(http.MethodPost, p, nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, p, nil)
 				r.Header.Set("Idempotency-Key", "shared")
 				ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-1")
 				ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:alice")
@@ -141,7 +141,7 @@ func TestIdempotencyKeyDistinguishesDifferentResources(t *testing.T) {
 			wrapped := srv.idempotencyMiddleware(handler)
 
 			for _, p := range pair {
-				r := httptest.NewRequest(http.MethodPost, p, nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, p, nil)
 				r.Header.Set("Idempotency-Key", "shared")
 				ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-1")
 				ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:alice")

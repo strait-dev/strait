@@ -61,7 +61,7 @@ func TestDLQAdminRoutes_NoInternalSecret_Rejected(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/audit/deadletter", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit/deadletter", nil)
 	r.Header.Set("X-Project-Id", "proj-1")
 	// Deliberately omit X-Internal-Secret.
 
@@ -91,7 +91,7 @@ func TestDLQAdminRoutes_WithInternalSecret_Passes(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/audit/deadletter", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit/deadletter", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("X-Project-Id", "proj-1")
 

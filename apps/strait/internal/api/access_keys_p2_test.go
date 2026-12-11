@@ -47,7 +47,7 @@ func accKeyServer(t *testing.T, key *domain.APIKey, ms *APIStoreMock) *Server {
 }
 
 func accKeyCall(srv *Server, rawKey string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, accKeyAuthPath, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, accKeyAuthPath, nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	req.Header.Set("X-Project-Id", "proj-1")
 	req.RemoteAddr = "198.51.100.7:4000"
@@ -237,7 +237,7 @@ func TestAccessKeyLifecycleP2(t *testing.T) {
 			for i := range suffix {
 				suffix[i] = byte('a' + (i+n)%26)
 			}
-			req := httptest.NewRequest(http.MethodGet, accKeyAuthPath, nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, accKeyAuthPath, nil)
 			req.Header.Set("Authorization", "Bearer strait_"+string(suffix))
 			req.Header.Set("X-Project-Id", "proj-1")
 			// A distinct client address per attempt keeps the lockout out of this check.

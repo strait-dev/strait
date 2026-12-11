@@ -297,7 +297,9 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 
 	addr := grpcListenAddress(s.cfg)
-	ln, err := net.Listen("tcp", addr)
+	// The listener must open even when ctx is already over: Serve then stops
+	// it through GracefulStop.
+	ln, err := (&net.ListenConfig{}).Listen(context.WithoutCancel(ctx), "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("grpc listen %s: %w", addr, err)
 	}

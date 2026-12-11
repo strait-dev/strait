@@ -252,10 +252,10 @@ func apiKeyRequest(method, url, body, projectID string) *http.Request {
 func apiKeyRequestWithScopes(method, url, body, projectID string, scopes []string) *http.Request {
 	var req *http.Request
 	if body != "" {
-		req = httptest.NewRequest(method, url, strings.NewReader(body))
+		req = httptest.NewRequestWithContext(context.Background(), method, url, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 	} else {
-		req = httptest.NewRequest(method, url, nil)
+		req = httptest.NewRequestWithContext(context.Background(), method, url, nil)
 	}
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	ctx := context.WithValue(req.Context(), ctxScopesKey, scopes)
@@ -308,10 +308,10 @@ func newOIDCUsageTestServer(
 func oidcRequest(method, url, body, token, projectID string) *http.Request {
 	var req *http.Request
 	if body != "" {
-		req = httptest.NewRequest(method, url, strings.NewReader(body))
+		req = httptest.NewRequestWithContext(context.Background(), method, url, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 	} else {
-		req = httptest.NewRequest(method, url, nil)
+		req = httptest.NewRequestWithContext(context.Background(), method, url, nil)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if projectID != "" {
@@ -326,10 +326,10 @@ func oidcRequest(method, url, body, token, projectID string) *http.Request {
 func internalSecretRequestWithProject(method, url, body, projectID string) *http.Request {
 	var req *http.Request
 	if body != "" {
-		req = httptest.NewRequest(method, url, strings.NewReader(body))
+		req = httptest.NewRequestWithContext(context.Background(), method, url, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 	} else {
-		req = httptest.NewRequest(method, url, nil)
+		req = httptest.NewRequestWithContext(context.Background(), method, url, nil)
 	}
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	if projectID != "" {

@@ -82,7 +82,7 @@ func BenchmarkAuthenticatedRequest(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		request := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+		request := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/v1/stats", nil)
 		request.Header.Set("Authorization", header)
 		recorder := httptest.NewRecorder()
 		server.ServeHTTP(recorder, request)

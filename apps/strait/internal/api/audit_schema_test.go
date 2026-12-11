@@ -29,7 +29,7 @@ func TestAuditSchemaGeneratedIsFresh(t *testing.T) {
 		t.Skipf("repo root not found: %v", err)
 	}
 
-	cmd := exec.Command("go", "run", "./cmd/gen-audit-schema")
+	cmd := exec.CommandContext(t.Context(), "go", "run", "./cmd/gen-audit-schema")
 	cmd.Dir = repoRoot
 	var out bytes.Buffer
 	cmd.Stdout = &out

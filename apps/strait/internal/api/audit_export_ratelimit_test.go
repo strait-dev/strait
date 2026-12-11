@@ -51,7 +51,7 @@ func TestAuditExportRateLimit_BlocksAfterThreshold_REC101(t *testing.T) {
 		to := now.Format(time.RFC3339)
 		url := "/v1/audit-events/export?format=ndjson&from=" + from + "&to=" + to
 
-		req := httptest.NewRequest(http.MethodGet, url, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 		ctx := context.WithValue(req.Context(), ctxProjectIDKey, projectID)
 		ctx = context.WithValue(ctx, ctxActorIDKey, "internal:admin")
 		ctx = context.WithValue(ctx, ctxActorTypeKey, "internal")
@@ -111,7 +111,7 @@ func TestAuditExportRateLimit_DifferentProjectsIndependent(t *testing.T) {
 		to := now.Format(time.RFC3339)
 		url := "/v1/audit-events/export?format=ndjson&from=" + from + "&to=" + to
 
-		req := httptest.NewRequest(http.MethodGet, url, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 		ctx := context.WithValue(req.Context(), ctxProjectIDKey, projectID)
 		ctx = context.WithValue(ctx, ctxActorIDKey, "internal:admin")
 		ctx = context.WithValue(ctx, ctxActorTypeKey, "internal")

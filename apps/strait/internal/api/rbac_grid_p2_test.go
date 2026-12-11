@@ -95,7 +95,7 @@ func TestSystemRoleGridP2(t *testing.T) {
 					handler := srv.requirePermission(perm)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 						w.WriteHeader(http.StatusOK)
 					}))
-					r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj_1", "user_"+role)
+					r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj_1", "user_"+role)
 					if res.param != "" {
 						rctx := chi.NewRouteContext()
 						rctx.URLParams.Add(res.param, "res-1")

@@ -32,7 +32,7 @@ func writeUsageError(t *testing.T, err error) (*httptest.ResponseRecorder, usage
 	mapped := usageAPIError(err)
 	require.Error(t, mapped)
 	w := httptest.NewRecorder()
-	writeTypedError(w, httptest.NewRequest(http.MethodPost, "/v1/trigger", nil), mapped)
+	writeTypedError(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/trigger", nil), mapped)
 	var body usageErrorBody
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&body))
 	return w, body

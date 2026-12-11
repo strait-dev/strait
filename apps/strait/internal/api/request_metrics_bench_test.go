@@ -33,7 +33,7 @@ func BenchmarkRequestMetrics(b *testing.B) {
 	handler := srv.requestMetrics(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/", nil)
 	rec := &headerOnlyWriter{header: make(http.Header)}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -49,7 +49,7 @@ func TestRequestMetricsRecordsEachStatus(t *testing.T) {
 		handler := srv.requestMetrics(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(status)
 		}))
-		handler.ServeHTTP(&headerOnlyWriter{header: make(http.Header)}, httptest.NewRequest(http.MethodGet, "/", nil))
+		handler.ServeHTTP(&headerOnlyWriter{header: make(http.Header)}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 	}
 
 	var rm metricdata.ResourceMetrics

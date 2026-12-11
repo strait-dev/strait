@@ -341,7 +341,7 @@ func TestSecurityQueryStringLogs(t *testing.T) {
 			// An unauthenticated request is refused with a 401, which is always
 			// logged, so the log line for it must carry the sanitized query.
 			w := httptest.NewRecorder()
-			srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/jobs?"+p+"="+secSweepRequestSecret+"-"+p, nil))
+			srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs?"+p+"="+secSweepRequestSecret+"-"+p, nil))
 			require.Equal(t, http.StatusUnauthorized, w.Code)
 		}
 

@@ -15,7 +15,7 @@ func BenchmarkSecurityHeaders(b *testing.B) {
 	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/", nil)
 	b.ReportAllocs()
 	for b.Loop() {
 		rec := &headerOnlyWriter{header: make(http.Header, 12)}
@@ -39,9 +39,9 @@ func TestSecurityHeadersAreNotSharedBetweenResponses(t *testing.T) {
 		w.Header().Add("Cache-Control", "private")
 	}))
 	first := httptest.NewRecorder()
-	handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler.ServeHTTP(first, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 	second := httptest.NewRecorder()
-	handler.ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler.ServeHTTP(second, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 
 	require.Equal(t, []string{"DENY", "SAMEORIGIN"}, second.Header().Values("X-Frame-Options"))
 	require.Equal(t, []string{"no-store", "private"}, second.Header().Values("Cache-Control"))

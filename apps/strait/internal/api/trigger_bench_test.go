@@ -119,7 +119,7 @@ func benchmarkTriggerRequests(b *testing.B, quota bool) {
 	}
 	var failed atomic.Int64
 	trigger := func(ctx context.Context) {
-		req := httptest.NewRequest(http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", nil).WithContext(reqCtx(ctx))
+		req := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", nil).WithContext(reqCtx(ctx))
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {

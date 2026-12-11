@@ -354,7 +354,7 @@ func TestDBAdmissionClassOf(t *testing.T) {
 	}
 	for method, want := range cases {
 		t.Run("REST-115 "+method+" is a "+want.String(), func(t *testing.T) {
-			assert.Equal(t, want, dbAdmissionClassOf(httptest.NewRequest(method, "/v1/jobs", nil)))
+			assert.Equal(t, want, dbAdmissionClassOf(httptest.NewRequestWithContext(t.Context(), method, "/v1/jobs", nil)))
 		})
 	}
 }
@@ -387,7 +387,7 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 		for range 3 {
 			wg.Go(func() {
 				w := httptest.NewRecorder()
-				handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/jobs/j/trigger", nil))
+				handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/j/trigger", nil))
 				codes <- w.Code
 			})
 		}
@@ -428,7 +428,7 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 		// first gave its slot back when its response began.
 		for i := range 3 {
 			go handler.ServeHTTP(&flushRecorder{ResponseRecorder: httptest.NewRecorder()},
-				httptest.NewRequest(http.MethodGet, "/v1/runs/r/stream", nil))
+				httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/runs/r/stream", nil))
 			select {
 			case <-entered:
 			case <-time.After(2 * time.Second):
@@ -454,7 +454,7 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 		}))
 
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/jobs/j/trigger", nil))
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/j/trigger", nil))
 
 		require.Equal(t, http.StatusTooManyRequests, w.Code)
 		assert.Equal(t, "3", w.Header().Get("Retry-After"), "one request x 5s service over 2 slots is 2.5s, rounded up")
@@ -474,7 +474,7 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 
 		start := time.Now()
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/jobs", nil))
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil))
 
 		assert.Equal(t, http.StatusTooManyRequests, w.Code)
 		assert.Less(t, time.Since(start), 100*time.Millisecond)

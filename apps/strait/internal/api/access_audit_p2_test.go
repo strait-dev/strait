@@ -42,7 +42,7 @@ func (a *accAuditRecorder) byAction(action string) []*domain.AuditEvent {
 }
 
 func accAdminKeyRequest(rawKey, method, path, body string) *http.Request {
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r := httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+rawKey)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Project-Id", "proj-1")

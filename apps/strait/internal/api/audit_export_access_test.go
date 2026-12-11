@@ -20,7 +20,7 @@ func auditExportAccessCall(t *testing.T, ms *APIStoreMock, key *domain.APIKey, r
 	key.KeyHash = hashAPIKey(rawKey)
 	key.KeyPrefix = rawKey[:domain.APIKeyPrefixLen]
 	srv := accKeyServer(t, key, ms)
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	req.Header.Set("X-Project-Id", projectHeader)
 	req.RemoteAddr = "198.51.100.7:4000"

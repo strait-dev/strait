@@ -106,7 +106,7 @@ func newIdemTxHarness(t *testing.T, afterCommit func(h *idemTxHarness)) *idemTxH
 }
 
 func (h *idemTxHarness) do(key string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/jobs/job-1/trigger", strings.NewReader(`{}`))
 	req.Header.Set("Idempotency-Key", key)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, h.projectID)
 	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:test-actor")

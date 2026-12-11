@@ -182,7 +182,7 @@ func FuzzOIDCJWTParsing(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, token string) {
 		// Build a request with the fuzzed token and ensure the middleware does not panic.
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 
@@ -229,7 +229,7 @@ func TestRequirePermission_APIKeyScopeEdgeCases(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			}))
 
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			ctx := context.WithValue(r.Context(), ctxActorTypeKey, "api_key")
 			ctx = context.WithValue(ctx, ctxScopesKey, tt.scopes)
 			r = r.WithContext(ctx)
@@ -251,7 +251,7 @@ func TestSecurityHeaders_AlwaysSet(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 

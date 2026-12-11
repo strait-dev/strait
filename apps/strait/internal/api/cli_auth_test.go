@@ -23,7 +23,7 @@ func TestHandleDeviceCode_Success_ACC067(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/device-code", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/device-code", nil)
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -71,7 +71,7 @@ func TestHandleDeviceCode_CodesAreUnique(t *testing.T) {
 	var codes [2]deviceCodeResponse
 	for i := range codes {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/device-code", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/device-code", nil)
 		r.Header.Set("Content-Type", "application/json")
 
 		srv.ServeHTTP(w, r)
@@ -107,7 +107,7 @@ func TestHandleDeviceCode_CleansExpiredCodesBeforeCreate(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/device-code", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/device-code", nil)
 	r.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
@@ -135,7 +135,7 @@ func TestHandleDeviceCode_CleanupFailurePreventsCreate(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/device-code", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/device-code", nil)
 	r.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusInternalServerError,
@@ -168,7 +168,7 @@ func TestHandleDeviceToken_CleansExpiredCodesBeforeLookup(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusBadRequest,
@@ -198,11 +198,11 @@ func TestHandleDeviceToken_Pending(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", nil)
 	r.Header.Set("Content-Type", "application/json")
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
-	r = httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -244,7 +244,7 @@ func TestHandleDeviceToken_Approved(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -292,7 +292,7 @@ func TestHandleDeviceToken_ApprovedButExpiredDuringExchange_ACC068(t *testing.T)
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -321,7 +321,7 @@ func TestHandleDeviceToken_Expired(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -355,7 +355,7 @@ func TestHandleDeviceToken_AlreadyUsed(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -380,7 +380,7 @@ func TestHandleDeviceToken_InvalidGrantType_ACC069(t *testing.T) {
 
 	body := `{"device_code":"test-device-code","grant_type":"authorization_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)
@@ -397,7 +397,7 @@ func TestHandleDeviceToken_MissingDeviceCode(t *testing.T) {
 
 	body := `{"grant_type":"device_code"}`
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/token", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, r)

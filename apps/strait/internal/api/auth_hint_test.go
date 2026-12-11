@@ -224,7 +224,7 @@ func (f *hintFixture) get(raw string) *httptest.ResponseRecorder {
 
 func (f *hintFixture) getFrom(raw, remote string) *httptest.ResponseRecorder {
 	f.t.Helper()
-	request := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/stats", nil)
 	request.Header.Set("Authorization", "Bearer "+raw)
 	if remote != "" {
 		request.RemoteAddr = remote

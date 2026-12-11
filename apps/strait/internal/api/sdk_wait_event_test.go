@@ -74,7 +74,7 @@ func TestHandleSDKWaitForEvent_Success(t *testing.T) {
 	srv := newSDKWaitEventTestServer(t, ms)
 
 	body := `{"event_key":"aml:app-123","timeout_secs":7200}`
-	req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+makeSDKRunToken(t, "run-1"))
 
@@ -120,7 +120,7 @@ func TestHandleSDKWaitForEvent_RunNotExecuting(t *testing.T) {
 	srv := newSDKWaitEventTestServer(t, ms)
 
 	body := `{"event_key":"some-key"}`
-	req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+makeSDKRunToken(t, "run-1"))
 
@@ -137,7 +137,7 @@ func TestHandleSDKWaitForEvent_MissingEventKey(t *testing.T) {
 	srv := newSDKWaitEventTestServer(t, &APIStoreMock{})
 
 	body := `{}`
-	req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+makeSDKRunToken(t, "run-1"))
 
@@ -169,7 +169,7 @@ func TestHandleSDKWaitForEvent_DefaultTimeout(t *testing.T) {
 	srv := newSDKWaitEventTestServer(t, ms)
 
 	body := `{"event_key":"some-key"}`
-	req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+makeSDKRunToken(t, "run-1"))
 
@@ -204,7 +204,7 @@ func TestHandleSDKWaitForEvent_RejectsTimeoutAboveMaximum(t *testing.T) {
 	srv := newSDKWaitEventTestServer(t, ms)
 
 	body := `{"event_key":"some-key","timeout_secs":2592001}`
-	req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+makeSDKRunToken(t, "run-1"))
 
@@ -227,7 +227,7 @@ func TestHandleSDKWaitForEvent_RunNotFound(t *testing.T) {
 	srv := newSDKWaitEventTestServer(t, ms)
 
 	body := `{"event_key":"some-key"}`
-	req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-1/wait-for-event", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+makeSDKRunToken(t, "run-1"))
 

@@ -27,7 +27,7 @@ func TestRequirePermission_AdminAllowsAll(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj_1", "user_1")
+	r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj_1", "user_1")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.
@@ -48,7 +48,7 @@ func TestRequirePermission_ViewerBlocksWrite(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj_1", "user_1")
+	r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj_1", "user_1")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.
@@ -69,7 +69,7 @@ func TestRequirePermission_OperatorCanTrigger(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj_1", "user_1")
+	r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj_1", "user_1")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.
@@ -87,7 +87,7 @@ func TestRequirePermission_APIKeyUsesScopes(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxActorTypeKey, "api_key")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeJobsRead})
 	r = r.WithContext(ctx)
@@ -112,7 +112,7 @@ func TestRequirePermission_UnknownUserDenied(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj_1", "user_unknown")
+	r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj_1", "user_unknown")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.
@@ -131,7 +131,7 @@ func TestRequirePermission_InternalSecretAllowed(t *testing.T) {
 	}))
 
 	// No scopes = internal auth
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxInternalCallerKey, true))
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)

@@ -70,7 +70,7 @@ func TestListOrgRuns_CrossOrg_Forbidden_ACC124(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/organizations/org-different/runs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/organizations/org-different/runs", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -93,7 +93,7 @@ func TestListOrgRuns_RequiresAuth(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/organizations/org-1/runs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/organizations/org-1/runs", nil)
 
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.

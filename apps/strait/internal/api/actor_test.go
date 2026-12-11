@@ -145,7 +145,7 @@ func TestInternalSecretAuth_SetsActorFromHeaders_ACC094(t *testing.T) {
 	srv := newTestServerWithActorSyncer(t, ms, nil, nil, syncer)
 
 	// Use internal secret with actor headers — should set user context.
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("X-Actor-Id", "user_leo")
 	r.Header.Set("X-Actor-Email", "leo@example.com")
@@ -215,7 +215,7 @@ func TestAPIKeyAuth_IgnoresActorHeaders_ACC130(t *testing.T) {
 
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer strait_testkey123")
 	// These headers should be IGNORED for API key auth.
 	r.Header.Set("X-Actor-Id", "user_attacker")
@@ -246,7 +246,7 @@ func TestInternalSecretAuth_NoActorHeaders_ACC096(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	// No X-Actor-Id header.
 
@@ -271,7 +271,7 @@ func TestInternalSecretAuth_EmptyActorID(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("X-Actor-Id", "") // Empty string.
 
@@ -290,7 +290,7 @@ func TestAPIKeyAuth_MissingAuthHeader(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	// No Authorization header, no X-Internal-Secret.
 
 	w := httptest.NewRecorder()
@@ -305,7 +305,7 @@ func TestAPIKeyAuth_InvalidBearerPrefix_ACC004(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer invalid_not_strait_prefix")
 
 	w := httptest.NewRecorder()
@@ -325,7 +325,7 @@ func TestActorSyncer_NilSyncer(t *testing.T) {
 	// Create server without ActorSyncer (nil).
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("X-Actor-Id", "user_leo")
 

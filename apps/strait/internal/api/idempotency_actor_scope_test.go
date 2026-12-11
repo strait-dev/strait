@@ -54,7 +54,7 @@ func TestDifferentActorsHaveSeparateCacheEntries_REST053(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	for _, actorID := range []string{"apikey:alice-key", "apikey:bob-key"} {
-		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 		r.Header.Set("Idempotency-Key", "shared-key")
 		ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-1")
 		ctx = context.WithValue(ctx, ctxActorIDKey, actorID)
@@ -118,7 +118,7 @@ func TestSameActorReplaysCache(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	for range 2 {
-		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 		r.Header.Set("Idempotency-Key", "same-actor-key")
 		ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-1")
 		ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:alice-key")
@@ -170,7 +170,7 @@ func TestOIDCAndAPIKeyActorsAreDistinct(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	for _, actorID := range []string{"apikey:overlap", "user:overlap"} {
-		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 		r.Header.Set("Idempotency-Key", "shared-key")
 		ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-1")
 		ctx = context.WithValue(ctx, ctxActorIDKey, actorID)
@@ -229,7 +229,7 @@ func TestAnonymousActorBypassesIdempotency_ACC132(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	for range 2 {
-		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 		r.Header.Set("Idempotency-Key", "anon-key")
 		r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 		w := httptest.NewRecorder()

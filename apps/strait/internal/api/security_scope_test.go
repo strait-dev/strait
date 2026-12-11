@@ -39,7 +39,7 @@ func newSecScopeServer(t *testing.T) (*Server, *secSweepStore) {
 }
 
 func secScopeRequest(method, path, body string) *http.Request {
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r := httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+secScopeKey)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Project-Id", secSweepOwner)
@@ -217,7 +217,7 @@ func TestSecurityRealtimeStreams(t *testing.T) {
 				if auth == "secret" {
 					req = authedProjectRequest(http.MethodGet, path, "", secSweepCaller)
 				} else {
-					req = httptest.NewRequest(http.MethodGet, path+"?token="+sseToken, nil)
+					req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, path+"?token="+sseToken, nil)
 				}
 				w := httptest.NewRecorder()
 				srv.ServeHTTP(w, req.WithContext(ctx))

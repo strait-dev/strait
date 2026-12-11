@@ -152,7 +152,7 @@ func TestSecurityAuthBypassSweep(t *testing.T) {
 			path, _ := secSweepPath(rt.Route)
 			for name, auth := range auths {
 				start := st.callCount()
-				r := httptest.NewRequest(rt.Method, path, strings.NewReader("{}"))
+				r := httptest.NewRequestWithContext(t.Context(), rt.Method, path, strings.NewReader("{}"))
 				r.Header.Set("Content-Type", "application/json")
 				switch name {
 				case "none":
@@ -348,7 +348,7 @@ func TestSecurityScopeSweep(t *testing.T) {
 				body = "{}"
 			}
 			start := st.callCount()
-			r := httptest.NewRequest(rt.Method, path, strings.NewReader(body))
+			r := httptest.NewRequestWithContext(t.Context(), rt.Method, path, strings.NewReader(body))
 			r.Header.Set("Authorization", "Bearer strait_scoped_key_value")
 			r.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()

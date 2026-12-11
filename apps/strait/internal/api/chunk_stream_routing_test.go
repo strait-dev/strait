@@ -124,7 +124,7 @@ func TestChunkStreamRequiresAuth(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1/stream/chunks", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/runs/run-1/stream/chunks", nil)
 	req.Header.Set("Accept", "text/event-stream")
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusUnauthorized,

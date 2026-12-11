@@ -32,7 +32,7 @@ func TestRLSTxMiddleware_CommitFailureDoesNotLeakSuccessResponse_REST100(t *test
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte("success body"))
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -62,7 +62,7 @@ func TestRLSTxMiddleware_TimeoutCommitFailureReturnsRetryable429(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte("success body"))
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -106,7 +106,7 @@ func TestRLSTxMiddleware_CanceledCommitReturnsError(t *testing.T) {
 				w.WriteHeader(http.StatusCreated)
 				_, _ = w.Write([]byte("success body"))
 			}))
-			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 			req = req.WithContext(context.WithValue(req.Context(), ctxProjectIDKey, "proj-1"))
 
 			w := httptest.NewRecorder()
@@ -139,7 +139,7 @@ func TestRLSTxMiddleware_UsesAdmissionTimeoutForDatabaseBoundaries(t *testing.T)
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -161,7 +161,7 @@ func TestRLSTxMiddleware_RetryableBeginFailureReturns429(t *testing.T) {
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -182,7 +182,7 @@ func TestRLSTxMiddleware_DBBackpressureDisabledDoesNotReturn429(t *testing.T) {
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -202,7 +202,7 @@ func TestRLSTxMiddleware_CanceledBeginFailureReturns429(t *testing.T) {
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -222,7 +222,7 @@ func TestRLSTxMiddleware_ClosedConnectionBeginFailureReturns429(t *testing.T) {
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -243,7 +243,7 @@ func TestRLSTxMiddleware_RetryableSetConfigFailureReturns429(t *testing.T) {
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -265,7 +265,7 @@ func TestRLSTxMiddleware_ClosedConnectionSetConfigFailureReturns429(t *testing.T
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -285,7 +285,7 @@ func TestRLSTxMiddleware_PostgresTimeoutCommitFailureReturnsRetryable429(t *test
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -306,7 +306,7 @@ func TestRLSTxMiddleware_SafeToRetryCommitFailureReturnsRetryable429(t *testing.
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -326,7 +326,7 @@ func TestRLSTxMiddleware_ServerErrorResponseRollsBackWithoutCommit_REST101(t *te
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		respondError(w, nil, http.StatusInternalServerError, "failed to enqueue run")
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -358,7 +358,7 @@ func TestRLSTxMiddleware_ResponseBufferLimit(t *testing.T) {
 			handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(strings.Repeat("x", maxRLSBufferedResponseBytes+1)))
 			}))
-			req := httptest.NewRequest(tt.method, "/", nil)
+			req := httptest.NewRequestWithContext(t.Context(), tt.method, "/", nil)
 			req = req.WithContext(context.WithValue(req.Context(), ctxProjectIDKey, "proj-1"))
 
 			w := httptest.NewRecorder()
@@ -390,7 +390,7 @@ func TestRLSTxMiddleware_ReadsOpenNoTransaction(t *testing.T) {
 				w.WriteHeader(http.StatusAccepted)
 				_, _ = w.Write([]byte("read body"))
 			}))
-			req := httptest.NewRequest(method, "/", nil)
+			req := httptest.NewRequestWithContext(t.Context(), method, "/", nil)
 			req = req.WithContext(context.WithValue(req.Context(), ctxProjectIDKey, "proj-1"))
 
 			w := httptest.NewRecorder()
@@ -444,7 +444,7 @@ func TestRLSTxMiddleware_AuditExportBypassesBufferedTransaction(t *testing.T) {
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("streamed audit export"))
 	}))
-	req := httptest.NewRequest(http.MethodGet, "/v1/audit-events/export", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit-events/export", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 
@@ -470,7 +470,7 @@ func TestRLSTxMiddleware_WebhookTestBypassesBufferedTransaction(t *testing.T) {
 	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("webhook tested"))
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	req = req.WithContext(ctx)
 

@@ -118,7 +118,7 @@ func (f *eventEnvFixture) dispatch(t *testing.T, rawKey string) *httptest.Respon
 	srv := newTestServerWithWorkflowEngine(t, f.store, queue, engine)
 	srv.encryptor = &mockEncryptor{}
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/dispatch",
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/dispatch",
 		strings.NewReader(`{"source":"deploys","project_id":"proj-1","payload":{"type":"deploy"},"dedupe_key":"deploy-1","event_key":"approval:1"}`))
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	if f.signature != "" {

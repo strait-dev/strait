@@ -47,7 +47,7 @@ func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, it
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs/"+jobID+"/bulk-trigger", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/"+jobID+"/bulk-trigger", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, projectID)
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:bulk-trigger-test")

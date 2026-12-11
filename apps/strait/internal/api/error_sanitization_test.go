@@ -55,7 +55,7 @@ func TestWriteTypedError_SanitizesRawError_REST083(t *testing.T) {
 			t.Parallel()
 
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/test", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 			writeTypedError(w, r, tc.err)
 			assert.Equal(t, tc.wantCode,
@@ -72,7 +72,7 @@ func TestWriteTypedError_PreservesKnownErrorTypes_REST084(t *testing.T) {
 	t.Parallel()
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	apiErr := &typedAPIError{
 		status: http.StatusBadRequest,
@@ -108,7 +108,7 @@ func TestWriteTypedError_WrappedError_NoLeak(t *testing.T) {
 	wrapped := fmt.Errorf("database query failed: %w", inner)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	writeTypedError(w, r, wrapped)
 
@@ -121,7 +121,7 @@ func TestWriteTypedError_Huma5xxDoesNotLeakMessage(t *testing.T) {
 	t.Parallel()
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	writeTypedError(w, r, huma.Error500InternalServerError("failed to retry workflow run: pq: relation workflow_runs missing"))
 	require.Equal(t, http.StatusInternalServerError,
@@ -142,7 +142,7 @@ func TestWriteTypedError_Huma4xxKeepsPublicMessage(t *testing.T) {
 	t.Parallel()
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	writeTypedError(w, r, huma.Error404NotFound("job not found"))
 	require.Equal(t, http.StatusNotFound,
@@ -164,7 +164,7 @@ func FuzzWriteTypedError_REST085(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, errMsg string) {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/fuzz", bytes.NewReader(nil))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/fuzz", bytes.NewReader(nil))
 
 		writeTypedError(w, r, errors.New(errMsg))
 		assert.Equal(t, http.StatusInternalServerError,

@@ -170,7 +170,7 @@ func TestRESTIdempotencyStoreDown(t *testing.T) {
 			handlerRan = true
 			w.WriteHeader(http.StatusCreated)
 		}))
-		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 		r.Header.Set("Idempotency-Key", "store-down")
 		r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 		rec := httptest.NewRecorder()

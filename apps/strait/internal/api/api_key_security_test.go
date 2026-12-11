@@ -83,7 +83,7 @@ func TestAPIKey_RotationGracePeriod_ACC040(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/secrets?environment=production", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/secrets?environment=production", nil)
 	req.Header.Set("Authorization", "Bearer strait_old_key_value_for_testing_rotation")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -156,7 +156,7 @@ func TestAPIKey_RevocationImmediate_ACC009(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("Authorization", "Bearer strait_revoked_key_for_testing_purposes")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -186,7 +186,7 @@ func TestAPIKey_ExpiredKeyRejected_ACC011(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("Authorization", "Bearer strait_expired_key_for_testing_purpose")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Project-Id", "proj-1")
@@ -264,7 +264,7 @@ func TestAPIKey_BruteForceResistance(t *testing.T) {
 		}
 		fakeKey := "strait_" + hex.EncodeToString(b)
 
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		req.Header.Set("Authorization", "Bearer "+fakeKey)
 		req.Header.Set("Content-Type", "application/json")
 
@@ -298,7 +298,7 @@ func TestAPIKey_InvalidLookupOutcomesRejected_ACC008(t *testing.T) {
 			}
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-			req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 			req.Header.Set("Authorization", "Bearer strait_invalid_key_for_testing")
 			req.Header.Set("Content-Type", "application/json")
 
@@ -322,7 +322,7 @@ func TestAPIKey_NullByteInKey_ACC006(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("Authorization", "Bearer strait_"+strings.Repeat("a", 32)+"\x00"+strings.Repeat("b", 32))
 	req.Header.Set("Content-Type", "application/json")
 
@@ -353,7 +353,7 @@ func TestAPIKey_EmptyBearerToken_ACC005(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 			if tc.header != "" {
 				req.Header.Set("Authorization", tc.header)
 			}
@@ -632,7 +632,7 @@ func FuzzAPIKeyAuth_ACC018(f *testing.F) {
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		if header != "" {
 			req.Header.Set("Authorization", header)
 		}

@@ -79,7 +79,7 @@ func TestAuditExport_NoSigningKey_SkipsSignature(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	rawReq := httptest.NewRequest(http.MethodGet,
+	rawReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 		"/v1/audit-events/export?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z&format=ndjson", nil)
 	ctx := context.WithValue(rawReq.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxKeyResponseWriter, w)
@@ -112,7 +112,7 @@ func TestAuditExport_EnvironmentScopedKeyRejected_REC098(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	w := httptest.NewRecorder()
-	rawReq := httptest.NewRequest(http.MethodGet,
+	rawReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 		"/v1/audit-events/export?from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z&format=ndjson", nil)
 	ctx := context.WithValue(rawReq.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-staging")

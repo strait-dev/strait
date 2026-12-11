@@ -18,7 +18,7 @@ import (
 )
 
 func runStreamRequestWithEnvironment(path, runID, projectID, environmentID string) *http.Request {
-	r := httptest.NewRequest(http.MethodGet, path, nil)
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("runID", runID)
 	ctx := context.WithValue(r.Context(), chi.RouteCtxKey, rctx)

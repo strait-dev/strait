@@ -26,7 +26,7 @@ func TestHandleHealth_PublicFields_REST135(t *testing.T) {
 	}
 
 	rr := httptest.NewRecorder()
-	s.handleHealth(rr, httptest.NewRequest(http.MethodGet, "/health", nil))
+	s.handleHealth(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 	require.Equal(t, http.StatusOK,
 		rr.Code)
 
@@ -72,7 +72,7 @@ func TestHandleHealth_InternalSecret_ShowsDetails_REST136(t *testing.T) {
 		healthSampler: sampled(t, reg),
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret")
 	rr := httptest.NewRecorder()
 	s.handleHealth(rr, req)
@@ -108,7 +108,7 @@ func TestHandleHealth_WrongSecret_NoDetails(t *testing.T) {
 		healthSampler: sampled(t, reg),
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	req.Header.Set("X-Internal-Secret", "wrong-secret")
 	rr := httptest.NewRecorder()
 	s.handleHealth(rr, req)
@@ -137,7 +137,7 @@ func TestHandleHealth_NoRegistry_NoSubsystems(t *testing.T) {
 	}
 
 	rr := httptest.NewRecorder()
-	s.handleHealth(rr, httptest.NewRequest(http.MethodGet, "/health", nil))
+	s.handleHealth(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 
 	var resp map[string]any
 	_ = json.NewDecoder(rr.Body).Decode(&resp)
@@ -169,7 +169,7 @@ func TestHandleHealthReady_PublicHidesSubsystems(t *testing.T) {
 	}
 
 	rr := httptest.NewRecorder()
-	s.handleHealthReady(rr, httptest.NewRequest(http.MethodGet, "/health/ready", nil))
+	s.handleHealthReady(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health/ready", nil))
 
 	body := rr.Body.String()
 	require.False(t, rr.Code != http.
@@ -207,7 +207,7 @@ func TestHandleHealthReady_InternalSecretShowsDetails(t *testing.T) {
 		healthSampler: sampled(t, reg),
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health/ready", nil)
 	req.Header.Set("X-Internal-Secret", "real-secret")
 	rr := httptest.NewRecorder()
 	s.handleHealthReady(rr, req)
@@ -241,7 +241,7 @@ func TestHandleHealth_DegradedSubsystem_REST137(t *testing.T) {
 	}
 
 	rr := httptest.NewRecorder()
-	s.handleHealth(rr, httptest.NewRequest(http.MethodGet, "/health", nil))
+	s.handleHealth(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
 	require.Equal(t, http.StatusOK,
 		rr.Code)
 
@@ -278,7 +278,7 @@ func TestREST169_AProbeDoesNotWaitForADependency(t *testing.T) {
 	probe := func(handler http.HandlerFunc) (int, time.Duration) {
 		rr := httptest.NewRecorder()
 		start := time.Now()
-		handler(rr, httptest.NewRequest(http.MethodGet, "/probe", nil))
+		handler(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/probe", nil))
 		return rr.Code, time.Since(start)
 	}
 

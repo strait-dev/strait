@@ -308,7 +308,7 @@ func (m *racingTerminalSDKStore) UpdateRunStatusForActiveRunScoped(context.Conte
 // authRequest builds a request with the given runID in the chi route context.
 func authRequest(t *testing.T, runID string) *http.Request {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodGet, "/sdk/runs/"+runID+"/payload", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sdk/runs/"+runID+"/payload", nil)
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("runID", runID)
 	r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))

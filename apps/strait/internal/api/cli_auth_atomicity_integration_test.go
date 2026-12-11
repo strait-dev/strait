@@ -163,7 +163,7 @@ func TestCLIDeviceFlow(t *testing.T) {
 		return w.Code, body
 	}
 	public := func(path, body string) *http.Request {
-		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		return r
 	}

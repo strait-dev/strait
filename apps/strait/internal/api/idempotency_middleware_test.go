@@ -58,7 +58,7 @@ func TestIdempotencyMiddleware_NoHeader_PassThrough_REST037(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -103,7 +103,7 @@ func TestIdempotencyMiddleware_NewKey_ExecutesHandler_REST038(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "my-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -134,7 +134,7 @@ func TestIdempotencyMiddleware_DuplicateKey_ReplaysResponse_REST039(t *testing.T
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "my-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -176,7 +176,7 @@ func TestIdempotencyMiddleware_AuthorizationRunsBeforeReplay_REST058(t *testing.
 	})
 	handler := srv.requirePermission(domain.ScopeJobsWrite)(srv.idempotencyMiddleware(inner))
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(`{}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(`{}`))
 	req.Header.Set("Idempotency-Key", "cached-create-job")
 	ctx := idempotencyTestCtx(req.Context(), "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeJobsRead})
@@ -270,7 +270,7 @@ func TestIdempotencyMiddleware_PendingKey_Returns409_REST042(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("X-Idempotency-Key", "in-flight-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -292,7 +292,7 @@ func TestIdempotencyMiddleware_KeyTooLong_Returns400_REST043(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	longKey := strings.Repeat("x", maxIdempotencyKeyLength+1)
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", longKey)
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -322,7 +322,7 @@ func TestIdempotencyMiddleware_XHeader_Works(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("X-Idempotency-Key", "x-header-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -353,7 +353,7 @@ func TestIdempotencyMiddleware_ErrorResponse_DeletesPendingKey_REST045(t *testin
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "fail-key")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -387,7 +387,7 @@ func TestIdempotencyMiddleware_KeyScopedToPath_REST055(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	for _, path := range []string{"/v1/jobs", "/v1/runs"} {
-		r := httptest.NewRequest(http.MethodPost, path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
 		r.Header.Set("Idempotency-Key", "same-key")
 		r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 		w := httptest.NewRecorder()
@@ -422,7 +422,7 @@ func TestIdempotencyMiddleware_KeyScopedToEnvironment_REST057(t *testing.T) {
 	}))
 
 	for _, environmentID := range []string{"env-production", "env-staging"} {
-		req := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/clone", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/clone", nil)
 		req.Header.Set("Idempotency-Key", "clone-key")
 		ctx := idempotencyTestCtx(req.Context(), "proj-1")
 		ctx = context.WithValue(ctx, ctxEnvironmentIDKey, environmentID)
@@ -464,7 +464,7 @@ func TestIdempotencyMiddleware_LogsHashInsteadOfRawKey_REST060(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	req.Header.Set("Idempotency-Key", rawKey)
 	req = req.WithContext(idempotencyTestCtx(req.Context(), "proj-1"))
 	wrapped.ServeHTTP(httptest.NewRecorder(), req)
@@ -558,7 +558,7 @@ func TestIdempotencyMiddleware_LogsUnknownStoreStatus_REST052(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	req.Header.Set("Idempotency-Key", "any-key")
 	req = req.WithContext(idempotencyTestCtx(req.Context(), "proj-1"))
 	rec := httptest.NewRecorder()

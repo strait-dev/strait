@@ -221,7 +221,7 @@ func TestProject_QuotaManipulation(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	// Try to access settings for a different project.
-	req := httptest.NewRequest(http.MethodGet, "/v1/projects/proj-OTHER/settings", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects/proj-OTHER/settings", nil)
 	req.Header.Set("Authorization", "Bearer strait_testkey")
 	req.Header.Set("Content-Type", "application/json")
 

@@ -64,7 +64,7 @@ func TestIdempotencyMiddleware_RequestHash(t *testing.T) {
 			_, _ = w.Write(body)
 		}))
 		return func(target, body string) *httptest.ResponseRecorder {
-			r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader(body))
 			r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 			r.Header.Set("Idempotency-Key", "order-1")
 			w := httptest.NewRecorder()

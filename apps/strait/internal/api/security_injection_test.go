@@ -201,7 +201,7 @@ func secProtocolServer(t *testing.T) (addr string, st *secSweepStore) {
 // server sends before it closes the connection or goes quiet.
 func secProtocolExchange(t *testing.T, addr, raw string) []*http.Response {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(t.Context(), "tcp", addr)
 	require.NoError(t, err)
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
@@ -306,7 +306,7 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 			"multipart/form-data", "application/json;;;", "text/html; charset=utf-7", "",
 		} {
 			start := st.callCount()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(`{"name":"x","slug":"x","endpoint_url":"https://example.com"}`))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(`{"name":"x","slug":"x","endpoint_url":"https://example.com"}`))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("X-Project-Id", secSweepOwner)
 			if ct != "" {
@@ -360,7 +360,7 @@ func TestSecurityLogInjection(t *testing.T) {
 			"/v1/" + url.PathEscape(forged),
 			"/v1/jobs/" + url.PathEscape(forged),
 		} {
-			r := httptest.NewRequest(http.MethodGet, target, nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
 			r.Header.Set("User-Agent", forged)
 			r.Header.Set("X-Request-ID", forged)
 			r.Header.Set("X-Forwarded-For", forged)

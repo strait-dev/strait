@@ -31,7 +31,7 @@ func machineRequest(t *testing.T, ms *APIStoreMock, claims jwt.MapClaims, method
 	require.NoError(t, err)
 
 	ms.UserHasProjectAccessFunc = func(context.Context, string, string) (bool, error) { return false, nil }
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Project-Id", machineTestProject)

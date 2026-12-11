@@ -40,7 +40,7 @@ func newUsageRLServer(t *testing.T, limits string, cfg *config.Config) *rlTestSe
 }
 
 func projectRequest(projectID, apiKeyID string, key *domain.APIKey) *http.Request {
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/jobs", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, projectID)
 	if apiKeyID != "" {
 		ctx = context.WithValue(ctx, ctxAPIKeyIDKey, apiKeyID)
