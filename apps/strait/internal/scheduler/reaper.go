@@ -180,7 +180,6 @@ type Reaper struct {
 	dlqAlertCooldown           map[string]time.Time
 	queueAlertCooldown         map[string]time.Time
 	reminderSent               map[string]time.Time
-	recordRetention            RecordRetention
 	auditDLQReclaimBatch       int
 	auditDLQMaxAgeDays         int
 	auditDLQMaxReclaimAttempts int
@@ -416,7 +415,6 @@ func (r *Reaper) runMaintenanceCycle(ctx context.Context) {
 	r.monitorQueueDepth(ctx)
 	r.autoRotateAPIKeys(ctx)
 	r.purgeDeadAPIKeys(ctx)
-	r.reapAuditEvents(ctx)
 	r.reclaimAuditDeadletter(ctx)
 	r.reapDeadletter(ctx)
 }

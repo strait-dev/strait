@@ -12,6 +12,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/telemetry"
 
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
@@ -19,7 +20,7 @@ import (
 // The background deletes: finished runs and inbound events past their project's
 // retention, expired
 // keys, old ready-event rows, buffered triggers long past their fire time,
-// deleted projects and revoked connections. Each job
+// deleted projects, revoked connections and Record entries. Each job
 // holds an advisory lock, so one scheduler does it at a time, and works in short
 // transactions: it lists what is due outside them and then takes one project at a
 // time.
@@ -33,6 +34,7 @@ const (
 	retentionBuffersLockID     int64 = 900_100_055
 	retentionAlertsLockID      int64 = 900_100_056
 	retentionEventsLockID      int64 = 900_100_057
+	retentionRecordsLockID     int64 = 900_100_058
 )
 
 const (
@@ -78,6 +80,12 @@ type ProjectPurger interface {
 	PurgeRecordBatch(ctx context.Context, projectID string) (deleted int64, done bool, err error)
 }
 
+// RecordRetention trims the oldest Record entries past each project's
+// retention and returns how many it removed.
+type RecordRetention interface {
+	Run(ctx context.Context) (int64, error)
+}
+
 // ProjectDeleteNotifier tells the operator about a project delete.
 type ProjectDeleteNotifier interface {
 	ProjectDeleteRequested(ctx context.Context, deleted domain.ProjectDelete) error
@@ -98,9 +106,12 @@ type RetentionConfig struct {
 	// RunDaysLimit is the longest the deployment lets a project keep finished
 	// runs; ok is false when it sets no limit. It may be nil.
 	RunDaysLimit func(projectID string) (days int, ok bool)
-	Locker       AdvisoryLocker
-	Metrics      *telemetry.Metrics
-	Logger       *slog.Logger
+	// Records, when set, is trimmed every RecordsInterval.
+	Records         RecordRetention
+	RecordsInterval time.Duration
+	Locker          AdvisoryLocker
+	Metrics         *telemetry.Metrics
+	Logger          *slog.Logger
 }
 
 // Retention runs the background deletes.
@@ -150,6 +161,12 @@ func (r *Retention) Jobs() []Job {
 			Pass: func(ctx context.Context) error { return r.pass(ctx, job) },
 		})
 	}
+	if r.cfg.Records != nil {
+		scheduled = append(scheduled, Job{
+			Name: "retention_records", Interval: r.cfg.RecordsInterval, Logger: r.logger,
+			LockID: retentionRecordsLockID, Locker: r.cfg.Locker, Pass: r.trimRecords,
+		})
+	}
 	return scheduled
 }
 
@@ -175,6 +192,32 @@ func (r *Retention) pass(ctx context.Context, job retentionJob) error {
 	deleted, err := job.pass(ctx, now)
 	r.record(ctx, job.name, deleted, err)
 	return err
+}
+
+// trimRecords runs Record retention. The trim reads the database clock itself,
+// and the metric labels are its own, so it does not go through pass.
+func (r *Retention) trimRecords(ctx context.Context) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "scheduler.Retention.TrimRecords")
+	defer span.End()
+
+	// A failed chain does not undo the others, so count what was removed first.
+	deleted, err := r.cfg.Records.Run(ctx)
+	status := "ok"
+	if err != nil {
+		status = "error"
+	}
+	if m := r.cfg.Metrics; m != nil {
+		if deleted > 0 {
+			m.ReaperRecordsDeleted.Add(ctx, deleted, metric.WithAttributes(attribute.String("type", "audit_events")))
+			m.AuditRetentionDeleted.Add(ctx, deleted)
+		}
+		m.ReaperOperations.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("operation", "audit_retention"), attribute.String("status", status)))
+	}
+	if err != nil {
+		return fmt.Errorf("trim records: %w", err)
+	}
+	return nil
 }
 
 func (r *Retention) record(ctx context.Context, job string, deleted int64, err error) {

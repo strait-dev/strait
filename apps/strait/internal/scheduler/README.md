@@ -38,8 +38,8 @@ ticks, and the order of the passes in one maintenance cycle.
   fakes, integration tests the real store.
 - `WorkflowCallback` and `WorkflowTrigger`: implemented by `internal/workflow`, so the scheduler
   does not import the engine.
-- `ProjectPurger`, `ConnectionPurger`, `ProjectDeleteNotifier`: retention's seams, wired in
-  `cmd/strait`.
+- `ProjectPurger`, `ConnectionPurger`, `ProjectDeleteNotifier`, `RecordRetention`: retention's
+  seams, wired in `cmd/strait`.
 
 ## Edges
 
@@ -82,7 +82,8 @@ tables to decide moves.
    buffered triggers, `DelayedPoller` moves delayed runs whose time came, and `PriorityPromoter` raises the priority of
    old queued runs so they are not starved.
 6. **Retention** (`retention.go`). Eight jobs, each under its own lock and in short transactions
-   that take one project at a time: finished runs past each project's retention, capped by the
+   that take one project at a time, and a ninth that trims the Record when `internal/record` gives
+   one: finished runs past each project's retention, capped by the
    deployment's limit (waiting for the analytics export when it lags), idempotency keys, ready-event rows, engine tables, project
    purges, revoked connections, stale buffers and the project delete alert.
 

@@ -103,11 +103,6 @@ func WithTimers(timers TimerRunner) SchedulerOption {
 	return func(s *Scheduler) { s.timers = timers }
 }
 
-// WithRecordRetention makes the reaper run Record retention.
-func WithRecordRetention(retention RecordRetention) SchedulerOption {
-	return func(s *Scheduler) { s.reaper.WithRecordRetention(retention) }
-}
-
 // WithSentryRuntime attaches low-cardinality runtime tags to scheduler panic events.
 func WithSentryRuntime(mode, region, version string) SchedulerOption {
 	return func(s *Scheduler) {

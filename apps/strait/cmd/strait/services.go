@@ -1114,9 +1114,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	if deps.encryptor != nil {
 		schedOpts = append(schedOpts, scheduler.WithRotationSecretDecryptor(deps.encryptor))
 	}
-	schedOpts = append(schedOpts,
-		scheduler.WithSentryRuntime(cfg.Mode, cfg.DefaultRegion, version),
-		scheduler.WithRecordRetention(record.NewRetention(queries, queries, cfg.AuditRetentionDefaultDays)))
+	schedOpts = append(schedOpts, scheduler.WithSentryRuntime(cfg.Mode, cfg.DefaultRegion, version))
 	purger, closePurger, err := newProjectPurger(ctx, cfg, queries)
 	if err != nil {
 		return err
@@ -1154,9 +1152,12 @@ func newRetention(deps workerRuntimeDeps, purger scheduler.ProjectPurger) *sched
 		Projects:     purger,
 		Connections:  projects.NewConnections(deps.queries),
 		RunDaysLimit: usageRunDaysLimit(deps.usage),
-		Locker:       deps.queries,
-		Metrics:      deps.metrics,
-		Logger:       slog.Default(),
+		Records: record.NewRetention(
+			deps.queries, deps.queries, deps.config.AuditRetentionDefaultDays),
+		RecordsInterval: deps.config.ReaperInterval,
+		Locker:          deps.queries,
+		Metrics:         deps.metrics,
+		Logger:          slog.Default(),
 	})
 }
 

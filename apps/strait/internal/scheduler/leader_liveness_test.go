@@ -45,6 +45,7 @@ var leaderLocks = map[string]int64{
 	"retentionBuffersLockID":           retentionBuffersLockID,
 	"retentionAlertsLockID":            retentionAlertsLockID,
 	"retentionEventsLockID":            retentionEventsLockID,
+	"retentionRecordsLockID":           retentionRecordsLockID,
 }
 
 // A new loop that takes a leader lock has to be added to leaderLocks, so that

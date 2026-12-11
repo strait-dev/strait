@@ -11,10 +11,13 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 // fakeRetentionStore holds the runs each project still has past its retention.
@@ -376,4 +379,90 @@ func TestRetention_DatabaseClock(t *testing.T) {
 		require.ErrorIs(t, err, s.dbErr)
 		assert.Empty(t, s.order, "deletes made on a guess of the time")
 	})
+}
+
+// fakeRecordRetention counts the trims it is asked for.
+type fakeRecordRetention struct {
+	runs    int
+	removed int64
+	err     error
+}
+
+func (f *fakeRecordRetention) Run(context.Context) (int64, error) {
+	f.runs++
+	return f.removed, f.err
+}
+
+func TestRetention_Records(t *testing.T) {
+	t.Parallel()
+	recordsJob := func(t *testing.T, r *Retention) Job {
+		t.Helper()
+		jobs := r.Jobs()
+		job := jobs[len(jobs)-1]
+		require.Equal(t, "retention_records", job.Name)
+		return job
+	}
+
+	t.Run("DUR-375 record retention is a job of its own, under its own lock, only with a Record", func(t *testing.T) {
+		t.Parallel()
+		without := quietRetention(RetentionConfig{}).Jobs()
+		with := quietRetention(RetentionConfig{Records: &fakeRecordRetention{}, RecordsInterval: time.Minute})
+
+		job := recordsJob(t, with)
+		assert.Len(t, with.Jobs(), len(without)+1)
+		assert.Equal(t, retentionRecordsLockID, job.LockID)
+		assert.Equal(t, time.Minute, job.Interval)
+		assert.False(t, job.AtStart)
+	})
+
+	trims := []struct {
+		name    string
+		records *fakeRecordRetention
+		status  string
+	}{
+		{name: "entries removed", records: &fakeRecordRetention{removed: 3}, status: "ok"},
+		{name: "one chain fails", records: &fakeRecordRetention{removed: 1, err: errors.New("trim failed")}, status: "error"},
+	}
+	for _, trim := range trims {
+		t.Run("DUR-375 a record retention pass trims once and counts what it removed: "+trim.name, func(t *testing.T) {
+			t.Parallel()
+			reader := sdkmetric.NewManualReader()
+			meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+			operations, err := meter.Int64Counter("operations")
+			require.NoError(t, err)
+			deleted, err := meter.Int64Counter("deleted")
+			require.NoError(t, err)
+			trimmed, err := meter.Int64Counter("trimmed")
+			require.NoError(t, err)
+			r := quietRetention(RetentionConfig{Records: trim.records, Metrics: &telemetry.Metrics{
+				ReaperOperations: operations, ReaperRecordsDeleted: deleted, AuditRetentionDeleted: trimmed,
+			}})
+
+			err = recordsJob(t, r).RunOnce(context.Background())
+
+			require.ErrorIs(t, err, trim.records.err)
+			assert.Equal(t, 1, trim.records.runs)
+			var data metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(context.Background(), &data))
+			got := map[string]int64{}
+			for _, scope := range data.ScopeMetrics {
+				for _, m := range scope.Metrics {
+					sum, ok := m.Data.(metricdata.Sum[int64])
+					require.True(t, ok)
+					for _, point := range sum.DataPoints {
+						key := m.Name
+						for _, attr := range point.Attributes.ToSlice() {
+							key += " " + string(attr.Key) + "=" + attr.Value.AsString()
+						}
+						got[key] = point.Value
+					}
+				}
+			}
+			assert.Equal(t, map[string]int64{
+				"operations operation=audit_retention status=" + trim.status: 1,
+				"deleted type=audit_events":                                  trim.records.removed,
+				"trimmed":                                                    trim.records.removed,
+			}, got)
+		})
+	}
 }

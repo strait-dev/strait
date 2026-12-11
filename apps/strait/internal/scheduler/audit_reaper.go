@@ -29,18 +29,6 @@ var auditDLQPerEventReclaimTimeout = 10 * time.Second
 // would otherwise hold the whole maintenance cycle. The rows stay for the next pass.
 var auditDLQRetentionTimeout = time.Minute
 
-// RecordRetention trims the oldest Record entries past each project's
-// retention and returns how many it removed.
-type RecordRetention interface {
-	Run(ctx context.Context) (int64, error)
-}
-
-// WithRecordRetention enables Record retention. Nil leaves it off.
-func (r *Reaper) WithRecordRetention(retention RecordRetention) *Reaper {
-	r.recordRetention = retention
-	return r
-}
-
 // WithAuditDLQReclaimBatch sets the maximum number of deadletter events
 // the reclaimer processes per tick. Values <= 0 are ignored so the default
 // remains in effect.
@@ -72,36 +60,6 @@ func (r *Reaper) WithAuditDLQMaxReclaimAttempts(n int) *Reaper {
 		r.auditDLQMaxReclaimAttempts = n
 	}
 	return r
-}
-
-// reapAuditEvents runs Record retention.
-func (r *Reaper) reapAuditEvents(ctx context.Context) {
-	if r.recordRetention == nil {
-		return
-	}
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.reapAuditEvents")
-	defer span.End()
-
-	// A failed chain does not undo the others, so count what was removed first.
-	deleted, err := r.recordRetention.Run(ctx)
-	if deleted > 0 {
-		r.recordDeleted(ctx, "audit_events", deleted)
-		r.recordAuditRetentionDeleted(ctx, deleted)
-	}
-	if err != nil {
-		r.logger.Error("failed to reap audit events", "error", err)
-		r.recordOperation(ctx, "audit_retention", "error")
-		return
-	}
-	r.recordOperation(ctx, "audit_retention", "ok")
-}
-
-// recordAuditRetentionDeleted increments the retention deletion counter.
-func (r *Reaper) recordAuditRetentionDeleted(ctx context.Context, n int64) {
-	if r.metrics == nil || n <= 0 {
-		return
-	}
-	r.metrics.AuditRetentionDeleted.Add(ctx, n, metric.WithAttributes())
 }
 
 // recordReclaimerSuccess increments the reclaimer success counter.
