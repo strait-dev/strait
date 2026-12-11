@@ -235,7 +235,7 @@ func TestPool_WithQueueSize(t *testing.T) {
 
 // The executor claims again when a task finishes, so the slot must read free by then: pond's own
 // counters still include the task there, and a poll that found none free dropped the wake.
-func TestDISP166_ASlotIsFreeWhenItsTaskAsksForMoreWork(t *testing.T) {
+func TestRUNS351_ASlotIsFreeWhenItsTaskAsksForMoreWork(t *testing.T) {
 	t.Parallel()
 	p := NewPool(1)
 
