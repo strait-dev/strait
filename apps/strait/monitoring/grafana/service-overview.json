@@ -104,8 +104,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (queue) (strait_queue_depth)",
-            "legendFormat": "{{queue}} depth",
+            "expr": "max by (status) (strait_queue_depth)",
+            "legendFormat": "{{status}} depth",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

@@ -13,7 +13,7 @@
     },
     "panels": [
       {
-        "title": "Depth by queue",
+        "title": "Depth by status",
         "type": "timeseries",
         "gridPos": {
           "h": 8,
@@ -24,8 +24,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (queue) (strait_queue_depth)",
-            "legendFormat": "{{queue}}",
+            "expr": "max by (status) (strait_queue_depth)",
+            "legendFormat": "{{status}}",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -33,7 +33,7 @@
           },
           {
             "refId": "B",
-            "expr": "sum by (status) (strait_queue_depth_by_status)",
+            "expr": "max by (status) (strait_queue_depth_by_status)",
             "legendFormat": "status {{status}}",
             "datasource": {
               "type": "prometheus",

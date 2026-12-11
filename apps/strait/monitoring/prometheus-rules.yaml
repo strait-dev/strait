@@ -15,7 +15,7 @@ groups:
         expr: sum(rate(strait_http_request_duration_seconds_count{status=~"4..|5.."}[5m]))
 
       - record: strait:queue_depth
-        expr: sum(strait_queue_depth)
+        expr: sum(max by (status) (strait_queue_depth))
 
       - record: strait:pgque_consumer_lag_ticks
         expr: max(strait_queue_pgque_consumer_lag_ticks)
@@ -244,7 +244,7 @@ groups:
     interval: 30s
     rules:
       - alert: StraitQueueDepthHigh
-        expr: max(strait_queue_depth) > 10000
+        expr: max(strait_queue_depth{status="queued"}) > 10000
         for: 5m
         labels:
           app: strait
@@ -253,9 +253,8 @@ groups:
         annotations:
           summary: Strait queue depth is high
           description: |
-            Max queue depth has exceeded 10000 for 5 minutes. The hottest
-            partition is backing up and workers may not be keeping pace
-            with enqueue rate.
+            More than 10000 runs have been queued for 5 minutes. Workers may
+            not be keeping pace with the enqueue rate.
 
       - alert: StraitPgQueConsumerLagHigh
         expr: strait:pgque_consumer_lag_ticks > 30
