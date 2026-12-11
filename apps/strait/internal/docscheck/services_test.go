@@ -23,7 +23,7 @@ var serviceImages = map[string]string{
 	"edoburu/pgbouncer":            "v1.26.1-p0",
 	"grafana/grafana":              "13.4.0",
 	"postgres":                     "19.0-alpine",
-	"prom/prometheus":              "v3.16.0",
+	"prom/prometheus":              "v3.17.0",
 	"redis":                        "8.12.2-alpine",
 	"redis/redisinsight":           "3.10.2",
 }
@@ -38,18 +38,113 @@ var otherReleases = map[string]string{
 var locallyBuiltImages = []string{
 	"${STRAIT_APP_IMAGE:-strait-app-selfhost:local}",
 	"${STRAIT_IMAGE:-strait-selfhost:local}",
+	"strait-app:ci",
 	"strait-dev-local:latest",
+}
+
+// otherImages are started by a command and run no service.
+var otherImages = []string{
+	// Runs the strait binary of the chaos stack.
+	"alpine:3.23",
 }
 
 var (
 	// A reference starts a word, or follows the ":-" of a shell default. A URL
-	// host such as redis://redis:6379 follows a slash or an at sign.
-	serviceRefRE = regexp.MustCompile(`(?:^|:-|[^\w./@:-])(adminer|clickhouse/clickhouse-server|edoburu/pgbouncer|grafana/grafana|postgres|prom/prometheus|redis/redisinsight|redis):(v?\d[\w.-]*|latest)`)
+	// host such as redis://redis:6379 follows a slash or an at sign. A tag is a
+	// release, "latest" or a variant alone, as in redis:alpine.
+	serviceRefRE = regexp.MustCompile(`(?:^|:-|[^\w./@:-])(adminer|clickhouse/clickhouse-server|edoburu/pgbouncer|grafana/grafana|postgres|prom/prometheus|redis/redisinsight|redis):(v?\d[\w.-]*|latest\b|alpine[\d.]*\b|bookworm\b|bullseye\b|trixie\b|slim\b)`)
 	// An image named by a compose file or a workflow service.
 	yamlImageRE = regexp.MustCompile(`(?m)^\s+(?:- )?image:\s*(?:&[\w-]+\s+)?["']?([^"'\s#]+)`)
-	// An image named by Go code that starts a container.
-	goImageRE = regexp.MustCompile(`(?:\b\w*[Ii]mage\w*\s*(?::|=)\s*|\.Run\(ctx,\s*)"([a-z0-9./-]+:[\w.-]+)"`)
+	// An image named by Go code that starts a container: a field or variable that
+	// holds one, or the image argument of a testcontainers Run.
+	goImageRE  = regexp.MustCompile(`\b\w*[Ii]mage\w*\s*[:=]\s*"([a-z0-9./-]+:[\w.-]+)"`)
+	goRunRE    = regexp.MustCompile(`\b(?:tc\w+|testcontainers)\.Run\(\s*[^,]+,\s*"([^"]*)"`)
+	fromLineRE = regexp.MustCompile(`(?m)^FROM\s+(?:--\S+\s+)*(\S+)`)
+	dockerRE   = regexp.MustCompile(`\bdocker\s+(?:container\s+)?(?:run|pull|create)\s+(.*)`)
+	// A word keeps its quoted and substituted parts, as in A="b c".
+	shellWord = regexp.MustCompile(`(?:"[^"]*"|'[^']*'|\$\([^)]*\)|[^\s"'])+`)
 )
+
+// dockerSwitches take no value, so the word after one can be the image.
+var dockerSwitches = []string{"-a", "-d", "-i", "-it", "-q", "-t", "--all-tags", "--init", "--privileged", "--quiet", "--rm"}
+
+// dockerImages is the images the docker run, pull and create commands of a
+// script, workflow or Makefile name. A variable names an image given elsewhere.
+func dockerImages(content string) []string {
+	var images []string
+	for line := range strings.Lines(strings.ReplaceAll(content, "\\\n", " ")) {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		m := dockerRE.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		words := shellWord.FindAllString(m[1], -1)
+		for i := 0; i < len(words); i++ {
+			word := words[i]
+			if strings.HasPrefix(word, "-") {
+				if !slices.Contains(dockerSwitches, word) && !strings.Contains(word, "=") {
+					i++
+				}
+				continue
+			}
+			if word = strings.Trim(word, `"'`); !strings.HasPrefix(word, "$") {
+				images = append(images, word)
+			}
+			break
+		}
+	}
+	return images
+}
+
+// startedImages is every image a file starts a container of, or builds on when
+// that is a service image.
+func startedImages(file, content string) []string {
+	var images []string
+	submatches := func(re *regexp.Regexp) {
+		for _, m := range re.FindAllStringSubmatch(content, -1) {
+			images = append(images, m[1])
+		}
+	}
+	name := filepath.Base(file)
+	switch {
+	case strings.HasPrefix(name, "docker-compose"):
+		submatches(yamlImageRE)
+	case strings.HasPrefix(file, ".github/"):
+		submatches(yamlImageRE)
+		images = append(images, dockerImages(content)...)
+	case name == "Makefile" || filepath.Ext(name) == ".sh":
+		images = append(images, dockerImages(content)...)
+	case filepath.Ext(name) == ".go":
+		submatches(goImageRE)
+		submatches(goRunRE)
+	case strings.HasSuffix(name, "Dockerfile"):
+		// A base image is no service, unless it is one of the listed ones.
+		for _, m := range fromLineRE.FindAllStringSubmatch(content, -1) {
+			ref, _, _ := strings.Cut(m[1], "@")
+			repo, _, _ := strings.Cut(ref, ":")
+			if _, service := serviceImages[repo]; service {
+				images = append(images, ref)
+			}
+		}
+	}
+	return images
+}
+
+// unlistedImages is the images of a file that are not the release this test
+// holds, with the references the file may keep on purpose left out.
+func unlistedImages(file, content string) []string {
+	listed := slices.Concat(locallyBuiltImages, otherImages)
+	for repo, tag := range serviceImages {
+		listed = append(listed, repo+":"+tag)
+	}
+	return slices.DeleteFunc(startedImages(file, content), func(image string) bool {
+		// An alias or an expression names an image listed elsewhere.
+		return strings.HasPrefix(image, "*") || strings.HasPrefix(image, "${{") ||
+			otherReleases[file] == image || slices.Contains(listed, image)
+	})
+}
 
 // Directories the walk leaves out. skippedNames hold dependencies and build
 // output wherever they are. skippedPaths hold the private plan repository,
@@ -151,29 +246,8 @@ func TestTOOL057_ServiceImagesMatchEverywhere(t *testing.T) {
 
 	t.Run("no container starts an image outside the list", func(t *testing.T) {
 		t.Parallel()
-		listed := slices.Clone(locallyBuiltImages)
-		for repo, tag := range serviceImages {
-			listed = append(listed, repo+":"+tag)
-		}
 		for _, file := range serviceFiles(t) {
-			var re *regexp.Regexp
-			switch {
-			case strings.HasPrefix(file, ".github/workflows/"),
-				strings.HasPrefix(filepath.Base(file), "docker-compose"):
-				re = yamlImageRE
-			case filepath.Ext(file) == ".go":
-				re = goImageRE
-			default:
-				continue
-			}
-			for _, m := range re.FindAllStringSubmatch(string(repoFile(t, file)), -1) {
-				image := m[1]
-				// An alias or an expression names an image listed elsewhere.
-				if strings.HasPrefix(image, "*") || strings.HasPrefix(image, "${{") || otherReleases[file] == image {
-					continue
-				}
-				assert.Contains(t, listed, image, file)
-			}
+			assert.Empty(t, unlistedImages(file, string(repoFile(t, file))), file)
 		}
 	})
 
@@ -182,4 +256,64 @@ func TestTOOL057_ServiceImagesMatchEverywhere(t *testing.T) {
 		_, err := os.Stat(filepath.Join("..", "..", "..", "..", ".github", "workflows", "test-postgres18.yml"))
 		assert.ErrorIs(t, err, os.ErrNotExist, "only PostgreSQL 19 is supported")
 	})
+}
+
+func TestImageReferencesThatSlipPastAReleaseList(t *testing.T) {
+	t.Parallel()
+
+	t.Run("TOOL-154 a tag that names a variant and no release is a reference", func(t *testing.T) {
+		t.Parallel()
+		for _, text := range []string{
+			"image: redis:alpine", "docker run redis:alpine3.22", `"postgres:bookworm"`, "grafana/grafana:slim",
+			`tcredis.Run(ctx, "redis:alpine")`,
+		} {
+			assert.Regexp(t, serviceRefRE, text)
+		}
+		// A key or a host and port is no image.
+		for _, text := range []string{"redis://redis:6379", "redis:key", "postgres: the database"} {
+			assert.NotRegexp(t, serviceRefRE, text)
+		}
+	})
+
+	for name, tc := range map[string]struct {
+		file, content string
+		want          []string
+	}{
+		"a workflow run block": {
+			".github/workflows/x.yml",
+			"        run: |\n          docker run -d --name r -p 6379:6379 redis:alpine\n          docker pull postgres\n",
+			[]string{"redis:alpine", "postgres"},
+		},
+		"an action with the image on a continued line": {
+			".github/actions/x/action.yml",
+			"        docker run -d --rm --network n \\\n          -e 'A=b c' \\\n          redis:8 redis-server\n",
+			[]string{"redis:8"},
+		},
+		"a Makefile recipe": {
+			"apps/strait/Makefile",
+			"\tdocker run --rm -v $(VOLUME):/data -e URL=\"postgres://u@h/db\" --entrypoint=sh postgres:18 -c 'true'\n",
+			[]string{"postgres:18"},
+		},
+		"a script": {"scripts/x.sh", "docker create --name x clickhouse/clickhouse-server\n", []string{"clickhouse/clickhouse-server"}},
+		"a Dockerfile built on a service image": {
+			"apps/x/Dockerfile",
+			"FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS b\nFROM redis\nFROM postgres:alpine@sha256:abc\n",
+			[]string{"redis", "postgres:alpine"},
+		},
+		"a testcontainers module run": {
+			"apps/strait/internal/x/x_test.go",
+			"tcredis.Run(context.Background(), \"redis:alpine\")\ntcpostgres.Run(t.Context(),\n\t\"postgres\")\n",
+			[]string{"redis:alpine", "postgres"},
+		},
+		"what may stay": {
+			".github/workflows/x.yml",
+			"    image: redis:8.12.2-alpine\n          docker run -d \"$POSTGRES\"\n          docker run alpine:3.23 true\n          # docker run redis\n          docker rm -f redis\n",
+			[]string{},
+		},
+	} {
+		t.Run("TOOL-154 an unlisted image of "+name, func(t *testing.T) {
+			t.Parallel()
+			assert.ElementsMatch(t, tc.want, unlistedImages(tc.file, tc.content))
+		})
+	}
 }

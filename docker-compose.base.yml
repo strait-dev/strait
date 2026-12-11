@@ -161,7 +161,7 @@ services:
   prometheus:
     profiles: ["observability"]
     container_name: strait-prometheus
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
     command:

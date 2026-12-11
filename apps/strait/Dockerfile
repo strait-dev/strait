@@ -1,7 +1,7 @@
 # Build stage runs on the native runner architecture so Go cross-compiles
 # natively instead of running under QEMU emulation, which is 10-30x slower.
-# Base image pinned to the multi-arch manifest-list digest. Dependabot's
-# docker ecosystem keeps this bumped weekly.
+# Base image pinned to the multi-arch manifest-list digest. The tag follows
+# go.mod; internal/docscheck fails when they differ.
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS builder
 
 RUN apk add --no-cache ca-certificates

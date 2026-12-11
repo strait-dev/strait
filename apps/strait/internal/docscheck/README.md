@@ -63,6 +63,8 @@ reads the module proxy.
   passes, or one that no longer exists, fails.
 - Template headings may have extra headings between them; only their order is checked, and the
   first heading of any level must be `# <package name>`.
+- The image check reads compose files, `.github/`, the Makefile, shell scripts, Dockerfiles and
+  testcontainers calls. A new way to start a container needs a case in `startedImages`.
 - The checks for the latest Go and module releases skip unless `STRAIT_CHECK_LATEST=1`, so a
   release published elsewhere cannot fail an unrelated change.
 
