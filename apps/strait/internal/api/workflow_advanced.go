@@ -7,7 +7,6 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
-	"strait/internal/store"
 	"strait/internal/workflow"
 )
 
@@ -92,13 +91,9 @@ type SimulateWorkflowOutput struct {
 }
 
 func (s *Server) handleSimulateWorkflow(ctx context.Context, input *SimulateWorkflowInput) (*SimulateWorkflowOutput, error) {
-	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		return nil, lookupError(err, store.ErrWorkflowNotFound, "workflow not found", "failed to get workflow")
-	}
-
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 
 	scope, err := requestProjectScope(wf.ProjectID)

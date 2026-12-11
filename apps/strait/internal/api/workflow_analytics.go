@@ -2,14 +2,10 @@ package api
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-
-	"strait/internal/store"
 )
 
 type WorkflowStepDurationsInput struct {
@@ -27,15 +23,8 @@ func (s *Server) handleWorkflowStepDurations(ctx context.Context, input *Workflo
 	if err != nil {
 		return nil, err
 	}
-	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
-	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+	if _, err := s.ownedWorkflow(ctx, input.WorkflowID); err != nil {
+		return nil, err
 	}
 	span.SetAttributes(attribute.String(fieldWorkflowID, input.WorkflowID), attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	backend, err := s.requireAnalytics()

@@ -241,16 +241,9 @@ type GetWorkflowOutput struct {
 }
 
 func (s *Server) handleGetWorkflow(ctx context.Context, input *GetWorkflowInput) (*GetWorkflowOutput, error) {
-	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 
 	scope, err := requestProjectScope(wf.ProjectID)
@@ -328,7 +321,7 @@ type UpdateWorkflowOutput struct {
 }
 
 func (s *Server) handleUpdateWorkflow(ctx context.Context, input *UpdateWorkflowInput) (*UpdateWorkflowOutput, error) {
-	wf, err := s.loadMutableWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		return nil, err
 	}
@@ -410,20 +403,6 @@ func (s *Server) workflowUpdateIsNoop(ctx context.Context, state *updateWorkflow
 		}
 	}
 	return workflowDefinitionUnchanged(&state.before, state.workflow, req.Steps, state.candidateSteps, existing), nil
-}
-
-func (s *Server) loadMutableWorkflow(ctx context.Context, workflowID string) (*domain.Workflow, error) {
-	wf, err := s.tenantWorkflow(ctx, workflowID)
-	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	return wf, nil
 }
 
 func (s *Server) prepareWorkflowStepUpdate(ctx context.Context, state *updateWorkflowState, req updateWorkflowRequest) error {
@@ -639,16 +618,9 @@ type DeleteWorkflowInput struct {
 }
 
 func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflowInput) (*struct{}, error) {
-	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 	if err := s.requireWorkflowEnvironment(ctx, wf.ID); err != nil {
 		return nil, err
@@ -692,19 +664,9 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	}
 
 	workflowID := input.WorkflowID
-	wf, err := s.tenantWorkflow(ctx, workflowID)
+	wf, err := s.ownedWorkflow(ctx, workflowID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-	if wf == nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 	if err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), fieldWorkflow, workflowID); err != nil {
 		return nil, startEnvironmentError(err, "workflow not found")
@@ -789,18 +751,9 @@ func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflow
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-	if wf == nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 
 	if len(req.Steps) == 0 {
@@ -922,18 +875,9 @@ func (s *Server) handleWorkflowGraph(ctx context.Context, input *WorkflowGraphIn
 	workflowID := input.WorkflowID
 	format := strings.ToLower(input.Format)
 
-	wf, err := s.tenantWorkflow(ctx, workflowID)
+	wf, err := s.ownedWorkflow(ctx, workflowID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-	if wf == nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 
 	scope, err := requestProjectScope(wf.ProjectID)
@@ -992,16 +936,9 @@ type CloneWorkflowOutput struct {
 func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowInput) (*CloneWorkflowOutput, error) {
 	sourceID := input.WorkflowID
 
-	sourceWf, err := s.tenantWorkflow(ctx, sourceID)
+	sourceWf, err := s.ownedWorkflow(ctx, sourceID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-
-	if err := requireProjectMatch(ctx, sourceWf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 	if err := s.requireWorkflowEnvironment(ctx, sourceID); err != nil {
 		return nil, err
@@ -1109,7 +1046,7 @@ type GetActiveVersionsOutput struct {
 }
 
 func (s *Server) handleGetActiveVersions(ctx context.Context, input *GetActiveVersionsInput) (*GetActiveVersionsOutput, error) {
-	wf, err := s.loadOwnedWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		return nil, err
 	}

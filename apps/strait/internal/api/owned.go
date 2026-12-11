@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -39,4 +41,18 @@ func (s *Server) ownedJob(ctx context.Context, id string) (*domain.Job, error) {
 		return nil, lookupError(err, store.ErrJobNotFound, "job not found", "failed to get job")
 	}
 	return job, nil
+}
+
+// ownedWorkflow returns the workflow of the caller's project. Workflows belong
+// to the whole project: a handler that acts on one for an environment-bound key
+// also asks what the workflow reaches.
+func (s *Server) ownedWorkflow(ctx context.Context, id string) (*domain.Workflow, error) {
+	wf, err := s.tenantWorkflow(ctx, id)
+	if err != nil {
+		return nil, lookupError(err, store.ErrWorkflowNotFound, "workflow not found", "failed to get workflow")
+	}
+	if wf == nil || requireProjectMatch(ctx, wf.ProjectID) != nil {
+		return nil, huma.Error404NotFound("workflow not found")
+	}
+	return wf, nil
 }

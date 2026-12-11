@@ -19,12 +19,17 @@ import (
 type leakyStore struct {
 	*APIStoreMock
 
-	job *domain.Job
-	err error
+	job      *domain.Job
+	workflow *domain.Workflow
+	err      error
 }
 
 func (s *leakyStore) GetJobScoped(context.Context, store.TenantScope, string) (*domain.Job, error) {
 	return s.job, s.err
+}
+
+func (s *leakyStore) GetWorkflowScoped(context.Context, store.ProjectScope, string) (*domain.Workflow, error) {
+	return s.workflow, s.err
 }
 
 // callerOf is the context of a request of projectID, bound to environmentID when
@@ -95,5 +100,35 @@ func TestOwnedJobRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 
 		assertRefusal(t, err, http.StatusInternalServerError, "failed to get job")
 		assert.ErrorIs(t, err, broken)
+	})
+}
+
+func TestOwnedWorkflowRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
+	t.Parallel()
+	theirs := &domain.Workflow{ID: "workflow-1", ProjectID: "proj-b"}
+
+	for name, row := range map[string]*domain.Workflow{
+		"API-OWN-005 a workflow of another project":             theirs,
+		"API-OWN-005 a read that answered nothing and no error": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, workflow: row}, &mockQueue{}, nil)
+
+			wf, err := srv.ownedWorkflow(callerOf("proj-a", ""), "workflow-1")
+
+			assert.Nil(t, wf)
+			assertRefusal(t, err, http.StatusNotFound, "workflow not found")
+		})
+	}
+
+	t.Run("API-OWN-005 the caller's own workflow, whatever its environment", func(t *testing.T) {
+		t.Parallel()
+		srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, workflow: theirs}, &mockQueue{}, nil)
+
+		wf, err := srv.ownedWorkflow(callerOf("proj-b", "env-staging"), "workflow-1")
+
+		require.NoError(t, err)
+		assert.Equal(t, theirs, wf)
 	})
 }

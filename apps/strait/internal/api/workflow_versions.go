@@ -25,15 +25,9 @@ func (s *Server) handleListWorkflowVersions(ctx context.Context, input *ListWork
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 	scope, err := requestProjectScope(wf.ProjectID)
 	if err != nil {
@@ -46,26 +40,6 @@ func (s *Server) handleListWorkflowVersions(ctx context.Context, input *ListWork
 	return &ListWorkflowVersionsOutput{Body: versions}, nil
 }
 
-// loadOwnedWorkflow loads the workflow and answers 404 when it belongs to
-// another project, so a version or step read never confirms a foreign
-// workflow exists.
-func (s *Server) loadOwnedWorkflow(ctx context.Context, workflowID string) (*domain.Workflow, error) {
-	wf, err := s.tenantWorkflow(ctx, workflowID)
-	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-	if wf == nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	return wf, nil
-}
-
 type GetWorkflowVersionInput struct {
 	WorkflowID string `path:"workflowID"`
 	VersionID  string `path:"versionID"`
@@ -76,7 +50,7 @@ type GetWorkflowVersionOutput struct {
 }
 
 func (s *Server) handleGetWorkflowVersion(ctx context.Context, input *GetWorkflowVersionInput) (*GetWorkflowVersionOutput, error) {
-	wf, err := s.loadOwnedWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +78,7 @@ type ListWorkflowVersionStepsOutput struct {
 }
 
 func (s *Server) handleListWorkflowVersionSteps(ctx context.Context, input *ListWorkflowVersionStepsInput) (*ListWorkflowVersionStepsOutput, error) {
-	wf, err := s.loadOwnedWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
 		return nil, err
 	}
@@ -137,15 +111,9 @@ type WorkflowVersionDiffOutput struct {
 }
 
 func (s *Server) handleWorkflowVersionDiff(ctx context.Context, input *WorkflowVersionDiffInput) (*WorkflowVersionDiffOutput, error) {
-	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 	scope, err := requestProjectScope(wf.ProjectID)
 	if err != nil {
@@ -211,15 +179,9 @@ type WorkflowVersionImpactOutput struct {
 const maxImpactRuns = 500
 
 func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *WorkflowVersionImpactInput) (*WorkflowVersionImpactOutput, error) {
-	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, internalError("failed to get workflow", err)
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 	scope, err := requestProjectScope(wf.ProjectID)
 	if err != nil {

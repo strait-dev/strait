@@ -36,12 +36,9 @@ type ListWorkflowRunsOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListWorkflowRuns(ctx context.Context, input *ListWorkflowRunsInput) (*ListWorkflowRunsOutput, error) {
 	// Verify the parent workflow belongs to the caller's project.
-	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		return nil, lookupError(err, store.ErrWorkflowNotFound, "workflow not found", "failed to get workflow")
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)

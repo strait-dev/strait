@@ -38,7 +38,7 @@ func (s *Server) handleCreateCanaryDeployment(ctx context.Context, input *Create
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	wf, err := s.workflowForCanaryDeployment(ctx, req.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, req.WorkflowID)
 	if err != nil {
 		return nil, err
 	}
@@ -208,23 +208,9 @@ func (s *Server) requireCanaryEnvironment(ctx context.Context, workflowID string
 
 // canaryScope is the project of a workflow the caller may reach.
 func (s *Server) canaryScope(ctx context.Context, workflowID string) (store.ProjectScope, error) {
-	wf, err := s.workflowForCanaryDeployment(ctx, workflowID)
+	wf, err := s.ownedWorkflow(ctx, workflowID)
 	if err != nil {
 		return store.ProjectScope{}, err
 	}
 	return requestProjectScope(wf.ProjectID)
-}
-
-func (s *Server) workflowForCanaryDeployment(ctx context.Context, workflowID string) (*domain.Workflow, error) {
-	wf, err := s.tenantWorkflow(ctx, workflowID)
-	if err != nil {
-		return nil, lookupError(err, store.ErrWorkflowNotFound, "workflow not found", "failed to get workflow")
-	}
-	if wf == nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	return wf, nil
 }
