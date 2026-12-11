@@ -316,13 +316,13 @@ func (s *StepCallback) acceptsEmit(trigger *domain.EventTrigger, output json.Raw
 
 func approvalAuditActor(actor string) (string, string) {
 	if actor == "" {
-		return "system", "system"
+		return actorSystem, actorSystem
 	}
-	if actor == "system" {
-		return actor, "system"
+	if actor == actorSystem {
+		return actor, actorSystem
 	}
 	if strings.HasPrefix(actor, "system:") {
-		return actor, "system"
+		return actor, actorSystem
 	}
 	if strings.HasPrefix(actor, "apikey:") {
 		return actor, "api_key"
@@ -345,11 +345,11 @@ func (s *StepCallback) emitApprovalAuditEvent(
 	}
 
 	details := map[string]any{
-		"workflow_run_id": wfRun.ID,
-		"workflow_id":     wfRun.WorkflowID,
-		"step_ref":        stepRun.StepRef,
-		"step_run_id":     stepRun.ID,
-		"decision":        decision,
+		keyWorkflowRunID: wfRun.ID,
+		keyWorkflowID:    wfRun.WorkflowID,
+		keyStepRef:       stepRun.StepRef,
+		keyStepRunID:     stepRun.ID,
+		keyDecision:      decision,
 	}
 	if reason != "" {
 		details["reason"] = reason
@@ -430,7 +430,7 @@ func (s *StepCallback) jobStepEnd(wc *wfCtx, run *domain.JobRun, stepRun *domain
 	if out, ok := fields["output"].(json.RawMessage); ok {
 		stepRun.Output = out
 	}
-	if stepErr, ok := fields["error"].(string); ok {
+	if stepErr, ok := fields[fieldError].(string); ok {
 		stepRun.Error = stepErr
 	}
 
@@ -468,8 +468,8 @@ func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *d
 
 	if status == domain.CompensationFailed {
 		if err := s.setWorkflowRunStatus(ctx, run.ProjectID, compRun.WorkflowRunID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
-			"finished_at": finishedAt,
-			"error":       errMsg,
+			fieldFinishedAt: finishedAt,
+			fieldError:      errMsg,
 		}); err != nil {
 			return true, fmt.Errorf("mark workflow compensation failed: %w", err)
 		}
@@ -486,7 +486,7 @@ func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *d
 	}
 	if remaining == 0 {
 		if err := s.setWorkflowRunStatus(ctx, run.ProjectID, compRun.WorkflowRunID, domain.WfStatusCompensating, domain.WfStatusCompensated, map[string]any{
-			"finished_at": finishedAt,
+			fieldFinishedAt: finishedAt,
 		}); err != nil {
 			return true, fmt.Errorf("mark workflow compensated: %w", err)
 		}
@@ -619,16 +619,16 @@ func mapRunStatusToStepStatus(run *domain.JobRun) (domain.StepRunStatus, map[str
 		return domain.StepCanceled, fields
 	case domain.RunStateFailed, domain.RunStateDeadLetter, domain.RunStateTimedOut, domain.RunStateExpired:
 		if run.Error != "" {
-			fields["error"] = run.Error
+			fields[fieldError] = run.Error
 		} else {
-			fields["error"] = fmt.Sprintf("job run ended with status %s", run.Status)
+			fields[fieldError] = fmt.Sprintf("job run ended with status %s", run.Status)
 		}
 		return domain.StepFailed, fields
 	default:
 		if run.Error != "" {
-			fields["error"] = run.Error
+			fields[fieldError] = run.Error
 		} else {
-			fields["error"] = fmt.Sprintf("job run ended with unexpected status %s", run.Status)
+			fields[fieldError] = fmt.Sprintf("job run ended with unexpected status %s", run.Status)
 		}
 		return domain.StepFailed, fields
 	}

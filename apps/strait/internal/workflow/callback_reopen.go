@@ -144,7 +144,7 @@ func (s *StepCallback) ReopenSteps(ctx context.Context, workflowRunID string, st
 
 		if domain.ReopensWorkflowRun(status) {
 			if err := s.setWorkflowRunStatus(ctx, wc.run.ProjectID, wc.run.ID, status, domain.WfStatusRunning,
-				map[string]any{"finished_at": nil, "error": nil}); err != nil {
+				map[string]any{fieldFinishedAt: nil, fieldError: nil}); err != nil {
 				return fmt.Errorf("reopen workflow run: %w", err)
 			}
 			wc.run.Status = domain.WfStatusRunning

@@ -330,8 +330,8 @@ func (d *TimerDriver) timeOutWaits(ctx context.Context, q *store.Queries, ids []
 		now := time.Now()
 		crashpoint.Hit(crashpoint.TimersBeforeWaitedRunTimeout)
 		if err := q.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateTimedOut, map[string]any{
-			"finished_at": now,
-			"error":       "event trigger timed out",
+			fieldFinishedAt: now,
+			fieldError:      "event trigger timed out",
 		}); err != nil {
 			return fmt.Errorf("time out waiting run: %w", err)
 		}
@@ -381,7 +381,7 @@ func (d *TimerDriver) timeOutRuns(ctx context.Context, q *store.Queries, ids []s
 		}
 		moves = append(moves, store.RunMove{
 			RunID: run.ID, From: run.Status, To: domain.RunStateTimedOut,
-			Fields: map[string]any{"finished_at": now, "next_retry_at": nil, "error": "run timeout exceeded"},
+			Fields: map[string]any{fieldFinishedAt: now, "next_retry_at": nil, fieldError: "run timeout exceeded"},
 		})
 		parents = append(parents, run.ID)
 		ending = append(ending, run)
@@ -515,11 +515,11 @@ func (d *TimerDriver) approvalExpired(ctx context.Context, approval *domain.Work
 		d.logger.Warn("failed to get pipeline run for approval notification", "workflow_run_id", approval.WorkflowRunID, "error", err)
 	} else {
 		d.callback.engine.enqueueApprovalNotification(ctx, run, domain.NotificationEventApprovalExpired, map[string]any{
-			"approval_id":     approval.ID,
-			"workflow_run_id": approval.WorkflowRunID,
-			"workflow_id":     run.WorkflowID,
-			"step_run_id":     approval.WorkflowStepRunID,
-			"expired_at":      now,
+			keyApprovalID:    approval.ID,
+			keyWorkflowRunID: approval.WorkflowRunID,
+			keyWorkflowID:    run.WorkflowID,
+			keyStepRunID:     approval.WorkflowStepRunID,
+			"expired_at":     now,
 		})
 	}
 }

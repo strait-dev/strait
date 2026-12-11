@@ -209,9 +209,9 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 	}
 
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.state", "workflow retry started", map[string]any{
-		"workflow_id":              wfRun.WorkflowID,
-		"workflow_run_id":          wfRun.ID,
-		"project_id":               wfRun.ProjectID,
+		keyWorkflowID:              wfRun.WorkflowID,
+		keyWorkflowRunID:           wfRun.ID,
+		keyProjectID:               wfRun.ProjectID,
 		"original_workflow_run_id": originalRunID,
 		"root_count":               readyCount,
 	})

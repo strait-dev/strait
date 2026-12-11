@@ -134,7 +134,7 @@ func evaluateConditionResult(cond gjson.Result, stepStatuses map[string]domain.S
 		return evaluateAllOfCondition(cond, stepStatuses)
 	case "any_of":
 		return evaluateAnyOfCondition(cond, stepStatuses)
-	case "eq", "ne", "gt", "gte", "lt", "lte", "contains", "in", "regex":
+	case "eq", "ne", "gt", conditionGTE, "lt", "lte", conditionContains, "in", conditionRegex:
 		return evaluateBinaryCondition(condType, cond, stepStatuses)
 	case "exists":
 		return evaluateExistsCondition(cond, stepStatuses)
@@ -309,13 +309,13 @@ func evaluateBinaryCondition(
 		return fmt.Sprint(left) == fmt.Sprint(right), nil
 	case "ne":
 		return fmt.Sprint(left) != fmt.Sprint(right), nil
-	case "gt", "gte", "lt", "lte":
+	case "gt", conditionGTE, "lt", "lte":
 		return evaluateNumericCondition(condType, left, right)
-	case "contains":
+	case conditionContains:
 		return strings.Contains(fmt.Sprint(left), fmt.Sprint(right)), nil
 	case "in":
 		return evaluateInCondition(left, right)
-	case "regex":
+	case conditionRegex:
 		return evaluateRegexCondition(fmt.Sprint(left), fmt.Sprint(right))
 	default:
 		return false, nil
@@ -331,7 +331,7 @@ func evaluateNumericCondition(condType string, left, right any) (bool, error) {
 	switch condType {
 	case "gt":
 		return lf > rf, nil
-	case "gte":
+	case conditionGTE:
 		return lf >= rf, nil
 	case "lt":
 		return lf < rf, nil
@@ -385,7 +385,7 @@ func evaluateFastStringBinaryCondition(
 	stepStatuses map[string]domain.StepRunStatus,
 ) (bool, bool, error) {
 	switch condType {
-	case "eq", "ne", "contains", "regex":
+	case "eq", "ne", conditionContains, conditionRegex:
 	default:
 		return false, false, nil
 	}
@@ -404,7 +404,7 @@ func evaluateFastStringBinaryCondition(
 		return left == right, true, nil
 	case "ne":
 		return left != right, true, nil
-	case "contains":
+	case conditionContains:
 		return strings.Contains(left, right), true, nil
 	default:
 		matched, err := evaluateRegexCondition(left, right)

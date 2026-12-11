@@ -61,13 +61,13 @@ func (e *WorkflowEngine) startStep(
 	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.startStep")
 	defer span.End()
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step starting", map[string]any{
-		"workflow_id":      wfRun.WorkflowID,
-		"workflow_run_id":  wfRun.ID,
+		keyWorkflowID:      wfRun.WorkflowID,
+		keyWorkflowRunID:   wfRun.ID,
 		"workflow_step_id": step.ID,
-		"step_run_id":      stepRun.ID,
-		"step_ref":         step.StepRef,
+		keyStepRunID:       stepRun.ID,
+		keyStepRef:         step.StepRef,
 		"step_type":        string(step.StepType),
-		"project_id":       wfRun.ProjectID,
+		keyProjectID:       wfRun.ProjectID,
 		"job_id":           step.JobID,
 	})
 
@@ -108,11 +108,11 @@ func (e *WorkflowEngine) waitFor(
 	stepRun.Status = domain.StepWaiting
 	stepRun.StartedAt = &now
 	data := map[string]any{
-		"workflow_run_id": wfRun.ID,
-		"step_run_id":     stepRun.ID,
-		"step_ref":        step.StepRef,
-		"step_type":       string(step.StepType),
-		"project_id":      wfRun.ProjectID,
+		keyWorkflowRunID: wfRun.ID,
+		keyStepRunID:     stepRun.ID,
+		keyStepRef:       step.StepRef,
+		"step_type":      string(step.StepType),
+		keyProjectID:     wfRun.ProjectID,
 	}
 	maps.Copy(data, detail)
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", data)
@@ -383,12 +383,12 @@ func (e *WorkflowEngine) markStarted(ctx context.Context, starts []jobStepStart,
 		start.stepRun.StartedAt = &now
 		start.stepRun.JobRunID = start.run.ID
 		telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step enqueued", map[string]any{
-			"workflow_run_id": start.wfRun.ID,
-			"step_run_id":     start.stepRun.ID,
-			"step_ref":        start.step.StepRef,
-			"project_id":      start.wfRun.ProjectID,
-			"job_id":          start.step.JobID,
-			"job_run_id":      start.run.ID,
+			keyWorkflowRunID: start.wfRun.ID,
+			keyStepRunID:     start.stepRun.ID,
+			keyStepRef:       start.step.StepRef,
+			keyProjectID:     start.wfRun.ProjectID,
+			"job_id":         start.step.JobID,
+			"job_run_id":     start.run.ID,
 		})
 	}
 }
@@ -442,17 +442,17 @@ func (e *WorkflowEngine) startSubWorkflowStep(
 		return fmt.Errorf("sub-workflow nesting depth %d exceeds max allowed %d for step %s", currentDepth, maxDepth, step.StepRef)
 	}
 
-	if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepRunning, map[string]any{"started_at": now}); err != nil {
+	if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepRunning, map[string]any{fieldStartedAt: now}); err != nil {
 		return fmt.Errorf("set sub-workflow step running: %w", err)
 	}
 	e.afterTransition(ctx, stepRun.Status, domain.StepRunning)
 	stepRun.Status = domain.StepRunning
 	stepRun.StartedAt = &now
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow subworkflow step running", map[string]any{
-		"workflow_run_id":   wfRun.ID,
-		"step_run_id":       stepRun.ID,
-		"step_ref":          step.StepRef,
-		"project_id":        wfRun.ProjectID,
+		keyWorkflowRunID:    wfRun.ID,
+		keyStepRunID:        stepRun.ID,
+		keyStepRef:          step.StepRef,
+		keyProjectID:        wfRun.ProjectID,
 		"sub_workflow_id":   step.SubWorkflowID,
 		"max_nesting_depth": maxDepth,
 	})
@@ -475,9 +475,9 @@ func (e *WorkflowEngine) startSubWorkflowStep(
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.state", "subworkflow triggered", map[string]any{
 		"parent_workflow_run_id": wfRun.ID,
 		"child_workflow_run_id":  childRun.ID,
-		"step_run_id":            stepRun.ID,
-		"step_ref":               step.StepRef,
-		"project_id":             wfRun.ProjectID,
+		keyStepRunID:             stepRun.ID,
+		keyStepRef:               step.StepRef,
+		keyProjectID:             wfRun.ProjectID,
 		"nesting_depth":          currentDepth + 1,
 	})
 
@@ -531,7 +531,7 @@ func (e *WorkflowEngine) startWaitForEventStep(
 		FilterExpr:        step.EventFilterExpr,
 	}
 
-	detail := map[string]any{"timeout_secs": timeoutSecs, "expires_at": expiresAt.Format(time.RFC3339)}
+	detail := map[string]any{"timeout_secs": timeoutSecs, keyExpiresAt: expiresAt.Format(time.RFC3339)}
 	err = e.waitFor(ctx, stepRun, step, wfRun, now, detail, func(ctx context.Context) error {
 		// The trigger goes first, so a key that cannot be taken leaves the step as it was.
 		if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
@@ -540,7 +540,7 @@ func (e *WorkflowEngine) startWaitForEventStep(
 			}
 			return fmt.Errorf("create event trigger for step %s: %w", step.StepRef, err)
 		}
-		if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
+		if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{fieldStartedAt: now}); err != nil {
 			return fmt.Errorf("set wait_for_event step waiting: %w", err)
 		}
 		e.after(ctx, func(ctx context.Context) { e.recordEventTriggerCreated(ctx, trigger) })
@@ -597,13 +597,13 @@ func (e *WorkflowEngine) startSleepStep(
 		ExpiresAt:         expiresAt,
 	}
 
-	detail := map[string]any{"duration_secs": durationSecs, "expires_at": expiresAt.Format(time.RFC3339)}
+	detail := map[string]any{"duration_secs": durationSecs, keyExpiresAt: expiresAt.Format(time.RFC3339)}
 	err = e.waitFor(ctx, stepRun, step, wfRun, now, detail, func(ctx context.Context) error {
 		// The trigger goes first, so one that cannot be written leaves the step as it was.
 		if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
 			return fmt.Errorf("create sleep trigger for step %s: %w", step.StepRef, err)
 		}
-		if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
+		if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{fieldStartedAt: now}); err != nil {
 			return fmt.Errorf("set sleep step waiting: %w", err)
 		}
 		e.after(ctx, func(ctx context.Context) { e.recordEventTriggerCreated(ctx, trigger) })
@@ -783,12 +783,12 @@ func (e *WorkflowEngine) enqueueApprovalNotifications(
 	wfRun *domain.WorkflowRun,
 ) {
 	e.enqueueApprovalNotification(ctx, wfRun, domain.NotificationEventApprovalRequested, map[string]any{
-		"approval_id":     approval.ID,
-		"workflow_run_id": wfRun.ID,
-		"workflow_id":     wfRun.WorkflowID,
-		"step_ref":        stepRun.StepRef,
-		"approvers":       approval.Approvers,
-		"requested_at":    approval.RequestedAt,
-		"expires_at":      approval.ExpiresAt,
+		keyApprovalID:    approval.ID,
+		keyWorkflowRunID: wfRun.ID,
+		keyWorkflowID:    wfRun.WorkflowID,
+		keyStepRef:       stepRun.StepRef,
+		"approvers":      approval.Approvers,
+		"requested_at":   approval.RequestedAt,
+		keyExpiresAt:     approval.ExpiresAt,
 	})
 }

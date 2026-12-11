@@ -125,7 +125,7 @@ func BuildDebugView(
 			ds.StepType = string(step.StepType)
 			ds.DependsOn = step.DependsOn
 			if ds.StepType == "" {
-				ds.StepType = "job"
+				ds.StepType = string(domain.WorkflowStepTypeJob)
 			}
 		}
 

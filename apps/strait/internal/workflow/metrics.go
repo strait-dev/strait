@@ -139,22 +139,23 @@ func recordWorkflowActiveRunDelta(ctx context.Context, delta int64) {
 
 func normalizeWorkflowStepKind(kind string) string {
 	switch kind {
-	case "job", "approval", "sub_workflow", "wait_for_event", "sleep":
+	case string(domain.WorkflowStepTypeJob), string(domain.WorkflowStepTypeApproval), string(domain.WorkflowStepTypeSubWorkflow),
+		string(domain.WorkflowStepTypeWaitForEvent), string(domain.WorkflowStepTypeSleep):
 		return kind
 	case "":
-		return "unknown"
+		return labelUnknown
 	default:
-		return "unknown"
+		return labelUnknown
 	}
 }
 
 func workflowStepKind(wc *wfCtx, stepRun *domain.WorkflowStepRun) string {
 	if wc == nil || stepRun == nil {
-		return "unknown"
+		return labelUnknown
 	}
 	step, ok := wc.stepByRef[stepRun.StepRef]
 	if !ok {
-		return "unknown"
+		return labelUnknown
 	}
 	return string(step.StepType)
 }
@@ -170,6 +171,6 @@ func workflowStepOutcome(status domain.StepRunStatus) string {
 	case domain.StepCanceled:
 		return "canceled"
 	default:
-		return "unknown"
+		return labelUnknown
 	}
 }

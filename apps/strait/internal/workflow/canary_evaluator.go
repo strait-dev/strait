@@ -113,7 +113,7 @@ func (e *CanaryEvaluator) evaluate(ctx context.Context, canary domain.CanaryDepl
 // was decided on.
 func canaryMoveEntry(canary domain.CanaryDeployment, action string, trafficPct int, health domain.CanaryTargetHealth) (domain.AuditEvent, error) {
 	details, err := json.Marshal(map[string]any{
-		"workflow_id":      canary.WorkflowID,
+		keyWorkflowID:      canary.WorkflowID,
 		"traffic_pct":      trafficPct,
 		"target_runs":      health.Runs,
 		"failure_rate_pct": health.FailureRatePct,
@@ -124,8 +124,8 @@ func canaryMoveEntry(canary domain.CanaryDeployment, action string, trafficPct i
 	}
 	return domain.AuditEvent{
 		ProjectID:    canary.ProjectID,
-		ActorID:      "system",
-		ActorType:    "system",
+		ActorID:      actorSystem,
+		ActorType:    actorSystem,
 		Action:       action,
 		ResourceType: "canary_deployment",
 		ResourceID:   canary.ID,

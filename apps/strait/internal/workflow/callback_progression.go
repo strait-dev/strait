@@ -75,7 +75,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 
 	now := time.Now()
 	if hasBlockingFailedStep(wc.steps, summary.FailedStepRefs) {
-		if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{"finished_at": now}); err != nil {
+		if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{fieldFinishedAt: now}); err != nil {
 			return fmt.Errorf("mark workflow run failed: %w", err)
 		}
 		s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, -1) })
@@ -91,7 +91,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 		return nil
 	}
 
-	if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusCompleted, map[string]any{"finished_at": now}); err != nil {
+	if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusCompleted, map[string]any{fieldFinishedAt: now}); err != nil {
 		return fmt.Errorf("mark workflow run completed: %w", err)
 	}
 	s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, -1) })
@@ -357,7 +357,7 @@ func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, 
 	// The step moves from the status this call read. A skip, a timeout, or a
 	// second approval that moved it first makes this a conflict, not an
 	// overwrite, so the step's dependents are started once.
-	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, domain.StepCompleted, map[string]any{"finished_at": now}); err != nil {
+	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, domain.StepCompleted, map[string]any{fieldFinishedAt: now}); err != nil {
 		return fmt.Errorf("complete approval step run: %w", stepMovedError(stepRef, err))
 	}
 	previous, startedAt := stepRun.Status, stepRun.StartedAt
@@ -381,13 +381,13 @@ func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, 
 	s.emitApprovalAuditEvent(ctx, wc.run, stepRun, approval, approver, "workflow.step.approved", "approved", "")
 
 	s.notifyApprovalDecided(ctx, wc.run, map[string]any{
-		"approval_id":     approval.ID,
-		"decision":        "approved",
-		"workflow_run_id": wc.run.ID,
-		"workflow_id":     wc.run.WorkflowID,
-		"step_ref":        stepRun.StepRef,
-		"approved_by":     approver,
-		"approved_at":     now,
+		keyApprovalID:    approval.ID,
+		keyDecision:      "approved",
+		keyWorkflowRunID: wc.run.ID,
+		keyWorkflowID:    wc.run.WorkflowID,
+		keyStepRef:       stepRun.StepRef,
+		"approved_by":    approver,
+		"approved_at":    now,
 	})
 
 	if err := s.finishSteps(ctx, []finishedStep{{wc: wc, step: *stepRun, from: stepRun.Status}}); err != nil {
@@ -457,20 +457,20 @@ func (s *StepCallback) skipStep(ctx context.Context, workflowRunID, stepRef, rea
 		}
 		s.emitApprovalAuditEvent(ctx, wc.run, stepRun, approval, actor, "workflow.step.rejected", "rejected", reason)
 		s.notifyApprovalDecided(ctx, wc.run, map[string]any{
-			"approval_id":     approval.ID,
-			"decision":        "rejected",
-			"workflow_run_id": wc.run.ID,
-			"workflow_id":     wc.run.WorkflowID,
-			"step_ref":        stepRun.StepRef,
-			"rejected_by":     rejectedBy,
-			"rejected_at":     now,
-			"reason":          reason,
+			keyApprovalID:    approval.ID,
+			keyDecision:      "rejected",
+			keyWorkflowRunID: wc.run.ID,
+			keyWorkflowID:    wc.run.WorkflowID,
+			keyStepRef:       stepRun.StepRef,
+			"rejected_by":    rejectedBy,
+			"rejected_at":    now,
+			"reason":         reason,
 		})
 	}
 
-	fields := map[string]any{"finished_at": now}
+	fields := map[string]any{fieldFinishedAt: now}
 	if reason != "" {
-		fields["error"] = reason
+		fields[fieldError] = reason
 	}
 	if err := s.store.UpdateStepRunStatusFrom(ctx, stepRun.ID, stepRun.Status, domain.StepSkipped, fields); err != nil {
 		return fmt.Errorf("skip step: %w", stepMovedError(stepRef, err))
@@ -515,7 +515,7 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, workflowRunID, ste
 	}
 
 	now := time.Now()
-	fields := map[string]any{"finished_at": now}
+	fields := map[string]any{fieldFinishedAt: now}
 	if len(result) > 0 {
 		fields["output"] = result
 	}
@@ -625,7 +625,7 @@ func (s *StepCallback) ReconcileWorkflowRun(ctx context.Context, workflowRunID s
 
 func effectiveResourceClass(v string) string {
 	if v == "" {
-		return "small"
+		return defaultResourceClass
 	}
 	return v
 }
@@ -638,9 +638,9 @@ func hasResourceClassCapacity(running map[string]int, class string) bool {
 		limit = 20
 	case "large":
 		limit = 5
-	case "small":
+	case defaultResourceClass:
 	default:
-		resolved = "small"
+		resolved = defaultResourceClass
 	}
 	return running[resolved] < limit
 }

@@ -18,7 +18,7 @@ func (s *StepCallback) failWorkflowAndCancel(ctx context.Context, wfRun *domain.
 	// nothing to resume.
 	if wfRun.Status == domain.WfStatusRunning || wfRun.Status == domain.WfStatusPaused {
 		now := time.Now()
-		if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{"error": stepRun.Error, "finished_at": now}); err != nil {
+		if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{fieldError: stepRun.Error, fieldFinishedAt: now}); err != nil {
 			return fmt.Errorf("mark workflow failed: %w", err)
 		}
 		s.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, -1) })

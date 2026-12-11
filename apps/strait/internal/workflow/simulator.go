@@ -117,7 +117,7 @@ func SimulateWorkflow(
 		}
 
 		if simStep.StepType == "" {
-			simStep.StepType = "job"
+			simStep.StepType = string(domain.WorkflowStepTypeJob)
 		}
 
 		// Cost estimate.
@@ -215,7 +215,7 @@ func buildSimulationDAG(steps []domain.WorkflowStep, groups []int) SimulationDAG
 	for i, s := range steps {
 		stepType := string(s.StepType)
 		if stepType == "" {
-			stepType = "job"
+			stepType = string(domain.WorkflowStepTypeJob)
 		}
 		dag.Nodes[i] = DAGNode{
 			ID:       s.StepRef,

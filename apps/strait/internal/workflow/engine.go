@@ -192,8 +192,8 @@ func (e *WorkflowEngine) triggerWorkflowInternal(
 	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.TriggerWorkflow")
 	defer span.End()
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.state", "workflow trigger requested", map[string]any{
-		"workflow_id":            workflowID,
-		"project_id":             projectID,
+		keyWorkflowID:            workflowID,
+		keyProjectID:             projectID,
 		"triggered_by":           triggeredBy,
 		"parent_workflow_run_id": parentWorkflowRunID,
 		"parent_step_run_id":     parentStepRunID,
@@ -205,13 +205,13 @@ func (e *WorkflowEngine) triggerWorkflowInternal(
 
 	wf, projectID, skipIfRunning, err := e.loadRunnableWorkflow(ctx, workflowID, projectID)
 	if err != nil {
-		triggerStatus = "error"
+		triggerStatus = outcomeError
 		return nil, err
 	}
 
 	prepared, err := e.prepareWorkflowTrigger(ctx, wf, workflowID, stepOverrides)
 	if err != nil {
-		triggerStatus = "error"
+		triggerStatus = outcomeError
 		return nil, err
 	}
 
@@ -229,12 +229,12 @@ func (e *WorkflowEngine) triggerWorkflowInternal(
 		workflowRunLimit(wf, triggeredBy, skipIfRunning),
 	)
 	if err != nil {
-		triggerStatus = "error"
+		triggerStatus = outcomeError
 		return nil, err
 	}
 
 	if err := e.startFirstSteps(ctx, wfRun, prepared.steps, stepRuns); err != nil {
-		triggerStatus = "error"
+		triggerStatus = outcomeError
 		return nil, err
 	}
 
@@ -344,12 +344,12 @@ func (e *WorkflowEngine) createRunnableWorkflowRun(
 	wfRun.StartedAt = &now
 	e.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, 1) })
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.state", "workflow run started", map[string]any{
-		"workflow_id":     wfRun.WorkflowID,
-		"workflow_run_id": wfRun.ID,
-		"project_id":      wfRun.ProjectID,
-		"version":         wfRun.WorkflowVersion,
-		"step_count":      len(stepRuns),
-		"root_count":      lo.CountBy(prepared.steps, func(step domain.WorkflowStep) bool { return len(step.DependsOn) == 0 }),
+		keyWorkflowID:    wfRun.WorkflowID,
+		keyWorkflowRunID: wfRun.ID,
+		keyProjectID:     wfRun.ProjectID,
+		"version":        wfRun.WorkflowVersion,
+		"step_count":     len(stepRuns),
+		"root_count":     lo.CountBy(prepared.steps, func(step domain.WorkflowStep) bool { return len(step.DependsOn) == 0 }),
 	})
 	return wfRun, stepRuns, nil
 }

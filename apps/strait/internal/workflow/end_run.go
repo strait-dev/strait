@@ -44,8 +44,8 @@ func closeRun(ctx context.Context, w runCloser, run domain.WorkflowRun, end doma
 	}
 	from, now := run.Status, time.Now()
 	if err := w.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, from, end.Status, map[string]any{
-		"finished_at": now,
-		"error":       end.Error,
+		fieldFinishedAt: now,
+		fieldError:      end.Error,
 	}); err != nil {
 		return closedRun{}, fmt.Errorf("end pipeline run: %w", err)
 	}
