@@ -209,6 +209,9 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 	}
 
 	deliveries := anomalyDeliveries(projectIDs, channelsByProject, alert)
+	if len(deliveries) == 0 {
+		return
+	}
 	for i, err := range fanout.Notifications(ctx, am.store, deliveries) {
 		if err != nil {
 			am.logger.Warn("anomaly monitor: failed to create notification delivery",

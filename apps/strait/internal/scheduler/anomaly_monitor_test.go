@@ -953,7 +953,9 @@ func TestAnomalyMonitor_ReportedCostSpike(t *testing.T) {
 	assert.Equal(t, "spend", kind(deliveries[1]))
 }
 
-func TestAnomalyMonitor_NoChannels_StillLogs(t *testing.T) {
+// An alert that no channel hears returns before the fan-out, which is also what
+// lets nilaway see that the delivery list it indexes is never nil.
+func TestAnomalyMonitor_NoChannels_WritesNoDelivery_TOOL180(t *testing.T) {
 	t.Parallel()
 
 	deliveryCalled := false
