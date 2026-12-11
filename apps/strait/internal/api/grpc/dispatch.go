@@ -46,13 +46,13 @@ type WorkerDispatcher struct {
 const defaultCancelEnqueueTimeout = 5 * time.Second
 
 type SecretDecryptor interface {
-	Decrypt([]byte) ([]byte, error)
+	Decrypt(ciphertext []byte) ([]byte, error)
 }
 
 type workerDispatchQueries interface {
-	CreateWorkerTask(context.Context, *domain.WorkerTask) error
+	CreateWorkerTask(ctx context.Context, task *domain.WorkerTask) error
 	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
-	UpdateWorkerTaskStatus(context.Context, string, domain.WorkerTaskStatus) error
+	UpdateWorkerTaskStatus(ctx context.Context, taskID string, status domain.WorkerTaskStatus) error
 }
 
 // ResultChannelRegistry manages per-run result channels shared between the
