@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"strait/internal/dispatch"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -18,10 +19,11 @@ func (e *Executor) handleWorkerDispatchResult(
 	policy executionPolicy,
 	result workertask.Result,
 ) workerDispatchOutcome {
-	if taskStatus, transitioned := e.applyWorkerRunResult(ctx, run, job, policy, result); transitioned {
+	checked := checkedAgainst(result, job.ResultSchema)
+	if taskStatus, transitioned := e.applyWorkerRunResult(ctx, run, job, policy, checked); transitioned {
 		e.completeWorkerTask(ctx, result, taskStatus)
 	}
-	if !result.Succeeded() {
+	if !checked.Succeeded() {
 		recordWorkerRetry(ctx, workerRetryReasonWorkerFailure)
 		return workerDispatchOutcomeError
 	}
@@ -46,7 +48,7 @@ func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, runID, status, e
 	}
 
 	policy := defaultExecutionPolicy(job).forRun(run)
-	runResult := workertask.Result{Status: status, Error: errorMessage, Output: output}
+	runResult := checkedAgainst(workertask.Result{Status: status, Error: errorMessage, Output: output}, job.ResultSchema)
 	if run.Status == domain.RunStateCanceled || run.Status == domain.RunStateTimedOut {
 		return e.keepLateWorkerResult(ctx, run, runResult), nil
 	}
@@ -97,4 +99,16 @@ func (e *Executor) completeWorkerTask(ctx context.Context, result workertask.Res
 			"error", err,
 		)
 	}
+}
+
+// checkedAgainst turns a success whose output the job's result schema rejects
+// into a failure, as dispatch.Call does for an HTTP answer.
+func checkedAgainst(r workertask.Result, schema json.RawMessage) workertask.Result {
+	if !r.Succeeded() {
+		return r
+	}
+	if err := dispatch.CheckResult(r.Output, schema); err != nil {
+		return workertask.Result{AssignmentID: r.AssignmentID, Status: string(domain.RunStateFailed), Error: err.Error()}
+	}
+	return r
 }

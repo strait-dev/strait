@@ -73,13 +73,23 @@ func Call(ctx context.Context, target Target, payload []byte, opts Options) (Res
 		return result, err
 	}
 
-	if len(opts.ResultSchema) > 0 && len(result.Output) > 0 {
-		if schemaErr := domain.ValidateJSONSchema(result.Output, opts.ResultSchema); schemaErr != nil {
-			result.Output = nil
-			return result, fmt.Errorf("%w: %w", ErrBadResult, schemaErr)
-		}
+	if err := CheckResult(result.Output, opts.ResultSchema); err != nil {
+		result.Output = nil
+		return result, err
 	}
 	return result, nil
+}
+
+// CheckResult returns ErrBadResult for an output that schema rejects. An empty
+// schema or output passes.
+func CheckResult(output, schema json.RawMessage) error {
+	if len(schema) == 0 || len(output) == 0 {
+		return nil
+	}
+	if err := domain.ValidateJSONSchema(output, schema); err != nil {
+		return fmt.Errorf("%w: %w", ErrBadResult, err)
+	}
+	return nil
 }
 
 // Fallback makes the second call of an attempt after the primary target failed
