@@ -71,7 +71,7 @@ func (s *Server) checkProjectScheduleInterval(ctx context.Context, projectID, ex
 	if err != nil {
 		return err
 	}
-	quota, err := s.store.GetProjectQuota(ctx, scope)
+	quota, err := s.projectStore().GetProjectQuota(ctx, scope)
 	if err != nil {
 		return internalError("failed to load project settings", err)
 	}

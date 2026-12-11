@@ -84,7 +84,7 @@ func (s *Server) handleCreateDeploymentVersion(ctx context.Context, input *Creat
 		Status: status, Strategy: strategy, CanaryPercent: req.CanaryPercent,
 		CanaryDuration: canaryDuration, CreatedBy: actorFromContext(ctx), UpdatedBy: actorFromContext(ctx),
 	}
-	if err := s.store.CreateDeploymentVersion(ctx, deployment); err != nil {
+	if err := s.deploymentStore().CreateDeploymentVersion(ctx, deployment); err != nil {
 		return nil, internalError("failed to create deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionCreated, "deployment_version", deployment.ID, map[string]any{
@@ -119,7 +119,7 @@ func (s *Server) handleListDeploymentVersions(ctx context.Context, input *ListDe
 	if err != nil {
 		return nil, err
 	}
-	versions, err := s.store.ListDeploymentVersionsScoped(ctx, scope, input.Environment, limit+1, cursor)
+	versions, err := s.deploymentStore().ListDeploymentVersionsScoped(ctx, scope, input.Environment, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list deployment versions", err)
 	}
@@ -146,7 +146,7 @@ func (s *Server) handleFinalizeDeploymentVersion(ctx context.Context, input *Fin
 	if err != nil {
 		return nil, err
 	}
-	deployment, err := s.store.FinalizeDeploymentVersionScoped(ctx, scope, input.DeploymentID, actorFromContext(ctx))
+	deployment, err := s.deploymentStore().FinalizeDeploymentVersionScoped(ctx, scope, input.DeploymentID, actorFromContext(ctx))
 	if err != nil {
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")
@@ -178,7 +178,7 @@ func (s *Server) handlePromoteDeploymentVersion(ctx context.Context, input *Prom
 	if err != nil {
 		return nil, err
 	}
-	deployment, err := s.store.PromoteDeploymentVersionScoped(ctx, scope, input.DeploymentID, req.Environment, actorFromContext(ctx))
+	deployment, err := s.deploymentStore().PromoteDeploymentVersionScoped(ctx, scope, input.DeploymentID, req.Environment, actorFromContext(ctx))
 	if err != nil {
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")
@@ -213,7 +213,7 @@ func (s *Server) handleRollbackDeploymentVersion(ctx context.Context, input *Rol
 	if err != nil {
 		return nil, err
 	}
-	deployment, err := s.store.RollbackDeploymentVersionScoped(ctx, scope, input.DeploymentID, req.Environment, actorFromContext(ctx))
+	deployment, err := s.deploymentStore().RollbackDeploymentVersionScoped(ctx, scope, input.DeploymentID, req.Environment, actorFromContext(ctx))
 	if err != nil {
 		if errors.Is(err, store.ErrDeploymentVersionNotFound) {
 			return nil, huma.Error404NotFound("deployment version not found")

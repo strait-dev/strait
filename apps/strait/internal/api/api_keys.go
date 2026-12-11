@@ -185,7 +185,7 @@ func (s *Server) apiKeyExpiryFromProjectPolicy(ctx context.Context, projectID st
 	if err != nil {
 		return nil, err
 	}
-	quota, err := s.store.GetProjectQuota(ctx, scope)
+	quota, err := s.projectStore().GetProjectQuota(ctx, scope)
 	if err != nil {
 		return nil, internalError("failed to load project quota", fmt.Errorf("project %s: %w", projectID, err))
 	}

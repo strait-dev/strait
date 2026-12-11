@@ -58,9 +58,6 @@ type ProjectContextSetter interface {
 type APIStore interface {
 	activeRunMutationStore
 	RunAnalyticsStore
-	DeploymentStore
-	ProjectStore
-	WorkerStore
 	JobStore
 	JobGroupStore
 	EnvironmentStore
@@ -93,32 +90,10 @@ type APIStore interface {
 	AuditStore
 	AuditDeadletterStore
 	ExportStore
-}
-
-// WorkerStore handles worker read operations needed by the API.
-type WorkerStore interface {
-	GetWorkerScoped(ctx context.Context, scope store.TenantScope, workerID string) (*domain.Worker, error)
-	ListWorkersScoped(ctx context.Context, scope store.TenantScope, queueName string, limit, offset int) ([]domain.Worker, error)
-	ListWorkerTasksByWorkerScoped(ctx context.Context, scope store.TenantScope, workerID string, status domain.WorkerTaskStatus, limit, offset int) ([]domain.WorkerTask, error)
-}
-
-// ProjectStore handles project CRUD operations.
-type ProjectStore interface {
-	ProvisionProject(ctx context.Context, project *domain.Project, admit func(ctx context.Context) error) (bool, error)
-	SetProjectSuspended(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error)
-	GetProjectState(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error)
-	GetProjectSettings(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
-	UpdateProjectSettings(ctx context.Context, scope store.ProjectScope, patch domain.ProjectSettingsPatch) error
-	AddOrgMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error
-	GetOrgMembership(ctx context.Context, scope store.ProjectScope, userID string) (domain.OrgMembership, error)
-	RemoveOrgMember(ctx context.Context, org store.OrgScope, userID string) error
-	SyncOrgMembers(ctx context.Context, org store.OrgScope, members []domain.OrgMember) ([]string, error)
-	GetProject(ctx context.Context, scope store.ProjectScope) (*domain.Project, error)
-	ListProjectsByOrg(ctx context.Context, org store.OrgScope) ([]domain.Project, error)
-	ResolveOrgScope(ctx context.Context, orgID string) (store.OrgScope, error)
-	DeleteProject(ctx context.Context, scope store.ProjectScope) error
-	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
-	UpdateProjectDefaultRegion(ctx context.Context, scope store.ProjectScope, defaultRegion string) error
+	ProjectStore
+	OrgMemberStore
+	WorkerStore
+	DeploymentStore
 }
 
 // RunAnalyticsStore handles run, queue, cost, and approval analytics.
@@ -134,16 +109,6 @@ type RunAnalyticsStore interface {
 	GetApprovalStatsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.ApprovalStats, error)
 	GetCostOutliersScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, threshold float64) ([]store.CostOutlier, error)
 	AggregateCostStatsHourly(ctx context.Context, hour time.Time) error
-}
-
-// DeploymentStore handles deployment version lifecycle operations.
-type DeploymentStore interface {
-	CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error
-	GetDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID string) (*domain.DeploymentVersion, error)
-	ListDeploymentVersionsScoped(ctx context.Context, scope store.TenantScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
-	FinalizeDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error)
-	PromoteDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
-	RollbackDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 }
 
 // ActorSyncer lazily persists actor profile information from request headers.
@@ -793,7 +758,7 @@ func (s *Server) startSamplers(deps ServerDeps) {
 
 func (s *Server) initProjectStates(registry *straitcache.Registry) {
 	s.projectStates = newProjectStateCache(func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
-		return s.store.GetProjectState(ctx, scope)
+		return s.projectStore().GetProjectState(ctx, scope)
 	})
 	s.projectStates.register(registry)
 }

@@ -154,7 +154,7 @@ func (s *Server) handleGetProject(ctx context.Context, input *GetProjectInput) (
 	if err != nil {
 		return nil, err
 	}
-	project, err := s.store.GetProject(ctx, scope)
+	project, err := s.projectStore().GetProject(ctx, scope)
 	if err != nil {
 		if errors.Is(err, store.ErrProjectNotFound) {
 			return nil, huma.Error404NotFound("project not found")

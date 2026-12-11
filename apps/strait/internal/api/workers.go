@@ -46,7 +46,7 @@ func (s *Server) handleListWorkers(ctx context.Context, input *ListWorkersInput)
 		return nil, err
 	}
 
-	workers, err := s.store.ListWorkersScoped(ctx, scope, "", limit+1, offset)
+	workers, err := s.workerStore().ListWorkersScoped(ctx, scope, "", limit+1, offset)
 	if err != nil {
 		return nil, internalError("failed to list workers", err)
 	}
@@ -136,7 +136,7 @@ func (s *Server) getProjectWorker(ctx context.Context, workerID, projectID strin
 	if err != nil {
 		return nil, err
 	}
-	worker, err := s.store.GetWorkerScoped(ctx, scope, workerID)
+	worker, err := s.workerStore().GetWorkerScoped(ctx, scope, workerID)
 	if err != nil {
 		return nil, lookupError(err, store.ErrWorkerNotFound, "worker not found", "failed to get worker")
 	}
@@ -288,7 +288,7 @@ func (s *Server) handleListWorkerTasks(ctx context.Context, input *ListWorkerTas
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := s.store.ListWorkerTasksByWorkerScoped(ctx, scope, input.WorkerID, "", limit+1, offset)
+	tasks, err := s.workerStore().ListWorkerTasksByWorkerScoped(ctx, scope, input.WorkerID, "", limit+1, offset)
 	if err != nil {
 		return nil, internalError("failed to list worker tasks", err)
 	}

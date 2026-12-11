@@ -70,7 +70,7 @@ func (s *Server) holdApprover(ctx context.Context, scope store.ProjectScope) (us
 	if !person && actor.OrgID == "" {
 		return approver, nil
 	}
-	project, err := s.store.GetProject(ctx, scope)
+	project, err := s.projectStore().GetProject(ctx, scope)
 	if err != nil {
 		return usage.BudgetApprover{}, budgetAPIError(err, "approve held run")
 	}

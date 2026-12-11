@@ -150,7 +150,7 @@ func (s *Server) applyProjectSettings(ctx context.Context, scope store.ProjectSc
 	if s.quotaCache == nil {
 		return nil
 	}
-	if quota, err := s.store.GetProjectQuota(ctx, scope); err == nil && quota != nil {
+	if quota, err := s.projectStore().GetProjectQuota(ctx, scope); err == nil && quota != nil {
 		s.quotaCache.InvalidateWithVersionContext(ctx, projectID, projectQuotaCacheVersion(quota))
 	} else {
 		s.quotaCache.InvalidateContext(ctx, projectID)

@@ -31,7 +31,7 @@ func (s *Server) validateCallerOrgAccess(ctx context.Context, orgID string) erro
 	if err != nil {
 		return internalError("failed to check organization access", fmt.Errorf("resolve active project org: %w", err))
 	}
-	project, err := s.store.GetProject(ctx, scope)
+	project, err := s.projectStore().GetProject(ctx, scope)
 	if err != nil && !errors.Is(err, store.ErrProjectNotFound) {
 		return internalError("failed to check organization access", fmt.Errorf("resolve active project org: %w", err))
 	}
