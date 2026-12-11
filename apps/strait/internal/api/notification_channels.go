@@ -333,3 +333,10 @@ func (s *Server) handleListNotificationDeliveries(ctx context.Context, input *Li
 	}
 	return &ListNotificationDeliveriesOutput{Body: deliveries}, nil
 }
+
+// setIfGiven puts an update's field on the target when the request carries one.
+func setIfGiven[T any](field, given *T) {
+	if given != nil {
+		*field = *given
+	}
+}
