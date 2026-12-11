@@ -205,6 +205,9 @@ jobs:
 
       # -exec true compiles and links every test binary and runs none of them.
       - name: Build everything the ${{ matrix.flavor }} jobs build
+        # A cache that exists is not written again, so there is nothing to build
+        # for. The default flavor also writes the modules.
+        if: ${{ steps.go.outputs.build-hit != 'true' || (matrix.flavor == 'default' && steps.go.outputs.mod-hit != 'true') }}
         working-directory: apps/strait
         env:
           FLAVOR: ${{ matrix.flavor }}
@@ -250,12 +253,13 @@ jobs:
           esac
 
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        if: ${{ matrix.flavor == 'default' }}
+        if: ${{ matrix.flavor == 'default' && steps.go.outputs.mod-hit != 'true' }}
         with:
           path: ${{ steps.go.outputs.mod-path }}
           key: ${{ steps.go.outputs.mod-key }}
 
       - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        if: ${{ steps.go.outputs.build-hit != 'true' }}
         with:
           path: ${{ steps.go.outputs.build-path }}
           key: ${{ steps.go.outputs.build-key }}

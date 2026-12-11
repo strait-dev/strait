@@ -23,7 +23,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: $/.github/actions/setup-go
+      - id: go
+        uses: $/.github/actions/setup-go
 
       # With this cache a run re-analyzes only what a change reaches. Without it
       # the module takes about eight minutes.
@@ -31,7 +32,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: apps/strait/.cache/golangci-lint
-          key: golangci-lint-v2.16.0-${{ runner.os }}-${{ hashFiles('apps/strait/.golangci.yml', 'apps/strait/go.sum') }}-${{ github.sha }}
+          key: golangci-lint-v2.16.0-${{ runner.os }}-${{ hashFiles('apps/strait/.golangci.yml', 'apps/strait/go.sum') }}-${{ steps.go.outputs.day }}
           restore-keys: |
             golangci-lint-v2.16.0-${{ runner.os }}-${{ hashFiles('apps/strait/.golangci.yml', 'apps/strait/go.sum') }}-
             golangci-lint-v2.16.0-${{ runner.os }}-

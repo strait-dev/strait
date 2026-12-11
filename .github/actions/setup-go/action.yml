@@ -25,8 +25,17 @@ outputs:
     description: Build cache directory.
     value: ${{ steps.env.outputs.build }}
   build-key:
-    description: Build cache key of this commit.
+    description: Build cache key of today and these dependencies.
     value: ${{ steps.env.outputs.build-key }}
+  mod-hit:
+    description: Whether a module cache of that exact key exists.
+    value: ${{ steps.mod.outputs.cache-hit }}
+  build-hit:
+    description: Whether a build cache of that exact key exists.
+    value: ${{ steps.build.outputs.cache-hit }}
+  day:
+    description: The UTC date, which a cache key uses to be written once a day.
+    value: ${{ steps.env.outputs.day }}
 
 runs:
   using: composite
@@ -45,16 +54,21 @@ runs:
         BUILD_HASH: ${{ hashFiles('apps/strait/go.mod', 'apps/strait/go.sum') }}
         FLAVOR: ${{ inputs.cache }}
       run: |
+        # The repository holds 10 GB of caches, so a build cache is written once
+        # a day, not once a commit.
+        day="$(date -u +%Y-%m-%d)"
         {
+          echo "day=$day"
           echo "mod=$(go env GOMODCACHE)"
           echo "build=$(go env GOCACHE)"
           echo "mod-key=go-mod-$RUNNER_OS-$MOD_HASH"
-          echo "build-key=go-build-$RUNNER_OS-$FLAVOR-$BUILD_HASH-$GITHUB_SHA"
+          echo "build-key=go-build-$RUNNER_OS-$FLAVOR-$BUILD_HASH-$day"
           echo "build-prefix=go-build-$RUNNER_OS-$FLAVOR-"
           echo "build-same=go-build-$RUNNER_OS-$FLAVOR-$BUILD_HASH-"
         } >> "$GITHUB_OUTPUT"
 
-    - if: ${{ inputs.modules == 'true' }}
+    - id: mod
+      if: ${{ inputs.modules == 'true' }}
       uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
       with:
         path: ${{ steps.env.outputs.mod }}
@@ -62,7 +76,8 @@ runs:
         restore-keys: |
           go-mod-${{ runner.os }}-
 
-    - if: ${{ inputs.cache != 'none' }}
+    - id: build
+      if: ${{ inputs.cache != 'none' }}
       uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
       with:
         path: ${{ steps.env.outputs.build }}

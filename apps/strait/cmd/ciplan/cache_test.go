@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v4"
 )
 
 // A suite job restores a build cache that only the cache job of ci.yml writes,
@@ -145,5 +146,66 @@ func TestTheGateNeedsNoCache(t *testing.T) {
 		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", ".").Output()
 		require.NoError(t, err)
 		assert.Equal(t, []string{"strait/cmd/ciplan"}, strings.Fields(string(out)))
+	})
+}
+
+// The repository keeps 10 GB of caches and drops the oldest. A key per commit
+// filled that in a few pushes, so a key names the dependencies and the day.
+func TestACacheIsWrittenOnceADay(t *testing.T) {
+	t.Parallel()
+	action := repoFile(t, ".github/actions/setup-go/action.yml")
+
+	t.Run("TOOL-165 the build cache key names the dependencies and the day, not the commit", func(t *testing.T) {
+		t.Parallel()
+		var parsed struct {
+			Runs struct {
+				Steps []struct {
+					ID  string `yaml:"id"`
+					Run string `yaml:"run"`
+				} `yaml:"steps"`
+			} `yaml:"runs"`
+		}
+		require.NoError(t, yaml.Unmarshal([]byte(action), &parsed))
+		var script string
+		for _, step := range parsed.Runs.Steps {
+			if step.ID == "env" {
+				script = step.Run
+			}
+		}
+		require.NotEmpty(t, script)
+
+		dir := t.TempDir()
+		stub(t, dir, "go", `echo /cache`)
+		stub(t, dir, "date", `echo 2030-01-02`)
+		output := filepath.Join(dir, "output")
+		cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
+		cmd.Env = append(os.Environ(),
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"GITHUB_OUTPUT="+output, "GITHUB_SHA=abc123", "RUNNER_OS=Linux",
+			"FLAVOR=race", "BUILD_HASH=deps", "MOD_HASH=sum")
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		data, err := os.ReadFile(output)
+		require.NoError(t, err)
+		assert.Contains(t, string(data), "build-key=go-build-Linux-race-deps-2030-01-02\n")
+		assert.Contains(t, string(data), "day=2030-01-02\n")
+		assert.NotContains(t, string(data), "abc123")
+	})
+
+	t.Run("TOOL-165 the cache job writes no key that exists", func(t *testing.T) {
+		t.Parallel()
+		job := jobBlocks(t, repoFile(t, ".github/workflows/ci.yml"))["cache"]
+		assert.Contains(t, job, "if: ${{ matrix.flavor == 'default' && steps.go.outputs.mod-hit != 'true' }}\n")
+		assert.Contains(t, job, "if: ${{ steps.go.outputs.build-hit != 'true' }}\n")
+		assert.Contains(t, action, "value: ${{ steps.build.outputs.cache-hit }}")
+		assert.Contains(t, action, "value: ${{ steps.mod.outputs.cache-hit }}")
+	})
+
+	t.Run("TOOL-165 no workflow keys a cache by the commit", func(t *testing.T) {
+		t.Parallel()
+		byCommit := regexp.MustCompile(`(?m)^\s+key: .*github\.sha`)
+		for name, workflow := range workflows(t) {
+			assert.NotRegexp(t, byCommit, workflow, name)
+		}
 	})
 }

@@ -150,8 +150,11 @@ The number of jobs of each suite is fixed; what changes with the code is how lon
 The [`setup-go`](../../../../.github/actions/setup-go/action.yml) action restores the module cache
 and one build cache per kind of build (`default`, `race`, `integration`, `crash`, `fuzz`). Only pushes to
 `master` and `v2` save them, so a pull request restores its base's build output and cannot
-replace it. The linter keeps its own cache, saved by every run and restored from the newest one,
-because a cold lint of the module takes more than the fast checks have.
+replace it. A build cache key names `go.mod`, `go.sum` and the UTC day: the first push of a day
+writes it and later ones build nothing, because the repository holds 10 GB of caches. The linter
+keeps its own cache, keyed the same way, saved by any run that finds no cache of that day and
+restored from the newest one, because a cold lint of the module takes more than the fast checks
+have.
 
 The workflows name the Postgres and Redis releases in one place,
 [`service-images`](../../../../.github/actions/service-images/action.yml). The same releases, and
