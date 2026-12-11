@@ -141,8 +141,9 @@ expiry. Model: `specs/drain`.
 - **Retry-After floors the delay, never extends the policy.** A target's `Retry-After` is a floor under the
   policy's own delay and the policy's maximum caps it.
 - **Worker-mode requeue is not a failure.** A disconnect that already requeued the run
-  (`ErrWorkerTaskRequeued`) burns no attempt, and a late result for a canceled or timed-out run is recorded
-  but does not move the run (`keepLateWorkerResult`).
+  (`ErrWorkerTaskRequeued`) burns no attempt.
+- **A result for an ended run changes nothing.** `settleLateWorkerResult` counts it, and records it on the
+  attempt of a canceled or timed-out run without moving the run.
 - **Lifecycle events are best effort.** `emit` is non-blocking and drops with a warning when its buffer
   (`WORKER_EVENT_CHANNEL_SIZE`, 1024) is full. The state of record is the database and the relay; do not
   build a guarantee on the subscriber.
