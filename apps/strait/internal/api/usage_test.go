@@ -341,6 +341,8 @@ func internalSecretRequestWithProject(method, url, body, projectID string) *http
 const usageHistoryQuery = "&from=2025-01-01&to=2025-01-31"
 
 func TestUsageEndpoint_APIKey_CrossTenantForbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -355,6 +357,8 @@ func TestUsageEndpoint_APIKey_CrossTenantForbidden(t *testing.T) {
 }
 
 func TestUsageEndpoint_APIKey_SameTenantAllowed(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -400,6 +404,8 @@ func TestUsageEndpoint_NotConfigured(t *testing.T) {
 }
 
 func TestGetUsageHistory_Success(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -413,6 +419,8 @@ func TestGetUsageHistory_Success(t *testing.T) {
 }
 
 func TestGetUsageHistory_MissingParams(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
 		t.Parallel()
 
@@ -429,6 +437,8 @@ func TestGetUsageHistory_MissingParams(t *testing.T) {
 
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
 				w := httptest.NewRecorder()
 				srv.ServeHTTP(w, authedRequest(http.MethodGet, tc.url, ""))
 				require.Equal(t, http.StatusBadRequest, w.Code)
@@ -438,6 +448,8 @@ func TestGetUsageHistory_MissingParams(t *testing.T) {
 }
 
 func TestGetProjectCosts_Success(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -451,6 +463,8 @@ func TestGetProjectCosts_Success(t *testing.T) {
 }
 
 func TestExportCSV_ReturnsValidCSV(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -492,6 +506,8 @@ func TestAnomalyEndpoints_NotConfigured(t *testing.T) {
 }
 
 func TestGetUsageHistory_APIKey_CrossTenantForbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -506,6 +522,8 @@ func TestGetUsageHistory_APIKey_CrossTenantForbidden(t *testing.T) {
 }
 
 func TestUsageEndpoint_OIDC_NoRoleForbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -524,6 +542,8 @@ func TestUsageEndpoint_OIDC_NoRoleForbidden(t *testing.T) {
 }
 
 func TestUsageEndpoint_OIDC_ProjectReadRoleForbiddenForOrgRead(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -544,6 +564,8 @@ func TestUsageEndpoint_OIDC_ProjectReadRoleForbiddenForOrgRead(t *testing.T) {
 }
 
 func TestUsageEndpoint_OIDC_MismatchedOrgForbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -562,6 +584,8 @@ func TestUsageEndpoint_OIDC_MismatchedOrgForbidden(t *testing.T) {
 }
 
 func TestUsageEndpoint_OIDC_MissingProjectContextForbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -579,6 +603,8 @@ func TestUsageEndpoint_OIDC_MissingProjectContextForbidden(t *testing.T) {
 }
 
 func TestUsageEndpoint_OIDC_DeletedProjectContextForbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -598,6 +624,8 @@ func TestUsageEndpoint_OIDC_DeletedProjectContextForbidden(t *testing.T) {
 }
 
 func TestAnomalyConfig_OIDC_ReadRoleCannotMutate(t *testing.T) {
+	t.Parallel()
+
 	t.Run("INS-074 anomaly config reads need the read role and writes need more", func(t *testing.T) {
 		t.Parallel()
 
@@ -618,6 +646,8 @@ func TestAnomalyConfig_OIDC_ReadRoleCannotMutate(t *testing.T) {
 }
 
 func TestUsageEndpoint_APIKey_ReadScopeRequired(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -631,6 +661,8 @@ func TestUsageEndpoint_APIKey_ReadScopeRequired(t *testing.T) {
 }
 
 func TestUsageEndpoint_APIKey_ReadScopeAllowed(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 
@@ -646,6 +678,8 @@ func TestUsageEndpoint_APIKey_ReadScopeAllowed(t *testing.T) {
 // Project budget cross-tenant tests.
 
 func TestGetProjectBudget_InternalSecret_CrossOrgForbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
 		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), &mockBudgetService{})
@@ -657,6 +691,8 @@ func TestGetProjectBudget_InternalSecret_CrossOrgForbidden(t *testing.T) {
 }
 
 func TestGetProjectBudget_InternalSecret_SameOrgAllowed(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
 		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-A2": "org-A"}), &mockBudgetService{})
@@ -668,6 +704,8 @@ func TestGetProjectBudget_InternalSecret_SameOrgAllowed(t *testing.T) {
 }
 
 func TestGetProjectBudget_APIKey_CrossOrgForbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
 		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A", "proj-B": "org-B"}), &mockBudgetService{})
@@ -682,6 +720,8 @@ func TestGetProjectBudget_APIKey_CrossOrgForbidden(t *testing.T) {
 }
 
 func TestGetProjectBudget_APIKey_SameOrgAllowed(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
 		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockBudgetService{})
@@ -694,6 +734,8 @@ func TestGetProjectBudget_APIKey_SameOrgAllowed(t *testing.T) {
 }
 
 func TestUpdateProjectBudget_InternalSecret_CrossOrgForbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
 		svc := &mockBudgetService{}
@@ -708,6 +750,8 @@ func TestUpdateProjectBudget_InternalSecret_CrossOrgForbidden(t *testing.T) {
 }
 
 func TestUpdateProjectBudget_InternalSecret_SameOrgAllowed(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
 		svc := &mockBudgetService{}
@@ -737,6 +781,8 @@ func TestGetProjectBudget_NoProjectContext_BadRequest(t *testing.T) {
 }
 
 func TestGetProjectBudget_NonexistentProject_Forbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
 		srv := newBudgetTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-A": "org-A"}), &mockBudgetService{})
@@ -748,6 +794,8 @@ func TestGetProjectBudget_NonexistentProject_Forbidden(t *testing.T) {
 }
 
 func TestUpdateProjectBudget_EmptyProjectID_BadRequest(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
 		t.Parallel()
 		srv := newBudgetTestServer(t, &APIStoreMock{}, &mockBudgetService{})
@@ -760,6 +808,8 @@ func TestUpdateProjectBudget_EmptyProjectID_BadRequest(t *testing.T) {
 }
 
 func TestUpdateProjectBudget_MissingBody_BadRequest(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
 		t.Parallel()
 		srv := newBudgetTestServer(t, &APIStoreMock{}, &mockBudgetService{})
@@ -773,6 +823,8 @@ func TestUpdateProjectBudget_MissingBody_BadRequest(t *testing.T) {
 // A caller that carries a project context but whose project cannot be
 // resolved is refused: the org check fails closed.
 func TestProjectBudget_UnresolvableCallerProject_Forbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
 		srv := newBudgetTestServer(t, &APIStoreMock{}, &mockBudgetService{})
@@ -784,6 +836,8 @@ func TestProjectBudget_UnresolvableCallerProject_Forbidden(t *testing.T) {
 }
 
 func TestProjectBudget_StoreErrorFailsClosed(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-072 project budget read and change are limited to the caller org", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
@@ -811,6 +865,8 @@ func TestExportUsage_DefaultFormat_CSV(t *testing.T) {
 }
 
 func TestExportUsage_InvalidFormat(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
 		t.Parallel()
 		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
@@ -825,6 +881,8 @@ func TestExportUsage_InvalidFormat(t *testing.T) {
 }
 
 func TestExportUsage_RowLimitExceededReturns413(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
 		t.Parallel()
 
@@ -848,6 +906,8 @@ func TestExportUsage_CSV_ExplicitFormat(t *testing.T) {
 }
 
 func TestExportUsage_MissingOrgID(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
 		t.Parallel()
 		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
@@ -859,6 +919,8 @@ func TestExportUsage_MissingOrgID(t *testing.T) {
 }
 
 func TestExportUsage_MissingDateRange(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
 		t.Parallel()
 		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
@@ -870,6 +932,8 @@ func TestExportUsage_MissingDateRange(t *testing.T) {
 }
 
 func TestExportUsage_APIKey_CrossTenantForbidden(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}), &mockCostService{})
@@ -881,6 +945,8 @@ func TestExportUsage_APIKey_CrossTenantForbidden(t *testing.T) {
 }
 
 func TestExportUsage_APIKey_SameTenantAllowed(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-113 usage, history, export, and cost reads stay inside the caller org", func(t *testing.T) {
 		t.Parallel()
 		srv := newUsageTestServer(t, withProjectOrgs(&APIStoreMock{}, map[string]string{"proj-1": "org-A"}), &mockCostService{})
@@ -901,6 +967,8 @@ func TestExportUsage_NotConfigured(t *testing.T) {
 }
 
 func TestExportUsage_InvalidDateRange(t *testing.T) {
+	t.Parallel()
+
 	t.Run("USE-114 bad dates, formats, and oversized exports are rejected", func(t *testing.T) {
 		t.Parallel()
 		srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})

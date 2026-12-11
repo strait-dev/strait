@@ -66,6 +66,7 @@ func (h debugDiscardHandler) WithGroup(string) slog.Handler {
 	return h
 }
 
+//nolint:paralleltest // swaps the process default logger.
 func TestWorkerDispatch_EmitsOneDebugTrace(t *testing.T) {
 	handler := &recordingSlogHandler{}
 	oldLogger := slog.Default()

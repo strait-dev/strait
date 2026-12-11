@@ -93,6 +93,8 @@ func TestRunTokenManagementRoutesP2(t *testing.T) {
 		}
 		for _, rt := range routes {
 			t.Run(rt.method+" "+rt.path, func(t *testing.T) {
+				t.Parallel()
+
 				r := httptest.NewRequestWithContext(t.Context(), rt.method, rt.path, nil)
 				if rt.body != "" {
 					r = httptest.NewRequestWithContext(t.Context(), rt.method, rt.path, strings.NewReader(rt.body))

@@ -16,7 +16,11 @@ import (
 // The run's channel is named by the run alone, so a status naming another project
 // is not part of this run's stream.
 func TestRunStreamKeepsToTheRunsProject(t *testing.T) {
+	t.Parallel()
+
 	t.Run("EVT-205 a status of another project is dropped from the run stream", func(t *testing.T) {
+		t.Parallel()
+
 		ms := &APIStoreMock{
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning, Attempt: 1}, nil

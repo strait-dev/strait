@@ -18,6 +18,8 @@ import (
 // the conflicts the routes know, without the text of the error, and that any
 // other failure is a server error.
 func TestWorkflowConflictsAnswerAFixedMessage(t *testing.T) {
+	t.Parallel()
+
 	const projectID = "project-conflict"
 	resume := func(t *testing.T, path string, resumeErr error) *httptest.ResponseRecorder {
 		t.Helper()
@@ -42,6 +44,8 @@ func TestWorkflowConflictsAnswerAFixedMessage(t *testing.T) {
 			"another writer moved it":     fmt.Errorf("resume workflow run: %w: id wfr-1", store.ErrWorkflowRunStatusConflict),
 		} {
 			t.Run("REST-253 "+name+": "+path, func(t *testing.T) {
+				t.Parallel()
+
 				rec := resume(t, path, conflict)
 
 				assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
@@ -49,6 +53,8 @@ func TestWorkflowConflictsAnswerAFixedMessage(t *testing.T) {
 			})
 		}
 		t.Run("REST-254 a failed resume is a server error: "+path, func(t *testing.T) {
+			t.Parallel()
+
 			rec := resume(t, path, errors.New("requeue paused job runs: connection reset by peer"))
 
 			assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
@@ -80,6 +86,8 @@ func TestWorkflowConflictsAnswerAFixedMessage(t *testing.T) {
 		{"trigger", http.MethodPost, "/v1/workflows/wf-1/trigger", `{}`},
 	} {
 		t.Run("REST-255 a policy that cannot be read is a server error: "+tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			rec := policyFails(t, tc.method, tc.path, tc.body)
 
 			assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())

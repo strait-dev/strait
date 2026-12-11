@@ -17,6 +17,8 @@ import (
 // TestProjectActivityStream_FanoutDrains locks in that a stream that ends leaves nothing behind: the
 // handler starts no goroutine of its own, and it closes its three subscriptions. The subscription
 // channels here never close, so the handler can only end through the client's context.
+//
+//nolint:paralleltest // counts goroutines of the whole process.
 func TestProjectActivityStream_FanoutDrains(t *testing.T) {
 	baseline := goleak.IgnoreCurrent()
 	ignoreCacheCleanup := goleak.IgnoreTopFunction("github.com/maypok86/otter/v2.(*cache[...]).periodicCleanUp")

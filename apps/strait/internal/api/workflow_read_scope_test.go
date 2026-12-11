@@ -120,6 +120,8 @@ func TestDB004_WorkflowChildReadsCarryTheParentsProject(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			before := len(recorded.all())
 			require.NoError(t, tc.call())
 			got := recorded.all()[before:]

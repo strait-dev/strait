@@ -63,6 +63,8 @@ func TestEventDispatch_OneTriggerCallPerSubscription(t *testing.T) {
 	require.Len(t, rec.runs, 2)
 
 	t.Run("TRIG-047 each run carries the key derived from the event and its subscription", func(t *testing.T) {
+		t.Parallel()
+
 		assert.NotEmpty(t, resp.EventID)
 		assert.Equal(t, "event:"+resp.EventID+":sub-1", rec.runs[0].IdempotencyKey)
 		assert.Equal(t, "event:"+resp.EventID+":sub-2", rec.runs[1].IdempotencyKey)
@@ -70,6 +72,8 @@ func TestEventDispatch_OneTriggerCallPerSubscription(t *testing.T) {
 	})
 
 	t.Run("TRIG-082 the run acts through the subscription", func(t *testing.T) {
+		t.Parallel()
+
 		assert.Equal(t, "event_subscription:sub-1", rec.runs[0].CreatedBy)
 		assert.Equal(t, "event", rec.runs[0].TriggeredBy)
 	})

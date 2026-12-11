@@ -407,7 +407,11 @@ func TestRLSTxMiddleware_ReadsOpenNoTransaction(t *testing.T) {
 // A pooled buffer must never carry one response into the next, and a buffer that
 // grew past the pooled size is dropped.
 func TestBufferedResponseWriter_Release(t *testing.T) {
+	t.Parallel()
+
 	t.Run("REST-182 a released buffer starts the next response empty", func(t *testing.T) {
+		t.Parallel()
+
 		for range 100 {
 			first := newBufferedResponseWriter(maxRLSBufferedResponseBytes)
 			_, err := first.Write([]byte("secret of one tenant"))
@@ -425,6 +429,8 @@ func TestBufferedResponseWriter_Release(t *testing.T) {
 	})
 
 	t.Run("REST-182 a large buffer is not kept", func(t *testing.T) {
+		t.Parallel()
+
 		large := newBufferedResponseWriter(maxRLSBufferedResponseBytes)
 		_, err := large.Write(make([]byte, maxPooledResponseBytes+1))
 		require.NoError(t, err)

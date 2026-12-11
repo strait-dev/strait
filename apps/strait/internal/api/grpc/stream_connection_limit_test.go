@@ -62,9 +62,13 @@ func (c *cappedConnectionLimit) liveCount(projectID string) int {
 }
 
 func TestReserveWorkerConnection(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 
 	t.Run("WRK-041 with no connection limit every worker connects and no reservation is held", func(t *testing.T) {
+		t.Parallel()
+
 		s := &workerService{}
 
 		id, release, err := s.reserveWorkerConnection(ctx, "proj-1")
@@ -76,6 +80,8 @@ func TestReserveWorkerConnection(t *testing.T) {
 	})
 
 	t.Run("WRK-041 below the project limit a worker connects with a reservation", func(t *testing.T) {
+		t.Parallel()
+
 		limit := newCappedConnectionLimit(map[string]int{"proj-1": 2})
 		s := &workerService{connectionLimit: limit}
 
@@ -89,6 +95,8 @@ func TestReserveWorkerConnection(t *testing.T) {
 	})
 
 	t.Run("WRK-041 at the project limit the next worker is refused with resource exhausted", func(t *testing.T) {
+		t.Parallel()
+
 		limit := newCappedConnectionLimit(map[string]int{"proj-1": 1})
 		s := &workerService{connectionLimit: limit}
 		_, _, err := s.reserveWorkerConnection(ctx, "proj-1")
@@ -104,6 +112,8 @@ func TestReserveWorkerConnection(t *testing.T) {
 	})
 
 	t.Run("WRK-041 a project with no limit never blocks", func(t *testing.T) {
+		t.Parallel()
+
 		limit := newCappedConnectionLimit(map[string]int{"proj-capped": 1})
 		s := &workerService{connectionLimit: limit}
 
@@ -116,6 +126,8 @@ func TestReserveWorkerConnection(t *testing.T) {
 	})
 
 	t.Run("WRK-042 two workers race for the last slot and exactly one connects", func(t *testing.T) {
+		t.Parallel()
+
 		limit := newCappedConnectionLimit(map[string]int{"proj-1": 1})
 		s := &workerService{connectionLimit: limit}
 
@@ -138,6 +150,8 @@ func TestReserveWorkerConnection(t *testing.T) {
 	})
 
 	t.Run("WRK-043 a reconnect storm leaves reservations equal to live streams", func(t *testing.T) {
+		t.Parallel()
+
 		limit := newCappedConnectionLimit(map[string]int{"proj-1": 3})
 		s := &workerService{connectionLimit: limit}
 
@@ -163,6 +177,8 @@ func TestReserveWorkerConnection(t *testing.T) {
 	})
 
 	t.Run("WRK-044 each project counts only its own streams", func(t *testing.T) {
+		t.Parallel()
+
 		limit := newCappedConnectionLimit(map[string]int{"proj-a": 1, "proj-b": 1})
 		s := &workerService{connectionLimit: limit}
 
@@ -176,6 +192,8 @@ func TestReserveWorkerConnection(t *testing.T) {
 	})
 
 	t.Run("WRK-044 an empty project id is passed to the limit, which decides", func(t *testing.T) {
+		t.Parallel()
+
 		limit := newCappedConnectionLimit(map[string]int{"": 0})
 		s := &workerService{connectionLimit: limit}
 
@@ -186,6 +204,8 @@ func TestReserveWorkerConnection(t *testing.T) {
 	})
 
 	t.Run("a reservation that returns a nil release is made safe", func(t *testing.T) {
+		t.Parallel()
+
 		s := &workerService{connectionLimit: nilReleaseLimit{}}
 
 		_, release, err := s.reserveWorkerConnection(ctx, "proj-1")

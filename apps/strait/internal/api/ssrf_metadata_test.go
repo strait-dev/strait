@@ -28,9 +28,13 @@ var metadataURLs = []struct{ name, url string }{
 }
 
 func TestSEC091_URLFieldsRefuseMetadataWithPrivateEndpointsAllowed(t *testing.T) {
+	t.Parallel()
+
 	allowPrivate := func(c *config.Config) { c.AllowPrivateEndpoints = true }
 
 	t.Run("SEC-091 every URL field of every create and update body", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSSRFSweepServer(t, allowPrivate)
 		bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
 		bodies.projectValue = secSweepCaller
@@ -61,6 +65,8 @@ func TestSEC091_URLFieldsRefuseMetadataWithPrivateEndpointsAllowed(t *testing.T)
 	})
 
 	t.Run("SEC-091 notification channels", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSSRFSweepServer(t, allowPrivate)
 		for _, attack := range metadataURLs {
 			for _, ch := range []struct{ typ, field string }{{"slack", "webhook_url"}, {"discord", "webhook_url"}, {"webhook", "url"}} {
@@ -79,6 +85,8 @@ func TestSEC091_URLFieldsRefuseMetadataWithPrivateEndpointsAllowed(t *testing.T)
 	})
 
 	t.Run("SEC-091 log drains and the SDK wait notify URL", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSSRFSweepServer(t, allowPrivate)
 		token := generateRunToken(t, "run-1")
 		for _, attack := range metadataURLs {
@@ -100,6 +108,8 @@ func TestSEC091_URLFieldsRefuseMetadataWithPrivateEndpointsAllowed(t *testing.T)
 	})
 
 	t.Run("SEC-091 a log drain list that names metadata destinations", func(t *testing.T) {
+		t.Parallel()
+
 		srv, ms := newDrainAllowlistServer(t, "169.254.0.0/16", "192.0.0.0/24", "fd00::/8", "100.64.0.0/10",
 			"imds.example.com", "metadata.google.internal")
 		for _, endpoint := range []string{
@@ -116,7 +126,11 @@ func TestSEC091_URLFieldsRefuseMetadataWithPrivateEndpointsAllowed(t *testing.T)
 // The signing key client allows private addresses, because its URL is operator
 // configuration. It reaches no metadata address either.
 func TestSEC092_SigningKeyClientNeverReachesMetadata(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-092 the signing key fetch is refused at the dial", func(t *testing.T) {
+		t.Parallel()
+
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://imds.example.com/jwks.json", http.NoBody)
 		require.NoError(t, err)
 

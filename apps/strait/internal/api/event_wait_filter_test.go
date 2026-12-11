@@ -110,6 +110,8 @@ func TestEventWaitFilter_Dispatch(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	t.Run("TRIG-076 a dispatched event the wait's filter rejects is recorded and leaves it waiting", func(t *testing.T) {
+		t.Parallel()
+
 		status, resp := eventDispatchSend(t, srv, `,"event_key":"approval:1"`, nil)
 
 		require.Equal(t, http.StatusOK, status)
@@ -139,6 +141,8 @@ func TestEventWaitFilter_SendByPrefix(t *testing.T) {
 	srv := newEventTriggersTestServer(t, ms, nil)
 
 	t.Run("TRIG-076 a send by prefix resolves only the waits whose filter matches", func(t *testing.T) {
+		t.Parallel()
+
 		rr := httptest.NewRecorder()
 		srv.ServeHTTP(rr, authedProjectRequest(http.MethodPost, "/v1/events/prefix/order:/send",
 			`{"payload":{"state":"paid"}}`, "proj-1"))

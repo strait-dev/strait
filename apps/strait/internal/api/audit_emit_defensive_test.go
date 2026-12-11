@@ -65,6 +65,8 @@ func TestEmitAuditEvent_RejectsMissingActorOnUserRequest(t *testing.T) {
 
 	for _, actorType := range []string{"user", "api_key"} {
 		t.Run(actorType, func(t *testing.T) {
+			t.Parallel()
+
 			var called atomic.Int32
 			ms := &APIStoreMock{
 				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {

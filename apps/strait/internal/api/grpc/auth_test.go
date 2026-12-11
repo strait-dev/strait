@@ -30,6 +30,8 @@ func (a fakePeerAddr) String() string { return string(a) }
 // TestHashGRPCAPIKey verifies that the worker plane stores and looks up the same
 // hash as the HTTP API.
 func TestHashGRPCAPIKey(t *testing.T) {
+	t.Parallel()
+
 	key := "sk_test_abc123"
 
 	assert.Equal(t, crypto.HashAPIKey(key), hashGRPCAPIKey(key))
@@ -37,6 +39,8 @@ func TestHashGRPCAPIKey(t *testing.T) {
 
 // TestHashGRPCAPIKey_Deterministic verifies that the same key always hashes the same way.
 func TestHashGRPCAPIKey_Deterministic(t *testing.T) {
+	t.Parallel()
+
 	key := "my-secret-key"
 	h1 := hashGRPCAPIKey(key)
 	h2 := hashGRPCAPIKey(key)
@@ -46,6 +50,8 @@ func TestHashGRPCAPIKey_Deterministic(t *testing.T) {
 
 // TestProjectIDFromContext_HappyPath verifies extraction after withAPIKeyContext.
 func TestProjectIDFromContext_HappyPath(t *testing.T) {
+	t.Parallel()
+
 	apiKey := &domain.APIKey{
 		ID:        "key-1",
 		ProjectID: "proj-abc",
@@ -62,6 +68,8 @@ func TestProjectIDFromContext_HappyPath(t *testing.T) {
 
 // TestProjectIDFromContext_Missing verifies error when project ID is absent from context.
 func TestProjectIDFromContext_Missing(t *testing.T) {
+	t.Parallel()
+
 	_, err := ProjectIDFromContext(context.Background())
 	require.Error(
 		t, err)
@@ -69,6 +77,8 @@ func TestProjectIDFromContext_Missing(t *testing.T) {
 
 // TestOrgIDFromContext_Present verifies org ID is extracted correctly when set.
 func TestOrgIDFromContext_Present(t *testing.T) {
+	t.Parallel()
+
 	apiKey := &domain.APIKey{ID: "k", ProjectID: "p", OrgID: "org-1"}
 	ctx := withAPIKeyContext(context.Background(), apiKey)
 
@@ -79,6 +89,8 @@ func TestOrgIDFromContext_Present(t *testing.T) {
 
 // TestOrgIDFromContext_Empty verifies empty string returned when org not set.
 func TestOrgIDFromContext_Empty(t *testing.T) {
+	t.Parallel()
+
 	apiKey := &domain.APIKey{ID: "k", ProjectID: "p", OrgID: ""}
 	ctx := withAPIKeyContext(context.Background(), apiKey)
 
@@ -89,6 +101,8 @@ func TestOrgIDFromContext_Empty(t *testing.T) {
 
 // TestAPIKeyFromContext_HappyPath verifies that the full APIKey is retrievable.
 func TestAPIKeyFromContext_HappyPath(t *testing.T) {
+	t.Parallel()
+
 	apiKey := &domain.APIKey{ID: "key-42", ProjectID: "proj-x"}
 	ctx := withAPIKeyContext(context.Background(), apiKey)
 
@@ -101,6 +115,8 @@ func TestAPIKeyFromContext_HappyPath(t *testing.T) {
 }
 
 func TestEnvironmentIDFromContext_Present(t *testing.T) {
+	t.Parallel()
+
 	apiKey := &domain.APIKey{ID: "key-42", ProjectID: "proj-x", EnvironmentID: "env-prod"}
 	ctx := withAPIKeyContext(context.Background(), apiKey)
 	require.Equal(
@@ -110,6 +126,8 @@ func TestEnvironmentIDFromContext_Present(t *testing.T) {
 
 // TestAPIKeyFromContext_Missing verifies (nil, false) when context has no API key.
 func TestAPIKeyFromContext_Missing(t *testing.T) {
+	t.Parallel()
+
 	_, ok := APIKeyFromContext(context.Background())
 	assert.False(t,
 		ok)
@@ -121,6 +139,8 @@ func TestAPIKeyFromContext_Missing(t *testing.T) {
 
 // TestResolveAPIKey_MissingMetadata_WRK002 verifies that missing gRPC metadata returns Unauthenticated.
 func TestResolveAPIKey_MissingMetadata_WRK002(t *testing.T) {
+	t.Parallel()
+
 	// No metadata attached — resolveAPIKeyFromContext must return Unauthenticated.
 	ctx := context.Background()
 	_, err := resolveAPIKeyFromContext(ctx, nil)
@@ -138,6 +158,8 @@ func TestResolveAPIKey_MissingMetadata_WRK002(t *testing.T) {
 
 // TestResolveAPIKey_MissingAuthorizationHeader verifies error for missing authorization header.
 func TestResolveAPIKey_MissingAuthorizationHeader(t *testing.T) {
+	t.Parallel()
+
 	md := metadata.Pairs("x-other", "value")
 	ctx := metadata.NewIncomingContext(context.Background(), md)
 
@@ -238,6 +260,8 @@ func TestGRPCPeerIP(t *testing.T) {
 
 // TestResolveAPIKey_InvalidAuthorizationFormat verifies error for non-Bearer prefix.
 func TestResolveAPIKey_InvalidAuthorizationFormat(t *testing.T) {
+	t.Parallel()
+
 	md := metadata.Pairs("authorization", "Basic dXNlcjpwYXNz")
 	ctx := metadata.NewIncomingContext(context.Background(), md)
 
@@ -265,6 +289,8 @@ func TestResolveAPIKey_RejectsMalformedAPIKeyBeforeStoreLookup(t *testing.T) {
 
 	for _, rawKey := range tests {
 		t.Run(rawKey, func(t *testing.T) {
+			t.Parallel()
+
 			md := metadata.Pairs("authorization", "Bearer "+rawKey)
 			ctx := metadata.NewIncomingContext(context.Background(), md)
 
@@ -452,6 +478,8 @@ func TestGRPCAPIKeyLengthValid(t *testing.T) {
 // TestAPIKey_Expired verifies that an expired key fails lifecycle validation.
 // This tests the pure time comparison logic without a real store.
 func TestAPIKey_Expired(t *testing.T) {
+	t.Parallel()
+
 	past := time.Now().Add(-time.Hour)
 	apiKey := &domain.APIKey{
 		ID:        "k",
@@ -472,6 +500,8 @@ func TestAPIKey_Expired(t *testing.T) {
 
 // TestAPIKey_GraceExpired verifies grace period expiry detection.
 func TestAPIKey_GraceExpired(t *testing.T) {
+	t.Parallel()
+
 	past := time.Now().Add(-time.Minute)
 	apiKey := &domain.APIKey{
 		ID:             "k",
@@ -492,6 +522,8 @@ func TestAPIKey_GraceExpired(t *testing.T) {
 
 // TestAPIKey_Revoked verifies revocation detection.
 func TestAPIKey_Revoked(t *testing.T) {
+	t.Parallel()
+
 	past := time.Now().Add(-time.Second)
 	apiKey := &domain.APIKey{
 		ID:        "k",
@@ -509,6 +541,8 @@ func TestAPIKey_Revoked(t *testing.T) {
 }
 
 func TestValidateWorkerAPIKey_RequiresWorkersConnectScope(t *testing.T) {
+	t.Parallel()
+
 	apiKey := &domain.APIKey{
 		ID:        "k",
 		ProjectID: "p",
@@ -526,6 +560,8 @@ func TestValidateWorkerAPIKey_RequiresWorkersConnectScope(t *testing.T) {
 }
 
 func TestValidateWorkerAPIKey_AllowsWorkersConnectScope_WRK007(t *testing.T) {
+	t.Parallel()
+
 	apiKey := &domain.APIKey{
 		ID:        "k",
 		ProjectID: "p",
@@ -586,6 +622,8 @@ func TestAPIKeyAllowsWorkerConnections_WRK006(t *testing.T) {
 // TestValidateWorkerAPIKey_EmptyScopesDenied: a key with no scopes never
 // connects a worker.
 func TestValidateWorkerAPIKey_EmptyScopesDenied(t *testing.T) {
+	t.Parallel()
+
 	for _, scopes := range [][]string{nil, {}} {
 		err := validateWorkerAPIKey(&domain.APIKey{ID: "k", ProjectID: "p", Scopes: scopes})
 		require.Error(t, err)
@@ -599,6 +637,8 @@ func TestValidateWorkerAPIKey_EmptyScopesDenied(t *testing.T) {
 // return the same generic Unauthenticated message so an attacker cannot
 // distinguish a once-valid key from a never-valid one.
 func TestValidateWorkerAPIKey_UniformLifecycleError(t *testing.T) {
+	t.Parallel()
+
 	past := time.Now().Add(-time.Hour)
 	scopes := []string{domain.ScopeWorkersConnect}
 	cases := []*domain.APIKey{
@@ -620,6 +660,8 @@ func TestValidateWorkerAPIKey_UniformLifecycleError(t *testing.T) {
 }
 
 func TestWorkerAPIKeyExpiresAt_UsesEarliestExpiryBoundary(t *testing.T) {
+	t.Parallel()
+
 	now := time.Now()
 	expiresAt := now.Add(10 * time.Minute)
 	graceExpiresAt := now.Add(2 * time.Minute)
@@ -639,6 +681,8 @@ func TestWorkerAPIKeyExpiresAt_UsesEarliestExpiryBoundary(t *testing.T) {
 }
 
 func TestWorkerAPIKeyExpiresAt_StoresDeadlineInContext_PROTO029(t *testing.T) {
+	t.Parallel()
+
 	expiresAt := time.Now().Add(5 * time.Minute)
 	ctx := withAPIKeyContext(context.Background(), &domain.APIKey{
 		ID:        "k",
@@ -655,6 +699,8 @@ func TestWorkerAPIKeyExpiresAt_StoresDeadlineInContext_PROTO029(t *testing.T) {
 }
 
 func TestWorkerAPIKeyExpiresAt_NoDeadlineForNonExpiringKey(t *testing.T) {
+	t.Parallel()
+
 	apiKey := &domain.APIKey{
 		ID:        "k",
 		ProjectID: "p",
@@ -703,7 +749,11 @@ func (noRow) Scan(...any) error { return pgx.ErrNoRows }
 // in: the credential lookup names the credential reason because the project is
 // not known yet, and every statement after it names the project of the key.
 func TestWorkerSessionScope(t *testing.T) {
+	t.Parallel()
+
 	t.Run("WRK-130 a resolved key scopes the session to its project", func(t *testing.T) {
+		t.Parallel()
+
 		ctx := withAPIKeyContext(context.Background(), &domain.APIKey{ID: "k", ProjectID: "proj-a"})
 		project, ok := store.ScopedProject(ctx)
 		require.True(t, ok)
@@ -713,6 +763,8 @@ func TestWorkerSessionScope(t *testing.T) {
 	})
 
 	t.Run("WRK-130 the project of the key replaces any scope the caller arrived with", func(t *testing.T) {
+		t.Parallel()
+
 		arrived := store.PlatformContext(context.Background(), store.PlatformWorkerStream)
 		ctx := withAPIKeyContext(arrived, &domain.APIKey{ID: "k", ProjectID: "proj-a"})
 		_, platform := store.PlatformReasonFrom(ctx)
@@ -722,6 +774,8 @@ func TestWorkerSessionScope(t *testing.T) {
 	})
 
 	t.Run("DB-025 the credential lookup names the credential reason, not the session's project", func(t *testing.T) {
+		t.Parallel()
+
 		db := &scopeRecordingDB{}
 		resolver := queryAPIKeyResolver(store.New(db))
 		inSession := withAPIKeyContext(context.Background(), &domain.APIKey{ID: "k", ProjectID: "proj-a"})
@@ -734,6 +788,8 @@ func TestWorkerSessionScope(t *testing.T) {
 	})
 
 	t.Run("WRK-005 a key that names no project is refused, so no session runs unscoped", func(t *testing.T) {
+		t.Parallel()
+
 		err := validateWorkerAPIKey(&domain.APIKey{ID: "k", Scopes: []string{domain.ScopeWorkersConnect}})
 		require.Error(t, err)
 		assert.Equal(t, codes.Unauthenticated, status.Code(err))

@@ -97,6 +97,8 @@ func TestEmitAuditEventAsync_NilChannelFallsBackSync(t *testing.T) {
 // rather than leaking. Without the fix for Issue #8, a 10s retry delay would
 // keep the goroutine alive long after Close returns, constituting a goroutine
 // leak. With the fix, parent.Done() unblocks the sleep immediately.
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestRetryInterruptedByShutdown(t *testing.T) {
 	// Override retry delays to something large enough that the retry sleep
 	// would outlast both the shutdown budget and the 500ms cancel grace

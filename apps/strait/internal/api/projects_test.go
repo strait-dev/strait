@@ -67,6 +67,8 @@ func TestHandleCreateProject_MissingFields_PROJ002(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/projects/", tc.body))
 			require.Equal(t, http.StatusUnprocessableEntity,
@@ -346,6 +348,8 @@ func TestProjectEndpoints_RequireAuth(t *testing.T) {
 
 	for _, ep := range endpoints {
 		t.Run(ep.method+" "+ep.path, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			r := httptest.NewRequestWithContext(t.Context(), ep.method, ep.path, nil)
 			// No auth header

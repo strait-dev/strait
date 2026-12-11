@@ -443,6 +443,7 @@ func TestIdempotencyMiddleware_KeyScopedToEnvironment_REST057(t *testing.T) {
 	require.NotEqual(t, capturedKeys[1], capturedKeys[0])
 }
 
+//nolint:paralleltest // swaps the process default logger.
 func TestIdempotencyMiddleware_LogsHashInsteadOfRawKey_REST060(t *testing.T) {
 	rawKey := "raw-client-supplied-key"
 	var logs bytes.Buffer
@@ -538,6 +539,8 @@ func TestTriggerRoute_IdempotencyReplaySkipsBatchMutation(t *testing.T) {
 // the middleware must log an error before falling through. Otherwise
 // a future store change that silently introduces a new status would
 // degrade idempotency to "no-op" with no operator-visible signal.
+//
+//nolint:paralleltest // swaps the process default logger.
 func TestIdempotencyMiddleware_LogsUnknownStoreStatus_REST052(t *testing.T) {
 	var logs bytes.Buffer
 	prev := slog.Default()

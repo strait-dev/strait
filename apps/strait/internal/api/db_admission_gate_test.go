@@ -43,7 +43,11 @@ func queued(g *dbAdmissionGate, class dbAdmissionClass) int {
 }
 
 func TestDBAdmissionGate(t *testing.T) {
+	t.Parallel()
+
 	t.Run("REST-115 a request that finds the pool full waits for a slot and is admitted when one frees", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(10, 0.5, 0.5, 2*time.Second)
 		held := make([]*dbAdmissionTicket, 0, 5)
 		for range 5 {
@@ -74,6 +78,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 a request that waits longer than the bound is shed as occupancy", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(10, 0.5, 0.5, 40*time.Millisecond)
 		for range 5 {
 			mustAcquire(t, g, dbAdmissionWrite)
@@ -92,6 +98,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 a zero wait sheds a full pool at once", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(10, 0.5, 0.5, 0)
 		for range 5 {
 			mustAcquire(t, g, dbAdmissionWrite)
@@ -106,6 +114,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 reads and writes are limited apart", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(10, 0.3, 0.8, 0)
 		for range 8 {
 			mustAcquire(t, g, dbAdmissionWrite)
@@ -121,6 +131,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 a full write lane does not hold back a read", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(10, 0.5, 0.5, 0)
 		for range 5 {
 			mustAcquire(t, g, dbAdmissionWrite)
@@ -133,6 +145,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 requests are admitted in the order they arrived", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(1, 1, 1, 2*time.Second)
 		holder := mustAcquire(t, g, dbAdmissionWrite)
 
@@ -165,6 +179,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 more requests than slots never run at once", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(8, 0.5, 0.5, 5*time.Second)
 		var running, peak atomic.Int32
 		var wg sync.WaitGroup
@@ -194,6 +210,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 a canceled request leaves the queue and holds no slot", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(2, 1, 1, 5*time.Second)
 		mustAcquire(t, g, dbAdmissionWrite)
 		mustAcquire(t, g, dbAdmissionWrite)
@@ -219,6 +237,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 releasing a slot twice frees it once", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(10, 0.5, 0.5, 0)
 		ticket := mustAcquire(t, g, dbAdmissionWrite)
 		other := mustAcquire(t, g, dbAdmissionWrite)
@@ -232,6 +252,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 a queue that cannot drain within the wait is shed at once with a longer Retry-After", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(4, 0.5, 0.5, 75*time.Millisecond)
 		mustAcquire(t, g, dbAdmissionWrite)
 		mustAcquire(t, g, dbAdmissionWrite)
@@ -254,6 +276,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 a line of 32 requests per slot is shed at once before any service time is known", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(4, 0.5, 0.5, 5*time.Second)
 		mustAcquire(t, g, dbAdmissionWrite)
 		mustAcquire(t, g, dbAdmissionWrite)
@@ -273,6 +297,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 Retry-After is one second while the queue drains quickly", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(4, 0.5, 0.5, 30*time.Millisecond)
 		mustAcquire(t, g, dbAdmissionWrite)
 		mustAcquire(t, g, dbAdmissionWrite)
@@ -285,6 +311,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 Retry-After never passes the cap", func(t *testing.T) {
+		t.Parallel()
+
 		g := newTestGate(4, 0.5, 0.5, 30*time.Millisecond)
 		mustAcquire(t, g, dbAdmissionWrite)
 		mustAcquire(t, g, dbAdmissionWrite)
@@ -296,6 +324,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 a pool without a known size admits everything", func(t *testing.T) {
+		t.Parallel()
+
 		g := newDBAdmissionGate(dbAdmissionConfig{
 			Stats:          func() PoolBackpressureStats { return PoolBackpressureStats{} },
 			ReadThreshold:  0.5,
@@ -310,6 +340,8 @@ func TestDBAdmissionGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 connections held outside the gate count against the limit", func(t *testing.T) {
+		t.Parallel()
+
 		var acquired atomic.Int32
 		g := newDBAdmissionGate(dbAdmissionConfig{
 			Stats: func() PoolBackpressureStats {
@@ -343,6 +375,8 @@ func TestDBAdmissionGate(t *testing.T) {
 }
 
 func TestDBAdmissionClassOf(t *testing.T) {
+	t.Parallel()
+
 	cases := map[string]dbAdmissionClass{
 		http.MethodGet:     dbAdmissionRead,
 		http.MethodHead:    dbAdmissionRead,
@@ -354,6 +388,8 @@ func TestDBAdmissionClassOf(t *testing.T) {
 	}
 	for method, want := range cases {
 		t.Run("REST-115 "+method+" is a "+want.String(), func(t *testing.T) {
+			t.Parallel()
+
 			assert.Equal(t, want, dbAdmissionClassOf(httptest.NewRequestWithContext(t.Context(), method, "/v1/jobs", nil)))
 		})
 	}
@@ -367,7 +403,11 @@ func newGateServer(t *testing.T, ps PoolStatter, cfg config.Config) *Server {
 }
 
 func TestDBBackpressureMiddlewareGate(t *testing.T) {
+	t.Parallel()
+
 	t.Run("REST-115 a request that waits for a slot is served, not shed", func(t *testing.T) {
+		t.Parallel()
+
 		ps := newMockPoolStatter(0, 4)
 		srv := newGateServer(t, ps, config.Config{
 			DBBackpressureOccupancyThreshold:     0.5,
@@ -408,6 +448,8 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 a slot is given back when the response starts so a stream does not hold it", func(t *testing.T) {
+		t.Parallel()
+
 		ps := newMockPoolStatter(0, 2)
 		srv := newGateServer(t, ps, config.Config{
 			DBBackpressureOccupancyThreshold:     0.5,
@@ -438,6 +480,8 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 a shed answer carries Retry-After from the queue and the class", func(t *testing.T) {
+		t.Parallel()
+
 		ps := newMockPoolStatter(0, 4)
 		srv := newGateServer(t, ps, config.Config{
 			DBBackpressureOccupancyThreshold:     0.5,
@@ -462,6 +506,8 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 	})
 
 	t.Run("REST-115 the acquire wait signal still sheds before any wait", func(t *testing.T) {
+		t.Parallel()
+
 		ps := newMockPoolStatter(0, 100)
 		srv := newGateServer(t, ps, config.Config{DBBackpressureMaxWait: 2 * time.Second})
 		srv.poolBackpressure = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)

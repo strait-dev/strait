@@ -20,10 +20,10 @@ func TestPermissionCache_CacheEnabled(t *testing.T) {
 	t.Parallel()
 
 	enabled := newPermissionCache(time.Minute)
-	defer enabled.Stop()
+	t.Cleanup(enabled.Stop)
 
 	disabled := newPermissionCache(0)
-	defer disabled.Stop()
+	t.Cleanup(disabled.Stop)
 
 	tests := []struct {
 		name  string
@@ -197,11 +197,13 @@ func TestPermissionCache_RevocationOutranksCachedRowVersion(t *testing.T) {
 
 	registry := straitcache.NewRegistry(straitcache.RegistryConfig{Origin: "node-a"})
 	deps, cleanup := newTestRedisCacheDeps(t, registry)
-	defer cleanup()
+	t.Cleanup(cleanup)
 	s := &Server{permCache: newPermissionCache(time.Minute, deps)}
 	s.permCache.SetWithVersion("proj", "user", []string{domain.ScopeJobsWrite}, 1000)
 
 	t.Run("PROJ-040 access changes at once for a peer too", func(t *testing.T) {
+		t.Parallel()
+
 		s.invalidatePermissionCacheForUser(t.Context(), "proj", "user")
 
 		_, ok := newPermissionCache(time.Minute, deps).Get("proj", "user")
@@ -544,6 +546,8 @@ func TestPermissionCache_GetDoesNotBlockSet(t *testing.T) {
 }
 
 func TestPermissionCache_RefreshedBetweenRLockAndLock(t *testing.T) {
+	t.Parallel()
+
 	c := newPermissionCache(50 * time.Millisecond)
 	defer c.Stop()
 

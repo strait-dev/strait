@@ -29,6 +29,8 @@ func TestReplicaID_UsesHOSTNAME(t *testing.T) {
 }
 
 // TestReplicaID_FallbackUUID verifies that when HOSTNAME is unset, a non-empty UUID is generated.
+//
+//nolint:paralleltest // overrides the package variable replicaIDOnce.
 func TestReplicaID_FallbackUUID(t *testing.T) {
 	// Reset the once so we start fresh.
 	replicaIDOnce = sync.Once{}
@@ -46,6 +48,8 @@ func TestReplicaID_FallbackUUID(t *testing.T) {
 }
 
 // TestReplicaID_Stable verifies that calling ReplicaID() multiple times returns the same value.
+//
+//nolint:paralleltest // overrides the package variable replicaIDOnce.
 func TestReplicaID_Stable(t *testing.T) {
 	// Reset so we get a fresh UUID.
 	replicaIDOnce = sync.Once{}

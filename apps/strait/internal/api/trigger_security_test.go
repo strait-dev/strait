@@ -110,6 +110,8 @@ func TestTriggerJob_DryRunRejectsDailyCostBudgetExceeded(t *testing.T) {
 }
 
 func TestTriggerJob_DebounceSuccessEmitsAuditEvent(t *testing.T) {
+	t.Parallel()
+
 	auditCh := make(chan *domain.AuditEvent, 1)
 	job := testEnabledJob("job-debounce")
 	job.DebounceWindowSecs = 60
@@ -150,6 +152,8 @@ func TestTriggerJob_DebounceSuccessEmitsAuditEvent(t *testing.T) {
 }
 
 func TestTriggerJob_BatchBufferSuccessEmitsAuditEvent(t *testing.T) {
+	t.Parallel()
+
 	auditCh := make(chan *domain.AuditEvent, 1)
 	job := testEnabledJob("job-batch")
 	job.BatchWindowSecs = 60
@@ -185,6 +189,8 @@ func TestTriggerJob_BatchBufferSuccessEmitsAuditEvent(t *testing.T) {
 }
 
 func TestTriggerJob_WaitingDependencySuccessEmitsAuditEvent(t *testing.T) {
+	t.Parallel()
+
 	auditCh := make(chan *domain.AuditEvent, 1)
 	job := testEnabledJob("job-waiting")
 

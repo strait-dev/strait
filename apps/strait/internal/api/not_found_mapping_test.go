@@ -18,6 +18,8 @@ import (
 // 404. A lookup that failed says nothing about whether the row exists, so it is
 // a server error with its cause logged.
 func TestStoreFailureIsNotAnsweredAsNotFound(t *testing.T) {
+	t.Parallel()
+
 	const projectID = "project-not-found"
 	workflowRun := func(context.Context, string) (*domain.WorkflowRun, error) {
 		return &domain.WorkflowRun{ID: "wfr-1", WorkflowID: "wf-1", ProjectID: projectID, Status: domain.WfStatusFailed}, nil
@@ -160,12 +162,16 @@ func TestStoreFailureIsNotAnsweredAsNotFound(t *testing.T) {
 
 	for _, l := range lookups {
 		t.Run("REST-251 a failed lookup is a server error: "+l.name, func(t *testing.T) {
+			t.Parallel()
+
 			rec := answer(t, l, errors.New("connection reset by peer"))
 
 			assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 			assert.NotContains(t, rec.Body.String(), "connection reset")
 		})
 		t.Run("REST-252 a missing row is not found: "+l.name, func(t *testing.T) {
+			t.Parallel()
+
 			rec := answer(t, l, l.notFound)
 
 			assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())

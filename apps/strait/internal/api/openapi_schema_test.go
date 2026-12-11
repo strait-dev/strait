@@ -260,6 +260,8 @@ func TestOpenAPISchema_PlanGatedOperationsDeclareForbidden(t *testing.T) {
 
 	for _, tt := range want {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			methods, ok := spec.Paths[tt.path]
 			require.True(t, ok)
 
@@ -406,6 +408,8 @@ func TestOpenAPISchema_NamesTheQueueStats(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &spec))
 
 	t.Run("REST-148 the stats response is a named schema", func(t *testing.T) {
+		t.Parallel()
+
 		ref := spec.Paths["/v1/stats"]["get"].Responses["200"].Content["application/json"].Schema.Ref
 		require.NotEmpty(t, ref, "the stats response has no schema")
 		schema := spec.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]
@@ -455,14 +459,20 @@ func TestOpenAPISchema_NamesTheValuesTheDashboardReads(t *testing.T) {
 	}
 
 	t.Run("REST-148 a run's state is an enum of the eleven states", func(t *testing.T) {
+		t.Parallel()
+
 		assert.ElementsMatch(t, enumNames(domain.RunStates()...), enumOf("JobRun", "status"))
 	})
 
 	t.Run("REST-148 a run's failure reason is an enum of the reasons", func(t *testing.T) {
+		t.Parallel()
+
 		assert.ElementsMatch(t, enumNames(domain.FailureReasons()...), enumOf("JobRun", "failure_reason"))
 	})
 
 	t.Run("REST-148 a workflow run's status is an enum", func(t *testing.T) {
+		t.Parallel()
+
 		assert.ElementsMatch(t, enumNames(
 			domain.WfStatusPending, domain.WfStatusRunning, domain.WfStatusPaused, domain.WfStatusCompleted,
 			domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled, domain.WfStatusCompensating,
@@ -471,6 +481,8 @@ func TestOpenAPISchema_NamesTheValuesTheDashboardReads(t *testing.T) {
 	})
 
 	t.Run("REST-148 a workflow step's type is an enum", func(t *testing.T) {
+		t.Parallel()
+
 		assert.ElementsMatch(t, enumNames(
 			domain.WorkflowStepTypeJob, domain.WorkflowStepTypeApproval, domain.WorkflowStepTypeSubWorkflow,
 			domain.WorkflowStepTypeWaitForEvent, domain.WorkflowStepTypeSleep,
@@ -478,12 +490,16 @@ func TestOpenAPISchema_NamesTheValuesTheDashboardReads(t *testing.T) {
 	})
 
 	t.Run("REST-148 a version policy is an enum", func(t *testing.T) {
+		t.Parallel()
+
 		want := enumNames(domain.VersionPolicyPin, domain.VersionPolicyLatest, domain.VersionPolicyMinor)
 		assert.ElementsMatch(t, want, enumOf("Job", "version_policy"))
 		assert.ElementsMatch(t, want, enumOf("WorkflowResponse", "version_policy"))
 	})
 
 	t.Run("REST-148 the performance analytics response is a named schema", func(t *testing.T) {
+		t.Parallel()
+
 		ref := spec.Paths["/v1/analytics/performance"]["get"].Responses["200"].Content["application/json"].Schema.Ref
 		require.NotEmpty(t, ref, "the performance analytics response has no schema")
 		schema := spec.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]

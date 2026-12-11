@@ -57,6 +57,8 @@ func TestSanitizeQueryRedactsExpandedKeys_REST153(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			out := sanitizeQuery(map[string][]string{tc.key: {tc.value}})
 			require.NotContains(t, out, tc.value)
 			require.Contains(t, strings.ToLower(out), strings.ToLower(tc.key))
@@ -149,6 +151,8 @@ func TestSanitizeQueryPreservesSafeParams(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.key, func(t *testing.T) {
+			t.Parallel()
+
 			out := sanitizeQuery(map[string][]string{tc.key: {tc.value}})
 			require.Contains(t, out, tc.value)
 			require.NotContains(t, out, "[REDACTED]")

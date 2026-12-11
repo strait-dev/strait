@@ -24,11 +24,15 @@ import (
 // TestSecurityOversizeBodies sends a body one byte over the limit to every
 // route that takes one.
 func TestSecurityOversizeBodies(t *testing.T) {
+	t.Parallel()
+
 	srv, st := newSecSweepServer(t)
 	limit := int(srv.maxRequestBodySize)
 	require.Positive(t, limit)
 
 	t.Run("SEC-076 a body over the limit is refused with 413 on every write route and writes nothing", func(t *testing.T) {
+		t.Parallel()
+
 		bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
 		pad := `{"padding":"` + strings.Repeat("a", limit) + `"}`
 		require.Greater(t, len(pad), limit)
@@ -53,6 +57,8 @@ func TestSecurityOversizeBodies(t *testing.T) {
 	})
 
 	t.Run("SEC-076 a body at the limit is read in full, and a chunked body is cut at the limit", func(t *testing.T) {
+		t.Parallel()
+
 		const chunk = 64 * 1024
 		var sent atomic.Int64
 		body := readerFunc(func(p []byte) (int, error) {
@@ -81,6 +87,8 @@ func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // TestSecurityPayloadCaps checks the size cap on payload fields.
 func TestSecurityPayloadCaps(t *testing.T) {
+	t.Parallel()
+
 	newServer := func(t *testing.T) (*Server, *atomic.Int32) {
 		t.Helper()
 		var enqueued atomic.Int32
@@ -118,6 +126,8 @@ func TestSecurityPayloadCaps(t *testing.T) {
 	}
 
 	t.Run("SEC-078 a run payload at the cap is accepted and one byte over is refused", func(t *testing.T) {
+		t.Parallel()
+
 		srv, enqueued := newServer(t)
 
 		at := fmt.Sprintf(`{"payload":%s}`, payloadOfSize(maxPayloadSize))
@@ -135,6 +145,8 @@ func TestSecurityPayloadCaps(t *testing.T) {
 	})
 
 	t.Run("SEC-078 an event payload over the cap is refused and dispatches nothing", func(t *testing.T) {
+		t.Parallel()
+
 		srv, enqueued := newServer(t)
 
 		over := fmt.Sprintf(`{"source":"my-source","project_id":"proj-1","payload":%s}`, payloadOfSize(maxPayloadSize+1))
@@ -146,6 +158,8 @@ func TestSecurityPayloadCaps(t *testing.T) {
 	})
 
 	t.Run("SEC-078 every route with a payload field refuses a payload over the cap", func(t *testing.T) {
+		t.Parallel()
+
 		st := newSecSweepStore()
 		srv := NewServer(ServerDeps{
 			Config: &config.Config{
@@ -193,6 +207,8 @@ func TestSecurityPayloadCaps(t *testing.T) {
 	})
 
 	t.Run("SEC-078 a batch over the item cap is refused", func(t *testing.T) {
+		t.Parallel()
+
 		srv, enqueued := newServer(t)
 
 		items := make([]string, 501)
@@ -232,6 +248,8 @@ func secSweepBodyHasProperty(b *secSweepBodies, method, route, name string) bool
 // TestSecurityEventSourcePayloads sends hostile JSON to the event dispatch
 // route: nesting, size, and text encodings that confuse parsers.
 func TestSecurityEventSourcePayloads(t *testing.T) {
+	t.Parallel()
+
 	newServer := func(t *testing.T) (*Server, *atomic.Int32, *atomic.Value) {
 		t.Helper()
 		var enqueued atomic.Int32
@@ -262,6 +280,8 @@ func TestSecurityEventSourcePayloads(t *testing.T) {
 	}
 
 	t.Run("SEC-069 deeply nested JSON is refused without dispatching", func(t *testing.T) {
+		t.Parallel()
+
 		srv, enqueued, _ := newServer(t)
 		for _, depth := range []int{10001, 100000} {
 			payload := strings.Repeat(`{"a":`, depth) + `1` + strings.Repeat(`}`, depth)
@@ -273,6 +293,8 @@ func TestSecurityEventSourcePayloads(t *testing.T) {
 	})
 
 	t.Run("SEC-069 a payload over the body limit is refused with 413 and dispatches nothing", func(t *testing.T) {
+		t.Parallel()
+
 		srv, enqueued, _ := newServer(t)
 		w := dispatch(srv, `{"data":"`+strings.Repeat("x", 2<<20)+`"}`)
 		assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
@@ -280,6 +302,8 @@ func TestSecurityEventSourcePayloads(t *testing.T) {
 	})
 
 	t.Run("SEC-069 a huge array and a wide object are handled within the body limit", func(t *testing.T) {
+		t.Parallel()
+
 		srv, _, _ := newServer(t)
 		var arr bytes.Buffer
 		arr.WriteString("[")
@@ -305,6 +329,8 @@ func TestSecurityEventSourcePayloads(t *testing.T) {
 	})
 
 	t.Run("SEC-069 text encoding tricks are carried as data or refused, never a server error", func(t *testing.T) {
+		t.Parallel()
+
 		srv, _, _ := newServer(t)
 		for name, payload := range map[string]string{
 			"right-to-left override":  "{\"a\":\"\u202egnp.exe\"}",
@@ -327,6 +353,8 @@ func TestSecurityEventSourcePayloads(t *testing.T) {
 	})
 
 	t.Run("SEC-069 a lone surrogate or invalid UTF-8 is not stored as raw bytes the receiver cannot decode", func(t *testing.T) {
+		t.Parallel()
+
 		srv, enqueued, last := newServer(t)
 		for _, payload := range []string{`{"a":"\ud800"}`, "{\"a\":\"\xff\xfe\"}"} {
 			w := dispatch(srv, payload)
@@ -356,9 +384,13 @@ var secListUnconfigured = map[string]string{
 // TestSecurityListLimits asks every list route for far more rows than the
 // cap allows.
 func TestSecurityListLimits(t *testing.T) {
+	t.Parallel()
+
 	srv, st := newSecSweepServer(t)
 
 	t.Run("SEC-079 limit=1e9 is clamped to the page cap on every list route", func(t *testing.T) {
+		t.Parallel()
+
 		var listRoutes []secSweepRoute
 		for _, rt := range secSweepRoutes(t, srv) {
 			if rt.Method == http.MethodGet && secSweepHasQuery(srv, rt, "limit") && !secSecretsStream(rt.Route) {
@@ -391,6 +423,8 @@ func TestSecurityListLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-079 a zero, negative, fractional, or non-numeric limit is refused", func(t *testing.T) {
+		t.Parallel()
+
 		for _, limit := range []string{"0", "-1", "-1000000000", "1.5", "1e9", "NaN", "abc", "9999999999999999999999", "%00"} {
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, secSweepRequest(http.MethodGet, "/v1/jobs?limit="+limit, secSweepOwner, ""))
@@ -400,6 +434,8 @@ func TestSecurityListLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-079 the page limit parser clamps and refuses", func(t *testing.T) {
+		t.Parallel()
+
 		limit, _, err := parsePaginationFromStrings("1000000000", "")
 		require.NoError(t, err)
 		assert.Equal(t, maxPageLimit, limit)
@@ -469,7 +505,11 @@ func (l *secProjectLimit) AdmitSubscription(ctx context.Context, tx usage.DBTX, 
 // TestSecurityNoisyNeighbor shows one project reaching its limits leaves
 // another project's requests admitted.
 func TestSecurityNoisyNeighbor(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-081 a project at its limit is refused while another project is admitted", func(t *testing.T) {
+		t.Parallel()
+
 		var created sync.Map
 		ms := &APIStoreMock{
 			CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
@@ -500,6 +540,8 @@ func TestSecurityNoisyNeighbor(t *testing.T) {
 	})
 
 	t.Run("SEC-081 a flood from one project does not slow or refuse another under concurrency", func(t *testing.T) {
+		t.Parallel()
+
 		ms := &APIStoreMock{
 			CreateEnvironmentFunc: func(context.Context, store.ProjectScope, *domain.Environment) error { return nil },
 		}
@@ -530,7 +572,11 @@ func TestSecurityNoisyNeighbor(t *testing.T) {
 // TestSecurityBackpressure shows the API sheds load when its database pool is
 // saturated, and that probes still answer.
 func TestSecurityBackpressure(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-077 a saturated database pool sheds requests with 429 and keeps the probes up", func(t *testing.T) {
+		t.Parallel()
+
 		srv := NewServer(ServerDeps{
 			Config:      &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey, MaxBulkTriggerItems: 500},
 			Store:       &APIStoreMock{},
@@ -551,6 +597,8 @@ func TestSecurityBackpressure(t *testing.T) {
 	})
 
 	t.Run("SEC-077 a pool with headroom admits requests", func(t *testing.T) {
+		t.Parallel()
+
 		srv := NewServer(ServerDeps{
 			Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey, MaxBulkTriggerItems: 500},
 			Store: &APIStoreMock{ListJobsFunc: func(context.Context, store.TenantScope, int, *domain.PageCursor) ([]domain.Job, error) {

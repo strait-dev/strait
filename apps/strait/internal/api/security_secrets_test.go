@@ -175,6 +175,8 @@ func newSecSecretsServer(t *testing.T) (*Server, *secSweepStore) {
 // data, with secret-bearing fields filled in the store rows and in every
 // request body, and scans what comes back, what is logged, and what is
 // written for a secret.
+//
+//nolint:paralleltest // swaps the process default logger.
 func TestSecuritySecretsSweep(t *testing.T) {
 	fields := secSecretsStoredFields(t)
 	require.GreaterOrEqual(t, len(fields), 8, "the store walk must find the secret fields: %v", fields)
@@ -285,6 +287,8 @@ func TestSecuritySecretsSweep(t *testing.T) {
 // TestSecurityErrorBodies forces the store to fail and to panic on every
 // route and checks that no response carries the error text, a stack, or a
 // secret.
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestSecurityErrorBodies(t *testing.T) {
 	const canary = "CANARY-ERR-password=hunter2-host=db.internal.example"
 	internals := []string{canary, "goroutine ", "runtime/debug", ".go:", "pgx", "panic"}
@@ -331,6 +335,8 @@ func TestSecurityErrorBodies(t *testing.T) {
 
 // TestSecurityQueryStringLogs sends secrets in the query string and checks
 // the request log never repeats them.
+//
+//nolint:paralleltest // swaps the process default logger.
 func TestSecurityQueryStringLogs(t *testing.T) {
 	t.Run("SEC-033 secret query parameters are redacted in the request log", func(t *testing.T) {
 		logs := secSecretsCaptureLogs(t)
@@ -401,7 +407,11 @@ func secFillDeep(v reflect.Value, depth int) {
 // TestSecurityDebugBundle exports a run's debug bundle from a store row whose
 // every field holds a canary, and checks the secret-bearing ones stay out.
 func TestSecurityDebugBundle(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-038 the debug bundle holds no secret field", func(t *testing.T) {
+		t.Parallel()
+
 		fields := secSecretsStoredFields(t)
 		srv, st := newSecSecretsServer(t)
 		st.GetDebugBundleFunc = func(_ context.Context, runID string) (*domain.DebugBundle, error) {

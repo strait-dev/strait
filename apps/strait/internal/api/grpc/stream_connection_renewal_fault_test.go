@@ -78,6 +78,8 @@ func TestWRK165_AFailedRenewalDoesNotCloseAStreamWhoseLeaseRuns(t *testing.T) {
 	const lease = 30 * time.Second // renewed from 10s on
 
 	t.Run("WRK-165 an outage shorter than the lease keeps the stream", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			start := time.Now()
 			limit := &slotLimit{up: func() bool { since := time.Since(start); return since < 5*time.Second || since > 25*time.Second }}
@@ -92,6 +94,8 @@ func TestWRK165_AFailedRenewalDoesNotCloseAStreamWhoseLeaseRuns(t *testing.T) {
 	})
 
 	t.Run("WRK-165 an outage that lasts closes it when the lease ends, not before", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			start := time.Now()
 			// The last renewal to succeed is the one at 10s: the lease ends at 40s.
@@ -117,6 +121,8 @@ func TestWRK165_AFailedRenewalDoesNotCloseAStreamWhoseLeaseRuns(t *testing.T) {
 	// A lease that is no whole number of flush intervals ends between two of
 	// them.
 	t.Run("WRK-165 a lease that ends between two flushes closes the stream then", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			limit := &slotLimit{up: func() bool { return false }}
 			ended, _, stop := renewing(t, limit, 31*time.Second)
@@ -137,6 +143,8 @@ func TestWRK165_AFailedRenewalDoesNotCloseAStreamWhoseLeaseRuns(t *testing.T) {
 	})
 
 	t.Run("WRK-165 a renewal that never answers does not hold the stream open", func(t *testing.T) {
+		t.Parallel()
+
 		synctest.Test(t, func(t *testing.T) {
 			limit := &slotLimit{up: func() bool { return false }, hang: true}
 			ended, reason, stop := renewing(t, limit, lease)

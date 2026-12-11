@@ -412,11 +412,15 @@ func gridSend(t *testing.T, srv *Server, st *secSweepStore, bodies *secSweepBodi
 // route table. gridCrossing is every route on which one may reach another
 // project, so a new way across fails here until it is listed.
 func TestTenantRouteGrid(t *testing.T) {
+	t.Parallel()
+
 	issuers := newGridIssuers(t)
 
 	for _, credential := range gridCredentials() {
 		for _, relation := range gridRelations {
 			t.Run("ACC-139 "+credential.name+" on "+relation.name, func(t *testing.T) {
+				t.Parallel()
+
 				srv, st := newGridServer(t, issuers, credential, relation)
 				routes := secSweepRoutes(t, srv)
 				require.Greater(t, len(routes), 150, "the grid must see the whole route table")
@@ -457,6 +461,8 @@ func TestTenantRouteGrid(t *testing.T) {
 // TestTenantRouteGridRunToken holds a run token to its own run: no route of the
 // management API takes one, and no run plane route takes one for another run.
 func TestTenantRouteGridRunToken(t *testing.T) {
+	t.Parallel()
+
 	srv, st := newSecSweepServer(t)
 	st.SetRunTokenStateFunc(func(context.Context, string) (domain.RunStateName, int, string, error) {
 		return domain.RunStateRunning, 1, secSweepCaller, nil
@@ -475,6 +481,8 @@ func TestTenantRouteGridRunToken(t *testing.T) {
 	}
 
 	t.Run("ACC-139 a run token is refused on every management route", func(t *testing.T) {
+		t.Parallel()
+
 		routes := slices.DeleteFunc(secSweepRoutes(t, srv), func(rt secSweepRoute) bool {
 			return !strings.HasPrefix(rt.Route, "/v1/")
 		})
@@ -487,6 +495,8 @@ func TestTenantRouteGridRunToken(t *testing.T) {
 	})
 
 	t.Run("ACC-139 a run token is refused on another run's routes", func(t *testing.T) {
+		t.Parallel()
+
 		routes := secRunTokenRoutes(t, srv)
 		require.Greater(t, len(routes), 15, "the grid must see the run plane")
 		for _, rt := range routes {

@@ -230,6 +230,8 @@ func TestEmitAuditEventAsync_StopsAcceptingAfterClose(t *testing.T) {
 // would otherwise block for 10s (the per-event timeout) is short-circuited
 // by stopAuditAsyncDrain's drainCancel call, so Close returns without waiting
 // for that timeout.
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestShutdown_CancelsInFlightDBWrites(t *testing.T) {
 	withShortRetries(t)
 	withShortDrainBudget(t)
@@ -312,6 +314,8 @@ func TestAuditDrainer_FieldAssignmentNoDataRace(t *testing.T) {
 }
 
 func TestEmitAuditEventAsync_BackpressureFallsBackToSync(t *testing.T) {
+	t.Parallel()
+
 	release := make(chan struct{})
 	var syncWrites atomic.Int32
 	ms := &APIStoreMock{

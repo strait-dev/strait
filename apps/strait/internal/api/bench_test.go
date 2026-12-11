@@ -355,6 +355,8 @@ func BenchmarkAPIKeyAuth(b *testing.B) {
 }
 
 func TestConcurrentTrigger(t *testing.T) {
+	t.Parallel()
+
 	var enqueueCount atomic.Int64
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -400,6 +402,8 @@ func TestConcurrentTrigger(t *testing.T) {
 }
 
 func TestConcurrentBulkTrigger(t *testing.T) {
+	t.Parallel()
+
 	var enqueueCount atomic.Int64
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -448,6 +452,8 @@ func TestConcurrentBulkTrigger(t *testing.T) {
 }
 
 func TestConcurrentBulkCancel(t *testing.T) {
+	t.Parallel()
+
 	const goroutines = 20
 	const runsPerRequest = 5
 	totalRuns := goroutines * runsPerRequest
@@ -526,6 +532,8 @@ func TestConcurrentBulkCancel(t *testing.T) {
 }
 
 func TestConcurrentMixedOperations(t *testing.T) {
+	t.Parallel()
+
 	const goroutines = 100
 	const bulkCancelOps = goroutines / 4
 	const runsPerBulkCancel = 5
@@ -643,6 +651,8 @@ func TestConcurrentMixedOperations(t *testing.T) {
 }
 
 func TestBurstTraffic(t *testing.T) {
+	t.Parallel()
+
 	var enqueueCount atomic.Int64
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -676,6 +686,8 @@ func TestBurstTraffic(t *testing.T) {
 }
 
 func TestSustainedLoad(t *testing.T) {
+	t.Parallel()
+
 	var enqueueCount atomic.Int64
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -728,6 +740,8 @@ func TestSustainedLoad(t *testing.T) {
 }
 
 func TestAPIKeyAuthConcurrent(t *testing.T) {
+	t.Parallel()
+
 	rawKey := "strait_" + strings.Repeat("ab", 32)
 	wantHash := hashAPIKey(rawKey)
 	var touchCount atomic.Int64

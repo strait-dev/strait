@@ -137,6 +137,8 @@ func TestARefusalLeavesOtherAnswersAlone(t *testing.T) {
 }
 
 // The log of a server failure names its cause; the response never does.
+//
+//nolint:paralleltest // swaps the process default logger.
 func TestAServerFailureIsLoggedWithItsCause(t *testing.T) {
 	var logged bytes.Buffer
 	previous := slog.Default()

@@ -109,6 +109,8 @@ func withShortDrainBudget(t *testing.T) {
 
 // TestDrainer_RetriesTransientErrors: store fails twice then succeeds.
 // Expectation: event is written exactly once, no deadletter writes.
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestDrainer_RetriesTransientErrors(t *testing.T) {
 	withShortRetries(t)
 
@@ -144,6 +146,8 @@ func TestDrainer_RetriesTransientErrors(t *testing.T) {
 
 // TestDrainer_DeadlettersAfterExhaustingRetries: store always fails.
 // Expectation: event ends up in the deadletter with retry_count=3.
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestDrainer_DeadlettersAfterExhaustingRetries(t *testing.T) {
 	withShortRetries(t)
 
@@ -195,6 +199,8 @@ func TestDrainer_DeadlettersAfterExhaustingRetries(t *testing.T) {
 
 // TestDrainer_LogsIfDeadletterAlsoFails: both primary and DLQ fail.
 // Expectation: no crash, event is lost with deadletter_failed counter.
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestDrainer_LogsIfDeadletterAlsoFails(t *testing.T) {
 	withShortRetries(t)
 
@@ -224,6 +230,8 @@ func TestDrainer_LogsIfDeadletterAlsoFails(t *testing.T) {
 // TestDrainer_RetriesDoNotReorderEvents: submit 5 events, first one
 // requires 2 retries. All 5 must be written in submission order.
 // The retry blocks the drainer (documented trade-off).
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestDrainer_RetriesDoNotReorderEvents(t *testing.T) {
 	withShortRetries(t)
 
@@ -280,6 +288,8 @@ func TestDrainer_RetriesDoNotReorderEvents(t *testing.T) {
 // failure paths are independently observable. Without the split, the
 // legacy reason fired even when the sync write succeeded — a false
 // positive on every backpressure trigger.
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestBackpressure_MetricSplit_SuccessOutcome(t *testing.T) {
 	withShortRetries(t)
 
@@ -363,6 +373,8 @@ func TestBackpressure_MetricSplit_SuccessOutcome(t *testing.T) {
 // TestBackpressure_MetricSplit_FailureOutcome forces the sync-fallback
 // path with a failing store and asserts the failure outcome is recorded
 // distinctly from the success outcome.
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestBackpressure_MetricSplit_FailureOutcome(t *testing.T) {
 	withShortRetries(t)
 
@@ -418,6 +430,8 @@ func TestBackpressure_MetricSplit_FailureOutcome(t *testing.T) {
 // TestDrainer_RetryMetricIncremented: store fails twice then succeeds on 3rd
 // attempt. The initial attempt (attempt=0) is not a retry, so the counter
 // records 1 failed retry (attempt=1) and 1 successful retry (attempt=2).
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestDrainer_RetryMetricIncremented(t *testing.T) {
 	withShortRetries(t)
 

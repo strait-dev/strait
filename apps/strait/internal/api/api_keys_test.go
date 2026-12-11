@@ -924,6 +924,8 @@ func (s *apiKeyListContextStore) EnterPlatformScope(context.Context) error {
 }
 
 func TestOrgScopedKey_ListClearsAndRestoresProjectRLSContext(t *testing.T) {
+	t.Parallel()
+
 	rawKey := "strait_" + strings.Repeat("ef", 32)
 	base := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(context.Context, string) (*domain.APIKey, error) {

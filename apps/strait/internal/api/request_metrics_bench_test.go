@@ -44,6 +44,8 @@ func BenchmarkRequestMetrics(b *testing.B) {
 // Requests of different statuses land in different series, and an unusual
 // status still records.
 func TestRequestMetricsRecordsEachStatus(t *testing.T) {
+	t.Parallel()
+
 	srv, reader := requestMetricsHarness(t)
 	for _, status := range []int{http.StatusOK, http.StatusOK, http.StatusNotFound, 599, 99, 700} {
 		handler := srv.requestMetrics(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

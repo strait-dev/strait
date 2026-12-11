@@ -42,6 +42,7 @@ func captureRunsLogs(t *testing.T) *lockedBuffer {
 	return sink
 }
 
+//nolint:paralleltest // swaps the process default logger.
 func TestRunsSensitiveFieldsStayOutOfLogsAndErrors(t *testing.T) {
 	const (
 		rawKey     = "idem-raw-key-5c1f0d9e"

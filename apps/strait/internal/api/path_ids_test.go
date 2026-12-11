@@ -261,6 +261,8 @@ func TestRunTokenAuthComparesTheRunNotItsSpelling(t *testing.T) {
 		"urn with encoded colons":       "urn%3Auuid%3A" + id,
 	} {
 		t.Run("REST-259 "+name, func(t *testing.T) {
+			t.Parallel()
+
 			code, seen := serve(segment)
 
 			assert.Equal(t, http.StatusOK, code)
@@ -274,6 +276,8 @@ func TestRunTokenAuthComparesTheRunNotItsSpelling(t *testing.T) {
 		"encoded twice":        "%257B" + id + "%257D",
 	} {
 		t.Run("REST-270 "+name+" is refused", func(t *testing.T) {
+			t.Parallel()
+
 			code, seen := serve(segment)
 
 			assert.Equal(t, http.StatusForbidden, code)

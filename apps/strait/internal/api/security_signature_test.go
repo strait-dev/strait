@@ -138,11 +138,17 @@ var secSigAlgorithms = []struct {
 const secSigPayload = `{"event":"deploy","version":"1.0"}`
 
 func TestSecurityInboundSignatures(t *testing.T) {
+	t.Parallel()
+
 	for _, algo := range secSigAlgorithms {
 		t.Run(algo.name, func(t *testing.T) {
+			t.Parallel()
+
 			src := secSigSource(t, algo.name, algo.header, []byte(secSigSecret))
 
 			t.Run("SEC-047 a valid signature is accepted", func(t *testing.T) {
+				t.Parallel()
+
 				h := newSecSigHarness(t, src, true)
 				w := h.dispatch(algo.header, algo.sign(secSigSecret, secSigPayload, time.Now()), secSigPayload)
 				assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -150,6 +156,8 @@ func TestSecurityInboundSignatures(t *testing.T) {
 			})
 
 			t.Run("SEC-047 a missing, wrong, or malformed signature is refused and stores nothing", func(t *testing.T) {
+				t.Parallel()
+
 				valid := algo.sign(secSigSecret, secSigPayload, time.Now())
 				bad := map[string]string{
 					"missing":            "",
@@ -164,6 +172,8 @@ func TestSecurityInboundSignatures(t *testing.T) {
 				}
 				for name, value := range bad {
 					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+
 						h := newSecSigHarness(t, src, true)
 						w := h.dispatch(algo.header, value, secSigPayload)
 						assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
@@ -175,6 +185,8 @@ func TestSecurityInboundSignatures(t *testing.T) {
 			})
 
 			t.Run("SEC-054 a payload changed by one byte is refused", func(t *testing.T) {
+				t.Parallel()
+
 				signed := algo.sign(secSigSecret, secSigPayload, time.Now())
 				tried := 0
 				for i := range len(secSigPayload) {
@@ -199,6 +211,8 @@ func TestSecurityInboundSignatures(t *testing.T) {
 			})
 
 			t.Run("SEC-055 the same body and signature twice is accepted once", func(t *testing.T) {
+				t.Parallel()
+
 				h := newSecSigHarness(t, src, true)
 				sig := algo.sign(secSigSecret, secSigPayload, time.Now())
 
@@ -211,6 +225,8 @@ func TestSecurityInboundSignatures(t *testing.T) {
 			})
 
 			t.Run("SEC-055 a replay guard that is down refuses the event", func(t *testing.T) {
+				t.Parallel()
+
 				h := newSecSigHarness(t, src, true)
 				h.st.TryAcquireIdempotencyKeyFunc = func(context.Context, store.ProjectScope, string, string, time.Duration) (string, int, http.Header, []byte, error) {
 					return "", 0, nil, nil, context.DeadlineExceeded
@@ -223,10 +239,14 @@ func TestSecurityInboundSignatures(t *testing.T) {
 	}
 
 	t.Run("stripe-v1 timestamps", func(t *testing.T) {
+		t.Parallel()
+
 		src := secSigSource(t, "stripe-v1", "Stripe-Signature", []byte(secSigSecret))
 		sign := secSigAlgorithms[2].sign
 
 		t.Run("SEC-056 a timestamp outside the window is refused before a replay key is claimed", func(t *testing.T) {
+			t.Parallel()
+
 			for name, at := range map[string]time.Time{
 				"an hour old":        time.Now().Add(-time.Hour),
 				"just past the edge": time.Now().Add(-6 * time.Minute),
@@ -236,6 +256,8 @@ func TestSecurityInboundSignatures(t *testing.T) {
 				"far in the future":  time.Now().AddDate(10, 0, 0),
 			} {
 				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+
 					h := newSecSigHarness(t, src, true)
 					w := h.dispatch("Stripe-Signature", sign(secSigSecret, secSigPayload, at), secSigPayload)
 					assert.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
@@ -246,6 +268,8 @@ func TestSecurityInboundSignatures(t *testing.T) {
 		})
 
 		t.Run("SEC-056 a timestamp inside the window is accepted", func(t *testing.T) {
+			t.Parallel()
+
 			for name, at := range map[string]time.Time{
 				"now":              time.Now(),
 				"a minute old":     time.Now().Add(-time.Minute),
@@ -253,6 +277,8 @@ func TestSecurityInboundSignatures(t *testing.T) {
 				"four minutes old": time.Now().Add(-4 * time.Minute),
 			} {
 				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+
 					h := newSecSigHarness(t, src, true)
 					w := h.dispatch("Stripe-Signature", sign(secSigSecret, secSigPayload, at), secSigPayload)
 					assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -261,6 +287,8 @@ func TestSecurityInboundSignatures(t *testing.T) {
 		})
 
 		t.Run("SEC-056 a signed timestamp cannot be swapped for a fresh one", func(t *testing.T) {
+			t.Parallel()
+
 			old := time.Now().Add(-time.Hour)
 			sig := sign(secSigSecret, secSigPayload, old)
 			fresh := strings.Replace(sig, "t="+strconv.FormatInt(old.Unix(), 10), "t="+strconv.FormatInt(time.Now().Unix(), 10), 1)
@@ -275,6 +303,8 @@ func TestSecurityInboundSignatures(t *testing.T) {
 // TestSecuritySignatureFailsClosed checks that a source whose signature
 // settings are broken refuses events rather than accepting them unverified.
 func TestSecuritySignatureFailsClosed(t *testing.T) {
+	t.Parallel()
+
 	good := func(t *testing.T) *domain.EventSource {
 		t.Helper()
 		return secSigSource(t, "hmac-sha256", "X-Sig", []byte(secSigSecret))
@@ -326,6 +356,8 @@ func TestSecuritySignatureFailsClosed(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run("SEC-048 "+name+" refuses the event", func(t *testing.T) {
+			t.Parallel()
+
 			h := newSecSigHarness(t, tc.src(t), tc.withEncryptor)
 			w := h.dispatch("X-Sig", signed, secSigPayload)
 			assert.GreaterOrEqual(t, w.Code, 400, "the event must not be accepted: %s", w.Body.String())
@@ -336,6 +368,8 @@ func TestSecuritySignatureFailsClosed(t *testing.T) {
 	}
 
 	t.Run("SEC-048 a source with no signature settings at all accepts events", func(t *testing.T) {
+		t.Parallel()
+
 		h := newSecSigHarness(t, secSigSource(t, "", "", nil), true)
 		w := h.dispatch("X-Sig", "", secSigPayload)
 		assert.Equal(t, http.StatusOK, w.Code, w.Body.String())

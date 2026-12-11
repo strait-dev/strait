@@ -757,6 +757,8 @@ func TestCreateSecret_SameProjectAllowed(t *testing.T) {
 // TestTestWebhook_ErrorSanitized verifies that the webhook test endpoint
 // does not leak internal network topology in error messages.
 func TestTestWebhook_ErrorSanitized(t *testing.T) {
+	t.Parallel()
+
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	srv.config.AllowPrivateEndpoints = true
 

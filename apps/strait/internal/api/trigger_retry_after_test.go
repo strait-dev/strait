@@ -19,6 +19,8 @@ import (
 // that carries a Retry-After header so well-behaved clients can back off
 // instead of hammering the API at the limit.
 func TestTriggerLimitAPIError_QuotaErrorsCarryRetryAfter(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name  string
 		sent  error
@@ -32,6 +34,8 @@ func TestTriggerLimitAPIError_QuotaErrorsCarryRetryAfter(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			err := triggerLimitAPIError(tc.sent, "fallback")
 			var tae *typedAPIError
 			require.ErrorAs(t, err, &tae)
@@ -66,6 +70,8 @@ func TestTriggerLimitAPIError_QuotaErrorsCarryRetryAfter(t *testing.T) {
 // a wrapped form, and a wrap would silently break code that asserts on
 // the concrete pointer (e.g., header reads on huma's underlying type).
 func TestTriggerLimitAPIError_PassesThroughHumaStatusErrors(t *testing.T) {
+	t.Parallel()
+
 	in := huma.Error429TooManyRequests("project daily cost budget exceeded")
 	out := triggerLimitAPIError(in, "fallback")
 	require.Equal(t, in, out)
@@ -77,6 +83,8 @@ func TestTriggerLimitAPIError_PassesThroughHumaStatusErrors(t *testing.T) {
 // check above could pass on errors.Is alone — this test forces a real
 // failure by constructing a wrapped-then-passed-through scenario.
 func TestTriggerLimitAPIError_DoesNotWrapHumaStatusErrors(t *testing.T) {
+	t.Parallel()
+
 	in := huma.Error429TooManyRequests("project daily cost budget exceeded")
 	out := triggerLimitAPIError(in, "fallback")
 	require.NoError(t, errors.Unwrap(out))
@@ -90,6 +98,8 @@ func TestTriggerLimitAPIError_DoesNotWrapHumaStatusErrors(t *testing.T) {
 // path: an unrecognized error is reported as 500 with the supplied
 // message, not silently converted to a 429.
 func TestTriggerLimitAPIError_UnknownErrorBecomes500(t *testing.T) {
+	t.Parallel()
+
 	out := triggerLimitAPIError(errors.New("unknown"), "fallback msg")
 	var se huma.StatusError
 	require.ErrorAs(t, out, &se)
@@ -99,6 +109,8 @@ func TestTriggerLimitAPIError_UnknownErrorBecomes500(t *testing.T) {
 }
 
 func TestTriggerLimitAPIError_RetryableDatabaseErrorBecomes429_REST099(t *testing.T) {
+	t.Parallel()
+
 	out := triggerLimitAPIError(
 		fmt.Errorf("enqueue run in tx: failed to deallocate cached statement(s): %w", retryableAdmissionErr{}),
 		"failed to enqueue run",
@@ -112,6 +124,8 @@ func TestTriggerLimitAPIError_RetryableDatabaseErrorBecomes429_REST099(t *testin
 }
 
 func TestServerTriggerLimitAPIError_DBBackpressureDisabledDoesNotReturn429(t *testing.T) {
+	t.Parallel()
+
 	srv := &Server{config: &config.Config{DBBackpressureDisabled: true}}
 
 	out := srv.triggerLimitAPIError(
@@ -129,6 +143,8 @@ func TestServerTriggerLimitAPIError_DBBackpressureDisabledDoesNotReturn429(t *te
 // the test suite catches accidental drift between the header value and
 // the body detail string.
 func TestNewTriggerLimit429_ResponseShape(t *testing.T) {
+	t.Parallel()
+
 	err := newTriggerLimit429("queued quota exceeded")
 	var tae *typedAPIError
 	require.ErrorAs(t, err, &tae)

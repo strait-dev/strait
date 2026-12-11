@@ -370,6 +370,8 @@ func TestHandleAssignMember_InvalidatesCache_ACC119(t *testing.T) {
 }
 
 func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache_ACC112(t *testing.T) {
+	t.Parallel()
+
 	projectID := "proj-1"
 	roleID := "role-parent"
 	childRoleID := "role-child"
@@ -445,6 +447,8 @@ func TestHandleUpdateRole_InvalidatesAssignedAndInheritedPermissionCache_ACC112(
 }
 
 func TestHandleDeleteRole_InvalidatesAssignedAndInheritedPermissionCache(t *testing.T) {
+	t.Parallel()
+
 	projectID := "proj-1"
 	roleID := "role-parent"
 	childRoleID := "role-child"

@@ -60,6 +60,8 @@ func TestBUN018_ExportReadsOnlyTheCallerProject(t *testing.T) {
 		"/v1/export/runs?project_id=proj-b&from=" + from + "&to=" + to,
 	} {
 		t.Run("BUN-018 "+path[:20], func(t *testing.T) {
+			t.Parallel()
+
 			mu.Lock()
 			seen = nil
 			mu.Unlock()

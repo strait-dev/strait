@@ -17,6 +17,8 @@ import (
 )
 
 func TestHandleTestWebhook_TargetUnreachable_EVT147(t *testing.T) {
+	t.Parallel()
+
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 	srv.config.AllowPrivateEndpoints = true
 

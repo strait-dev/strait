@@ -65,6 +65,8 @@ func secRunTokenPath(route string) string {
 }
 
 func TestSecurityRunToken(t *testing.T) {
+	t.Parallel()
+
 	newServer := func(t *testing.T, status domain.RunStateName, attempt int) (*Server, *secSweepStore) {
 		t.Helper()
 		srv, st := newSecSweepServer(t)
@@ -85,6 +87,8 @@ func TestSecurityRunToken(t *testing.T) {
 	}
 
 	t.Run("SEC-064 a run token is refused on every route once the run is terminal", func(t *testing.T) {
+		t.Parallel()
+
 		statuses := []domain.RunStateName{
 			domain.RunStateCompleted, domain.RunStateFailed, domain.RunStateTimedOut, domain.RunStateDeadLetter,
 			domain.RunStateDeadLetter, domain.RunStateCanceled, domain.RunStateExpired, domain.RunStateDeadLetter,
@@ -113,6 +117,8 @@ func TestSecurityRunToken(t *testing.T) {
 	})
 
 	t.Run("SEC-064 the same token is accepted while the run is live", func(t *testing.T) {
+		t.Parallel()
+
 		srv, _ := newServer(t, domain.RunStateRunning, 1)
 		token := secRunTokenMint(t, srv.config.JWTSigningKey, secRunTokenClaims(1))
 		reached := 0
@@ -126,6 +132,8 @@ func TestSecurityRunToken(t *testing.T) {
 	})
 
 	t.Run("SEC-064 a token from an earlier attempt is refused after a retry", func(t *testing.T) {
+		t.Parallel()
+
 		srv, _ := newServer(t, domain.RunStateRunning, 2)
 		token := secRunTokenMint(t, srv.config.JWTSigningKey, secRunTokenClaims(1))
 		for _, rt := range secRunTokenRoutes(t, srv) {
@@ -135,6 +143,8 @@ func TestSecurityRunToken(t *testing.T) {
 	})
 
 	t.Run("SEC-064 a token is refused for another run, past its expiry, or from another issuer or key", func(t *testing.T) {
+		t.Parallel()
+
 		srv, _ := newServer(t, domain.RunStateRunning, 1)
 		key := srv.config.JWTSigningKey
 		expired := secRunTokenClaims(1)

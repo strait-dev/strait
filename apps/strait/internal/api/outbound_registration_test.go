@@ -45,7 +45,11 @@ func switchName(open bool) string {
 
 // Every registration is judged by the one guard of the deployment, so a URL the
 // guard refuses at send is never stored.
+//
+//nolint:paralleltest,tparallel // The subtests read one call log of a shared store, in order.
 func TestOutboundRegistrationAsksTheDeploymentGuard(t *testing.T) {
+	t.Parallel()
+
 	for _, open := range []bool{false, true} {
 		srv, st := newSSRFSweepServer(t, func(c *config.Config) { c.AllowPrivateEndpoints = open })
 		st.GetWorkflowPolicyByProjectFunc = func(context.Context, string) (*domain.WorkflowPolicy, error) {

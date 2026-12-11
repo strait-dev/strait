@@ -85,6 +85,8 @@ func secInjectionPath(route, value string) string {
 // may refuse the input, but it must not fail with a server error the plain
 // request did not have, and no response may carry database error text.
 func TestSecurityInjectionPayloads(t *testing.T) {
+	t.Parallel()
+
 	srv, st := newSecSweepServer(t)
 	bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
 	bodies.projectValue = secSweepOwner
@@ -129,6 +131,8 @@ func TestSecurityInjectionPayloads(t *testing.T) {
 	}
 
 	t.Run("SEC-066 injection strings in a path value", func(t *testing.T) {
+		t.Parallel()
+
 		check(t, "path", func(rt secSweepRoute, payload string) (string, string, bool) {
 			if !strings.Contains(rt.Route, "{") {
 				return "", "", false
@@ -138,6 +142,8 @@ func TestSecurityInjectionPayloads(t *testing.T) {
 	})
 
 	t.Run("SEC-066 injection strings in query parameters, sort, and filters", func(t *testing.T) {
+		t.Parallel()
+
 		keys := []string{"q", "search", "name", "status", "sort", "sort_by", "order", "order_by", "filter", "cursor", "limit", "cron", "tag", "type", "environment", "from", "to"}
 		check(t, "query", func(rt secSweepRoute, payload string) (string, string, bool) {
 			if rt.Method != http.MethodGet {
@@ -153,6 +159,8 @@ func TestSecurityInjectionPayloads(t *testing.T) {
 	})
 
 	t.Run("SEC-066 injection strings in every body field", func(t *testing.T) {
+		t.Parallel()
+
 		check(t, "body", func(rt secSweepRoute, payload string) (string, string, bool) {
 			if rt.Method != http.MethodPost && rt.Method != http.MethodPut && rt.Method != http.MethodPatch {
 				return "", "", false
@@ -175,6 +183,8 @@ func TestSecurityInjectionPayloads(t *testing.T) {
 	})
 
 	t.Run("SEC-066 a payload never becomes part of a statement name or a call the plain request did not make", func(t *testing.T) {
+		t.Parallel()
+
 		rt := secSweepRoute{Method: http.MethodGet, Route: "/v1/jobs"}
 		start := st.callCount()
 		send(rt, "/v1/jobs?sort="+url.QueryEscape(secInjectionPayloads[6]), "")
@@ -226,6 +236,8 @@ const secProtocolAuth = "X-Internal-Secret: test-secret-value\r\nX-Project-Id: "
 // TestSecurityProtocolAbuse sends malformed and ambiguous HTTP and checks the
 // server refuses it before a handler runs.
 func TestSecurityProtocolAbuse(t *testing.T) {
+	t.Parallel()
+
 	addr, st := secProtocolServer(t)
 
 	refused := func(t *testing.T, raw string, want ...int) {
@@ -238,35 +250,47 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 	}
 
 	t.Run("SEC-067 an oversize header block is refused with 431", func(t *testing.T) {
+		t.Parallel()
+
 		raw := "GET /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth +
 			"X-Big: " + strings.Repeat("A", 2<<20) + "\r\n\r\n"
 		refused(t, raw, http.StatusRequestHeaderFieldsTooLarge)
 	})
 
 	t.Run("SEC-067 a request line over the limit is refused", func(t *testing.T) {
+		t.Parallel()
+
 		raw := "GET /v1/jobs?" + strings.Repeat("a=b&", 400000) + " HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth + "\r\n"
 		refused(t, raw, http.StatusRequestHeaderFieldsTooLarge, http.StatusRequestURITooLong)
 	})
 
 	t.Run("SEC-067 two different Content-Length values are refused", func(t *testing.T) {
+		t.Parallel()
+
 		raw := "POST /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth +
 			"Content-Type: application/json\r\nContent-Length: 2\r\nContent-Length: 40\r\n\r\n{}"
 		refused(t, raw, http.StatusBadRequest)
 	})
 
 	t.Run("SEC-067 a non-numeric Content-Length is refused", func(t *testing.T) {
+		t.Parallel()
+
 		raw := "POST /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth +
 			"Content-Type: application/json\r\nContent-Length: 0x10\r\n\r\n{}"
 		refused(t, raw, http.StatusBadRequest)
 	})
 
 	t.Run("SEC-067 an unknown transfer encoding is refused", func(t *testing.T) {
+		t.Parallel()
+
 		raw := "POST /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth +
 			"Content-Type: application/json\r\nTransfer-Encoding: xchunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n"
 		refused(t, raw, http.StatusBadRequest, http.StatusNotImplemented)
 	})
 
 	t.Run("SEC-067 Content-Length with Transfer-Encoding is framed by the chunks, as RFC 9112 requires", func(t *testing.T) {
+		t.Parallel()
+
 		// A front end that frames by Content-Length would read the trailing
 		// bytes as the body of the POST. The server must frame by the chunks,
 		// so the POST ends at the zero chunk and its body is empty: the
@@ -283,6 +307,8 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 	})
 
 	t.Run("SEC-067 a NUL byte or a bare CR in a header value is refused", func(t *testing.T) {
+		t.Parallel()
+
 		for _, value := range []string{"a\x00b", "a\rb"} {
 			raw := "GET /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth + "X-Custom: " + value + "\r\n\r\n"
 			refused(t, raw, http.StatusBadRequest)
@@ -290,16 +316,22 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 	})
 
 	t.Run("SEC-067 a space before the colon in a header name is refused", func(t *testing.T) {
+		t.Parallel()
+
 		raw := "GET /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth + "X-Custom : a\r\n\r\n"
 		refused(t, raw, http.StatusBadRequest)
 	})
 
 	t.Run("SEC-067 a missing Host header on HTTP/1.1 is refused", func(t *testing.T) {
+		t.Parallel()
+
 		raw := "GET /v1/jobs HTTP/1.1\r\n" + secProtocolAuth + "\r\n"
 		refused(t, raw, http.StatusBadRequest)
 	})
 
 	t.Run("SEC-067 a body with an unsupported content type is refused and writes nothing", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSecSweepServer(t)
 		for _, ct := range []string{
 			"text/plain", "application/xml", "application/x-www-form-urlencoded",
@@ -321,6 +353,8 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 	})
 
 	t.Run("SEC-067 a method override header does not change the method", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSecSweepServer(t)
 		for _, h := range []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"} {
 			start := st.callCount()
@@ -333,6 +367,8 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 	})
 
 	t.Run("SEC-067 a forged Host or forwarding header is not echoed into a redirect or body", func(t *testing.T) {
+		t.Parallel()
+
 		srv, _ := newSecSweepServer(t)
 		r := authedProjectRequest(http.MethodGet, "/v1/jobs/", "", secSweepOwner)
 		r.Host = "evil.example"
@@ -347,6 +383,8 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 
 // TestSecurityLogInjection checks that text a client controls cannot start a
 // new log line or forge a log entry.
+//
+//nolint:paralleltest // swaps the process default logger.
 func TestSecurityLogInjection(t *testing.T) {
 	const marker = "FORGED-LOG-ENTRY"
 	forged := "x\n" + `{"time":"2026-01-01T00:00:00Z","level":"ERROR","msg":"` + marker + `"}` + "\r\n"

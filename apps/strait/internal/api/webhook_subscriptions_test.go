@@ -139,6 +139,8 @@ func TestWebhookSubscriptions_EnvironmentScopedKeyRejected(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			err := tc.call()
 			var statusErr huma.StatusError
 			require.ErrorAs(

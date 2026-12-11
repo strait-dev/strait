@@ -18,6 +18,8 @@ import (
 // TestStreamAuditJSON_EmitsCapMarker verifies that the JSON streaming
 // path stops at maxExportRows and emits a trailing _capped marker.
 func TestStreamAuditJSON_EmitsCapMarker(t *testing.T) {
+	t.Parallel()
+
 	const cap int64 = 5
 
 	ms := &APIStoreMock{
@@ -59,6 +61,8 @@ func TestStreamAuditJSON_EmitsCapMarker(t *testing.T) {
 
 // TestStreamAuditNDJSON_EmitsCapMarker same for ndjson path.
 func TestStreamAuditNDJSON_EmitsCapMarker(t *testing.T) {
+	t.Parallel()
+
 	const cap int64 = 3
 
 	ms := &APIStoreMock{

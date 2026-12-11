@@ -57,7 +57,11 @@ func secScopeNamesOwner(calls []secSweepCall, from int) []secSweepCall {
 }
 
 func TestSecurityProjectScope(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-006 the key's project wins over the project header and query", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSecScopeServer(t)
 
 		start := st.callCount()
@@ -80,6 +84,8 @@ func TestSecurityProjectScope(t *testing.T) {
 	})
 
 	t.Run("SEC-006 no route reads or writes the header project", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSecScopeServer(t)
 		bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
 		bodies.projectValue = secSweepOwner
@@ -113,6 +119,8 @@ func TestSecurityProjectScope(t *testing.T) {
 	})
 
 	t.Run("SEC-006 a project in the path that is not the key's is refused", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSecScopeServer(t)
 		n := 0
 		for _, rt := range secSweepRoutes(t, srv) {
@@ -138,7 +146,11 @@ func TestSecurityProjectScope(t *testing.T) {
 }
 
 func TestSecurityBulkRequests(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-009 a bulk request that mixes tenants' ids processes only the caller's", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSecSweepServerWithEngine(t, func(id string) bool { return strings.HasPrefix(id, "own-") })
 		st.ownerOf = func(id string) string {
 			if strings.HasPrefix(id, "own-") {
@@ -181,7 +193,11 @@ func TestSecurityBulkRequests(t *testing.T) {
 }
 
 func TestSecurityRealtimeStreams(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-008 a stream of another tenant's run or project is refused and subscribes to nothing", func(t *testing.T) {
+		t.Parallel()
+
 		var subscribed []string
 		var mu sync.Mutex
 		pub := &mockPublisher{subscribeFn: func(_ context.Context, channel string) (*pubsub.Subscription, error) {
@@ -272,6 +288,8 @@ func newSecCacheServer(t *testing.T) (*Server, *secSweepStore) {
 }
 
 func TestSecurityCachedResponses(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name, method, path, body string
 	}{
@@ -282,6 +300,8 @@ func TestSecurityCachedResponses(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run("SEC-010 "+tc.name+" does not serve tenant A's entry to tenant B", func(t *testing.T) {
+			t.Parallel()
+
 			srv, _ := newSecCacheServer(t)
 
 			owner := httptest.NewRecorder()
@@ -301,6 +321,8 @@ func TestSecurityCachedResponses(t *testing.T) {
 	}
 
 	t.Run("SEC-010 the permission cache key carries the project", func(t *testing.T) {
+		t.Parallel()
+
 		srv, _ := newSecCacheServer(t)
 		srv.permCache.Set(secSweepOwner, "user-1", []string{domain.ScopeAll})
 
@@ -314,7 +336,11 @@ func TestSecurityCachedResponses(t *testing.T) {
 }
 
 func TestSecuritySearchAndLogScope(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-014 search filters and log queries stay inside the caller's project", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSecScopeServer(t)
 		filters := "?project_id=" + secSweepOwner +
 			"&payload_contains=needle" +
@@ -347,6 +373,8 @@ func TestSecuritySearchAndLogScope(t *testing.T) {
 	})
 
 	t.Run("SEC-014 the run list passes the caller's project with every filter", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSecScopeServer(t)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, secScopeRequest(http.MethodGet, "/v1/runs/?payload_contains=%7B%22k%22%3A1%7D&tag_key=a&tag_value=b&project_id="+secSweepOwner, ""))

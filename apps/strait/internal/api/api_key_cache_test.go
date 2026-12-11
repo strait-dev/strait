@@ -45,7 +45,7 @@ func TestAPIKeyCache_CacheEnabled(t *testing.T) {
 	t.Parallel()
 
 	enabled := newAPIKeyCache(time.Minute)
-	defer enabled.Stop()
+	t.Cleanup(enabled.Stop)
 
 	tests := []struct {
 		name  string

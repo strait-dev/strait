@@ -283,6 +283,8 @@ func TestREST169_AProbeDoesNotWaitForADependency(t *testing.T) {
 	}
 
 	t.Run("REST-169 liveness answers without running a check", func(t *testing.T) {
+		t.Parallel()
+
 		code, took := probe(server().handleHealth)
 
 		assert.Equal(t, http.StatusOK, code)
@@ -291,6 +293,8 @@ func TestREST169_AProbeDoesNotWaitForADependency(t *testing.T) {
 	})
 
 	t.Run("REST-169 readiness gives up at its deadline", func(t *testing.T) {
+		t.Parallel()
+
 		code, took := probe(server().handleHealthReady)
 
 		assert.Equal(t, http.StatusServiceUnavailable, code)

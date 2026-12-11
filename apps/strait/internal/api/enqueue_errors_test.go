@@ -13,6 +13,8 @@ import (
 )
 
 func TestDB039_UnpreparedRouteIsARetryableRefusal(t *testing.T) {
+	t.Parallel()
+
 	err := enqueueAPIError(fmt.Errorf("enqueue: %w", &queue.UnpreparedRoutesError{RouteKeys: []string{"http"}}))
 
 	require.Error(t, err)

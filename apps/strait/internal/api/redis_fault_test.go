@@ -79,6 +79,8 @@ func faultClient(t *testing.T, addr string) *redis.Client {
 // in parallel: the first requests of an outage wait out a read timeout, and the
 // p99 bound holds only while they stay under one request in a hundred.
 func TestREST171_RequestsAreServedWhileRedisIsBlackholed(t *testing.T) {
+	t.Parallel()
+
 	proxy, err := netfault.New(miniredis.RunT(t).Addr())
 	require.NoError(t, err)
 	t.Cleanup(proxy.Close)

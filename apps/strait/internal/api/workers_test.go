@@ -111,6 +111,7 @@ func TestHandleDeleteWorker_HealthyPublishReturns200(t *testing.T) {
 	require.Equal(t, "worker-1", publishedData)
 }
 
+//nolint:paralleltest // overrides the package variable workerDisconnectAckTimeout.
 func TestHandleDeleteWorker_AckTimeoutReturns503(t *testing.T) {
 	oldTimeout := workerDisconnectAckTimeout
 	workerDisconnectAckTimeout = 20 * time.Millisecond
@@ -141,6 +142,7 @@ func TestHandleDeleteWorker_AckTimeoutReturns503(t *testing.T) {
 	require.Contains(t, err.Error(), "worker_disconnect_pending")
 }
 
+//nolint:paralleltest // overrides the package variable workerDisconnectAckTimeout.
 func TestHandleDeleteWorker_ClosedAckChannelReturns503(t *testing.T) {
 	oldTimeout := workerDisconnectAckTimeout
 	workerDisconnectAckTimeout = time.Second
@@ -167,6 +169,8 @@ func TestHandleDeleteWorker_ClosedAckChannelReturns503(t *testing.T) {
 }
 
 func TestHandleDeleteWorker_MismatchedAckReturns503(t *testing.T) {
+	t.Parallel()
+
 	pub := &mockPublisher{
 		subscribeFn: func(ctx context.Context, channel string) (*pubsub.Subscription, error) {
 			ch := make(chan []byte, 1)

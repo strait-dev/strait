@@ -84,7 +84,11 @@ func ssrfSweepRefused(t *testing.T, what string, st *secSweepStore, start int, w
 }
 
 func TestSecurityOutboundURLFields(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-026 every URL field of every create and update body refuses unsafe targets", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSSRFSweepServer(t, nil)
 		bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
 		bodies.projectValue = secSweepCaller
@@ -123,6 +127,8 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 	})
 
 	t.Run("SEC-024 the job endpoint routes refuse unsafe targets on create and update", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSSRFSweepServer(t, nil)
 		for _, attack := range ssrfSweepUnsafeURLs {
 			for _, tc := range []struct{ method, path, field string }{
@@ -143,6 +149,8 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 	})
 
 	t.Run("SEC-024 a plain http endpoint is refused where the environment requires tls", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSSRFSweepServer(t, func(c *config.Config) { c.EndpointRequireTLS = true })
 		for _, tc := range []struct{ method, path string }{
 			{http.MethodPost, "/v1/jobs/"},
@@ -161,6 +169,8 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 	})
 
 	t.Run("SEC-025 the log drain routes refuse unsafe targets", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSSRFSweepServer(t, nil)
 		for _, attack := range ssrfSweepUnsafeURLs {
 			for _, tc := range []struct{ method, path string }{
@@ -177,6 +187,8 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 	})
 
 	t.Run("SEC-027 notification channel and wait notify URLs refuse unsafe targets", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSSRFSweepServer(t, nil)
 		for _, attack := range ssrfSweepUnsafeURLs {
 			for _, ch := range []struct{ typ, field string }{{"slack", "webhook_url"}, {"discord", "webhook_url"}, {"webhook", "url"}} {
@@ -195,6 +207,8 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 	})
 
 	t.Run("SEC-027 the SDK wait notify URL refuses unsafe targets", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSSRFSweepServer(t, nil)
 		token := generateRunToken(t, "run-1")
 		for _, attack := range ssrfSweepUnsafeURLs {
@@ -210,6 +224,8 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 	})
 
 	t.Run("SEC-029 the private-target option is one process setting and no project field", func(t *testing.T) {
+		t.Parallel()
+
 		srv, st := newSSRFSweepServer(t, nil)
 		body := `{"project_id":"` + secSweepCaller + `","name":"job","slug":"job","endpoint_url":"http://127.0.0.1:9000/hook","allow_private_endpoints":true}`
 		start := st.callCount()
@@ -241,6 +257,8 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 // URL on request. They follow redirects only through a hook that validates
 // every hop with the same validator as the first, and caps the chain.
 func TestSecurityOutboundRedirects(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name string
 		path string
@@ -250,6 +268,8 @@ func TestSecurityOutboundRedirects(t *testing.T) {
 		{"job endpoint verify", "/v1/jobs/job-1/endpoint/verify", `{}`},
 	} {
 		t.Run("SEC-021 the "+tc.name+" re-checks and caps every redirect hop", func(t *testing.T) {
+			t.Parallel()
+
 			// With the operator switch on, loopback is a permitted first hop, so
 			// the hook is exercised through its hop cap: a receiver that
 			// redirects to itself forever is stopped after a few requests.
@@ -278,6 +298,8 @@ func TestSecurityOutboundRedirects(t *testing.T) {
 	}
 
 	t.Run("SEC-023 the webhook test route refuses an internal receiver by default", func(t *testing.T) {
+		t.Parallel()
+
 		var hits atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			hits.Add(1)

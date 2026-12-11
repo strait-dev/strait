@@ -15,6 +15,8 @@ import (
 )
 
 func TestConnectedWorkerRefs_IncludesAllConnectedWorkers_WRK073(t *testing.T) {
+	t.Parallel()
+
 	registry := NewConnectionRegistry()
 	active := &ConnectedWorker{
 		WorkerID:       "worker-active",
@@ -346,6 +348,8 @@ func (b *blockingSweepQueries) RecoverStaleWorkerTasksExceptRefs(ctx context.Con
 // TestDUR329_ASweepStatementThatWaitsOnALockHasADeadline pins that the claim and the recovery of
 // the sweep wait for the rows another writer holds, so one held row must not stall the sweep loop,
 // and with it the recovery of every other worker's tasks, for as long as the holder lives.
+//
+//nolint:paralleltest // overrides the package variable sweepStatementTimeout.
 func TestDUR329_ASweepStatementThatWaitsOnALockHasADeadline(t *testing.T) {
 	prev := sweepStatementTimeout
 	sweepStatementTimeout = 50 * time.Millisecond

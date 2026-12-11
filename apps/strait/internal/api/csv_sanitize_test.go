@@ -37,6 +37,8 @@ func TestSanitizeCSVCellHandlesFormatChars_REST155(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			out := sanitizeCSVCell(tc.in)
 			require.True(
 				t, strings.HasPrefix(out,
@@ -65,6 +67,8 @@ func TestSanitizeCSVCellPreservesBenignText(t *testing.T) {
 	}
 	for _, in := range cases {
 		t.Run(in, func(t *testing.T) {
+			t.Parallel()
+
 			out := sanitizeCSVCell(in)
 			require.False(t, strings.HasPrefix(
 				out,

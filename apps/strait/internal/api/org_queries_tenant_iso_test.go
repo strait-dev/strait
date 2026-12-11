@@ -57,6 +57,8 @@ func TestTenantIso_OrgQueries_InternalSecret_RequiresOrgID_ACC097(t *testing.T) 
 // internal-secret invocation against ListOrgRuns/ListOrgJobs writes a
 // structured log line. No audit_event row is associated (no project_id),
 // so the log is the canonical record.
+//
+//nolint:paralleltest // swaps the process default logger.
 func TestTenantIso_OrgQueries_InternalSecret_AuditEmitted(t *testing.T) {
 	// Not parallel: we swap the process-wide default slog handler.
 	var buf bytes.Buffer

@@ -17,7 +17,7 @@ func TestJobDependencyCache_CacheEnabled(t *testing.T) {
 	t.Parallel()
 
 	enabled := newJobDependencyCache(time.Minute)
-	defer enabled.Stop()
+	t.Cleanup(enabled.Stop)
 
 	tests := []struct {
 		name  string
@@ -332,6 +332,8 @@ func TestJobDependenciesCacheVersion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			require.Equal(t, tt.want, jobDependenciesCacheVersion(tt.deps))
 		})
 	}

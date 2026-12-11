@@ -11,7 +11,11 @@ import (
 // TestSecurityStreamFlood shows a flood of worker streams from one project or
 // one API key stops at its quota and leaves other tenants admitted.
 func TestSecurityStreamFlood(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-077 a project that opens streams past its quota is refused and another project is admitted", func(t *testing.T) {
+		t.Parallel()
+
 		r := NewConnectionRegistry()
 		r.maxStreamsPerProject = 5
 		r.maxStreamsPerAPIKey = 0
@@ -29,6 +33,8 @@ func TestSecurityStreamFlood(t *testing.T) {
 	})
 
 	t.Run("SEC-077 an API key that opens streams past its quota is refused and another key is admitted", func(t *testing.T) {
+		t.Parallel()
+
 		r := NewConnectionRegistry()
 		r.maxStreamsPerProject = 0
 		r.maxStreamsPerAPIKey = 3
@@ -44,6 +50,8 @@ func TestSecurityStreamFlood(t *testing.T) {
 	})
 
 	t.Run("SEC-077 streams that are still connecting count against the quota", func(t *testing.T) {
+		t.Parallel()
+
 		r := NewConnectionRegistry()
 		r.maxStreamsPerProject = 4
 		r.maxStreamsPerAPIKey = 0
@@ -61,6 +69,8 @@ func TestSecurityStreamFlood(t *testing.T) {
 	})
 
 	t.Run("SEC-077 a closed stream frees its slot", func(t *testing.T) {
+		t.Parallel()
+
 		r := NewConnectionRegistry()
 		r.maxStreamsPerProject = 1
 		r.maxStreamsPerAPIKey = 0

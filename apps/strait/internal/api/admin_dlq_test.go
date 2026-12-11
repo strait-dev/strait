@@ -298,6 +298,8 @@ func TestHandleAdminListDLQ_FilteredEnvironmentScopeFiltersForeignRuns(t *testin
 
 // TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed verifies that
 // audit durability is part of the purge transaction.
+//
+//nolint:paralleltest // swaps the process default logger.
 func TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed(t *testing.T) {
 	// Not parallel: we swap the process-wide default slog handler.
 	var buf bytes.Buffer

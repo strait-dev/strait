@@ -52,6 +52,7 @@ func writeErrorFor(t *testing.T, err error) (*httptest.ResponseRecorder, ErrorRe
 	return w, body
 }
 
+//nolint:paralleltest // swaps the process default logger.
 func TestRefusedRequestLogsItsCause(t *testing.T) {
 	refused := &pgconn.PgError{Code: "23505", Message: "duplicate key value violates unique constraint", ConstraintName: "things_hidden_key"}
 
@@ -85,6 +86,7 @@ func TestRefusedRequestLogsItsCause(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // swaps the process default logger.
 func TestConcurrentWriteConflictAsksForARetry(t *testing.T) {
 	for name, code := range map[string]string{
 		"REST-241 a deadlock victim":       "40P01",
@@ -106,6 +108,8 @@ func TestConcurrentWriteConflictAsksForARetry(t *testing.T) {
 }
 
 func TestAccessErrorKeepsItsHeaders(t *testing.T) {
+	t.Parallel()
+
 	denial := &access.DeniedError{Kind: access.ErrLockedOut, Reason: "too many failures", RetryAfter: 30 * time.Second}
 	for name, write := range map[string]func(w http.ResponseWriter, r *http.Request){
 		"REST-242 a lockout written by a middleware": func(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +120,8 @@ func TestAccessErrorKeepsItsHeaders(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 
 			write(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/things", nil))
@@ -128,7 +134,11 @@ func TestAccessErrorKeepsItsHeaders(t *testing.T) {
 }
 
 func TestRespondErrorAnswersTheStatusItIsGiven(t *testing.T) {
+	t.Parallel()
+
 	t.Run("REST-243 a wrapped 500 does not replace the status", func(t *testing.T) {
+		t.Parallel()
+
 		w := httptest.NewRecorder()
 		r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/things", nil)
 

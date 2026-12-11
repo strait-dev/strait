@@ -103,6 +103,8 @@ func (s *snapshotPoolStatter) EmptyAcquireWaitTime() time.Duration {
 
 // Baseline tick (no delta) keeps shedding false.
 func TestPoolBackpressureSampler_NoDeltaAdmits(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	s := newPoolBackpressureSampler(ps, time.Second, dbBackpressureAcquireWaitThreshold)
 	s.lastCount = ps.EmptyAcquireCount()
@@ -117,6 +119,8 @@ func TestPoolBackpressureSampler_NoDeltaAdmits(t *testing.T) {
 // Avg wait below threshold keeps shedding false; at or above the threshold
 // flips it to true.
 func TestPoolBackpressureSampler_ThresholdGate(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	s := newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
 	s.lastCount = 0
@@ -139,6 +143,8 @@ func TestPoolBackpressureSampler_ThresholdGate(t *testing.T) {
 }
 
 func TestPoolBackpressureStats_UsesSingleSnapshotWhenAvailable(t *testing.T) {
+	t.Parallel()
+
 	ps := &snapshotPoolStatter{stats: PoolBackpressureStats{
 		AcquiredConns:        91,
 		MaxConns:             100,
@@ -154,6 +160,8 @@ func TestPoolBackpressureStats_UsesSingleSnapshotWhenAvailable(t *testing.T) {
 }
 
 func TestPoolBackpressureSampler_UsesSingleSnapshotPerSample(t *testing.T) {
+	t.Parallel()
+
 	ps := &snapshotPoolStatter{stats: PoolBackpressureStats{
 		EmptyAcquireCount:    10,
 		EmptyAcquireWaitTime: time.Second,
@@ -172,6 +180,8 @@ func TestPoolBackpressureSampler_UsesSingleSnapshotPerSample(t *testing.T) {
 // All concurrent readers must observe the same verdict — this is the property
 // the old delta-in-middleware design failed to provide.
 func TestPoolBackpressureSampler_ConcurrentReadsAreConsistent(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	s := newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
 	ps.set(0, 0)
@@ -201,6 +211,8 @@ func TestPoolBackpressureSampler_ConcurrentReadsAreConsistent(t *testing.T) {
 
 // Stop must release the goroutine and not block on a second call.
 func TestPoolBackpressureSampler_StopIsIdempotent(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{emptyCountReads: make(chan struct{}, 2)}
 	s := newPoolBackpressureSampler(ps, 10*time.Millisecond, dbBackpressureAcquireWaitThreshold)
 	s.Start()
@@ -234,6 +246,8 @@ func serveThroughGate(srv *Server, method string) (ran bool, status int) {
 }
 
 func TestDBBackpressure_NoPoolStatterAdmits(t *testing.T) {
+	t.Parallel()
+
 	ran, status := serveThroughGate(&Server{}, http.MethodPost)
 
 	require.True(t, ran)
@@ -244,6 +258,8 @@ func TestDBBackpressure_NoPoolStatterAdmits(t *testing.T) {
 // number of callers: the earlier implementation admitted under load whenever
 // another caller had just updated the baseline within the same instant.
 func TestDBBackpressure_AllConcurrentRequestsAgreeUnderPressure(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(0, 100) // occupancy clear, so the verdict is driven purely by the sampler
 	srv := newGateServer(t, ps, config.Config{DBBackpressureMaxWait: time.Second})
@@ -273,6 +289,8 @@ func TestDBBackpressure_AllConcurrentRequestsAgreeUnderPressure(t *testing.T) {
 // Occupancy over the class limit sheds regardless of the sampler verdict: the
 // snapshot signal is an independent safety net.
 func TestDBBackpressure_HighOccupancyShedsWithoutWait(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(91, 100)
 	srv := newGateServer(t, ps, config.Config{DBBackpressureOccupancyThreshold: 0.9, DBBackpressureReadOccupancyThreshold: 0.9})
@@ -285,6 +303,8 @@ func TestDBBackpressure_HighOccupancyShedsWithoutWait(t *testing.T) {
 }
 
 func TestDBBackpressure_UsesConfiguredOccupancyThreshold(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(95, 100)
 	srv := newGateServer(t, ps, config.Config{DBBackpressureOccupancyThreshold: 0.98})

@@ -143,6 +143,8 @@ func TestAuditDetails_SecretScannerCatchesInjected(t *testing.T) {
 	// (or correctly passes the benign zero-byte case above).
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			hits := scanForSecrets(map[string]any{"leak": tc.value})
 			if tc.want == "" {
 				assert.Empty(t, hits)

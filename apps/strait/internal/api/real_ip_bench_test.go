@@ -9,6 +9,8 @@ import (
 )
 
 func TestClientIPFromRequestUsesStampedContextAndFallsBack(t *testing.T) {
+	t.Parallel()
+
 	internalProxies := parseTrustedProxies([]string{"10.0.0.0/8"})
 
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)

@@ -10,7 +10,11 @@ import (
 )
 
 func TestSecurityWorkerTenantIsolation(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-012 a worker of tenant A is never offered tenant B's run", func(t *testing.T) {
+		t.Parallel()
+
 		r := NewConnectionRegistry()
 		wa := makeWorker("worker-a", "proj-a", "key-a", []string{"shared-q"}, 4)
 		require.NoError(t, r.Register(wa))
@@ -30,6 +34,8 @@ func TestSecurityWorkerTenantIsolation(t *testing.T) {
 	})
 
 	t.Run("SEC-012 a forged run id in a result is refused", func(t *testing.T) {
+		t.Parallel()
+
 		r := NewResultChannelRegistry()
 		ch, _ := r.TryRegister("run-of-b", "proj-b", "worker-b", "task-b", 1)
 

@@ -252,7 +252,11 @@ func limitOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 // One request that Redis answers costs one round trip once the process knows
 // which project the key belongs to.
 func TestAuthHint_OneRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	t.Run("AUTHHINT-6 a known key reads the lockout, the key and the quota in one pipeline", func(t *testing.T) {
+		t.Parallel()
+
 		a := newHintProject("proj-a", 7, "a")
 		f := newHintFixture(t, a)
 
@@ -275,6 +279,8 @@ func TestAuthHint_OneRoundTrip(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-7 a key the process has not seen reads the lockout and the key together, then the quota", func(t *testing.T) {
+		t.Parallel()
+
 		a := newHintProject("proj-a", 7, "a")
 		f := newHintFixture(t, a)
 
@@ -298,7 +304,11 @@ func TestAuthHint_OneRoundTrip(t *testing.T) {
 // A guess about the project is only a guess: the key row says which project a
 // request is for, and a wrong guess changes nothing the request sees.
 func TestAuthHint_WrongGuessNeverApplies(t *testing.T) {
+	t.Parallel()
+
 	t.Run("AUTHHINT-8 a hint naming another project neither applies nor reveals that project's quota", func(t *testing.T) {
+		t.Parallel()
+
 		a := newHintProject("proj-a", 7, "a")
 		b := newHintProject("proj-b", 3, "b")
 		f := newHintFixture(t, a, b)
@@ -339,6 +349,8 @@ func TestAuthHint_WrongGuessNeverApplies(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-9 a hint naming a project with no quota applies the real project's quota", func(t *testing.T) {
+		t.Parallel()
+
 		a := newHintProject("proj-a", 7, "a")
 		f := newHintFixture(t, a)
 		require.Equal(t, http.StatusOK, f.get(a.raw).Code)
@@ -352,6 +364,8 @@ func TestAuthHint_WrongGuessNeverApplies(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-10 two callers with each other's guess keep their own quota", func(t *testing.T) {
+		t.Parallel()
+
 		a := newHintProject("proj-a", 7000, "a")
 		b := newHintProject("proj-b", 3000, "b")
 		f := newHintFixture(t, a, b)
@@ -385,7 +399,11 @@ func TestAuthHint_WrongGuessNeverApplies(t *testing.T) {
 
 // quota_cache.go: what a request carries into the quota read.
 func TestAuthHint_QuotaCacheUsesOnlyItsOwnProject(t *testing.T) {
+	t.Parallel()
+
 	t.Run("AUTHHINT-11 a read queued for one project never answers another", func(t *testing.T) {
+		t.Parallel()
+
 		client, err := pubsub.NewRedisClient("redis://"+miniredis.RunT(t).Addr(), "", nil, pubsub.RedisPoolOptions{PoolSize: 4})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = client.Close() })
@@ -426,7 +444,11 @@ func TestAuthHint_QuotaCacheUsesOnlyItsOwnProject(t *testing.T) {
 
 // Revocation and the other ways a key stops being served.
 func TestAuthHint_KeyStatesWinOverTheGuess(t *testing.T) {
+	t.Parallel()
+
 	t.Run("AUTHHINT-12 a key revoked here is refused at once and its hint is gone", func(t *testing.T) {
+		t.Parallel()
+
 		a := newHintProject("proj-a", 7, "a")
 		f := newHintFixture(t, a)
 		require.Equal(t, http.StatusOK, f.get(a.raw).Code)
@@ -445,6 +467,8 @@ func TestAuthHint_KeyStatesWinOverTheGuess(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-13 a key revoked by another replica is refused though this one still holds its hint", func(t *testing.T) {
+		t.Parallel()
+
 		a := newHintProject("proj-a", 7, "a")
 		f := newHintFixture(t, a)
 		require.Equal(t, http.StatusOK, f.get(a.raw).Code)
@@ -465,6 +489,8 @@ func TestAuthHint_KeyStatesWinOverTheGuess(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-14 a key that does not exist leaves no hint and costs no quota read", func(t *testing.T) {
+		t.Parallel()
+
 		a := newHintProject("proj-a", 7, "a")
 		f := newHintFixture(t, a)
 		stranger := "strait_" + strings.Repeat("c", 64)
@@ -482,6 +508,8 @@ func TestAuthHint_KeyStatesWinOverTheGuess(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-15 a locked-out address is refused whatever the pipeline read", func(t *testing.T) {
+		t.Parallel()
+
 		a := newHintProject("proj-a", 7, "a")
 		f := newHintFixture(t, a)
 		require.Equal(t, http.StatusOK, f.getFrom(a.raw, "203.0.113.50:1234").Code)
@@ -498,6 +526,8 @@ func TestAuthHint_KeyStatesWinOverTheGuess(t *testing.T) {
 	})
 
 	t.Run("AUTHHINT-16 a pipeline that fails is answered by the ordinary reads", func(t *testing.T) {
+		t.Parallel()
+
 		a := newHintProject("proj-a", 7, "a")
 		f := newHintFixture(t, a)
 		require.Equal(t, http.StatusOK, f.get(a.raw).Code)

@@ -16,6 +16,8 @@ import (
 //
 //	Better Auth signs JWT with OIDC_PRIVATE_KEY_PEM -> Go verifies with OIDC_PUBLIC_KEY_PEM
 func TestOIDCVerifierWithOAuthProviderToken(t *testing.T) {
+	t.Parallel()
+
 	// Generate a fresh RSA key pair for the test (same as the real flow,
 	// just not reading from env to keep the test self-contained).
 	privateKey, err := rsa.GenerateKey(nil, 2048)
@@ -35,6 +37,8 @@ func TestOIDCVerifierWithOAuthProviderToken(t *testing.T) {
 	}
 
 	t.Run("valid token with all claims", func(t *testing.T) {
+		t.Parallel()
+
 		token := signTestToken(t, privateKey, jwt.MapClaims{
 			"iss":   issuer,
 			"aud":   audience,
@@ -64,6 +68,8 @@ func TestOIDCVerifierWithOAuthProviderToken(t *testing.T) {
 	})
 
 	t.Run("valid token with minimal claims (sub only)", func(t *testing.T) {
+		t.Parallel()
+
 		token := signTestToken(t, privateKey, jwt.MapClaims{
 			"iss": issuer,
 			"aud": audience,
@@ -83,6 +89,8 @@ func TestOIDCVerifierWithOAuthProviderToken(t *testing.T) {
 	})
 
 	t.Run("wrong issuer rejected", func(t *testing.T) {
+		t.Parallel()
+
 		token := signTestToken(t, privateKey, jwt.MapClaims{
 			"iss": "https://evil.com",
 			"aud": audience,
@@ -97,6 +105,8 @@ func TestOIDCVerifierWithOAuthProviderToken(t *testing.T) {
 	})
 
 	t.Run("wrong audience rejected", func(t *testing.T) {
+		t.Parallel()
+
 		token := signTestToken(t, privateKey, jwt.MapClaims{
 			"iss": issuer,
 			"aud": "https://wrong-audience.com",
@@ -111,6 +121,8 @@ func TestOIDCVerifierWithOAuthProviderToken(t *testing.T) {
 	})
 
 	t.Run("expired token rejected", func(t *testing.T) {
+		t.Parallel()
+
 		token := signTestToken(t, privateKey, jwt.MapClaims{
 			"iss": issuer,
 			"aud": audience,
@@ -125,6 +137,8 @@ func TestOIDCVerifierWithOAuthProviderToken(t *testing.T) {
 	})
 
 	t.Run("missing subject rejected", func(t *testing.T) {
+		t.Parallel()
+
 		token := signTestToken(t, privateKey, jwt.MapClaims{
 			"iss": issuer,
 			"aud": audience,
@@ -138,6 +152,8 @@ func TestOIDCVerifierWithOAuthProviderToken(t *testing.T) {
 	})
 
 	t.Run("wrong signing key rejected", func(t *testing.T) {
+		t.Parallel()
+
 		// Sign with a different key
 		wrongKey, err := rsa.GenerateKey(nil, 2048)
 		require.NoError(
@@ -157,6 +173,8 @@ func TestOIDCVerifierWithOAuthProviderToken(t *testing.T) {
 	})
 
 	t.Run("token within 30s leeway accepted", func(t *testing.T) {
+		t.Parallel()
+
 		token := signTestToken(t, privateKey, jwt.MapClaims{
 			"iss": issuer,
 			"aud": audience,
@@ -183,6 +201,8 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	t.Parallel()
 
 	t.Run("wildcard scope stripped", func(t *testing.T) {
+		t.Parallel()
+
 		c := &oidcClaims{Scope: "* jobs:read"}
 		scopes := c.Scopes()
 		for _, s := range scopes {
@@ -195,6 +215,8 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	})
 
 	t.Run("api-keys:manage stripped", func(t *testing.T) {
+		t.Parallel()
+
 		c := &oidcClaims{Scope: "jobs:read api-keys:manage runs:read"}
 		scopes := c.Scopes()
 		for _, s := range scopes {
@@ -207,6 +229,8 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	})
 
 	t.Run("rbac:manage stripped", func(t *testing.T) {
+		t.Parallel()
+
 		c := &oidcClaims{Scope: "rbac:manage stats:read"}
 		scopes := c.Scopes()
 		for _, s := range scopes {
@@ -222,6 +246,8 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	})
 
 	t.Run("all privileged scopes stripped returns empty upper bound", func(t *testing.T) {
+		t.Parallel()
+
 		c := &oidcClaims{Scope: "* api-keys:manage rbac:manage"}
 		scopes := c.Scopes()
 		require.NotNil(t,
@@ -230,11 +256,15 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	})
 
 	t.Run("absent scope returns nil", func(t *testing.T) {
+		t.Parallel()
+
 		c := &oidcClaims{}
 		require.Nil(t, c.Scopes())
 	})
 
 	t.Run("normal scopes pass through", func(t *testing.T) {
+		t.Parallel()
+
 		c := &oidcClaims{Scope: "jobs:read jobs:write runs:read workflows:trigger"}
 		scopes := c.Scopes()
 		require.Len(t, scopes,
@@ -242,6 +272,8 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	})
 
 	t.Run("OIDC scopes stripped", func(t *testing.T) {
+		t.Parallel()
+
 		c := &oidcClaims{Scope: "openid profile email jobs:read"}
 		scopes := c.Scopes()
 		require.False(t,

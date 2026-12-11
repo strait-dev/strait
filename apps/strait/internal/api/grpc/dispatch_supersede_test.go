@@ -125,7 +125,11 @@ func reconnectSupersedeWorker(t *testing.T, registry *ConnectionRegistry) chan *
 // and a call the replaced stream never sent goes back to the queue instead of
 // waiting out its timeout.
 func TestWorkerDispatchReplacedStream(t *testing.T) {
+	t.Parallel()
+
 	t.Run("DUR-046 an unsent assignment is requeued and never sent", func(t *testing.T) {
+		t.Parallel()
+
 		call := startSupersedeDispatch(t)
 
 		reconnectSupersedeWorker(t, call.registry)
@@ -143,6 +147,8 @@ func TestWorkerDispatchReplacedStream(t *testing.T) {
 	})
 
 	t.Run("DUR-046 a sent assignment stays open for its result", func(t *testing.T) {
+		t.Parallel()
+
 		call := startSupersedeDispatch(t)
 		require.True(t, call.handoff.claim(call.message))
 
@@ -165,6 +171,8 @@ func TestWorkerDispatchReplacedStream(t *testing.T) {
 	})
 
 	t.Run("DUR-046 new calls go to the newest stream only", func(t *testing.T) {
+		t.Parallel()
+
 		registry := NewConnectionRegistry()
 		stale := make(chan *workerv1.ServerMessage, 1)
 		registerDispatchTestWorker(t, registry, stale)

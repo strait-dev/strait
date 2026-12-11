@@ -19,6 +19,8 @@ import (
 // The chi RequestID middleware sets a request id on the request context;
 // attachAuditContext must in turn stamp that value onto the active OTel span
 // so trace explorers can pivot to the matching log line.
+//
+//nolint:paralleltest // swaps the global tracer provider.
 func TestAttachAuditContext_RequestIDOnSpan_REST134(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
@@ -81,6 +83,8 @@ func TestAttachAuditContext_RequestIDOnSpan_REST134(t *testing.T) {
 // review item 2: the attribute key must be vendor-namespaced so it cannot
 // collide with the OTel semconv `http.request.id` if it graduates.
 func TestAttachAuditContext_AttrKeyIsVendorNamespaced(t *testing.T) {
+	t.Parallel()
+
 	require.Equal(t, "strait.request_id",
 		attrRequestID,
 	)
@@ -90,6 +94,8 @@ func TestAttachAuditContext_AttrKeyIsVendorNamespaced(t *testing.T) {
 // attachAuditContext without an active span does not panic and does not
 // leak attributes to a non-recording span.
 func TestAttachAuditContext_NoSpanWhenTracingDisabled(t *testing.T) {
+	t.Parallel()
+
 	srv := &Server{}
 
 	called := false

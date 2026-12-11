@@ -177,6 +177,8 @@ func TestDoS_EventTriggerFanout(t *testing.T) {
 
 // TestDoS_GoroutineLeakSSE creates SSE-like connections, closes them, and
 // verifies that the goroutine count returns to the baseline.
+//
+//nolint:paralleltest // counts goroutines of the whole process.
 func TestDoS_GoroutineLeakSSE(t *testing.T) {
 	// Not parallel: measures global goroutine count.
 

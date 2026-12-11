@@ -167,6 +167,7 @@ func TestResourceLimitOnCreate(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // swaps the process default logger.
 func TestUsageCheckThatLosesToAnotherWrite(t *testing.T) {
 	send := func(t *testing.T, limitErr error, path, body string) *httptest.ResponseRecorder {
 		t.Helper()

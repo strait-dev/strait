@@ -395,6 +395,8 @@ func TestOIDCVerify_TruncatedJWT_ACC078(t *testing.T) {
 
 	for _, tc := range truncations {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			_, err := v.verify(tc.token)
 			assert.Error(
 				t, err)

@@ -787,7 +787,10 @@ func secSweepRun(t *testing.T, srv *Server, st *secSweepStore, bodies *secSweepB
 
 func secSweepName(rt secSweepRoute) string { return rt.Method + " " + rt.Route }
 
+//nolint:paralleltest,tparallel // The subtests read one call log of a shared store, in order.
 func TestSecuritySweepTenantIsolation(t *testing.T) {
+	t.Parallel()
+
 	srv, st := newSecSweepServer(t)
 	routes := secSweepRoutes(t, srv)
 	bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
@@ -899,10 +902,14 @@ func TestSecuritySweepTenantIsolation(t *testing.T) {
 }
 
 func TestSecuritySweepCreateWithForeignParent(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-005 create with a foreign parent id is rejected and nothing is created", secSweepForeignParent)
 }
 
 func secSweepForeignParent(t *testing.T) {
+	t.Parallel()
+
 	srv, st := newSecSweepServer(t)
 	bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
 	bodies.foreignIDs = true
@@ -949,10 +956,14 @@ var secSweepForeignParentSkip = map[string]string{
 }
 
 func TestSecuritySweepProjectCreateIsInternalOnly(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-005 a project-scoped caller cannot create a project in another org", secSweepProjectCreate)
 }
 
 func secSweepProjectCreate(t *testing.T) {
+	t.Parallel()
+
 	srv, st := newSecSweepServer(t)
 
 	in := &CreateProjectInput{}

@@ -95,6 +95,8 @@ func TestWorkflowRunLimit_IsAConflict(t *testing.T) {
 		"a retry at the limit":          "/v1/workflow-runs/wr-1/retry",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(http.MethodPost, path, `{}`))
 			assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())

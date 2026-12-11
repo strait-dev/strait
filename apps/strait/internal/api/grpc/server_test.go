@@ -68,6 +68,8 @@ func testConfig() *config.Config {
 
 // TestBuildServer_Plaintext verifies that an empty TLS config produces a plaintext server.
 func TestBuildServer_Plaintext(t *testing.T) {
+	t.Parallel()
+
 	s := &Server{
 		cfg:            testConfig(),
 		registry:       NewConnectionRegistry(),
@@ -116,6 +118,8 @@ func TestValidateGRPCPlaintextExposure_AllowsLoopback(t *testing.T) {
 	tests := []string{"127.0.0.1", "::1", "localhost"}
 	for _, bind := range tests {
 		t.Run(bind, func(t *testing.T) {
+			t.Parallel()
+
 			cfg := testConfig()
 			cfg.GRPCBindAddr = bind
 			require.NoError(t, validateGRPCPlaintextExposure(cfg))
@@ -135,6 +139,8 @@ func TestValidateGRPCPlaintextExposure_AllowsTLSOnPublicBind(t *testing.T) {
 
 // TestBuildServer_OnlyCertPath_Error verifies that setting only cert path (not key) returns error.
 func TestBuildServer_OnlyCertPath_Error(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	cfg.GRPCTLSCertPath = "/tmp/cert.pem"
 	cfg.GRPCTLSKeyPath = ""
@@ -153,6 +159,8 @@ func TestBuildServer_OnlyCertPath_Error(t *testing.T) {
 
 // TestBuildServer_OnlyKeyPath_Error verifies that setting only key path (not cert) returns error.
 func TestBuildServer_OnlyKeyPath_Error(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	cfg.GRPCTLSCertPath = ""
 	cfg.GRPCTLSKeyPath = "/tmp/key.pem"
@@ -171,6 +179,8 @@ func TestBuildServer_OnlyKeyPath_Error(t *testing.T) {
 
 // TestBuildServer_BothPathsSet_BadCert verifies that invalid cert/key files return an error.
 func TestBuildServer_BothPathsSet_BadCert(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	cfg.GRPCTLSCertPath = "/tmp/does-not-exist-cert.pem"
 	cfg.GRPCTLSKeyPath = "/tmp/does-not-exist-key.pem"
@@ -189,6 +199,8 @@ func TestBuildServer_BothPathsSet_BadCert(t *testing.T) {
 
 // TestNewServer_Plaintext verifies NewServer succeeds with plaintext config.
 func TestNewServer_Plaintext(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
@@ -198,6 +210,8 @@ func TestNewServer_Plaintext(t *testing.T) {
 }
 
 func TestNewServer_AppliesOptionsAndSkipsNilOption(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	limiter := &fakeGRPCAuthLimiter{}
 	decryptor := fakeServerSecretDecryptor{}
@@ -228,6 +242,8 @@ func TestNewServer_AppliesOptionsAndSkipsNilOption(t *testing.T) {
 
 // TestServer_Registry verifies Registry() returns the internal registry.
 func TestServer_Registry(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
@@ -240,6 +256,8 @@ func TestServer_Registry(t *testing.T) {
 
 // TestServer_WorkerDispatcher verifies WorkerDispatcher() returns a non-nil dispatcher.
 func TestServer_WorkerDispatcher(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)

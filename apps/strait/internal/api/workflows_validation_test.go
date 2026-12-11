@@ -99,6 +99,8 @@ func TestValidateWorkflowSteps_AllowsMaxSleepDuration(t *testing.T) {
 }
 
 func TestValidateWorkflowSteps_RejectsInvalidEventNotifyURL_PIPE018(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name      string
 		notifyURL string
@@ -128,6 +130,8 @@ func TestValidateWorkflowSteps_RejectsInvalidEventNotifyURL_PIPE018(t *testing.T
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			steps := []workflowStepRequest{{
 				StepRef:        "wait",
 				StepType:       domain.WorkflowStepTypeWaitForEvent,

@@ -105,6 +105,8 @@ func TestHandlerActivityStream_RequiresWorkflowAndJobReadScopes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			r := authedRequest(http.MethodGet, "/v1/projects/proj-1/activity/stream/", "")
 			rctx := chi.NewRouteContext()

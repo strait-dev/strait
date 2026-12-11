@@ -19,6 +19,8 @@ func TestMockKeyedReleasesTheMock(t *testing.T) {
 	table.set(mock, func() int { return 7 })
 
 	t.Run("MEM-001 an entry is found while its mock is alive", func(t *testing.T) {
+		t.Parallel()
+
 		fn, ok := table.get(mock)
 
 		require.True(t, ok)
@@ -26,6 +28,8 @@ func TestMockKeyedReleasesTheMock(t *testing.T) {
 	})
 
 	t.Run("MEM-001 an entry goes with its mock", func(t *testing.T) {
+		t.Parallel()
+
 		mock = nil
 		require.Eventually(t, func() bool {
 			runtime.GC()

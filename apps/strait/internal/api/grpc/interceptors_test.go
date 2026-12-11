@@ -14,6 +14,8 @@ import (
 
 // TestUnaryRecoveryInterceptor_Panic verifies that a panicking handler returns Internal status.
 func TestUnaryRecoveryInterceptor_Panic(t *testing.T) {
+	t.Parallel()
+
 	interceptor := unaryRecoveryInterceptor()
 	info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"}
 
@@ -35,6 +37,8 @@ func TestUnaryRecoveryInterceptor_Panic(t *testing.T) {
 
 // TestUnaryRecoveryInterceptor_HappyPath verifies normal handler execution passes through.
 func TestUnaryRecoveryInterceptor_HappyPath(t *testing.T) {
+	t.Parallel()
+
 	interceptor := unaryRecoveryInterceptor()
 	info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"}
 
@@ -52,6 +56,8 @@ func TestUnaryRecoveryInterceptor_HappyPath(t *testing.T) {
 
 // TestUnaryRecoveryInterceptor_ErrorPassthrough verifies that handler errors are returned as-is.
 func TestUnaryRecoveryInterceptor_ErrorPassthrough(t *testing.T) {
+	t.Parallel()
+
 	interceptor := unaryRecoveryInterceptor()
 	info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"}
 
@@ -76,6 +82,8 @@ func (m *mockServerStream) Context() context.Context { return m.ctx }
 
 // TestStreamRecoveryInterceptor_Panic verifies that a panicking stream handler returns Internal status.
 func TestStreamRecoveryInterceptor_Panic(t *testing.T) {
+	t.Parallel()
+
 	interceptor := streamRecoveryInterceptor()
 	info := &grpc.StreamServerInfo{FullMethod: "/test.Service/Stream"}
 
@@ -98,6 +106,8 @@ func TestStreamRecoveryInterceptor_Panic(t *testing.T) {
 
 // TestStreamRecoveryInterceptor_HappyPath verifies normal stream handler execution passes through.
 func TestStreamRecoveryInterceptor_HappyPath(t *testing.T) {
+	t.Parallel()
+
 	interceptor := streamRecoveryInterceptor()
 	info := &grpc.StreamServerInfo{FullMethod: "/test.Service/Stream"}
 
@@ -113,6 +123,8 @@ func TestStreamRecoveryInterceptor_HappyPath(t *testing.T) {
 
 // TestStreamRecoveryInterceptor_ErrorPassthrough verifies handler errors are returned.
 func TestStreamRecoveryInterceptor_ErrorPassthrough(t *testing.T) {
+	t.Parallel()
+
 	interceptor := streamRecoveryInterceptor()
 	info := &grpc.StreamServerInfo{FullMethod: "/test.Service/Stream"}
 
@@ -129,6 +141,8 @@ func TestStreamRecoveryInterceptor_ErrorPassthrough(t *testing.T) {
 
 // TestUnaryLoggingInterceptor_PassesThrough verifies logging interceptor does not alter result.
 func TestUnaryLoggingInterceptor_PassesThrough(t *testing.T) {
+	t.Parallel()
+
 	interceptor := unaryLoggingInterceptor()
 	info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Method"}
 
@@ -145,6 +159,8 @@ func TestUnaryLoggingInterceptor_PassesThrough(t *testing.T) {
 
 // TestStreamLoggingInterceptor_PassesThrough verifies stream logging interceptor does not alter result.
 func TestStreamLoggingInterceptor_PassesThrough(t *testing.T) {
+	t.Parallel()
+
 	interceptor := streamLoggingInterceptor()
 	info := &grpc.StreamServerInfo{FullMethod: "/test.Service/Stream"}
 
@@ -160,6 +176,8 @@ func TestStreamLoggingInterceptor_PassesThrough(t *testing.T) {
 
 // TestUnaryInterceptorChain_OrderAndCount verifies the chain has the expected interceptors.
 func TestUnaryInterceptorChain_OrderAndCount(t *testing.T) {
+	t.Parallel()
+
 	chain := unaryInterceptorChain()
 	assert.Len(t,
 		chain, 3)
@@ -167,6 +185,8 @@ func TestUnaryInterceptorChain_OrderAndCount(t *testing.T) {
 
 // TestStreamInterceptorChain_OrderAndCount verifies the stream chain has the expected interceptors.
 func TestStreamInterceptorChain_OrderAndCount(t *testing.T) {
+	t.Parallel()
+
 	chain := streamInterceptorChain()
 	assert.Len(t,
 		chain, 3)

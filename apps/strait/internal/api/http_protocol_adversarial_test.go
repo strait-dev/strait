@@ -256,6 +256,8 @@ func TestHTTPProtocol_BodyOnGETRequest(t *testing.T) {
 
 // TestHTTPProtocol_KeepAliveAbuse sends 100 sequential requests to the same
 // server and verifies goroutine count remains stable.
+//
+//nolint:paralleltest // counts goroutines of the whole process.
 func TestHTTPProtocol_KeepAliveAbuse(t *testing.T) {
 	// Not parallel: measures global goroutine count.
 

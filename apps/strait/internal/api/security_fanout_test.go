@@ -17,6 +17,8 @@ import (
 // TestSecurityFanOutLimits shows the caps that stop a workflow from growing
 // without bound at definition time.
 func TestSecurityFanOutLimits(t *testing.T) {
+	t.Parallel()
+
 	steps := func(n int) []workflowStepRequest {
 		out := make([]workflowStepRequest, n)
 		for i := range out {
@@ -26,6 +28,8 @@ func TestSecurityFanOutLimits(t *testing.T) {
 	}
 
 	t.Run("SEC-080 a workflow at the step cap is accepted and one step over is refused", func(t *testing.T) {
+		t.Parallel()
+
 		require.NoError(t, strictURLServer().validateWorkflowSteps(steps(maxWorkflowSteps)))
 
 		err := strictURLServer().validateWorkflowSteps(steps(maxWorkflowSteps + 1))
@@ -34,6 +38,8 @@ func TestSecurityFanOutLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-080 a hundred thousand steps are refused before any is inspected", func(t *testing.T) {
+		t.Parallel()
+
 		huge := make([]workflowStepRequest, 100_000)
 		err := strictURLServer().validateWorkflowSteps(huge)
 		require.Error(t, err)
@@ -41,6 +47,8 @@ func TestSecurityFanOutLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-080 a step that fans out past the project policy is refused", func(t *testing.T) {
+		t.Parallel()
+
 		const maxFanOut = 5
 		policy := &domain.WorkflowPolicy{MaxFanOut: maxFanOut}
 
@@ -59,6 +67,8 @@ func TestSecurityFanOutLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-080 a chain deeper than the project policy is refused", func(t *testing.T) {
+		t.Parallel()
+
 		const maxDepth = 4
 		policy := &domain.WorkflowPolicy{MaxDepth: maxDepth}
 
@@ -77,6 +87,8 @@ func TestSecurityFanOutLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-080 a cycle is refused so a step cannot spawn itself", func(t *testing.T) {
+		t.Parallel()
+
 		cyclic := []workflowStepRequest{
 			{StepRef: "a", JobID: "job-1", DependsOn: []string{"b"}},
 			{StepRef: "b", JobID: "job-1", DependsOn: []string{"a"}},
@@ -91,7 +103,11 @@ func TestSecurityFanOutLimits(t *testing.T) {
 // TestSecurityRunLineageLimits shows a run cannot continue itself without
 // bound.
 func TestSecurityRunLineageLimits(t *testing.T) {
+	t.Parallel()
+
 	t.Run("SEC-080 a run at the lineage depth cap cannot continue", func(t *testing.T) {
+		t.Parallel()
+
 		const capDepth = 10
 		var enqueued int
 		ms := &APIStoreMock{
@@ -116,6 +132,8 @@ func TestSecurityRunLineageLimits(t *testing.T) {
 // TestSecurityChildRunLimits shows a running run cannot create runs without
 // bound by spawning or continuing.
 func TestSecurityChildRunLimits(t *testing.T) {
+	t.Parallel()
+
 	newServer := func(t *testing.T, depth, children int) (*Server, *[]domain.JobRun, *int) {
 		t.Helper()
 		var enqueued []domain.JobRun
@@ -162,6 +180,8 @@ func TestSecurityChildRunLimits(t *testing.T) {
 	}
 
 	t.Run("SEC-080 a run at the lineage depth cap cannot spawn", func(t *testing.T) {
+		t.Parallel()
+
 		srv, enqueued, moves := newServer(t, domain.DefaultMaxLineageDepth, 0)
 		assert.Equal(t, http.StatusBadRequest, status(t, spawn(srv)))
 		assert.Empty(t, *enqueued)
@@ -169,6 +189,8 @@ func TestSecurityChildRunLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-080 a spawned run sits one level below its parent", func(t *testing.T) {
+		t.Parallel()
+
 		srv, enqueued, _ := newServer(t, 3, 0)
 		require.NoError(t, spawn(srv))
 		require.Len(t, *enqueued, 1)
@@ -177,6 +199,8 @@ func TestSecurityChildRunLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-080 a run at the child cap can neither spawn nor continue", func(t *testing.T) {
+		t.Parallel()
+
 		srv, enqueued, moves := newServer(t, 0, domain.DefaultMaxChildRuns)
 		assert.Equal(t, http.StatusConflict, status(t, spawn(srv)))
 		assert.Equal(t, http.StatusConflict, status(t, cont(srv)))
@@ -185,6 +209,8 @@ func TestSecurityChildRunLimits(t *testing.T) {
 	})
 
 	t.Run("SEC-080 a run one child below the cap can spawn", func(t *testing.T) {
+		t.Parallel()
+
 		srv, enqueued, _ := newServer(t, 0, domain.DefaultMaxChildRuns-1)
 		require.NoError(t, spawn(srv))
 		assert.Len(t, *enqueued, 1)
@@ -194,6 +220,8 @@ func TestSecurityChildRunLimits(t *testing.T) {
 // A run cannot start what a trigger could not: spawn and continue refuse a job
 // that is disabled or paused, and the calling run stays as it was.
 func TestChildRunRefusesUnavailableJob(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		job    domain.Job
@@ -205,6 +233,8 @@ func TestChildRunRefusesUnavailableJob(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name+" takes neither a spawn nor a continuation", func(t *testing.T) {
+			t.Parallel()
+
 			var enqueued, parentMoves int
 			job := func(id, projectID string) *domain.Job {
 				found := tc.job

@@ -59,6 +59,8 @@ func TestAdminEndpointsReachability(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			r := authedProjectRequest(tc.method, tc.path, tc.body, "proj-a")
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, r)

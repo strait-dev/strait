@@ -34,6 +34,8 @@ func (w *headerOnlyWriter) WriteHeader(int)             {}
 // A middleware that hands out shared header values must not let one response
 // change another's, even through Add.
 func TestSecurityHeadersAreNotSharedBetweenResponses(t *testing.T) {
+	t.Parallel()
+
 	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Add("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Add("Cache-Control", "private")

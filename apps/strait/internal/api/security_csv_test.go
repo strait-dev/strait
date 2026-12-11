@@ -49,6 +49,8 @@ func secCSVRisky(cell string) bool {
 // TestSecurityCSVExports checks that no CSV export writes a cell a
 // spreadsheet would execute, for every export route that writes CSV.
 func TestSecurityCSVExports(t *testing.T) {
+	t.Parallel()
+
 	srv, st := newSecSecretsServer(t)
 	from := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
 	to := time.Now().UTC().Format(time.RFC3339)
@@ -61,6 +63,8 @@ func TestSecurityCSVExports(t *testing.T) {
 	}
 
 	t.Run("SEC-042 the runs export escapes formula cells", func(t *testing.T) {
+		t.Parallel()
+
 		st.StreamRunsFunc = func(_ context.Context, _ string, _, _ time.Time, fn func(*domain.JobRun) error) error {
 			for _, f := range secCSVFormulas {
 				if err := fn(&domain.JobRun{ID: f, JobID: f, Status: domain.RunStateName(f), TriggeredBy: f, Error: f, CreatedAt: time.Now()}); err != nil {
@@ -83,6 +87,8 @@ func TestSecurityCSVExports(t *testing.T) {
 	})
 
 	t.Run("SEC-042 the audit export escapes formula cells", func(t *testing.T) {
+		t.Parallel()
+
 		st.GetRecordHeadFunc = auditTestRecordHead
 		st.StreamAuditEventsFunc = func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			for _, f := range secCSVFormulas {
@@ -106,6 +112,8 @@ func TestSecurityCSVExports(t *testing.T) {
 	})
 
 	t.Run("SEC-042 the checker flags an unescaped formula", func(t *testing.T) {
+		t.Parallel()
+
 		for _, f := range secCSVFormulas {
 			assert.True(t, secCSVRisky(f), "%q must be flagged", f)
 			assert.False(t, secCSVRisky(sanitizeCSVCell(f)), "%q must be safe once escaped", f)
