@@ -101,26 +101,9 @@ func (f *OutboxFlusher) ReclaimedExpiredLeases() int64 {
 }
 
 // Run blocks until ctx is cancelled.
-func (f *OutboxFlusher) Run(ctx context.Context) {
-	ticker := time.NewTicker(f.interval)
-	defer ticker.Stop()
-	if err := runSchedulerCycleCheckInWithError(ctx, f.interval, func() error {
-		return f.flushOnce(ctx)
-	}); err != nil {
-		f.logger.Warn("outbox flusher cycle failed", "error", err)
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := runSchedulerCycleCheckInWithError(ctx, f.interval, func() error {
-				return f.flushOnce(ctx)
-			}); err != nil {
-				f.logger.Warn("outbox flusher cycle failed", "error", err)
-			}
-		}
-	}
+// Job writes the runs that wait in the outbox.
+func (f *OutboxFlusher) Job() Job {
+	return Job{Name: "outbox_flusher", Interval: f.interval, AtStart: true, Pass: f.flushOnce, Logger: f.logger}
 }
 
 // FlushOnceForTest exposes a single flush for integration tests.

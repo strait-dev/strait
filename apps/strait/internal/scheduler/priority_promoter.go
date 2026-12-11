@@ -88,22 +88,9 @@ func (p *PriorityPromoter) RowsPromoted() int64 { return p.rowsPromoted.Load() }
 
 // Run blocks until ctx is cancelled. First iteration runs immediately so
 // tests do not have to wait.
-func (p *PriorityPromoter) Run(ctx context.Context) {
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-	runSchedulerCycleCheckIn(ctx, p.interval, func() {
-		_ = p.runOnce(ctx)
-	})
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, p.interval, func() {
-				_ = p.runOnce(ctx)
-			})
-		}
-	}
+// Job raises the priority of runs that waited too long.
+func (p *PriorityPromoter) Job() Job {
+	return Job{Name: "priority_promoter", Interval: p.interval, AtStart: true, Pass: p.runOnce, Logger: p.logger}
 }
 
 // runOnce executes one promotion cycle. Exposed for tests.

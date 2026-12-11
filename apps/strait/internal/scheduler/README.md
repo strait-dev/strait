@@ -3,7 +3,7 @@
 The background loops of the `worker` and `all` modes: the schedule leader that fires cron
 schedules, the reaper that recovers runs a dead executor left behind, the ready-run reconciler that repairs lost ready
 events, the debounce, batch and dependency sweeps, and the retention deletes. `cmd/strait` builds it
-with `scheduler.New` and the `With*` options and starts it; the loops call the store, the queue, and
+with `scheduler.New`, adds the other jobs, and starts it; the loops call the store, the queue, and
 the pipeline engine's callbacks. It executes nothing itself: a run it creates or recovers is claimed
 and dispatched by `internal/worker`.
 
@@ -11,12 +11,14 @@ and dispatched by `internal/worker`.
 
 - `New(ctx, cfg, store, queue, wfCallback, wfTrigger, opts...) *Scheduler` and `Scheduler.Start`
   and `Stop`. Every loop is a `schedulerComponent` in `components.go`; `trackComponents` runs each in
-  a goroutine with panic capture, Sentry check-ins and a bounded shutdown
-  (`SCHEDULER_COMPONENT_SHUTDOWN_TIMEOUT`).
-- Options: `WithTimers` (the timer leader of `internal/workflow`), `WithRetention`,
-  `WithRecordRetention`, `WithDependencyRelease`, `WithReadyRunReconciler`, `WithChainRelay`,
-  `WithOutboxFlusher`, `WithSLOEvaluator`, `WithCanaryEvaluator`, and the rest in `scheduler.go` and
-  `components.go`. A loop with no option does not start.
+  a goroutine with panic capture and a bounded shutdown (`SCHEDULER_COMPONENT_SHUTDOWN_TIMEOUT`).
+- `Job`: one periodic pass, with its name, interval, advisory lock and pass. `Job.Run` ticks,
+  checks in with Sentry and logs a failed pass; `Job.RunOnce` makes one pass. A component gives its
+  `Job()`, `Retention.Jobs` gives one per delete, and `CanaryJob` wraps the canary evaluator.
+- Options: `WithJobs` adds jobs; a job with no pass does not start. `New` builds the jobs every
+  worker runs (poller, reaper, index maintainer, debounce, batch, stats) and `cmd/strait` adds the
+  rest. `WithTimers` (the timer leader of `internal/workflow`) and `WithSLOEvaluator` have loops of
+  their own, as the schedule leader does, because they also wake between ticks.
 - `AdvisoryLocker` and `AdvisoryLockRunner`: how a loop becomes a singleton. The store implements
   both; a nil locker runs the loop unlocked, which only tests do.
 - `Reaper.ReapOnce` and `CronScheduler.FireDue` run one pass for integration tests.
@@ -124,9 +126,9 @@ tables to decide moves.
 
 ## Changing it
 
-A new loop: a store interface of its own, a component in `components.go`, a lock id in the leader
-liveness table, a metric and a log line for each pass, a spec if two nodes could both run it, and an
-integration test. A change to a move the reaper makes also changes
+A new periodic pass: a store interface of its own, a `Job` added in `cmd/strait`, a lock id in the
+leader liveness table, a metric and a log line for each pass, a spec if two nodes could both run it,
+and an integration test. A change to a move the reaper makes also changes
 [run lifecycle](../../docs/architecture/run-lifecycle.md), the `runs` spec, and the crash tests
 that cover it. A new `SCHEDULER_*` setting goes in `internal/config`, `.env.example`, and the
 environment variable page of `apps/docs`.

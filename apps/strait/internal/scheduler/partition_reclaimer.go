@@ -66,22 +66,9 @@ func (p *PartitionReclaimer) Iterations() int64 { return p.iterations.Load() }
 func (p *PartitionReclaimer) Dropped() int64    { return p.dropped.Load() }
 func (p *PartitionReclaimer) Errors() int64     { return p.errors.Load() }
 
-func (p *PartitionReclaimer) Run(ctx context.Context) {
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-	runSchedulerCycleCheckIn(ctx, p.interval, func() {
-		_ = p.runOnce(ctx)
-	})
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, p.interval, func() {
-				_ = p.runOnce(ctx)
-			})
-		}
-	}
+// Job drops the partitions that hold nothing any more.
+func (p *PartitionReclaimer) Job() Job {
+	return Job{Name: "partition_reclaimer", Interval: p.interval, AtStart: true, Pass: p.runOnce, Logger: p.logger}
 }
 
 func (p *PartitionReclaimer) RunOnceForTest(ctx context.Context) error {

@@ -94,13 +94,9 @@ func NewChainRelay(s ChainRelayStore, starter ChainStarter, cfg ChainRelayConfig
 }
 
 // Run blocks until ctx ends.
-func (r *ChainRelay) Run(ctx context.Context) {
-	loop := NewMaintenanceLoop("chain_relay", r.cfg.Interval, r.logger, func(loopCtx context.Context) {
-		if err := r.RunOnce(loopCtx); err != nil {
-			r.logger.Error("chain relay pass failed", "error", err)
-		}
-	})
-	loop.Run(ctx)
+// Job starts the chains of ended runs that no process started.
+func (r *ChainRelay) Job() Job {
+	return Job{Name: "chain_relay", Loop: "chain_relay", Interval: r.cfg.Interval, Pass: r.RunOnce, Logger: r.logger}
 }
 
 // RunOnce claims the rows that are due and starts their chains. A pass that does not hold the

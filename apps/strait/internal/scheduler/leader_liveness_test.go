@@ -48,8 +48,8 @@ var leaderLocks = map[string]int64{
 }
 
 // A new loop that takes a leader lock has to be added to leaderLocks, so that
-// the netfault table test covers it. The scan reads the lock argument of every
-// call that takes one.
+// the netfault table test covers it. The scan reads the LockID of every Job and
+// the lock argument of every call that takes one.
 func TestTRIG034_EveryLeaderLockIsInTheLivenessTable(t *testing.T) {
 	t.Parallel()
 
@@ -68,19 +68,22 @@ func TestTRIG034_EveryLeaderLockIsInTheLivenessTable(t *testing.T) {
 		file, err := parser.ParseFile(fset, name, src, 0)
 		require.NoError(t, err)
 		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
 			var lock ast.Expr
-			switch fn := call.Fun.(type) {
-			case *ast.Ident:
-				if fn.Name == "runWithOptionalAdvisoryLock" && len(call.Args) >= 3 {
-					lock = call.Args[2]
+			switch node := n.(type) {
+			case *ast.KeyValueExpr:
+				if key, ok := node.Key.(*ast.Ident); ok && key.Name == "LockID" {
+					lock = node.Value
 				}
-			case *ast.SelectorExpr:
-				if fn.Sel.Name == "RunWithAdvisoryLock" && len(call.Args) >= 3 {
-					lock = call.Args[1]
+			case *ast.CallExpr:
+				switch fn := node.Fun.(type) {
+				case *ast.Ident:
+					if fn.Name == "runWithOptionalAdvisoryLock" && len(node.Args) >= 3 {
+						lock = node.Args[2]
+					}
+				case *ast.SelectorExpr:
+					if fn.Sel.Name == "RunWithAdvisoryLock" && len(node.Args) >= 3 {
+						lock = node.Args[1]
+					}
 				}
 			}
 			if lock != nil {
@@ -92,6 +95,10 @@ func TestTRIG034_EveryLeaderLockIsInTheLivenessTable(t *testing.T) {
 
 	require.NotEmpty(t, seen)
 	for _, expr := range lo.Uniq(seen) {
+		// Job.RunOnce takes whichever lock its job names.
+		if expr == "j.LockID" {
+			continue
+		}
 		if expr == "job.lockID" {
 			// Retention takes one lock per job.
 			for _, job := range (&Retention{}).jobs() {

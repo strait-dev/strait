@@ -67,7 +67,7 @@ func TestIntegration_RunsDebounceTriggerWhileFiring(t *testing.T) {
 		defer wg.Wait()
 		defer stop()
 		poller := scheduler.NewDebouncePoller(st, q, 20*time.Millisecond)
-		wg.Go(func() { poller.Run(pollCtx) })
+		wg.Go(func() { poller.Job().Run(pollCtx) })
 		require.Eventually(t, func() bool {
 			return count(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = $1::oid`, gate) == 1
 		}, 15*time.Second, 10*time.Millisecond, "the poller is inside its run insert")

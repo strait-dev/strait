@@ -68,23 +68,14 @@ func (p *DelayedPoller) WithMaxBatchesPerTick(limit int) *DelayedPoller {
 	return p
 }
 
-func (p *DelayedPoller) Run(ctx context.Context) {
-	p.logger.Info("delayed poller started", "interval", p.interval, "batch_limit", p.batchLimit, "max_batches_per_tick", p.maxBatchesPerTick)
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-
-	p.poll(ctx)
-
-	for {
-		select {
-		case <-ctx.Done():
-			p.logger.Info("delayed poller stopping")
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, p.interval, func() {
-				p.poll(ctx)
-			})
-		}
+// Job activates the delayed runs that came due.
+func (p *DelayedPoller) Job() Job {
+	return Job{
+		Name: "poller", Interval: p.interval, AtStart: true, Logger: p.logger,
+		Pass: func(ctx context.Context) error {
+			p.poll(ctx)
+			return nil
+		},
 	}
 }
 

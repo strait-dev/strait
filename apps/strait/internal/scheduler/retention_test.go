@@ -337,7 +337,7 @@ func TestRetention_Components(t *testing.T) {
 	}
 	assert.Equal(t, []string{"retention_runs", "retention_events", "sweep_keys", "sweep_engine", "sweep_buffers", "announce_project_deletes", "purge_project", "purge_connections"}, names)
 	assert.Len(t, locks, len(names), "every job has a lock of its own")
-	assert.Len(t, r.components(), len(names))
+	assert.Len(t, r.Jobs(), len(names))
 }
 
 // DatabaseTime answers with dbNow, or with the test process's clock.
@@ -351,7 +351,7 @@ func (f *fakeRetentionStore) DatabaseTime(context.Context) (time.Time, error) {
 func TestRetention_DatabaseClock(t *testing.T) {
 	t.Parallel()
 	project := uuid.Must(uuid.NewV7()).String()
-	runsJob := func(r *Retention) retentionJob { return r.jobs()[0] }
+	runsJob := func(r *Retention) Job { return r.Jobs()[0] }
 
 	t.Run("DUR-091 a window is counted from the database clock, not the process's", func(t *testing.T) {
 		t.Parallel()
@@ -359,7 +359,7 @@ func TestRetention_DatabaseClock(t *testing.T) {
 		s.dbNow = time.Date(2020, 3, 1, 12, 0, 0, 0, time.UTC)
 		r := quietRetention(RetentionConfig{Store: s})
 
-		require.NoError(t, r.runOnce(context.Background(), runsJob(r)))
+		require.NoError(t, runsJob(r).RunOnce(context.Background()))
 
 		assert.Equal(t, s.dbNow.AddDate(0, 0, -30), s.cutoffs[project].Finished)
 		assert.Equal(t, s.dbNow.AddDate(0, 0, -90), s.cutoffs[project].DeadLetter)
@@ -371,7 +371,7 @@ func TestRetention_DatabaseClock(t *testing.T) {
 		s.dbErr = errors.New("connection refused")
 		r := quietRetention(RetentionConfig{Store: s})
 
-		err := r.runOnce(context.Background(), runsJob(r))
+		err := runsJob(r).RunOnce(context.Background())
 
 		require.ErrorIs(t, err, s.dbErr)
 		assert.Empty(t, s.order, "deletes made on a guess of the time")

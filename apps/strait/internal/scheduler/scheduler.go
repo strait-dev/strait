@@ -32,28 +32,15 @@ type Scheduler struct {
 	debouncePoller           *DebouncePoller
 	batchFlusher             *BatchFlusher
 	statsAggregator          *StatsAggregator
-	anomalyMonitor           *AnomalyMonitor
-	priorityPromoter         *PriorityPromoter
-	readyRunReconciler       *ReadyRunReconciler
-	chainRelay               *ChainRelay
 	timers                   TimerRunner
-	partitionEnsurer         *PartitionEnsurer
-	partitionReclaimer       *PartitionReclaimer
-	dlqAgeOut                *DLQAgeOut
-	dependencyRelease        *DependencyRelease
-	outboxFlusher            *OutboxFlusher
-	outboxArchiver           *OutboxArchiver
 	sloEvaluator             *SLOEvaluator
-	canaryEvaluator          CanaryEvaluator
-	planDriftMonitor         *PlanDriftMonitor
-	backpressureSampler      *BackpressureSampler
-	retention                *Retention
+	jobs                     []Job
 	wg                       conc.WaitGroup
 	tracker                  componentTracker
 	componentShutdownTimeout time.Duration
 }
 
-// New creates a new scheduler that runs the cron, poller, and reaper.
+// New creates a scheduler with the loops every worker runs. WithJobs adds more.
 func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q CronQueue, wfCallback WorkflowCallback, wfTrigger WorkflowTrigger, opts ...SchedulerOption) *Scheduler {
 	sched := &Scheduler{
 		cron: NewCronScheduler(s, q, wfTrigger).
@@ -86,6 +73,8 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q CronQueue,
 	}
 	if locker, ok := s.(AdvisoryLocker); ok {
 		sched.cron.WithAdvisoryLocker(locker)
+		sched.reaper.WithAdvisoryLocker(locker)
+		sched.indexMaintainer.WithAdvisoryLocker(locker)
 	}
 	for _, opt := range opts {
 		opt(sched)
@@ -145,55 +134,6 @@ func WithRotationSecretDecryptor(d SecretDecryptor) SchedulerOption {
 	}
 }
 
-// WithPriorityPromoter enables priority aging via a dedicated
-// scheduler goroutine instead of a mutable dequeue ORDER BY.
-func WithPriorityPromoter(p *PriorityPromoter) SchedulerOption {
-	return func(s *Scheduler) {
-		s.priorityPromoter = p
-	}
-}
-
-// WithChainRelay starts the chains of runs that ended and whose process did not start them.
-func WithChainRelay(r *ChainRelay) SchedulerOption {
-	return func(s *Scheduler) {
-		s.chainRelay = r
-	}
-}
-
-// WithReadyRunReconciler enables periodic ready-event repair.
-func WithReadyRunReconciler(r *ReadyRunReconciler) SchedulerOption {
-	return func(s *Scheduler) {
-		s.readyRunReconciler = r
-	}
-}
-
-// WithPartitionEnsurer enables partition self-heal.
-func WithPartitionEnsurer(p *PartitionEnsurer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.partitionEnsurer = p
-	}
-}
-
-func WithPartitionReclaimer(p *PartitionReclaimer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.partitionReclaimer = p
-	}
-}
-
-// WithDLQAgeOut enables DLQ archival.
-func WithDLQAgeOut(a *DLQAgeOut) SchedulerOption {
-	return func(s *Scheduler) {
-		s.dlqAgeOut = a
-	}
-}
-
-// WithOutboxFlusher enables outbox promotion.
-func WithOutboxFlusher(f *OutboxFlusher) SchedulerOption {
-	return func(s *Scheduler) {
-		s.outboxFlusher = f
-	}
-}
-
 // WithDeadLetterCap applies the dead-letter queue cap to runs the reaper ends.
 func WithDeadLetterCap(limit DeadLetterCap) SchedulerOption {
 	return func(s *Scheduler) {
@@ -203,59 +143,10 @@ func WithDeadLetterCap(limit DeadLetterCap) SchedulerOption {
 	}
 }
 
-func WithOutboxArchiver(a *OutboxArchiver) SchedulerOption {
-	return func(s *Scheduler) {
-		s.outboxArchiver = a
-	}
-}
-
-// WithPlanDriftMonitor enables daily plan drift detection.
-func WithPlanDriftMonitor(m *PlanDriftMonitor) SchedulerOption {
-	return func(s *Scheduler) {
-		s.planDriftMonitor = m
-	}
-}
-
-// WithBackpressureSampler enables the periodic sampler that populates
-// the strait.queue.backpressure_tokens_available gauge from the
-// project_rate_limits table. Pass nil (or a nil sampler built by
-// NewBackpressureSampler when disabled) to skip registration.
-func WithBackpressureSampler(s *BackpressureSampler) SchedulerOption {
-	return func(sched *Scheduler) {
-		sched.backpressureSampler = s
-	}
-}
-
-// WithAnomalyMonitor sets an anomaly monitor for periodic cost anomaly detection.
-func WithAnomalyMonitor(monitor *AnomalyMonitor) SchedulerOption {
-	return func(s *Scheduler) {
-		s.anomalyMonitor = monitor
-	}
-}
-
 // WithSLOEvaluator enables periodic SLO evaluation and alert delivery.
 func WithSLOEvaluator(evaluator *SLOEvaluator) SchedulerOption {
 	return func(s *Scheduler) {
 		s.sloEvaluator = evaluator
-	}
-}
-
-// WithIndexMaintainerAdvisoryLocker enables single-leader execution of the
-// periodic REINDEX loop across multiple worker instances sharing a database.
-// Without this, every worker runs REINDEX independently, which is safe (the
-// underlying REINDEX INDEX CONCURRENTLY takes its own heavy lock) but wastes
-// work.
-func WithIndexMaintainerAdvisoryLocker(locker AdvisoryLocker) SchedulerOption {
-	return func(s *Scheduler) {
-		s.indexMaintainer.WithAdvisoryLocker(locker)
-	}
-}
-
-// WithReaperAdvisoryLocker enables single-leader execution of side-effectful
-// reaper maintenance across scheduler replicas.
-func WithReaperAdvisoryLocker(locker AdvisoryLocker) SchedulerOption {
-	return func(s *Scheduler) {
-		s.reaper.WithAdvisoryLocker(locker)
 	}
 }
 

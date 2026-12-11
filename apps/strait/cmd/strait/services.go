@@ -1123,15 +1123,15 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	}
 	// Deferred past sched.Stop, so a purge in flight keeps its connection.
 	defer closePurger()
-	schedOpts = append(schedOpts,
-		scheduler.WithRetention(newRetention(deps, purger)),
-		scheduler.WithTimers(workflow.NewTimerDriver(queries, deps.stepCallback, listenURL(cfg), slog.Default())))
+	schedOpts = append(schedOpts, scheduler.WithJobs(newRetention(deps, purger).Jobs()...))
+	schedOpts = append(schedOpts, scheduler.WithTimers(
+		workflow.NewTimerDriver(queries, deps.stepCallback, listenURL(cfg), slog.Default())))
 
 	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback)
-	schedOpts = append(schedOpts, scheduler.WithChainRelay(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{
+	schedOpts = append(schedOpts, scheduler.WithJobs(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{
 		Locker: queries,
 		Logger: slog.Default(),
-	})))
+	}).Job()))
 	sched := scheduler.New(ctx, cfg, queries, deps.queue, callback, deps.workflowEngine, schedOpts...)
 	if err := sched.Start(ctx); err != nil {
 		return fmt.Errorf("start scheduler: %w", err)
@@ -1321,70 +1321,55 @@ func newDeadLetterCap(cfg *config.Config, queries *store.Queries) *deadletter.Ca
 func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 	queries := deps.queries
 	db := deps.db
-	opts := []scheduler.SchedulerOption{
-		scheduler.WithSchedulerMetrics(deps.metrics),
-		scheduler.WithReaperAdvisoryLocker(queries),
-		scheduler.WithIndexMaintainerAdvisoryLocker(queries),
-		scheduler.WithPriorityPromoter(
-			scheduler.NewPriorityPromoter(db, scheduler.PriorityPromoterConfig{
-				Interval:     60 * time.Second,
-				AgeThreshold: 5 * time.Minute,
-				MaxPriority:  1000,
-				BatchLimit:   500,
-				Logger:       slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithPartitionEnsurer(
-			scheduler.NewPartitionEnsurer(queries, scheduler.PartitionEnsurerConfig{
-				Interval:    24 * time.Hour,
-				MonthsAhead: 2,
-				Logger:      slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithDLQAgeOut(
-			scheduler.NewDLQAgeOut(queries, scheduler.DLQAgeOutConfig{
-				Interval:   24 * time.Hour,
-				Retention:  30 * 24 * time.Hour,
-				BatchLimit: 1000,
-				Logger:     slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithDependencyRelease(
-			scheduler.NewDependencyRelease(queries, scheduler.DependencyReleaseConfig{
-				Logger: slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithOutboxFlusher(
-			scheduler.NewOutboxFlusher(db, deps.queue, scheduler.OutboxFlusherConfig{
-				Interval:  time.Second,
-				BatchSize: 500,
-				Logger:    slog.Default(),
-			}),
-		),
-		scheduler.WithOutboxArchiver(
-			scheduler.NewOutboxArchiver(queries, scheduler.OutboxArchiverConfig{
-				Interval:  time.Second,
-				BatchSize: 500,
-				Logger:    slog.Default(),
-			}),
-		),
-		scheduler.WithPlanDriftMonitor(
-			scheduler.NewPlanDriftMonitor(queries, scheduler.PlanDriftMonitorConfig{
-				Queries:  scheduler.DefaultWatchedQueries(),
-				Interval: 24 * time.Hour,
-				Logger:   slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithSLOEvaluator(deps.sloEvaluator),
-		scheduler.WithCanaryEvaluator(workflow.NewCanaryEvaluator(queries, slog.Default())),
-		scheduler.WithDeadLetterCap(newDeadLetterCap(deps.config, queries)),
+	jobs := []scheduler.Job{
+		scheduler.NewPriorityPromoter(db, scheduler.PriorityPromoterConfig{
+			Interval:     60 * time.Second,
+			AgeThreshold: 5 * time.Minute,
+			MaxPriority:  1000,
+			BatchLimit:   500,
+			Logger:       slog.Default(),
+		}).WithAdvisoryLocker(queries).Job(),
+		scheduler.NewPartitionEnsurer(queries, scheduler.PartitionEnsurerConfig{
+			Interval:    24 * time.Hour,
+			MonthsAhead: 2,
+			Logger:      slog.Default(),
+		}).WithAdvisoryLocker(queries).Job(),
+		scheduler.NewDLQAgeOut(queries, scheduler.DLQAgeOutConfig{
+			Interval:   24 * time.Hour,
+			Retention:  30 * 24 * time.Hour,
+			BatchLimit: 1000,
+			Logger:     slog.Default(),
+		}).WithAdvisoryLocker(queries).Job(),
+		scheduler.NewDependencyRelease(queries, scheduler.DependencyReleaseConfig{
+			Logger: slog.Default(),
+		}).WithAdvisoryLocker(queries).Job(),
+		scheduler.NewOutboxFlusher(db, deps.queue, scheduler.OutboxFlusherConfig{
+			Interval:  time.Second,
+			BatchSize: 500,
+			Logger:    slog.Default(),
+		}).Job(),
+		scheduler.NewOutboxArchiver(queries, scheduler.OutboxArchiverConfig{
+			Interval:  time.Second,
+			BatchSize: 500,
+			Logger:    slog.Default(),
+		}).Job(),
+		scheduler.NewPlanDriftMonitor(queries, scheduler.PlanDriftMonitorConfig{
+			Queries:  scheduler.DefaultWatchedQueries(),
+			Interval: 24 * time.Hour,
+			Logger:   slog.Default(),
+		}).WithAdvisoryLocker(queries).Job(),
+		scheduler.CanaryJob(workflow.NewCanaryEvaluator(queries, slog.Default())),
 	}
 	if repairer, ok := deps.queue.(scheduler.ReadyRunRepairer); ok {
-		opts = append(opts, scheduler.WithReadyRunReconciler(
-			scheduler.NewReadyRunReconciler(repairer, scheduler.DefaultReadyRunReconcileInterval, 1000),
-		))
+		jobs = append(jobs,
+			scheduler.NewReadyRunReconciler(repairer, scheduler.DefaultReadyRunReconcileInterval, 1000).Job())
 	}
-	return opts
+	return []scheduler.SchedulerOption{
+		scheduler.WithSchedulerMetrics(deps.metrics),
+		scheduler.WithSLOEvaluator(deps.sloEvaluator),
+		scheduler.WithDeadLetterCap(newDeadLetterCap(deps.config, queries)),
+		scheduler.WithJobs(jobs...),
+	}
 }
 
 func appendPartitionReclaimer(
@@ -1400,7 +1385,7 @@ func appendPartitionReclaimer(
 		SafetyMonths: cfg.PartitionReclaimSafety,
 		Logger:       slog.Default(),
 	}).WithAdvisoryLocker(queries)
-	opts = append(opts, scheduler.WithPartitionReclaimer(reclaimer))
+	opts = append(opts, scheduler.WithJobs(reclaimer.Job()))
 	slog.Info("partition reclaimer enabled",
 		"interval", cfg.PartitionReclaimInterval,
 		"safety_months", cfg.PartitionReclaimSafety,
@@ -1431,7 +1416,7 @@ func appendBackpressureSampler(opts []scheduler.SchedulerOption, deps workerRunt
 	if sampler == nil {
 		return opts
 	}
-	opts = append(opts, scheduler.WithBackpressureSampler(sampler))
+	opts = append(opts, scheduler.WithJobs(sampler.Job()))
 	slog.Info("backpressure sampler enabled",
 		"interval", cfg.BackpressureSamplerInterval,
 		"sample_n", cfg.BackpressureSamplerN,
@@ -1724,7 +1709,7 @@ func appendAnomalySchedulerOptions(opts []scheduler.SchedulerOption, deps worker
 		// not repeat an alert.
 		anomalyMonitor.WithCooldown(scheduler.NewRedisCooldown(goRedisCooldownClient{rdb: deps.redisClient}, 0))
 	}
-	opts = append(opts, scheduler.WithAnomalyMonitor(anomalyMonitor))
+	opts = append(opts, scheduler.WithJobs(anomalyMonitor.Job()))
 	slog.Info("anomaly monitor enabled")
 	return opts
 }

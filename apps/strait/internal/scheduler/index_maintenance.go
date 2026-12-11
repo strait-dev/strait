@@ -62,18 +62,12 @@ func (m *IndexMaintainer) WithAdvisoryLocker(locker AdvisoryLocker) *IndexMainta
 	return m
 }
 
-func (m *IndexMaintainer) Run(ctx context.Context) {
-	loop := NewMaintenanceLoop("index-maintenance", m.interval, m.logger, func(loopCtx context.Context) {
-		acquired, err := runWithOptionalAdvisoryLock(loopCtx, m.advisoryLocker, indexMaintainerAdvisoryLockID, m.runLocked)
-		if err != nil {
-			m.logger.Error("index maintenance advisory lock cycle failed", "error", err)
-			return
-		}
-		if !acquired {
-			m.logger.Debug("index maintenance advisory lock held by another instance, skipping cycle")
-		}
-	})
-	loop.Run(ctx)
+// Job rebuilds the partial indexes that bloat.
+func (m *IndexMaintainer) Job() Job {
+	return Job{
+		Name: "index_maintainer", Loop: "index-maintenance", Interval: m.interval, Logger: m.logger,
+		LockID: indexMaintainerAdvisoryLockID, Locker: m.advisoryLocker, Pass: m.runLocked,
+	}
 }
 
 func (m *IndexMaintainer) runLocked(ctx context.Context) error {

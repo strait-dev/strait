@@ -65,14 +65,19 @@ func NewBackpressureSampler(sampler BackpressureTokenSampler, metrics *queue.Que
 }
 
 // Run blocks until ctx is cancelled, sampling once per interval.
-func (s *BackpressureSampler) Run(ctx context.Context) {
+// Job samples the backpressure tokens. On a nil sampler, which a disabled
+// config gives, it has no pass and is not registered.
+func (s *BackpressureSampler) Job() Job {
 	if s == nil {
-		return
+		return Job{}
 	}
-	loop := NewMaintenanceLoop("backpressure_sampler", s.interval, s.logger, func(loopCtx context.Context) {
-		s.sampleOnce(loopCtx)
-	})
-	loop.Run(ctx)
+	return Job{
+		Name: "backpressure_sampler", Loop: "backpressure_sampler", Interval: s.interval, Logger: s.logger,
+		Pass: func(ctx context.Context) error {
+			s.sampleOnce(ctx)
+			return nil
+		},
+	}
 }
 
 // sampleOnce is exported-for-test via the exported Tick helper.

@@ -540,7 +540,7 @@ func (m *mockWorkflowCallback) EndRuns(ctx context.Context, scope store.ProjectS
 
 // OnJobRunsTerminal hands each run to OnJobRunTerminal, as the engine does.
 func (m *mockWorkflowCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
-	var errs []error
+	errs := make([]error, 0, len(runs))
 	for _, run := range runs {
 		errs = append(errs, m.OnJobRunTerminal(ctx, run))
 	}

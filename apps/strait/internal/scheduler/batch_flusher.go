@@ -32,27 +32,17 @@ func NewBatchFlusher(s store.BatchStore, q queue.Queue, interval time.Duration) 
 	return &BatchFlusher{store: s, queue: q, interval: interval}
 }
 
-func (f *BatchFlusher) Run(ctx context.Context) {
-	ticker := time.NewTicker(f.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, f.interval, func() {
-				f.poll(ctx)
-			})
-		}
+// Job flushes the batches that are full or past their window.
+func (f *BatchFlusher) Job() Job {
+	return Job{
+		Name: "batch_flusher", Interval: f.interval,
+		LockID: batchAdvisoryLockID, Locker: f.store, Pass: f.pollLocked,
 	}
 }
 
 func (f *BatchFlusher) poll(ctx context.Context) {
-	_, err := runWithOptionalAdvisoryLock(ctx, f.store, batchAdvisoryLockID, f.pollLocked)
-	if err != nil {
+	if err := f.Job().RunOnce(ctx); err != nil {
 		slog.Warn("batch flusher: advisory lock cycle failed", "error", err)
-		return
 	}
 }
 

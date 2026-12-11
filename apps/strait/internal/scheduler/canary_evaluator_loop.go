@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"log/slog"
 	"time"
 )
 
@@ -14,28 +13,8 @@ type CanaryEvaluator interface {
 	Evaluate(ctx context.Context) error
 }
 
-// WithCanaryEvaluator enables automatic canary promotion and rollback.
-func WithCanaryEvaluator(evaluator CanaryEvaluator) SchedulerOption {
-	return func(s *Scheduler) {
-		s.canaryEvaluator = evaluator
-	}
-}
-
-// runCanaryEvaluator needs no leader: every move the evaluator makes is written
-// only over the canary as it was read.
-func (s *Scheduler) runCanaryEvaluator(ctx context.Context) {
-	ticker := time.NewTicker(canaryEvaluationInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, canaryEvaluationInterval, func() {
-				if err := s.canaryEvaluator.Evaluate(ctx); err != nil {
-					slog.Warn("canary evaluation failed", "error", err)
-				}
-			})
-		}
-	}
+// CanaryJob promotes and rolls back due canaries. It needs no leader: every
+// move the evaluator makes is written only over the canary as it was read.
+func CanaryJob(evaluator CanaryEvaluator) Job {
+	return Job{Name: "canary_evaluator", Interval: canaryEvaluationInterval, Pass: evaluator.Evaluate}
 }

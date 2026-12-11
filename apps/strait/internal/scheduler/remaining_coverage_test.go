@@ -27,7 +27,7 @@ func TestIndexMaintainer_Run_StopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		m.Run(ctx)
+		m.Job().Run(ctx)
 		close(done)
 	})
 
@@ -56,7 +56,7 @@ func TestDebouncePoller_Run_StopsOnCancel_RC(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(ctx)
+		p.Job().Run(ctx)
 		close(done)
 	})
 
@@ -85,7 +85,7 @@ func TestBatchFlusher_Run_StopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		f.Run(ctx)
+		f.Job().Run(ctx)
 		close(done)
 	})
 

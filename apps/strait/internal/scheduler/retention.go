@@ -119,13 +119,6 @@ func NewRetention(cfg RetentionConfig) *Retention {
 	return &Retention{cfg: cfg, logger: logger, now: time.Now}
 }
 
-// WithRetention runs the background deletes with the scheduler.
-func WithRetention(r *Retention) SchedulerOption {
-	return func(s *Scheduler) {
-		s.retention = r
-	}
-}
-
 type retentionJob struct {
 	name     string
 	lockID   int64
@@ -146,62 +139,42 @@ func (r *Retention) jobs() []retentionJob {
 	}
 }
 
-func (r *Retention) components() []schedulerComponent {
+// Jobs returns the background deletes, one job for each.
+func (r *Retention) Jobs() []Job {
 	jobs := r.jobs()
-	components := make([]schedulerComponent, 0, len(jobs))
+	scheduled := make([]Job, 0, len(jobs))
 	for _, job := range jobs {
-		components = append(components, component(job.name, func(ctx context.Context) {
-			r.loop(ctx, job)
-		}))
-	}
-	return components
-}
-
-func (r *Retention) loop(ctx context.Context, job retentionJob) {
-	ticker := time.NewTicker(job.interval)
-	defer ticker.Stop()
-	for {
-		runSchedulerCycleCheckIn(ctx, job.interval, func() {
-			if err := r.runOnce(ctx, job); err != nil && ctx.Err() == nil {
-				r.logger.Warn("retention job failed", "job", job.name, "error", err)
-			}
+		scheduled = append(scheduled, Job{
+			Name: job.name, Interval: job.interval, AtStart: true, Logger: r.logger,
+			LockID: job.lockID, Locker: r.cfg.Locker,
+			Pass: func(ctx context.Context) error { return r.pass(ctx, job) },
 		})
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
 	}
+	return scheduled
 }
 
 // RunOnce makes one pass of every job.
 func (r *Retention) RunOnce(ctx context.Context) error {
-	jobs := r.jobs()
-	errs := make([]error, 0, len(jobs))
-	for _, job := range jobs {
-		errs = append(errs, r.runOnce(ctx, job))
+	var errs []error
+	for _, job := range r.Jobs() {
+		if err := job.RunOnce(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", job.Name, err))
+		}
 	}
 	return errors.Join(errs...)
 }
 
-// runOnce makes one pass of a job, unless another scheduler is making it.
-func (r *Retention) runOnce(ctx context.Context, job retentionJob) error {
-	_, err := runWithOptionalAdvisoryLock(ctx, r.cfg.Locker, job.lockID, func(ctx context.Context) error {
-		// Every window is counted on the database clock, and a pass that cannot
-		// read it deletes nothing.
-		now, err := r.cfg.Store.DatabaseTime(ctx)
-		if err != nil {
-			r.record(ctx, job.name, 0, err)
-			return err
-		}
-		deleted, err := job.pass(ctx, now)
-		r.record(ctx, job.name, deleted, err)
-		return err
-	})
+func (r *Retention) pass(ctx context.Context, job retentionJob) error {
+	// Every window is counted on the database clock, and a pass that cannot
+	// read it deletes nothing.
+	now, err := r.cfg.Store.DatabaseTime(ctx)
 	if err != nil {
-		return fmt.Errorf("%s: %w", job.name, err)
+		r.record(ctx, job.name, 0, err)
+		return err
 	}
-	return nil
+	deleted, err := job.pass(ctx, now)
+	r.record(ctx, job.name, deleted, err)
+	return err
 }
 
 func (r *Retention) record(ctx context.Context, job string, deleted int64, err error) {

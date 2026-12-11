@@ -28,108 +28,31 @@ func (s *Scheduler) trackComponents(ctx context.Context, components []schedulerC
 }
 
 func (s *Scheduler) components() []schedulerComponent {
-	var components []schedulerComponent
-	components = append(components,
+	components := []schedulerComponent{
 		component("cron_leader", s.cron.Run),
-		component("poller", s.poller.Run),
-		component("reaper", s.reaper.Run),
-		component("index_maintainer", s.indexMaintainer.Run),
-		component("debounce_poller", s.debouncePoller.Run),
-		component("batch_flusher", s.batchFlusher.Run),
-		component("stats_aggregator", s.statsAggregator.Run),
-	)
-
+		jobComponent(s.poller.Job()),
+		jobComponent(s.reaper.Job()),
+		jobComponent(s.indexMaintainer.Job()),
+		jobComponent(s.debouncePoller.Job()),
+		jobComponent(s.batchFlusher.Job()),
+		jobComponent(s.statsAggregator.Job()),
+	}
 	if s.timers != nil {
 		components = append(components, component("timers", s.timers.Run))
 	}
 	if s.sloEvaluator != nil {
-		components = append(components, schedulerComponent{
-			name: "slo_evaluator",
-			run:  s.runSLOEvaluator,
-		})
+		components = append(components, component("slo_evaluator", s.runSLOEvaluator))
 	}
-	if s.canaryEvaluator != nil {
-		components = append(components, schedulerComponent{
-			name: "canary_evaluator",
-			run:  s.runCanaryEvaluator,
-		})
-	}
-	if s.anomalyMonitor != nil {
-		components = append(components, schedulerComponent{
-			name: "anomaly_monitor",
-			run:  s.anomalyMonitor.Run,
-		})
-	}
-	if s.priorityPromoter != nil {
-		components = append(components, schedulerComponent{
-			name: "priority_promoter",
-			run:  s.priorityPromoter.Run,
-		})
-	}
-	if s.readyRunReconciler != nil {
-		components = append(components, schedulerComponent{
-			name: "ready_run_reconciler",
-			run:  s.readyRunReconciler.Run,
-		})
-	}
-	if s.chainRelay != nil {
-		components = append(components, schedulerComponent{
-			name: "chain_relay",
-			run:  s.chainRelay.Run,
-		})
-	}
-	if s.partitionEnsurer != nil {
-		components = append(components, schedulerComponent{
-			name: "partition_ensurer",
-			run:  s.partitionEnsurer.Run,
-		})
-	}
-	if s.partitionReclaimer != nil {
-		components = append(components, schedulerComponent{
-			name: "partition_reclaimer",
-			run:  s.partitionReclaimer.Run,
-		})
-	}
-	if s.dlqAgeOut != nil {
-		components = append(components, schedulerComponent{
-			name: "dlq_age_out",
-			run:  s.dlqAgeOut.Run,
-		})
-	}
-	if s.dependencyRelease != nil {
-		components = append(components, schedulerComponent{
-			name: "dependency_release",
-			run:  s.dependencyRelease.Run,
-		})
-	}
-	if s.outboxFlusher != nil {
-		components = append(components, schedulerComponent{
-			name: "outbox_flusher",
-			run:  s.outboxFlusher.Run,
-		})
-	}
-	if s.outboxArchiver != nil {
-		components = append(components, schedulerComponent{
-			name: "outbox_archiver",
-			run:  s.outboxArchiver.Run,
-		})
-	}
-	if s.planDriftMonitor != nil {
-		components = append(components, schedulerComponent{
-			name: "plan_drift_monitor",
-			run:  s.planDriftMonitor.Run,
-		})
-	}
-	if s.backpressureSampler != nil {
-		components = append(components, schedulerComponent{
-			name: "backpressure_sampler",
-			run:  s.backpressureSampler.Run,
-		})
-	}
-	if s.retention != nil {
-		components = append(components, s.retention.components()...)
+	for _, job := range s.jobs {
+		if job.Pass != nil {
+			components = append(components, jobComponent(job))
+		}
 	}
 	return components
+}
+
+func jobComponent(job Job) schedulerComponent {
+	return component(job.Name, job.Run)
 }
 
 func (s *Scheduler) runSLOEvaluator(ctx context.Context) {

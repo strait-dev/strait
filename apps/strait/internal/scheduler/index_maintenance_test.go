@@ -75,7 +75,7 @@ func TestIndexMaintainer_Run_RespectsInterval(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Millisecond)
 	defer cancel()
 
-	maintainer.Run(ctx)
+	maintainer.Job().Run(ctx)
 	require.GreaterOrEqual(t, store.
 		callCount(), len(defaultReindexTargets))
 }
@@ -118,7 +118,7 @@ func TestIndexMaintainer_AdvisoryLock_Acquired(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Millisecond)
 	defer cancel()
-	maintainer.Run(ctx)
+	maintainer.Job().Run(ctx)
 	require.GreaterOrEqual(t, store.
 		callCount(), len(defaultReindexTargets))
 
@@ -158,7 +158,7 @@ func TestIndexMaintainer_AdvisoryLock_NotAcquired(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Millisecond)
 	defer cancel()
-	maintainer.Run(ctx)
+	maintainer.Job().Run(ctx)
 	require.Equal(t, 0,
 		store.callCount(),
 	)

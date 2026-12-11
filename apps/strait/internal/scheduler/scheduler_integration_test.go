@@ -235,7 +235,7 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 	flusherCtx, flusherCancel := context.WithTimeout(ctx, 3*time.Second)
 	defer flusherCancel()
 
-	go flusher.Run(flusherCtx)
+	go flusher.Job().Run(flusherCtx)
 
 	// Poll for enqueued run.
 	deadline := time.After(5 * time.Second)

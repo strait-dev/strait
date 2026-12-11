@@ -30,7 +30,7 @@ func TestAnomalyMonitor_Run_StopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		am.Run(ctx)
+		am.Job().Run(ctx)
 		close(done)
 	})
 
@@ -164,7 +164,7 @@ func TestAnomalyMonitor_NilLocker(t *testing.T) {
 	// advisoryLocker is nil by default; check should not panic.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	am.Run(ctx)
+	am.Job().Run(ctx)
 }
 
 func TestAnomalyMonitor_NilCooldown(t *testing.T) {
@@ -178,7 +178,7 @@ func TestAnomalyMonitor_NilCooldown(t *testing.T) {
 	// cooldown is nil by default; check should not panic.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	am.Run(ctx)
+	am.Job().Run(ctx)
 }
 
 func TestAnomalyMonitor_NilCooldown_NoSkip(t *testing.T) {

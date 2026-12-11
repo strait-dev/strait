@@ -33,27 +33,17 @@ func NewDebouncePoller(s store.DebounceStore, q queue.Queue, interval time.Durat
 	return &DebouncePoller{store: s, queue: q, interval: interval}
 }
 
-func (p *DebouncePoller) Run(ctx context.Context) {
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, p.interval, func() {
-				p.poll(ctx)
-			})
-		}
+// Job fires the debounced triggers that came due.
+func (p *DebouncePoller) Job() Job {
+	return Job{
+		Name: "debounce_poller", Interval: p.interval,
+		LockID: debounceAdvisoryLockID, Locker: p.store, Pass: p.pollLocked,
 	}
 }
 
 func (p *DebouncePoller) poll(ctx context.Context) {
-	_, err := runWithOptionalAdvisoryLock(ctx, p.store, debounceAdvisoryLockID, p.pollLocked)
-	if err != nil {
+	if err := p.Job().RunOnce(ctx); err != nil {
 		slog.Warn("debounce poller: advisory lock cycle failed", "error", err)
-		return
 	}
 }
 

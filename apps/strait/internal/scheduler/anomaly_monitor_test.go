@@ -611,7 +611,7 @@ func TestAnomalyMonitor_Run_StopsOnContextCancel_INS083(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		am.Run(ctx)
+		am.Job().Run(ctx)
 		close(done)
 	})
 
@@ -641,7 +641,7 @@ func TestAnomalyMonitor_Run_ChecksOnInterval(t *testing.T) {
 
 	am := NewAnomalyMonitor(s, 20*time.Millisecond)
 
-	go am.Run(t.Context())
+	go am.Job().Run(t.Context())
 
 	deadline := time.After(2 * time.Second)
 	for i := range 2 {

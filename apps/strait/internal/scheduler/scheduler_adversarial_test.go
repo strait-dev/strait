@@ -688,7 +688,7 @@ func TestBatchFlusher_RunStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		flusher.Run(ctx)
+		flusher.Job().Run(ctx)
 		close(done)
 	})
 
@@ -840,35 +840,6 @@ func TestCalculateErrorBudget_P99Latency(t *testing.T) {
 	budget := CalculateErrorBudget(0.5, 1.0, domain.SLOMetricP99LatencySecs)
 	assert.InDelta(t, 0.5,
 		budget, 1e-9)
-}
-
-// Maintenance loop edge cases
-
-func TestMaintenanceLoop_NilTask(t *testing.T) {
-	t.Parallel()
-
-	loop := NewMaintenanceLoop("nil-task", 50*time.Millisecond, nil, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	loop.Run(ctx)
-}
-
-func TestMaintenanceLoop_ZeroInterval_Clamped(t *testing.T) {
-	t.Parallel()
-
-	loop := NewMaintenanceLoop("zero-int", 0, nil, func(_ context.Context) {})
-	require.Equal(t, time.
-		Second, loop.interval,
-	)
-}
-
-func TestMaintenanceLoop_NegativeInterval_Clamped(t *testing.T) {
-	t.Parallel()
-
-	loop := NewMaintenanceLoop("neg-int", -5*time.Second, nil, func(_ context.Context) {})
-	require.Equal(t, time.
-		Second, loop.interval,
-	)
 }
 
 // Index maintenance edge cases

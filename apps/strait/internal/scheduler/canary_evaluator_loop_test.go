@@ -28,13 +28,11 @@ func TestCanaryEvaluatorComponent(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			evaluator := &canaryEvaluatorFake{err: errors.New("database is away")}
-			s := &Scheduler{}
-			WithCanaryEvaluator(evaluator)(s)
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				s.runCanaryEvaluator(ctx)
+				CanaryJob(evaluator).Run(ctx)
 			}()
 
 			time.Sleep(3*canaryEvaluationInterval + time.Second)
@@ -56,7 +54,7 @@ func TestCanaryEvaluatorComponent(t *testing.T) {
 			}
 			return New(context.Background(), testSchedulerConfig(), store, &mockQueue{}, nil, nil, opts...)
 		}
-		without, with := build(), build(WithCanaryEvaluator(&canaryEvaluatorFake{}))
+		without, with := build(), build(WithJobs(CanaryJob(&canaryEvaluatorFake{})))
 		require.NotEmpty(t, schedulerComponentNames(without.components()))
 
 		assert.NotContains(t, schedulerComponentNames(without.components()), "canary_evaluator")

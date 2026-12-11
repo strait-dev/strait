@@ -83,22 +83,9 @@ func (a *DLQAgeOut) Iterations() int64  { return a.iterations.Load() }
 func (a *DLQAgeOut) TotalMasked() int64 { return a.masked.Load() }
 
 // Run blocks until ctx is cancelled.
-func (a *DLQAgeOut) Run(ctx context.Context) {
-	ticker := time.NewTicker(a.interval)
-	defer ticker.Stop()
-	runSchedulerCycleCheckIn(ctx, a.interval, func() {
-		_ = a.runOnce(ctx)
-	})
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, a.interval, func() {
-				_ = a.runOnce(ctx)
-			})
-		}
-	}
+// Job masks dead letters past their retention.
+func (a *DLQAgeOut) Job() Job {
+	return Job{Name: "dlq_age_out", Interval: a.interval, AtStart: true, Pass: a.runOnce, Logger: a.logger}
 }
 
 // RunOnceForTest exposes a single pass to integration tests.

@@ -56,13 +56,12 @@ func NewReadyRunReconciler(repairer ReadyRunRepairer, interval time.Duration, re
 	}
 }
 
-func (r *ReadyRunReconciler) Run(ctx context.Context) {
-	loop := NewMaintenanceLoop("ready-run-reconciler", r.interval, r.logger, func(loopCtx context.Context) {
-		if err := r.reconcileOnce(loopCtx); err != nil {
-			r.logger.Error("ready run reconciler failed", "error", err)
-		}
-	})
-	loop.Run(ctx)
+// Job repairs the ready events a run lost and releases the runs held back.
+func (r *ReadyRunReconciler) Job() Job {
+	return Job{
+		Name: "ready_run_reconciler", Loop: "ready-run-reconciler", Interval: r.interval,
+		Pass: r.reconcileOnce, Logger: r.logger,
+	}
 }
 
 func (r *ReadyRunReconciler) reconcileOnce(ctx context.Context) error {

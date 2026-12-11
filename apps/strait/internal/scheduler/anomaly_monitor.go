@@ -75,27 +75,17 @@ func (am *AnomalyMonitor) WithAdvisoryLocker(locker AdvisoryLocker) *AnomalyMoni
 }
 
 // Run starts the anomaly monitoring loop. Blocks until ctx is canceled.
-func (am *AnomalyMonitor) Run(ctx context.Context) {
-	ticker := time.NewTicker(am.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, am.interval, func() {
-				am.check(ctx)
-			})
-		}
+// Job looks for projects whose cost is out of line.
+func (am *AnomalyMonitor) Job() Job {
+	return Job{
+		Name: "anomaly_monitor", Interval: am.interval, Logger: am.logger,
+		LockID: anomalyMonitorLockID, Locker: am.advisoryLocker, Pass: am.checkLocked,
 	}
 }
 
 func (am *AnomalyMonitor) check(ctx context.Context) {
-	_, err := runWithOptionalAdvisoryLock(ctx, am.advisoryLocker, anomalyMonitorLockID, am.checkLocked)
-	if err != nil {
+	if err := am.Job().RunOnce(ctx); err != nil {
 		am.logger.Warn("anomaly monitor: advisory lock cycle failed", "error", err)
-		return
 	}
 }
 

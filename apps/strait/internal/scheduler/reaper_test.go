@@ -167,7 +167,7 @@ func TestReaper_RunLoop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	r.Run(ctx)
+	r.Job().Run(ctx)
 	require.GreaterOrEqual(t, ticked.Load(), int32(1))
 }
 

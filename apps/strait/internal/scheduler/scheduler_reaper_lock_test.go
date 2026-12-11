@@ -10,19 +10,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWithReaperAdvisoryLocker_WiresReaper(t *testing.T) {
+func TestNew_TheStoreElectsTheReaperAndTheIndexMaintainer(t *testing.T) {
 	t.Parallel()
 
-	reaper := NewReaper(&mockReaperStore{}, time.Second, 30*time.Second, 0, 0, true, nil)
-	sched := &Scheduler{reaper: reaper}
-	locker := &mockAdvisoryLocker{}
+	st := &mockSchedulerStore{
+		cron:   &mockCronStore{},
+		poller: &mockPollerStore{},
+		reaper: &mockReaperStore{},
+		index:  &mockIndexMaintenanceStore{},
+	}
+	sched := New(context.Background(), testSchedulerConfig(), st, &mockQueue{}, nil, nil)
 
-	WithReaperAdvisoryLocker(locker)(sched)
-	require.Equal(t, locker,
-		sched.
-			reaper.
-			advisoryLocker,
-	)
+	require.Equal(t, st, sched.reaper.advisoryLocker)
+	require.Equal(t, st, sched.indexMaintainer.advisoryLocker)
 }
 
 func TestReaperRun_UsesPinnedAdvisoryLockRunner(t *testing.T) {
@@ -41,7 +41,7 @@ func TestReaperRun_UsesPinnedAdvisoryLockRunner(t *testing.T) {
 
 	done := make(chan struct{})
 	concWG.Go(func() {
-		r.Run(ctx)
+		r.Job().Run(ctx)
 		close(done)
 	})
 
@@ -80,7 +80,7 @@ func TestReaperRun_SkipsWhenPinnedRunnerDoesNotAcquire(t *testing.T) {
 
 	done := make(chan struct{})
 	concWG.Go(func() {
-		r.Run(ctx)
+		r.Job().Run(ctx)
 		close(done)
 	})
 
@@ -118,7 +118,7 @@ func TestReaperRun_LogsFallbackAdvisoryLockCheckError(t *testing.T) {
 
 	done := make(chan struct{})
 	concWG.Go(func() {
-		r.Run(ctx)
+		r.Job().Run(ctx)
 		close(done)
 	})
 
@@ -156,7 +156,7 @@ func TestReaperRun_LogsFallbackAdvisoryLockReleaseError(t *testing.T) {
 
 	done := make(chan struct{})
 	concWG.Go(func() {
-		r.Run(ctx)
+		r.Job().Run(ctx)
 		close(done)
 	})
 

@@ -114,7 +114,7 @@ func TestPartitionEnsurer_RunExitsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(ctx)
+		p.Job().Run(ctx)
 		close(done)
 	})
 	time.Sleep(30 * time.Millisecond)

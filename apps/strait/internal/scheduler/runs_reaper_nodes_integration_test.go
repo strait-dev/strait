@@ -45,7 +45,7 @@ func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {
 		for range 2 {
 			reaper := scheduler.NewReaper(st, 50*time.Millisecond, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil).
 				WithAdvisoryLocker(st)
-			wg.Go(func() { reaper.Run(runCtx) })
+			wg.Go(func() { reaper.Job().Run(runCtx) })
 		}
 		require.Eventually(t, func() bool {
 			var moved int

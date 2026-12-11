@@ -482,7 +482,7 @@ func TestDebouncePoller_Run_StopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		poller.Run(ctx)
+		poller.Job().Run(ctx)
 		close(done)
 	})
 

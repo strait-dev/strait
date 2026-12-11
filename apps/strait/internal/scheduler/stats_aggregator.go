@@ -43,21 +43,17 @@ func (a *StatsAggregator) WithAdvisoryLocker(locker AdvisoryLocker) *StatsAggreg
 }
 
 // Run starts the aggregation loop, running every hour.
-func (a *StatsAggregator) Run(ctx context.Context) {
-	loop := NewMaintenanceLoop("stats_aggregator", time.Hour, a.logger, func(loopCtx context.Context) {
-		a.runCycle(loopCtx)
-	})
-	loop.Run(ctx)
+// Job aggregates the hour that ended.
+func (a *StatsAggregator) Job() Job {
+	return Job{
+		Name: "stats_aggregator", Loop: "stats_aggregator", Interval: time.Hour, Logger: a.logger,
+		LockID: statsAggregatorLockID, Locker: a.advisoryLocker, Pass: a.runLocked,
+	}
 }
 
 func (a *StatsAggregator) runCycle(ctx context.Context) {
-	acquired, err := runWithOptionalAdvisoryLock(ctx, a.advisoryLocker, statsAggregatorLockID, a.runLocked)
-	if err != nil {
+	if err := a.Job().RunOnce(ctx); err != nil {
 		a.logger.Error("stats aggregator advisory lock cycle failed", "error", err)
-		return
-	}
-	if !acquired {
-		a.logger.Debug("stats aggregator lock held by another instance, skipping")
 	}
 }
 

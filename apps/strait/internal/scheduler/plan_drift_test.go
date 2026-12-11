@@ -218,7 +218,7 @@ func TestPlanDriftMonitor_RunExitsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		m.Run(ctx)
+		m.Job().Run(ctx)
 		close(done)
 	})
 	time.Sleep(30 * time.Millisecond)

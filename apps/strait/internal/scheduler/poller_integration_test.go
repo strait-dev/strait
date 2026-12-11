@@ -78,7 +78,7 @@ func TestIntegration_DelayedPoller_ImmediateActivation(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	concWG.Go(func() {
-		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).Run(runCtx)
+		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).Job().Run(runCtx)
 		close(done)
 	})
 
@@ -105,7 +105,7 @@ func TestIntegration_DelayedPoller_DrainsMultipleBatchesPerTick(t *testing.T) {
 		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
 			WithBatchLimit(3).
 			WithMaxBatchesPerTick(3).
-			Run(runCtx)
+			Job().Run(runCtx)
 		close(done)
 	})
 
@@ -131,7 +131,7 @@ func TestIntegration_DelayedPoller_RespectsPerTickBound(t *testing.T) {
 		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
 			WithBatchLimit(3).
 			WithMaxBatchesPerTick(2).
-			Run(runCtx)
+			Job().Run(runCtx)
 		close(done)
 	})
 
@@ -165,7 +165,7 @@ func TestIntegration_DelayedPoller_KeepsFutureRunsDelayed(t *testing.T) {
 	concWG.Go(func() {
 		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
 			WithBatchLimit(10).
-			Run(runCtx)
+			Job().Run(runCtx)
 		close(done)
 	})
 
@@ -198,14 +198,14 @@ func TestIntegration_DelayedPoller_ConcurrentPollersShareBacklog(t *testing.T) {
 		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
 			WithBatchLimit(3).
 			WithMaxBatchesPerTick(4).
-			Run(runCtx)
+			Job().Run(runCtx)
 		close(doneA)
 	})
 	concWG.Go(func() {
 		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
 			WithBatchLimit(3).
 			WithMaxBatchesPerTick(4).
-			Run(runCtx)
+			Job().Run(runCtx)
 		close(doneB)
 	})
 

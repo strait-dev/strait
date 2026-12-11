@@ -514,7 +514,7 @@ func TestIntegration_StatsAggregator_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		agg.Run(ctx)
+		agg.Job().Run(ctx)
 		close(done)
 	})
 

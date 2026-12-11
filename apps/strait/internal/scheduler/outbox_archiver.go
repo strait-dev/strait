@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -53,18 +54,9 @@ func (a *OutboxArchiver) Iterations() int64 { return a.iterations.Load() }
 func (a *OutboxArchiver) Archived() int64   { return a.archived.Load() }
 func (a *OutboxArchiver) Errors() int64     { return a.errors.Load() }
 
-func (a *OutboxArchiver) Run(ctx context.Context) {
-	ticker := time.NewTicker(a.interval)
-	defer ticker.Stop()
-	_ = a.archiveOnce(ctx)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			_ = a.archiveOnce(ctx)
-		}
-	}
+// Job archives the outbox rows that were consumed.
+func (a *OutboxArchiver) Job() Job {
+	return Job{Name: "outbox_archiver", Interval: a.interval, AtStart: true, Pass: a.archiveOnce, Logger: a.logger}
 }
 
 func (a *OutboxArchiver) ArchiveOnceForTest(ctx context.Context) error {
@@ -83,8 +75,7 @@ func (a *OutboxArchiver) archiveOnce(ctx context.Context) error {
 	archived, err := a.store.ArchiveConsumedOutboxBatch(ctx, a.olderThan, a.batchSize)
 	if err != nil {
 		a.errors.Add(1)
-		a.logger.Warn("outbox archiver failed", "error", err)
-		return err
+		return fmt.Errorf("archive consumed outbox rows: %w", err)
 	}
 	a.archived.Add(archived)
 	if archived > 0 {

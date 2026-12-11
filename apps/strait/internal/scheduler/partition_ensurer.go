@@ -75,22 +75,9 @@ func (p *PartitionEnsurer) Iterations() int64 { return p.iterations.Load() }
 func (p *PartitionEnsurer) Errors() int64 { return p.errors.Load() }
 
 // Run blocks until ctx is cancelled.
-func (p *PartitionEnsurer) Run(ctx context.Context) {
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-	runSchedulerCycleCheckIn(ctx, p.interval, func() {
-		_ = p.runOnce(ctx)
-	})
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, p.interval, func() {
-				_ = p.runOnce(ctx)
-			})
-		}
-	}
+// Job creates the partitions the coming months need.
+func (p *PartitionEnsurer) Job() Job {
+	return Job{Name: "partition_ensurer", Interval: p.interval, AtStart: true, Pass: p.runOnce, Logger: p.logger}
 }
 
 // RunOnceForTest is an exported shim for integration tests.

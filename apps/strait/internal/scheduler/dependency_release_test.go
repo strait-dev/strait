@@ -223,7 +223,7 @@ func TestDependencyRelease_RunStopsWithContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		d.Run(ctx)
+		d.Job().Run(ctx)
 		close(done)
 	}()
 

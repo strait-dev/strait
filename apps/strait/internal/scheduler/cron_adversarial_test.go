@@ -280,7 +280,7 @@ func TestDebouncePoller_SubMillisecond(t *testing.T) {
 	// Verify Run does not panic with a sub-millisecond interval by running briefly.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 	defer cancel()
-	p.Run(ctx)
+	p.Job().Run(ctx)
 }
 
 // TRIG-024: a malformed cron expression parks its schedule and never panics.

@@ -91,22 +91,9 @@ func (m *PlanDriftMonitor) Iterations() int64 { return m.iterations.Load() }
 func (m *PlanDriftMonitor) DriftCount() int64 { return m.driftCount.Load() }
 
 // Run blocks until ctx is cancelled.
-func (m *PlanDriftMonitor) Run(ctx context.Context) {
-	ticker := time.NewTicker(m.interval)
-	defer ticker.Stop()
-	runSchedulerCycleCheckIn(ctx, m.interval, func() {
-		_ = m.runOnce(ctx)
-	})
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, m.interval, func() {
-				_ = m.runOnce(ctx)
-			})
-		}
-	}
+// Job looks for watched queries whose plan changed.
+func (m *PlanDriftMonitor) Job() Job {
+	return Job{Name: "plan_drift_monitor", Interval: m.interval, AtStart: true, Pass: m.runOnce, Logger: m.logger}
 }
 
 // RunOnceForTest exposes a single pass to integration tests.

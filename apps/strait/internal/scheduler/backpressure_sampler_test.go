@@ -114,7 +114,7 @@ func TestBackpressureSampler_RunHonoursContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		s.Run(ctx)
+		s.Job().Run(ctx)
 		close(done)
 	})
 	deadline := time.Now().Add(time.Second)

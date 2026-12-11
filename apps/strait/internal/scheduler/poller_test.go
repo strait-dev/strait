@@ -29,7 +29,7 @@ func TestDelayedPoller_ActivatesDueRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	p.Run(ctx)
+	p.Job().Run(ctx)
 	require.GreaterOrEqual(t, totalActivated.
 		Load(), int64(2))
 }
@@ -48,7 +48,7 @@ func TestDelayedPoller_NoDueRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	p.Run(ctx)
+	p.Job().Run(ctx)
 	require.NotEqual(t,
 		0, calls.
 			Load())
@@ -68,7 +68,7 @@ func TestDelayedPoller_ActivateError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 
-	p.Run(ctx)
+	p.Job().Run(ctx)
 	require.GreaterOrEqual(t, calls.
 		Load(), int32(2),
 	)
@@ -131,7 +131,7 @@ func TestDelayedPoller_DrainsBoundedPagesPerTick(t *testing.T) {
 	cancel()
 
 	p.poll(context.Background())
-	p.Run(ctx)
+	p.Job().Run(ctx)
 	require.EqualValues(t, 3,
 		calls.Load())
 	require.EqualValues(t, 6,

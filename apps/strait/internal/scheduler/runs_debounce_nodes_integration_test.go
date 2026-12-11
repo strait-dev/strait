@@ -41,7 +41,7 @@ func TestIntegration_RunsDebounceFireOnTwoNodes(t *testing.T) {
 		var wg conc.WaitGroup
 		for range 2 {
 			poller := scheduler.NewDebouncePoller(st, q, 20*time.Millisecond)
-			wg.Go(func() { poller.Run(ctx) })
+			wg.Go(func() { poller.Job().Run(ctx) })
 		}
 
 		require.Eventually(t, func() bool {

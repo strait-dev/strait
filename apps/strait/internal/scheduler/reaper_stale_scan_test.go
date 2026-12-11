@@ -64,7 +64,7 @@ func TestReaperScansStaleRunsMoreOftenThanItRunsTheCycle(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r.Run(ctx)
+		r.Job().Run(ctx)
 	}()
 	require.Eventually(t, func() bool { return stale.Load() >= 12 }, 5*time.Second, 10*time.Millisecond)
 	cancel()

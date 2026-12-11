@@ -99,20 +99,16 @@ func (d *DependencyRelease) WithAdvisoryLocker(locker AdvisoryLocker) *Dependenc
 	return d
 }
 
-// WithDependencyRelease runs the sweep with the scheduler.
-func WithDependencyRelease(d *DependencyRelease) SchedulerOption {
-	return func(s *Scheduler) {
-		s.dependencyRelease = d
-	}
-}
-
 // Run sweeps every interval until ctx is canceled.
-func (d *DependencyRelease) Run(ctx context.Context) {
-	NewMaintenanceLoop("dependency-release", d.interval, d.logger, func(ctx context.Context) {
-		if _, err := d.RunOnce(ctx); err != nil && ctx.Err() == nil {
-			d.logger.Warn("dependency release failed", "error", err)
-		}
-	}).Run(ctx)
+// Job queues the held runs whose dependencies ended.
+func (d *DependencyRelease) Job() Job {
+	return Job{
+		Name: "dependency_release", Loop: "dependency-release", Interval: d.interval, Logger: d.logger,
+		Pass: func(ctx context.Context) error {
+			_, err := d.RunOnce(ctx)
+			return err
+		},
+	}
 }
 
 // RunOnce makes one pass when this process leads and returns how many runs it queued. A process

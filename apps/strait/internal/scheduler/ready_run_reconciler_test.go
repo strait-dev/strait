@@ -126,12 +126,12 @@ func TestReadyRunReconciler_RunLogsRepairError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		r.Run(ctx)
+		r.Job().Run(ctx)
 		close(done)
 	})
 
 	require.Eventually(t, func() bool {
-		return logs.Contains("ready run reconciler failed")
+		return logs.Contains("scheduler job failed") && logs.Contains("repair failed")
 	}, time.Second, time.Millisecond)
 	cancel()
 	select {

@@ -377,14 +377,17 @@ func reaperScanTicks(interval, staleThreshold time.Duration) (tick time.Duration
 	return interval / time.Duration(cycleEach), cycleEach
 }
 
-func (r *Reaper) Run(ctx context.Context) {
-	r.logger.Info("reaper configured", "interval", r.interval, "stale_threshold", r.staleThreshold)
+// Job looks for stale runs every tick and runs the rest of the maintenance
+// cycle every configured interval.
+func (r *Reaper) Job() Job {
 	tick, cycleEach := reaperScanTicks(r.interval, r.staleThreshold)
-	// ticks counts the ticks that took the lock; only this loop's goroutine
+	// ticks counts the passes that took the lock; only the job's goroutine
 	// reads or writes it.
 	ticks := 0
-	loop := NewMaintenanceLoop("reaper", tick, r.logger, func(loopCtx context.Context) {
-		runCycle := func(ctx context.Context) error {
+	return Job{
+		Name: "reaper", Loop: "reaper", Interval: tick, Logger: r.logger,
+		LockID: reaperAdvisoryLockID, Locker: r.advisoryLocker,
+		Pass: func(ctx context.Context) error {
 			ticks++
 			if cycleEach > 1 && ticks%cycleEach != 0 {
 				r.reapStale(ctx)
@@ -395,40 +398,8 @@ func (r *Reaper) Run(ctx context.Context) {
 				r.reapOutboxRetention(ctx)
 			}
 			return nil
-		}
-
-		if r.advisoryLocker != nil {
-			if runner, ok := r.advisoryLocker.(AdvisoryLockRunner); ok {
-				acquired, err := runner.RunWithAdvisoryLock(loopCtx, reaperAdvisoryLockID, runCycle)
-				if err != nil {
-					r.logger.Error("advisory locked reaper cycle failed", "error", err)
-					return
-				}
-				if !acquired {
-					r.logger.Debug("reaper advisory lock held by another instance, skipping cycle")
-				}
-				return
-			}
-
-			acquired, err := r.advisoryLocker.TryAdvisoryLock(loopCtx, reaperAdvisoryLockID)
-			if err != nil {
-				r.logger.Error("advisory lock check failed, skipping cycle", "error", err)
-				return
-			}
-			if !acquired {
-				r.logger.Debug("reaper advisory lock held by another instance, skipping cycle")
-				return
-			}
-			defer func() {
-				if err := r.advisoryLocker.ReleaseAdvisoryLock(loopCtx, reaperAdvisoryLockID); err != nil {
-					r.logger.Warn("failed to release advisory lock", "error", err)
-				}
-			}()
-		}
-
-		_ = runCycle(loopCtx)
-	})
-	loop.Run(ctx)
+		},
+	}
 }
 
 func (r *Reaper) runMaintenanceCycle(ctx context.Context) {

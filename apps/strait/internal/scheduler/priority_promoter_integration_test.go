@@ -89,7 +89,7 @@ func TestPriorityPromoter_PromotesAgedRuns(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(runCtx)
+		p.Job().Run(runCtx)
 		close(done)
 	})
 	time.Sleep(100 * time.Millisecond)
@@ -125,7 +125,7 @@ func TestPriorityPromoter_RespectsCeiling(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(runCtx)
+		p.Job().Run(runCtx)
 		close(done)
 	})
 	time.Sleep(100 * time.Millisecond)
@@ -158,7 +158,7 @@ func TestPriorityPromoter_DoesNotTouchFresh(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(runCtx)
+		p.Job().Run(runCtx)
 		close(done)
 	})
 	time.Sleep(100 * time.Millisecond)
@@ -204,7 +204,7 @@ func TestPriorityPromoter_StarvedLowPriorityEventuallyDequeued(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(runCtx)
+		p.Job().Run(runCtx)
 		close(done)
 	})
 
@@ -250,7 +250,7 @@ func TestPriorityPromoter_MovesParkedRuns(t *testing.T) {
 	})
 	runCtx, cancel := context.WithCancel(ctx)
 	var wg conc.WaitGroup
-	wg.Go(func() { promoter.Run(runCtx) })
+	wg.Go(func() { promoter.Job().Run(runCtx) })
 	defer wg.Wait()
 	defer cancel()
 
