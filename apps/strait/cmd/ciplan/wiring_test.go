@@ -238,3 +238,12 @@ func TestNothingRunsOnItsOwn(t *testing.T) {
 		}
 	})
 }
+
+func TestTheStaticChecksRunNilaway_TOOL113(t *testing.T) {
+	t.Parallel()
+	jobs := jobBlocks(t, repoFile(t, ".github/workflows/static.yml"))
+	require.Contains(t, jobs, "static")
+	// A pinned version over the product code, and a finding fails the job.
+	assert.Regexp(t, `"nilaway=cd apps/strait && go run go\.uber\.org/nilaway/cmd/nilaway@v\S+ -include-pkgs=strait -test=false .*\./\.\.\."`, jobs["static"])
+	assert.NotContains(t, jobs["static"], "continue-on-error")
+}

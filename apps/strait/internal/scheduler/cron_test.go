@@ -1068,7 +1068,6 @@ func TestCronScheduler_TriggerJob_CancelRunning_CorrectRunFields(t *testing.T) {
 			Tags["env"])
 }
 
-
 func BenchmarkCronParse(b *testing.B) {
 	for b.Loop() {
 		_ = parseCronSchedule("*/5 * * * *", "")
