@@ -796,3 +796,28 @@ func TestWebhookSender_AllowsPrivateEndpointWhenConfigured(t *testing.T) {
 	require.Equal(t, int32(1), hits.
 		Load())
 }
+
+// Delivery is at least once, so every receiver needs the delivery id to drop
+// repeats, whether or not the channel signs its requests.
+func TestWebhookSender_DeliveryIDWithAndWithoutSecret_EVT310(t *testing.T) {
+	t.Parallel()
+	for name, secret := range map[string]string{"unsigned": "", "signed": "whsec_test"} {
+		t.Run("EVT-310 "+name, func(t *testing.T) {
+			t.Parallel()
+			client, transport := newMockClient(t)
+			var headers http.Header
+			transport.RegisterResponder(http.MethodPost, "https://example.com/hook",
+				func(req *http.Request) (*http.Response, error) {
+					headers = req.Header.Clone()
+					return httpmock.NewStringResponse(http.StatusOK, "ok"), nil
+				})
+
+			err := NewWebhookSender(client).Send(context.Background(),
+				newTestChannel("https://example.com/hook", secret), newTestDelivery("approval.requested", nil))
+			require.NoError(t, err)
+
+			require.Equal(t, "del-1", headers.Get("X-Strait-Delivery-Id"))
+			require.Equal(t, secret == "", headers.Get("X-Strait-Signature") == "")
+		})
+	}
+}

@@ -109,6 +109,8 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Event-Type", delivery.EventType)
+		// Delivery is at least once: receivers drop repeats by this id, signed or not.
+		req.Header.Set("X-Strait-Delivery-Id", delivery.ID)
 
 		if cfg.Secret != "" {
 			timestamp := time.Now().UTC().Format(time.RFC3339)

@@ -96,7 +96,9 @@ curl -X POST https://your-strait-instance/v1/notification-channels \
   }'
 ```
 
-With a `secret`, each request includes an `X-Strait-Signature` header (`v1=<hex>`): the HMAC-SHA256, computed with the channel's `secret`, of the `X-Strait-Timestamp` value, a period, and the request body. It also includes `X-Strait-Delivery-ID`, the id of the delivery.
+With a `secret`, each request includes an `X-Strait-Signature` header (`v1=<hex>`): the HMAC-SHA256, computed with the channel's `secret`, of the `X-Strait-Timestamp` value, a period, and the request body.
+
+Every request, signed or not, includes `X-Strait-Delivery-ID`, the id of the delivery.
 
 ## Environments
 
@@ -135,7 +137,7 @@ Strait can send one notification more than once, for example when a server stops
 
 | Channel | Idempotency key |
 | :--- | :--- |
-| `webhook` | The `X-Strait-Delivery-ID` header, the same on every retry of one delivery. It is sent when the channel has a `secret`, so set one. |
+| `webhook` | The `X-Strait-Delivery-ID` header, the same on every retry of one delivery. |
 | `email` | Strait passes a key to Resend, which drops the repeat. |
 | `slack`, `discord` | Neither service takes a key, so a message can appear twice. |
 
