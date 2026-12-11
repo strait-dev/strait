@@ -54,9 +54,7 @@ func recordTerminalMetrics(ctx context.Context, m *telemetry.Metrics, event RunL
 				statusAttr,
 			))
 
-			// Per-tenant job duration tagged with execution mode for cost attribution.
-			// Guard on non-empty ProjectID — recording project_id="" creates a
-			// cardinality-polluting catch-all series with no actionable owner.
+			// Job duration split by execution mode.
 			if run.ProjectID != "" {
 				m.JobDuration.Record(ctx, dur, metric.WithAttributes(
 					statusAttr,
@@ -76,7 +74,7 @@ func recordTerminalMetrics(ctx context.Context, m *telemetry.Metrics, event RunL
 		}
 	}
 
-	// Per-tenant queue lag: time the run waited before execution began.
+	// Queue lag: time the run waited before execution began.
 	if event.QueueWait > 0 && run.ProjectID != "" {
 		m.QueueLag.Record(ctx, event.QueueWait.Seconds(), metric.WithAttributes())
 	}

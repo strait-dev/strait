@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func TestSuccessfulDispatchSignals_WithEndpoint_DISP129(t *testing.T) {
@@ -200,10 +202,17 @@ func TestRecordSuccessfulLatencyAnomaly_SwallowsStatsLookupError(t *testing.T) {
 func TestRecordSuccessfulLatencyAnomaly_RecordsMetricsWhenConfigured(t *testing.T) {
 	t.Parallel()
 
-	m, _, _, _ := telemetry.InitMetrics("test-latency-anomaly", "test")
-	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Metrics: m})
+	t.Run("OBS-056 counts a latency anomaly without a job label", func(t *testing.T) {
+		t.Parallel()
+		reader := sdkmetric.NewManualReader()
+		meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+		anomalies, err := meter.Int64Counter("strait_latency_anomalies_total")
+		require.NoError(t, err)
+		exec := NewExecutor(ExecutorConfig{
+			JWTSigningKey: testRunTokenKey,
+			Metrics:       &telemetry.Metrics{LatencyAnomalies: anomalies},
+		})
 
-	require.NotPanics(t, func() {
 		exec.recordSuccessfulLatencyAnomaly(
 			context.Background(),
 			&domain.JobRun{ProjectID: testProjectID, ID: "run-latency-anomaly", JobID: "job-latency-anomaly"},
@@ -211,6 +220,15 @@ func TestRecordSuccessfulLatencyAnomaly_RecordsMetricsWhenConfigured(t *testing.
 			successfulRunTransition{started: true, execDur: 3 * time.Second},
 			&orcstore.JobHealthStats{P95DurationSecs: 1},
 		)
+
+		var collected metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(context.Background(), &collected))
+		require.Len(t, collected.ScopeMetrics, 1)
+		sum, ok := collected.ScopeMetrics[0].Metrics[0].Data.(metricdata.Sum[int64])
+		require.True(t, ok)
+		require.Len(t, sum.DataPoints, 1)
+		assert.Equal(t, int64(1), sum.DataPoints[0].Value)
+		assert.Equal(t, 0, sum.DataPoints[0].Attributes.Len())
 	})
 }
 

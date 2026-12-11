@@ -102,15 +102,10 @@ type Metrics struct {
 	RunDuration metric.Float64Histogram
 	RunEndToEnd metric.Float64Histogram
 
-	// Per-tenant run metrics (project_id label). Used for per-tenant capacity
-	// governance, cost attribution, and the Grafana multi-tenant dashboard panels.
+	// JobDuration records execution wall-clock time by execution-mode tier and
+	// terminal status. Its buckets are coarser than RunDuration's.
 	//
-	// JobDuration records execution wall-clock time by project, execution-mode
-	// tier, and terminal status. Buckets are coarser than RunDuration to limit
-	// series count.
-	//
-	// QueueLag records the time each run spent queued before execution began,
-	// by project. Useful for per-tenant SLO monitoring (e.g. p99 queue lag < 5s).
+	// QueueLag records the time each run spent queued before execution began.
 	JobDuration metric.Float64Histogram
 	QueueLag    metric.Float64Histogram
 
@@ -161,8 +156,7 @@ type Metrics struct {
 	AuditDrainerQueueCapacity metric.Int64ObservableGauge
 
 	// Audit export row-cap metric. Incremented whenever an export stream
-	// terminates because it reached the configured row cap, labeled by
-	// project_id.
+	// terminates because it reached the configured row cap.
 	AuditEventsExportCapped metric.Int64Counter
 
 	// Audit chain verification counters. ChainVerifyTotal increments on
@@ -726,16 +720,16 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		metric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 5, 10, 30, 60, 300, 900, 3600),
 	)
 
-	// Per-tenant metrics. Coarser buckets than RunDuration to control cardinality.
+	// Coarser buckets than RunDuration.
 	jobDuration, _ := meter.Float64Histogram(
 		"strait_job_duration_seconds",
-		metric.WithDescription("Job execution duration by project, execution-mode tier, and terminal status"),
+		metric.WithDescription("Job execution duration by execution-mode tier and terminal status"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(1, 5, 15, 30, 60, 120, 300, 600, 900),
 	)
 	queueLag, _ := meter.Float64Histogram(
 		"strait_queue_lag_seconds",
-		metric.WithDescription("Time each run spent queued before execution began, by project"),
+		metric.WithDescription("Time each run spent queued before execution began"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 2, 5, 10, 30, 60, 120),
 	)
@@ -809,12 +803,12 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	auditDeadletterAged, _ := meter.Int64Counter(
 		"strait_audit_deadletter_aged_total",
-		metric.WithDescription("Total audit deadletter rows dropped by the DLQ retention reaper after exceeding AUDIT_DLQ_MAX_AGE_DAYS, labeled by project_id"),
+		metric.WithDescription("Total audit deadletter rows dropped by the DLQ retention reaper after exceeding AUDIT_DLQ_MAX_AGE_DAYS"),
 		metric.WithUnit("1"),
 	)
 	auditRetentionDeleted, _ := meter.Int64Counter(
 		"strait_audit_retention_deleted_total",
-		metric.WithDescription("Total audit events deleted by the retention reaper, labeled by project_id"),
+		metric.WithDescription("Total audit events deleted by the retention reaper"),
 		metric.WithUnit("1"),
 	)
 	auditSIEMDropped, _ := meter.Int64Counter(
@@ -861,7 +855,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 	auditEventsExportCapped, _ := meter.Int64Counter(
 		"strait_audit_events_export_capped_total",
-		metric.WithDescription("Total audit exports that terminated because they hit the configured row cap, labeled by project_id"),
+		metric.WithDescription("Total audit exports that terminated because they hit the configured row cap"),
 		metric.WithUnit("1"),
 	)
 	auditChainVerifyTotal, _ := meter.Int64Counter(

@@ -1,11 +1,9 @@
 package queue
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestProjectAllowlist_Empty(t *testing.T) {
@@ -54,28 +52,4 @@ func TestProjectAllowlist_LargeWorkloadBoundedCardinality(t *testing.T) {
 	}
 
 	assert.LessOrEqual(t, a.Size(), 50)
-}
-
-func TestRecordClaimLatencyByProject_NilSafe(t *testing.T) {
-	var m *QueueMetrics
-	// Must not panic.
-	m.RecordClaimLatencyByProject(context.Background(), nil, "p1", 1.5)
-}
-
-func TestRecordClaimLatencyByProject_WithoutAllowlist(t *testing.T) {
-	m, err := Metrics()
-	require.NoError(t, err)
-
-	// No allowlist ⇒ should fall back to label-less path.
-	m.RecordClaimLatencyByProject(context.Background(), nil, "p1", 0.1)
-}
-
-func TestRecordClaimLatencyByProject_WithAllowlist(t *testing.T) {
-	m, err := Metrics()
-	require.NoError(t, err)
-
-	a := NewProjectLabelAllowlist(10)
-	a.Set([]string{"p1", "p2"})
-	m.RecordClaimLatencyByProject(context.Background(), a, "p1", 0.1)
-	m.RecordClaimLatencyByProject(context.Background(), a, "p999", 0.2) // _other
 }

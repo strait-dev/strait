@@ -8,9 +8,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
-
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 )
 
 type successfulDispatchSignals struct {
@@ -94,8 +91,7 @@ func (e *Executor) recordSuccessfulLatencyAnomaly(
 		"run_id", run.ID, "job_id", run.JobID,
 		"duration_ms", anomaly.duration.Milliseconds(), "p95_ms", anomaly.p95.Milliseconds())
 	if e.metrics != nil {
-		e.metrics.LatencyAnomalies.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("job_id", run.JobID)))
+		e.metrics.LatencyAnomalies.Add(ctx, 1)
 	}
 }
 

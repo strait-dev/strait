@@ -8,8 +8,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Tenant and run identifiers are unbounded: one value per project, environment
-// or run. They belong on spans, where each value costs one span, and never on
+// Tenant, job and run identifiers are unbounded: one value per project,
+// environment, job or run. They belong on spans, where each value costs one span, and never on
 // metric labels, where each value costs one time series per instrument.
 const (
 	TenantAttrProjectID     attribute.Key = "strait.project_id"
@@ -19,7 +19,9 @@ const (
 // metricDeniedAttributeKeys are the attribute keys the meter provider strips
 // from every instrument, whatever a call site passes.
 var metricDeniedAttributeKeys = []attribute.Key{
+	"project",
 	"project_id",
+	"job_id",
 	"environment_id",
 	"org_id",
 	"run_id",
@@ -28,7 +30,7 @@ var metricDeniedAttributeKeys = []attribute.Key{
 	TenantAttrEnvironmentID,
 }
 
-// tenantLabelDenyView removes tenant and run identifiers from every metric
+// tenantLabelDenyView removes tenant, job and run identifiers from every metric
 // stream. It is the cardinality backstop behind the call-site rule.
 func tenantLabelDenyView() sdkmetric.View {
 	return sdkmetric.NewView(

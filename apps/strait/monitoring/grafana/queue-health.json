@@ -95,8 +95,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "histogram_quantile(0.95, sum by (le, project) (rate(strait_queue_lag_seconds_bucket[$interval])))",
-            "legendFormat": "p95 {{project}}",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(strait_queue_lag_seconds_bucket[$interval])))",
+            "legendFormat": "p95",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -104,8 +104,8 @@
           },
           {
             "refId": "B",
-            "expr": "histogram_quantile(0.95, sum by (le, project) (rate(strait_queue_oldest_queued_age_seconds_bucket[$interval])))",
-            "legendFormat": "oldest {{project}}",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(strait_queue_oldest_queued_age_seconds_bucket[$interval])))",
+            "legendFormat": "oldest",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -175,8 +175,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (project) (strait_queue_backpressure_tokens_available)",
-            "legendFormat": "tokens {{project}}",
+            "expr": "min(strait_queue_backpressure_tokens_available)",
+            "legendFormat": "tokens",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

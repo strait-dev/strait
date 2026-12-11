@@ -132,8 +132,8 @@ func (r *Reaper) recordReclaimerAbandoned(ctx context.Context, n int) {
 	r.metrics.AuditReclaimerAbandoned.Add(ctx, int64(n))
 }
 
-// recordDeadletterAged increments the DLQ retention drop counter, labeled
-// by project_id so a single noisy project does not hide drops elsewhere.
+// recordDeadletterAged increments the DLQ retention drop counter. The counter
+// has no project label; the caller's log line names the project.
 func (r *Reaper) recordDeadletterAged(ctx context.Context, projectID string, n int64) {
 	if r.metrics == nil || n <= 0 {
 		return

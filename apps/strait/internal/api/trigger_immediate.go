@@ -198,11 +198,7 @@ func (s *Server) holdForDependencies(ctx context.Context, run *domain.JobRun) (b
 	}
 	run.Status = domain.RunStateWaiting
 	if s.metrics != nil {
-		attrs := otelmetric.WithAttributes(
-			otelattr.String("project_id", run.ProjectID),
-			otelattr.String("job_id", run.JobID),
-		)
-		s.metrics.WorkflowDependencyWaits.Add(ctx, 1, attrs)
+		s.metrics.WorkflowDependencyWaits.Add(ctx, 1)
 	}
 	return true, nil
 }

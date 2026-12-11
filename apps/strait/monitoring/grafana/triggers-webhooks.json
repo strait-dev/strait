@@ -104,8 +104,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (project) (strait_webhook_backlog_depth)",
-            "legendFormat": "backlog {{project}}",
+            "expr": "max(strait_webhook_backlog_depth)",
+            "legendFormat": "backlog",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

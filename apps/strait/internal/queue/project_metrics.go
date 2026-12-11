@@ -1,19 +1,6 @@
 package queue
 
-import (
-	"context"
-	"sync"
-
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
-)
-
-// Per-project claim-latency histogram with a bounded allow-list.
-//
-// A raw project_id label on every sample would explode metric
-// cardinality. We keep a fixed allow-list of project IDs that are
-// important enough to track individually; everything else folds into
-// a single "_other" bucket so the label set stays small.
+import "sync"
 
 // ProjectLabelAllowlist is a small set of project IDs that should be
 // reported individually on per-project metrics. Mutable via Set so a
@@ -85,18 +72,4 @@ func (p *ProjectLabelAllowlist) Size() int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return len(p.allowed)
-}
-
-// RecordClaimLatencyByProject records a per-project claim latency sample
-// under the allow-list's labelling rules.
-func (m *QueueMetrics) RecordClaimLatencyByProject(ctx context.Context, allowlist *ProjectLabelAllowlist, projectID string, seconds float64) {
-	if m == nil || m.OldestQueuedAge == nil {
-		return
-	}
-	if allowlist == nil {
-		m.OldestQueuedAge.Record(ctx, seconds)
-		return
-	}
-	label := allowlist.Label(projectID)
-	m.OldestQueuedAge.Record(ctx, seconds, metric.WithAttributes(attribute.String("project", label)))
 }
