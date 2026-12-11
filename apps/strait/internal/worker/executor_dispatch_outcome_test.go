@@ -20,7 +20,7 @@ func TestExecutor_Dispatch_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t,
 			"run-1", r.Header.
-				Get("X-Run-ID"),
+				Get("X-Run-Id"),
 		)
 
 		w.Header().Set("Content-Type", "application/json")
@@ -63,7 +63,7 @@ func TestExecutor_Dispatch_IncludesSecretHeadersWhenEnabled_DISP137(t *testing.T
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t,
 			"super-secret",
-			r.Header.Get("X-Secret-API_KEY"))
+			r.Header.Get("X-Secret-Api_key"))
 
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true}`))

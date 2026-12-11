@@ -94,7 +94,7 @@ func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint_DISP016(t 
 
 	var originalSecretHeader atomic.Value
 	originalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		originalSecretHeader.Store(r.Header.Get("X-Secret-API_KEY"))
+		originalSecretHeader.Store(r.Header.Get("X-Secret-Api_key"))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"from":"original"}`))

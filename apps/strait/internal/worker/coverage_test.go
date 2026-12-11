@@ -335,8 +335,8 @@ func TestResolveExecutionPolicy_PartialOverrides(t *testing.T) {
 func TestDispatchToEndpoint_Success_DISP001(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "run-1", r.Header.Get("X-Run-ID"))
-		assert.Equal(t, "job-1", r.Header.Get("X-Job-ID"))
+		assert.Equal(t, "run-1", r.Header.Get("X-Run-Id"))
+		assert.Equal(t, "job-1", r.Header.Get("X-Job-Id"))
 		assert.Equal(t, "1", r.Header.Get("X-Attempt"))
 
 		w.WriteHeader(http.StatusOK)
@@ -381,7 +381,7 @@ func TestDispatchToEndpoint_WithExtraHeaders(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t,
 			"secret-value", r.
-				Header.Get("X-Secret-MY_KEY"))
+				Header.Get("X-Secret-My_key"))
 
 		w.WriteHeader(http.StatusOK)
 	}))

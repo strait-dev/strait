@@ -245,7 +245,7 @@ func TestDispatchSignsEveryAttemptAndFallbackFromJobCache(t *testing.T) {
 			path:      r.URL.Path,
 			timestamp: r.Header.Get("X-Strait-Timestamp"),
 			signature: r.Header.Get("X-Strait-Signature"),
-			runID:     r.Header.Get("X-Run-ID"),
+			runID:     r.Header.Get("X-Run-Id"),
 			body:      body,
 		})
 		mu.Unlock()

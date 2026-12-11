@@ -79,7 +79,7 @@ func TestTryFallbackDispatch_CarriesSecretsTokenAndCheckpoint(t *testing.T) {
 	headers := <-captured
 	assert.Equal(t,
 		"super-secret", headers.
-			Get("X-Secret-API_KEY"))
+			Get("X-Secret-Api_key"))
 	assert.NotEmpty(
 		t, headers.Get("X-Run-Token"))
 	assert.NotEmpty(

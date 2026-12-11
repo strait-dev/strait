@@ -140,8 +140,8 @@ func TestDISP006_RunJobAndAttemptTravelOnEveryCall(t *testing.T) {
 			t.Parallel()
 			var gotRun, gotJob, gotAttempt string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				gotRun = r.Header.Get("X-Run-ID")
-				gotJob = r.Header.Get("X-Job-ID")
+				gotRun = r.Header.Get("X-Run-Id")
+				gotJob = r.Header.Get("X-Job-Id")
 				gotAttempt = r.Header.Get("X-Attempt")
 				w.WriteHeader(http.StatusNoContent)
 			}))
@@ -289,7 +289,7 @@ func TestDISP062_064_SignedCallHeaders(t *testing.T) {
 			var got seen
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				got.timestamp = r.Header.Get("X-Strait-Timestamp")
-				got.runID = r.Header.Get("X-Run-ID")
+				got.runID = r.Header.Get("X-Run-Id")
 				got.signature = r.Header.Values("X-Strait-Signature")
 				got.body, _ = io.ReadAll(r.Body)
 				w.WriteHeader(http.StatusNoContent)
@@ -567,7 +567,7 @@ func TestDISP083_StraitHeadersCannotBeOverridden(t *testing.T) {
 		require.Len(t, headers.Values("X-Strait-Signature"), 1)
 		assert.Equal(t, verifyDispatchSignature(secret, headers.Get("X-Strait-Timestamp"), run.ID, body), headers.Get("X-Strait-Signature"))
 		assert.NotEqual(t, "0", headers.Get("X-Strait-Timestamp"))
-		assert.Equal(t, run.ID, headers.Get("X-Run-ID"))
+		assert.Equal(t, run.ID, headers.Get("X-Run-Id"))
 		assert.NotEqual(t, "forged", headers.Get("X-Run-Token"))
 		assert.Equal(t, "forged", headers.Get("X-Secret-Strait-Signature"), "the secret is still delivered under its own prefix")
 	})
@@ -581,8 +581,8 @@ func TestDISP083_StraitHeadersCannotBeOverridden(t *testing.T) {
 			"Content-Type": "text/plain",
 		})
 		require.NoError(t, err)
-		assert.Equal(t, run.ID, headers.Get("X-Run-ID"))
-		assert.Equal(t, run.JobID, headers.Get("X-Job-ID"))
+		assert.Equal(t, run.ID, headers.Get("X-Run-Id"))
+		assert.Equal(t, run.JobID, headers.Get("X-Job-Id"))
 		assert.Equal(t, "1", headers.Get("X-Attempt"))
 		assert.Equal(t, "application/json", headers.Get("Content-Type"))
 	})
@@ -1089,8 +1089,8 @@ func TestDISP133_134_FallbackCall(t *testing.T) {
 	primary, fallback := calls[0], calls[1]
 
 	t.Run("DISP-133 the fallback carries the same secrets, run token subject, and run identity", func(t *testing.T) {
-		assert.Equal(t, "k-123", fallback.headers.Get("X-Secret-API_KEY"))
-		assert.Equal(t, primary.headers.Get("X-Secret-API_KEY"), fallback.headers.Get("X-Secret-API_KEY"))
+		assert.Equal(t, "k-123", fallback.headers.Get("X-Secret-Api_key"))
+		assert.Equal(t, primary.headers.Get("X-Secret-Api_key"), fallback.headers.Get("X-Secret-Api_key"))
 		for _, h := range []string{"X-Run-ID", "X-Job-ID", "X-Attempt", "Content-Type"} {
 			assert.Equal(t, primary.headers.Get(h), fallback.headers.Get(h), h)
 		}
@@ -1105,8 +1105,8 @@ func TestDISP133_134_FallbackCall(t *testing.T) {
 
 	t.Run("DISP-133 the fallback is signed with its own fresh timestamp over its own bytes", func(t *testing.T) {
 		assert.NotEmpty(t, fallback.headers.Get("X-Strait-Signature"))
-		assert.Equal(t, verifyDispatchSignature(secret, fallback.headers.Get("X-Strait-Timestamp"), fallback.headers.Get("X-Run-ID"), fallback.body), fallback.headers.Get("X-Strait-Signature"))
-		assert.Equal(t, verifyDispatchSignature(secret, primary.headers.Get("X-Strait-Timestamp"), primary.headers.Get("X-Run-ID"), primary.body), primary.headers.Get("X-Strait-Signature"))
+		assert.Equal(t, verifyDispatchSignature(secret, fallback.headers.Get("X-Strait-Timestamp"), fallback.headers.Get("X-Run-Id"), fallback.body), fallback.headers.Get("X-Strait-Signature"))
+		assert.Equal(t, verifyDispatchSignature(secret, primary.headers.Get("X-Strait-Timestamp"), primary.headers.Get("X-Run-Id"), primary.body), primary.headers.Get("X-Strait-Signature"))
 		assert.NotEqual(t, primary.headers.Get("X-Strait-Timestamp"), fallback.headers.Get("X-Strait-Timestamp"))
 	})
 

@@ -98,8 +98,8 @@ func (t *HTTPTarget) newRequest(ctx context.Context, payload []byte, opts Option
 		req.Header.Set(key, value)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Run-ID", opts.RunID)
-	req.Header.Set("X-Job-ID", opts.JobID)
+	req.Header.Set("X-Run-Id", opts.RunID)
+	req.Header.Set("X-Job-Id", opts.JobID)
 	req.Header.Set("X-Attempt", strconv.Itoa(opts.Attempt))
 	req.Header.Set(HeaderIdempotencyKey, opts.Key)
 	req.Header.Set(HeaderRunToken, token)

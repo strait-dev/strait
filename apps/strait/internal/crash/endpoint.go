@@ -15,7 +15,7 @@ import (
 
 // KeyHeader is the request header the recorders and the endpoint ledger key
 // calls on: the run ID, which every attempt of one run carries.
-const KeyHeader = "X-Run-ID"
+const KeyHeader = "X-Run-Id"
 
 // IdempotencyHeader carries the key the engine gives a customer to dedupe by.
 // Each Call records it.

@@ -50,7 +50,7 @@ func TestNotifyRotationWebhook_SignsWithHMACWhenSecretPresent(t *testing.T) {
 		gotBody = body
 		gotSig = r.Header.Get("X-Strait-Signature")
 		gotTS = r.Header.Get("X-Strait-Timestamp")
-		gotDelivery = r.Header.Get("X-Strait-Delivery-ID")
+		gotDelivery = r.Header.Get("X-Strait-Delivery-Id")
 		gotSig256 = r.Header.Get("X-Strait-Signature-256")
 		mu.Unlock()
 		w.WriteHeader(http.StatusOK)

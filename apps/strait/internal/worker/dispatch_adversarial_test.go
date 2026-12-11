@@ -739,7 +739,7 @@ func TestDispatchToEndpoint_ExtraHeaders_Injected(t *testing.T) {
 	defer mu.Unlock()
 	assert.Equal(t,
 		"super-secret", captured.
-			Get("X-Secret-API_KEY"))
+			Get("X-Secret-Api_key"))
 	assert.Equal(t,
 		"custom-value", captured.
 			Get("X-Custom"))
