@@ -98,8 +98,16 @@ func TestCIRunsWhatThePlanNamesAndTheGateWaitsForIt(t *testing.T) {
 		ignored := "(" + skip[1] + ")"
 		assert.Contains(t, ci, "-${{ "+ignored+" && github.run_id || 'checks' }}\n", "concurrency group")
 		assert.Contains(t, jobs[gateCheck],
-			"    name: ${{ "+ignored+" && 'ci-gate-ignored' || github.event_name == 'workflow_dispatch' && 'ci-gate-manual' || '"+gateCheck+"' }}\n")
+			"    name: ${{ "+ignored+" && 'ci-gate-ignored' || github.event_name == 'workflow_dispatch' && 'ci-gate-manual' || "+
+				"github.event_name == 'push' && 'ci-gate-push' || '"+gateCheck+"' }}\n")
 		assert.Equal(t, 3, strings.Count(ci, skip[1]))
+	})
+
+	t.Run("TOOL-149 only a pull request run reports the required check", func(t *testing.T) {
+		t.Parallel()
+		// A push to a branch with an open pull request is at the same commit, and
+		// its gate needed no suite.
+		assert.Contains(t, jobs[gateCheck], "github.event_name == 'push' && 'ci-gate-push' || '"+gateCheck+"' }}\n")
 	})
 
 	t.Run("TOOL-084 every workflow ci.yml calls can be called", func(t *testing.T) {

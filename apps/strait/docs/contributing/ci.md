@@ -109,6 +109,9 @@ release-please opens it as a draft. A draft release pull request runs nothing an
 planned job succeeded, and no other job failed. A planned job that was skipped or cancelled
 fails it.
 
+Only a pull request run reports a check named `ci-gate`. A push names it `ci-gate-push` and a
+manual run `ci-gate-manual`, so neither stands in for the required check.
+
 A label that does not start with `ci:` starts no checks, and neither does a draft change on an
 ordinary pull request. Those runs report `ci-gate-ignored` and cancel nothing, so the commit
 keeps its `ci-gate` result.
