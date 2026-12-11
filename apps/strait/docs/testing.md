@@ -12,7 +12,7 @@ moving parts, and the higher layers run less often in CI.
 | Layer | Proves | Build tag and command (from `apps/strait`) | CI |
 |---|---|---|---|
 | unit | logic with no Postgres or Redis | none: `go test ./...` | changed packages on every pull request, all of them under the race detector with `ci:test` |
-| fuzz | parsers and validators under hostile input | none: `Fuzz*` targets | seeds with unit; 30 s each with `ci:full` |
+| fuzz | parsers and validators under hostile input | none: `Fuzz*` targets | seeds with unit; up to 30 s each with `ci:full` |
 | integration | SQL, locks, the queue, pub/sub on real Postgres 19 and Redis 8 | `integration`: `go test -tags integration ./...` | `ci:integration`; under the race detector instead with `ci:full` |
 | crash | no run lost, stuck, or repeated when a process dies | `crash`: `go test -tags crash ./internal/crash/...` | `ci:crash`, see below |
 | e2e | a flow across the API server, queue, and worker in one process | `integration`: `./internal/e2e/...` | with integration |
@@ -185,7 +185,7 @@ STRAIT_CRASH_KILLS=1000 STRAIT_CRASH_STRICT=1 go test -tags crash -run TestP0Bar
 
 | Variable | Effect |
 |---|---|
-| `STRAIT_CRASH_KILLS` | How many kills `RunKills` runs; a test reads it with `KillsFromEnv` and falls back to 100. CI uses 200; the `Crash` workflow by hand defaults to 1,000. Tests with a fixed number of kills (such as `TestAllEngineProcessesKilled`) ignore it. |
+| `STRAIT_CRASH_KILLS` | How many kills `RunKills` runs; a test reads it with `KillsFromEnv` and falls back to 100. CI uses 200 and the `Crash` workflow by hand defaults to 1,000, but for the [shards with their own count](#in-ci). Tests with a fixed number of kills (such as `TestAllEngineProcessesKilled`) ignore it. |
 | `STRAIT_CRASH_SEED` | Seeds the gaps and victims of `RunScheduledKills`, so a failing run repeats. A test logs the seed it used. |
 | `STRAIT_CRASH_LOG_DIR` | Writes every line each process logs to `<dir>/<process>.log`, across restarts. The harness keeps only the last 200 lines, so a stall in the middle of a long run needs this. |
 | `STRAIT_CRASH_STRICT=1` | Known failures run and fail instead of skipping (see below). |
@@ -221,8 +221,8 @@ the only place the kill points' own tests run.
 A test that measures a bar shares the runner with another shard in CI. When one misses its bound
 there, run it alone before calling it a regression.
 
-The `outbox` shard kills the leading event relay 100 times in every run, whatever the run's kill
-count.
+A shard with `kills` in `crash-shards.json` runs that many in every run, whatever the run's kill
+count: `outbox` 100, `delivery` 24, `log-drain` 8 and `production-lease` 20.
 
 The `production-lease` shard runs `TestP0BarJobKills` and the job kill rows
 (`TestJobKillMidCall`, `TestJobKillClaimHolder`, `TestJobWorkerKilled`, `TestJobGatewayKilled`)

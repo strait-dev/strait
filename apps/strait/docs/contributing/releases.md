@@ -10,7 +10,7 @@ by hand.
    keeps one open release pull request, as a draft, up to date with the next version, the
    rendered `CHANGELOG.md`, and an updated `.release-please-manifest.json`.
 2. Mark the pull request ready for review. [CI](ci.md) runs the full suite on it: the fast
-   checks, unit (under the race detector), integration (under the race detector), E2E, the crash suite at 200 kills with known
+   checks, unit (under the race detector), integration (under the race detector), E2E, the crash suite at 200 kills (some shards set their own count) with known
    failures strict, load, and fuzzing. A draft fails `ci-gate`, so it cannot merge.
 3. Merging it creates the `vX.Y.Z` tag and a GitHub Release.
 4. The tag push triggers `Publish Docker Images`. It first checks that the tagged commit is the
@@ -24,8 +24,16 @@ branch ([`release-pr.sh`](../../../../.github/scripts/release-pr.sh)), whether o
 release-please pushed to it: a `refactor:`, `build:` or `chore:` commit changes what would ship
 without changing the release notes. Mark it ready again to run the suite on the new head.
 
-A release pull request merged between a push to `master` and that update tags commits the suite did
-not run. `Publish Docker Images` refuses such a tag. Cut a new release; do not move the tag.
+A release pull request that is behind `master` fails `ci-gate`. One merged between a push to
+`master` and that update tags commits the suite did not run, and `Publish Docker Images` refuses the
+tag. Do not move it. Cut the next release instead:
+
+1. If a `feat:`, `fix:`, `perf:` or `revert:` commit has landed on `master` since the tag,
+   release-please already has the next release pull request open.
+2. If none has, land an empty commit that names the next version:
+   `git commit --allow-empty -m "chore: release X.Y.Z" -m "Release-As: X.Y.Z"`. A squash merge
+   keeps the version only if the `Release-As:` line stays in the commit body.
+3. Mark that pull request ready, and merge it when `ci-gate` passes.
 
 `draft-pull-request` in `release-please-config.json` drafts the pull request. Its `draft` option
 is another thing, which drafts the GitHub Release and creates no tag; it stays `false`.

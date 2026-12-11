@@ -54,5 +54,7 @@ The groups live in `lefthook.yml`:
   changes, and zizmor when GitHub workflows or actions change.
 - `commit-msg`: Conventional Commits.
 
-No hook builds, tests, or lints Go. Run the validation commands in `AGENTS.md` yourself; CI
-runs them on every pull request.
+No hook builds, tests, or lints Go. Run the validation commands in `AGENTS.md` yourself. CI runs
+only part of them on a pull request: the linter and the build when Go changes, and the unit tests of
+the changed packages without the race detector. The whole unit suite with the race detector,
+integration and crash run [by label](ci.md#labels) or on the release pull request.

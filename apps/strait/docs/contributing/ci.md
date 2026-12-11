@@ -32,34 +32,41 @@ A full run has 23 jobs after the plan, three more than run at once. `ci.yml` lis
 first and the fast checks last, so that `golangci-lint`, `build and vet` and `security` are the
 ones that wait; keep long jobs above them.
 
-Two workflows run outside `ci.yml` and outside this count: `Secret Scan` on every push of any
-branch, and `React Doctor` on a pull request, or a push to `master`, that touches `apps/app`,
-`packages`, `doctor.config.ts`, `package.json` or `bun.lock`.
+Five workflows start by themselves outside `ci.yml` and this count: `Secret Scan` on every push of any
+branch; `React Doctor` on a pull request, or a push to `master`, that touches `apps/app`,
+`packages`, `doctor.config.ts`, `package.json` or `bun.lock`; `Release Please` on every push to
+`master`; `Publish Docker Images` on a `v*` tag; and `Publish Runtime Base Images` on a
+`runtime-v*` tag.
 
 ## Fast checks
 
 They run on every pull request and on pushes to `master` and `v2`, aiming at under five minutes
-with warm caches. A pull request skips the ones whose files it does not touch.
+with warm caches. A pull request skips the ones whose files it does not touch. A push runs them for
+the whole repository, without the three that need a pull request: `changed packages`, gitleaks
+(`Secret Scan` runs it on a push) and commitlint. So a push runs no unit suite.
 
 | Job | Check | Runs when the change touches |
 |---|---|---|
-| `static checks` | gitleaks, commitlint | anything |
+| `static checks` | gitleaks, commitlint | anything in a pull request |
 | | actionlint, zizmor | `.github/` |
-| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split and where crash tests live, OpenAPI parity, buf lint, nilaway, the tests of the load framework that need no running server | Go inputs: `apps/strait`, `packages/configs`, compose and env files |
-| | docs lint, README check | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |
+| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split and where crash tests live, OpenAPI parity, buf lint, nilaway, the tests of the load framework that need no running server | Go inputs: `apps/strait`, `packages/configs`, compose files, `.env.example`, `.env.selfhost.example`, the root `Makefile` and `packages/scripts/selfhost-init.sh`, but no `.md` file |
+| | docs lint, and the repository checks of `internal/docscheck` (READMEs, links, service image and Go releases, dependency policy, specs) | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |
 | | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
-| | `docker compose config` | compose files and their env examples |
+| | `docker compose config` | compose files, `packages/configs` and `.env.selfhost.example` |
+| | the `.trivyignore` expiry report, a warning | `ci:full` and the release pull request |
 | `golangci-lint` | the whole module and, in parallel, the packages the `crash` tag changes | Go inputs |
 | `build and vet` | `go build` and `go vet` for every tag set, [`deadcode`](../../scripts/deadcode.sh) with its [allowlist](../../deadcode.allow), then `coveragecheck` against the private plan, printing no matrix text | Go inputs |
 | `security` | govulncheck, gosec, license check | Go inputs |
 | `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
 
 A change under `.github/` runs all of them. Markdown (`.md` and `.mdx`) alone starts no Go job,
-and the docs checks read it. The exceptions are the files of `apps/docs` a Go test loads, which run
-that package in `changed packages`: `concepts/webhooks.mdx` and
-`configuration/environment-variables.mdx`. Other files outside the module that a test reads, such as
-`apps/app`, `packages`, `lefthook.yml` or `release-please-config.json`, are listed with their
-packages in [`packages.go`](../../cmd/ciplan/packages.go). The checks of
+and the docs checks read it. The exceptions are the pages a Go test loads, which run that package
+in `changed packages`: `apps/docs/concepts/webhooks.mdx`,
+`apps/docs/configuration/environment-variables.mdx` and
+[`architecture/overview.md`](../architecture/overview.md). Other files a test reads that are no
+source of its package, such as `apps/app`, `packages`, `lefthook.yml`, `specs` or `monitoring`,
+are listed with their packages in [`packages.go`](../../cmd/ciplan/packages.go). A file of the
+module that belongs to no package and is not listed there runs every unit test. The checks of
 `static checks` and `security` run at once
 ([`parallel.sh`](../../../../.github/scripts/parallel.sh)), each in its own log group, and the job
 fails after all of them have reported.
@@ -77,9 +84,9 @@ while the label stays.
 | `ci:test` | the whole unit suite, once, with the race detector and coverage |
 | `ci:integration` | the integration suite |
 | `ci:e2e` | the Playwright suite in two shards, and the dashboard image build and smoke test |
-| `ci:crash` | the crash suite at 200 kills |
+| `ci:crash` | the crash suite at 200 kills, but for the [shards with their own count](../testing.md#in-ci) |
 | `ci:load` | the Vegeta tests, the quick validation, the `internal/e2e` load tests, and the quick P0 baseline |
-| `ci:full` | all of the above, with the integration suite under the race detector instead of the plain one, every fuzz test for 30 s, the production-lease crash shard, and the `.trivyignore` expiry report |
+| `ci:full` | all of the above, with the integration suite under the race detector instead of the plain one, every fuzz test for up to 30 s, the production-lease crash shard, and the `.trivyignore` expiry report |
 
 Removing a label starts a new run without that suite. When the integration suite runs, race or
 not, it already runs the `internal/e2e` load tests, so the load jobs skip them.
@@ -90,8 +97,8 @@ From the Actions tab:
 
 - `CI` runs the fast checks on any branch, with an optional suite. Its gate is named
   `ci-gate-manual`, so it never stands in for the required check.
-- `Crash` runs the crash suite at 1,000 kills, strict, with the production-lease shard: the bar a
-  phase exit has to meet.
+- `Crash` runs the crash suite at 1,000 kills (shards with their own count keep it), strict, with
+  the production-lease shard: the bar a phase exit has to meet.
 - `Load Tests`, `P0 Baseline` (full tier), `Chaos`, `E2E`, `Security`, `Secret Scan`, and
   `.trivyignore expiration` run on their own.
 
@@ -141,7 +148,7 @@ The number of jobs of each suite is fixed; what changes with the code is how lon
   lanes are the `-run` patterns in `loadtest.yml`; a test fails when an attack test is in none or
   in two. The capacity checks measure latency and throughput, so they have a job to themselves and
   run one after another.
-- **Fuzz**: three jobs, four targets at once with one fuzzing worker each, 30 s a target. `cmd/ciplan`
+- **Fuzz**: three jobs, four targets at once with one fuzzing worker each, up to 30 s a target. `cmd/ciplan`
   deals the targets out, and gives each less time rather than let a job pass ten minutes of
   fuzzing. A new fuzz test needs no change.
 
