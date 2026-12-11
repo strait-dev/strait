@@ -379,7 +379,7 @@ func (st *state) checkTestNames() []Problem {
 		r := rows[id]
 		if r.Mark == markMissing {
 			m := rowFile[id]
-			out = append(out, Problem{Rule: RuleMissingTest, File: m.Path, Line: r.Line, Row: id, Message: fmt.Sprintf("is marked missing but %s:%d names it; update the row", filepath.Join(st.opts.SrcDir, filepath.FromSlash(h.File)), h.Line)})
+			out = append(out, Problem{Rule: RuleMissingTest, File: m.Path, Line: r.Line, Row: id, Message: fmt.Sprintf("is marked missing but %s:%d names it; update the row", filepath.Join(st.opts.SrcDir, filepath.FromSlash(h.File)), h.Line)}) //nolint:nilaway // rowFile has every row id
 		}
 	}
 	return out
@@ -469,6 +469,7 @@ func (st *state) checkNoneClaim(m *Matrix, sec *Section) []Problem {
 		if err != nil {
 			continue
 		}
+		//nolint:nilaway // err is checked above, so f is set
 		for _, fn := range f.Funcs {
 			if !st.cited(p, fn) {
 				out = append(out, Problem{Rule: RuleUnmapped, File: m.Path, Line: sec.Line, Message: fmt.Sprintf("%s (%s:%d) is not cited by any row, but this section says every Go test in scope is cited", fn.Name, p, fn.Start)})

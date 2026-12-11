@@ -257,7 +257,8 @@ func (b *Budgets) recordRunPrice(ctx context.Context, projectID string, charge d
 		return false, err
 	}
 	var recorded bool
-	err = b.data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
+	data := b.data //nolint:nilaway // NewBudgets is nil only for nil data, and callers pass a store
+	err = data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
 		// The job is read from the ledger row's run, so the budgets are selected by it.
 		jobID, set, err := tx.CostBudgetsForRun(ctx, scope, charge.RunID)
 		if err != nil {

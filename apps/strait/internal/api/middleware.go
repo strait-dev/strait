@@ -1417,7 +1417,7 @@ func (s *Server) resolveRateLimit(ctx context.Context, r *http.Request, projectI
 	if projectID != "" && s.quotaCache != nil {
 		quota, err := s.quotaCache.Get(ctx, projectID)
 		if err == nil && projectQuotaHasRateLimit(quota) {
-			return resolvedRateLimit{limit: quota.RateLimitRequests, windowSecs: quota.RateLimitWindowSecs, key: "rl:project:" + projectID}
+			return resolvedRateLimit{limit: quota.RateLimitRequests, windowSecs: quota.RateLimitWindowSecs, key: "rl:project:" + projectID} //nolint:nilaway // projectQuotaHasRateLimit is false for a nil quota
 		}
 	}
 

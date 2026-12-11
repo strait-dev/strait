@@ -578,7 +578,7 @@ func (s *AnalyticsStore) GetRunFailureReasons(ctx context.Context, projectID str
 	}
 	result := make([]store.RunFailureReason, 0, len(order))
 	for _, reason := range order {
-		result = append(result, byReason[reason].reason)
+		result = append(result, byReason[reason].reason) //nolint:nilaway // order holds only keys of byReason
 	}
 	sort.SliceStable(result, func(i, j int) bool {
 		return result[i].Count > result[j].Count
@@ -1407,7 +1407,7 @@ func (s *AnalyticsStore) addReportedTrend(ctx context.Context, projectID string,
 	}
 	at := make(map[int64]store.CostTrendPoint, len(points))
 	for i, point := range points {
-		at[periods[i].Unix()] = point
+		at[periods[i].Unix()] = point //nolint:nilaway // periods is parallel to points
 	}
 	for _, r := range reported {
 		point, ok := at[r.Period.Unix()]

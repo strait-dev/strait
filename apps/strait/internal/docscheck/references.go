@@ -293,7 +293,7 @@ func (idx *Index) addFields(pkg, typ string, expr ast.Expr) {
 		}
 		for _, name := range field.Names {
 			idx.member(typ, name.Name)
-			idx.packages[pkg][name.Name] = true
+			idx.packages[pkg][name.Name] = true //nolint:nilaway // the package map is created before its members are added
 		}
 		if nested, ok := field.Type.(*ast.StructType); ok {
 			idx.addFields(pkg, field.Names[0].Name, nested)

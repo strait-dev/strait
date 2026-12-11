@@ -205,7 +205,7 @@ func (s *Server) handleAdminRetryOutbox(ctx context.Context, input *AdminOutboxM
 
 	out := &AdminRetryOutboxOutput{}
 	out.Body.OutboxID = input.OutboxID
-	out.Body.RetryOutboxID = cloned.ID
+	out.Body.RetryOutboxID = cloned.ID //nolint:nilaway // cloned is set whenever the transaction returned nil
 	out.Body.OK = true
 	return out, nil
 }

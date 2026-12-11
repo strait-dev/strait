@@ -719,7 +719,7 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 		if r.opened.After(openedLast) {
 			openedLast = r.opened
 		}
-		call, ok := e.endpoint.arrival(runs[i%len(runs)])
+		call, ok := e.endpoint.arrival(runs[i%len(runs)]) //nolint:nilaway // runs holds streamRuns ids, since a failed trigger returns above
 		if !r.terminal.IsZero() {
 			terminal++
 			if r.terminal.After(lastEvent) {

@@ -86,23 +86,23 @@ func initMetrics() {
 
 func recordLease(ctx context.Context, outcome string, granted int) {
 	initMetrics()
-	leaseCalls.Add(ctx, 1, leaseOutcome[outcome])
+	leaseCalls.Add(ctx, 1, leaseOutcome[outcome]) //nolint:nilaway // OTel returns a usable instrument alongside any error
 	if granted > 0 {
-		leaseSlices.Record(ctx, int64(granted))
+		leaseSlices.Record(ctx, int64(granted)) //nolint:nilaway // OTel returns a usable instrument alongside any error
 	}
 }
 
 func recordAuthLockoutFallback(ctx context.Context, operation string) {
 	initMetrics()
-	authFallbacks.Add(ctx, 1, authFallbackOp[operation])
+	authFallbacks.Add(ctx, 1, authFallbackOp[operation]) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }
 
 func recordAuthLockoutMerge(ctx context.Context, outcome string) {
 	initMetrics()
-	authMerges.Add(ctx, 1, authMergeOutcome[outcome])
+	authMerges.Add(ctx, 1, authMergeOutcome[outcome]) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }
 
 func recordAuthLockoutReset(ctx context.Context, outcome string) {
 	initMetrics()
-	authResets.Add(ctx, 1, authResetOutcome[outcome])
+	authResets.Add(ctx, 1, authResetOutcome[outcome]) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }

@@ -61,6 +61,7 @@ func (r *Report) WriteFiles(dir, label string) ([]string, error) {
 	if err := write(label+".diag.txt", []byte(r.Text())); err != nil {
 		return written, err
 	}
+	//nolint:nilaway // Stop returns a nil report only with an error
 	for _, p := range r.Profiles {
 		if err := write(label+"."+p.Name+".pb.gz", p.Data); err != nil {
 			return written, err

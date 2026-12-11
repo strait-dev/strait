@@ -194,7 +194,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 		if err != nil {
 			return nil, internalError("failed to generate audit export", fmt.Errorf("format %v after %d rows: %w", format, written.Count, err))
 		}
-		sig := hex.EncodeToString(mac.Sum(nil))
+		sig := hex.EncodeToString(mac.Sum(nil)) //nolint:nilaway // mac is set whenever signingEnabled is true
 		w.Header().Set("X-Audit-Signature", fmt.Sprintf("sha256=%s", sig))
 		setExportFormatHeaders(w, format)
 		if _, werr := w.Write(buf.Bytes()); werr != nil {
@@ -339,7 +339,7 @@ func (s *Server) streamAuditCSV(ctx context.Context, w io.Writer, flusher http.F
 
 	cw.Flush()
 	if canFlush {
-		flusher.Flush()
+		flusher.Flush() //nolint:nilaway // flusher is used only under canFlush
 	}
 	return written, cw.Error()
 }
@@ -365,7 +365,7 @@ func (s *Server) streamAuditNDJSON(ctx context.Context, w io.Writer, flusher htt
 		_ = enc.Encode(exportCapMarker{Capped: true, Exported: written.Count, Next: written.Next})
 	}
 	if canFlush {
-		flusher.Flush()
+		flusher.Flush() //nolint:nilaway // flusher is used only under canFlush
 	}
 	return written, nil
 }
@@ -450,7 +450,7 @@ func (s *Server) streamAuditJSON(ctx context.Context, w io.Writer, flusher http.
 		return written, fmt.Errorf("write json close bracket: %w", err)
 	}
 	if canFlush {
-		flusher.Flush()
+		flusher.Flush() //nolint:nilaway // flusher is used only under canFlush
 	}
 	return written, nil
 }

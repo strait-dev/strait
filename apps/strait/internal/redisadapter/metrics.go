@@ -37,8 +37,8 @@ func recordBreakerState(c class, state string) {
 	initMetrics()
 	value := map[string]int64{StateClosed: 0, StateHalfOpen: 1, StateOpen: 2}[state]
 	ctx := context.Background()
-	breakerState.Record(ctx, value, metric.WithAttributes(attribute.String("class", c.String())))
-	breakerTransition.Add(ctx, 1, metric.WithAttributes(
+	breakerState.Record(ctx, value, metric.WithAttributes(attribute.String("class", c.String()))) //nolint:nilaway // OTel returns a usable instrument alongside any error
+	breakerTransition.Add(ctx, 1, metric.WithAttributes(                                          //nolint:nilaway // OTel returns a usable instrument alongside any error
 		attribute.String("class", c.String()),
 		attribute.String("state", state),
 	))
@@ -67,5 +67,5 @@ func recordUnavailable(ctx context.Context, use Use, reason string) {
 	if reason == reasonRejected {
 		label = use.labels.rejected
 	}
-	unavailable.Add(ctx, 1, label)
+	unavailable.Add(ctx, 1, label) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }

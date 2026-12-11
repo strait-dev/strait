@@ -24,7 +24,7 @@ type sqlArgs []any
 // add appends value and returns its placeholder.
 func (a *sqlArgs) add(value any) string {
 	*a = append(*a, value)
-	return fmt.Sprintf("$%d", len(*a))
+	return fmt.Sprintf("$%d", len(*a)) //nolint:nilaway // a nil slice variable is addressable, so the pointer receiver is never nil
 }
 
 // runStatusColumns are the fields a status change may write, by the column they write. A field

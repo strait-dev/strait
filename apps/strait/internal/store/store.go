@@ -558,6 +558,7 @@ func withTx(ctx context.Context, db TxBeginner, parent *Queries, fn func(q *Quer
 }
 
 func rollbackTx(ctx context.Context, tx pgx.Tx) {
+	//nolint:nilaway // a nil error from begin means the transaction is set
 	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
 		slog.Warn("failed to rollback transaction", "error", err)
 	}

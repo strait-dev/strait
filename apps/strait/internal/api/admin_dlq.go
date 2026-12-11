@@ -174,7 +174,7 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 	}
 	span.SetAttributes(attribute.String("project.id", original.ProjectID))
 	if !original.Status.IsDeadLetter() {
-		return nil, invalidRunState(original.Status, runOperationReplay)
+		return nil, invalidRunState(original.Status, runOperationReplay) //nolint:nilaway // the store answers a missing run with an error, never nil without one
 	}
 	run, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/admin/dlq/{runID}/replay"})
 	if err != nil {

@@ -94,6 +94,7 @@ func (e *SLOEvaluator) evaluateWoken(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		//nolint:nilaway // warned grows in step with slos, and a non-empty slos has stats
 		if err := e.evaluateSLO(ctx, slo, stats[i], now, !warned[i]); err != nil {
 			e.logger.Warn("slo evaluation failed", "slo_id", slo.ID, "job_id", slo.JobID, "error", err)
 		}

@@ -49,12 +49,12 @@ func groupLabel(group string) metric.MeasurementOption {
 
 func recordDropped(ctx context.Context, group string, n int) {
 	initMetrics()
-	dropped.Add(ctx, int64(n), groupLabel(group))
+	dropped.Add(ctx, int64(n), groupLabel(group)) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }
 
 func recordResubscribe(ctx context.Context, group string) {
 	initMetrics()
-	resubscribes.Add(ctx, 1, groupLabel(group))
+	resubscribes.Add(ctx, 1, groupLabel(group)) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }
 
 func recordConnected(ctx context.Context, group string, up bool) {
@@ -63,5 +63,5 @@ func recordConnected(ctx context.Context, group string, up bool) {
 	if up {
 		value = 1
 	}
-	connected.Record(ctx, value, groupLabel(group))
+	connected.Record(ctx, value, groupLabel(group)) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }

@@ -432,7 +432,7 @@ func (s *Server) marshalAndCapDetails(ctx context.Context, action string, detail
 		if m, ok := redacted.(map[string]any); ok {
 			details = m
 		}
-		details["_redacted"] = shapes
+		details["_redacted"] = shapes //nolint:nilaway // shapes is non-empty only for a non-nil map
 		if s.metrics != nil && s.metrics.AuditDetailsRedacted != nil {
 			for _, shape := range shapes {
 				s.metrics.AuditDetailsRedacted.Add(ctx, 1,

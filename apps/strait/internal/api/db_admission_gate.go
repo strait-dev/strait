@@ -280,7 +280,7 @@ func (g *dbAdmissionGate) pump(class dbAdmissionClass) {
 		waiter := lane.queue[0]
 		lane.queue[0] = nil
 		lane.queue = lane.queue[1:]
-		waiter.admitted = true
+		waiter.admitted = true //nolint:nilaway // queue slots are cleared only after the waiter is taken out
 		lane.inflight++
 		close(waiter.granted)
 	}

@@ -113,7 +113,7 @@ func (c *ConnectionLimiter) RenewConnections(ctx context.Context, refs []domain.
 		return errs
 	}
 	// Each reply carries its own error, so the pipeline error adds nothing.
-	_, _ = pipe.Exec(redisadapter.With(ctx, redisadapter.ConnectionLimit))
+	_, _ = pipe.Exec(redisadapter.With(ctx, redisadapter.ConnectionLimit)) //nolint:nilaway // renewals are collected only while pipe is non-nil
 	for _, r := range renewals {
 		used, err := r.reply.Int64()
 		if err != nil {

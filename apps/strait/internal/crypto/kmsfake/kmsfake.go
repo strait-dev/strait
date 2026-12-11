@@ -125,7 +125,7 @@ func (s *Server) Rotate(arn string) {
 func (s *Server) CurrentMaterial(arn string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.keys[arn].current
+	return s.keys[arn].current //nolint:nilaway // test fake: callers use only ARNs it created
 }
 
 // RemoveMaterial deletes one version of a key. Data keys wrapped with it can no
@@ -133,7 +133,7 @@ func (s *Server) CurrentMaterial(arn string) string {
 func (s *Server) RemoveMaterial(arn, materialID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.keys[arn].materials, materialID)
+	delete(s.keys[arn].materials, materialID) //nolint:nilaway // test fake: callers use only ARNs it created
 }
 
 // Disable marks the key disabled.
@@ -185,7 +185,7 @@ func (s *Server) Requests() []Request {
 func (s *Server) setState(arn string, state keyState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.keys[arn].state = state
+	s.keys[arn].state = state //nolint:nilaway // test fake: callers use only ARNs it created
 }
 
 type apiRequest struct {
@@ -308,7 +308,7 @@ func (s *Server) generateDataKey(in apiRequest) (any, *apiError) {
 	}
 	plain := make([]byte, 32)
 	_, _ = rand.Read(plain)
-	aead := newAEAD(key.materials[key.current])
+	aead := newAEAD(key.materials[key.current]) //nolint:nilaway // the key is nil only together with a failure
 	nonce := make([]byte, aead.NonceSize())
 	_, _ = rand.Read(nonce)
 
@@ -390,7 +390,7 @@ func rotate(key *fakeKey) {
 	id := randomHex(32)
 	material := make([]byte, 32)
 	_, _ = rand.Read(material)
-	key.materials[id] = material
+	key.materials[id] = material //nolint:nilaway // test fake: callers use only ARNs it created
 	key.current = id
 }
 

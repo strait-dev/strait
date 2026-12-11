@@ -227,7 +227,7 @@ func (q *PgQueQueue) nackReserved(ctx context.Context, batchID int64, msgIDs []i
 		return
 	}
 	if qm, err := Metrics(); err == nil {
-		qm.PgQueReturnedEvents.Add(ctx, int64(len(msgIDs)), metric.WithAttributes(attribute.String("reason", why.label)))
+		qm.PgQueReturnedEvents.Add(ctx, int64(len(msgIDs)), metric.WithAttributes(attribute.String("reason", why.label))) //nolint:nilaway // Metrics returns a nil error only with the instance set
 	}
 }
 

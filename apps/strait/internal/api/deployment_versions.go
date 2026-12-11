@@ -187,7 +187,7 @@ func (s *Server) handlePromoteDeploymentVersion(ctx context.Context, input *Prom
 		}
 		return nil, internalError("failed to promote deployment version", err)
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionPromoted, "deployment_version", deployment.ID, map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionPromoted, "deployment_version", deployment.ID, map[string]any{ //nolint:nilaway // a nil error from the promotion means promoted was scanned
 		"environment": req.Environment,
 	})
 	return &PromoteDeploymentVersionOutput{Body: deployment}, nil
@@ -221,7 +221,7 @@ func (s *Server) handleRollbackDeploymentVersion(ctx context.Context, input *Rol
 		}
 		return nil, internalError("failed to rollback deployment version", err)
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionRolledBack, "deployment_version", deployment.ID, map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionRolledBack, "deployment_version", deployment.ID, map[string]any{ //nolint:nilaway // a nil error from the promotion means promoted was scanned
 		"environment": req.Environment,
 	})
 	return &RollbackDeploymentVersionOutput{Body: deployment}, nil

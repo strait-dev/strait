@@ -339,7 +339,7 @@ func (r *ConnectionRegistry) AbortStream(projectID, workerID string, err error) 
 func (r *ConnectionRegistry) abortRegistration(projectID, workerID string, token uint64, err error) {
 	r.mu.RLock()
 	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
-	current := ok && w.regToken == token
+	current := ok && w.regToken == token //nolint:nilaway // guarded by ok from the lookup above
 	r.mu.RUnlock()
 	if current {
 		r.AbortStream(projectID, workerID, err)

@@ -426,7 +426,7 @@ func (r *runDeliveryRows) add(ord int32, deliveries []RunDelivery) {
 		if id == "" {
 			id = uuid.Must(uuid.NewV7()).String()
 		}
-		*r = append(*r, runDeliveryRow{
+		*r = append(*r, runDeliveryRow{ //nolint:nilaway // a nil slice variable is addressable, so the pointer receiver is never nil
 			Ord: ord, ID: id, JobID: d.JobID, URL: d.WebhookURL, RetryPolicy: d.RetryPolicy,
 			Status: d.Status, MaxAttempts: int32(d.MaxAttempts), NextRetryAt: d.NextRetryAt, //nolint:gosec // A delivery retry budget is small.
 			SubscriptionID: d.SubscriptionID, Secret: d.WebhookSecret, Payload: d.Payload,
@@ -440,7 +440,7 @@ func (r *runDeliveryRows) encode() ([]byte, error) {
 	if *r == nil {
 		return []byte("[]"), nil
 	}
-	out, err := json.Marshal(*r) //nolint:gosec // G117: the rows are a database parameter and the secret is one of their columns.
+	out, err := json.Marshal(*r) //nolint:gosec,nilaway // G117, and a nil slice variable is addressable so r is never nil: the rows are a database parameter and the secret is one of their columns.
 	if err != nil {
 		return nil, fmt.Errorf("encode deliveries: %w", err)
 	}

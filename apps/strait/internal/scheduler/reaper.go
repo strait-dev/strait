@@ -747,7 +747,8 @@ func (r *Reaper) reapStale(ctx context.Context) {
 
 	var ended []*domain.JobRun
 	for i, move := range moves {
-		run := moving[i]
+		run := moving[i] //nolint:nilaway // moving is parallel to moves, and results is nil only with no moves
+		//nolint:nilaway // moving is parallel to moves, and results is nil only with no moves
 		if err := results[i]; err != nil {
 			if errors.Is(err, store.ErrRunConflict) {
 				slog.Info("stale run moved on before the reaper could move it", "run_id", run.ID, "job_id", run.JobID, "to", move.To)

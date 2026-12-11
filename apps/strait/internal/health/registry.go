@@ -90,6 +90,7 @@ func (r *Registry) CheckAll(ctx context.Context) CheckResult {
 	overall := StatusUp
 	for i, cr := range results {
 		if cr.Status == StatusDown {
+			//nolint:nilaway // results is sized from the checkers
 			if IsCritical(checkers[i]) {
 				overall = StatusDown
 				break

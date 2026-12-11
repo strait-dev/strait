@@ -215,7 +215,7 @@ func LeadTimers(ctx context.Context, databaseURL string) (*TimerSession, bool, e
 func (s *TimerSession) Wait(ctx context.Context, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
-		woken, err := s.waitForNotification(ctx, min(time.Until(deadline), s.live.PingInterval))
+		woken, err := s.waitForNotification(ctx, min(time.Until(deadline), s.live.PingInterval)) //nolint:nilaway // the session is set whenever LeadTimers reports leadership
 		if err != nil {
 			return err
 		}
@@ -244,7 +244,7 @@ func (s *TimerSession) Keepalive(ctx context.Context) error {
 	if err := s.conn.Ping(pingCtx); err != nil {
 		return fmt.Errorf("ping timer session: %w", err)
 	}
-	s.lastSent = time.Now()
+	s.lastSent = time.Now() //nolint:nilaway // the session is set whenever LeadTimers reports leadership
 	return nil
 }
 
@@ -252,6 +252,7 @@ func (s *TimerSession) Keepalive(ctx context.Context) error {
 func (s *TimerSession) Close(ctx context.Context) error {
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timerDialTimeout)
 	defer cancel()
+	//nolint:nilaway // the session is set whenever LeadTimers reports leadership
 	if err := s.conn.Close(closeCtx); err != nil {
 		return fmt.Errorf("close timer session: %w", err)
 	}

@@ -230,6 +230,7 @@ func (s *ReadScope) begin(ctx context.Context, pool DBTX, begin func(context.Con
 		return tx, nil
 	}
 	setting := settingFor(ctx)
+	//nolint:nilaway // a nil error from begin means the transaction is set
 	if _, err := tx.Exec(ctx, setting.SQL, setting.Arguments...); err != nil {
 		rollbackTx(ctx, tx)
 		return nil, s.record(fmt.Errorf("set project context: %w", err))

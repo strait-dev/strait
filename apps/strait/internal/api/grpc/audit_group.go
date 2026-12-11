@@ -240,7 +240,7 @@ func byProject(batch []*auditRequest) [][]*auditRequest {
 			index[req.event.ProjectID] = i
 			groups = append(groups, nil)
 		}
-		groups[i] = append(groups[i], req)
+		groups[i] = append(groups[i], req) //nolint:nilaway // i indexes a group that was just found or appended
 	}
 	return groups
 }

@@ -40,10 +40,10 @@ func recordActivityStreamResync(ctx context.Context, reason string) {
 	if reason == resyncOverflow {
 		label = resyncOverflowLabel
 	}
-	activityResyncs.Add(ctx, 1, label)
+	activityResyncs.Add(ctx, 1, label) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }
 
 func recordActivityStreamFlush(ctx context.Context, frames int) {
 	initActivityStreamMetrics()
-	activityFlushFrames.Record(ctx, int64(frames))
+	activityFlushFrames.Record(ctx, int64(frames)) //nolint:nilaway // OTel returns a usable instrument alongside any error
 }

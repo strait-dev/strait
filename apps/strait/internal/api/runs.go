@@ -867,7 +867,7 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 		}, "run_id", runID)
 		switch {
 		case failure == nil:
-			results = append(results, replayResult{OriginalRunID: runID, NewRunID: replayRun.ID, Status: "replayed"})
+			results = append(results, replayResult{OriginalRunID: runID, NewRunID: replayRun.ID, Status: "replayed"}) //nolint:nilaway // a nil failure means bulkReplayRun returned a run
 			replayed++
 		case errors.Is(failure.err, errRunNotReplayable):
 			results = append(results, replayResult{OriginalRunID: runID, Status: "skipped", Error: failure.message})

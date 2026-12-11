@@ -338,11 +338,11 @@ func (r *Relay) exportTimelines(ctx context.Context, fence int64, batch exportBa
 		last := len(page) < r.cfg.TimelinePageSize
 		complete := len(runIDs)
 		if !last {
-			after = page[len(page)-1]
+			after = page[len(page)-1] //nolint:nilaway // a full page is never empty
 			complete, _ = slices.BinarySearch(runIDs, after.RunID)
 		}
 		for _, runID := range runIDs[:complete] {
-			done = append(done, batch.timelines[runID].eventIDs...)
+			done = append(done, batch.timelines[runID].eventIDs...) //nolint:nilaway // timelines holds every run id of the batch
 		}
 		runIDs = runIDs[complete:]
 
@@ -390,14 +390,14 @@ func timelineRows(timelines map[string]*runTimeline, page []store.OutboxRunEvent
 	for i, event := range page {
 		timeline := timelines[event.RunID]
 		if i == 0 || page[i-1].RunID != event.RunID {
-			pending = append(pending, pendingExport{event: timeline.event})
+			pending = append(pending, pendingExport{event: timeline.event}) //nolint:nilaway // page rows belong to batch runs, and pending is appended at i == 0
 		}
-		current := &pending[len(pending)-1]
+		current := &pending[len(pending)-1] //nolint:nilaway // page rows belong to batch runs, and pending is appended at i == 0
 		current.rows = append(current.rows, clickhouse.RunEventRecord{
 			EventID:   event.ID,
 			RunID:     event.RunID,
 			ProjectID: timeline.event.ProjectID,
-			JobID:     timeline.jobID,
+			JobID:     timeline.jobID, //nolint:nilaway // page rows belong to batch runs, and pending is appended at i == 0
 			EventType: event.Type,
 			Level:     event.Level,
 			Message:   event.Message,

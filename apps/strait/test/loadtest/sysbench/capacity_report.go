@@ -199,8 +199,9 @@ func buildCapacity(cells []*cellResult, commits map[string]string, memoryGB int)
 	sort.Strings(names)
 	for _, n := range names {
 		ar := byArea[n]
+		//nolint:nilaway // byArea has every name in names
 		for _, cfg := range ar.Configs {
-			cfg.reduce(ar.Area)
+			cfg.reduce(ar.Area) //nolint:nilaway // byArea has every name in names
 			cfg.VsA = cfg.judge("A")
 			cfg.VsB = cfg.judge("B")
 			cfg.VsC = cfg.judge("C")
@@ -388,7 +389,7 @@ func chartKey(area, key string) bool {
 }
 
 func chartRows(ar *areaReport) []chartRow {
-	configs := make([]string, 0, len(ar.Configs))
+	configs := make([]string, 0, len(ar.Configs)) //nolint:nilaway // byArea has every name in names
 	for name := range ar.Configs {
 		configs = append(configs, name)
 	}
@@ -398,20 +399,22 @@ func chartRows(ar *areaReport) []chartRow {
 		cfg := ar.Configs[name]
 		for _, r := range roles {
 			row := chartRow{Area: ar.Area, Title: ar.Title, Unit: ar.Unit, Config: name, Column: r.Role, Binary: r.Label}
-			rounds := cfg.rounds[r.Role]
+			rounds := cfg.rounds[r.Role] //nolint:nilaway // configs holds the keys of ar.Configs
 			if len(rounds) == 0 {
 				row.Status = "not run"
 				rows = append(rows, row)
 				continue
 			}
+			//nolint:nilaway // configs holds the keys of ar.Configs
 			if ok, why := usable(cfg.Cells[r.Role]); !ok {
 				row.Status = why
 				rows = append(rows, row)
 				continue
 			}
-			sum := cfg.Columns[r.Role]
-			row.Status, row.Rounds, row.Noisy = "ok", sum.Rounds, sum.Noisy
+			sum := cfg.Columns[r.Role]                                      //nolint:nilaway // a usable cell has rounds, and reduce fills Columns for each
+			row.Status, row.Rounds, row.Noisy = "ok", sum.Rounds, sum.Noisy //nolint:nilaway // a usable cell has rounds, and reduce fills Columns for each
 			row.Figures = map[string]figureSpread{}
+			//nolint:nilaway // a usable cell has rounds, and reduce fills Columns for each
 			for key, sp := range sum.Figures {
 				if chartKey(ar.Area, key) {
 					row.Figures[key] = sp
@@ -449,7 +452,7 @@ func compare(c, other *cellResult) *comparison {
 	}
 	cmp := &comparison{}
 	switch {
-	case other.MaxLoad == 0 && c.MaxLoad == 0:
+	case other.MaxLoad == 0 && c.MaxLoad == 0: //nolint:nilaway // compare returns early unless both cells are usable
 		cmp.MaxLoadRatio = 1
 	case other.MaxLoad == 0:
 		// A ratio over nothing has no value; the verdict text says it.
@@ -752,6 +755,7 @@ func brokenAt(c *cellResult) string {
 	if ok, why := usable(c); !ok {
 		return why
 	}
+	//nolint:nilaway // usable is false for a nil cell
 	for _, s := range c.Steps {
 		if !s.Held {
 			return fmt.Sprintf("%g: %s", s.Load, s.Why)

@@ -1504,8 +1504,11 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
 	}, s.handleDispatchEvent)
 	// A 503 for a failed target has the body of a 200, not of an error.
+	//nolint:nilaway // the route and its responses are registered just above, at startup
 	dispatchResponses := api.OpenAPI().Paths["/v1/events/dispatch"].Post.Responses
+	//nolint:nilaway // the route and its responses are registered just above, at startup
 	dispatchResponses["503"].Description = "A target failed on an event that has a dedupe key or a signature: the body says what each target did, and the targets that succeeded stay done. When the event could not be stored the body is an error and nothing was started. Send the same event again in both cases."
+	//nolint:nilaway // the route and its responses are registered just above, at startup
 	for _, media := range dispatchResponses["503"].Content {
 		media.Schema = &huma.Schema{OneOf: []*huma.Schema{dispatchResponses["200"].Content["application/json"].Schema, media.Schema}}
 	}

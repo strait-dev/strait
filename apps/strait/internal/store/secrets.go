@@ -350,7 +350,7 @@ func (q *Queries) ListJobSecretsByJob(ctx context.Context, scope ProjectScope, j
 	values, failed, err := q.openEnvironmentValues(ctx, projectID, environmentIDs, envelopes)
 	if err != nil {
 		if failed >= 0 {
-			return nil, fmt.Errorf("list secrets by job: secret %s: %w", secrets[failed].SecretKey, err)
+			return nil, fmt.Errorf("list secrets by job: secret %s: %w", secrets[failed].SecretKey, err) //nolint:nilaway // failed holds indexes into secrets
 		}
 		return nil, fmt.Errorf("list secrets by job: %w", err)
 	}

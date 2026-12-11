@@ -89,7 +89,7 @@ func ReadEvents(r io.Reader, packages map[string]Package) error {
 				packages[e.Package] = Package{Seconds: tenths(e.Elapsed), Tests: tests[e.Package]}
 			}
 		case !strings.Contains(e.Test, "/") && tenths(e.Elapsed) > 0:
-			tests[e.Package][e.Test] = tenths(e.Elapsed)
+			tests[e.Package][e.Test] = tenths(e.Elapsed) //nolint:nilaway // the package's map is created when the package is first seen
 		}
 	}
 	if err := scanner.Err(); err != nil {

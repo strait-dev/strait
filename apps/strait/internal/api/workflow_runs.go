@@ -133,6 +133,7 @@ func (s *Server) handleGetWorkflowRun(ctx context.Context, input *GetWorkflowRun
 		}
 		return nil, internalError("failed to get workflow run", err)
 	}
+	//nolint:nilaway // the store answers a missing run with an error, never nil without one
 	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow run not found")
 	}

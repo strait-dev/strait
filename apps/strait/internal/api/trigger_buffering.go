@@ -28,6 +28,7 @@ func (s *Server) handleDebounceTrigger(ctx context.Context, state *triggerReques
 		payload: state.payload,
 		now:     time.Now(),
 	})
+	//nolint:nilaway // prepareTriggerRequest returns a nil state only with an error
 	if err := s.withTriggerLimitGuard(ctx, job, state.projectQuota, func(guardCtx context.Context, _ store.DBTX) error {
 		return s.store.UpsertDebouncePending(guardCtx, pending)
 	}); err != nil {

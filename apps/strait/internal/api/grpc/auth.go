@@ -100,7 +100,7 @@ func grpcPeerIP(ctx context.Context) string {
 	if !grpcPeerHasAddress(ok, p) {
 		return "unknown"
 	}
-	addr := p.Addr.String()
+	addr := p.Addr.String() //nolint:nilaway // grpcPeerHasAddress has checked p.Addr
 	host, _, err := net.SplitHostPort(addr)
 	if err == nil && host != "" {
 		return host

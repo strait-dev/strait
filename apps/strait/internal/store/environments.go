@@ -638,7 +638,7 @@ func (q *Queries) GetResolvedEnvironmentVariables(ctx context.Context, scope Ten
 	resolved := make(map[string]string, len(names))
 	for i, name := range names {
 		resolved[name] = string(values[i].Reveal())
-		values[i].Destroy()
+		values[i].Destroy() //nolint:nilaway // values holds one entry per envelope
 	}
 	return resolved, nil
 }

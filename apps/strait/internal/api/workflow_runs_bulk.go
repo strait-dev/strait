@@ -143,7 +143,7 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 			results[i] = replayResult{OriginalRunID: wrID, Status: "failed", Error: failure.message}
 			continue
 		}
-		results[i] = replayResult{OriginalRunID: wrID, NewRunID: newRun.ID, Status: "replayed"}
+		results[i] = replayResult{OriginalRunID: wrID, NewRunID: newRun.ID, Status: "replayed"} //nolint:nilaway // a nil failure means the replay returned a run
 		replayed++
 	}
 

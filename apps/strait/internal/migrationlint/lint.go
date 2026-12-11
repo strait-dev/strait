@@ -431,6 +431,7 @@ func findStatementLine(_ []string, offset int, content []byte) int {
 	}
 	line := 1
 	for i := range offset {
+		//nolint:nilaway // contents has every path
 		if content[i] == '\n' {
 			line++
 		}

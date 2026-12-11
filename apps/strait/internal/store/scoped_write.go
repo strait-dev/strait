@@ -179,7 +179,7 @@ func (b projectBinding) Query(ctx context.Context, sql string, args ...any) (pgx
 	}
 	rows, err := results.Query()
 	if err != nil {
-		rows.Close()
+		rows.Close() //nolint:nilaway // pgx returns non-nil closed rows alongside a query error
 		return nil, errors.Join(err, results.Close())
 	}
 	return &projectRows{Rows: rows, results: results}, nil

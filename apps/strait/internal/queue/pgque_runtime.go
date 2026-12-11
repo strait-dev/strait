@@ -161,6 +161,7 @@ func (q *PgQueQueue) ensureCachedRouteKeyOnce(
 func (q *PgQueQueue) ensureRoute(ctx context.Context, db store.DBTX, routeKey, queueName string) error {
 	// No conflict target: the queue name is unique too and follows from the key, and a
 	// concurrent insert of the same row can be caught by either index.
+	//nolint:nilaway // callers use db itself when AcquireConn reports no pool
 	if _, err := db.Exec(ctx, `
 		INSERT INTO strait_pgque_routes (route_key, queue_name)
 		VALUES ($1, $2)
