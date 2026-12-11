@@ -44,16 +44,7 @@ func (s *Server) requireProjectContext(next http.Handler) http.Handler {
 // requestTenantScope is the caller's project, narrowed to the one environment
 // an environment-bound key may touch.
 func requestTenantScope(ctx context.Context) (store.TenantScope, error) {
-	projectID := projectIDFromContext(ctx)
-	environmentID := environmentIDFromContext(ctx)
-	if environmentID == "" {
-		return requestProjectScope(projectID)
-	}
-	scope, err := store.NewScope(projectID, environmentID)
-	if err != nil {
-		return nil, huma.Error400BadRequest("project context is required: send X-Project-Id")
-	}
-	return scope, nil
+	return requestScopeIn(ctx, projectIDFromContext(ctx))
 }
 
 // requestScopeIn is projectID, narrowed to the one environment an
