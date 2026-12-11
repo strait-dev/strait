@@ -70,9 +70,9 @@ func detailString(t *testing.T, ev *domain.AuditEvent, key string) string {
 	return v
 }
 
-func requireBypassAudit(t *testing.T, cap *auditCapture, gate, handler, resourceType, resourceID string) {
+func requireBypassAudit(t *testing.T, audit *auditCapture, gate, handler, resourceType, resourceID string) {
 	t.Helper()
-	bypass := cap.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
+	bypass := audit.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
 	require.Len(t,
 		bypass, 1)
 
@@ -109,13 +109,13 @@ func jobInOneProject(_ context.Context, id string) (*domain.Job, error) {
 func TestBatchEnableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		GetJobFunc: jobInOneProject,
 		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ bool) (int64, error) {
 			return int64(len(ids)), nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -125,7 +125,7 @@ func TestBatchEnableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
-	bypass := cap.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
+	bypass := audit.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
 	require.Len(t,
 		bypass, 1)
 
@@ -146,13 +146,13 @@ func TestBatchEnableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 func TestBatchDisableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		GetJobFunc: jobInOneProject,
 		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ bool) (int64, error) {
 			return int64(len(ids)), nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -162,7 +162,7 @@ func TestBatchDisableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
-	bypass := cap.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
+	bypass := audit.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
 	require.Len(t,
 		bypass, 1)
 	assert.Equal(
@@ -177,13 +177,13 @@ func TestBatchDisableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 func TestBatchEnableJobs_ProjectScopedCaller_NoBypassAudit(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		GetJobFunc: jobInOneProject,
 		BatchUpdateJobsEnabledFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ bool) (int64, error) {
 			return int64(len(ids)), nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -193,7 +193,7 @@ func TestBatchEnableJobs_ProjectScopedCaller_NoBypassAudit(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
-	if got := cap.findByAction(domain.AuditActionInternalSecretBypass); len(got) != 0 {
+	if got := audit.findByAction(domain.AuditActionInternalSecretBypass); len(got) != 0 {
 		assert.Failf(t, "test failure",
 
 			"project-scoped caller must not produce bypass audit; got %d", len(got))
@@ -203,7 +203,7 @@ func TestBatchEnableJobs_ProjectScopedCaller_NoBypassAudit(t *testing.T) {
 func TestCreateJob_InternalSecretAudit_UsesRequestProject(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		CreateJobFunc: func(_ context.Context, job *domain.Job) error {
 			job.ID = "job-created"
@@ -211,7 +211,7 @@ func TestCreateJob_InternalSecretAudit_UsesRequestProject(t *testing.T) {
 			job.UpdatedAt = time.Now()
 			return nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -220,7 +220,7 @@ func TestCreateJob_InternalSecretAudit_UsesRequestProject(t *testing.T) {
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/", body))
 	require.Equal(t, http.StatusCreated, w.Code)
 
-	created := cap.findByAction(domain.AuditActionJobCreated)
+	created := audit.findByAction(domain.AuditActionJobCreated)
 	require.Len(t, created, 1)
 	assert.Equal(t, "proj-1", created[0].ProjectID)
 	assert.Equal(t, "job-created", created[0].ResourceID)
@@ -242,7 +242,7 @@ func TestSendEvent_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		RequestedAt:   time.Now(),
 		EnvironmentID: "",
 	}
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
 			return trigger, nil
@@ -251,7 +251,7 @@ func TestSendEvent_InternalSecretBypass_EmitsAudit(t *testing.T) {
 			return nil
 		},
 		SetEventTriggerSentByFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error { return nil },
-		AppendAuditEventsFunc:     perAuditEvent(cap.record),
+		AppendAuditEventsFunc:     perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -261,7 +261,7 @@ func TestSendEvent_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	// The handler may return 200 or 500 depending on resume path, but the
 	// bypass audit must fire BEFORE the body of the handler runs the resume
 	// logic. So regardless of exit code, the bypass row must be present.
-	bypass := cap.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
+	bypass := audit.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
 	require.Len(t,
 		bypass, 1)
 	assert.Equal(
@@ -283,12 +283,12 @@ func TestGetEventTrigger_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		ID: "trig-2", ProjectID: "proj-1", EventKey: "evt.read",
 		Status: domain.EventTriggerStatusWaiting, SourceType: "manual",
 	}
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
 			return trigger, nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -297,7 +297,7 @@ func TestGetEventTrigger_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
-	bypass := cap.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
+	bypass := audit.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
 	require.Len(t,
 		bypass, 1)
 	assert.Equal(
@@ -316,7 +316,7 @@ func TestCancelEventTrigger_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		ID: "trig-3", ProjectID: "proj-1", EventKey: "evt.cancel",
 		Status: domain.EventTriggerStatusWaiting, SourceType: "manual",
 	}
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
 			return trigger, nil
@@ -324,14 +324,14 @@ func TestCancelEventTrigger_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		UpdateEventTriggerStatusFunc: func(_ context.Context, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/events/evt-cancel", ""))
 
-	bypass := cap.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
+	bypass := audit.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
 	require.Len(t,
 		bypass, 1)
 	assert.Equal(
@@ -345,12 +345,12 @@ func TestCancelEventTrigger_InternalSecretBypass_EmitsAudit(t *testing.T) {
 func TestTriggerJob_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -361,10 +361,10 @@ func TestTriggerJob_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		w.Code,
 	)
 
-	requireBypassAudit(t, cap, "trigger_job.project_match", "handleTriggerJob", "job", "job-123")
+	requireBypassAudit(t, audit, "trigger_job.project_match", "handleTriggerJob", "job", "job-123")
 	var triggered []*domain.AuditEvent
 	require.Eventually(t, func() bool {
-		triggered = cap.findByAction(domain.AuditActionJobTriggered)
+		triggered = audit.findByAction(domain.AuditActionJobTriggered)
 		return len(triggered) == 1
 	}, time.Second, 10*time.Millisecond)
 	require.Len(t, triggered, 1)
@@ -375,7 +375,7 @@ func TestTriggerJob_InternalSecretBypass_EmitsAudit(t *testing.T) {
 func TestSetJobEndpoint_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	job := &domain.Job{
 		ID:          "job-endpoint",
 		ProjectID:   "proj-1",
@@ -388,7 +388,7 @@ func TestSetJobEndpoint_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		UpdateJobEndpointFunc: func(context.Context, store.TenantScope, string, string, string, string) error {
 			return nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -399,19 +399,19 @@ func TestSetJobEndpoint_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	requireBypassAudit(t, cap, "set_job_endpoint.project_match", "handleSetJobEndpoint", "job", job.ID)
+	requireBypassAudit(t, audit, "set_job_endpoint.project_match", "handleSetJobEndpoint", "job", job.ID)
 }
 
 func TestVerifyJobEndpoint_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	job := &domain.Job{ID: "job-verify", ProjectID: "proj-1"}
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -421,7 +421,7 @@ func TestVerifyJobEndpoint_InternalSecretBypass_EmitsAudit(t *testing.T) {
 
 			"expected missing endpoint error")
 	}
-	requireBypassAudit(t, cap, "verify_job_endpoint.project_match", "handleVerifyJobEndpoint", "job", job.ID)
+	requireBypassAudit(t, audit, "verify_job_endpoint.project_match", "handleVerifyJobEndpoint", "job", job.ID)
 }
 
 func TestEventTriggerStream_InternalSecretBypass_EmitsAudit(t *testing.T) {
@@ -434,12 +434,12 @@ func TestEventTriggerStream_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		Status:     domain.EventTriggerStatusReceived,
 		SourceType: "manual",
 	}
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
 			return trigger, nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -454,19 +454,19 @@ func TestEventTriggerStream_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
-	requireBypassAudit(t, cap, "event_trigger_stream.project_match", "handleEventTriggerStream", "event_trigger", trigger.ID)
+	requireBypassAudit(t, audit, "event_trigger_stream.project_match", "handleEventTriggerStream", "event_trigger", trigger.ID)
 }
 
 func TestStreamSSE_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	run := &domain.JobRun{ID: "run-stream", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateCompleted}
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return run, nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -481,19 +481,19 @@ func TestStreamSSE_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	require.Equal(t, http.StatusGone,
 		w.Code)
 
-	requireBypassAudit(t, cap, "stream_sse.project_match", "streamSSE", "run", run.ID)
+	requireBypassAudit(t, audit, "stream_sse.project_match", "streamSSE", "run", run.ID)
 }
 
 func TestCreateWebhookSubscription_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		CreateWebhookSubscriptionFunc: func(_ context.Context, sub *domain.WebhookSubscription) error {
 			sub.ID = "sub-create"
 			return nil
 		},
-		AppendAuditEventsFunc: perAuditEvent(cap.record),
+		AppendAuditEventsFunc: perAuditEvent(audit.record),
 	}
 	srv := newTestServerWithEncryptor(t, ms, &mockQueue{}, &mockEncryptor{})
 
@@ -505,13 +505,13 @@ func TestCreateWebhookSubscription_InternalSecretBypass_EmitsAudit(t *testing.T)
 	}})
 	require.NoError(t, err)
 
-	requireBypassAudit(t, cap, "create_webhook_subscription.project_match", "handleCreateWebhookSubscription", "project", "proj-1")
+	requireBypassAudit(t, audit, "create_webhook_subscription.project_match", "handleCreateWebhookSubscription", "project", "proj-1")
 }
 
 func TestDeleteWebhookSubscription_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		GetWebhookSubscriptionFunc: func(_ context.Context, _ string) (*domain.WebhookSubscription, error) {
 			return &domain.WebhookSubscription{
@@ -522,7 +522,7 @@ func TestDeleteWebhookSubscription_InternalSecretBypass_EmitsAudit(t *testing.T)
 			}, nil
 		},
 		DeleteWebhookSubscriptionFunc: func(context.Context, store.ProjectScope, string) error { return nil },
-		AppendAuditEventsFunc:         perAuditEvent(cap.record),
+		AppendAuditEventsFunc:         perAuditEvent(audit.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -532,19 +532,19 @@ func TestDeleteWebhookSubscription_InternalSecretBypass_EmitsAudit(t *testing.T)
 
 			"handleDeleteWebhookSubscription: %v", err)
 	}
-	requireBypassAudit(t, cap, "delete_webhook_subscription.project_match", "handleDeleteWebhookSubscription", "webhook_subscription", "sub-delete")
+	requireBypassAudit(t, audit, "delete_webhook_subscription.project_match", "handleDeleteWebhookSubscription", "webhook_subscription", "sub-delete")
 }
 
 func TestRotateWebhookSecret_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
+	audit := &auditCapture{}
 	ms := &APIStoreMock{
 		GetWebhookSubscriptionFunc: func(_ context.Context, _ string) (*domain.WebhookSubscription, error) {
 			return &domain.WebhookSubscription{ID: "sub-rotate", ProjectID: "proj-1"}, nil
 		},
 		RotateWebhookSecretFunc: func(context.Context, store.ProjectScope, string, string, time.Time) error { return nil },
-		AppendAuditEventsFunc:   perAuditEvent(cap.record),
+		AppendAuditEventsFunc:   perAuditEvent(audit.record),
 	}
 	srv := newTestServerWithEncryptor(t, ms, &mockQueue{}, &mockEncryptor{})
 
@@ -554,7 +554,7 @@ func TestRotateWebhookSecret_InternalSecretBypass_EmitsAudit(t *testing.T) {
 
 			"handleRotateWebhookSecret: %v", err)
 	}
-	requireBypassAudit(t, cap, "rotate_webhook_secret.project_match", "handleRotateWebhookSecret", "webhook_subscription", "sub-rotate")
+	requireBypassAudit(t, audit, "rotate_webhook_secret.project_match", "handleRotateWebhookSecret", "webhook_subscription", "sub-rotate")
 }
 
 // TestBypassCallerLabel_NoPrincipal pins the no-actor path: with no auth
@@ -598,8 +598,8 @@ func TestBypassCallerLabel_PrefersActorID(t *testing.T) {
 func TestEmitInternalSecretBypassAudit_LeakedSecret_NoPrincipal(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
-	ms := &APIStoreMock{AppendAuditEventsFunc: perAuditEvent(cap.record)}
+	audit := &auditCapture{}
+	ms := &APIStoreMock{AppendAuditEventsFunc: perAuditEvent(audit.record)}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	// Bare context — simulate the worst case: no actor, no project, not
@@ -609,7 +609,7 @@ func TestEmitInternalSecretBypassAudit_LeakedSecret_NoPrincipal(t *testing.T) {
 	srv.emitInternalSecretBypassAudit(context.Background(),
 		"hypothetical_gate", "hypothetical_handler", "thing", "thing-1")
 
-	bypass := cap.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
+	bypass := audit.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
 	require.Len(t,
 		bypass, 1)
 	assert.Equal(
@@ -633,14 +633,14 @@ func TestEmitInternalSecretBypassAudit_LeakedSecret_NoPrincipal(t *testing.T) {
 func TestEmitInternalSecretBypassAudit_DetailKeysMatchSchema(t *testing.T) {
 	t.Parallel()
 
-	cap := &auditCapture{}
-	ms := &APIStoreMock{AppendAuditEventsFunc: perAuditEvent(cap.record)}
+	audit := &auditCapture{}
+	ms := &APIStoreMock{AppendAuditEventsFunc: perAuditEvent(audit.record)}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	ctx := context.WithValue(context.Background(), ctxInternalCallerKey, true)
 	srv.emitInternalSecretBypassAudit(ctx, "g", "h", "r", "")
 
-	bypass := cap.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
+	bypass := audit.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
 	require.Len(t,
 		bypass, 1)
 

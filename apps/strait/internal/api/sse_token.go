@@ -105,7 +105,7 @@ func (s *Server) scopesForSSEToken(ctx context.Context) ([]string, error) {
 			s.permCache.SetWithVersionContext(ctx, projectID, actorID, perms, version)
 		}
 	}
-	if ctx.Value(ctxOIDCScopeClaimPresentKey) == true {
+	if oidcScopeClaimPresent(ctx) {
 		perms = intersectScopes(perms, scopes)
 	}
 	if len(perms) == 0 {

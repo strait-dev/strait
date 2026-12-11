@@ -349,10 +349,7 @@ func TestHandleAdminListDLQ_MaskedFilter(t *testing.T) {
 		ListDeadLetterRunsFilteredFunc: func(_ context.Context, projectID string, jobID *string, masked *bool, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			filteredCalls++
 			require.NotEmpty(t, projectID)
-			require.False(t, masked ==
-				nil ||
-				*masked !=
-					true)
+			require.True(t, masked != nil && *masked)
 			require.Nil(t, jobID)
 
 			return []domain.JobRun{{

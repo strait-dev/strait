@@ -18,8 +18,8 @@ const (
 	// Every stream of a node loses its control channels at once, so their reads
 	// are spread out.
 	apiKeyRecheckSpread   = time.Second
-	apiKeyRecheckRetryMin = time.Second
-	apiKeyRecheckRetryMax = 30 * time.Second
+	apiKeyRecheckMinRetry = time.Second
+	apiKeyRecheckMaxRetry = 30 * time.Second
 	apiKeyRecheckTimeout  = 5 * time.Second
 )
 
@@ -36,7 +36,7 @@ func (r *apiKeyRecheck) schedule() {
 }
 
 func (r *apiKeyRecheck) retry() {
-	r.backoff = min(max(2*r.backoff, apiKeyRecheckRetryMin), apiKeyRecheckRetryMax)
+	r.backoff = min(max(2*r.backoff, apiKeyRecheckMinRetry), apiKeyRecheckMaxRetry)
 	r.due = time.After(r.backoff + rand.N(apiKeyRecheckSpread)) //nolint:gosec // jitter needs no cryptographic randomness
 }
 

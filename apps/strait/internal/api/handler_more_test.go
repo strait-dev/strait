@@ -698,13 +698,7 @@ func TestValidateURL_ErrorCasing(t *testing.T) {
 	msg := err.Error()
 	require.Equal(t, "url", msg[:3])
 
-	if msg[3] == ' ' {
-		// Good: "url must use http or https scheme"
-	} else {
-		require.Failf(t, "test failure",
-
-			"expected space after 'url', got %q", msg)
-	}
+	require.Equalf(t, byte(' '), msg[3], "expected space after 'url', got %q", msg)
 }
 
 func TestHandleStats_StoreError(t *testing.T) {

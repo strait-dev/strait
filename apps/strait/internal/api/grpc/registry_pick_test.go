@@ -12,7 +12,7 @@ import (
 // eligibleBest is the answer a dispatch must give: the most free slots among the active workers
 // of the project that serve the queue and its environment. It reads every worker, which is what
 // the registry's index exists to avoid.
-func eligibleBest(r *ConnectionRegistry, projectID, queue, environmentID string) (best int32, any bool) {
+func eligibleBest(r *ConnectionRegistry, projectID, queue, environmentID string) (best int32, found bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for _, w := range r.workers {
@@ -20,11 +20,11 @@ func eligibleBest(r *ConnectionRegistry, projectID, queue, environmentID string)
 			(w.EnvironmentID != "" && w.EnvironmentID != environmentID) || !slices.Contains(w.Queues, queue) {
 			continue
 		}
-		if !any || w.SlotsAvailable > best {
-			best, any = w.SlotsAvailable, true
+		if !found || w.SlotsAvailable > best {
+			best, found = w.SlotsAvailable, true
 		}
 	}
-	return best, any
+	return best, found
 }
 
 // TestRegistry_ReserveTakesTheLeastLoadedWorker holds the registry to the brute-force answer through

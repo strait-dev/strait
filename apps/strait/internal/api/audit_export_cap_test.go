@@ -20,7 +20,7 @@ import (
 func TestStreamAuditJSON_EmitsCapMarker(t *testing.T) {
 	t.Parallel()
 
-	const cap int64 = 5
+	const rowCap int64 = 5
 
 	ms := &APIStoreMock{
 		GetRecordHeadFunc: auditTestRecordHead,
@@ -43,7 +43,7 @@ func TestStreamAuditJSON_EmitsCapMarker(t *testing.T) {
 
 	var buf bytes.Buffer
 	page, err := srv.streamAuditJSON(context.Background(), &buf, nil, false,
-		"proj-1", record.ExportRequest{From: time.Now().Add(-time.Hour), To: time.Now(), Limit: cap})
+		"proj-1", record.ExportRequest{From: time.Now().Add(-time.Hour), To: time.Now(), Limit: rowCap})
 	require.NoError(t, err)
 	assert.NotEmpty(t, page.Next)
 	assert.Equal(t, 5, page.Count)
@@ -63,7 +63,7 @@ func TestStreamAuditJSON_EmitsCapMarker(t *testing.T) {
 func TestStreamAuditNDJSON_EmitsCapMarker(t *testing.T) {
 	t.Parallel()
 
-	const cap int64 = 3
+	const rowCap int64 = 3
 
 	ms := &APIStoreMock{
 		GetRecordHeadFunc: auditTestRecordHead,
@@ -84,7 +84,7 @@ func TestStreamAuditNDJSON_EmitsCapMarker(t *testing.T) {
 
 	var buf bytes.Buffer
 	page, err := srv.streamAuditNDJSON(context.Background(), &buf, nil, false,
-		"proj-1", record.ExportRequest{From: time.Now().Add(-time.Hour), To: time.Now(), Limit: cap})
+		"proj-1", record.ExportRequest{From: time.Now().Add(-time.Hour), To: time.Now(), Limit: rowCap})
 	require.NoError(t, err)
 	assert.NotEmpty(t, page.Next)
 	assert.Equal(t, 3, page.Count)

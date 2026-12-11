@@ -2381,13 +2381,13 @@ func TestHandleListRunLineage_StoreError(t *testing.T) {
 // -race happy. Time.Duration is stored as int64 nanoseconds.
 type mockPoolStatter struct {
 	acquired         atomic.Int32
-	max              atomic.Int32
+	maxConns         atomic.Int32
 	emptyAcquire     atomic.Int64
 	emptyAcquireWait atomic.Int64 // nanoseconds
 }
 
 func (m *mockPoolStatter) AcquiredConns() int32 { return m.acquired.Load() }
-func (m *mockPoolStatter) MaxConns() int32      { return m.max.Load() }
+func (m *mockPoolStatter) MaxConns() int32      { return m.maxConns.Load() }
 func (m *mockPoolStatter) EmptyAcquireCount() int64 {
 	return m.emptyAcquire.Load()
 }
@@ -2396,10 +2396,10 @@ func (m *mockPoolStatter) EmptyAcquireWaitTime() time.Duration {
 	return time.Duration(m.emptyAcquireWait.Load())
 }
 
-func newMockPoolStatter(acquired, max int32) *mockPoolStatter {
+func newMockPoolStatter(acquired, maxConns int32) *mockPoolStatter {
 	m := &mockPoolStatter{}
 	m.acquired.Store(acquired)
-	m.max.Store(max)
+	m.maxConns.Store(maxConns)
 	return m
 }
 

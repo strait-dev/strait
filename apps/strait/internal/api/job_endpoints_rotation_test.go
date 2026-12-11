@@ -90,16 +90,16 @@ func TestSetJobEndpoint_URLOnlyUpdatePreservesSecret(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	cap := capture.Load()
-	require.NotNil(t, cap)
+	sent := capture.Load()
+	require.NotNil(t, sent)
 	require.NotEqual(t, "esec_preexisting_secret",
 
-		cap.
+		sent.
 			SigningSecret,
 	)
 	require.True(
 		t, straitcrypto.
-			IsEncryptedField(cap.
+			IsEncryptedField(sent.
 				SigningSecret,
 			))
 	require.Empty(t, out.
@@ -129,16 +129,16 @@ func TestSetJobEndpoint_RotateOptInReturnsNewSecret(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	cap := capture.Load()
-	require.NotNil(t, cap)
+	sent := capture.Load()
+	require.NotNil(t, sent)
 	require.NotEqual(t, "esec_preexisting_secret",
 
-		cap.
+		sent.
 			SigningSecret,
 	)
 	require.True(
 		t, straitcrypto.
-			IsEncryptedField(cap.
+			IsEncryptedField(sent.
 				SigningSecret,
 			))
 	require.NotEmpty(t, out.Body.SigningSecret)
@@ -148,7 +148,7 @@ func TestSetJobEndpoint_RotateOptInReturnsNewSecret(t *testing.T) {
 
 			"esec_",
 		))
-	require.NotEqual(t, cap.
+	require.NotEqual(t, sent.
 		SigningSecret,
 		out.Body.SigningSecret,
 	)

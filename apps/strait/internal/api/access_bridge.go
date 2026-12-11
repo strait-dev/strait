@@ -34,10 +34,17 @@ func accessActor(ctx context.Context) access.Actor {
 	switch {
 	case len(scopes) > 0:
 		actor.Ceiling = scopes
-	case ctx.Value(ctxOIDCScopeClaimPresentKey) == true:
+	case oidcScopeClaimPresent(ctx):
 		actor.Ceiling = []string{}
 	}
 	return actor
+}
+
+// oidcScopeClaimPresent reports whether the caller's token named its scopes,
+// which then cap what its role grants.
+func oidcScopeClaimPresent(ctx context.Context) bool {
+	present, _ := ctx.Value(ctxOIDCScopeClaimPresentKey).(bool)
+	return present
 }
 
 // requestPermissions reads a person's grants for one check.

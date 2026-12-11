@@ -17,10 +17,10 @@ import (
 
 // newTestGate builds a gate over a pool of max connections. Thresholds are the
 // share of the pool a class may occupy, so max=10 with 0.5 gives five slots.
-func newTestGate(max int32, read, write float64, maxWait time.Duration) *dbAdmissionGate {
+func newTestGate(maxConns int32, read, write float64, maxWait time.Duration) *dbAdmissionGate {
 	return newDBAdmissionGate(dbAdmissionConfig{
 		Stats: func() PoolBackpressureStats {
-			return PoolBackpressureStats{MaxConns: max}
+			return PoolBackpressureStats{MaxConns: maxConns}
 		},
 		ReadThreshold:  read,
 		WriteThreshold: write,

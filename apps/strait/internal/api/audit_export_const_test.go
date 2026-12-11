@@ -22,10 +22,10 @@ func TestResolveExportRowCap_FallsToDefault(t *testing.T) {
 		},
 	}
 	srv := newTestServer(t, ms, nil, nil)
-	cap := srv.resolveExportRowCap(context.Background(), "proj-1")
+	rowCap := srv.resolveExportRowCap(context.Background(), "proj-1")
 	require.Equal(t, defaultMaxExportRows,
 
-		cap)
+		rowCap)
 }
 
 func TestResolveExportRowCap_ConfigOverride(t *testing.T) {
@@ -37,6 +37,6 @@ func TestResolveExportRowCap_ConfigOverride(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 	srv.config.AuditExportRowCapDefault = 500
-	cap := srv.resolveExportRowCap(context.Background(), "proj-1")
-	require.EqualValues(t, 500, cap)
+	rowCap := srv.resolveExportRowCap(context.Background(), "proj-1")
+	require.EqualValues(t, 500, rowCap)
 }

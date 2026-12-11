@@ -409,8 +409,8 @@ func TestSecurityListLimits(t *testing.T) {
 			}
 
 			bound := int64(maxPageLimit + 1)
-			if cap, ok := secListLimitCaps[secSweepName(rt)]; ok {
-				bound = cap
+			if limit, ok := secListLimitCaps[secSweepName(rt)]; ok {
+				bound = limit
 			}
 			st.mu.Lock()
 			for _, c := range st.calls[start:] {

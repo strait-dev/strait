@@ -100,11 +100,11 @@ func TestUpdateAuditExportCap_PersistsAndEmitsAudit(t *testing.T) {
 			}
 			return 0, nil
 		},
-		SetAuditExportRowCapFunc: func(_ context.Context, projectID string, cap int64) error {
+		SetAuditExportRowCapFunc: func(_ context.Context, projectID string, rowCap int64) error {
 			mu.Lock()
 			defer mu.Unlock()
 			storedCapProject = projectID
-			storedCap = cap
+			storedCap = rowCap
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
@@ -165,8 +165,8 @@ func TestUpdateAuditExportCap_ZeroReinheritsDefault(t *testing.T) {
 			}
 			return 500, nil
 		},
-		SetAuditExportRowCapFunc: func(_ context.Context, _ string, cap int64) error {
-			storedCap.Store(cap)
+		SetAuditExportRowCapFunc: func(_ context.Context, _ string, rowCap int64) error {
+			storedCap.Store(rowCap)
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
@@ -196,11 +196,11 @@ func TestExportAuditEvents_PerProjectCap(t *testing.T) {
 	// Seed 100 events; per-project cap = 10. Stream must terminate early
 	// and emit the _capped sentinel.
 	const seeded = 100
-	const cap int64 = 10
+	const rowCap int64 = 10
 
 	var streamedCount atomic.Int64
 	ms := &APIStoreMock{
-		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) { return cap, nil },
+		GetAuditExportRowCapFunc: func(_ context.Context, _ string) (int64, error) { return rowCap, nil },
 		GetRecordHeadFunc:        auditTestRecordHead,
 		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			for range seeded {
@@ -229,17 +229,17 @@ func TestExportAuditEvents_PerProjectCap(t *testing.T) {
 	page, err := srv.streamAuditNDJSON(
 		context.Background(), &buf, nil, false,
 		"proj-a",
-		record.ExportRequest{From: time.Unix(0, 0), To: time.Now().Add(time.Hour), Limit: cap},
+		record.ExportRequest{From: time.Unix(0, 0), To: time.Now().Add(time.Hour), Limit: rowCap},
 	)
 	require.NoError(t, err)
 	require.NotEmpty(t, page.Next)
-	assert.Equal(t, int(cap), page.Count)
+	assert.Equal(t, int(rowCap), page.Count)
 
 	body := buf.String()
 	assert.Contains(t,
 		body, `"_capped":true`)
 	assert.Equal(
-		t, cap, streamedCount.
+		t, rowCap, streamedCount.
 			Load(),
 	)
 }

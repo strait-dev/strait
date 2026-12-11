@@ -64,10 +64,10 @@ func (f *fakePoolStatter) set(count int64, waitTotal time.Duration) {
 	f.count, f.waitTotal = count, waitTotal
 }
 
-func (f *fakePoolStatter) setOccupancy(acquired, max int32) {
+func (f *fakePoolStatter) setOccupancy(acquired, maxConns int32) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.acquired, f.maxConns = acquired, max
+	f.acquired, f.maxConns = acquired, maxConns
 }
 
 type snapshotPoolStatter struct {
