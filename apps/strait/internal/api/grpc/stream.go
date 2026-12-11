@@ -1364,7 +1364,7 @@ func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID s
 		Message   string `json:"message"`
 		Timestamp int64  `json:"timestamp_unix_ms"`
 	}
-	payload, _ := json.Marshal(logLineEvent{
+	payload, _ := json.Marshal(logLineEvent{ //nolint:errchkjson // Strings and an integer always marshal.
 		RunID:   ll.RunId,
 		Level:   level,
 		Message: msg,
