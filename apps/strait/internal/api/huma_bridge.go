@@ -510,7 +510,13 @@ type OpMeta struct {
 	Errors      []int
 }
 
-var bearerSecurity = []map[string][]string{{"bearerAuth": {}}}
+const (
+	// securitySchemeBearer is the name of the API's one OpenAPI security scheme.
+	securitySchemeBearer = "bearerAuth"
+	headerRetryAfter     = "Retry-After"
+)
+
+var bearerSecurity = []map[string][]string{{securitySchemeBearer: {}}}
 
 // RegisterTypedOp registers a Huma doc-only operation using the real handler's
 // Input/Output types. This eliminates the need for separate stub types in

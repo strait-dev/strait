@@ -1082,7 +1082,7 @@ func (s *Server) shedForDatabase(w http.ResponseWriter, r *http.Request, class d
 		))
 	}
 	retryAfter := max(verdict.RetryAfterSeconds, 1)
-	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	w.Header().Set(headerRetryAfter, strconv.Itoa(retryAfter))
 	respondError(w, r, http.StatusTooManyRequests, APIError{
 		Code:    ErrorCodeRateLimited,
 		Message: "database admission control throttled",

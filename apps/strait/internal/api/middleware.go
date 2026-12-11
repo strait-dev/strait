@@ -620,7 +620,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 		if check.Blocked {
 			recordAuthDecision(r.Context(), "oidc", "throttled")
 			recordAuthRateLimitThrottled(r.Context(), "oidc")
-			w.Header().Set("Retry-After", strconv.Itoa(int(check.RetryAfter.Seconds())))
+			w.Header().Set(headerRetryAfter, strconv.Itoa(int(check.RetryAfter.Seconds())))
 			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
 			return
 		}
@@ -729,7 +729,7 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 		if check.Blocked {
 			recordAuthDecision(r.Context(), "internal_secret", "throttled")
 			recordAuthRateLimitThrottled(r.Context(), "internal_secret")
-			w.Header().Set("Retry-After", strconv.Itoa(int(check.RetryAfter.Seconds())))
+			w.Header().Set(headerRetryAfter, strconv.Itoa(int(check.RetryAfter.Seconds())))
 			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
 			return
 		}
@@ -1501,7 +1501,7 @@ func (s *Server) auditVerifyRateLimit(next http.Handler) http.Handler {
 		w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(auditVerifyRateLimitRequests))
 		w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(result.Remaining))
 		if !result.Allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(auditVerifyRateLimitWindowSecs))
+			w.Header().Set(headerRetryAfter, strconv.Itoa(auditVerifyRateLimitWindowSecs))
 			respondError(w, r, http.StatusTooManyRequests, "audit verify rate limit exceeded")
 			return
 		}
@@ -1544,7 +1544,7 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 			if !result.Allowed {
 				w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(rl.limit))
 				w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(result.Remaining))
-				w.Header().Set("Retry-After", strconv.Itoa(rl.windowSecs))
+				w.Header().Set(headerRetryAfter, strconv.Itoa(rl.windowSecs))
 				respondError(w, r, http.StatusTooManyRequests, "rate limit exceeded")
 				return
 			}

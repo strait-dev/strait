@@ -59,7 +59,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Summary:     "Stream event trigger updates",
 		Description: "Opens an SSE stream for real-time updates on an event trigger.",
 		Tags:        []string{"Events"},
-		Security:    []map[string][]string{{"bearerAuth": {}}},
+		Security:    []map[string][]string{{securitySchemeBearer: {}}},
 		Errors:      []int{401, 404, 500},
 	}, func(_ context.Context, _ *struct {
 		EventKey string `path:"eventKey" doc:"Event key" example:"order.completed.12345"`
@@ -75,7 +75,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Summary:     "Stream run updates",
 		Description: "Opens an SSE stream for real-time updates on a run's execution.",
 		Tags:        []string{"Runs"},
-		Security:    []map[string][]string{{"bearerAuth": {}}},
+		Security:    []map[string][]string{{securitySchemeBearer: {}}},
 		Errors:      []int{401, 404, 500},
 	}, func(_ context.Context, _ *struct {
 		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
@@ -91,7 +91,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Summary:     "Stream run logs",
 		Description: "Opens an SSE stream of the log lines a worker sends for a run. Each line is an event named log whose data holds run_id, level, message and timestamp_unix_ms. Lines are forwarded as they arrive and are not replayed. A run in http execution mode sends none.",
 		Tags:        []string{"Runs"},
-		Security:    []map[string][]string{{"bearerAuth": {}}},
+		Security:    []map[string][]string{{securitySchemeBearer: {}}},
 		Errors:      []int{401, 404, 500, 503},
 	}, func(_ context.Context, _ *struct {
 		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
@@ -108,7 +108,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Summary:     "Stream run chunks",
 		Description: "Opens an SSE stream of the output chunks published for a run. Chunks are forwarded as they are published and are not stored or replayed. A run in a terminal state answers 410.",
 		Tags:        []string{"Runs"},
-		Security:    []map[string][]string{{"bearerAuth": {}}},
+		Security:    []map[string][]string{{securitySchemeBearer: {}}},
 		Errors:      []int{401, 404, 410, 500, 503},
 	}, func(_ context.Context, _ *struct {
 		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
@@ -123,8 +123,8 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Path:        "/v1/projects/{projectID}/activity/stream",
 		Summary:     "Stream project activity",
 		Description: "Opens an SSE stream for real-time updates on all project activity including job runs, workflow runs, and event triggers.",
-		Tags:        []string{"Projects"},
-		Security:    []map[string][]string{{"bearerAuth": {}}},
+		Tags:        []string{tagProjects},
+		Security:    []map[string][]string{{securitySchemeBearer: {}}},
 		Errors:      []int{400, 401, 500, 503},
 	}, func(_ context.Context, _ *struct {
 		ProjectID string `path:"projectID" doc:"Project ID" example:"proj_01HX8BQNP4"`

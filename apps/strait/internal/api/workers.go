@@ -208,7 +208,7 @@ func (s *Server) handleDeleteWorker(ctx context.Context, input *DeleteWorkerInpu
 			})
 			err := huma.Error503ServiceUnavailable("worker_disconnect_pending")
 			return nil, huma.ErrorWithHeaders(err, http.Header{
-				"Retry-After": []string{retryAfterSeconds(ackTimeout)},
+				headerRetryAfter: []string{retryAfterSeconds(ackTimeout)},
 			})
 		}
 		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteAcked, "worker", input.WorkerID, map[string]any{
@@ -226,7 +226,7 @@ func (s *Server) handleDeleteWorker(ctx context.Context, input *DeleteWorkerInpu
 		})
 		err := huma.Error503ServiceUnavailable("worker_disconnect_pending")
 		return nil, huma.ErrorWithHeaders(err, http.Header{
-			"Retry-After": []string{retryAfterSeconds(ackTimeout)},
+			headerRetryAfter: []string{retryAfterSeconds(ackTimeout)},
 		})
 	case <-ctx.Done():
 		return nil, ctx.Err()

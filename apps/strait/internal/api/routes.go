@@ -160,7 +160,7 @@ func (s *Server) routes() chi.Router {
 			{URL: "http://localhost:8080", Description: "Local self-hosted instance"},
 		}
 		humaConfig.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
-			"bearerAuth": {
+			securitySchemeBearer: {
 				Type:         "http",
 				Scheme:       "bearer",
 				Description:  "API key passed as Bearer token. A dashboard session token is also accepted; it acts in the project it names unless X-Project-Id names another the person belongs to.",

@@ -135,7 +135,7 @@ func accessError(err error) error {
 		return &typedAPIError{
 			status:   status,
 			apiError: APIError{Code: defaultErrorCode(status), Message: access.Reason(err, "access denied")},
-			headers:  map[string]string{"Retry-After": strconv.Itoa(int(denial.RetryAfter.Seconds()))},
+			headers:  map[string]string{headerRetryAfter: strconv.Itoa(int(denial.RetryAfter.Seconds()))},
 		}
 	}
 	return huma.NewError(status, access.Reason(err, "access denied"))

@@ -33,7 +33,7 @@ func enqueueAPIError(err error) error {
 				Message: "queue route is being set up",
 				Details: []string{"retry_after_seconds=1"},
 			},
-			headers: map[string]string{"Retry-After": "1"},
+			headers: map[string]string{headerRetryAfter: "1"},
 		}
 	}
 	throttled, ok := queue.AsThrottled(err)
@@ -54,7 +54,7 @@ func enqueueAPIError(err error) error {
 			Details: []string{"retry_after_seconds=" + strconv.Itoa(retryAfterSeconds)},
 		},
 		headers: map[string]string{
-			"Retry-After": strconv.Itoa(retryAfterSeconds),
+			headerRetryAfter: strconv.Itoa(retryAfterSeconds),
 		},
 	}
 }

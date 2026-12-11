@@ -123,7 +123,7 @@ func newTriggerLimit429(msg string) error {
 			Details: []string{"retry_after_seconds=" + retryAfter},
 		},
 		headers: map[string]string{
-			"Retry-After": retryAfter,
+			headerRetryAfter: retryAfter,
 		},
 	}
 }

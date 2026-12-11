@@ -32,7 +32,7 @@ func usageAPIError(err error) error {
 			resetAt := over.ResetAt.UTC()
 			body.ResetAt = &resetAt
 			if wait := time.Until(resetAt); wait > 0 {
-				headers["Retry-After"] = strconv.Itoa(int(math.Ceil(wait.Seconds())))
+				headers[headerRetryAfter] = strconv.Itoa(int(math.Ceil(wait.Seconds())))
 			}
 		}
 		status := http.StatusTooManyRequests
@@ -50,7 +50,7 @@ func usageAPIError(err error) error {
 			cause:    err,
 			status:   http.StatusServiceUnavailable,
 			apiError: APIError{Code: ErrorCodeServiceDegraded, Message: "usage service degraded, retry shortly"},
-			headers:  map[string]string{"Retry-After": "5"},
+			headers:  map[string]string{headerRetryAfter: "5"},
 		}
 	}
 	return nil

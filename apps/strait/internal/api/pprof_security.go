@@ -75,7 +75,7 @@ func (s *Server) profilingAuth(next http.Handler) http.Handler {
 		if check.Blocked {
 			recordAuthDecision(r.Context(), pprofAuthKind, "throttled")
 			recordAuthRateLimitThrottled(r.Context(), pprofAuthKind)
-			w.Header().Set("Retry-After", strconv.Itoa(int(check.RetryAfter.Seconds())))
+			w.Header().Set(headerRetryAfter, strconv.Itoa(int(check.RetryAfter.Seconds())))
 			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
 			return
 		}
@@ -112,7 +112,7 @@ func (s *Server) profilingAuth(next http.Handler) http.Handler {
 			if !res.Allowed {
 				recordAuthDecision(r.Context(), pprofAuthKind, "throttled")
 				recordAuthRateLimitThrottled(r.Context(), pprofAuthKind)
-				w.Header().Set("Retry-After", "60")
+				w.Header().Set(headerRetryAfter, "60")
 				respondError(w, r, http.StatusTooManyRequests, "profiling request rate limit exceeded")
 				return
 			}
