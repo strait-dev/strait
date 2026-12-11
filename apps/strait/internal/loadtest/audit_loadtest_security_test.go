@@ -50,8 +50,10 @@ func testAuditEvent(i int) *domain.AuditEvent {
 func TestAuditEmitHarness_WaitDrainWaitsForInFlightEvent(t *testing.T) {
 	t.Parallel()
 
+	// Room for the event below three quarters of the queue, so the emit hands it
+	// over without waiting for the stalled write.
 	store := newBlockingAuditStore()
-	h := NewAuditEmitHarness(store, nil, AuditEmitHarnessConfig{BufferSize: 1})
+	h := NewAuditEmitHarness(store, nil, AuditEmitHarnessConfig{BufferSize: 4})
 	h.Start()
 	t.Cleanup(h.Stop)
 
