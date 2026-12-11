@@ -69,142 +69,176 @@ func (e *WorkflowEngine) startStep(
 	})
 
 	now := time.Now()
-	if step.StepType == domain.WorkflowStepTypeApproval {
-		approval := &domain.WorkflowStepApproval{
-			ID:                workflowApprovalID(stepRun.ID),
-			WorkflowRunID:     wfRun.ID,
-			WorkflowStepRunID: stepRun.ID,
-			Approvers:         slices.Clone(step.ApprovalApprovers),
-			Status:            domain.ApprovalStatusPending,
-			RequestedAt:       now,
-		}
-		if step.ApprovalTimeoutSecs > 0 {
-			expiresAt := now.Add(time.Duration(step.ApprovalTimeoutSecs) * time.Second)
-			approval.ExpiresAt = &expiresAt
-		}
-		if err := e.store.MarkApprovalStepWaiting(ctx, stepRun.ID, now, approval); err != nil {
-			return fmt.Errorf("mark approval step waiting: %w", err)
-		}
-		e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
-
-		// Create a parallel event trigger for unified tracking.
-		eventKey := workflowApprovalEventKey(wfRun.ID, step.StepRef)
-		timeoutSecs := step.ApprovalTimeoutSecs
-		if timeoutSecs <= 0 {
-			timeoutSecs = domain.DefaultEventTimeoutSecs
-		}
-		if timeoutSecs > domain.MaxEventTimeoutSecs {
-			timeoutSecs = domain.MaxEventTimeoutSecs
-		}
-		expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
-		environmentID, envErr := e.waitEnvironment(ctx, wfRun)
-		trigger := &domain.EventTrigger{
-			ID:                workflowApprovalEventTriggerID(stepRun.ID),
-			EventKey:          eventKey,
-			ProjectID:         wfRun.ProjectID,
-			EnvironmentID:     environmentID,
-			SourceType:        domain.EventSourceWorkflowStep,
-			WorkflowRunID:     wfRun.ID,
-			WorkflowStepRunID: stepRun.ID,
-			Status:            domain.EventTriggerStatusWaiting,
-			TimeoutSecs:       timeoutSecs,
-			RequestedAt:       now,
-			ExpiresAt:         expiresAt,
-		}
-		// A wait whose environment cannot be told is not written: it would sit in no environment.
-		err := envErr
-		if err == nil {
-			err = e.attempt(ctx, func(ctx context.Context, store EngineStore) error {
-				return store.CreateEventTrigger(ctx, trigger)
-			})
-		}
-		if err != nil {
-			e.logger.Warn("failed to create event trigger for approval step (non-fatal)", "step_ref", step.StepRef, "error", err)
-		}
-
-		stepRun.Status = domain.StepWaiting
-		stepRun.StartedAt = &now
-		telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", map[string]any{
-			"workflow_run_id": wfRun.ID,
-			"step_run_id":     stepRun.ID,
-			"step_ref":        step.StepRef,
-			"step_type":       string(step.StepType),
-			"project_id":      wfRun.ProjectID,
-		})
-
-		e.notifyApprovalRequested(ctx, approval, stepRun, wfRun)
-		return nil
-	}
-
-	if step.StepType == domain.WorkflowStepTypeWaitForEvent {
+	switch step.StepType {
+	case domain.WorkflowStepTypeApproval:
+		return e.startApprovalStep(ctx, stepRun, step, wfRun, now)
+	case domain.WorkflowStepTypeWaitForEvent:
 		return e.startWaitForEventStep(ctx, stepRun, step, wfRun, now)
-	}
-
-	if step.StepType == domain.WorkflowStepTypeSleep {
+	case domain.WorkflowStepTypeSleep:
 		return e.startSleepStep(ctx, stepRun, step, wfRun, now)
-	}
-
-	if step.StepType == domain.WorkflowStepTypeSubWorkflow {
+	case domain.WorkflowStepTypeSubWorkflow:
 		return e.startSubWorkflowStep(ctx, stepRun, step, wfRun, mergedPayload, now)
+	default:
+		held, err := e.holdAtCostGate(ctx, stepRun, step, wfRun, now)
+		if err != nil || held {
+			return err
+		}
+		return e.startJobSteps(ctx, []jobStepStart{e.jobStepStart(stepRun, step, wfRun, mergedPayload)})
+	}
+}
+
+// waitFor makes a step wait. write stores what it waits for together with the
+// step's waiting status.
+func (e *WorkflowEngine) waitFor(
+	ctx context.Context,
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	now time.Time,
+	detail map[string]any,
+	write func(context.Context) error,
+) error {
+	if err := write(ctx); err != nil {
+		return err
+	}
+	e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
+	stepRun.Status = domain.StepWaiting
+	stepRun.StartedAt = &now
+	data := map[string]any{
+		"workflow_run_id": wfRun.ID,
+		"step_run_id":     stepRun.ID,
+		"step_ref":        step.StepRef,
+		"step_type":       string(step.StepType),
+		"project_id":      wfRun.ProjectID,
+	}
+	maps.Copy(data, detail)
+	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", data)
+	return nil
+}
+
+// waitForApproval makes a step wait for a person to decide approval and tells
+// the project's notification channels once that is committed.
+func (e *WorkflowEngine) waitForApproval(
+	ctx context.Context,
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	approval *domain.WorkflowStepApproval,
+) error {
+	err := e.waitFor(ctx, stepRun, step, wfRun, approval.RequestedAt, nil, func(ctx context.Context) error {
+		return e.store.MarkApprovalStepWaiting(ctx, stepRun.ID, approval.RequestedAt, approval)
+	})
+	if err != nil {
+		return err
+	}
+	e.notifyApprovalRequested(ctx, approval, stepRun, wfRun)
+	return nil
+}
+
+// waitSeconds is how long a wait stands: the default when none is set, and no
+// more than the longest allowed.
+func waitSeconds(configured int) int {
+	if configured <= 0 {
+		return domain.DefaultEventTimeoutSecs
+	}
+	return min(configured, domain.MaxEventTimeoutSecs)
+}
+
+func (e *WorkflowEngine) startApprovalStep(
+	ctx context.Context,
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	now time.Time,
+) error {
+	approval := &domain.WorkflowStepApproval{
+		ID:                workflowApprovalID(stepRun.ID),
+		WorkflowRunID:     wfRun.ID,
+		WorkflowStepRunID: stepRun.ID,
+		Approvers:         slices.Clone(step.ApprovalApprovers),
+		Status:            domain.ApprovalStatusPending,
+		RequestedAt:       now,
+	}
+	if step.ApprovalTimeoutSecs > 0 {
+		expiresAt := now.Add(time.Duration(step.ApprovalTimeoutSecs) * time.Second)
+		approval.ExpiresAt = &expiresAt
+	}
+	if err := e.waitForApproval(ctx, stepRun, step, wfRun, approval); err != nil {
+		return fmt.Errorf("mark approval step waiting: %w", err)
 	}
 
-	// Cost gate: if a threshold is configured and the estimated cost exceeds it,
-	// pause the step and request approval before proceeding.
-	if step.CostGateThresholdMicrousd > 0 && step.JobID != "" {
-		scope, scopeErr := projectScopeOf(wfRun.ProjectID)
-		if scopeErr != nil {
-			return scopeErr
-		}
-		estimate, err := e.store.GetJobCostEstimateScoped(ctx, scope, step.JobID)
-		if err == nil && estimate != nil && estimate.AvgCostMicrousd > step.CostGateThresholdMicrousd {
-			timeoutSecs := step.CostGateTimeoutSecs
-			if timeoutSecs <= 0 {
-				timeoutSecs = domain.DefaultEventTimeoutSecs
-			}
-			if timeoutSecs > domain.MaxEventTimeoutSecs {
-				timeoutSecs = domain.MaxEventTimeoutSecs
-			}
-			expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
+	// An event trigger beside the approval lists it with the run's other waits.
+	// The approval stands without it.
+	timeoutSecs := waitSeconds(step.ApprovalTimeoutSecs)
+	environmentID, err := e.waitEnvironment(ctx, wfRun)
+	trigger := &domain.EventTrigger{
+		ID:                workflowApprovalEventTriggerID(stepRun.ID),
+		EventKey:          workflowApprovalEventKey(wfRun.ID, step.StepRef),
+		ProjectID:         wfRun.ProjectID,
+		EnvironmentID:     environmentID,
+		SourceType:        domain.EventSourceWorkflowStep,
+		WorkflowRunID:     wfRun.ID,
+		WorkflowStepRunID: stepRun.ID,
+		Status:            domain.EventTriggerStatusWaiting,
+		TimeoutSecs:       timeoutSecs,
+		RequestedAt:       now,
+		ExpiresAt:         now.Add(time.Duration(timeoutSecs) * time.Second),
+	}
+	// A wait whose environment cannot be told is not written: it would sit in no environment.
+	if err == nil {
+		err = e.attempt(ctx, func(ctx context.Context, store EngineStore) error {
+			return store.CreateEventTrigger(ctx, trigger)
+		})
+	}
+	if err != nil {
+		e.logger.Warn("failed to create event trigger for approval step (non-fatal)", "step_ref", step.StepRef, "error", err)
+	}
+	return nil
+}
 
-			approval := &domain.WorkflowStepApproval{
-				ID:                workflowCostGateApprovalID(stepRun.ID),
-				WorkflowRunID:     wfRun.ID,
-				WorkflowStepRunID: stepRun.ID,
-				Approvers:         []string{},
-				Status:            domain.ApprovalStatusPending,
-				RequestedAt:       now,
-				ExpiresAt:         &expiresAt,
-			}
-			if err := e.store.MarkApprovalStepWaiting(ctx, stepRun.ID, now, approval); err != nil {
-				return fmt.Errorf("mark cost gate step waiting: %w", err)
-			}
-			e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
-
-			stepRun.Status = domain.StepWaiting
-			stepRun.StartedAt = &now
-			telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", map[string]any{
-				"workflow_run_id": wfRun.ID,
-				"step_run_id":     stepRun.ID,
-				"step_ref":        step.StepRef,
-				"step_type":       string(step.StepType),
-				"project_id":      wfRun.ProjectID,
-			})
-
-			e.notifyApprovalRequested(ctx, approval, stepRun, wfRun)
-
-			e.logger.Info("cost gate triggered",
-				"workflow_run_id", wfRun.ID,
-				"step_ref", step.StepRef,
-				"job_id", step.JobID,
-				"avg_cost_microusd", estimate.AvgCostMicrousd,
-				"threshold_microusd", step.CostGateThresholdMicrousd,
-			)
-
-			return nil
-		}
+// holdAtCostGate makes a job step wait for approval when the estimated cost of
+// its job is over the step's threshold, and reports that it did. A job with no
+// estimate passes.
+func (e *WorkflowEngine) holdAtCostGate(
+	ctx context.Context,
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	now time.Time,
+) (bool, error) {
+	if step.CostGateThresholdMicrousd <= 0 || step.JobID == "" {
+		return false, nil
+	}
+	scope, err := projectScopeOf(wfRun.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	estimate, err := e.store.GetJobCostEstimateScoped(ctx, scope, step.JobID)
+	if err != nil || estimate == nil || estimate.AvgCostMicrousd <= step.CostGateThresholdMicrousd {
+		return false, nil //nolint:nilerr // a job whose cost cannot be estimated passes the gate
 	}
 
-	return e.startJobSteps(ctx, []jobStepStart{e.jobStepStart(stepRun, step, wfRun, mergedPayload)})
+	expiresAt := now.Add(time.Duration(waitSeconds(step.CostGateTimeoutSecs)) * time.Second)
+	approval := &domain.WorkflowStepApproval{
+		ID:                workflowCostGateApprovalID(stepRun.ID),
+		WorkflowRunID:     wfRun.ID,
+		WorkflowStepRunID: stepRun.ID,
+		Approvers:         []string{},
+		Status:            domain.ApprovalStatusPending,
+		RequestedAt:       now,
+		ExpiresAt:         &expiresAt,
+	}
+	if err := e.waitForApproval(ctx, stepRun, step, wfRun, approval); err != nil {
+		return false, fmt.Errorf("mark cost gate step waiting: %w", err)
+	}
+	e.logger.Info("cost gate triggered",
+		"workflow_run_id", wfRun.ID,
+		"step_ref", step.StepRef,
+		"job_id", step.JobID,
+		"avg_cost_microusd", estimate.AvgCostMicrousd,
+		"threshold_microusd", step.CostGateThresholdMicrousd,
+	)
+	return true, nil
 }
 
 // jobStepStart is a job step about to start.
@@ -471,13 +505,7 @@ func (e *WorkflowEngine) startWaitForEventStep(
 		}
 	}
 
-	timeoutSecs := step.EventTimeoutSecs
-	if timeoutSecs <= 0 {
-		timeoutSecs = domain.DefaultEventTimeoutSecs
-	}
-	if timeoutSecs > domain.MaxEventTimeoutSecs {
-		timeoutSecs = domain.MaxEventTimeoutSecs
-	}
+	timeoutSecs := waitSeconds(step.EventTimeoutSecs)
 	expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
 
 	environmentID, err := e.waitEnvironment(ctx, wfRun)
@@ -500,34 +528,24 @@ func (e *WorkflowEngine) startWaitForEventStep(
 		FilterExpr:        step.EventFilterExpr,
 	}
 
-	// Create the trigger BEFORE updating step status. If trigger creation fails
-	// (e.g., key conflict), the step stays in its current status rather than
-	// being stuck in 'waiting' with no trigger row.
-	if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
-		if errors.Is(err, store.ErrEventKeyConflict) {
-			return fmt.Errorf("event key %q already in use — use a unique key pattern like {workflow_id}:{run_id}:{step_ref}: %w", renderedKey, err)
+	detail := map[string]any{"timeout_secs": timeoutSecs, "expires_at": expiresAt.Format(time.RFC3339)}
+	err = e.waitFor(ctx, stepRun, step, wfRun, now, detail, func(ctx context.Context) error {
+		// The trigger goes first, so a key that cannot be taken leaves the step as it was.
+		if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
+			if errors.Is(err, store.ErrEventKeyConflict) {
+				return fmt.Errorf("event key %q already in use, use a unique key pattern like {workflow_id}:{run_id}:{step_ref}: %w", renderedKey, err)
+			}
+			return fmt.Errorf("create event trigger for step %s: %w", step.StepRef, err)
 		}
-		return fmt.Errorf("create event trigger for step %s: %w", step.StepRef, err)
-	}
-
-	if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
-		return fmt.Errorf("set wait_for_event step waiting: %w", err)
-	}
-	e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
-
-	e.after(ctx, func(ctx context.Context) { e.recordEventTriggerCreated(ctx, trigger) })
-
-	stepRun.Status = domain.StepWaiting
-	stepRun.StartedAt = &now
-	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", map[string]any{
-		"workflow_run_id": wfRun.ID,
-		"step_run_id":     stepRun.ID,
-		"step_ref":        step.StepRef,
-		"step_type":       string(step.StepType),
-		"project_id":      wfRun.ProjectID,
-		"timeout_secs":    timeoutSecs,
-		"expires_at":      expiresAt.Format(time.RFC3339),
+		if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
+			return fmt.Errorf("set wait_for_event step waiting: %w", err)
+		}
+		e.after(ctx, func(ctx context.Context) { e.recordEventTriggerCreated(ctx, trigger) })
+		return nil
 	})
+	if err != nil {
+		return err
+	}
 
 	e.logger.Info("wait_for_event step started",
 		"workflow_run_id", wfRun.ID,
@@ -576,31 +594,21 @@ func (e *WorkflowEngine) startSleepStep(
 		ExpiresAt:         expiresAt,
 	}
 
-	// Create the trigger BEFORE updating step status. If trigger creation fails,
-	// the step stays in its current status rather than being stuck in 'waiting'
-	// with no trigger row.
-	if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
-		return fmt.Errorf("create sleep trigger for step %s: %w", step.StepRef, err)
-	}
-
-	if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
-		return fmt.Errorf("set sleep step waiting: %w", err)
-	}
-	e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
-
-	e.after(ctx, func(ctx context.Context) { e.recordEventTriggerCreated(ctx, trigger) })
-
-	stepRun.Status = domain.StepWaiting
-	stepRun.StartedAt = &now
-	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", map[string]any{
-		"workflow_run_id": wfRun.ID,
-		"step_run_id":     stepRun.ID,
-		"step_ref":        step.StepRef,
-		"step_type":       string(step.StepType),
-		"project_id":      wfRun.ProjectID,
-		"duration_secs":   durationSecs,
-		"expires_at":      expiresAt.Format(time.RFC3339),
+	detail := map[string]any{"duration_secs": durationSecs, "expires_at": expiresAt.Format(time.RFC3339)}
+	err = e.waitFor(ctx, stepRun, step, wfRun, now, detail, func(ctx context.Context) error {
+		// The trigger goes first, so one that cannot be written leaves the step as it was.
+		if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
+			return fmt.Errorf("create sleep trigger for step %s: %w", step.StepRef, err)
+		}
+		if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
+			return fmt.Errorf("set sleep step waiting: %w", err)
+		}
+		e.after(ctx, func(ctx context.Context) { e.recordEventTriggerCreated(ctx, trigger) })
+		return nil
 	})
+	if err != nil {
+		return err
+	}
 
 	e.logger.Info("sleep step started",
 		"workflow_run_id", wfRun.ID,
