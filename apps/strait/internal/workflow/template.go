@@ -18,7 +18,8 @@ var templateMarker = []byte("{{")
 // If a string value is exactly "{{var_name}}", the replacement preserves the
 // variable's original JSON type (number, boolean, object, etc.).
 // If {{var_name}} is embedded in a larger string, the replacement is stringified.
-// Unresolved variables are left as-is.
+// A number is written as it is spelled, and a path may index an array
+// ("items.0"). Unresolved variables are left as-is.
 func renderTemplateVars(payload, variables json.RawMessage) json.RawMessage {
 	if !bytes.Contains(payload, templateMarker) ||
 		len(bytes.TrimSpace(payload)) == 0 ||
@@ -30,7 +31,7 @@ func renderTemplateVars(payload, variables json.RawMessage) json.RawMessage {
 	}
 
 	var vars map[string]any
-	if err := json.Unmarshal(variables, &vars); err != nil {
+	if err := decodeKeepingNumbers(variables, &vars); err != nil {
 		return payload
 	}
 	if len(vars) == 0 {
@@ -38,7 +39,7 @@ func renderTemplateVars(payload, variables json.RawMessage) json.RawMessage {
 	}
 
 	var data any
-	if err := json.Unmarshal(payload, &data); err != nil {
+	if err := decodeKeepingNumbers(payload, &data); err != nil {
 		return payload
 	}
 
@@ -66,6 +67,18 @@ func payloadHasResolvableTemplateJSON(payload, variables []byte) bool {
 		}
 		start = open + len("{{")
 	}
+}
+
+// decodeKeepingNumbers is json.Unmarshal with each number kept as it is spelled,
+// so that one a float64 cannot hold, such as a large id, is not rewritten.
+func decodeKeepingNumbers(raw []byte, v any) error {
+	if !json.Valid(raw) {
+		// A decoder stops at the end of the first value, and Unmarshal does not.
+		return json.Unmarshal(raw, v)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	return decoder.Decode(v)
 }
 
 // walkAndRender recursively walks a parsed JSON value and renders template
@@ -187,16 +200,25 @@ func (m *placeholderMemo) lookup(name string, value func(name string) (string, b
 }
 
 // resolveVar looks up a variable name in the vars map. Supports dot-separated
-// paths (e.g. "user.email" resolves vars["user"]["email"]).
+// paths (e.g. "user.email" resolves vars["user"]["email"]), where a number
+// indexes an array.
 func resolveVar(vars map[string]any, name string) (any, bool) {
 	var current any = vars
 	for part := range strings.SplitSeq(name, ".") {
-		m, ok := current.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		current, ok = m[part]
-		if !ok {
+		switch node := current.(type) {
+		case map[string]any:
+			value, ok := node[part]
+			if !ok {
+				return nil, false
+			}
+			current = value
+		case []any:
+			i, err := strconv.Atoi(part)
+			if err != nil || i < 0 || i >= len(node) {
+				return nil, false
+			}
+			current = node[i]
+		default:
 			return nil, false
 		}
 	}
@@ -284,11 +306,8 @@ func stringify(v any) string {
 	switch val := v.(type) {
 	case string:
 		return val
-	case float64:
-		if val == float64(int64(val)) {
-			return strconv.FormatInt(int64(val), 10)
-		}
-		return strconv.FormatFloat(val, 'g', -1, 64)
+	case json.Number:
+		return val.String()
 	case bool:
 		if val {
 			return "true"

@@ -715,7 +715,7 @@ func mergeObjectPayloads(
 
 	if !parentBlank {
 		var parentValue any
-		if err := json.Unmarshal(parentOutputs, &parentValue); err == nil {
+		if err := decodeKeepingNumbers(parentOutputs, &parentValue); err == nil {
 			merged["parent_outputs"] = parentValue
 		} else {
 			merged["parent_outputs"] = parentOutputs
@@ -991,7 +991,7 @@ func decodeJSONObject(payload json.RawMessage) (map[string]any, bool) {
 	}
 
 	var obj map[string]any
-	if err := json.Unmarshal(payload, &obj); err != nil {
+	if err := decodeKeepingNumbers(payload, &obj); err != nil {
 		return nil, false
 	}
 	if obj == nil {

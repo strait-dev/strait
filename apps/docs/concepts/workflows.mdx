@@ -88,7 +88,7 @@ A workflow cannot name itself in a `sub_workflow` step.
 
 Each step receives the workflow payload, its own configured payload, and outputs from parent steps.
 
-Use templates when a step needs data from an earlier step:
+The outputs of parent steps arrive in the step's payload under `parent_outputs`, keyed by step ref. Use templates in the configured payload to copy values out of the workflow payload:
 
 ```json
 {
@@ -97,11 +97,13 @@ Use templates when a step needs data from an earlier step:
   "job_id": "job_send_confirmation",
   "depends_on": ["charge"],
   "payload": {
-    "order_id": "{{payload.order_id}}",
-    "receipt_id": "{{parent_outputs.charge.receipt_id}}"
+    "order_id": "{{order.id}}",
+    "first_item": "{{order.items.0}}"
   }
 }
 ```
+
+A string that is only a placeholder takes the value's JSON type. A number is written as the workflow payload spells it, so large integer ids keep every digit. A number in a path indexes an array. A placeholder that names nothing is left as it is.
 
 ## Conditions
 
