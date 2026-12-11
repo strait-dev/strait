@@ -33,7 +33,7 @@ const (
 // from the real handler function, so the OpenAPI spec exactly matches the
 // actual request/response types -- no separate stub types needed.
 //
-//nolint:funlen // one registration call per API operation
+//nolint:funlen,maintidx // the operation table: one registration call per API operation, with no logic
 func registerAllTypedOps(api huma.API, s *Server) {
 	// -- CLI Auth --
 	RegisterTypedOp(api, OpMeta{
