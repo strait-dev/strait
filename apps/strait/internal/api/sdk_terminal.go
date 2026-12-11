@@ -171,6 +171,7 @@ type SDKSpawnInput struct {
 }
 type SDKSpawnOutput struct{ Body any }
 
+//nolint:gocognit,nestif,gocyclo,maintidx,cyclop // The cross-project key checks and the admission of the child run stay whole.
 func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDKSpawnOutput, error) {
 	parentRunID := input.RunID
 	req := input.Body

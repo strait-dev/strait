@@ -87,6 +87,7 @@ func (b *bulkTriggerState) countProjectActiveRuns() (int, error) {
 	return b.server.triggerAdmission().CountExecuting(b.ctx, b.tx, b.job.ProjectID)
 }
 
+//nolint:gocyclo,cyclop // Admission and idempotency of one bulk item read top to bottom.
 func (b *bulkTriggerState) processItem(item BulkTriggerItem) error {
 	itemIdx := len(b.results)
 	if err := b.server.validateBulkTriggerItem(b.job, item, itemIdx); err != nil {

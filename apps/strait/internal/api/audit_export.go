@@ -73,6 +73,7 @@ type ExportAuditEventsOutput struct {
 	Body any
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Access, rate limit and signing checks of the audit export stay in one place.
 func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAuditEventsInput) (*ExportAuditEventsOutput, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {

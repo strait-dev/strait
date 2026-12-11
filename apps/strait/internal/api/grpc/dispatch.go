@@ -275,6 +275,8 @@ const invalidWorkerOutputError = "worker returned invalid output_json"
 //
 // Callers are responsible for marking the run terminal and recording cost
 // after WorkerDispatch returns.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // Reservation, assignment and finalization of a run are one durability path.
 func (d *WorkerDispatcher) WorkerDispatch(
 	ctx context.Context,
 	run *domain.JobRun,

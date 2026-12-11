@@ -40,6 +40,7 @@ func normalizeSDKEventTimeoutSecs(timeoutSecs int) (int, error) {
 	return timeoutSecs, nil
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // The run token checks and the durable wait stay together.
 func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEventInput) (*SDKWaitForEventOutput, error) {
 	runID := input.RunID
 	req := input.Body

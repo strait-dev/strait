@@ -27,6 +27,7 @@ type CloneJobOutput struct {
 	Body *domain.Job
 }
 
+//nolint:gocyclo,cyclop // Tenant, environment and chain checks of a clone stay in one place.
 func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*CloneJobOutput, error) {
 	source, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {

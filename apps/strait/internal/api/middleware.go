@@ -490,6 +490,7 @@ func orgIDFromContext(ctx context.Context) string {
 	return ""
 }
 
+//nolint:gocognit,maintidx // Authentication stays whole.
 func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
@@ -615,6 +616,7 @@ func (s *Server) apiKeyOrSecretAuth(next http.Handler) http.Handler {
 	})
 }
 
+//nolint:gocognit,maintidx // Authentication stays whole.
 func (s *Server) oidcAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
@@ -1101,7 +1103,7 @@ func (s *Server) projectContextMiddleware(next http.Handler) http.Handler {
 // SSE or streaming routes continue to use projectContextMiddleware and
 // rely on application-level filtering in the handler.
 //
-//nolint:contextcheck // the completion hooks run after the request transaction, on a context the client cannot cancel.
+//nolint:contextcheck,gocognit,gocyclo,maintidx,cyclop // The tenant transaction stays whole; its completion hooks run after it, on a context the client cannot cancel.
 func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 	if s.txPool == nil {
 		// No tx pool configured (unit tests with a mock store). Fall
@@ -1421,6 +1423,8 @@ type resolvedRateLimit struct {
 
 // resolveRateLimit determines the applicable rate limit by cascading through:
 // API key override → project quota → global defaults → per-IP.
+//
+//nolint:gocyclo,cyclop // The precedence of rate limits stays in one place.
 func (s *Server) resolveRateLimit(ctx context.Context, r *http.Request, projectID, apiKeyID string) resolvedRateLimit {
 	// 1. Try API key-level rate limit (from context, no DB hit).
 	if apiKeyID != "" {
@@ -1515,6 +1519,8 @@ func (s *Server) auditVerifyRateLimit(next http.Handler) http.Handler {
 }
 
 // projectRateLimit enforces per-API-key and per-project rate limits using Redis.
+//
+//nolint:gocognit // Rate limiting stays whole.
 func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.rateLimiter == nil {

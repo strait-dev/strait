@@ -146,6 +146,7 @@ func (s *Server) applyJobBasicUpdate(job *domain.Job, req UpdateJobRequest) erro
 	return nil
 }
 
+//nolint:gocyclo,cyclop // The SSRF guard of every endpoint field stays in one place.
 func (s *Server) applyJobEndpointUpdate(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
 	nextEndpointURL := job.EndpointURL
 	nextFallbackEndpointURL := job.FallbackEndpointURL

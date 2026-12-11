@@ -133,6 +133,8 @@ type workerService struct {
 //  4. Client sends TaskResult when a run completes or fails.
 //  5. Client sends LogLine for in-flight run logs.
 //  6. On disconnect: server deregisters the worker and emits an audit event.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // Authentication, registration and cleanup of a worker stream stay in order.
 func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksServer) error {
 	ctx := stream.Context()
 
@@ -562,6 +564,8 @@ func withSendStallTimeout(d time.Duration) sendLoopOption {
 // that stops reading blocks stream.Send; once that has lasted the stall
 // timeout with the send buffer full, the stream is closed so a stuck worker
 // cannot hold dispatchers and credits forever.
+//
+//nolint:gocognit // The claim of an assignment and its send stay in one loop.
 func startWorkerSendLoop(
 	ctx context.Context,
 	wg *conc.WaitGroup,
@@ -669,6 +673,7 @@ func withStreamGuard(g *workerStreamGuard) recvLoopOption {
 	return func(*workerStreamGuard) *workerStreamGuard { return g }
 }
 
+//nolint:gocognit // Stream guard and message handling of the durability path stay together.
 func (s *workerService) startWorkerRecvLoop(
 	ctx context.Context,
 	gate *streamHandlerGate,
@@ -817,6 +822,7 @@ func (s *workerService) listenForAPIKeyRevocation(
 	})
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Closes the streams of an expired key; the auth cases stay together.
 func (s *workerService) listenForAPIKeyExpiry(
 	ctx context.Context,
 	wg *conc.WaitGroup,
@@ -1019,6 +1025,7 @@ func (s *workerService) reservePendingWorkerStream(projectID, apiKeyID string) (
 	}, nil
 }
 
+//nolint:gocyclo,maintidx,cyclop // Key revocation and expiry must end the wait for registration; the cases stay together.
 func recvWorkerRegistrationMessage(
 	ctx context.Context,
 	stream workerv1.WorkerService_StreamTasksServer,
@@ -1157,6 +1164,8 @@ func (s *workerService) handleHeartbeat(workerID, projectID string, hb *workerv1
 // the ResultChannelRegistry so the dispatch goroutine can handle terminal
 // state transitions (status update, cost recording). If no channel is
 // registered (e.g. the dispatcher timed out), settleUnawaitedResult takes it.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // The durable handoff of a worker result stays whole.
 func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
 	if tr == nil || tr.GetRunId() == "" {
 		return nil
@@ -1424,6 +1433,8 @@ func grpcWorkerLogChannel(runID string) string {
 // worker_tasks to confirm it was actually assigned to this worker. Mismatches
 // are logged and skipped — this prevents a malicious or buggy worker from
 // marking runs it doesn't own.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // The ownership checks and recovery of in-flight runs stay together.
 func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, projectID string, tasks []*workerv1.InFlightTask) {
 	scope, scopeErr := store.NewProjectScope(projectID)
 	if scopeErr != nil {

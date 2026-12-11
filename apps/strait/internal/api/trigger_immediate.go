@@ -98,6 +98,7 @@ type immediateTriggerResult struct {
 	keyHolder *domain.JobRun
 }
 
+//nolint:gocognit // Usage admission, idempotency and enqueue stay in one place.
 func (s *Server) enqueueImmediateTriggerRun(
 	ctx context.Context,
 	state *triggerRequestState,

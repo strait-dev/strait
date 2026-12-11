@@ -324,6 +324,7 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 	return &SubscribeToEventSourceOutput{Body: sub}, nil
 }
 
+//nolint:gocognit,cyclop // The tenant and environment checks of a target stay in one place.
 func (s *Server) validateEventSubscriptionTarget(ctx context.Context, targetType, targetID, projectID string) error {
 	switch targetType {
 	case "job":

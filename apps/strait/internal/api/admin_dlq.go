@@ -156,6 +156,7 @@ type AdminReplayDLQOutput struct {
 	Body *domain.JobRun
 }
 
+//nolint:maintidx // Dead letter replay is a durability path; its checks and writes stay in one place.
 func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInput) (*AdminReplayDLQOutput, error) {
 	ctx, span := otel.Tracer("api").Start(ctx, "api.AdminDLQReplay")
 	defer span.End()

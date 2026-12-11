@@ -97,6 +97,7 @@ type (
 	DeviceTokenOutput struct{ Body any }
 )
 
+//nolint:gocognit,gocyclo,cyclop // The device token exchange is auth code and stays whole.
 func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput) (*DeviceTokenOutput, error) {
 	req := input.Body
 	if req.DeviceCode == "" {
@@ -150,6 +151,7 @@ type (
 	ApproveDeviceCodeOutput struct{ Body map[string]string }
 )
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Device code approval is auth code and stays whole.
 func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDeviceCodeInput) (*ApproveDeviceCodeOutput, error) {
 	req := input.Body
 	row, err := s.store.GetDeviceCodeByUserCode(ctx, req.UserCode)

@@ -58,6 +58,8 @@ func noBody[O any]() (*O, error) {
 //
 // Output struct should have a `Body` field containing the response data.
 // If handler returns a huma.StatusError, it is mapped to the appropriate HTTP status.
+//
+//nolint:gocognit // Validation and run token revalidation run in this order before every handler.
 func TypedHandler[I any, O any](s *Server, status int, handler func(ctx context.Context, input *I) (*O, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var input I

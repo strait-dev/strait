@@ -174,6 +174,8 @@ func (r *ConnectionRegistry) ReleasePendingStream(projectID, apiKeyID string) {
 //
 // Register populates w.regToken with the assigned token; callers must pass
 // that token back to Deregister.
+//
+//nolint:gocognit,gocyclo,cyclop // Stream quota admission and registration happen under one lock.
 func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	if w.revokeOnce == nil {
 		w.revokeOnce = &sync.Once{}

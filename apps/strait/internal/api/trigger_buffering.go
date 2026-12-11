@@ -48,6 +48,7 @@ func (s *Server) handleDebounceTrigger(ctx context.Context, state *triggerReques
 	}}, true, nil
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Admission and the durable buffer write stay together.
 func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput, state *triggerRequestState) (*TriggerJobOutput, bool, error) {
 	job := state.job
 	req := state.req

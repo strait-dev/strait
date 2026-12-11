@@ -158,6 +158,7 @@ const maxCancelReasonLen = 500
 
 const defaultCancelReason = "canceled by user"
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Access checks and the finalization of a canceled run stay together.
 func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*CancelRunOutput, error) {
 	var given string
 	if input.Body != nil {
@@ -290,6 +291,7 @@ type ReplayRunOutput struct {
 	Body *domain.JobRun
 }
 
+//nolint:gocognit,gocyclo,cyclop // Access, admission and idempotency of a replay stay in one place.
 func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*ReplayRunOutput, error) {
 	originalRun, err := s.getRunForAccess(ctx, input.RunID)
 	if err != nil {
@@ -440,6 +442,7 @@ type BulkReplayDeadLetterRunsOutput struct {
 // maxBulkRuns is the most runs one bulk request names or changes.
 const maxBulkRuns = 500
 
+//nolint:gocognit,nestif,gocyclo,maintidx,cyclop // Tenant checks of every run precede the durable replay in one place.
 func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *BulkReplayDeadLetterRunsInput) (*BulkReplayDeadLetterRunsOutput, error) {
 	req := input.Body
 

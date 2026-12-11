@@ -99,6 +99,7 @@ func (s *Server) resolveEventTriggerByKey(ctx context.Context, eventKey, project
 	return s.store.GetEventTriggerByEventKey(ctx, eventKey)
 }
 
+//nolint:gocognit,gocyclo,cyclop // Access, idempotent replay and the durable receive stay in order in one place.
 func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*SendEventOutput, error) {
 	eventKey := input.EventKey
 	if errMsg := validateEventKey(eventKey); errMsg != "" {
@@ -340,6 +341,7 @@ type CancelEventTriggerOutput struct {
 	Body *domain.EventTrigger
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Tenant checks and the durable cancellation of the waiter stay together.
 func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEventTriggerInput) (*CancelEventTriggerOutput, error) {
 	if errMsg := validateEventKey(input.EventKey); errMsg != "" {
 		return nil, huma.Error400BadRequest(errMsg)
@@ -452,6 +454,7 @@ func (s *Server) handleListEventTriggers(ctx context.Context, input *ListEventTr
 	})}, nil
 }
 
+//nolint:gocyclo,cyclop // Decides whether a repeated send is the same event; the comparisons stay together.
 func payloadsMatch(a, b json.RawMessage) bool {
 	if len(a) == 0 && len(b) == 0 {
 		return true
@@ -482,6 +485,7 @@ func payloadsMatch(a, b json.RawMessage) bool {
 	return jsonValuesEqual(va, vb)
 }
 
+//nolint:gocognit,gocyclo,cyclop // Decides whether a repeated send is the same event; the type cases stay together.
 func jsonValuesEqual(a, b any) bool {
 	switch av := a.(type) {
 	case nil:
@@ -609,6 +613,7 @@ type SendEventByPrefixOutput struct {
 	Body map[string]any
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Access checks and the durable receive stay in order in one place.
 func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventByPrefixInput) (*SendEventByPrefixOutput, error) {
 	prefix := input.Prefix
 	if errMsg := validateEventKey(prefix); errMsg != "" {
@@ -694,6 +699,8 @@ type eventBatchReceiver interface {
 // on in the same transactions, so a wait whose workflow cannot move keeps waiting. The wait of a job
 // run is received in the transaction that moves its run, as a single send does. Waits that hold
 // nothing are marked together.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // The durable receive and resume of waiting steps stays whole.
 func (s *Server) receiveEventTriggers(
 	ctx context.Context,
 	scope store.TenantScope,

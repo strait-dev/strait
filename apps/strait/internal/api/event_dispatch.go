@@ -86,6 +86,7 @@ type eventDispatch struct {
 	failed   int
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Signature, scope and idempotency checks of an inbound event stay in order in one place.
 func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventInput) (*DispatchEventOutput, error) {
 	req := input.Body
 	if err := validatePayloadSize(req.Payload); err != nil {
@@ -197,6 +198,8 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 
 // fanOutEvent stores the event and hands it to every target. Each target writes
 // in a savepoint of its own, so one that fails leaves the others in place.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // Fan-out records one durable outcome per target; the paths stay together.
 func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatch, window time.Duration) error {
 	duplicate, err := s.store.AcceptEvent(ctx, d.scope, d.event, window)
 	if err != nil {
@@ -406,6 +409,8 @@ func eventDispatchRejectReason(err error) (reason string, final bool) {
 
 // dispatchEventToJob starts a run of the subscribed job. The run acts as the
 // project through the subscription, whose creator is recorded on it.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // Environment, admission and idempotency checks stay beside the enqueue.
 func (s *Server) dispatchEventToJob(ctx context.Context, d *eventDispatch, outcome domain.InboundEventOutcome) domain.InboundEventOutcome {
 	if !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
 		return eventDispatchRejected(outcome, eventDispatchPermissionDenied)
@@ -492,6 +497,7 @@ func (s *Server) newEventRun(d *eventDispatch, job *domain.Job, subscriptionID s
 	})
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Environment and admission checks stay beside the workflow trigger.
 func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, outcome domain.InboundEventOutcome) domain.InboundEventOutcome {
 	if !s.hasProjectPermission(ctx, domain.ScopeWorkflowsTrigger) {
 		return eventDispatchRejected(outcome, eventDispatchPermissionDenied)
@@ -557,6 +563,8 @@ func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, 
 // dispatchEventToWait wakes the wait registered under the event key, under the
 // same checks as sending to it directly. callerRefused reports that this caller
 // may not send to it, whatever the state of the wait.
+//
+//nolint:gocyclo,cyclop // The checks stay beside the durable resolution of the wait.
 func (s *Server) dispatchEventToWait(ctx context.Context, d *eventDispatch) (outcome domain.InboundEventOutcome, callerRefused bool) {
 	outcome = domain.InboundEventOutcome{TargetType: eventDispatchWaitTargetType}
 

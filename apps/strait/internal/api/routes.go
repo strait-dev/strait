@@ -60,6 +60,7 @@ const (
 	seedRolesRateLimit    = 5
 )
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // The route table carries the permissions and rate limits and reads as one list.
 func (s *Server) routes() chi.Router {
 	mux := chi.NewRouter()
 	// Every endpoint registered on r takes only well formed ids in its path.
