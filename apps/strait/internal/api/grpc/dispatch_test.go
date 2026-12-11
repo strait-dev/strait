@@ -42,10 +42,18 @@ type fakeWorkerDispatchQueries struct {
 	tasks                 []*domain.WorkerTask
 	statusUpdates         []workerTaskStatusUpdate
 	markCalls             int
+	withdrawn             []store.CallVia
 }
 
 func newFakeWorkerDispatchQueries() *fakeWorkerDispatchQueries {
 	return &fakeWorkerDispatchQueries{markResultReceived: true}
+}
+
+func (f *fakeWorkerDispatchQueries) WithdrawCall(_ context.Context, _ store.ProjectScope, _ string, _ int64, via store.CallVia) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.withdrawn = append(f.withdrawn, via)
+	return nil
 }
 
 func (f *fakeWorkerDispatchQueries) CreateWorkerTask(_ context.Context, task *domain.WorkerTask) error {
@@ -861,6 +869,29 @@ func TestWorkerDispatch_AssignsTaskAndReceivesResult(t *testing.T) {
 	require.Equal(t, 1, tasks[0].Attempt)
 	require.Equal(t, domain.WorkerTaskStatusAssigned, tasks[0].Status)
 	require.EqualValues(t, 4, registry.Snapshot()[0].SlotsAvailable)
+	require.Empty(t, queries.withdrawn, "an assignment that reached the stream stays a call")
+}
+
+// An assignment that never reaches the worker's stream is not a call, so the dispatcher takes
+// back what the task record said and the run is not charged for it.
+func TestRUNS302_AnAssignmentThatWasNeverQueuedIsWithdrawn(t *testing.T) {
+	t.Parallel()
+	registry := NewConnectionRegistry()
+	sendCh := make(chan *workerv1.ServerMessage) // nothing reads it
+	registerDispatchTestWorker(t, registry, sendCh)
+	queries := newFakeWorkerDispatchQueries()
+	d := &WorkerDispatcher{
+		jwtSigningKey: "test-jwt-key", registry: registry, queries: queries, resultChannels: NewResultChannelRegistry(),
+	}
+	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-a", JobID: "job-1", Payload: []byte(`{}`)}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	_, err := d.WorkerDispatch(ctx, run, &domain.Job{ID: "job-1", Queue: "q", Slug: "my-job", TimeoutSecs: 30})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Len(t, queries.snapshotTasks(), 1)
+	require.Equal(t, []store.CallVia{store.CallWorker}, queries.withdrawn)
 }
 
 // TestWorkerDispatch_SlotRestoredOnDBError_WRK057 verifies slot is restored when CreateWorkerTask fails.

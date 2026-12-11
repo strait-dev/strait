@@ -96,22 +96,3 @@ func TestDeadLetterMovesCarryTheTrim(t *testing.T) {
 		assert.Equal(t, domain.RunStateDeadLetter, plain.statusUpdates()[0].to)
 	})
 }
-
-// A run refused before its call says so in the move that ends it, which is what keeps the store
-// from charging the claim.
-func TestRefusedRunSaysItMadeNoCall(t *testing.T) {
-	t.Parallel()
-
-	t.Run("RUNS-146 a refused run ends with a claim that made no call", func(t *testing.T) {
-		t.Parallel()
-		run, job := testRun(1), testJob("http://localhost", 3, 30)
-		plain := &mockExecutorStore{}
-		exec := newCompletionTestExecutor(t, plain, &fakeCompletionStore{})
-
-		exec.refuseRun(context.Background(), run, job, "budget is spent")
-
-		updates := plain.statusUpdates()
-		require.Len(t, updates, 1)
-		assert.Equal(t, true, updates[0].fields["no_call"])
-	})
-}

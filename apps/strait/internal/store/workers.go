@@ -409,7 +409,9 @@ func (q *Queries) DeleteStaleOfflineWorkers(ctx context.Context, cutoff time.Tim
 
 // CreateWorkerTask records a task assignment. It is the last write before a run is sent to a
 // worker, so it records nothing and returns domain.ErrRunCanceled for a run canceled since its
-// claim, at no extra round trip.
+// claim, and it records on the run's attempt that a call goes out, as RecordCallSent does for an
+// HTTP call, both at no extra round trip. WithdrawCall takes that back for an assignment that
+// never reaches the worker's stream.
 func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) error {
 	q = q.forRecord(ctx, t.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkerTask")
@@ -419,7 +421,13 @@ func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) er
 	}
 
 	tag, err := q.db.Exec(ctx,
-		`INSERT INTO worker_tasks (id, worker_id, run_id, project_id, attempt, status, assigned_at, environment_id)
+		`WITH sent AS (
+			UPDATE run_attempts a SET target = COALESCE(a.target, '`+string(CallWorker)+`:' || a.claim_generation)
+			FROM runs r
+			WHERE r.id = $3::uuid AND r.state = 'running'
+			  AND a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
+		 )
+		 INSERT INTO worker_tasks (id, worker_id, run_id, project_id, attempt, status, assigned_at, environment_id)
 		 SELECT $1::uuid, $2::text, $3::uuid, $4::uuid, $5::int, $6::text, NOW(),
 		        (SELECT environment_id FROM runs WHERE id = $3::uuid)
 		 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE id = $3::uuid AND state = 'canceled')`,

@@ -57,11 +57,27 @@ func (f chargeFixture) queued(t *testing.T, ctx context.Context, opts ...func(*d
 	return run
 }
 
-// claimed is a run a claim moved into running, which opens the attempt of its call.
-func (f chargeFixture) claimed(t *testing.T, ctx context.Context, opts ...func(*domain.JobRun)) *domain.JobRun {
+// unsent is a run a claim moved into running, which has sent nothing yet.
+func (f chargeFixture) unsent(t *testing.T, ctx context.Context, opts ...func(*domain.JobRun)) *domain.JobRun {
 	t.Helper()
 	run := f.queued(t, ctx, opts...)
 	f.move(t, ctx, run, domain.RunStateQueued, domain.RunStateRunning, nil)
+	return run
+}
+
+// send records the call of the run's claim, as the executor does right before it.
+func (f chargeFixture) send(t *testing.T, ctx context.Context, run *domain.JobRun, via store.CallVia) {
+	t.Helper()
+	recorded, err := f.q.RecordCallSent(ctx, scopedProject(f.job.ProjectID), run.ID, 1, via)
+	require.NoError(t, err)
+	require.True(t, recorded)
+}
+
+// claimed is a running run whose claim made its call.
+func (f chargeFixture) claimed(t *testing.T, ctx context.Context, opts ...func(*domain.JobRun)) *domain.JobRun {
+	t.Helper()
+	run := f.unsent(t, ctx, opts...)
+	f.send(t, ctx, run, store.CallPrimary)
 	return run
 }
 
@@ -89,8 +105,14 @@ func (f chargeFixture) reached(t *testing.T, ctx context.Context, state domain.R
 		return f.retrying(t, ctx, opts...)
 	case state == domain.RunStateRunning && called:
 		return f.claimed(t, ctx, opts...)
+	case state == domain.RunStateRunning:
+		return f.unsent(t, ctx, opts...)
 	case state == domain.RunStateWaiting:
-		run := f.claimed(t, ctx, opts...)
+		claim := f.unsent
+		if called {
+			claim = f.claimed
+		}
+		run := claim(t, ctx, opts...)
 		var fields map[string]any
 		if !called {
 			// A snooze: the run waits for its wake time and its claim made no call.
@@ -99,7 +121,11 @@ func (f chargeFixture) reached(t *testing.T, ctx context.Context, state domain.R
 		f.move(t, ctx, run, domain.RunStateRunning, domain.RunStateWaiting, fields)
 		return run
 	case state == domain.RunStatePaused:
-		run := f.claimed(t, ctx, opts...)
+		claim := f.unsent
+		if called {
+			claim = f.claimed
+		}
+		run := claim(t, ctx, opts...)
 		f.move(t, ctx, run, domain.RunStateRunning, domain.RunStatePaused, nil)
 		if !called {
 			// A cost budget held the claim before its call.
@@ -152,10 +178,10 @@ func TestRUNS146_EveryFinalMoveHasACostDecision(t *testing.T) {
 		{domain.RunStateQueued, domain.RunStateExpired, charged, free},
 		{domain.RunStateQueued, domain.RunStateTimedOut, charged, free},
 		{domain.RunStateRunning, domain.RunStateCompleted, charged, none},
-		{domain.RunStateRunning, domain.RunStateFailed, charged, none},
-		{domain.RunStateRunning, domain.RunStateTimedOut, charged, none},
-		{domain.RunStateRunning, domain.RunStateCanceled, charged, none},
-		{domain.RunStateRunning, domain.RunStateDeadLetter, charged, none},
+		{domain.RunStateRunning, domain.RunStateFailed, charged, free},
+		{domain.RunStateRunning, domain.RunStateTimedOut, charged, free},
+		{domain.RunStateRunning, domain.RunStateCanceled, charged, free},
+		{domain.RunStateRunning, domain.RunStateDeadLetter, charged, free},
 		{domain.RunStateWaiting, domain.RunStateTimedOut, charged, free},
 		{domain.RunStateWaiting, domain.RunStateCanceled, charged, free},
 		{domain.RunStatePaused, domain.RunStateTimedOut, charged, free},
@@ -311,13 +337,18 @@ func linkToWorkflowRun(t *testing.T, ctx context.Context, f chargeFixture, run *
 	return workflowRun.ID
 }
 
-// TestRUNS146_AttemptsThatMadeNoCall covers the endings that say their own claim made no call:
-// a platform failure (system_error) and a move that names it (no_call).
-func TestRUNS146_AttemptsThatMadeNoCall(t *testing.T) {
+// TestRUNS146_TheRecordedCallDecidesTheCharge covers endings whose state and failure reason say
+// nothing about whether a call went out: only the record of the call does.
+func TestRUNS146_TheRecordedCallDecidesTheCharge(t *testing.T) {
 	ctx := context.Background()
 
 	systemError := map[string]any{"failure_reason": domain.FailureReasonSystemError}
-	refused := map[string]any{"failure_reason": domain.FailureReasonNonRetryable, "no_call": true}
+	refused := map[string]any{"failure_reason": domain.FailureReasonNonRetryable}
+
+	withdraw := func(t *testing.T, f chargeFixture, run *domain.JobRun, claim int64, via store.CallVia) {
+		t.Helper()
+		require.NoError(t, f.q.WithdrawCall(ctx, scopedProject(f.job.ProjectID), run.ID, claim, via))
+	}
 
 	for mover := range (chargeFixture{}).singleMovers() {
 		for _, tc := range []struct {
@@ -327,8 +358,12 @@ func TestRUNS146_AttemptsThatMadeNoCall(t *testing.T) {
 			want   costBooks
 		}{
 			{
-				name: "RUNS-141 a platform failure on the first attempt is not charged",
-				run:  func(t *testing.T, f chargeFixture) *domain.JobRun { return f.claimed(t, ctx) }, fields: systemError, want: uncharged,
+				name: "RUNS-301 a platform failure after the call went out is charged",
+				run:  func(t *testing.T, f chargeFixture) *domain.JobRun { return f.claimed(t, ctx) }, fields: systemError, want: chargedOnce,
+			},
+			{
+				name: "RUNS-141 a platform failure before any call is not charged",
+				run:  func(t *testing.T, f chargeFixture) *domain.JobRun { return f.unsent(t, ctx) }, fields: systemError, want: uncharged,
 			},
 			{
 				name: "RUNS-141 a platform failure after a call that failed charges that call",
@@ -340,16 +375,32 @@ func TestRUNS146_AttemptsThatMadeNoCall(t *testing.T) {
 			},
 			{
 				name: "RUNS-146 a run refused before its call is not charged",
-				run:  func(t *testing.T, f chargeFixture) *domain.JobRun { return f.claimed(t, ctx) }, fields: refused, want: uncharged,
+				run:  func(t *testing.T, f chargeFixture) *domain.JobRun { return f.unsent(t, ctx) }, fields: refused, want: uncharged,
 			},
 			{
-				name: "RUNS-146 a claim that stamps its own start time and is refused is not charged",
+				name: "RUNS-300 a withdrawn call is not charged",
 				run: func(t *testing.T, f chargeFixture) *domain.JobRun {
-					run := f.queued(t, ctx)
-					f.move(t, ctx, run, domain.RunStateQueued, domain.RunStateRunning,
-						map[string]any{"started_at": time.Now().Add(-time.Second)})
+					run := f.claimed(t, ctx)
+					withdraw(t, f, run, 1, store.CallPrimary)
 					return run
 				}, fields: refused, want: uncharged,
+			},
+			{
+				name: "RUNS-300 withdrawing a refused fallback keeps the primary call",
+				run: func(t *testing.T, f chargeFixture) *domain.JobRun {
+					run := f.claimed(t, ctx)
+					f.send(t, ctx, run, store.CallFallback)
+					withdraw(t, f, run, 1, store.CallFallback)
+					return run
+				}, fields: refused, want: chargedOnce,
+			},
+			{
+				name: "RUNS-300 a later claim cannot withdraw the call of an earlier one",
+				run: func(t *testing.T, f chargeFixture) *domain.JobRun {
+					run := f.claimed(t, ctx)
+					withdraw(t, f, run, 2, store.CallPrimary)
+					return run
+				}, fields: refused, want: chargedOnce,
 			},
 			{
 				name: "RUNS-146 a run refused when it resumes a call it had made is charged",
@@ -372,6 +423,58 @@ func TestRUNS146_AttemptsThatMadeNoCall(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestRUNS302_AWorkerAssignmentIsTheCall pins that recording a task assignment records the call, in
+// one statement with the cancel check.
+func TestRUNS302_AWorkerAssignmentIsTheCall(t *testing.T) {
+	ctx := context.Background()
+	asWorker := func(run *domain.JobRun) { run.ExecutionMode = domain.ExecutionModeWorker }
+	task := func(f chargeFixture, run *domain.JobRun) *domain.WorkerTask {
+		require.NoError(t, f.q.RegisterWorker(ctx, &domain.Worker{
+			ID: "worker-1", ProjectID: f.job.ProjectID, QueueName: "default", Status: domain.WorkerStatusActive,
+		}))
+		return &domain.WorkerTask{
+			ID: newID(), WorkerID: "worker-1", RunID: run.ID, ProjectID: f.job.ProjectID, Attempt: 1,
+			Status: domain.WorkerTaskStatusAssigned,
+		}
+	}
+	cancel := func(t *testing.T, f chargeFixture, run *domain.JobRun) {
+		t.Helper()
+		_, err := f.q.BulkCancelRuns(ctx, []string{run.ID}, time.Now(), "stop")
+		require.NoError(t, err)
+	}
+
+	t.Run("RUNS-302 a run canceled after its assignment is charged", func(t *testing.T) {
+		f := newChargeFixture(t, ctx)
+		run := f.unsent(t, ctx, asWorker)
+		require.NoError(t, f.q.CreateWorkerTask(ctx, task(f, run)))
+
+		cancel(t, f, run)
+
+		assert.Equal(t, 1, f.books(t, ctx, run).Ledger)
+	})
+
+	t.Run("RUNS-302 a run canceled before its assignment is not charged", func(t *testing.T) {
+		f := newChargeFixture(t, ctx)
+		run := f.unsent(t, ctx, asWorker)
+		cancel(t, f, run)
+
+		require.ErrorIs(t, f.q.CreateWorkerTask(ctx, task(f, run)), domain.ErrRunCanceled)
+
+		assert.Equal(t, uncharged, f.books(t, ctx, run))
+	})
+
+	t.Run("RUNS-302 an assignment that never reached the worker is not charged", func(t *testing.T) {
+		f := newChargeFixture(t, ctx)
+		run := f.unsent(t, ctx, asWorker)
+		require.NoError(t, f.q.CreateWorkerTask(ctx, task(f, run)))
+		require.NoError(t, f.q.WithdrawCall(ctx, scopedProject(f.job.ProjectID), run.ID, 1, store.CallWorker))
+
+		cancel(t, f, run)
+
+		assert.Equal(t, uncharged, f.books(t, ctx, run))
+	})
 }
 
 // TestRUNS146_ChargeUnderABudget pins that a run a budget applies to is left to the recorder,

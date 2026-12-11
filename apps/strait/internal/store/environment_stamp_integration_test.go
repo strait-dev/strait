@@ -94,6 +94,7 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 			finished := baseRun(job, newID())
 			require.NoError(t, q.CreateRun(ctx, finished))
 			require.NoError(t, q.UpdateRunStatus(ctx, finished.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+			testutil.MustRecordCall(t, ctx, q, finished)
 			if reserve {
 				require.NoError(t, q.ReserveRunCost(ctx, project, domain.CostReservation{
 					RunID: finished.ID, JobID: job.ID, ClaimGeneration: 1, AmountMicroUSD: 10,

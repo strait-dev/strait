@@ -31,7 +31,9 @@ Days and months begin at midnight in the project's timezone. For an organization
 
 ## Reporting what a run costs
 
-Strait records its own flat price once for each run that made a call, however the run ends: completed, failed, dead-lettered, timed out, or canceled. A run that never made a call is not charged, such as one canceled while it was still queued, or one a budget refused or held before its call. A call that Strait itself failed to make (`failure_reason` `system_error`) is not charged either.
+Strait records its own flat price once for each run that made a call, however the run ends: completed, failed, dead-lettered, timed out, or canceled. That includes a run that ends with `failure_reason` `system_error` after its call went out. A call has gone out when Strait sends it to your endpoint, even if the endpoint cannot be reached, or queues its task on a worker's stream.
+
+A run that never made a call is not charged: one canceled while it was still queued, or after it was claimed but before anything was sent; one a budget refused or held before its call; one whose target the outbound address guard blocked; and one whose call Strait could not build.
 
 A run can also report what it spends itself, for example on a model provider, so that your budgets count it.
 

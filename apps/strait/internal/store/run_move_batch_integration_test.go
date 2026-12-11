@@ -21,6 +21,7 @@ import (
 func batchRun(t *testing.T, ctx context.Context, q *store.Queries, projectID string) (*domain.JobRun, int64) {
 	t.Helper()
 	run := executingRun(t, ctx, q, projectID)
+	testutil.MustRecordCall(t, ctx, q, run)
 	var generation int64
 	require.NoError(t, testDB.Pool.QueryRow(ctx,
 		`UPDATE runs SET ready_generation = ready_generation + 1 WHERE id = $1 RETURNING ready_generation`,

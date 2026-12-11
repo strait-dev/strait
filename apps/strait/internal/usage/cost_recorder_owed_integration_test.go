@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 	"strait/internal/usage"
 
 	"github.com/alicebob/miniredis/v2"
@@ -25,6 +26,7 @@ func TestRunCostRecorderSweepOwed(t *testing.T) {
 		t.Helper()
 		f := newBudgetFixture(t)
 		claim := f.claim(t)
+		testutil.MustRecordCall(t, ctx, q, &domain.JobRun{ID: claim.RunID, ProjectID: claim.ProjectID})
 		if workerMode {
 			_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET dispatch_mode = 'worker' WHERE id = $1`, claim.RunID)
 			require.NoError(t, err)

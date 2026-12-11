@@ -128,7 +128,7 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 		return nil, nil, err
 	}
 
-	if err := e.checkNotCanceled(tracedCtx, run); err != nil {
+	if err := e.recordCall(tracedCtx, run, store.CallPrimary); err != nil {
 		if errors.Is(err, domain.ErrRunCanceled) {
 			return nil, nil, err
 		}
@@ -138,6 +138,9 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 
 	result, err := dispatch.Call(tracedCtx, target, run.Payload, opts)
 	gotLastByte := time.Now()
+	if result.NotSent {
+		e.withdrawCall(tracedCtx, run, store.CallPrimary)
+	}
 
 	return result.Output, traceRecorder.executionTrace(gotLastByte), err
 }

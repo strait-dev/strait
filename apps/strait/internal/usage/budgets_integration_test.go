@@ -217,6 +217,7 @@ func TestBudgetsPostgres(t *testing.T) {
 		})
 		require.NoError(t, err)
 		claim := f.claim(t)
+		testutil.MustRecordCall(t, ctx, store.New(testDB.Pool), &domain.JobRun{ID: claim.RunID, ProjectID: claim.ProjectID})
 
 		_, err = reportCost(ctx, t, newPGBudgets(), claim, 51)
 		require.ErrorIs(t, err, usage.ErrBudgetExhausted)

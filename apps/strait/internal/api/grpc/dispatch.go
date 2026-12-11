@@ -52,6 +52,7 @@ type SecretDecryptor interface {
 
 type workerDispatchQueries interface {
 	CreateWorkerTask(context.Context, *domain.WorkerTask) error
+	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
 	MarkWorkerTaskResultReceived(context.Context, string) (bool, error)
 	UpdateWorkerTaskStatus(context.Context, string, domain.WorkerTaskStatus) error
 }
@@ -420,6 +421,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	}
 	if err != nil {
 		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		d.withdrawCall(ctx, run)
 		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
 		return nil, err
 	}
@@ -434,6 +436,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 		trace.Result = "assignment_queued"
 	case <-ctx.Done():
 		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		d.withdrawCall(ctx, run)
 		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
 		trace.Result = "send_cancelled"
 		return nil, ctx.Err()
@@ -449,6 +452,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 			// An assignment the replaced stream sent may still be answered on
 			// the new one. One it never sent cannot be.
 			if !handoff.sent(task.ID) && d.requeueSupersededTask(ctx, run, workerID, task.ID) {
+				d.withdrawCall(ctx, run)
 				// The reserved slot belonged to the replaced stream.
 				trace.Result = "stream_superseded"
 				return nil, ErrWorkerTaskRequeued
@@ -458,6 +462,9 @@ func (d *WorkerDispatcher) WorkerDispatch(
 			if !open {
 				// The worker's stream ended and the disconnect cleanup requeued the
 				// run. The slot belonged to that stream, so it is not credited.
+				if !handoff.sent(task.ID) {
+					d.withdrawCall(ctx, run)
+				}
 				trace.Result = "worker_disconnected"
 				return nil, ErrWorkerTaskRequeued
 			}
@@ -645,6 +652,18 @@ func (d *WorkerDispatcher) sendCancel(sendCh chan<- *workerv1.ServerMessage, run
 		return true
 	case <-timer.C:
 		return false
+	}
+}
+
+// withdrawCall takes back what the assignment record says of a call, for an assignment that never
+// reached the worker's stream, so the run is not charged for it.
+func (d *WorkerDispatcher) withdrawCall(ctx context.Context, run *domain.JobRun) {
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err == nil {
+		err = d.queries.WithdrawCall(context.WithoutCancel(ctx), scope, run.ID, run.ClaimGeneration, store.CallWorker)
+	}
+	if err != nil {
+		slog.Warn("worker dispatch: failed to withdraw a call that was not sent", "run_id", run.ID, "error", err)
 	}
 }
 

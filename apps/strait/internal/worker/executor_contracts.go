@@ -48,6 +48,8 @@ type ExecutorStore interface {
 	) (*domain.EndpointHealthScore, error)
 	CountExecutingRunsByOrg(ctx context.Context, orgID string) (int, error)
 	ListCanceledRunIDs(ctx context.Context, system store.SystemScope, runIDs []string) ([]string, error)
+	RecordCallSent(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) (bool, error)
+	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
 }
 
 type existingRunEnqueuer interface {

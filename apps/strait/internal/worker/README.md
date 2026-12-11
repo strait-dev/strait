@@ -94,9 +94,16 @@ Model: `specs/moves`.
 
 ### Cost settled inline or owed
 
-`costOwedBy` attaches the flat per-run cost (`domain.HTTPRunCostMicroUSD` or `WorkerRunCostMicroUSD`) to the
-final move. If no budget of the run's project or organization applies and the run holds no reservation, the
-move writes the ledger row and the day's meter itself and sets `CostOwed.Settled`; the executor remembers
+A run owes the flat per-run cost (`domain.HTTPRunCostMicroUSD` or `WorkerRunCostMicroUSD`) if a call of it
+went out, however it ends. Right before an HTTP call, `recordCall` records the call on the run's attempt
+(`store.RecordCallSent`, which also finds a run canceled since its claim); `withdrawCall` takes it back when
+`dispatch.Result.NotSent` says nothing was sent. In worker mode the task assignment records it
+(`CreateWorkerTask`) and `grpc.WorkerDispatcher` takes it back for an assignment that never reached the
+stream.
+
+The final move records the cost. If no budget of the run's project or organization applies and the run holds
+no reservation, the move writes the ledger row and the day's meter itself and sets `RunMove.Charge.Settled`;
+the executor remembers
 that (`noteCostSettled`) and `recordTerminalRunCost` skips the run. Otherwise the move writes a debt row, and
 `recordTerminalRunCost` records the cost off the completion path under a 30 s bound
 (`runCostTimeout`), tracked by `costRecordWG` so shutdown waits for it. A process killed in between leaves the

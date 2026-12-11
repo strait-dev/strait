@@ -192,6 +192,21 @@ func MustCreateRun(tb testing.TB, ctx context.Context, s store.Store, job *domai
 	return run
 }
 
+// MustRecordCall records that the claim of a running run sent its call, as the executor does right
+// before it. A run owes its cost only when it has such a record.
+func MustRecordCall(tb testing.TB, ctx context.Context, q *store.Queries, run *domain.JobRun) {
+	tb.Helper()
+
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		tb.Fatalf("NewProjectScope() error = %v", err)
+	}
+	recorded, err := q.RecordCallSent(ctx, scope, run.ID, run.ClaimGeneration, store.CallPrimary)
+	if err != nil || !recorded {
+		tb.Fatalf("RecordCallSent() = %t, error = %v", recorded, err)
+	}
+}
+
 // MustAwaitChild makes the waiting parent wait for the child, as an awaited
 // spawn does: an event wait of its own and a place in the count of them.
 func MustAwaitChild(tb testing.TB, ctx context.Context, q *store.Queries, parent *domain.JobRun, childID string) {

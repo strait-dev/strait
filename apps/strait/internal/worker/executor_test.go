@@ -46,6 +46,7 @@ type mockExecutorStore struct {
 	getEndpointHealthScoreFn func(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
 	claimHealthProbeFn       func(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
 	listCanceledFn           func(ctx context.Context, runIDs []string) ([]string, error)
+	recordCallSentFn         func(ctx context.Context, runID string, via orcstore.CallVia) (bool, error)
 	recordHealthResultErr    error
 
 	mu               sync.Mutex
@@ -124,6 +125,19 @@ func (m *mockExecutorStore) ListCanceledRunIDs(ctx context.Context, _ orcstore.S
 		return nil, nil
 	}
 	return m.listCanceledFn(ctx, runIDs)
+}
+
+// RecordCallSent finds no open attempt unless a test says otherwise, so the
+// executor reads listCanceledFn as it does for a run canceled since its claim.
+func (m *mockExecutorStore) RecordCallSent(ctx context.Context, _ orcstore.ProjectScope, runID string, _ int64, via orcstore.CallVia) (bool, error) {
+	if m.recordCallSentFn == nil {
+		return false, nil
+	}
+	return m.recordCallSentFn(ctx, runID, via)
+}
+
+func (m *mockExecutorStore) WithdrawCall(context.Context, orcstore.ProjectScope, string, int64, orcstore.CallVia) error {
+	return nil
 }
 
 func (m *mockExecutorStore) UpdateHeartbeat(ctx context.Context, id string) error {

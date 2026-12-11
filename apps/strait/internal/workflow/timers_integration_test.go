@@ -661,6 +661,9 @@ func TestTimerDriver(t *testing.T) {
 			seeded.ExecutionMode = tc.mode
 			require.NoError(t, s.queries.CreateRun(ctx, seeded))
 			id := seeded.ID
+			if tc.from == domain.RunStateRunning {
+				testutil.MustRecordCall(t, ctx, s.queries, seeded)
+			}
 			_, err = s.db.Pool.Exec(ctx,
 				`INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('run_deadline', $1, $2, now())`, id, s.project)
 			require.NoError(t, err)

@@ -60,6 +60,7 @@ func TestRUNS146_RunsEndedByTheSDKAreCharged(t *testing.T) {
 			job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
 			status := domain.RunStateRunning
 			run := testutil.MustCreateRun(t, ctx, api.admin, job, &testutil.RunOpts{Status: &status})
+			testutil.MustRecordCall(t, ctx, api.admin, run)
 			return projectID, run, func() *httptest.ResponseRecorder {
 				w := httptest.NewRecorder()
 				api.srv.ServeHTTP(w, sdkRequest(t, http.MethodPost, "/sdk/v1/runs/"+run.ID+endpoint.path, run.ID, endpoint.body))
@@ -128,6 +129,7 @@ func TestRUNS146_RunsCanceledThroughTheAPIAreCharged(t *testing.T) {
 			run := testutil.MustCreateRun(t, ctx, api.admin, job, &testutil.RunOpts{Status: &queued})
 			require.NoError(t, api.admin.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning,
 				map[string]any{"started_at": time.Now()}))
+			testutil.MustRecordCall(t, ctx, api.admin, run)
 
 			w := cancel.call(projectID, run.ID)
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())

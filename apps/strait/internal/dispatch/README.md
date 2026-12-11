@@ -27,6 +27,9 @@ Errors, tested with `errors.Is` and `errors.As`:
 | `ErrBadResult` | The output does not match the result schema. It is not returned. |
 | `SetupError` | The call could not be built, so nothing was sent. It never counts against the target. |
 
+`Call` sets `Result.NotSent` for the three errors that say nothing was sent (`ErrTargetBlocked`,
+`ErrNoWorkerAvailable`, `SetupError`), so the executor does not record a call that was never made.
+
 ## Hides
 
 The header names, what a call signs, the run token format, redirect handling, the size limits,

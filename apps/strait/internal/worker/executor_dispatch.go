@@ -215,7 +215,7 @@ func (e *Executor) tryFallbackDispatch(
 	if err != nil {
 		return fallbackAttempt{err: errors.Join(primaryErr, err)}
 	}
-	if err := e.checkNotCanceled(fallbackCtx, run); err != nil {
+	if err := e.recordCall(fallbackCtx, run, store.CallFallback); err != nil {
 		if errors.Is(err, domain.ErrRunCanceled) {
 			return fallbackAttempt{err: err}
 		}
@@ -224,6 +224,9 @@ func (e *Executor) tryFallbackDispatch(
 		return fallbackAttempt{}
 	}
 	result, err := dispatch.Fallback(fallbackCtx, target, run.Payload, opts, primaryErr)
+	if result.NotSent {
+		e.withdrawCall(fallbackCtx, run, store.CallFallback)
+	}
 	if err != nil {
 		return fallbackAttempt{err: err, timedOut: result.AttemptExpired}
 	}

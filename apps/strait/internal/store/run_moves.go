@@ -29,8 +29,7 @@ func (a *sqlArgs) add(value any) string {
 
 // runStatusColumns are the fields a status change may write, by the column they write. A field
 // with no column adds to another or to the statement: next_retry_before_expiry holds the wake
-// time of next_retry_at at or before the run's expiry while that is ahead, for a move of one run,
-// and no_call says the claim the move ends made no call, so it is not charged (runChargeEffect).
+// time of next_retry_at at or before the run's expiry while that is ahead, for a move of one run.
 // The heartbeat belongs to the attempt, not to the run, so a status change ignores it.
 var runStatusColumns = map[string]string{
 	"attempt":                  "attempt",
@@ -45,7 +44,6 @@ var runStatusColumns = map[string]string{
 	"heartbeat_at":             "",
 	"next_retry_at":            "next_retry_at",
 	"next_retry_before_expiry": "",
-	runFieldNoCall:             "",
 	"expires_at":               "expires_at",
 	"dispatch_trace":           "dispatch_trace",
 	"workflow_step_run_id":     "workflow_step_run_id",
@@ -229,8 +227,7 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 		"\n\tRETURNING old.state AS from_state, r.*\n)")
 	effects := RunMoveEffects(RunNoLease)
 	if to.IsFinal() {
-		noCall, _ := fields[runFieldNoCall].(bool)
-		effects += ",\n" + runChargeEffect("moved m", args.add(noCall)+"::boolean")
+		effects += ",\n" + runChargeEffect("moved m")
 	}
 	query := "WITH " + strings.Join(with, ",\n") + effects + "\nSELECT count(*) FROM moved"
 
@@ -443,7 +440,7 @@ func quietMoveRunsSQL(candidates, set, result string, before ...string) string {
 func buildMoveRunsSQL(endsChildren bool, candidates, fence, set, result, late string, before ...string) string {
 	effects := RunMoveEffects(RunNoLease)
 	if endsChildren {
-		effects += ",\n" + runChargeEffect("moved m", "false")
+		effects += ",\n" + runChargeEffect("moved m")
 	}
 	return buildMoveRunsSQLWith(effects, endsChildren, candidates, fence, set, result, late, before...)
 }

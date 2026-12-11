@@ -10,14 +10,15 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-// A run owes the flat compute cost of its dispatch mode once, when it ends, if a claim of it got
-// as far as a call. The statement that ends a run records that cost itself (runChargeEffect), so
+// A run owes the flat compute cost of its dispatch mode once, when it ends, if it made a call,
+// however it ends. The statement that ends a run records that cost itself (runChargeEffect), so
 // no mover can end a run and leave it out. Every statement that can move a run into a final state
 // carries the effect: a move of one run, a batch of moves and every set cancel.
 //
-// An attempt made no call when it ended canceled (a snooze, a hand back to the queue, a claim a
-// budget held), and the attempt of the ending claim made none when the run ends system_error or
-// the move says no_call. The calls of the run's other attempts still count.
+// Whether a call was made is a fact the sender records, not one read off the way the run ended:
+// right before a call it sets target on the open attempt (RecordCallSent, and CreateWorkerTask
+// for a worker), and it takes that back when the call was refused before anything was sent
+// (WithdrawCall). A cancel or a reaper that ends the run reads it from the attempt.
 
 // RunCharge says what a move that ended a run left to be done about its cost.
 type RunCharge struct {
@@ -26,12 +27,72 @@ type RunCharge struct {
 	Settled bool
 }
 
-// runFieldNoCall is the move field a mover sets when the claim it ends was stopped before its
-// call, as a run a cost budget refuses is.
-const runFieldNoCall = "no_call"
+// CallVia names which call of an attempt was sent.
+type CallVia string
+
+// The calls an attempt can make.
+const (
+	CallPrimary  CallVia = "http"
+	CallFallback CallVia = "fallback"
+	CallWorker   CallVia = "worker"
+)
+
+// callMark is the target of an attempt whose claim sent a call. The claim keeps one that was
+// refused from taking back what another call or an earlier claim recorded.
+func callMark(via CallVia, claim int64) string {
+	return string(via) + ":" + strconv.FormatInt(claim, 10)
+}
+
+// RecordCallSent records on the open attempt of a run that a call of this claim is about to go
+// out, which is what makes the run owe its cost. It reports false when no open attempt took the
+// record: the run was canceled or ended since the claim. A cancel that is committing holds the
+// attempt, so the record waits for it and then finds the attempt closed; a cancel that comes after
+// the record reads it from the attempt it closes.
+func (q *Queries) RecordCallSent(ctx context.Context, scope ProjectScope, runID string, claim int64, via CallVia) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecordCallSent")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("record call sent: %w", err)
+	}
+	tag, err := q.db.Exec(ctx, `
+		UPDATE run_attempts a SET target = COALESCE(a.target, $3::text)
+		FROM runs r
+		WHERE r.id = $2::uuid AND r.project_id = $1::uuid AND r.state <> 'canceled'
+		  AND a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL`,
+		projectID, runID, callMark(via, claim))
+	if err != nil {
+		return false, fmt.Errorf("record call sent: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// WithdrawCall takes back what RecordCallSent or CreateWorkerTask recorded for a call that was
+// refused before anything was sent. It removes only what that call of that claim recorded.
+func (q *Queries) WithdrawCall(ctx context.Context, scope ProjectScope, runID string, claim int64, via CallVia) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.WithdrawCall")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("withdraw call: %w", err)
+	}
+	_, err = q.db.Exec(ctx, `
+		UPDATE run_attempts a SET target = NULL
+		FROM runs r
+		WHERE r.id = $2::uuid AND r.project_id = $1::uuid
+		  AND a.run_id = r.id AND a.attempt_number = r.attempt AND a.target = $3::text`,
+		projectID, runID, callMark(via, claim))
+	if err != nil {
+		return fmt.Errorf("withdraw call: %w", err)
+	}
+	return nil
+}
 
 // runChargeEffect writes the cost of the runs of moved that ended and made a call. source selects
-// them from moved as m, and noCall is an SQL condition that the ending claim of m made no call.
+// them from moved as m. The attempt a statement closes is read from run_attempt_close, which
+// returns it as it is now, with a call recorded after the statement's snapshot.
 //
 // A run that no budget of its project, its organization or its job can apply to, and that holds
 // no reservation, has its ledger row and its day's meter written here: the cost commits with the
@@ -44,7 +105,7 @@ const runFieldNoCall = "no_call"
 // Every other run that owes a cost, and a cost row already in the ledger, leaves the debt row,
 // which the recorder settles after the commit. The meters of one statement are written in key
 // order so that concurrent batches cannot deadlock on them.
-func runChargeEffect(source, noCall string) string {
+func runChargeEffect(source string) string {
 	worker := "m.dispatch_mode = '" + string(domain.ExecutionModeWorker) + "'"
 	return `run_charged AS (
 	SELECT m.id, m.project_id, m.environment_id, m.definition_id, ` + worker + ` AS worker_mode,
@@ -52,11 +113,8 @@ func runChargeEffect(source, noCall string) string {
 		` ELSE ` + strconv.FormatInt(domain.HTTPRunCostMicroUSD, 10) + ` END::bigint AS amount
 	FROM ` + source + `
 	WHERE m.state NOT IN ` + runUnfinishedStates + `
-	  AND EXISTS (
-		SELECT 1 FROM run_attempts a
-		WHERE a.run_id = m.id AND a.outcome IS DISTINCT FROM 'canceled'
-		  AND NOT ((m.failure_reason IS NOT DISTINCT FROM '` + string(domain.FailureReasonSystemError) + `' OR ` + noCall + `)
-		           AND a.attempt_number = m.attempt AND a.started_at IS NOT DISTINCT FROM m.started_at))
+	  AND (m.id IN (SELECT c.run_id FROM run_attempt_close c WHERE c.target IS NOT NULL)
+	       OR EXISTS (SELECT 1 FROM run_attempts a WHERE a.run_id = m.id AND a.target IS NOT NULL))
 ),
 run_costs AS (
 	INSERT INTO billing_cost_events (
@@ -91,8 +149,8 @@ run_owed AS (
 )`
 }
 
-// RecordUncalledClaim records that the claim of a run just paused was stopped before its call, so
-// the run is not charged for it. The claim's attempt ends canceled, as a snooze's does. A run
+// RecordUncalledClaim records that the claim of a run just paused was stopped before its call.
+// The claim's attempt ends canceled, as a snooze's does, so it does not count as a start. A run
 // that starts again an attempt which had made a call keeps it. The run loses its start deadline:
 // with its only attempt canceled it counts as never started, and it would expire once released.
 func (q *Queries) RecordUncalledClaim(ctx context.Context, scope ProjectScope, runID string) error {

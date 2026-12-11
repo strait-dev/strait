@@ -135,6 +135,7 @@ run_attempt_close AS (
 		error = CASE WHEN o.outcome IN ('failed', 'timed_out') THEN o.error END
 	FROM run_closing o
 	WHERE a.run_id = o.id AND a.outcome IS NULL
+	RETURNING a.run_id, a.target
 )`
 
 // A slot has no lease of its own: it lives as long as its run is running, and a lost claim frees

@@ -48,6 +48,10 @@ type Result struct {
 	WorkerTask any
 	// AttemptExpired reports that the attempt time ran out.
 	AttemptExpired bool
+	// NotSent reports that the call was refused before anything was sent: it
+	// could not be built, the SSRF guard blocked the target, or no worker was
+	// there to take it. Call sets it.
+	NotSent bool
 }
 
 // Target is one place customer code runs.
@@ -62,7 +66,7 @@ type Target interface {
 // output the result schema does not accept.
 func Call(ctx context.Context, target Target, payload []byte, opts Options) (Result, error) {
 	if opts.Key == "" {
-		return Result{}, &SetupError{Permanent: true, Err: ErrMissingKey}
+		return Result{NotSent: true}, &SetupError{Permanent: true, Err: ErrMissingKey}
 	}
 
 	attemptCtx, cancel := attemptContext(ctx, opts)
@@ -70,6 +74,7 @@ func Call(ctx context.Context, target Target, payload []byte, opts Options) (Res
 
 	result, err := target.Send(attemptCtx, payload, opts)
 	result.AttemptExpired = errors.Is(attemptCtx.Err(), context.DeadlineExceeded)
+	result.NotSent = refusedBeforeSend(err)
 	if err != nil {
 		result.Output = nil
 		if result.AttemptExpired && !errors.Is(err, ErrCallTimedOut) {
@@ -100,6 +105,12 @@ func Fallback(ctx context.Context, target Target, payload []byte, opts Options, 
 		fmt.Errorf("primary dispatch failed: %w", primaryErr),
 		fmt.Errorf("fallback dispatch failed: %w", err),
 	)
+}
+
+// refusedBeforeSend reports an error of Target.Send that says nothing was sent.
+func refusedBeforeSend(err error) bool {
+	var setupErr *SetupError
+	return errors.As(err, &setupErr) || errors.Is(err, ErrTargetBlocked) || errors.Is(err, ErrNoWorkerAvailable)
 }
 
 func attemptContext(ctx context.Context, opts Options) (context.Context, context.CancelFunc) {

@@ -79,7 +79,6 @@ var runMoveFields = map[string]int32{
 	"dispatch_trace": 64,
 	"failure_reason": 0,
 	"heartbeat_at":   0,
-	runFieldNoCall:   0,
 }
 
 // MoveRuns applies a batch of moves and returns one result per move, in order: nil for a move
@@ -256,7 +255,7 @@ const (
 		ord int, run_id uuid, from_state text, to_state text, claim bigint, check_silence boolean,
 		last_beat timestamptz, mask int, attempt int, result jsonb, error text, failure_reason text,
 		started_at timestamptz, finished_at timestamptz, next_retry_in double precision, dispatch_trace jsonb,
-		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text, no_call boolean)
+		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text)
 )`
 
 	runBatchCandidates = `SELECT r.id, i.* FROM runs r
@@ -343,7 +342,7 @@ var runBatchStatements = func() (statements [runBatchDeliveries | runBatchCircui
 		}
 		owed := "false"
 		if shape&runBatchEndings != 0 {
-			effects.WriteString(",\n" + runChargeEffect("moved m JOIN candidates c ON c.id = m.id", "c.no_call"))
+			effects.WriteString(",\n" + runChargeEffect("moved m JOIN candidates c ON c.id = m.id"))
 			owed = "EXISTS (SELECT 1 FROM run_owed o WHERE o.run_id = m.id)"
 		}
 		if shape&runBatchCircuits != 0 {
@@ -460,7 +459,6 @@ type runMoveJSON struct {
 	ToQueued      bool            `json:"to_queued"`
 	Releases      bool            `json:"releases"`
 	Circuit       string          `json:"circuit,omitempty"`
-	NoCall        bool            `json:"no_call"`
 }
 
 // moveRunRound moves rows that each name another run, and sets the result of the refused ones.
@@ -479,7 +477,6 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 			ToQueued: move.To == domain.RunStateQueued, Releases: releasesRunClaim(move.To),
 			Circuit: move.ClosedCircuit,
 		}
-		input[i].NoCall, _ = move.Fields[runFieldNoCall].(bool)
 		if move.Silence != nil {
 			input[i].CheckSilence, input[i].LastBeat = true, move.Silence.LastBeat
 		}

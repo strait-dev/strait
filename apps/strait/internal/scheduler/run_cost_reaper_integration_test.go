@@ -27,6 +27,7 @@ func TestIntegration_ReaperRecordsRunCost(t *testing.T) {
 		run := &domain.JobRun{ID: intNewID(), JobID: job.ID, ProjectID: job.ProjectID}
 		require.NoError(t, q.Enqueue(ctx, run))
 		require.Len(t, intClaimRuns(t, ctx, q, 1), 1)
+		testutil.MustRecordCall(t, ctx, st, run)
 		intAgeAttempt(t, ctx, run.ID, time.Now().Add(-10*time.Minute))
 
 		reaper := scheduler.NewReaper(st, time.Minute, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil)
