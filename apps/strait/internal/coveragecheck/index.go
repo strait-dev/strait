@@ -157,20 +157,20 @@ func checkIndex(path string, d *indexDoc, matrices []*Matrix) []Problem {
 	listed := map[string]bool{}
 	for _, row := range d.Matrices {
 		if listed[row.File] {
-			problems = append(problems, Problem{Rule: RuleIndex, File: path, Line: row.Line, Message: fmt.Sprintf("%s is listed twice", row.File)})
+			problems = append(problems, Problem{Rule: RuleIndex, File: path, Line: row.Line, Message: row.File + " is listed twice"})
 			continue
 		}
 		listed[row.File] = true
 		m, ok := byName[row.File]
 		if !ok {
-			problems = append(problems, Problem{Rule: RuleIndex, File: path, Line: row.Line, Message: fmt.Sprintf("%s.md is listed but the file does not exist", row.File)})
+			problems = append(problems, Problem{Rule: RuleIndex, File: path, Line: row.Line, Message: row.File + ".md is listed but the file does not exist"})
 			continue
 		}
 		problems = append(problems, compareIndexRow(path, row, m)...)
 	}
 	for _, m := range matrices {
 		if !listed[m.Name] {
-			problems = append(problems, Problem{Rule: RuleIndex, File: path, Message: fmt.Sprintf("%s.md is not listed in the index", m.Name)})
+			problems = append(problems, Problem{Rule: RuleIndex, File: path, Message: m.Name + ".md is not listed in the index"})
 		}
 	}
 	problems = append(problems, compareTotals(path, d, matrices)...)

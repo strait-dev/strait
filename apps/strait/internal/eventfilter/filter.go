@@ -3,6 +3,7 @@ package eventfilter
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -135,7 +136,7 @@ func validateFilterExpr(expr FilterExpr) error {
 
 func validatePath(path string) error {
 	if path == "" {
-		return fmt.Errorf("filter path is required")
+		return errors.New("filter path is required")
 	}
 	if len(path) > maxFilterPathLength {
 		return fmt.Errorf("filter path exceeds %d bytes", maxFilterPathLength)

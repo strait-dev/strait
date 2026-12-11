@@ -2815,7 +2815,7 @@ func TestProcessBatch_BatchByURL_StoreError(t *testing.T) {
 
 	ms := &mockDeliveryStore{
 		listPendingFn: func(_ context.Context) ([]domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("db connection lost")
+			return nil, errors.New("db connection lost")
 		},
 	}
 
@@ -3900,7 +3900,7 @@ type fakeSecretDecryptor struct {
 
 func (f fakeSecretDecryptor) Decrypt(ciphertext []byte) ([]byte, error) {
 	if !bytes.HasPrefix(ciphertext, []byte(f.prefix)) {
-		return nil, fmt.Errorf("not encrypted")
+		return nil, errors.New("not encrypted")
 	}
 	return ciphertext[len(f.prefix):], nil
 }
@@ -4113,7 +4113,7 @@ func TestAttemptDelivery_WithSubscriptionID_SecretsLookupError_EVT118(t *testing
 
 	ms := &mockDeliveryStore{
 		getSecretsFn: func(_ context.Context, _ string) (string, string, *time.Time, error) {
-			return "", "", nil, fmt.Errorf("secrets store unavailable")
+			return "", "", nil, errors.New("secrets store unavailable")
 		},
 	}
 	now := time.Now().Add(-time.Second)

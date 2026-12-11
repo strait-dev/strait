@@ -1,7 +1,7 @@
 package errors
 
 import (
-	"fmt"
+	"errors"
 	"strings"
 	"testing"
 
@@ -23,7 +23,7 @@ func TestError_NullByteInMessage_DOM090(t *testing.T) {
 func TestError_DeepWrapping(t *testing.T) {
 	t.Parallel()
 
-	base := fmt.Errorf("base")
+	base := errors.New("base")
 	err := base
 	for range 1000 {
 		err = Wrap(err, "layer")
@@ -88,7 +88,7 @@ func FuzzErrorMessage_DOM091(f *testing.F) {
 		require.Error(t, err)
 		_ = err.Error()
 
-		base := fmt.Errorf("base")
+		base := errors.New("base")
 		wrapped := Wrap(base, msg)
 		require.Error(t, wrapped)
 		_ = wrapped.Error()

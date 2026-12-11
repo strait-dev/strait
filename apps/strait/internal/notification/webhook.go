@@ -87,7 +87,7 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 		return fmt.Errorf("parse webhook config: %w", err)
 	}
 	if cfg.URL == "" {
-		return fmt.Errorf("webhook url is empty")
+		return errors.New("webhook url is empty")
 	}
 	if err := w.guard.Validate(ctx, cfg.URL); err != nil {
 		return fmt.Errorf("webhook url rejected: %w", err)

@@ -5,6 +5,7 @@ package record
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"strait/internal/domain"
@@ -65,7 +66,7 @@ func New(s Store) *Log {
 func (l *Log) Append(ctx context.Context, scope store.ProjectScope, entries ...*domain.AuditEvent) error {
 	for _, ev := range entries {
 		if ev == nil {
-			return fmt.Errorf("record append: entry is nil")
+			return errors.New("record append: entry is nil")
 		}
 		if err := scope.Stamp(&ev.ProjectID); err != nil {
 			return fmt.Errorf("record append: %w", err)

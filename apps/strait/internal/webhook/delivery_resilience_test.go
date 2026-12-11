@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -192,7 +193,7 @@ func TestWebhookResilience_ResponseBomb_EVT106(t *testing.T) {
 	// Serve 10 MB of zeros as the response body.
 	const bombSize = 10 * 1024 * 1024
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", fmt.Sprintf("%d", bombSize))
+		w.Header().Set("Content-Length", strconv.Itoa(bombSize))
 		w.WriteHeader(http.StatusOK)
 		// Write in chunks to avoid buffering the entire thing.
 		chunk := make([]byte, 32*1024)

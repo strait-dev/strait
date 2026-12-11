@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"strconv"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func adversarialHMACSHA256(secret string, body []byte) string {
 
 // adversarialStripeSignature is a test helper that computes a Stripe-format signature header.
 func adversarialStripeSignature(secret string, body []byte, ts int64) string {
-	tsStr := fmt.Sprintf("%d", ts)
+	tsStr := strconv.FormatInt(ts, 10)
 	payload := append([]byte(tsStr+"."), body...)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(payload)

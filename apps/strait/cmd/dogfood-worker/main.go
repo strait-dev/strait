@@ -65,10 +65,10 @@ func loadConfig() (config, error) {
 		WorkDelay:         envDuration("DOGFOOD_WORKER_DELAY", 100*time.Millisecond),
 	}
 	if cfg.APIKey == "" {
-		return cfg, fmt.Errorf("DOGFOOD_WORKER_API_KEY is required")
+		return cfg, errors.New("DOGFOOD_WORKER_API_KEY is required")
 	}
 	if cfg.Slots <= 0 {
-		return cfg, fmt.Errorf("DOGFOOD_WORKER_SLOTS must be greater than zero")
+		return cfg, errors.New("DOGFOOD_WORKER_SLOTS must be greater than zero")
 	}
 	if raw := strings.TrimSpace(os.Getenv("DOGFOOD_WORKER_JOB_SLUGS")); raw != "" {
 		for part := range strings.SplitSeq(raw, ",") {

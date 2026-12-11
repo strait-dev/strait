@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 	"unicode"
 )
@@ -56,7 +57,7 @@ func ExportCSV(ctx context.Context, store CostStore, orgID string, period Export
 		row := []string{
 			r.PeriodDate.Format("2006-01-02"),
 			escapeCSVFormulaCell(r.ProjectID),
-			fmt.Sprintf("%d", r.RunsCount),
+			strconv.FormatInt(r.RunsCount, 10),
 			microToUSDString(r.ComputeCostMicro),
 			microToUSDString(r.ComputeCostMicro),
 			microToUSDString(r.ReportedCostMicro),

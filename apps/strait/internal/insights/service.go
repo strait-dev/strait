@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -72,10 +73,10 @@ func (s *Service) GetAnomalyConfig(ctx context.Context, orgID string) (*AnomalyC
 // org has.
 func (s *Service) SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64, minAmountMicroUSD *int64) error {
 	if warning <= 1.0 {
-		return fmt.Errorf("warning_threshold must be greater than 1.0")
+		return errors.New("warning_threshold must be greater than 1.0")
 	}
 	if critical <= warning {
-		return fmt.Errorf("critical_threshold must be greater than warning_threshold")
+		return errors.New("critical_threshold must be greater than warning_threshold")
 	}
 	if minAmountMicroUSD != nil && (*minAmountMicroUSD < 0 || *minAmountMicroUSD > MaxAnomalyMinAmountMicroUSD) {
 		return fmt.Errorf("min_amount_microusd must be between 0 and %d", MaxAnomalyMinAmountMicroUSD)

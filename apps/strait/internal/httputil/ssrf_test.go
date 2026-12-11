@@ -2,6 +2,7 @@ package httputil
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -157,7 +158,7 @@ func TestSanitizeHTTPClientError_RemovesURLSecrets(t *testing.T) {
 	err := &url.Error{
 		Op:  "Post",
 		URL: "https://user:pass@hooks.example.com/private/path?token=secret#frag",
-		Err: fmt.Errorf("dial tcp: lookup failed"),
+		Err: errors.New("dial tcp: lookup failed"),
 	}
 
 	got := SanitizeHTTPClientError(err)
@@ -179,7 +180,7 @@ func TestSanitizeHTTPClientError_RemovesNestedURLSecrets(t *testing.T) {
 		Err: &url.Error{
 			Op:  "Get",
 			URL: "https://user:pass@internal.example.com/redirect?inner=secret",
-			Err: fmt.Errorf("redirect blocked"),
+			Err: errors.New("redirect blocked"),
 		},
 	}
 

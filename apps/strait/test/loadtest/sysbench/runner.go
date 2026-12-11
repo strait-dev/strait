@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -369,7 +370,7 @@ func (e *env) attack(targets []target, perSecond int, duration time.Duration, na
 	for r := range attacker.Attack(targeter, pacer, duration, name) {
 		metrics.Add(r)
 		out.Requests++
-		out.Codes[fmt.Sprintf("%d", r.Code)]++
+		out.Codes[strconv.FormatUint(uint64(r.Code), 10)]++
 		if r.Code != http.StatusCreated && r.Code != http.StatusOK {
 			if out.FirstRefusal == "" {
 				out.FirstRefusal = fmt.Sprintf("%d %s", r.Code, truncate(r.Body, 300))

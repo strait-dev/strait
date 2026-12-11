@@ -2,7 +2,7 @@ package telemetry
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -271,16 +271,16 @@ func loadGrafanaDashboard(t *testing.T, path string) grafanaDashboardDoc {
 
 func validatePromQLShape(expr string) error {
 	if regexp.MustCompile(`\b(rate|increase)\s*\([^)]*\)\s+by\s*\(`).MatchString(expr) {
-		return fmt.Errorf("aggregation must wrap range functions, e.g. sum by (...) (rate(metric[window]))")
+		return errors.New("aggregation must wrap range functions, e.g. sum by (...) (rate(metric[window]))")
 	}
 	if !balancedPromQLDelimiters(expr, '(', ')') {
-		return fmt.Errorf("unbalanced parentheses")
+		return errors.New("unbalanced parentheses")
 	}
 	if !balancedPromQLDelimiters(expr, '[', ']') {
-		return fmt.Errorf("unbalanced range selector brackets")
+		return errors.New("unbalanced range selector brackets")
 	}
 	if strings.Count(expr, "\"")%2 != 0 {
-		return fmt.Errorf("unbalanced quotes")
+		return errors.New("unbalanced quotes")
 	}
 	return nil
 }

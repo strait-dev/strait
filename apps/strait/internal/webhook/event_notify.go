@@ -533,7 +533,7 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 		if n.circuitBreaker != nil {
 			n.circuitBreaker.RecordFailure(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		}
-		errMsg := fmt.Sprintf("http request: %s", sanitizeHTTPClientError(err))
+		errMsg := "http request: " + sanitizeHTTPClientError(err)
 		for i := range deliveries {
 			n.recordFailure(ctx, &deliveries[i], now, true, errMsg)
 		}
@@ -1087,7 +1087,7 @@ func (n *DeliveryWorker) executeDeliveryRequest(
 	if n.circuitBreaker != nil {
 		n.circuitBreaker.RecordFailure(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 	}
-	errMsg := fmt.Sprintf("http request: %s", sanitizeHTTPClientError(err))
+	errMsg := "http request: " + sanitizeHTTPClientError(err)
 	n.recordFailure(ctx, d, now, true, errMsg)
 	span.SetStatus(codes.Error, errMsg)
 	return nil, false
@@ -1293,7 +1293,7 @@ func captureWebhookDeadLetter(ctx context.Context, d *domain.WebhookDelivery, re
 	capture := func(hub *sentry.Hub) {
 		hub.WithScope(func(scope *sentry.Scope) {
 			applyWebhookDeadLetterSentryScope(scope, d, retryable, errMsg)
-			hub.CaptureMessage(fmt.Sprintf("webhook delivery dead-lettered: %s", errMsg))
+			hub.CaptureMessage("webhook delivery dead-lettered: " + errMsg)
 		})
 	}
 	if hub := sentry.GetHubFromContext(ctx); hub != nil {

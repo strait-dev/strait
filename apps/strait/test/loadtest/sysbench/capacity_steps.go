@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -117,7 +118,7 @@ func (c *cell) jobLoadSeen(targets []target, obs seen) stepFunc {
 // codeOf is the status code a failed call carries, "0" for a transport error.
 func codeOf(err error) string {
 	if refused, ok := errors.AsType[*statusError](err); ok {
-		return fmt.Sprintf("%d", refused.Status)
+		return strconv.Itoa(refused.Status)
 	}
 	return "0"
 }

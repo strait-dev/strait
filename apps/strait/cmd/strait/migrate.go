@@ -44,7 +44,7 @@ func newMigrateCreateCommand() *cobra.Command {
 		RunE: func(_ *cobra.Command, args []string) error {
 			name := sanitizeMigrationName(args[0])
 			if name == "" {
-				return fmt.Errorf("migration name must contain alphanumeric characters")
+				return errors.New("migration name must contain alphanumeric characters")
 			}
 
 			next, err := nextMigrationVersion("migrations")
@@ -175,7 +175,7 @@ func newMigrateStatusCommand() *cobra.Command {
 func openMigratorFromEnv(ctx context.Context) (*migrate.Migrate, error) {
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
-		return nil, fmt.Errorf("DATABASE_URL is required")
+		return nil, errors.New("DATABASE_URL is required")
 	}
 	allowInsecureLocal, _ := strconv.ParseBool(os.Getenv("DATABASE_ALLOW_INSECURE_LOCAL"))
 	if err := validateMigrationDatabaseURL(databaseURL, os.Getenv("STRAIT_ENV"), allowInsecureLocal); err != nil {
@@ -231,7 +231,7 @@ func parsePositiveInt(raw string) (int, error) {
 		return 0, fmt.Errorf("invalid number %q", raw)
 	}
 	if n <= 0 {
-		return 0, fmt.Errorf("number must be positive")
+		return 0, errors.New("number must be positive")
 	}
 	return n, nil
 }

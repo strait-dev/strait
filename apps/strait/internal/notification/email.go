@@ -3,6 +3,7 @@ package notification
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -39,7 +40,7 @@ type EmailSender struct {
 // client is not configured.
 func NewEmailSender(client EmailClient, fromEmail string) (*EmailSender, error) {
 	if client == nil {
-		return nil, fmt.Errorf("email client is required")
+		return nil, errors.New("email client is required")
 	}
 	return NewEmailSenderWithClient(client, fromEmail), nil
 }
@@ -59,21 +60,21 @@ type emailConfig struct {
 
 func (e *EmailSender) Send(ctx context.Context, channel *domain.NotificationChannel, delivery *domain.NotificationDelivery) error {
 	if e == nil || e.client == nil {
-		return fmt.Errorf("email sender is not configured")
+		return errors.New("email sender is not configured")
 	}
 	if strings.TrimSpace(e.fromEmail) == "" {
-		return fmt.Errorf("email from address is not configured: set RESEND_FROM_EMAIL")
+		return errors.New("email from address is not configured: set RESEND_FROM_EMAIL")
 	}
 	var cfg emailConfig
 	if err := json.Unmarshal(channel.Config, &cfg); err != nil {
 		return fmt.Errorf("parse email config: %w", err)
 	}
 	if cfg.To == "" {
-		return fmt.Errorf("email recipient address is empty")
+		return errors.New("email recipient address is empty")
 	}
 
 	if strings.ContainsAny(cfg.To, "\r\n") {
-		return fmt.Errorf("email recipient address contains a line break")
+		return errors.New("email recipient address contains a line break")
 	}
 
 	msg := emailMessageForEvent([]string{cfg.To}, e.fromEmail, delivery.ID, delivery.EventType, delivery.Payload)

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
 	"math"
@@ -44,14 +45,14 @@ func ValidateSignature(algorithm, secret string, body []byte, headerValue string
 func validateHMACSHA256(secret string, body []byte, headerValue string) error {
 	expected, found := strings.CutPrefix(headerValue, "sha256=")
 	if !found {
-		return fmt.Errorf("invalid hmac-sha256 header format: missing sha256= prefix")
+		return errors.New("invalid hmac-sha256 header format: missing sha256= prefix")
 	}
 
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
 
 	if !equalHMACHexString(expected, mac.Sum(nil)) {
-		return fmt.Errorf("hmac-sha256 signature mismatch")
+		return errors.New("hmac-sha256 signature mismatch")
 	}
 	return nil
 }
@@ -116,7 +117,7 @@ func validateStripeV1At(now time.Time, secret string, body []byte, headerValue s
 	}
 
 	if ts == "" || firstSignature == "" {
-		return fmt.Errorf("invalid stripe-v1 header: missing t or v1 components")
+		return errors.New("invalid stripe-v1 header: missing t or v1 components")
 	}
 
 	// Check timestamp freshness (5-minute tolerance).
@@ -144,7 +145,7 @@ func validateStripeV1At(now time.Time, secret string, body []byte, headerValue s
 			return nil
 		}
 	}
-	return fmt.Errorf("stripe-v1 signature mismatch")
+	return errors.New("stripe-v1 signature mismatch")
 }
 
 // validateGitHubSHA256 checks a GitHub X-Hub-Signature-256 header (sha256=<hex>).

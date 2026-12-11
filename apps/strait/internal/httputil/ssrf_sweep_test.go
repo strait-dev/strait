@@ -59,7 +59,7 @@ func withSweepDNS(t *testing.T, answers map[string][]string) {
 		if a, ok := answers[host]; ok {
 			return a, nil
 		}
-		return nil, fmt.Errorf("no such host")
+		return nil, errors.New("no such host")
 	})
 	t.Cleanup(restore)
 }

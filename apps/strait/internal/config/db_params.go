@@ -1,8 +1,6 @@
 package config
 
-import (
-	"fmt"
-)
+import "strconv"
 
 // ApplyDBRuntimeParams writes Postgres runtime parameters (statement_timeout,
 // idle_in_transaction_session_timeout, lock_timeout) derived from cfg into
@@ -17,12 +15,12 @@ func ApplyDBRuntimeParams(params map[string]string, cfg *Config) {
 		return
 	}
 	if cfg.DBStatementTimeout > 0 {
-		params["statement_timeout"] = fmt.Sprintf("%d", cfg.DBStatementTimeout.Milliseconds())
+		params["statement_timeout"] = strconv.FormatInt(cfg.DBStatementTimeout.Milliseconds(), 10)
 	}
 	if cfg.DBIdleInTransactionTimeout > 0 {
-		params["idle_in_transaction_session_timeout"] = fmt.Sprintf("%d", cfg.DBIdleInTransactionTimeout.Milliseconds())
+		params["idle_in_transaction_session_timeout"] = strconv.FormatInt(cfg.DBIdleInTransactionTimeout.Milliseconds(), 10)
 	}
 	if cfg.DBLockTimeout > 0 {
-		params["lock_timeout"] = fmt.Sprintf("%d", cfg.DBLockTimeout.Milliseconds())
+		params["lock_timeout"] = strconv.FormatInt(cfg.DBLockTimeout.Milliseconds(), 10)
 	}
 }

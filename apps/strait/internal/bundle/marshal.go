@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"errors"
 	"fmt"
 
 	"go.yaml.in/yaml/v4"
@@ -28,7 +29,7 @@ func UnmarshalYAML(data []byte) (*Bundle, error) {
 		return nil, fmt.Errorf("unmarshal bundle: %w", err)
 	}
 	if b.Version == "" {
-		return nil, fmt.Errorf("bundle version is required")
+		return nil, errors.New("bundle version is required")
 	}
 	if b.Version != Version {
 		return nil, fmt.Errorf("unsupported bundle version %q, expected %q", b.Version, Version)

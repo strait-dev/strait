@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -123,7 +124,7 @@ func (b *Bus) publish(ctx context.Context, msg BusMessage) error {
 
 func marshalBusMessage(msg BusMessage) ([]byte, error) {
 	if len(msg.Payload) > 0 && !json.Valid(msg.Payload) {
-		return nil, fmt.Errorf("invalid cachebus payload")
+		return nil, errors.New("invalid cachebus payload")
 	}
 
 	size := len(`{"action":"","namespace":"","key":"","origin":"","sent_at":""}`) +

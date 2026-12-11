@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 
 	"strait/internal/domain"
 )
@@ -85,7 +86,7 @@ func run(stdout io.Writer, stderr io.Writer) error {
 		Title:   "Strait audit event registry",
 		Type:    "object",
 		Defs:    defs,
-		Version: fmt.Sprintf("%d", domain.AuditEventSchemaVersionCurrent),
+		Version: strconv.FormatUint(uint64(domain.AuditEventSchemaVersionCurrent), 10),
 	}
 
 	enc := json.NewEncoder(stdout)

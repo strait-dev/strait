@@ -327,7 +327,7 @@ func TestWorker_RedactsSenderURLSecretsFromLastError_EVT178(t *testing.T) {
 
 	w := NewWorker(st, &http.Client{}, httputil.Strict())
 	w.RegisterSender(domain.ChannelTypeSlack, &failingSender{
-		err: fmt.Errorf("Post \"https://hooks.slack.com/services/T00/B00/secret-token\": dial tcp failed"),
+		err: errors.New("Post \"https://hooks.slack.com/services/T00/B00/secret-token\": dial tcp failed"),
 	})
 
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)

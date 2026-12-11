@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -533,7 +534,7 @@ func (c *cell) readLoad(project string, runs []string) stepFunc {
 		requests := 0
 		for r := range attacker.Attack(targeter, vegeta.ConstantPacer{Freq: int(load), Per: time.Second}, hold, "reads") {
 			requests++
-			codes[fmt.Sprintf("%d", r.Code)]++
+			codes[strconv.FormatUint(uint64(r.Code), 10)]++
 			if r.Code != http.StatusOK {
 				continue
 			}
@@ -707,7 +708,7 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 			codes["0"]++
 			continue
 		}
-		codes[fmt.Sprintf("%d", r.status)]++
+		codes[strconv.Itoa(r.status)]++
 		if r.status != http.StatusOK {
 			if refusal == "" {
 				refusal = r.refusal

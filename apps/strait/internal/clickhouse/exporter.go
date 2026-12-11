@@ -2,6 +2,7 @@ package clickhouse
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -443,7 +444,7 @@ func (e *Exporter) maxBufferBytes() int {
 // whether they were accepted.
 func (e *Exporter) Insert(ctx context.Context, records []any) error {
 	if e == nil {
-		return fmt.Errorf("clickhouse insert: exporter is not configured")
+		return errors.New("clickhouse insert: exporter is not configured")
 	}
 	return e.insertBatch(ctx, records)
 }

@@ -2,6 +2,7 @@ package health
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -65,7 +66,7 @@ func newSchedulerChecker(lastTickFn func() time.Time, maxAge time.Duration, nowF
 	return NewChecker("scheduler", func(_ context.Context) error {
 		lastTick := lastTickFn()
 		if lastTick.IsZero() {
-			return fmt.Errorf("scheduler tick unavailable")
+			return errors.New("scheduler tick unavailable")
 		}
 		if nowFn().Sub(lastTick) > maxAge {
 			return fmt.Errorf("scheduler stale: last tick at %s exceeds max age %s", lastTick.UTC().Format(time.RFC3339), maxAge)

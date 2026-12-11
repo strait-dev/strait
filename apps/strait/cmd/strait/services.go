@@ -845,7 +845,7 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 		// the first time a worker connects (subscribe / publish on a nil
 		// publisher). Operators see a clear cause instead of a recovered
 		// internal error after the fact.
-		return nil, fmt.Errorf("grpc worker plane is enabled but no pubsub publisher is configured: set REDIS_URL or disable GRPC_ENABLED")
+		return nil, errors.New("grpc worker plane is enabled but no pubsub publisher is configured: set REDIS_URL or disable GRPC_ENABLED")
 	}
 	if err := waitForPubsubReady(context.Background(), pub, cfg.GRPCPubsubStartupTimeout); err != nil {
 		slog.Error("service.startup.gate", "component", "pubsub", "result", "timeout", "error", err)
@@ -884,7 +884,7 @@ type pubsubPinger interface {
 func waitForPubsubReady(ctx context.Context, pub pubsub.Publisher, budget time.Duration) error {
 	pinger, ok := pub.(pubsubPinger)
 	if !ok {
-		return fmt.Errorf("grpc worker plane pubsub publisher does not support readiness ping")
+		return errors.New("grpc worker plane pubsub publisher does not support readiness ping")
 	}
 	if budget <= 0 {
 		budget = 30 * time.Second

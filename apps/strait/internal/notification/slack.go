@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -43,7 +44,7 @@ func (s *SlackSender) Send(ctx context.Context, channel *domain.NotificationChan
 		return fmt.Errorf("parse slack config: %w", err)
 	}
 	if cfg.WebhookURL == "" {
-		return fmt.Errorf("slack webhook_url is empty")
+		return errors.New("slack webhook_url is empty")
 	}
 	if err := s.guard.Validate(ctx, cfg.WebhookURL); err != nil {
 		return fmt.Errorf("slack webhook_url rejected: %w", err)

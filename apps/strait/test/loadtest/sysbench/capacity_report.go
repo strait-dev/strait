@@ -461,7 +461,7 @@ func compare(c, other *cellResult) *comparison {
 	case other.MaxLoad == 0 && c.MaxLoad > 0:
 		cmp.Verdict, cmp.Why = "better", fmt.Sprintf("holds %s where the other column held no step", fnum(c.MaxLoad))
 	case c.MaxLoad == 0 && other.MaxLoad > 0:
-		cmp.Verdict, cmp.Why = "worse", fmt.Sprintf("holds no step where the other column holds %s", fnum(other.MaxLoad))
+		cmp.Verdict, cmp.Why = "worse", "holds no step where the other column holds "+fnum(other.MaxLoad)
 	case cmp.MaxLoadRatio > 1+verdictTolerance:
 		cmp.Verdict, cmp.Why = "better", fmt.Sprintf("holds %.2gx the load", cmp.MaxLoadRatio)
 	case cmp.MaxLoadRatio < 1-verdictTolerance:
@@ -768,7 +768,7 @@ func roundsText(col *columnSummary) string {
 	if col.Noisy {
 		return fmt.Sprintf("%d, noisy (%s)", col.Rounds, col.NoisyWhy)
 	}
-	return fmt.Sprintf("%d", col.Rounds)
+	return strconv.Itoa(col.Rounds)
 }
 
 // maxText is the maximum sustainable load of a column for the summary table.

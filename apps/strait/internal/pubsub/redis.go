@@ -2,6 +2,7 @@ package pubsub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -83,7 +84,7 @@ func NewRedisClient(redisURL, sentinelMaster string, sentinelAddrs []string, poo
 	}
 
 	if redisURL == "" {
-		return nil, fmt.Errorf("REDIS_URL is required unless REDIS_SENTINEL_MASTER and REDIS_SENTINEL_ADDRS are configured")
+		return nil, errors.New("REDIS_URL is required unless REDIS_SENTINEL_MASTER and REDIS_SENTINEL_ADDRS are configured")
 	}
 
 	opts, err := redis.ParseURL(redisURL)

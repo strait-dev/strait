@@ -2,7 +2,7 @@ package logdrain
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -44,7 +44,7 @@ func TestDrainRunEvents_MarshalError(t *testing.T) {
 	t.Cleanup(func() { jsonMarshal = orig })
 
 	jsonMarshal = func(v any) ([]byte, error) {
-		return nil, fmt.Errorf("injected marshal failure")
+		return nil, errors.New("injected marshal failure")
 	}
 
 	drain := &domain.LogDrain{

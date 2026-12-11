@@ -5,6 +5,7 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -35,7 +36,7 @@ func New(cfg Config, logger *slog.Logger) (*Client, error) {
 		return nil, nil //nolint:nilnil // nil client is a valid disabled state.
 	}
 	if cfg.URL == "" {
-		return nil, fmt.Errorf("clickhouse: URL is required when enabled")
+		return nil, errors.New("clickhouse: URL is required when enabled")
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -119,7 +120,7 @@ func (c *Client) Exec(ctx context.Context, query string, args ...any) error {
 // Query executes a query that returns rows.
 func (c *Client) Query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if c == nil || c.db == nil {
-		return nil, fmt.Errorf("clickhouse: client is nil")
+		return nil, errors.New("clickhouse: client is nil")
 	}
 	return c.db.QueryContext(ctx, query, args...)
 }
@@ -128,7 +129,7 @@ func (c *Client) Query(ctx context.Context, query string, args ...any) (*sql.Row
 // Returns (nil, error) when the client is disabled/nil instead of panicking.
 func (c *Client) QueryRow(ctx context.Context, query string, args ...any) (*sql.Row, error) {
 	if c == nil || c.db == nil {
-		return nil, fmt.Errorf("clickhouse: client is nil")
+		return nil, errors.New("clickhouse: client is nil")
 	}
 	return c.db.QueryRowContext(ctx, query, args...), nil
 }

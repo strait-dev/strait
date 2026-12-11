@@ -33,19 +33,19 @@ func (c Config) Validate() error {
 	var errs []error
 
 	if c.DatabaseURL == "" {
-		errs = append(errs, fmt.Errorf("DATABASE_URL is required"))
+		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}
 	if c.RedisURL == "" && (c.RedisSentinelMaster == "" || len(c.RedisSentinelAddrs) == 0) {
-		errs = append(errs, fmt.Errorf("REDIS_URL is required unless REDIS_SENTINEL_MASTER and REDIS_SENTINEL_ADDRS are configured"))
+		errs = append(errs, errors.New("REDIS_URL is required unless REDIS_SENTINEL_MASTER and REDIS_SENTINEL_ADDRS are configured"))
 	}
 	if c.RedisURL != "" {
 		u, parseErr := url.Parse(c.RedisURL)
 		if parseErr != nil || (u.Scheme != "redis" && u.Scheme != "rediss") {
-			errs = append(errs, fmt.Errorf("REDIS_URL must be a valid redis:// or rediss:// URL"))
+			errs = append(errs, errors.New("REDIS_URL must be a valid redis:// or rediss:// URL"))
 		}
 	}
 	if c.DBPgBouncerMode && c.DatabaseDirectURL == "" {
-		errs = append(errs, fmt.Errorf("DATABASE_DIRECT_URL is required when DB_PGBOUNCER_MODE is true: the outbox relay and the timer leader need sessions that do not go through the pooler"))
+		errs = append(errs, errors.New("DATABASE_DIRECT_URL is required when DB_PGBOUNCER_MODE is true: the outbox relay and the timer leader need sessions that do not go through the pooler"))
 	}
 
 	// Positive-required durations.
@@ -148,7 +148,7 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("BACKPRESSURE_LOCAL_LEASE_SIZE must be >= 1, got %d", c.BackpressureLocalLeaseSize))
 	}
 	if c.BackpressureEnabled && c.BackpressureDefaultMaxTokens == 0 {
-		errs = append(errs, fmt.Errorf("BACKPRESSURE_DEFAULT_MAX_TOKENS must be > 0 when BACKPRESSURE_ENABLED=true"))
+		errs = append(errs, errors.New("BACKPRESSURE_DEFAULT_MAX_TOKENS must be > 0 when BACKPRESSURE_ENABLED=true"))
 	}
 	switch strings.ToLower(strings.TrimSpace(c.ExecutionTraceMode)) {
 	case "off", "errors", "full":

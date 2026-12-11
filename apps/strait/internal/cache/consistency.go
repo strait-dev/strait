@@ -29,7 +29,7 @@ func (t *Tier[K, V]) GetConsistentVersioned(
 ) (Versioned[V], error) {
 	if t == nil {
 		var zero Versioned[V]
-		return zero, fmt.Errorf("cache tier is nil")
+		return zero, errors.New("cache tier is nil")
 	}
 	if t.l1Available() {
 		if entry, ok := t.l1.GetIfPresent(key); ok && entry.Version >= minVersion {
@@ -63,7 +63,7 @@ func (t *Tier[K, V]) WriteThrough(
 	busKey string,
 ) (bool, error) {
 	if t == nil {
-		return false, fmt.Errorf("cache tier is nil")
+		return false, errors.New("cache tier is nil")
 	}
 	ok, err := t.CompareAndSet(ctx, key, value, version)
 	if err != nil || !ok {
@@ -123,7 +123,7 @@ func (t *Tier[K, V]) StrongWriteThrough(
 	bus *Bus,
 ) (bool, error) {
 	if t == nil {
-		return false, fmt.Errorf("cache tier is nil")
+		return false, errors.New("cache tier is nil")
 	}
 	if policy.Namespace == "" {
 		policy.Namespace = t.name

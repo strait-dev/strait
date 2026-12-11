@@ -249,7 +249,7 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 		if ch.ChannelType == domain.ChannelTypeEmail {
 			d.LastError = ErrEmailTransportNotConfigured.Error()
 		} else {
-			d.LastError = fmt.Sprintf("unsupported channel type: %s", ch.ChannelType)
+			d.LastError = "unsupported channel type: " + ch.ChannelType
 		}
 		d.Status = "failed"
 		d.NextRetryAt = nil

@@ -164,28 +164,28 @@ func safeDialContext(
 ) func(context.Context, string, string) (net.Conn, error) {
 	dialChecked := func(ctx context.Context, network string, ip net.IP, port string) (net.Conn, error) {
 		if !allow.allowsAll() && !allow.IsEmpty() && !isPrivateIP(ip) && CheckPublicPort(port) != nil {
-			return nil, fmt.Errorf("ssrf: blocked port for a public destination")
+			return nil, errors.New("ssrf: blocked port for a public destination")
 		}
 		return dial(ctx, network, net.JoinHostPort(ip.String(), port))
 	}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
-			return nil, fmt.Errorf("ssrf: invalid dial address")
+			return nil, errors.New("ssrf: invalid dial address")
 		}
 		if host == "" || port == "" {
-			return nil, fmt.Errorf("ssrf: invalid dial address")
+			return nil, errors.New("ssrf: invalid dial address")
 		}
 		host, err = normalizeHost(host)
 		if err != nil {
-			return nil, fmt.Errorf("ssrf: invalid dial address")
+			return nil, errors.New("ssrf: invalid dial address")
 		}
 		named := allow.permitsName(host)
 		if isBlockedHostName(host) && !named {
-			return nil, fmt.Errorf("ssrf: blocked internal host")
+			return nil, errors.New("ssrf: blocked internal host")
 		}
 		if hostIsNonCanonicalIPv4(host) {
-			return nil, fmt.Errorf("ssrf: host uses non-standard IP notation")
+			return nil, errors.New("ssrf: host uses non-standard IP notation")
 		}
 		if ip := net.ParseIP(host); ip != nil {
 			if isPrivateIP(ip) && !allow.permitsIP(ip, false) {
@@ -195,7 +195,7 @@ func safeDialContext(
 		}
 		addrs, lookupErr := lookupHostContext(ctx, host)
 		if lookupErr != nil {
-			return nil, fmt.Errorf("ssrf: DNS lookup failed")
+			return nil, errors.New("ssrf: DNS lookup failed")
 		}
 		ips, _, err := permittedResolvedIPs(addrs, allow, named)
 		if err != nil {
@@ -572,7 +572,7 @@ func (g Guard) ValidateWritten(rawURL string) error {
 // host, and the address when the host is an IP literal.
 func judgeWritten(rawURL string, allow *PrivateAllowlist) (host string, literal net.IP, err error) {
 	if rawURL == "" {
-		return "", nil, fmt.Errorf("URL must not be empty")
+		return "", nil, errors.New("URL must not be empty")
 	}
 
 	u, err := url.Parse(rawURL)
@@ -585,17 +585,17 @@ func judgeWritten(rawURL string, allow *PrivateAllowlist) (host string, literal 
 	}
 
 	if u.Host == "" {
-		return "", nil, fmt.Errorf("URL must have a host")
+		return "", nil, errors.New("URL must have a host")
 	}
 
 	host, err = normalizeHost(u.Hostname())
 	if err != nil {
-		return "", nil, fmt.Errorf("URL host is not valid")
+		return "", nil, errors.New("URL host is not valid")
 	}
 
 	// Block well-known internal hostnames and their subdomains.
 	if isBlockedHostName(host) && !allow.permitsName(host) {
-		return "", nil, fmt.Errorf("URL must not point to internal host")
+		return "", nil, errors.New("URL must not point to internal host")
 	}
 
 	// Reject ambiguous IP representations that Go's net.ParseIP does not
@@ -603,16 +603,16 @@ func judgeWritten(rawURL string, allow *PrivateAllowlist) (host string, literal 
 	// (e.g. 0177.0.0.1 = 127.0.0.1), the short and decimal-integer forms, and
 	// other non-standard notations.
 	if hostIsNonCanonicalIPv4(host) {
-		return "", nil, fmt.Errorf("ssrf: URL host uses non-standard IP notation")
+		return "", nil, errors.New("ssrf: URL host uses non-standard IP notation")
 	}
 
 	// If the host is an IP literal, validate it directly.
 	literal = net.ParseIP(host)
 	if literal != nil && isPrivateIP(literal) && !allow.permitsIP(literal, false) {
 		if allow.allowsAll() {
-			return "", nil, fmt.Errorf("URL must not point to a metadata or link-local address")
+			return "", nil, errors.New("URL must not point to a metadata or link-local address")
 		}
-		return "", nil, fmt.Errorf("URL must not point to private or internal address")
+		return "", nil, errors.New("URL must not point to private or internal address")
 	}
 	return host, literal, nil
 }
@@ -640,14 +640,14 @@ func validateExternalURL(ctx context.Context, rawURL string, allow *PrivateAllow
 		if anyPort {
 			return true, nil
 		}
-		return false, fmt.Errorf("ssrf: DNS lookup failed")
+		return false, errors.New("ssrf: DNS lookup failed")
 	}
 	_, allPrivate, err := permittedResolvedIPs(addrs, allow, named)
 	switch {
 	case errors.Is(err, errResolvedPrivate):
-		return false, fmt.Errorf("URL host resolves to private address")
+		return false, errors.New("URL host resolves to private address")
 	case errors.Is(err, errBlockedMetadata):
-		return false, fmt.Errorf("URL host resolves to a metadata or link-local address")
+		return false, errors.New("URL host resolves to a metadata or link-local address")
 	case errors.Is(err, errNoUsableAddress) && anyPort:
 		return true, nil
 	case err != nil:

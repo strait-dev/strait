@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -43,7 +44,7 @@ func (d *DiscordSender) Send(ctx context.Context, channel *domain.NotificationCh
 		return fmt.Errorf("parse discord config: %w", err)
 	}
 	if cfg.WebhookURL == "" {
-		return fmt.Errorf("discord webhook_url is empty")
+		return errors.New("discord webhook_url is empty")
 	}
 	if err := d.guard.Validate(ctx, cfg.WebhookURL); err != nil {
 		return fmt.Errorf("discord webhook_url rejected: %w", err)

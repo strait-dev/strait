@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -247,9 +248,9 @@ func TestBUN047_ResultCountsAddUp(t *testing.T) {
 	t.Run("BUN-047 created, updated, skipped and failed sum to the resource count", func(t *testing.T) {
 		t.Parallel()
 		res := NewImportResult(diff, []ImportFailure{
-			{Index: 3, Err: fmt.Errorf("db down")},
-			{Index: 3, Err: fmt.Errorf("counted once")},
-			{Index: 99, Err: fmt.Errorf("outside the diff")},
+			{Index: 3, Err: errors.New("db down")},
+			{Index: 3, Err: errors.New("counted once")},
+			{Index: 99, Err: errors.New("outside the diff")},
 			{Index: -1},
 		})
 		assert.Equal(t, 3, res.Created)

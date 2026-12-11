@@ -174,7 +174,7 @@ func (t *Tier[K, V]) dropIfFlushed(key K, since uint64) {
 func (t *Tier[K, V]) Get(ctx context.Context, key K, loader LoadFunc[K, V]) (V, error) {
 	if t == nil {
 		var zero V
-		return zero, fmt.Errorf("cache tier is nil")
+		return zero, errors.New("cache tier is nil")
 	}
 	if !t.l1Available() {
 		entry, err := t.loadThroughL2(ctx, key, 0, loader)
@@ -201,7 +201,7 @@ func (t *Tier[K, V]) GetConsistent(
 ) (V, error) {
 	if t == nil {
 		var zero V
-		return zero, fmt.Errorf("cache tier is nil")
+		return zero, errors.New("cache tier is nil")
 	}
 	if t.l1Available() {
 		if entry, ok := t.l1.GetIfPresent(key); ok && entry.Version >= minVersion {

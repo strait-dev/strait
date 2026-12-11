@@ -62,7 +62,7 @@ type DegradedError struct {
 // Error implements error.
 func (e *DegradedError) Error() string {
 	if e.Err == nil {
-		return fmt.Sprintf("usage service degraded: %s", e.Op)
+		return "usage service degraded: " + e.Op
 	}
 	return fmt.Sprintf("usage service degraded: %s: %v", e.Op, e.Err)
 }

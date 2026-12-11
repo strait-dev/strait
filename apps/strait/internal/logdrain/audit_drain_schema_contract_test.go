@@ -3,7 +3,6 @@ package logdrain
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -71,7 +70,7 @@ func TestAuditSIEMDrain_PayloadMatchesSchema(t *testing.T) {
 		if details == nil {
 			details = map[string]any{}
 		}
-		schema, err := compiler.Compile(fmt.Sprintf("audit_schema.json#/$defs/%s", action))
+		schema, err := compiler.Compile("audit_schema.json#/$defs/" + action)
 		if err != nil {
 			require.NoErrorf(t, err, "%s: compile schema", action)
 			continue

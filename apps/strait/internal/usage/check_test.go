@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -277,7 +278,7 @@ func TestCheckCache(t *testing.T) {
 		for i := range 10 {
 			require.NoError(t, h.svc.Check(ctx, "p1", MeterRuns), "iteration %d warms the cache", i)
 			rec, err := h.svc.Admit(ctx, nil, "p1", MeterRuns, 1)
-			require.NoError(t, err, fmt.Sprint(i))
+			require.NoError(t, err, strconv.Itoa(i))
 			rec.Applied(ctx)
 		}
 		err := h.svc.Check(ctx, "p1", MeterRuns)

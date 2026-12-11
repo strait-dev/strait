@@ -186,7 +186,7 @@ func Check(root string, units []Unit, edges []Edge) ([]Finding, error) {
 
 	for _, e := range edges {
 		if !used[e.Key()] {
-			out = append(out, Finding{File: AllowListFile, Line: e.Line, Rule: staleRule, Message: fmt.Sprintf("%s no longer needs an entry; remove it", e.Key())})
+			out = append(out, Finding{File: AllowListFile, Line: e.Line, Rule: staleRule, Message: e.Key() + " no longer needs an entry; remove it"})
 		}
 	}
 	return out, nil
