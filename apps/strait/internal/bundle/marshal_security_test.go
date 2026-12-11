@@ -63,7 +63,7 @@ func FuzzUnmarshalYAML_BUN031(f *testing.F) {
 	f.Add([]byte(`invalid yaml: [`))
 	f.Add([]byte(`version: "99"`))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		// Should never panic regardless of input.
 		_, _ = UnmarshalYAML(data)
 	})

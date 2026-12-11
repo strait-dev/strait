@@ -116,7 +116,7 @@ func TestAuditSIEMDrain_SetDroppedCounter_NilReceiver(t *testing.T) {
 
 	// Use a blocking server so the channel fills up and triggers drops.
 	blocked := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		<-blocked
 	}))
 	defer srv.Close()

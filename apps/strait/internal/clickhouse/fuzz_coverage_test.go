@@ -37,7 +37,7 @@ func FuzzBuildConnURL(f *testing.F) {
 		f.Add(s.rawURL, s.database)
 	}
 
-	f.Fuzz(func(t *testing.T, rawURL, database string) {
+	f.Fuzz(func(_ *testing.T, rawURL, database string) {
 		// buildConnURL must not panic on any input.
 		_, _ = buildConnURL(rawURL, database)
 	})
@@ -52,7 +52,7 @@ func FuzzExporterEnqueue(f *testing.F) {
 	f.Add("\x00", "\xff", "a\nb", "tab\there", "<script>", "DROP TABLE", "{invalid json")
 	f.Add(string(make([]byte, 8192)), "", "", "", "", "", "")
 
-	f.Fuzz(func(t *testing.T, eventID, runID, projectID, jobID, level, message, metadata string) {
+	f.Fuzz(func(_ *testing.T, eventID, runID, projectID, jobID, level, message, metadata string) {
 		logger := slog.Default()
 		// Use a tiny batch size to exercise the backpressure / overflow path.
 		exp := &Exporter{
@@ -96,7 +96,7 @@ func FuzzInsertBatchRecordTyping(f *testing.F) {
 	f.Add("", "", "", "", "", 0, "")
 	f.Add("\x00null\x00", "j\x00b", "p\nid", "status'quote", "mode\"dbl", -1, "trigger\ttab")
 
-	f.Fuzz(func(t *testing.T, runID, jobID, projectID, status, execMode string, attempt int, triggeredBy string) {
+	f.Fuzz(func(_ *testing.T, runID, jobID, projectID, status, execMode string, attempt int, triggeredBy string) {
 		logger := slog.Default()
 		// Exporter with nil client: insertBatch returns nil early, but
 		// the type-switch grouping code still runs if we call it with a
@@ -163,7 +163,7 @@ func FuzzIsShortPeriod(f *testing.F) {
 	f.Add(int64(-1000000), int64(1000000))
 	f.Add(int64(1<<32), int64(1<<32+1))
 
-	f.Fuzz(func(t *testing.T, fromUnix, toUnix int64) {
+	f.Fuzz(func(_ *testing.T, fromUnix, toUnix int64) {
 		from := time.Unix(fromUnix, 0)
 		to := time.Unix(toUnix, 0)
 		_ = isShortPeriod(from, to)
@@ -178,7 +178,7 @@ func FuzzNewConfig(f *testing.F) {
 	f.Add("not-a-url\x00with-null", "db\nname", true, -1, -1)
 	f.Add("://broken", "", true, 1<<30, 1<<30)
 
-	f.Fuzz(func(t *testing.T, url, database string, enabled bool, maxOpen, maxIdle int) {
+	f.Fuzz(func(_ *testing.T, url, database string, enabled bool, maxOpen, maxIdle int) {
 		cfg := Config{
 			URL:          url,
 			Database:     database,

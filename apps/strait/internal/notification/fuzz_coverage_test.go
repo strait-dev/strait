@@ -25,7 +25,7 @@ func FuzzSlackConfigParsing(f *testing.F) {
 	f.Add([]byte(`{"webhook_url":"https://example.com","extra":"field"}`))
 	f.Add([]byte{0x00, 0xff, 0xfe})
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		var cfg slackConfig
 		// Must not panic regardless of input.
 		_ = json.Unmarshal(data, &cfg)
@@ -41,7 +41,7 @@ func FuzzDiscordConfigParsing(f *testing.F) {
 	f.Add([]byte(`null`))
 	f.Add([]byte{0x00})
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		var cfg discordConfig
 		_ = json.Unmarshal(data, &cfg)
 	})
@@ -58,7 +58,7 @@ func FuzzWebhookConfigParsing(f *testing.F) {
 	f.Add([]byte(`{"url":null}`))
 	f.Add([]byte{0xff, 0xfe, 0xfd})
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		var cfg webhookConfig
 		_ = json.Unmarshal(data, &cfg)
 	})
@@ -74,7 +74,7 @@ func FuzzEmailConfigParsing(f *testing.F) {
 	f.Add([]byte(`null`))
 	f.Add([]byte(`{"to":123}`))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		var cfg emailConfig
 		_ = json.Unmarshal(data, &cfg)
 	})
@@ -131,7 +131,7 @@ func FuzzSafeStr(f *testing.F) {
 	f.Add("\x00", "\x00")
 	f.Add("key", string(make([]byte, 4096)))
 
-	f.Fuzz(func(t *testing.T, key, value string) {
+	f.Fuzz(func(_ *testing.T, key, value string) {
 		data := map[string]any{key: value}
 		_ = safeStr(data, key)
 
@@ -155,7 +155,7 @@ func FuzzSafeFloat(f *testing.F) {
 	f.Add("key", -math.MaxFloat64)
 	f.Add("key", math.SmallestNonzeroFloat64)
 
-	f.Fuzz(func(t *testing.T, key string, value float64) {
+	f.Fuzz(func(_ *testing.T, key string, value float64) {
 		data := map[string]any{key: value}
 		_ = safeFloat(data, key)
 
@@ -180,7 +180,7 @@ func FuzzRetryBackoffCalculation(f *testing.F) {
 	f.Add(-1, 1)
 	f.Add(1<<20, 1<<20)
 
-	f.Fuzz(func(t *testing.T, attempts, maxAttempts int) {
+	f.Fuzz(func(_ *testing.T, attempts, maxAttempts int) {
 		// Guard against negative attempts like the real code path does.
 		if attempts < 0 {
 			attempts = 0

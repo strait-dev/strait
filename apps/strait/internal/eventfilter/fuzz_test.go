@@ -18,7 +18,7 @@ func FuzzEval_RULE056(f *testing.F) {
 	f.Add([]byte(`not json`), []byte(`{"key":"val"}`))
 	f.Add([]byte(`{"eq":[["x","1"]]}`), []byte(`not json`))
 
-	f.Fuzz(func(t *testing.T, filterExpr, payload []byte) {
+	f.Fuzz(func(_ *testing.T, filterExpr, payload []byte) {
 		// Eval should never panic regardless of input.
 		_, _ = Eval(json.RawMessage(filterExpr), json.RawMessage(payload))
 	})
@@ -33,7 +33,7 @@ func FuzzGetField(f *testing.F) {
 	f.Add("...", `{}`)
 	f.Add("key", `{"key":null}`)
 
-	f.Fuzz(func(t *testing.T, path, rawJSON string) {
+	f.Fuzz(func(_ *testing.T, path, rawJSON string) {
 		var data map[string]any
 		if err := json.Unmarshal([]byte(rawJSON), &data); err != nil {
 			return

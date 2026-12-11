@@ -169,7 +169,7 @@ func TestSecuritySweepDNSRebinding(t *testing.T) {
 
 	t.Run("SEC-020 the vetted address is the one dialed and DNS is asked once", func(t *testing.T) {
 		var lookups atomic.Int32
-		restore := SetLookupHostForTest(func(host string) ([]string, error) {
+		restore := SetLookupHostForTest(func(_ string) ([]string, error) {
 			lookups.Add(1)
 			return []string{"93.184.216.34"}, nil
 		})

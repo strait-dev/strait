@@ -190,7 +190,7 @@ func FuzzEvalAdversarial_TRIG075(f *testing.F) {
 	f.Add(`{"has":["...."]}`, `{}`)
 	f.Add(`{"eq":[["a","1"]]}`, `{"a":1}`)
 
-	f.Fuzz(func(t *testing.T, filter, payload string) {
+	f.Fuzz(func(_ *testing.T, filter, payload string) {
 		// Must never panic regardless of input.
 		_, _ = Eval(json.RawMessage(filter), json.RawMessage(payload))
 	})
@@ -205,7 +205,7 @@ func FuzzGetFieldDeepPath(f *testing.F) {
 	f.Add("x.y.z", `{"x":{"y":1}}`)
 	f.Add(strings.Repeat("a.", 50)+"a", `{"a":{"a":{}}}`)
 
-	f.Fuzz(func(t *testing.T, path, rawJSON string) {
+	f.Fuzz(func(_ *testing.T, path, rawJSON string) {
 		var data map[string]any
 		if err := json.Unmarshal([]byte(rawJSON), &data); err != nil {
 			return

@@ -412,7 +412,7 @@ func TestValidateExternalURL_OctalIPBypass(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
-	lookupHost = func(host string) ([]string, error) {
+	lookupHost = func(_ string) ([]string, error) {
 		return []string{"93.184.216.34"}, nil
 	}
 

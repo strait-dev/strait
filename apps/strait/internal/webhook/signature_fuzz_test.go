@@ -43,7 +43,7 @@ func FuzzValidateSignature(f *testing.F) {
 	f.Add("unknown", secret, body, "anything")
 	f.Add("", "", []byte{}, "")
 
-	f.Fuzz(func(t *testing.T, algorithm, secret string, body []byte, headerValue string) {
+	f.Fuzz(func(_ *testing.T, algorithm, secret string, body []byte, headerValue string) {
 		// Must not panic on any input. Errors are expected.
 		_ = ValidateSignature(algorithm, secret, body, headerValue)
 	})
@@ -61,7 +61,7 @@ func FuzzValidateHMACSHA256(f *testing.F) {
 	f.Add("", []byte{}, "sha256="+computeFuzzHMAC("", []byte{}))
 	f.Add("key", []byte("large payload with special chars: \x00\xff\n\t"), "sha256=abc")
 
-	f.Fuzz(func(t *testing.T, secret string, body []byte, headerValue string) {
+	f.Fuzz(func(_ *testing.T, secret string, body []byte, headerValue string) {
 		// Must not panic on any input. Errors are expected.
 		_ = validateHMACSHA256(secret, body, headerValue)
 	})
@@ -86,7 +86,7 @@ func FuzzValidateStripeV1(f *testing.F) {
 	f.Add(secret, body, "t=,v1=")
 	f.Add(secret, body, "t=123,v1=abc,v0=extra,foo=bar")
 
-	f.Fuzz(func(t *testing.T, secret string, body []byte, headerValue string) {
+	f.Fuzz(func(_ *testing.T, secret string, body []byte, headerValue string) {
 		// Must not panic on any input. Errors are expected.
 		_ = validateStripeV1(secret, body, headerValue)
 	})

@@ -130,7 +130,7 @@ func FuzzHMACSHA256Adversarial(f *testing.F) {
 	f.Add("", []byte(""), "sha256=")
 	f.Add("key", []byte("\x00\x01\x02"), "sha256=deadbeef")
 
-	f.Fuzz(func(t *testing.T, secret string, body []byte, sig string) {
+	f.Fuzz(func(_ *testing.T, secret string, body []byte, sig string) {
 		// Should never panic regardless of input.
 		_ = ValidateSignature("hmac-sha256", secret, body, sig)
 	})
@@ -142,7 +142,7 @@ func FuzzStripeSignatureManipulation(f *testing.F) {
 	f.Add(int64(0), []byte(""))
 	f.Add(int64(-1), []byte("\x00"))
 
-	f.Fuzz(func(t *testing.T, ts int64, body []byte) {
+	f.Fuzz(func(_ *testing.T, ts int64, body []byte) {
 		header := fmt.Sprintf("t=%d,v1=deadbeef", ts)
 		// Should never panic regardless of input.
 		_ = ValidateSignature("stripe-v1", "fuzz-secret", body, header)

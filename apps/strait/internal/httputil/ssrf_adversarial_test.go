@@ -176,7 +176,7 @@ func TestSSRF_ValidURLsAccepted_DISP032_DISP046(t *testing.T) {
 	origLookup := lookupHost
 	t.Cleanup(func() { lookupHost = origLookup })
 
-	lookupHost = func(host string) ([]string, error) {
+	lookupHost = func(_ string) ([]string, error) {
 		// All test hostnames resolve to public IPs.
 		return []string{"93.184.216.34"}, nil
 	}
@@ -455,7 +455,7 @@ func FuzzLooksLikeNonStandardIP(f *testing.F) {
 		f.Add(s)
 	}
 
-	f.Fuzz(func(t *testing.T, host string) {
+	f.Fuzz(func(_ *testing.T, host string) {
 		// Must not panic.
 		_ = looksLikeNonStandardIP(host)
 	})

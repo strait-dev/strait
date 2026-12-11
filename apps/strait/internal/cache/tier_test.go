@@ -407,7 +407,7 @@ func FuzzCacheEnvelopeJSON(f *testing.F) {
 	f.Add([]byte(`{"version":1,"value":"ok"}`))
 	f.Add([]byte(`{"version":-1,"negative":true}`))
 	f.Add([]byte(`not-json`))
-	f.Fuzz(func(t *testing.T, raw []byte) {
+	f.Fuzz(func(_ *testing.T, raw []byte) {
 		var entry cacheEntry[string]
 		_ = JSONCodec[cacheEntry[string]]{}.Unmarshal(raw, &entry)
 	})

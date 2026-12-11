@@ -749,7 +749,7 @@ func approxBackoff(t *testing.T, got, want time.Duration, label string) {
 	high := want + want/5
 	require.False(t,
 		got < low ||
-			got > high)
+			got > high, label)
 }
 
 func TestBackoffForRetryPolicy_Linear_EVT098(t *testing.T) {
@@ -1294,7 +1294,7 @@ func TestDeliveryWorker_TieredTimeout_InitialAttempt_EVT101(t *testing.T) {
 	// Server that never responds, forcing the client-side timeout to fire.
 	// The done channel unblocks the handler so srv.Close does not deadlock.
 	done := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		<-done
 	}))
 	defer srv.Close()
@@ -1332,7 +1332,7 @@ func TestDeliveryWorker_TieredTimeout_RetryAttempt(t *testing.T) {
 	// retry timeout). The done channel prevents deadlock on srv.Close.
 	const serverDelay = 5500 * time.Millisecond
 	done := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		select {
 		case <-time.After(serverDelay):
 			w.WriteHeader(http.StatusOK)
@@ -1448,7 +1448,7 @@ func TestWithHTTPTransport_ConnectionReuse(t *testing.T) {
 	t.Parallel()
 
 	var connCount atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ts.Close()
@@ -1756,13 +1756,13 @@ func TestProcessBatch_BatchByURL_GroupsSameURL(t *testing.T) {
 	t.Parallel()
 
 	var requestCount atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requestCount.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ts.Close()
 
-	ts2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requestCount.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -1943,7 +1943,7 @@ func TestProcessBatch_BatchByURL_MaxBatchSize(t *testing.T) {
 	t.Parallel()
 
 	var requestCount atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requestCount.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -1972,7 +1972,7 @@ func TestProcessBatch_BatchByURL_Disabled(t *testing.T) {
 	t.Parallel()
 
 	var requestCount atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requestCount.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))

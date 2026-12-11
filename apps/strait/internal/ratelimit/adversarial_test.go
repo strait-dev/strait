@@ -20,7 +20,7 @@ import (
 func TestRateLimit_ZeroWindow(t *testing.T) {
 	t.Parallel()
 
-	client := newMockRedisClient(func(_ context.Context, cmd redis.Cmder) error {
+	client := newMockRedisClient(func(_ context.Context, _ redis.Cmder) error {
 		require.Fail(t, "redis should not be called for zero window")
 		return nil
 	})
@@ -43,7 +43,7 @@ func TestRateLimit_ZeroWindow(t *testing.T) {
 func TestRateLimit_NegativeWindow(t *testing.T) {
 	t.Parallel()
 
-	client := newMockRedisClient(func(_ context.Context, cmd redis.Cmder) error {
+	client := newMockRedisClient(func(_ context.Context, _ redis.Cmder) error {
 		require.Fail(t, "redis should not be called for negative window")
 		return nil
 	})

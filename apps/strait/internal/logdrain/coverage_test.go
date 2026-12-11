@@ -44,7 +44,7 @@ func TestDrainRunEvents_MarshalError(t *testing.T) {
 	orig := jsonMarshal
 	t.Cleanup(func() { jsonMarshal = orig })
 
-	jsonMarshal = func(v any) ([]byte, error) {
+	jsonMarshal = func(_ any) ([]byte, error) {
 		return nil, errors.New("injected marshal failure")
 	}
 
