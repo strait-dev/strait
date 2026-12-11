@@ -22,7 +22,7 @@ type fakeBPSampler struct {
 	err    error
 }
 
-func (f *fakeBPSampler) LowestAvailableTokens(context.Context) (int64, bool, error) {
+func (f *fakeBPSampler) LowestAvailableTokens(context.Context) (tokens int64, ok bool, err error) {
 	f.calls.Add(1)
 	if f.lowest == nil {
 		return 0, false, f.err

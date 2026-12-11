@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -35,7 +36,7 @@ func threadsStopped(pid int) (bool, error) {
 		// parentheses.
 		rest := stat[bytes.LastIndexByte(stat, ')')+1:]
 		state := bytes.TrimSpace(rest)
-		if len(state) == 0 || bytes.IndexByte([]byte("TtZXx"), state[0]) < 0 {
+		if len(state) == 0 || strings.IndexByte("TtZXx", state[0]) < 0 {
 			return false, nil
 		}
 	}
