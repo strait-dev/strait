@@ -72,6 +72,11 @@ type oidcVerifier struct {
 	keys *access.KeySet
 }
 
+const (
+	minOIDCKeyBits  = 2048
+	oidcClockLeeway = 30 * time.Second
+)
+
 func newOIDCVerifier(cfg *config.Config) (*oidcVerifier, error) {
 	v := &oidcVerifier{
 		enabled:  cfg.OIDCEnabled,
@@ -95,7 +100,7 @@ func newOIDCVerifier(cfg *config.Config) (*oidcVerifier, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse oidc public key: %w", err)
 	}
-	if pk.N.BitLen() < 2048 {
+	if pk.N.BitLen() < minOIDCKeyBits {
 		return nil, errors.New("oidc public key must be at least 2048 bits")
 	}
 	v.publicKey = pk
@@ -132,7 +137,7 @@ func (v *oidcVerifier) verifyContext(ctx context.Context, token string) (*oidcCl
 		jwt.WithIssuer(v.issuer),
 		jwt.WithAudience(v.audience),
 		jwt.WithExpirationRequired(),
-		jwt.WithLeeway(30*time.Second),
+		jwt.WithLeeway(oidcClockLeeway),
 	)
 	if err != nil {
 		return nil, err

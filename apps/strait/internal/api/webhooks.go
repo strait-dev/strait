@@ -72,7 +72,7 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 		Timeout:   10 * time.Second,
 		Transport: httputil.NewExternalTransport(s.outboundGuard()),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
+			if len(via) >= maxTestCallRedirects {
 				return errors.New("too many redirects")
 			}
 			if err := s.validateURLWithTLS(req.URL.String(), requireTLS); err != nil {
@@ -99,16 +99,16 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 		}}, nil
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxTestResponseBytes))
 
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookTested, "webhook", "", map[string]any{
 		"url_host":    urlHost(req.URL),
 		"status_code": resp.StatusCode,
-		"success":     resp.StatusCode >= 200 && resp.StatusCode < 300,
+		"success":     resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices,
 	})
 
 	return &TestWebhookOutput{Body: map[string]any{
-		"success":       resp.StatusCode >= 200 && resp.StatusCode < 300,
+		"success":       resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices,
 		"status_code":   resp.StatusCode,
 		"latency_ms":    latencyMs,
 		"response_body": string(body),

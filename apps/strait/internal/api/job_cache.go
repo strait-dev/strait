@@ -102,11 +102,13 @@ func (c *apiJobCache) cacheEnabled() bool {
 	return c != nil && c.tier != nil && c.loadFn != nil
 }
 
+const defaultJobCacheTTL = 5 * time.Minute
+
 func apiJobCacheTTL(cfg *config.Config) time.Duration {
 	if cfg != nil {
 		return cfg.JobCacheTTL
 	}
-	return 5 * time.Minute
+	return defaultJobCacheTTL
 }
 
 func apiJobCacheVersion(job *domain.Job) int64 {

@@ -107,18 +107,26 @@ func normalizeJobQueueName(name string) string {
 	return name
 }
 
+const (
+	maxTags           = 20
+	maxTagKeyLength   = 64
+	maxTagValueLength = 256
+	// cronFieldCount is the fields of a cron expression without seconds.
+	cronFieldCount = 5
+)
+
 func validateTags(tags map[string]string) error {
-	if len(tags) > 20 {
+	if len(tags) > maxTags {
 		return errors.New("too many tags (max 20)")
 	}
 	for key, value := range tags {
 		if key == "" {
 			return errors.New("tag keys must be non-empty")
 		}
-		if len(key) > 64 {
+		if len(key) > maxTagKeyLength {
 			return errors.New("tag key too long (max 64 characters)")
 		}
-		if len(value) > 256 {
+		if len(value) > maxTagValueLength {
 			return errors.New("tag value too long (max 256 characters)")
 		}
 	}
@@ -175,7 +183,7 @@ func (s *Server) validateWindowsAgainstRetention(rateLimitWindowSecs, dedupWindo
 // configured without seconds support, so 6-field expressions are rejected.
 func validateCronFieldCount(expr string) error {
 	fields := strings.Fields(expr)
-	if len(fields) != 5 {
+	if len(fields) != cronFieldCount {
 		return fmt.Errorf("cron expression must have exactly 5 fields (minute hour day-of-month month day-of-week), got %d", len(fields))
 	}
 	return nil

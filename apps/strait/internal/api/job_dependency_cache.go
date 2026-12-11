@@ -69,6 +69,9 @@ func newJobDependencyCacheL2(dep apiCacheDeps) straitcache.L2[jobDepsCacheKey, [
 	)
 }
 
+// jobDepsCacheMaxWeight is the most dependencies the cache holds in total.
+const jobDepsCacheMaxWeight = 100_000
+
 func jobDependencyTierConfig(
 	ttl time.Duration,
 	l2 straitcache.L2[jobDepsCacheKey, []domain.JobDependency],
@@ -77,13 +80,13 @@ func jobDependencyTierConfig(
 		Name:          jobDependencyCacheNamespace,
 		L2:            l2,
 		Consistency:   straitcache.Strong,
-		MaximumWeight: 100_000,
+		MaximumWeight: jobDepsCacheMaxWeight,
 		Weigher: func(_ jobDepsCacheKey, deps []domain.JobDependency) uint32 {
 			if len(deps) == 0 {
 				return 1
 			}
-			if len(deps) > 100_000 {
-				return 100_000
+			if len(deps) > jobDepsCacheMaxWeight {
+				return jobDepsCacheMaxWeight
 			}
 			return uint32(len(deps)) // #nosec G115 -- bounded above before conversion.
 		},
@@ -173,9 +176,11 @@ func jobDependencyCacheableLimit(limit int) bool {
 func jobDepsCacheKeyString(key jobDepsCacheKey) string {
 	const maxIntDigits = 20
 	const sepCount = 2
+	// stackKeyBytes covers the usual key without an allocation of its own.
+	const stackKeyBytes = 96
 	size := len(key.JobID) + sepCount + maxIntDigits + len(key.Cursor)
-	if size <= 96 {
-		var buf [96]byte
+	if size <= stackKeyBytes {
+		var buf [stackKeyBytes]byte
 		out := append(buf[:0], key.JobID...)
 		out = append(out, 0)
 		out = strconv.AppendInt(out, int64(key.Limit), 10)

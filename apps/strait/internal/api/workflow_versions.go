@@ -199,6 +199,9 @@ type WorkflowVersionImpactOutput struct {
 	Body map[string]any
 }
 
+// maxImpactRuns is the most runs a version impact answer looks at.
+const maxImpactRuns = 500
+
 func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *WorkflowVersionImpactInput) (*WorkflowVersionImpactOutput, error) {
 	wf, err := s.tenantWorkflow(ctx, input.WorkflowID)
 	if err != nil {
@@ -222,7 +225,7 @@ func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *Workflo
 	if err != nil {
 		return nil, err
 	}
-	runs, err := s.store.ListWorkflowRunsScoped(ctx, tenant, input.WorkflowID, 500, nil)
+	runs, err := s.store.ListWorkflowRunsScoped(ctx, tenant, input.WorkflowID, maxImpactRuns, nil)
 	if err != nil {
 		return nil, internalError("failed to list workflow runs", err)
 	}

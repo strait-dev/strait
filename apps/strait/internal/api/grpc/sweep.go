@@ -36,6 +36,11 @@ type workerResultRecoveryQueries interface {
 	UpdateWorkerTaskStatus(ctx context.Context, taskID string, status domain.WorkerTaskStatus) error
 }
 
+const (
+	defaultSweepInterval         = 30 * time.Second
+	defaultSweepHeartbeatTimeout = 30 * time.Second
+)
+
 // runSweep periodically deletes workers rows whose last heartbeat is older
 // than heartbeatTimeout, indicating the worker disconnected without a clean
 // deregister (e.g. network partition). This loop complements the in-memory
@@ -50,10 +55,10 @@ func runSweep(
 	readyRunQueue ReadyRunEnqueuer,
 ) {
 	if interval <= 0 {
-		interval = 30 * time.Second
+		interval = defaultSweepInterval
 	}
 	if heartbeatTimeout <= 0 {
-		heartbeatTimeout = 30 * time.Second
+		heartbeatTimeout = defaultSweepHeartbeatTimeout
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()

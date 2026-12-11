@@ -46,6 +46,12 @@ func (s *Server) validateCallerCanGrantPermissions(ctx context.Context, requeste
 	return nil
 }
 
+const (
+	maxRoleChainDepth = 20
+	// roleScanLimit is the most roles worth walking without an index.
+	roleScanLimit = 128
+)
+
 func (s *Server) rolePermissionsIncludingParents(ctx context.Context, projectID string, permissions []string, parentRoleID string) ([]string, error) {
 	effective := append([]string{}, permissions...)
 	if parentRoleID == "" {
@@ -58,7 +64,7 @@ func (s *Server) rolePermissionsIncludingParents(ctx context.Context, projectID 
 	seen := map[string]struct{}{}
 	currentParent := parentRoleID
 	for depth := 0; currentParent != ""; depth++ {
-		if depth >= 20 {
+		if depth >= maxRoleChainDepth {
 			return nil, huma.Error400BadRequest("parent role chain is too deep")
 		}
 		if _, ok := seen[currentParent]; ok {
@@ -87,7 +93,7 @@ func (s *Server) usersAffectedByRoleMutation(ctx context.Context, projectID, rol
 		return nil, err
 	}
 	affectedRoles := map[string]struct{}{roleID: {}}
-	if len(roles) <= 128 {
+	if len(roles) <= roleScanLimit {
 		markAffectedRolesByScan(roles, affectedRoles)
 		return usersWithAffectedRoles(ctx, s, projectID, affectedRoles)
 	}

@@ -28,15 +28,21 @@ type SendEventRequest struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
 
+const (
+	maxEventKeyLength = 512
+	// eventTriggerPurgeBatch is the most one purge request deletes.
+	eventTriggerPurgeBatch = 10000
+)
+
 func validateEventKey(key string) string {
 	if len(key) == 0 {
 		return "event key is required"
 	}
-	if len(key) > 512 {
+	if len(key) > maxEventKeyLength {
 		return "event key must be at most 512 characters"
 	}
 	for i := range len(key) {
-		if key[i] < 0x20 {
+		if key[i] < ' ' {
 			return "event key contains invalid characters (control characters not allowed)"
 		}
 	}
@@ -823,7 +829,7 @@ func (s *Server) handlePurgeEventTriggers(ctx context.Context, input *PurgeEvent
 		})
 		return &PurgeEventTriggersOutput{Body: map[string]any{"dry_run": true, "would_delete": count}}, nil
 	}
-	deleted, err := s.store.DeleteEventTriggersFinishedBeforeForProject(ctx, scope, before, 10000)
+	deleted, err := s.store.DeleteEventTriggersFinishedBeforeForProject(ctx, scope, before, eventTriggerPurgeBatch)
 	if err != nil {
 		return nil, internalError("failed to purge triggers", err)
 	}

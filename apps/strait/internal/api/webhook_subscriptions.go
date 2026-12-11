@@ -199,12 +199,15 @@ type RotateWebhookSecretOutput struct {
 	Body RotateWebhookSecretResponse
 }
 
+// maxSecretGraceMinutes is seven days.
+const maxSecretGraceMinutes = 10080
+
 func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWebhookSecretInput) (*RotateWebhookSecretOutput, error) {
 	graceMins := input.Body.GracePeriodMinutes
 	if graceMins <= 0 {
 		graceMins = 60
 	}
-	if graceMins > 10080 { // 7 days
+	if graceMins > maxSecretGraceMinutes {
 		return nil, huma.Error400BadRequest("grace_period_minutes must be <= 10080")
 	}
 	if err := requireProjectWideWebhookAccess(ctx); err != nil {

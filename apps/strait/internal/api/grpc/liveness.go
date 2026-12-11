@@ -94,10 +94,14 @@ func newWorkerLiveness(registry *ConnectionRegistry, q livenessStore, limit Conn
 	return &workerLiveness{registry: registry, store: q, limit: limit, lease: lease, seenEvery: seenEvery}
 }
 
+// renewalsPerLease is how often a lease is renewed within its own length, so
+// that one lost renewal does not lose it.
+const renewalsPerLease = 3
+
 // run flushes until ctx ends.
 func (l *workerLiveness) run(ctx context.Context) {
 	interval := livenessFlushInterval
-	if third := l.lease / 3; third > 0 && third < interval {
+	if third := l.lease / renewalsPerLease; third > 0 && third < interval {
 		interval = third
 	}
 	timer := time.NewTimer(interval)
@@ -258,7 +262,7 @@ func (l *workerLiveness) renewConnections(ctx context.Context, workers []Connect
 	if len(refs) == 0 {
 		return lapse
 	}
-	renewCtx, cancel := context.WithTimeout(ctx, min(l.lease/3, livenessRenewTimeout))
+	renewCtx, cancel := context.WithTimeout(ctx, min(l.lease/renewalsPerLease, livenessRenewTimeout))
 	defer cancel()
 	errs := l.limit.RenewConnections(renewCtx, refs, l.lease)
 

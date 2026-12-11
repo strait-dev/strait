@@ -875,11 +875,22 @@ type PoolBackpressureSnapshotter interface {
 	BackpressureStats() PoolBackpressureStats
 }
 
+const (
+	defaultMaxRequestBodyBytes = 1 << 20
+	// backgroundWorkers is the size of the server's pool for work that
+	// outlives its request.
+	backgroundWorkers = 4
+	// minAuditAsyncBufferSize is the smallest configured audit buffer used.
+	minAuditAsyncBufferSize = 256
+	defaultPermCacheTTL     = 30 * time.Second
+	defaultQuotaCacheTTL    = 60 * time.Second
+)
+
 // NewServer creates a new HTTP API server with the given dependencies.
 func NewServer(deps ServerDeps) *Server {
 	maxBody := deps.Config.MaxRequestBodySize
 	if maxBody <= 0 {
-		maxBody = 1 << 20 // 1MB default
+		maxBody = defaultMaxRequestBodyBytes
 	}
 
 	verifier, err := newOIDCVerifier(deps.Config)
@@ -934,7 +945,7 @@ func NewServer(deps ServerDeps) *Server {
 		workflowRunStatusReadModel: statusModels.workflowRun,
 		oidcVerifier:               verifier,
 		sessions:                   newSessionVerifier(deps.Config),
-		bgPool:                     pond.NewPool(4),
+		bgPool:                     pond.NewPool(backgroundWorkers),
 		rateLimiter:                ratelimit.NewRedisRateLimiter(deps.RedisClient, deps.RedisClient != nil),
 		authLimiter:                ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
 		encryptor:                  deps.Encryptor,
@@ -1000,7 +1011,7 @@ func NewServer(deps ServerDeps) *Server {
 	}
 
 	srv.auditAsyncBufferSize = deps.AuditAsyncBufferSize
-	if srv.auditAsyncBufferSize < 256 {
+	if srv.auditAsyncBufferSize < minAuditAsyncBufferSize {
 		srv.auditAsyncBufferSize = auditAsyncBufferSize // fallback to constant default
 	}
 	switch {
@@ -1147,14 +1158,14 @@ func permCacheTTL(cfg *config.Config) time.Duration {
 	if cfg != nil && cfg.PermissionCacheTTL > 0 {
 		return cfg.PermissionCacheTTL
 	}
-	return 30 * time.Second
+	return defaultPermCacheTTL
 }
 
 func quotaCacheTTL(cfg *config.Config) time.Duration {
 	if cfg != nil && cfg.ProjectQuotaCacheTTL > 0 {
 		return cfg.ProjectQuotaCacheTTL
 	}
-	return 60 * time.Second
+	return defaultQuotaCacheTTL
 }
 
 func apiKeyCacheTTL(cfg *config.Config) time.Duration {
@@ -1164,18 +1175,20 @@ func apiKeyCacheTTL(cfg *config.Config) time.Duration {
 	return time.Minute
 }
 
+const defaultStatusReadModelTTL = 5 * time.Minute
+
 func jobDepsCacheTTL(cfg *config.Config) time.Duration {
 	if cfg != nil {
 		return cfg.JobDepsCacheTTL
 	}
-	return 5 * time.Minute
+	return defaultJobCacheTTL
 }
 
 func statusReadModelTTL(cfg *config.Config) time.Duration {
 	if cfg != nil {
 		return cfg.StatusReadModelTTL
 	}
-	return 5 * time.Minute
+	return defaultStatusReadModelTTL
 }
 
 // EndStreams tells every open SSE handler to return. A shutdown calls it first,

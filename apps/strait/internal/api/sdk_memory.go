@@ -23,9 +23,11 @@ type SDKSetMemoryInput struct {
 }
 type SDKSetMemoryOutput struct{ Body *domain.JobMemory }
 
+const maxMemoryKeyLength = 256
+
 func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInput) (*SDKSetMemoryOutput, error) {
 	key := input.Key
-	if len(key) > 256 {
+	if len(key) > maxMemoryKeyLength {
 		return nil, huma.Error400BadRequest("memory key must be 256 characters or fewer")
 	}
 	req := input.Body

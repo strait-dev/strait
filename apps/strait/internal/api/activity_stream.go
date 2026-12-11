@@ -119,6 +119,13 @@ func writeActivityStreamKeepalive(w io.Writer) error {
 	return err
 }
 
+// A server-sent event stream's lifetime and keepalive interval when the
+// configuration sets neither.
+const (
+	defaultStreamMaxDuration = 30 * time.Minute
+	defaultStreamKeepalive   = 15 * time.Second
+)
+
 // handleProjectActivityStream serves a real-time SSE stream of a project's
 // events. Subscribes to the run, workflow run, and event trigger
 // channels and merges them into a single stream.
@@ -172,7 +179,7 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	// Apply max connection duration timeout.
 	maxDuration := s.config.SSEMaxConnDuration
 	if maxDuration <= 0 {
-		maxDuration = 30 * time.Minute
+		maxDuration = defaultStreamMaxDuration
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), maxDuration)
 	defer cancel()
@@ -196,7 +203,7 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	// SSE event loop with keepalive.
 	keepalive := s.config.SSEKeepaliveInterval
 	if keepalive <= 0 {
-		keepalive = 15 * time.Second
+		keepalive = defaultStreamKeepalive
 	}
 	ticker := time.NewTicker(keepalive)
 	defer ticker.Stop()

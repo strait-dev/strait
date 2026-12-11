@@ -54,13 +54,16 @@ func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWeb
 	})}, nil
 }
 
+// minDeliveryFetch keeps a small page from fetching one row at a time.
+const minDeliveryFetch = 25
+
 func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, scope store.TenantScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 
 	deliveries := make([]domain.WebhookDelivery, 0, limit)
-	fetchLimit := max(limit, 25)
+	fetchLimit := max(limit, minDeliveryFetch)
 	nextCursor := cursor
 	for len(deliveries) < limit {
 		batch, err := s.store.ListWebhookDeliveriesScoped(ctx, scope, status, fetchLimit, nextCursor)

@@ -825,9 +825,9 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 
 		// Log at appropriate level based on status code.
 		switch {
-		case status >= 500:
+		case status >= http.StatusInternalServerError:
 			slog.LogAttrs(r.Context(), slog.LevelError, "request", attrs...)
-		case status >= 400:
+		case status >= http.StatusBadRequest:
 			slog.LogAttrs(r.Context(), slog.LevelWarn, "request", attrs...)
 		default:
 			slog.LogAttrs(r.Context(), slog.LevelInfo, "request", attrs...)
@@ -836,7 +836,7 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 }
 
 func shouldLogRequest(status int, requestID string) bool {
-	if status >= 400 {
+	if status >= http.StatusBadRequest {
 		return true
 	}
 	if successRequestLogSampleModulo <= 1 {
@@ -1304,7 +1304,8 @@ const txRollbackTimeout = 2 * time.Second
 // request's cancellation, and logs a failure that is not a cancellation.
 func rollbackDetached(ctx context.Context, tx interface {
 	Rollback(ctx context.Context) error
-}, reason string) {
+}, reason string,
+) {
 	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txRollbackTimeout)
 	defer cancel()
 	if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {

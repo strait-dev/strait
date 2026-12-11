@@ -219,7 +219,7 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 
 	maxDuration := s.config.SSEMaxConnDuration
 	if maxDuration <= 0 {
-		maxDuration = 30 * time.Minute
+		maxDuration = defaultStreamMaxDuration
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), maxDuration)
 	defer cancel()
@@ -238,7 +238,7 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 
 	keepalive := s.config.SSEKeepaliveInterval
 	if keepalive <= 0 {
-		keepalive = 15 * time.Second
+		keepalive = defaultStreamKeepalive
 	}
 	ticker := time.NewTicker(keepalive)
 	defer ticker.Stop()

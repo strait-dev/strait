@@ -266,6 +266,11 @@ type ListExpiringKeysInput struct {
 }
 type ListExpiringKeysOutput struct{ Body []ExpiringKeyInfo }
 
+const (
+	maxExpiringWithinDays = 365
+	hoursPerDay           = 24
+)
+
 func (s *Server) handleListExpiringKeys(ctx context.Context, input *ListExpiringKeysInput) (*ListExpiringKeysOutput, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
@@ -276,7 +281,7 @@ func (s *Server) handleListExpiringKeys(ctx context.Context, input *ListExpiring
 	if withinDays <= 0 {
 		withinDays = 30
 	}
-	if withinDays > 365 {
+	if withinDays > maxExpiringWithinDays {
 		withinDays = 365
 	}
 
@@ -298,7 +303,7 @@ func (s *Server) handleListExpiringKeys(ctx context.Context, input *ListExpiring
 			CreatedAt: k.CreatedAt,
 		}
 		if k.ExpiresAt != nil {
-			days := max(int(k.ExpiresAt.Sub(now).Hours()/24), 0)
+			days := max(int(k.ExpiresAt.Sub(now).Hours()/hoursPerDay), 0)
 			info.DaysLeft = &days
 		}
 		result = append(result, info)

@@ -578,6 +578,9 @@ type GetWorkflowRunGraphInput struct {
 }
 type GetWorkflowRunGraphOutput struct{ Body any }
 
+// maxGraphStepRuns is the most step runs one graph or retry answer reads.
+const maxGraphStepRuns = 10000
+
 func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkflowRunGraphInput) (*GetWorkflowRunGraphOutput, error) {
 	run, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
@@ -594,7 +597,7 @@ func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkfl
 	if err != nil {
 		return nil, internalError("failed to list workflow steps", err)
 	}
-	stepRuns, err := s.visibleStepRuns(ctx, run.ProjectID, input.WorkflowRunID, 10000, nil)
+	stepRuns, err := s.visibleStepRuns(ctx, run.ProjectID, input.WorkflowRunID, maxGraphStepRuns, nil)
 	if err != nil {
 		return nil, internalError("failed to list step runs", err)
 	}
@@ -858,7 +861,7 @@ func (s *Server) handleGetWorkflowRunTimeline(ctx context.Context, input *GetWor
 		return nil, huma.Error404NotFound("workflow run not found")
 	}
 
-	stepRuns, err := s.visibleStepRuns(ctx, run.ProjectID, input.WorkflowRunID, 10000, nil)
+	stepRuns, err := s.visibleStepRuns(ctx, run.ProjectID, input.WorkflowRunID, maxGraphStepRuns, nil)
 	if err != nil {
 		return nil, internalError("failed to list step runs", err)
 	}

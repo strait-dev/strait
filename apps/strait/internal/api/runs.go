@@ -437,6 +437,9 @@ type BulkReplayDeadLetterRunsOutput struct {
 	Body map[string]any
 }
 
+// maxBulkRuns is the most runs one bulk request names or changes.
+const maxBulkRuns = 500
+
 func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *BulkReplayDeadLetterRunsInput) (*BulkReplayDeadLetterRunsOutput, error) {
 	req := input.Body
 
@@ -461,7 +464,7 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 
 	// Enforce tenant isolation: if run_ids are supplied, verify each belongs to the caller's project.
 	if hasRunIDs {
-		if len(req.RunIDs) > 500 {
+		if len(req.RunIDs) > maxBulkRuns {
 			return nil, &typedAPIError{
 				status: http.StatusUnprocessableEntity,
 				apiError: APIError{
@@ -482,12 +485,12 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 		if req.Limit <= 0 {
 			req.Limit = 100
 		}
-		if req.Limit > 500 {
+		if req.Limit > maxBulkRuns {
 			return nil, &typedAPIError{
 				status: http.StatusUnprocessableEntity,
 				apiError: APIError{
 					Code:    ErrorCodeValidationFailed,
-					Message: "limit must be <= 500",
+					Message: "limit must be <= maxBulkRuns",
 				},
 			}
 		}

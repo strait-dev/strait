@@ -46,6 +46,8 @@ func corsOriginPolicy(cfg *config.Config) ([]string, func(*http.Request, string)
 	return nil, func(*http.Request, string) bool { return false }
 }
 
+const defaultRequestTimeout = 30 * time.Second
+
 func (s *Server) routes() chi.Router {
 	mux := chi.NewRouter()
 	// Every endpoint registered on r takes only well formed ids in its path.
@@ -85,7 +87,7 @@ func (s *Server) routes() chi.Router {
 	}
 	requestTimeout := s.config.RequestTimeout
 	if requestTimeout <= 0 {
-		requestTimeout = 30 * time.Second
+		requestTimeout = defaultRequestTimeout
 	}
 	if s.config.RateLimitRequests > 0 {
 		globalRateLimit := httprate.LimitBy(

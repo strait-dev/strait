@@ -168,6 +168,8 @@ func validateWorkflowStepEventFilter(step workflowStepRequest, stepType domain.W
 	return nil
 }
 
+const maxStepConcurrencyKeyLength = 128
+
 func (s *Server) validateWorkflowStepFields(step workflowStepRequest, knownRefs map[string]bool) error {
 	stepType := step.StepType.OrJob()
 	if !isValidWorkflowStepType(stepType) {
@@ -193,7 +195,7 @@ func (s *Server) validateWorkflowStepFields(step workflowStepRequest, knownRefs 
 	if step.TimeoutSecsOverride < 0 {
 		return errors.New("timeout_secs_override must be >= 0")
 	}
-	if len(step.ConcurrencyKey) > 128 {
+	if len(step.ConcurrencyKey) > maxStepConcurrencyKeyLength {
 		return errors.New("concurrency_key must be at most 128 characters")
 	}
 	if !isValidResourceClass(step.ResourceClass) {
@@ -238,7 +240,7 @@ func validateWorkflowStepTypeFields(step workflowStepRequest, stepType domain.Wo
 		if step.EventKey == "" {
 			return errors.New("wait_for_event steps require event_key")
 		}
-		if len(step.EventKey) > 512 {
+		if len(step.EventKey) > maxEventKeyLength {
 			return errors.New("event_key must be at most 512 characters")
 		}
 	case domain.WorkflowStepTypeSleep:

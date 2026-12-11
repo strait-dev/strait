@@ -21,6 +21,12 @@ type SDKResourcesInput struct {
 }
 type SDKResourcesOutput struct{ Body map[string]string }
 
+// The memory use, in percent, at which a resource sample is logged louder.
+const (
+	memoryCriticalPercent = 90
+	memoryWarningPercent  = 80
+)
+
 func (s *Server) handleSDKResources(ctx context.Context, input *SDKResourcesInput) (*SDKResourcesOutput, error) {
 	req := input.Body
 	if req.MemoryMB < 0 {
@@ -35,10 +41,10 @@ func (s *Server) handleSDKResources(ctx context.Context, input *SDKResourcesInpu
 	data, _ := marshalSDKResourceSampleData(req.MemoryMB, req.MemoryPercent, req.CPUPercent)
 	level := "info"
 	message := fmt.Sprintf("memory: %.1fMB (%.1f%%), cpu: %.1f%%", req.MemoryMB, req.MemoryPercent, req.CPUPercent)
-	if req.MemoryPercent >= 90 {
+	if req.MemoryPercent >= memoryCriticalPercent {
 		level = "error"
 		message = fmt.Sprintf("memory pressure critical: %.1fMB (%.1f%%)", req.MemoryMB, req.MemoryPercent)
-	} else if req.MemoryPercent >= 80 {
+	} else if req.MemoryPercent >= memoryWarningPercent {
 		level = "warn"
 		message = fmt.Sprintf("memory pressure warning: %.1fMB (%.1f%%)", req.MemoryMB, req.MemoryPercent)
 	}

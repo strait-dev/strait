@@ -302,6 +302,12 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 	return nil
 }
 
+// What a job gets when neither the request nor the configuration says.
+const (
+	fallbackJobMaxAttempts = 3
+	fallbackJobTimeoutSecs = 300
+)
+
 // resolveAndCheckExecMode determines the execution mode and validates it
 // against plan gates. Returns the resolved ExecutionMode.
 func (s *Server) resolveAndCheckExecMode(req *CreateJobRequest) (domain.ExecutionMode, error) {
@@ -324,12 +330,12 @@ func (s *Server) defaultJobMaxAttempts() int {
 	if s.config != nil && s.config.DefaultJobMaxAttempts > 0 {
 		return s.config.DefaultJobMaxAttempts
 	}
-	return 3
+	return fallbackJobMaxAttempts
 }
 
 func (s *Server) defaultJobTimeoutSecs() int {
 	if s.config != nil && s.config.DefaultJobTimeoutSecs > 0 {
 		return s.config.DefaultJobTimeoutSecs
 	}
-	return 300
+	return fallbackJobTimeoutSecs
 }

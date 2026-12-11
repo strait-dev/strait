@@ -207,6 +207,12 @@ func (s *Server) requireSecretsWriteForSecretBearingEndpointChange(ctx context.C
 	return nil
 }
 
+// What a test call to a caller's URL follows and reads.
+const (
+	maxTestCallRedirects = 3
+	maxTestResponseBytes = 4096
+)
+
 // handleVerifyJobEndpoint sends a signed HMAC test ping to the job's stored
 // endpoint URL and returns the outcome. Mirrors handleTestWebhook.
 func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEndpointInput) (*VerifyJobEndpointOutput, error) {
@@ -256,7 +262,7 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 		Timeout:   10 * time.Second,
 		Transport: httputil.NewExternalTransport(s.outboundGuard()),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
+			if len(via) >= maxTestCallRedirects {
 				return errors.New("too many redirects")
 			}
 			if err := s.validateURL(req.URL.String()); err != nil {
@@ -276,9 +282,9 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 		errMsg = "connection to endpoint URL failed"
 	} else {
 		defer resp.Body.Close()
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxTestResponseBytes))
 		statusCode = resp.StatusCode
-		success = resp.StatusCode >= 200 && resp.StatusCode < 300
+		success = resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
 	}
 
 	slog.Info("job endpoint verify",

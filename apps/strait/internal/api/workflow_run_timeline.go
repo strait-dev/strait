@@ -115,6 +115,9 @@ func buildWorkflowTimelineRelationships(windows []workflowTimelineWindow) (map[s
 	return parallelMap, criticalRefs
 }
 
+// timelineActiveHint sizes the list of windows open at once.
+const timelineActiveHint = 64
+
 func countWorkflowTimelineRelationships(
 	windows []workflowTimelineWindow,
 	criticalRefs map[string]bool,
@@ -129,7 +132,7 @@ func countWorkflowTimelineRelationships(
 		totalParallelRefs++
 	}
 
-	activeCap := min(len(windows), 64)
+	activeCap := min(len(windows), timelineActiveHint)
 	active := make([]workflowTimelineWindow, 0, activeCap)
 	for i, a := range windows {
 		kept := active[:0]
@@ -164,7 +167,7 @@ func countWorkflowTimelineRelationships(
 }
 
 func fillWorkflowTimelineRelationships(windows []workflowTimelineWindow, parallelMap map[string][]string) {
-	activeCap := min(len(windows), 64)
+	activeCap := min(len(windows), timelineActiveHint)
 	active := make([]workflowTimelineWindow, 0, activeCap)
 	for i, a := range windows {
 		kept := active[:0]
