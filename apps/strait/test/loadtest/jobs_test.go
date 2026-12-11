@@ -4,22 +4,18 @@ package loadtest
 
 import (
 	"fmt"
-	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
-
-	"strait/internal/testutil"
 )
 
 // Jobs CRUD load tests
 
 func TestJobs_CreateJob(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-cj-" + newID())
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/jobs/", func() []byte {
 		slug := "load-" + newID()
@@ -47,8 +43,7 @@ func TestJobs_CreateJob(t *testing.T) {
 }
 
 func TestJobs_ListJobs(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-lj-" + newID())
+	projectID := newProject(t)
 	seedManyJobs(t, projectID, 30)
 
 	tgt := newTargeter("GET", "/v1/jobs/?project_id="+projectID+"&limit=50", nil)
@@ -71,8 +66,7 @@ func TestJobs_ListJobs(t *testing.T) {
 }
 
 func TestJobs_GetJob(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-gj-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/jobs/"+jobID+"/", nil)
@@ -95,15 +89,20 @@ func TestJobs_GetJob(t *testing.T) {
 }
 
 func TestJobs_UpdateJob(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-uj-" + newID())
-	jobID := seedJob(t, projectID)
+	projectID := newProject(t)
+	// A job takes one writer at a time, so the writers are spread over more jobs
+	// than there are workers.
+	jobIDs := seedManyJobs(t, projectID, updateTargets)
 
 	var counter atomic.Int64
-	tgt := newTargeter("PATCH", "/v1/jobs/"+jobID+"/", func() []byte {
+	tgt := func(tgt *vegeta.Target) error {
 		n := counter.Add(1)
-		return fmt.Appendf(nil, `{"name":"updated-%d"}`, n)
-	})
+		tgt.Method = "PATCH"
+		tgt.URL = baseURL + "/v1/jobs/" + jobIDs[n%updateTargets] + "/"
+		tgt.Header = internalHeader()
+		tgt.Body = fmt.Appendf(nil, `{"name":"updated-%d"}`, n)
+		return nil
+	}
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "update-job", tgt)
@@ -123,10 +122,9 @@ func TestJobs_UpdateJob(t *testing.T) {
 }
 
 func TestJobs_DeleteJob(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-dj-" + newID())
+	projectID := newProject(t)
 	// Pre-seed many jobs for deletion.
-	jobIDs := seedManyJobs(t, projectID, 200)
+	jobIDs := seedManyJobs(t, projectID, baselineRequests())
 
 	var idx atomic.Int64
 	tgt := func(tgt *vegeta.Target) error {
@@ -134,9 +132,7 @@ func TestJobs_DeleteJob(t *testing.T) {
 		i %= int64(len(jobIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/jobs/" + jobIDs[i] + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -156,8 +152,7 @@ func TestJobs_DeleteJob(t *testing.T) {
 }
 
 func TestJobs_TriggerJob(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-tj-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
@@ -182,8 +177,7 @@ func TestJobs_TriggerJob(t *testing.T) {
 }
 
 func TestJobs_BulkTrigger(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-bt-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger/bulk", func() []byte {
@@ -215,8 +209,7 @@ func TestJobs_BulkTrigger(t *testing.T) {
 }
 
 func TestJobs_BatchCreate(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-bc-" + newID())
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/jobs/batch", func() []byte {
 		var jobs strings.Builder
@@ -251,8 +244,7 @@ func TestJobs_BatchCreate(t *testing.T) {
 }
 
 func TestJobs_CloneJob(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-clone-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/clone", func() []byte {
@@ -278,8 +270,7 @@ func TestJobs_CloneJob(t *testing.T) {
 }
 
 func TestJobs_ListVersions(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-lv-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	// Create several versions by updating the job.
@@ -307,8 +298,7 @@ func TestJobs_ListVersions(t *testing.T) {
 }
 
 func TestJobs_GetJobHealth(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-jh-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	// Seed some runs to generate health data.
 	seedManyRuns(t, jobID, 10)
@@ -333,8 +323,7 @@ func TestJobs_GetJobHealth(t *testing.T) {
 }
 
 func TestJobs_ListByTag(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-lt-" + newID())
+	projectID := newProject(t)
 	for range 10 {
 		seedJobWithTags(t, projectID, map[string]string{"team": "core", "env": "prod"})
 	}
@@ -362,8 +351,7 @@ func TestJobs_ListByTag(t *testing.T) {
 }
 
 func TestJobs_CreateDependency(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-dep-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	// Each request creates a dependency to a freshly seeded job.
@@ -371,10 +359,7 @@ func TestJobs_CreateDependency(t *testing.T) {
 		depJobID := seedJob(t, projectID)
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/dependencies"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		tgt.Body = fmt.Appendf(nil, `{"depends_on_job_id":"%s"}`, depJobID)
 		return nil
 	}
@@ -395,8 +380,7 @@ func TestJobs_CreateDependency(t *testing.T) {
 }
 
 func TestJobs_ListDependencies(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-ld-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	// Add some dependencies.
@@ -426,8 +410,7 @@ func TestJobs_ListDependencies(t *testing.T) {
 }
 
 func TestJobs_BatchEnableDisable(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-bed-" + newID())
+	projectID := newProject(t)
 	jobIDs := seedManyJobs(t, projectID, 20)
 
 	// Build a JSON array of job IDs.
@@ -469,8 +452,7 @@ func TestJobs_BatchEnableDisable(t *testing.T) {
 }
 
 func TestJobs_ConcurrentReadWrite(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-rw-" + newID())
+	projectID := newProject(t)
 	jobIDs := seedManyJobs(t, projectID, 10)
 
 	// Round-robin reads across existing jobs.
@@ -479,9 +461,7 @@ func TestJobs_ConcurrentReadWrite(t *testing.T) {
 		i := readIdx.Add(1) % int64(len(jobIDs))
 		tgt.Method = "GET"
 		tgt.URL = baseURL + "/v1/jobs/" + jobIDs[i] + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -507,12 +487,11 @@ func TestJobs_ConcurrentReadWrite(t *testing.T) {
 }
 
 func TestJobs_DeleteDependency(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-delete-dep-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	depIDs := make([]string, 200)
-	for i := range 200 {
+	depIDs := make([]string, baselineRequests())
+	for i := range depIDs {
 		dependsOnJobID := seedJob(t, projectID)
 		resp := httpDo(t, "POST", "/v1/jobs/"+jobID+"/dependencies", fmt.Sprintf(`{"depends_on_job_id":"%s"}`, dependsOnJobID), nil)
 		depID, ok := resp["id"].(string)
@@ -530,9 +509,7 @@ func TestJobs_DeleteDependency(t *testing.T) {
 		pos := i % int64(len(depIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/dependencies/" + depIDs[pos]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 

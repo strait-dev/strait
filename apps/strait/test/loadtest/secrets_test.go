@@ -4,18 +4,14 @@ package loadtest
 
 import (
 	"fmt"
-	"net/http"
 	"sync/atomic"
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
-
-	"strait/internal/testutil"
 )
 
 func TestSecrets_Create(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-secret-create-" + newID())
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/secrets/", func() []byte {
 		secretKey := "secret-" + newID()
@@ -43,8 +39,7 @@ func TestSecrets_Create(t *testing.T) {
 }
 
 func TestSecrets_List(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-secret-list-" + newID())
+	projectID := newProject(t)
 	for range 20 {
 		seedSecret(t, projectID)
 	}
@@ -69,10 +64,9 @@ func TestSecrets_List(t *testing.T) {
 }
 
 func TestSecrets_Delete(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-secret-delete-" + newID())
-	secretIDs := make([]string, 200)
-	for i := range 200 {
+	projectID := newProject(t)
+	secretIDs := make([]string, baselineRequests())
+	for i := range secretIDs {
 		secretIDs[i] = seedSecret(t, projectID)
 	}
 
@@ -82,9 +76,7 @@ func TestSecrets_Delete(t *testing.T) {
 		pos := i % int64(len(secretIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/secrets/" + secretIDs[pos]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 

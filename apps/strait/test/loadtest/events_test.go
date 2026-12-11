@@ -4,22 +4,19 @@ package loadtest
 
 import (
 	"fmt"
-	"net/http"
+	"sync/atomic"
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
-
-	"strait/internal/testutil"
 )
 
 func TestEvents_ListEventTriggers(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-evt-list-" + newID())
+	projectID := newProject(t)
 	for range 10 {
 		seedEventTrigger(t, projectID)
 	}
 
-	tgt := newProjectTargeter("GET", "/v1/events/", projectID, nil)
+	tgt := newTargeter("GET", "/v1/events/", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-event-triggers", tgt)
@@ -39,11 +36,10 @@ func TestEvents_ListEventTriggers(t *testing.T) {
 }
 
 func TestEvents_GetEventTrigger(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-evt-get-" + newID())
+	projectID := newProject(t)
 	_, eventKey := seedEventTrigger(t, projectID)
 
-	tgt := newProjectTargeter("GET", "/v1/events/"+eventKey, projectID, nil)
+	tgt := newTargeter("GET", "/v1/events/"+eventKey, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-event-trigger", tgt)
@@ -63,13 +59,12 @@ func TestEvents_GetEventTrigger(t *testing.T) {
 }
 
 func TestEvents_GetEventTriggerStats(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-evt-stats-" + newID())
+	projectID := newProject(t)
 	for range 10 {
 		seedEventTrigger(t, projectID)
 	}
 
-	tgt := newProjectTargeter("GET", "/v1/events/stats", projectID, nil)
+	tgt := newTargeter("GET", "/v1/events/stats", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "event-trigger-stats", tgt)
@@ -89,13 +84,22 @@ func TestEvents_GetEventTriggerStats(t *testing.T) {
 }
 
 func TestEvents_SendEvent(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-evt-send-" + newID())
-	_, eventKey := seedEventTrigger(t, projectID)
+	projectID := newProject(t)
+	// A trigger takes one event, so each baseline request gets its own.
+	eventKeys := make([]string, baselineRequests())
+	for i := range eventKeys {
+		_, eventKeys[i] = seedEventTrigger(t, projectID)
+	}
 
-	tgt := newProjectTargeter("POST", "/v1/events/"+eventKey+"/send", projectID, func() []byte {
-		return fmt.Appendf(nil, `{"payload":{"data":"%s"}}`, newID())
-	})
+	var counter atomic.Int64
+	tgt := func(tgt *vegeta.Target) error {
+		i := counter.Add(1) - 1
+		tgt.Method = "POST"
+		tgt.URL = baseURL + "/v1/events/" + eventKeys[i%int64(len(eventKeys))] + "/send"
+		tgt.Header = internalHeader()
+		tgt.Body = fmt.Appendf(nil, `{"payload":{"data":"%s"}}`, newID())
+		return nil
+	}
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "send-event", tgt)
@@ -109,13 +113,12 @@ func TestEvents_SendEvent(t *testing.T) {
 }
 
 func TestEvents_SendEventByPrefix(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-evt-pfx-" + newID())
+	projectID := newProject(t)
 	for range 5 {
 		seedEventTrigger(t, projectID)
 	}
 
-	tgt := newProjectTargeter("POST", "/v1/events/prefix/load/send", projectID, func() []byte {
+	tgt := newTargeter("POST", "/v1/events/prefix/load/send", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"data":"%s"}}`, newID())
 	})
 
@@ -131,25 +134,20 @@ func TestEvents_SendEventByPrefix(t *testing.T) {
 }
 
 func TestEvents_CancelEventTrigger(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-evt-cancel-" + newID())
+	projectID := newProject(t)
 
-	eventKeys := make([]string, 200)
-	for i := range 200 {
+	eventKeys := make([]string, baselineRequests())
+	for i := range eventKeys {
 		_, eventKeys[i] = seedEventTrigger(t, projectID)
 	}
 
-	var counter int64
+	var counter atomic.Int64
 	tgt := func(tgt *vegeta.Target) error {
-		i := counter
-		counter++
+		i := counter.Add(1) - 1
 		pos := i % int64(len(eventKeys))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/events/" + eventKeys[pos]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"X-Project-Id":      []string{projectID},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -161,14 +159,13 @@ func TestEvents_CancelEventTrigger(t *testing.T) {
 }
 
 func TestEvents_PurgeEventTriggers(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-evt-purge-" + newID())
+	projectID := newProject(t)
 	for range 10 {
 		seedEventTrigger(t, projectID)
 	}
 
-	tgt := newProjectTargeter("POST", "/v1/events/purge", projectID, func() []byte {
-		return fmt.Appendf(nil, `{"project_id":"%s","older_than_hours":0}`, projectID)
+	tgt := newTargeter("POST", "/v1/events/purge", func() []byte {
+		return []byte(`{"older_than_days":1}`)
 	})
 
 	t.Run("baseline", func(t *testing.T) {

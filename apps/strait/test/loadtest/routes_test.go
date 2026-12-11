@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
-	"strait/internal/testutil"
 )
 
 const (
@@ -39,9 +38,8 @@ func TestP0QueueThroughput(t *testing.T) {
 	tier := p0TierFromEnv()
 
 	t.Run("LOAD-025 enqueue and dequeue throughput of the ready-event log", func(t *testing.T) {
-		mustClean(t)
+		projectID := newProject(t)
 		ctx := context.Background()
-		projectID := testutil.ID("proj-p0-queue-" + newID())
 		jobID := seedJob(t, projectID)
 
 		single := tier.QueueRuns / 4

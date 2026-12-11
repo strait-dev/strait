@@ -4,7 +4,6 @@ package loadtest
 
 import (
 	"fmt"
-	"net/http"
 	"sync/atomic"
 	"testing"
 
@@ -14,7 +13,7 @@ import (
 )
 
 func TestRBAC_CreateRole(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
 	tgt := newTargeter("POST", "/v1/roles", func() []byte {
 		return fmt.Appendf(nil,
@@ -41,7 +40,7 @@ func TestRBAC_CreateRole(t *testing.T) {
 }
 
 func TestRBAC_ListRoles(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 	for range 10 {
 		seedRole(t)
 	}
@@ -66,7 +65,7 @@ func TestRBAC_ListRoles(t *testing.T) {
 }
 
 func TestRBAC_GetRole(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 	roleID := seedRole(t)
 
 	tgt := newTargeter("GET", "/v1/roles/"+roleID, nil)
@@ -89,7 +88,7 @@ func TestRBAC_GetRole(t *testing.T) {
 }
 
 func TestRBAC_UpdateRole(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 	roleID := seedRole(t)
 
 	var counter atomic.Int64
@@ -116,10 +115,10 @@ func TestRBAC_UpdateRole(t *testing.T) {
 }
 
 func TestRBAC_DeleteRole(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
-	roleIDs := make([]string, 200)
-	for i := range 200 {
+	roleIDs := make([]string, baselineRequests())
+	for i := range roleIDs {
 		roleIDs[i] = seedRole(t)
 	}
 
@@ -129,9 +128,7 @@ func TestRBAC_DeleteRole(t *testing.T) {
 		pos := i % int64(len(roleIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/roles/" + roleIDs[pos]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -143,11 +140,14 @@ func TestRBAC_DeleteRole(t *testing.T) {
 }
 
 func TestRBAC_AssignMember(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 	roleID := seedRole(t)
+	userIDs := seedOrgMembers(t, baselineRequests())
 
+	var next atomic.Int64
 	tgt := newTargeter("POST", "/v1/members", func() []byte {
-		return fmt.Appendf(nil, `{"user_id":"user-%s","role_id":"%s"}`, newID(), roleID)
+		userID := userIDs[next.Add(1)%int64(len(userIDs))]
+		return fmt.Appendf(nil, `{"user_id":"%s","role_id":"%s"}`, userID, roleID)
 	})
 
 	t.Run("baseline", func(t *testing.T) {
@@ -163,7 +163,7 @@ func TestRBAC_AssignMember(t *testing.T) {
 }
 
 func TestRBAC_ListMembers(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 	for range 15 {
 		seedMember(t)
 	}
@@ -188,11 +188,12 @@ func TestRBAC_ListMembers(t *testing.T) {
 }
 
 func TestRBAC_RemoveMember(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
-	userIDs := make([]string, 200)
-	for i := range 200 {
-		_, userIDs[i] = seedMember(t)
+	roleID := seedRole(t)
+	userIDs := make([]string, baselineRequests())
+	for i := range userIDs {
+		userIDs[i] = assignMember(t, roleID)
 	}
 
 	var idx atomic.Int64
@@ -201,9 +202,7 @@ func TestRBAC_RemoveMember(t *testing.T) {
 		pos := i % int64(len(userIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/members/" + userIDs[pos]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -215,8 +214,7 @@ func TestRBAC_RemoveMember(t *testing.T) {
 }
 
 func TestRBAC_CreateAPIKey(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-apikey-" + newID())
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/api-keys/", func() []byte {
 		return fmt.Appendf(nil,
@@ -238,8 +236,7 @@ func TestRBAC_CreateAPIKey(t *testing.T) {
 }
 
 func TestRBAC_ListAPIKeys(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-apikey-list-" + newID())
+	projectID := newProject(t)
 	for range 10 {
 		seedAPIKey(t, projectID, []string{"jobs:read"})
 	}
@@ -259,11 +256,21 @@ func TestRBAC_ListAPIKeys(t *testing.T) {
 }
 
 func TestRBAC_RotateAPIKey(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-apikey-rot-" + newID())
-	keyID, _ := seedAPIKey(t, projectID, []string{"jobs:read"})
+	projectID := newProject(t)
+	// A key is rotated once, so each request gets its own.
+	keyIDs := make([]string, baselineRequests())
+	for i := range keyIDs {
+		keyIDs[i], _ = seedAPIKey(t, projectID, []string{"jobs:read"})
+	}
 
-	tgt := newTargeter("POST", "/v1/api-keys/"+keyID+"/rotate", nil)
+	var idx atomic.Int64
+	tgt := func(tgt *vegeta.Target) error {
+		i := idx.Add(1) - 1
+		tgt.Method = "POST"
+		tgt.URL = baseURL + "/v1/api-keys/" + keyIDs[i%int64(len(keyIDs))] + "/rotate"
+		tgt.Header = internalHeader()
+		return nil
+	}
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "rotate-api-key", tgt)
@@ -273,11 +280,10 @@ func TestRBAC_RotateAPIKey(t *testing.T) {
 }
 
 func TestRBAC_RevokeAPIKey(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-apikey-rev-" + newID())
+	projectID := newProject(t)
 
-	keyIDs := make([]string, 200)
-	for i := range 200 {
+	keyIDs := make([]string, baselineRequests())
+	for i := range keyIDs {
 		keyIDs[i], _ = seedAPIKey(t, projectID, []string{"jobs:read"})
 	}
 
@@ -287,9 +293,7 @@ func TestRBAC_RevokeAPIKey(t *testing.T) {
 		pos := i % int64(len(keyIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/api-keys/" + keyIDs[pos]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -301,14 +305,13 @@ func TestRBAC_RevokeAPIKey(t *testing.T) {
 }
 
 func TestRBAC_ListAuditEvents(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-audit-" + newID())
+	projectID := newProject(t)
 	seedJob(t, projectID)
 	for range 10 {
 		seedRole(t)
 	}
 
-	tgt := newProjectTargeter("GET", "/v1/audit-events", projectID, nil)
+	tgt := newTargeter("GET", "/v1/audit-events", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-audit-events", tgt)
@@ -328,11 +331,10 @@ func TestRBAC_ListAuditEvents(t *testing.T) {
 }
 
 func TestRBAC_SeedSystemRoles(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-seed-" + newID())
+	projectID := newProject(t)
 	seedJob(t, projectID)
 
-	tgt := newProjectTargeter("POST", "/v1/seed-roles", projectID, nil)
+	tgt := newTargeter("POST", "/v1/seed-roles", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "seed-roles", tgt)
@@ -342,11 +344,10 @@ func TestRBAC_SeedSystemRoles(t *testing.T) {
 }
 
 func TestRBAC_CreateResourcePolicy(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-rp-" + newID())
+	projectID := newProject(t)
 	seedJob(t, projectID)
 
-	tgt := newProjectTargeter("POST", "/v1/resource-policies", projectID, func() []byte {
+	tgt := newTargeter("POST", "/v1/resource-policies", func() []byte {
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","resource_type":"job","resource_id":"%s","user_id":"user-%s","actions":["jobs:read"]}`,
 			projectID, newID(), newID(),
@@ -366,11 +367,10 @@ func TestRBAC_CreateResourcePolicy(t *testing.T) {
 }
 
 func TestRBAC_ListResourcePolicies(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-lrp-" + newID())
+	projectID := newProject(t)
 	seedJob(t, projectID)
 
-	tgt := newProjectTargeter("GET", "/v1/resource-policies?resource_type=job&resource_id="+testutil.ID("job-test"), projectID, nil)
+	tgt := newTargeter("GET", "/v1/resource-policies?resource_type=job&resource_id="+testutil.ID("job-test"), nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-resource-policies", tgt)
@@ -385,11 +385,10 @@ func TestRBAC_ListResourcePolicies(t *testing.T) {
 }
 
 func TestRBAC_CreateTagPolicy(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-tp-" + newID())
+	projectID := newProject(t)
 	seedJob(t, projectID)
 
-	tgt := newProjectTargeter("POST", "/v1/tag-policies", projectID, func() []byte {
+	tgt := newTargeter("POST", "/v1/tag-policies", func() []byte {
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","resource_type":"job","user_id":"user-%s","tag_key":"env","tag_value":"prod-%s","actions":["jobs:read"]}`,
 			projectID, newID(), newID(),
@@ -409,11 +408,10 @@ func TestRBAC_CreateTagPolicy(t *testing.T) {
 }
 
 func TestRBAC_ListTagPolicies(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-ltp-" + newID())
+	projectID := newProject(t)
 	seedJob(t, projectID)
 
-	tgt := newProjectTargeter("GET", "/v1/tag-policies", projectID, nil)
+	tgt := newTargeter("GET", "/v1/tag-policies", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-tag-policies", tgt)
@@ -428,13 +426,16 @@ func TestRBAC_ListTagPolicies(t *testing.T) {
 }
 
 func TestRBAC_BulkAssignMembers(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 	roleID := seedRole(t)
+	userIDs := seedOrgMembers(t, baselineRequests())
 
+	var next atomic.Int64
 	tgt := newTargeter("POST", "/v1/members/bulk", func() []byte {
+		n := next.Add(2)
 		return fmt.Appendf(nil,
-			`{"items":[{"user_id":"user-%s","role_id":"%s"},{"user_id":"user-%s","role_id":"%s"}]}`,
-			newID(), roleID, newID(), roleID,
+			`{"items":[{"user_id":"%s","role_id":"%s"},{"user_id":"%s","role_id":"%s"}]}`,
+			userIDs[n%int64(len(userIDs))], roleID, userIDs[(n+1)%int64(len(userIDs))], roleID,
 		)
 	})
 
@@ -451,12 +452,11 @@ func TestRBAC_BulkAssignMembers(t *testing.T) {
 }
 
 func TestRBAC_APIKeyAuth(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-apikey-auth-" + newID())
+	projectID := newProject(t)
 	seedJob(t, projectID)
 	_, rawKey := seedAPIKey(t, projectID, []string{"jobs:read", "runs:read"})
 
-	tgt := newAPIKeyTargeter("GET", "/v1/jobs/?project_id="+projectID, rawKey, nil)
+	tgt := newBearerTargeter("GET", "/v1/jobs/?project_id="+projectID, rawKey, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "api-key-auth", tgt)

@@ -14,7 +14,6 @@ import (
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 
 	"strait/internal/domain"
-	"strait/internal/testutil"
 )
 
 // SDK seeding helpers
@@ -23,7 +22,7 @@ import (
 // returning (runID, runToken). SDK endpoints typically require executing runs.
 func seedExecutingRun(t *testing.T, jobID string) (runID, runToken string) {
 	t.Helper()
-	runID, runToken = seedRun(t, jobID)
+	runID = seedRun(t, jobID)
 	ctx := context.Background()
 
 	err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
@@ -33,7 +32,7 @@ func seedExecutingRun(t *testing.T, jobID string) (runID, runToken string) {
 
 		err)
 
-	return runID, runToken
+	return runID, mintRunToken(t, runID)
 }
 
 // seedManyExecutingRuns creates n executing runs and returns parallel slices of
@@ -54,12 +53,11 @@ func seedManyExecutingRuns(t *testing.T, jobID string, n int) ([]string, []strin
 // SDK Log
 
 func TestSDK_Log(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-log-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
-	tgt := newSDKTargeter("POST", "/sdk/v1/runs/"+runID+"/log", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/log", runToken, func() []byte {
 		return fmt.Appendf(nil, `{"message":"load test log %s","level":"info","data":{"iter":true}}`, newID())
 	})
 
@@ -83,13 +81,12 @@ func TestSDK_Log(t *testing.T) {
 // SDK Progress
 
 func TestSDK_Progress(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-prog-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	var counter atomic.Int64
-	tgt := newSDKTargeter("POST", "/sdk/v1/runs/"+runID+"/progress", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/progress", runToken, func() []byte {
 		n := counter.Add(1)
 		pct := float64(n%100) + 0.5
 		return fmt.Appendf(nil, `{"percent":%.1f,"message":"step %d","step":"phase-%d","eta_seconds":%d}`,
@@ -116,13 +113,12 @@ func TestSDK_Progress(t *testing.T) {
 // SDK Annotate
 
 func TestSDK_Annotate(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-ann-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	var counter atomic.Int64
-	tgt := newSDKTargeter("POST", "/sdk/v1/runs/"+runID+"/annotate", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/annotate", runToken, func() []byte {
 		n := counter.Add(1)
 		return fmt.Appendf(nil, `{"annotations":{"env":"prod","region":"us-east-%d","version":"v%d"}}`, n%4, n)
 	})
@@ -147,12 +143,11 @@ func TestSDK_Annotate(t *testing.T) {
 // SDK Heartbeat
 
 func TestSDK_Heartbeat(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-hb-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
-	tgt := newSDKTargeter("POST", "/sdk/v1/runs/"+runID+"/heartbeat", runToken, nil)
+	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/heartbeat", runToken, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "sdk-heartbeat", tgt)
@@ -174,13 +169,12 @@ func TestSDK_Heartbeat(t *testing.T) {
 // SDK Checkpoint
 
 func TestSDK_Checkpoint(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-ckpt-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	var counter atomic.Int64
-	tgt := newSDKTargeter("POST", "/sdk/v1/runs/"+runID+"/checkpoint", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/checkpoint", runToken, func() []byte {
 		n := counter.Add(1)
 		return fmt.Appendf(nil, `{"state":{"cursor":%d,"batch_size":100,"offset":%d}}`, n, n*100)
 	})
@@ -205,13 +199,12 @@ func TestSDK_Checkpoint(t *testing.T) {
 // SDK Output
 
 func TestSDK_Output(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-out-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	var counter atomic.Int64
-	tgt := newSDKTargeter("POST", "/sdk/v1/runs/"+runID+"/output", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/output", runToken, func() []byte {
 		n := counter.Add(1)
 		return fmt.Appendf(nil,
 			`{"output_key":"result-%d","value":{"score":%d,"label":"output-%d"}}`,
@@ -239,8 +232,7 @@ func TestSDK_Output(t *testing.T) {
 // SDK Complete
 
 func TestSDK_Complete(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-comp-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	// Each complete request consumes a run (terminal transition), so we need
@@ -267,6 +259,7 @@ func TestSDK_Complete(t *testing.T) {
 	// only for the first poolSize requests; after that expect conflicts.
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "sdk-complete", tgt, withRate(50), withDuration(8*time.Second))
+		assertSuccessRate(t, m, 0.99)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -274,8 +267,7 @@ func TestSDK_Complete(t *testing.T) {
 // SDK Fail
 
 func TestSDK_Fail(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-fail-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	const poolSize = 500
@@ -297,6 +289,7 @@ func TestSDK_Fail(t *testing.T) {
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "sdk-fail", tgt, withRate(50), withDuration(8*time.Second))
+		assertSuccessRate(t, m, 0.99)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -304,8 +297,7 @@ func TestSDK_Fail(t *testing.T) {
 // SDK Spawn
 
 func TestSDK_Spawn(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-spawn-" + newID())
+	projectID := newProject(t)
 	// Parent job for spawning
 	parentJobID := seedJob(t, projectID)
 	// Child job that gets spawned — must exist before spawn call
@@ -317,7 +309,7 @@ func TestSDK_Spawn(t *testing.T) {
 
 	runID, runToken := seedExecutingRun(t, parentJobID)
 
-	tgt := newSDKTargeter("POST", "/sdk/v1/runs/"+runID+"/spawn", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/spawn", runToken, func() []byte {
 		return fmt.Appendf(nil,
 			`{"job_slug":"%s","project_id":"%s","payload":{"spawned":"%s"}}`,
 			childSlug, projectID, newID(),
@@ -338,8 +330,7 @@ func TestSDK_Spawn(t *testing.T) {
 // SDK Continue
 
 func TestSDK_Continue(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-cont-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	// Continue is a terminal-like operation: it completes the current run and
@@ -363,6 +354,7 @@ func TestSDK_Continue(t *testing.T) {
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "sdk-continue", tgt, withRate(30), withDuration(8*time.Second))
+		assertSuccessRate(t, m, 0.99)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -370,8 +362,7 @@ func TestSDK_Continue(t *testing.T) {
 // SDK WaitForEvent
 
 func TestSDK_WaitForEvent(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-wfe-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	// Each wait-for-event transitions run to waiting (one-time operation per run),
@@ -396,6 +387,7 @@ func TestSDK_WaitForEvent(t *testing.T) {
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "sdk-wait-for-event", tgt, withRate(20), withDuration(8*time.Second))
+		assertSuccessRate(t, m, 0.99)
 		assertNoServerErrors(t, m)
 	})
 }
@@ -403,8 +395,7 @@ func TestSDK_WaitForEvent(t *testing.T) {
 // SDK Concurrent Multi-Endpoint (mixed workload)
 
 func TestSDK_ConcurrentMixedOperations(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-mix-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -457,12 +448,11 @@ func TestSDK_ConcurrentMixedOperations(t *testing.T) {
 // SDK Rapid Heartbeat (high-frequency single-endpoint)
 
 func TestSDK_RapidHeartbeat(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-rhb-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
-	tgt := newSDKTargeter("POST", "/sdk/v1/runs/"+runID+"/heartbeat", runToken, nil)
+	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/heartbeat", runToken, nil)
 
 	// Heartbeat is expected to handle very high frequency from long-running jobs.
 	t.Run("baseline-high-freq", func(t *testing.T) {
@@ -480,8 +470,7 @@ func TestSDK_RapidHeartbeat(t *testing.T) {
 // SDK Multi-Run Log Fan-Out (many runs logging concurrently)
 
 func TestSDK_MultiRunLogFanOut(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-sdk-fanout-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	const numRuns = 50

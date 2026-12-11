@@ -4,18 +4,14 @@ package loadtest
 
 import (
 	"fmt"
-	"net/http"
 	"sync/atomic"
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
-
-	"strait/internal/testutil"
 )
 
 func TestJobGroups_Create(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-jg-create-" + newID())
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/job-groups/", func() []byte {
 		slug := "grp-" + newID()
@@ -47,13 +43,12 @@ func TestJobGroups_Create(t *testing.T) {
 }
 
 func TestJobGroups_List(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-jg-list-" + newID())
+	projectID := newProject(t)
 	for range 20 {
 		seedJobGroup(t, projectID)
 	}
 
-	tgt := newProjectTargeter("GET", "/v1/job-groups/?project_id="+projectID, projectID, nil)
+	tgt := newTargeter("GET", "/v1/job-groups/?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-job-groups", tgt)
@@ -73,11 +68,10 @@ func TestJobGroups_List(t *testing.T) {
 }
 
 func TestJobGroups_Get(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-jg-get-" + newID())
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 
-	tgt := newProjectTargeter("GET", "/v1/job-groups/"+groupID+"/", projectID, nil)
+	tgt := newTargeter("GET", "/v1/job-groups/"+groupID+"/", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-job-group", tgt)
@@ -97,12 +91,11 @@ func TestJobGroups_Get(t *testing.T) {
 }
 
 func TestJobGroups_Update(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-jg-upd-" + newID())
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 
 	var counter atomic.Int64
-	tgt := newProjectTargeter("PATCH", "/v1/job-groups/"+groupID+"/", projectID, func() []byte {
+	tgt := newTargeter("PATCH", "/v1/job-groups/"+groupID+"/", func() []byte {
 		n := counter.Add(1)
 		return fmt.Appendf(nil, `{"description":"updated group %d"}`, n)
 	})
@@ -125,11 +118,10 @@ func TestJobGroups_Update(t *testing.T) {
 }
 
 func TestJobGroups_Delete(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-jg-del-" + newID())
+	projectID := newProject(t)
 
-	groupIDs := make([]string, 200)
-	for i := range 200 {
+	groupIDs := make([]string, baselineRequests())
+	for i := range groupIDs {
 		groupIDs[i] = seedJobGroup(t, projectID)
 	}
 
@@ -139,10 +131,7 @@ func TestJobGroups_Delete(t *testing.T) {
 		pos := i % int64(len(groupIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/job-groups/" + groupIDs[pos] + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"X-Project-Id":      []string{projectID},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -154,14 +143,13 @@ func TestJobGroups_Delete(t *testing.T) {
 }
 
 func TestJobGroups_ListJobsByGroup(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-jg-jobs-" + newID())
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 	for range 10 {
 		seedJob(t, projectID)
 	}
 
-	tgt := newProjectTargeter("GET", "/v1/job-groups/"+groupID+"/jobs", projectID, nil)
+	tgt := newTargeter("GET", "/v1/job-groups/"+groupID+"/jobs", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-jobs-by-group", tgt)
@@ -176,11 +164,10 @@ func TestJobGroups_ListJobsByGroup(t *testing.T) {
 }
 
 func TestJobGroups_PauseAll(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-jg-pause-" + newID())
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 
-	tgt := newProjectTargeter("POST", "/v1/job-groups/"+groupID+"/pause-all", projectID, nil)
+	tgt := newTargeter("POST", "/v1/job-groups/"+groupID+"/pause-all", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "pause-all-jobs", tgt)
@@ -190,11 +177,10 @@ func TestJobGroups_PauseAll(t *testing.T) {
 }
 
 func TestJobGroups_ResumeAll(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-jg-resume-" + newID())
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 
-	tgt := newProjectTargeter("POST", "/v1/job-groups/"+groupID+"/resume-all", projectID, nil)
+	tgt := newTargeter("POST", "/v1/job-groups/"+groupID+"/resume-all", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "resume-all-jobs", tgt)
@@ -204,11 +190,10 @@ func TestJobGroups_ResumeAll(t *testing.T) {
 }
 
 func TestJobGroups_Stats(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-jg-stats-" + newID())
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 
-	tgt := newProjectTargeter("GET", "/v1/job-groups/"+groupID+"/stats", projectID, nil)
+	tgt := newTargeter("GET", "/v1/job-groups/"+groupID+"/stats", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "job-group-stats", tgt)

@@ -15,12 +15,10 @@ import (
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 
 	"strait/internal/domain"
-	"strait/internal/testutil"
 )
 
 func TestRuns_ListRuns(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-lr-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
@@ -44,8 +42,7 @@ func TestRuns_ListRuns(t *testing.T) {
 }
 
 func TestRuns_ListRunsByStatus(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-lrs-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
@@ -69,8 +66,7 @@ func TestRuns_ListRunsByStatus(t *testing.T) {
 }
 
 func TestRuns_ListRunsPaginated(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-lrp-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
@@ -94,10 +90,9 @@ func TestRuns_ListRunsPaginated(t *testing.T) {
 }
 
 func TestRuns_GetRun(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-gr-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
 	tgt := newTargeter("GET", "/v1/runs/"+runID+"/", nil)
 
@@ -119,8 +114,7 @@ func TestRuns_GetRun(t *testing.T) {
 }
 
 func TestRuns_CancelRun(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-cr-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runIDs := seedManyRuns(t, jobID, 200)
 
@@ -130,9 +124,7 @@ func TestRuns_CancelRun(t *testing.T) {
 		i %= int64(len(runIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/runs/" + runIDs[i] + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -152,8 +144,7 @@ func TestRuns_CancelRun(t *testing.T) {
 }
 
 func TestRuns_ReplayRun(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-rr-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	failedIDs := make([]string, 50)
@@ -167,10 +158,7 @@ func TestRuns_ReplayRun(t *testing.T) {
 		i %= int64(len(failedIDs))
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/runs/" + failedIDs[i] + "/replay"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -190,13 +178,12 @@ func TestRuns_ReplayRun(t *testing.T) {
 }
 
 func TestRuns_ListDLQ(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-dlq-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	ctx := context.Background()
 
 	for range 20 {
-		id, _ := seedRun(t, jobID)
+		id := seedRun(t, jobID)
 		_ = testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 			"started_at": time.Now().UTC(),
 		})
@@ -227,8 +214,7 @@ func TestRuns_ListDLQ(t *testing.T) {
 }
 
 func TestRuns_BulkCancel(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-bc-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runIDs := seedManyRuns(t, jobID, 100)
 
@@ -247,10 +233,7 @@ func TestRuns_BulkCancel(t *testing.T) {
 		}
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/runs/bulk-cancel"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		tgt.Body = fmt.Appendf(nil, `{"run_ids":[%s]}`, ids.String())
 		return nil
 	}
@@ -267,8 +250,7 @@ func TestRuns_BulkCancel(t *testing.T) {
 }
 
 func TestRuns_ListRunEvents(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-re-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -298,10 +280,9 @@ func TestRuns_ListRunEvents(t *testing.T) {
 }
 
 func TestRuns_ListChildRuns(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-child-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
 	tgt := newTargeter("GET", "/v1/runs/"+runID+"/children", nil)
 
@@ -323,8 +304,7 @@ func TestRuns_ListChildRuns(t *testing.T) {
 }
 
 func TestRuns_ListCheckpoints(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-ckpt-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -354,8 +334,7 @@ func TestRuns_ListCheckpoints(t *testing.T) {
 }
 
 func TestRuns_ListOutputs(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-out-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
@@ -385,8 +364,7 @@ func TestRuns_ListOutputs(t *testing.T) {
 }
 
 func TestRuns_ListByMetadata(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-meta-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	for range 10 {
@@ -422,10 +400,9 @@ func TestRuns_ListByMetadata(t *testing.T) {
 }
 
 func TestRuns_DebugBundle(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-debug-bundle-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
 	tgt := newTargeter("GET", "/v1/runs/"+runID+"/debug-bundle", nil)
 
@@ -448,10 +425,9 @@ func TestRuns_DebugBundle(t *testing.T) {
 }
 
 func TestRuns_SetDebugMode(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-set-debug-mode-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
 	tgt := newTargeter("POST", "/v1/runs/"+runID+"/debug", func() []byte {
 		return []byte(`{"debug_mode":true}`)
@@ -475,10 +451,9 @@ func TestRuns_SetDebugMode(t *testing.T) {
 }
 
 func TestRuns_Lineage(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-run-lineage-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
 	tgt := newTargeter("GET", "/v1/runs/"+runID+"/lineage", nil)
 
@@ -500,14 +475,15 @@ func TestRuns_Lineage(t *testing.T) {
 }
 
 func TestRuns_BulkDLQReplay(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-bulk-dlq-replay-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	ctx := context.Background()
 
-	deadLetterRunIDs := make([]string, 500)
-	for i := range 500 {
-		runID, _ := seedRun(t, jobID)
+	// The baseline replays five runs a request, twenty requests a second, and
+	// each run once.
+	deadLetterRunIDs := make([]string, 5*20*int(cfg.BaselineDuration/time.Second))
+	for i := range deadLetterRunIDs {
+		runID := seedRun(t, jobID)
 		require.NoError(t,
 
 			testStore.
@@ -547,10 +523,7 @@ func TestRuns_BulkDLQReplay(t *testing.T) {
 		}
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/runs/bulk-dlq-replay"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		tgt.Body = fmt.Appendf(nil, `{"run_ids":[%s]}`, runIDsJSON.String())
 		return nil
 	}

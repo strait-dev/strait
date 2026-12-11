@@ -4,18 +4,14 @@ package loadtest
 
 import (
 	"fmt"
-	"net/http"
 	"sync/atomic"
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
-
-	"strait/internal/testutil"
 )
 
 func TestMixed_ReadHeavyWorkload(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-mix-read-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 	wfID := seedWorkflow(t, projectID)
@@ -42,10 +38,7 @@ func TestMixed_ReadHeavyWorkload(t *testing.T) {
 		path := readPaths[i%int64(len(readPaths))]
 		tgt.Method = "GET"
 		tgt.URL = baseURL + path
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"X-Project-Id":      []string{projectID},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -67,8 +60,7 @@ func TestMixed_ReadHeavyWorkload(t *testing.T) {
 }
 
 func TestMixed_WriteHeavyWorkload(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-mix-write-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	var counter atomic.Int64
@@ -104,10 +96,7 @@ func TestMixed_WriteHeavyWorkload(t *testing.T) {
 				projectID, slug, slug,
 			)
 		}
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -129,18 +118,14 @@ func TestMixed_WriteHeavyWorkload(t *testing.T) {
 }
 
 func TestMixed_ReadWriteRatio(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-mix-rw-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
 	var counter atomic.Int64
 	tgt := func(tgt *vegeta.Target) error {
 		i := counter.Add(1) - 1
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 
 		// 80% reads, 20% writes
 		if i%5 < 4 {
@@ -184,8 +169,7 @@ func TestMixed_ReadWriteRatio(t *testing.T) {
 }
 
 func TestMixed_CrossModuleWorkload(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-mix-cross-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	wfID := seedWorkflow(t, projectID)
 	groupID := seedJobGroup(t, projectID)
@@ -219,11 +203,7 @@ func TestMixed_CrossModuleWorkload(t *testing.T) {
 		ep := endpoints[i%int64(len(endpoints))]
 		tgt.Method = ep.method
 		tgt.URL = baseURL + ep.path
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"X-Project-Id":      []string{projectID},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		if ep.body != "" {
 			tgt.Body = []byte(ep.body)
 		}
@@ -248,7 +228,7 @@ func TestMixed_CrossModuleWorkload(t *testing.T) {
 }
 
 func TestMixed_HealthEndpoints(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
 	healthPaths := []string{"/health", "/health/ready"}
 
@@ -257,9 +237,7 @@ func TestMixed_HealthEndpoints(t *testing.T) {
 		i := counter.Add(1) - 1
 		tgt.Method = "GET"
 		tgt.URL = baseURL + healthPaths[i%int64(len(healthPaths))]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -276,8 +254,7 @@ func TestMixed_HealthEndpoints(t *testing.T) {
 }
 
 func TestMixed_Stats(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-mix-stats-" + newID())
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
@@ -301,8 +278,7 @@ func TestMixed_Stats(t *testing.T) {
 }
 
 func TestMixed_Secrets(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-mix-sec-" + newID())
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/secrets/", func() []byte {
 		return fmt.Appendf(nil,
@@ -332,15 +308,13 @@ func TestMixed_Secrets(t *testing.T) {
 }
 
 func TestMixed_Reference(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
 	var counter atomic.Int64
 	tgt := func(tgt *vegeta.Target) error {
 		i := counter.Add(1) - 1
 		tgt.Method = "GET"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		if i%2 == 0 {
 			tgt.URL = baseURL + "/reference"
 		} else {

@@ -4,18 +4,14 @@ package loadtest
 
 import (
 	"fmt"
-	"net/http"
 	"sync/atomic"
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
-
-	"strait/internal/testutil"
 )
 
 func TestWorkflows_CreateWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-create-" + newID())
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/workflows/", func() []byte {
 		slug := "wf-" + newID()
@@ -43,8 +39,7 @@ func TestWorkflows_CreateWorkflow(t *testing.T) {
 }
 
 func TestWorkflows_ListWorkflows(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-list-" + newID())
+	projectID := newProject(t)
 	for range 20 {
 		seedWorkflow(t, projectID)
 	}
@@ -69,8 +64,7 @@ func TestWorkflows_ListWorkflows(t *testing.T) {
 }
 
 func TestWorkflows_GetWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-get-" + newID())
+	projectID := newProject(t)
 	wfID := seedWorkflow(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/workflows/"+wfID+"/", nil)
@@ -93,15 +87,23 @@ func TestWorkflows_GetWorkflow(t *testing.T) {
 }
 
 func TestWorkflows_UpdateWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-upd-" + newID())
-	wfID := seedWorkflow(t, projectID)
+	projectID := newProject(t)
+	// A workflow takes one writer at a time, so the writers are spread over more
+	// workflows than there are workers.
+	wfIDs := make([]string, updateTargets)
+	for i := range wfIDs {
+		wfIDs[i] = seedWorkflow(t, projectID)
+	}
 
 	var counter atomic.Int64
-	tgt := newTargeter("PATCH", "/v1/workflows/"+wfID+"/", func() []byte {
+	tgt := func(tgt *vegeta.Target) error {
 		n := counter.Add(1)
-		return fmt.Appendf(nil, `{"name":"updated-wf-%d"}`, n)
-	})
+		tgt.Method = "PATCH"
+		tgt.URL = baseURL + "/v1/workflows/" + wfIDs[n%updateTargets] + "/"
+		tgt.Header = internalHeader()
+		tgt.Body = fmt.Appendf(nil, `{"name":"updated-wf-%d"}`, n)
+		return nil
+	}
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "update-workflow", tgt)
@@ -121,11 +123,10 @@ func TestWorkflows_UpdateWorkflow(t *testing.T) {
 }
 
 func TestWorkflows_DeleteWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-del-" + newID())
+	projectID := newProject(t)
 
-	wfIDs := make([]string, 200)
-	for i := range 200 {
+	wfIDs := make([]string, baselineRequests())
+	for i := range wfIDs {
 		wfIDs[i] = seedWorkflow(t, projectID)
 	}
 
@@ -135,9 +136,7 @@ func TestWorkflows_DeleteWorkflow(t *testing.T) {
 		i %= int64(len(wfIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/workflows/" + wfIDs[i] + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -153,12 +152,12 @@ func TestWorkflows_DeleteWorkflow(t *testing.T) {
 }
 
 func TestWorkflows_DryRun(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-dry-" + newID())
+	projectID := newProject(t)
 	wfID := seedWorkflow(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/workflows/"+wfID+"/dry-run", func() []byte {
-		return []byte(`{"payload":{"test":true}}`)
+		// No steps of its own: the dry run checks the stored ones.
+		return []byte(`{"steps":[]}`)
 	})
 
 	t.Run("baseline", func(t *testing.T) {
@@ -179,8 +178,7 @@ func TestWorkflows_DryRun(t *testing.T) {
 }
 
 func TestWorkflows_Graph(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-graph-" + newID())
+	projectID := newProject(t)
 	wfID := seedWorkflow(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/workflows/"+wfID+"/graph", nil)
@@ -203,8 +201,7 @@ func TestWorkflows_Graph(t *testing.T) {
 }
 
 func TestWorkflows_CloneWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-clone-" + newID())
+	projectID := newProject(t)
 	wfID := seedWorkflow(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/workflows/"+wfID+"/clone", func() []byte {
@@ -230,8 +227,7 @@ func TestWorkflows_CloneWorkflow(t *testing.T) {
 }
 
 func TestWorkflows_ListVersions(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-ver-" + newID())
+	projectID := newProject(t)
 	wfID := seedWorkflow(t, projectID)
 	for i := range 5 {
 		httpDo(t, "PATCH", "/v1/workflows/"+wfID+"/", fmt.Sprintf(`{"name":"wf-v%d"}`, i+2), nil)
@@ -257,8 +253,7 @@ func TestWorkflows_ListVersions(t *testing.T) {
 }
 
 func TestWorkflows_TriggerWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-trig-" + newID())
+	projectID := newProject(t)
 	wfID := seedWorkflow(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/workflows/"+wfID+"/trigger", func() []byte {
@@ -283,8 +278,7 @@ func TestWorkflows_TriggerWorkflow(t *testing.T) {
 }
 
 func TestWorkflows_ListWorkflowRuns(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-runs-" + newID())
+	projectID := newProject(t)
 	wfID := seedWorkflow(t, projectID)
 	for range 10 {
 		httpDo(t, "POST", "/v1/workflows/"+wfID+"/trigger",
@@ -311,8 +305,7 @@ func TestWorkflows_ListWorkflowRuns(t *testing.T) {
 }
 
 func TestWorkflows_ListWorkflowRunsByProject(t *testing.T) {
-	mustClean(t)
-	projectID := testutil.ID("proj-wf-runsp-" + newID())
+	projectID := newProject(t)
 	for range 3 {
 		wfID := seedWorkflow(t, projectID)
 		for range 5 {
