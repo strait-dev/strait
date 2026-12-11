@@ -170,10 +170,10 @@ func TestUsageHeaders(t *testing.T) {
 		ts.handler.ServeHTTP(rr, projectRequest("p1", "", nil))
 
 		require.Equal(t, http.StatusOK, rr.Code)
-		assert.Equal(t, "runs", rr.Header().Get("X-Usage-Meter"))
-		assert.Equal(t, "10", rr.Header().Get("X-Usage-Limit"))
-		assert.Equal(t, "3", rr.Header().Get("X-Usage-Remaining"))
-		reset, err := strconv.Atoi(rr.Header().Get("X-Usage-Reset"))
+		assert.Equal(t, "runs", rr.Header().Get("X-Strait-Usage-Meter"))
+		assert.Equal(t, "10", rr.Header().Get("X-Strait-Usage-Limit"))
+		assert.Equal(t, "3", rr.Header().Get("X-Strait-Usage-Remaining"))
+		reset, err := strconv.Atoi(rr.Header().Get("X-Strait-Usage-Reset"))
 		require.NoError(t, err)
 		assert.Positive(t, reset)
 		assert.LessOrEqual(t, time.Duration(reset)*time.Second, 24*time.Hour)
@@ -188,7 +188,7 @@ func TestUsageHeaders(t *testing.T) {
 		ts.handler.ServeHTTP(rr, projectRequest("p1", "", nil))
 
 		require.Equal(t, http.StatusOK, rr.Code)
-		for _, h := range []string{"X-Usage-Meter", "X-Usage-Limit", "X-Usage-Remaining", "X-Usage-Reset"} {
+		for _, h := range []string{"X-Strait-Usage-Meter", "X-Strait-Usage-Limit", "X-Strait-Usage-Remaining", "X-Strait-Usage-Reset"} {
 			assert.Empty(t, rr.Header().Get(h), h)
 		}
 	})
@@ -208,6 +208,6 @@ func TestUsageHeaders(t *testing.T) {
 		h.ServeHTTP(rr, projectRequest("p1", "", nil))
 
 		assert.Equal(t, http.StatusOK, rr.Code)
-		assert.Empty(t, rr.Header().Get("X-Usage-Limit"))
+		assert.Empty(t, rr.Header().Get("X-Strait-Usage-Limit"))
 	})
 }

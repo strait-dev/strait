@@ -22,7 +22,7 @@ builds one `Server` per `api` or `all` process.
 - `store_scope.go`: `requestProjectScope`, `requestTenantScope`, `requestScopeIn`. Handlers pass these
   to the store; a request never holds a `store.SystemScope`.
 - Response contracts a client relies on: `Idempotency-Key` replay, `Retry-After` on 429 (including a request the database admission gate sheds),
-  the `X-Usage-Meter`, `X-Usage-Limit`, `X-Usage-Remaining` and `X-Usage-Reset` headers for the
+  the `X-Strait-Usage-Meter`, `X-Strait-Usage-Limit`, `X-Strait-Usage-Remaining` and `X-Strait-Usage-Reset` headers for the
   tightest run limit, and typed errors mapped in `huma_error.go`.
 - `api/grpc`: `Server`, the `WorkerService.StreamTasks` bidirectional stream, `ConnectionRegistry`,
   `WorkerDispatcher` (called by the executor for worker-mode jobs), and
@@ -151,9 +151,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   hits the real middleware chain.
 - CORS denies every cross-origin request when `CORS_ALLOWED_ORIGINS` is empty, except when `STRAIT_ENV`
   is `development` or `test` (`corsOriginPolicy`); the CORS middleware would otherwise allow all.
-- The CORS `ExposedHeaders` list in `routes.go` names `X-Strait-Usage-Limit` and
-  `X-Strait-Usage-Remaining`, while `usage_headers.go` sends `X-Usage-Limit` and `X-Usage-Remaining`.
-  Browsers cannot read the latter cross-origin until the two match.
+- A browser reads only what the CORS `ExposedHeaders` list in `routes.go` names, so a new response
+  header a client needs goes there too.
 
 ## Testing
 

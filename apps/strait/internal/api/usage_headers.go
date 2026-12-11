@@ -14,10 +14,10 @@ import (
 // client can see how many runs it has left before a 429. A project with no run limit gets
 // none of them (REST-114).
 const (
-	headerUsageMeter     = "X-Usage-Meter"
-	headerUsageLimit     = "X-Usage-Limit"
-	headerUsageRemaining = "X-Usage-Remaining"
-	headerUsageReset     = "X-Usage-Reset"
+	headerUsageMeter     = "X-Strait-Usage-Meter"
+	headerUsageLimit     = "X-Strait-Usage-Limit"
+	headerUsageRemaining = "X-Strait-Usage-Remaining"
+	headerUsageReset     = "X-Strait-Usage-Reset"
 )
 
 // usageHeaders adds the usage headers to the response of an authenticated project request.

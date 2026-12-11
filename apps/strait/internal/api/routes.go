@@ -52,11 +52,14 @@ func (s *Server) routes() chi.Router {
 	var r chi.Router = idCheckedRouter{Router: mux, check: s.requireUUIDPath}
 	corsOrigins, corsOriginFunc := corsOriginPolicy(s.config)
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   corsOrigins,
-		AllowOriginFunc:  corsOriginFunc,
-		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Idempotency-Key", "Idempotency-Key", "Traceparent", "Tracestate", "Sentry-Trace", "Baggage"},
-		ExposedHeaders:   []string{"Link", "X-Request-Id", "X-API-Version", "X-Strait-Plan", "X-Strait-Usage-Limit", "X-Strait-Usage-Remaining"},
+		AllowedOrigins:  corsOrigins,
+		AllowOriginFunc: corsOriginFunc,
+		AllowedMethods:  []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowedHeaders:  []string{"Accept", "Authorization", "Content-Type", "X-Idempotency-Key", "Idempotency-Key", "Traceparent", "Tracestate", "Sentry-Trace", "Baggage"},
+		ExposedHeaders: []string{
+			"Link", "X-Request-Id", "X-API-Version", "X-Strait-Plan",
+			headerUsageMeter, headerUsageLimit, headerUsageRemaining, headerUsageReset,
+		},
 		AllowCredentials: s.config.CORSAllowCredentials,
 		MaxAge:           300,
 	}))

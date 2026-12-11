@@ -97,9 +97,9 @@ once.
 
 **A project is read.** `GET /v1/usage/meters?project_id=...&from=...&to=...` returns the
 per-meter totals, the daily rows, and the standing against each configured limit (`usage.Report`
-and `usage.Status`). Authenticated project responses add `X-Usage-Meter`, `X-Usage-Limit`,
-`X-Usage-Remaining`, and `X-Usage-Reset` for the tightest run limit. A project with no run
-limit gets none.
+and `usage.Status`). Authenticated project responses add `X-Strait-Usage-Meter`,
+`X-Strait-Usage-Limit`, `X-Strait-Usage-Remaining`, and `X-Strait-Usage-Reset` for the tightest
+run limit. A project with no run limit gets none.
 
 **A run is created.** Every creation path ends in the queue, whose `RunAdmission` hook
 (`queue.UsageRunAdmission`) calls `usage.Admit` on the `runs` meter after the run insert and in

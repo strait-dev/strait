@@ -67,14 +67,14 @@ Meters belong to the project, so an [environment-scoped key](/concepts/environme
 
 ## Usage headers
 
-Every authenticated project response carries the tightest run limit of the project. A project with no run limit gets none of these headers.
+Every authenticated project response carries the tightest run limit of the project. A project with no run limit gets none of these headers. CORS exposes them, so a browser on an allowed origin can read them.
 
 | Header | Value |
 |---|---|
-| `X-Usage-Meter` | `runs` |
-| `X-Usage-Limit` | The limit for the tightest period. |
-| `X-Usage-Remaining` | Runs left in that period, never below `0`. |
-| `X-Usage-Reset` | Seconds until the period resets. |
+| `X-Strait-Usage-Meter` | `runs` |
+| `X-Strait-Usage-Limit` | The limit for the tightest period. |
+| `X-Strait-Usage-Remaining` | Runs left in that period, never below `0`. |
+| `X-Strait-Usage-Reset` | Seconds until the period resets. |
 
 ## Limit errors
 
