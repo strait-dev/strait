@@ -105,7 +105,7 @@ type deadlineRecordingDispatcher struct {
 	hasDeadline bool
 }
 
-func (d *deadlineRecordingDispatcher) WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (any, error) {
+func (d *deadlineRecordingDispatcher) WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (*workertask.Result, error) {
 	d.errAtEntry = ctx.Err()
 	d.deadline, d.hasDeadline = ctx.Deadline()
 	return d.fakeWorkerDispatcher.WorkerDispatch(ctx, run, job)
