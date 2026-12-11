@@ -38,6 +38,7 @@ func nonAdminCtx(projectID string) context.Context {
 
 type atomicDropAPIStore struct {
 	*APIStoreMock
+
 	drop func(context.Context, string, string, *domain.AuditEvent) (bool, error)
 }
 

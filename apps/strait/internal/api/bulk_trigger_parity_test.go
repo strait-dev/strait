@@ -78,6 +78,7 @@ func dependenciesMet(context.Context, *domain.JobRun) (bool, error) { return tru
 // without the queue.
 type bulkParityServer struct {
 	*Server
+
 	enqueued []*domain.JobRun
 	stored   []*domain.JobRun
 }

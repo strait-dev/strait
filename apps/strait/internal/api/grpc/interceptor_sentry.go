@@ -76,6 +76,7 @@ func addGRPCSentryBreadcrumb(ctx context.Context, method string, stream bool, er
 
 type sentryServerStream struct {
 	grpc.ServerStream
+
 	ctx context.Context
 }
 

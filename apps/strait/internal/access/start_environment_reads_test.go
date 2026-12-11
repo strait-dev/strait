@@ -13,6 +13,7 @@ import (
 // countedJobReads counts the job reads of one fake.
 type countedJobReads struct {
 	startTargetsFake
+
 	reads map[string]int
 }
 

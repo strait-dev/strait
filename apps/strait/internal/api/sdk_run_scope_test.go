@@ -15,6 +15,7 @@ import (
 
 type scopeRecordingStore struct {
 	*checkpointActiveRunMock
+
 	project string
 }
 

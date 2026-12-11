@@ -23,6 +23,7 @@ type fencedCall struct {
 // unfenced forms fail the test: an SDK handler has no call to fall back to.
 type fencedOnlyStore struct {
 	*APIStoreMock
+
 	t     *testing.T
 	calls []fencedCall
 }

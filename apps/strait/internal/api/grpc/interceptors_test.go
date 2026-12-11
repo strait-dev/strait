@@ -68,6 +68,7 @@ func TestUnaryRecoveryInterceptor_ErrorPassthrough(t *testing.T) {
 // mockServerStream is a minimal implementation of grpc.ServerStream for testing.
 type mockServerStream struct {
 	grpc.ServerStream
+
 	ctx context.Context
 }
 

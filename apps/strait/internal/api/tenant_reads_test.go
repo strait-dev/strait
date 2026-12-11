@@ -18,6 +18,7 @@ import (
 // tenantReadStore records the scope of each scoped read by id.
 type tenantReadStore struct {
 	*APIStoreMock
+
 	scopes []store.TenantScope
 }
 

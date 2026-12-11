@@ -109,6 +109,7 @@ type triggerWorkflowRequest struct {
 
 type workflowResponse struct {
 	*domain.Workflow
+
 	Steps []domain.WorkflowStep `json:"steps"`
 }
 
@@ -315,6 +316,7 @@ type UpdateWorkflowInput struct {
 
 type updateWorkflowResponseBody struct {
 	*domain.Workflow
+
 	Steps                       []domain.WorkflowStep `json:"steps"`
 	ActiveRunsOnPreviousVersion *int                  `json:"active_runs_on_previous_version,omitempty"`
 	PreviousVersionID           string                `json:"previous_version_id,omitempty"`

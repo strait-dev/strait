@@ -18,6 +18,7 @@ import (
 
 type flushCountingRecorder struct {
 	activityStreamRecorder
+
 	flushes atomic.Int64
 }
 

@@ -18,6 +18,7 @@ const (
 // SSETokenClaims extends standard JWT claims with the project, environment, and scopes.
 type SSETokenClaims struct {
 	jwt.RegisteredClaims
+
 	ProjectID     string   `json:"pid"`
 	EnvironmentID string   `json:"eid,omitempty"`
 	Scopes        []string `json:"scp,omitempty"`

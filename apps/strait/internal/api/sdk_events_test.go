@@ -20,6 +20,7 @@ import (
 // kept events of each.
 type eventBatchStore struct {
 	*APIStoreMock
+
 	kept    int
 	batches [][]*domain.RunEvent
 	attempt int
@@ -33,6 +34,7 @@ func (s *eventBatchStore) InsertEventsForActiveRun(_ context.Context, _ store.Pr
 
 type batchPublisher struct {
 	mockPublisher
+
 	batches [][]pubsub.PubSubMessage
 }
 

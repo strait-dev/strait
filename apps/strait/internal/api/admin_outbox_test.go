@@ -17,6 +17,7 @@ import (
 
 type adminOutboxStoreMock struct {
 	*APIStoreMock
+
 	listFn  func(ctx context.Context, projectID string, limit int, cursorConsumedAt *time.Time, cursorID string) ([]store.QuarantinedOutboxRow, error)
 	getFn   func(ctx context.Context, projectID, id string) (*store.QuarantinedOutboxRow, error)
 	retryFn func(ctx context.Context, projectID, id string) (*store.OutboxRow, error)

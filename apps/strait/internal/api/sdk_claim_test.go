@@ -45,6 +45,7 @@ func TestRunClaimSuperseded(t *testing.T) {
 // claimStore is an API store whose one run carries the given claim generation.
 type claimStore struct {
 	*APIStoreMock
+
 	state      domain.RunStateName
 	generation int64
 }

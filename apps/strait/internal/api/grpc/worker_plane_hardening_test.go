@@ -25,6 +25,7 @@ import (
 // the stream context ends.
 type stallingWorkerStream struct {
 	*unitWorkerStream
+
 	started chan struct{}
 }
 

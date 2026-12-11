@@ -15,6 +15,7 @@ import (
 
 type jobCanaryMock struct {
 	*APIStoreMock
+
 	created []domain.CanaryDeployment
 }
 

@@ -141,6 +141,7 @@ func TestRunEnvironmentScope_MutatingHandlersRejectEnvironmentMismatch(t *testin
 // of the scope's environment.
 type envListStore struct {
 	*APIStoreMock
+
 	environment string
 	filter      store.RunListFilter
 }

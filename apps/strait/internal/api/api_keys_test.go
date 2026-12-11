@@ -908,6 +908,7 @@ func TestOrgScopedKey_ListRejectsProjectScopedCaller(t *testing.T) {
 
 type apiKeyListContextStore struct {
 	APIStore
+
 	setProjects []string
 	clearCalls  int
 }

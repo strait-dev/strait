@@ -163,6 +163,7 @@ func (n *nonFlushingWriter) WriteHeader(code int) { n.status = code }
 // hijackingWriter implements both ResponseWriter and Hijacker.
 type hijackingWriter struct {
 	nonFlushingWriter
+
 	hijacked bool
 }
 

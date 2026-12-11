@@ -20,6 +20,7 @@ const injectedPanic = "injected panic"
 
 type panickingStream struct {
 	*unitWorkerStream
+
 	onSend, onRecv bool
 }
 

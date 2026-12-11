@@ -70,6 +70,7 @@ func requestTimeoutMiddleware(timeout time.Duration) func(http.Handler) http.Han
 // discards the rest of that response. A response already under way is passed through untouched.
 type timeoutResponseWriter struct {
 	http.ResponseWriter
+
 	r        *http.Request
 	wrote    bool
 	timedOut bool

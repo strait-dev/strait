@@ -16,10 +16,11 @@ import (
 )
 
 type oidcClaims struct {
+	jwt.RegisteredClaims
+
 	Email string `json:"email,omitempty"`
 	Name  string `json:"name,omitempty"`
 	Scope string `json:"scope,omitempty"`
-	jwt.RegisteredClaims
 }
 
 // Scopes returns the parsed scope claim as a string slice, filtered to only

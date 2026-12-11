@@ -22,6 +22,7 @@ import (
 // or 409 (superseded claim) based on the configured token state.
 type activeRunReadMock struct {
 	*APIStoreMock
+
 	tokenStatus  domain.RunStateName
 	tokenAttempt int
 }

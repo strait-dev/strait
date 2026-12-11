@@ -267,6 +267,7 @@ func absInt(v int) int {
 
 type triggerAdmissionStoreMock struct {
 	*APIStoreMock
+
 	tx      store.DBTX
 	txCalls int
 }

@@ -201,6 +201,7 @@ func signTokenWithAttempt(t *testing.T, key, subject string, expiry time.Time, a
 
 type workerTaskAPIStoreMock struct {
 	*APIStoreMock
+
 	status    domain.RunStateName
 	attempt   int
 	projectID string
@@ -219,6 +220,7 @@ func (m *workerTaskAPIStoreMock) GetWorkerTask(_ context.Context, _ string) (*do
 
 type racingTerminalSDKStore struct {
 	*APIStoreMock
+
 	stateCalls atomic.Int64
 }
 

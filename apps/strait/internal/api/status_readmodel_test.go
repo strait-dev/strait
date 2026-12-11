@@ -264,6 +264,7 @@ func TestStatusReadModel_GetWorkflowRunRefreshesNonTerminalCacheFromStore(t *tes
 
 type versionedStatusStore struct {
 	*APIStoreMock
+
 	getRunWithVersion         func(context.Context, string) (*domain.JobRun, int64, error)
 	getWorkflowRunWithVersion func(context.Context, string) (*domain.WorkflowRun, int64, error)
 }

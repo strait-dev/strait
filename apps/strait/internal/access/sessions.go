@@ -41,12 +41,13 @@ type Session struct {
 }
 
 type sessionClaims struct {
+	jwt.RegisteredClaims
+
 	SessionID string `json:"sid"`
 	TokenUse  string `json:"token_use"`
 	Email     string `json:"email,omitempty"`
 	Name      string `json:"name,omitempty"`
 	ProjectID string `json:"project_id,omitempty"`
-	jwt.RegisteredClaims
 }
 
 // SessionVerifier verifies the short-lived tokens the dashboard issues for its

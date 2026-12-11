@@ -12,10 +12,11 @@ import (
 
 // JobHealthResponse wraps health stats with the time window.
 type JobHealthResponse struct {
+	*store.JobHealthStats
+
 	JobID  string    `json:"job_id"`
 	Window string    `json:"window"`
 	Since  time.Time `json:"since"`
-	*store.JobHealthStats
 }
 
 // GetJobHealthInput is the typed input for getting job health stats.

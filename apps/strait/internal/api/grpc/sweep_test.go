@@ -323,6 +323,7 @@ func (f *fakeWorkerRunResultFinalizer) FinalizeWorkerRunResult(_ context.Context
 // by a stalled writer does.
 type blockingSweepQueries struct {
 	*fakeSweepQueries
+
 	blockClaim, blockRecover bool
 }
 

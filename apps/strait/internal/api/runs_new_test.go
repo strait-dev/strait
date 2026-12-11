@@ -239,6 +239,7 @@ func TestHandleListRuns_ExecutionModeFilter_NoFilter(t *testing.T) {
 // parameter reaches it in one filter.
 type runFilterStore struct {
 	*APIStoreMock
+
 	filter store.RunListFilter
 }
 

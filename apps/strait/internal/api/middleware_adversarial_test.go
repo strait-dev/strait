@@ -28,6 +28,7 @@ import (
 // mockProjectContextSetter implements ProjectContextSetter for testing.
 type mockProjectContextSetter struct {
 	APIStore
+
 	setErr   error
 	clearErr error
 	setCalls int
@@ -166,6 +167,7 @@ func TestProjectContextMiddleware_StoreDoesNotImplementSetter(t *testing.T) {
 // methods the middleware calls (Exec, Commit, Rollback) are implemented.
 type rlsFakeTx struct {
 	pgx.Tx
+
 	execErr       error
 	commitErr     error
 	rollbackErr   error

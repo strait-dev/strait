@@ -36,6 +36,7 @@ func (c *costReportService) ReportRunCost(_ context.Context, scope store.Project
 
 type terminalRunRecorder struct {
 	WorkflowCallback
+
 	ended []domain.RunStateName
 }
 

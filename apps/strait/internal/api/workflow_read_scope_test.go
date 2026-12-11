@@ -15,6 +15,7 @@ import (
 // runs, and answers the rest as its mock does.
 type readScopeStore struct {
 	*APIStoreMock
+
 	recorded *writeScopes
 }
 

@@ -15,6 +15,7 @@ import (
 // never shown the cause.
 type internalServerError struct {
 	huma.StatusError
+
 	cause error
 }
 

@@ -384,6 +384,7 @@ func TestHandleSDKCheckpoint_Success(t *testing.T) {
 
 type checkpointActiveRunMock struct {
 	*APIStoreMock
+
 	created *domain.RunCheckpoint
 }
 

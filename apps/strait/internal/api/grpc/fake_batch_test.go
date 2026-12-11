@@ -19,6 +19,7 @@ func fakeBatch(ctx context.Context, db store.DBTX, batch *pgx.Batch) pgx.BatchRe
 
 type fakeBatchResults struct {
 	pgx.BatchResults
+
 	ctx    context.Context //nolint:containedctx // a batch's results are read under the context it was sent with
 	db     store.DBTX
 	queued []*pgx.QueuedQuery

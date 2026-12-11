@@ -465,6 +465,7 @@ func (s *Server) bufferRequestBody(w http.ResponseWriter, r *http.Request) ([]by
 // Set-Cookie, etc.
 type captureWriter struct {
 	http.ResponseWriter
+
 	statusCode  int
 	headers     http.Header
 	body        bytes.Buffer

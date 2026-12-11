@@ -154,6 +154,7 @@ func canonicalPathID(r *http.Request, value string) (string, bool) {
 // the route is fully matched.
 type idCheckedRouter struct {
 	chi.Router
+
 	check  func(http.Handler) http.Handler
 	inline []func(http.Handler) http.Handler
 }

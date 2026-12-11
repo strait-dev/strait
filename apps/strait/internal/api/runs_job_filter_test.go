@@ -17,6 +17,7 @@ import (
 // jobFilterStore records the job filter the list handler passes to the store.
 type jobFilterStore struct {
 	*APIStoreMock
+
 	calls  int
 	jobID  *string
 	scoped string

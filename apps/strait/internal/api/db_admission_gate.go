@@ -314,6 +314,7 @@ func (g *dbAdmissionGate) armRecheck(class dbAdmissionClass) {
 // or an upgraded connection does not hold one for its lifetime.
 type dbAdmissionWriter struct {
 	http.ResponseWriter
+
 	ticket *dbAdmissionTicket
 }
 

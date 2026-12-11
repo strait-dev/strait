@@ -162,6 +162,7 @@ func TestSDKHeartbeatRenewsTheLease(t *testing.T) {
 // for, so a second call sees what the first one wrote.
 type statefulRunStore struct {
 	*APIStoreMock
+
 	mu          sync.Mutex
 	status      domain.RunStateName
 	transitions []domain.RunStateName

@@ -16,6 +16,7 @@ import (
 // panickingLivenessStore panics in its first flush and answers the rest.
 type panickingLivenessStore struct {
 	*recordingLivenessStore
+
 	flushes atomic.Int32
 }
 
