@@ -134,8 +134,9 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
 - **Scope.** The relay's queries take a `store.SystemScope` (a pass spans projects); those for one
   project's rows take its `ProjectScope`. Producers write the outbox under their transaction's scope,
   and a session with neither a project nor the platform scope cannot insert.
-- **`exportsNothing` must match the export.** A new analytics row for an existing topic needs that
-  function to change with it (`TestRelayMarksRowlessEventsExportedWhenPublished`).
+- **What is exported is defined once**, in `exportRow` (`export.go`): the pass marks an event with no
+  row exported and the export builds the row of every other. Add a new analytics row there and
+  nowhere else (`TestRelayNeverMarksAnUnexportedRow` fails when a marked event has a row).
 - **`run_stats` adds to what a row holds**, so only the transaction that marks the event may run
   it. Health figures lag a finished run by one pass; a run whose event is given up on is never counted.
 - **`log_drain_feed` is written only here**, and passes run one at a time behind the fence, so its

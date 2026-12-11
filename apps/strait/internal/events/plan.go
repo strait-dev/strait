@@ -139,7 +139,13 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 	if err != nil {
 		return nil, err
 	}
-	waits, err := listWaits(ctx, tx, events)
+	var created []string
+	for _, e := range events {
+		if e.waitID != "" {
+			created = append(created, e.waitID)
+		}
+	}
+	waits, err := listWaits(ctx, tx, created)
 	if err != nil {
 		return nil, err
 	}
@@ -239,14 +245,8 @@ func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[st
 	return details, nil
 }
 
-// listWaits reads the event waits the events say were created, and those in also.
-func listWaits(ctx context.Context, tx Store, events []*batchEvent, also ...string) (map[string]store.OutboxEventWait, error) {
-	ids := slices.Clone(also)
-	for _, e := range events {
-		if e.waitID != "" {
-			ids = append(ids, e.waitID)
-		}
-	}
+// listWaits reads the event waits with the ids, which it may reorder.
+func listWaits(ctx context.Context, tx Store, ids []string) (map[string]store.OutboxEventWait, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}

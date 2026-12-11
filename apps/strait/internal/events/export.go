@@ -59,26 +59,88 @@ func (r *Relay) ExportPending(ctx context.Context) error {
 	return err
 }
 
-// exportsNothing reports whether the export would write no analytics row for the
-// event and only mark it. It is true only for an event that no row can come from:
-// whether a wait or a run that has a row is still there is read at export time, so
-// those events are left to the export. The cases mirror exportBatch.add, and
-// TestRelayMarksRowlessEventsExportedWhenPublished holds the two together.
+// exportRow is the analytics row an event calls for: what has to be read before
+// it can be built, and how it is built.
+type exportRow struct {
+	// finishedRunID is a run that ended: its details are read, and its timeline
+	// goes with its row. jobID is that run's job.
+	finishedRunID, jobID string
+	// waitID is an event wait to read.
+	waitID string
+	// stepRunID is a step run whose error is read.
+	stepRunID string
+	// record builds the row from what was read, and reports false when that
+	// leaves nothing to write.
+	record func(exportReads) (any, bool)
+}
+
+// exportReads is what a batch read for its rows.
+type exportReads struct {
+	details    map[string]store.OutboxRunDetail
+	waits      map[string]store.OutboxEventWait
+	stepErrors map[string]store.OutboxStepError
+}
+
+// wait returns the event wait that was read, when it is in the project. The id
+// comes out of the event, so the wait is not trusted to be.
+func (read exportReads) wait(projectID, id string) (store.OutboxEventWait, bool) {
+	wait, ok := read.waits[id]
+	return wait, ok && wait.ProjectID == projectID
+}
+
+// exportRow returns the row of the event, if it has one. It is the one definition
+// of what is exported: the publishing pass marks an event without a row exported,
+// and the export builds the row of every other. A row can still come to nothing
+// once the export has read what it needs, so those events are left to it.
+func (e *batchEvent) exportRow() (exportRow, bool) {
+	event := e.event
+	switch {
+	case e.finished():
+		run := *e.run
+		return exportRow{finishedRunID: run.RunID, jobID: run.JobID, record: func(read exportReads) (any, bool) {
+			return analyticsRecord(event, run, runDetail(read.details, event.ProjectID, run.RunID)), true
+		}}, true
+	case e.workflow != nil && e.workflow.firstOutcome():
+		run := *e.workflow
+		return exportRow{record: func(exportReads) (any, bool) { return workflowRunRecord(event, run), true }}, true
+	case e.waitID != "":
+		id := e.waitID
+		return exportRow{waitID: id, record: func(read exportReads) (any, bool) {
+			wait, ok := read.wait(event.ProjectID, id)
+			if !ok {
+				return nil, false
+			}
+			return waitRecord(id, wait), true
+		}}, true
+	}
+	if approval, ok := decodeApproval(event); ok {
+		return exportRow{record: func(exportReads) (any, bool) { return approvalRecord(event, approval), true }}, true
+	}
+	if closed, ok := decodeClosedWait(event); ok {
+		return exportRow{waitID: closed.TriggerID, record: func(read exportReads) (any, bool) {
+			wait, ok := read.wait(event.ProjectID, closed.TriggerID)
+			if !ok {
+				return nil, false
+			}
+			return closedWaitRecord(event, closed, wait)
+		}}, true
+	}
+	if step, ok := decodeRanStep(event); ok {
+		row := exportRow{record: func(read exportReads) (any, bool) {
+			return stepRecord(event, step, read.stepErrors[step.StepRunID]), true
+		}}
+		if step.State != domain.StepCompleted {
+			row.stepRunID = step.StepRunID
+		}
+		return row, true
+	}
+	return exportRow{}, false
+}
+
+// exportsNothing reports whether the event has no analytics row.
 func (e *batchEvent) exportsNothing() bool {
-	if e.finished() || e.waitID != "" {
-		return false
-	}
-	if e.workflow != nil && e.workflow.firstOutcome() {
-		return false
-	}
-	if _, ok := decodeApproval(e.event); ok {
-		return false
-	}
-	if _, ok := decodeClosedWait(e.event); ok {
-		return false
-	}
-	_, ranStep := decodeRanStep(e.event)
-	return !ranStep
+	_, ok := e.exportRow()
+	return !ok
 }
 
 // pendingExport is the rows of one event that the store takes or refuses
@@ -152,102 +214,85 @@ func (r *Relay) readExportBatch(ctx context.Context, fence int64) (exportBatch, 
 // what the run, step and event wait events do not carry, and notes the timelines
 // to copy.
 func (batch *exportBatch) add(ctx context.Context, tx Store, events []store.OutboxEvent) error {
-	var (
-		decoded           = make([]*batchEvent, len(events))
-		steps             = map[string]workflowStepPayload{}
-		approvals         = map[string]approvalPayload{}
-		closedWaits       = map[string]closedWaitPayload{}
-		closedWaitIDs     []string
-		runIDs, unsettled []string
-	)
 	batch.scanned = len(events)
+	rows := make([]exportRow, len(events))
+	var runIDs, waitIDs, stepRunIDs []string
 	for i, event := range events {
-		decoded[i] = decodeEvent(event)
-		if decoded[i].finished() {
-			runIDs = append(runIDs, decoded[i].run.RunID)
+		row, ok := decodeEvent(event).exportRow()
+		if !ok {
+			continue
 		}
-		if approval, ok := decodeApproval(event); ok {
-			approvals[event.ID] = approval
+		rows[i] = row
+		if row.finishedRunID != "" {
+			runIDs = append(runIDs, row.finishedRunID)
 		}
-		if closed, ok := decodeClosedWait(event); ok {
-			closedWaits[event.ID] = closed
-			closedWaitIDs = append(closedWaitIDs, closed.TriggerID)
+		if row.waitID != "" {
+			waitIDs = append(waitIDs, row.waitID)
 		}
-		if step, ok := decodeRanStep(event); ok {
-			steps[event.ID] = step
-			if step.State != domain.StepCompleted {
-				unsettled = append(unsettled, step.StepRunID)
-			}
+		if row.stepRunID != "" {
+			stepRunIDs = append(stepRunIDs, row.stepRunID)
 		}
 	}
-	slices.Sort(runIDs)
-	details, err := tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), nil, true)
+	read, err := readExportRows(ctx, tx, runIDs, waitIDs, stepRunIDs)
 	if err != nil {
 		return err
-	}
-	waits, err := listWaits(ctx, tx, decoded, closedWaitIDs...)
-	if err != nil {
-		return err
-	}
-	var stepErrors map[string]store.OutboxStepError
-	if len(unsettled) > 0 {
-		slices.Sort(unsettled)
-		if stepErrors, err = tx.ListOutboxStepErrors(ctx, relayScope, slices.Compact(unsettled)); err != nil {
-			return err
-		}
 	}
 
-	for _, e := range decoded {
-		switch {
-		case e.finished():
-			detail := runDetail(details, e.event.ProjectID, e.run.RunID)
-			batch.insert(e.event, analyticsRecord(e.event, *e.run, detail))
-			// Without a detail the run is gone, or is not this project's: its
-			// timeline is not read. With one, the event is done once the
-			// timeline is in.
-			if detail.ProjectID != "" {
-				batch.addTimeline(e)
-				continue
-			}
-		case e.workflow != nil && e.workflow.firstOutcome():
-			batch.insert(e.event, workflowRunRecord(e.event, *e.workflow))
-		case e.waitID != "":
-			if wait, ok := waits[e.waitID]; ok && wait.ProjectID == e.event.ProjectID {
-				batch.insert(e.event, waitRecord(e.waitID, wait))
-			}
-		default:
-			if approval, ok := approvals[e.event.ID]; ok {
-				batch.insert(e.event, approvalRecord(e.event, approval))
-			} else if closed, ok := closedWaits[e.event.ID]; ok {
-				if wait, found := waits[closed.TriggerID]; found && wait.ProjectID == e.event.ProjectID {
-					if row, wanted := closedWaitRecord(e.event, closed, wait); wanted {
-						batch.insert(e.event, row)
-					}
-				}
-			} else if step, ok := steps[e.event.ID]; ok {
-				batch.insert(e.event, stepRecord(e.event, step, stepErrors[step.StepRunID]))
+	for i, event := range events {
+		row := rows[i]
+		if row.record != nil {
+			if record, ok := row.record(read); ok {
+				batch.insert(event, record)
 			}
 		}
-		batch.done = append(batch.done, e.event.ID)
+		// Without a detail the run is gone, or is not this project's: its
+		// timeline is not read. With one, the event is done once the timeline
+		// is in.
+		if row.finishedRunID != "" && runDetail(read.details, event.ProjectID, row.finishedRunID).ProjectID != "" {
+			batch.addTimeline(event, row.finishedRunID, row.jobID)
+			continue
+		}
+		batch.done = append(batch.done, event.ID)
 	}
 	// The order of the canonical text is the order of the uuid column.
 	slices.Sort(batch.runIDs)
 	return nil
 }
 
+func readExportRows(ctx context.Context, tx Store, runIDs, waitIDs, stepRunIDs []string) (exportReads, error) {
+	var (
+		read exportReads
+		err  error
+	)
+	slices.Sort(runIDs)
+	if read.details, err = tx.ListOutboxRunDetails(ctx, relayScope, slices.Compact(runIDs), nil, true); err != nil {
+		return read, err
+	}
+	if read.waits, err = listWaits(ctx, tx, waitIDs); err != nil {
+		return read, err
+	}
+	if len(stepRunIDs) > 0 {
+		slices.Sort(stepRunIDs)
+		if read.stepErrors, err = tx.ListOutboxStepErrors(ctx, relayScope, slices.Compact(stepRunIDs)); err != nil {
+			return read, err
+		}
+	}
+	return read, nil
+}
+
 func (batch *exportBatch) insert(event store.OutboxEvent, record any) {
 	batch.rows = append(batch.rows, pendingExport{event: event, rows: []any{record}})
 }
 
-func (batch *exportBatch) addTimeline(e *batchEvent) {
-	timeline := batch.timelines[e.run.RunID]
+func (batch *exportBatch) addTimeline(event store.OutboxEvent, runID, jobID string) {
+	timeline := batch.timelines[runID]
 	if timeline == nil {
-		timeline = &runTimeline{jobID: e.run.JobID}
-		batch.timelines[e.run.RunID] = timeline
-		batch.runIDs = append(batch.runIDs, e.run.RunID)
+		timeline = &runTimeline{jobID: jobID}
+		batch.timelines[runID] = timeline
+		batch.runIDs = append(batch.runIDs, runID)
 	}
-	timeline.event = e.event
-	timeline.eventIDs = append(timeline.eventIDs, e.event.ID)
+	timeline.event = event
+	timeline.eventIDs = append(timeline.eventIDs, event.ID)
 }
 
 // exportTimelines copies the timelines a page at a time and marks each run once
