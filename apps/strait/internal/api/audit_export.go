@@ -201,7 +201,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 			slog.Warn("audit export write error", "err", werr, "project_id", projectID)
 		}
 		s.emitExportCappedIfNeeded(ctx, written, projectID, rowCap)
-		return nil, nil
+		return noBody[ExportAuditEventsOutput]()
 	}
 
 	// Unsigned exports stream directly: there is no integrity header to deliver,
@@ -220,7 +220,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 	s.emitExportCappedIfNeeded(ctx, written, projectID, rowCap)
 
 	// Return nil to signal that the response was already written.
-	return nil, nil
+	return noBody[ExportAuditEventsOutput]()
 }
 
 // emitExportCappedIfNeeded records the audit-export-capped event and metric when

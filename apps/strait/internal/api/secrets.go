@@ -233,7 +233,7 @@ func (s *Server) handleDeleteSecret(ctx context.Context, input *DeleteSecretInpu
 		"environment": secret.Environment,
 	})
 
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, requested string) (string, error) {

@@ -173,7 +173,7 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 		"url_host":    urlHost(sub.WebhookURL),
 		"event_types": sub.EventTypes,
 	})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type RotateWebhookSecretRequest struct {

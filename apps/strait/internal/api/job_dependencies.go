@@ -206,7 +206,7 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 		"job_id":            input.JobID,
 		"depends_on_job_id": dep.DependsOnJobID,
 	})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 func isValidDependencyCondition(condition string) bool {

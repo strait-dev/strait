@@ -284,14 +284,14 @@ var errAuditDetailsMarshal = errors.New("audit event details marshal failed")
 // record.Append, and have the whole unit roll back together.
 func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) (*domain.AuditEvent, error) {
 	if s.config == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil event is one that is not recorded.
 	}
 	if !s.knownAuditAction(ctx, action, resourceType, resourceID) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil event is one that is not recorded.
 	}
 	actorID, actorType, ok := s.validateActorForEmit(ctx, action)
 	if !ok {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil event is one that is not recorded.
 	}
 	detailsJSON, err := s.marshalAndCapDetails(ctx, action, details)
 	if err != nil {
@@ -559,7 +559,7 @@ func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (
 	s.invalidatePermissionCacheForUsers(role.ProjectID, affectedUsers)
 	slog.Info("role deleted", "role_id", input.RoleID, "actor", actorFromContext(ctx), "project_id", projectIDFromContext(ctx))
 	s.emitAuditEvent(ctx, domain.AuditActionRoleDeleted, "role", input.RoleID, nil)
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 // Members.
@@ -832,7 +832,7 @@ func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInpu
 		resourceID = memberRole.RoleID
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionPermissionRevoked, "role", resourceID, map[string]any{"user_id": userID, "project_id": projectID, "role_id": roleID})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 // System Roles.
@@ -950,7 +950,7 @@ func (s *Server) handleDeleteResourcePolicy(ctx context.Context, input *DeleteRe
 	}
 	slog.Info("resource policy deleted", "policy_id", input.PolicyID, "actor", actorFromContext(ctx), "affected_user", userID, "project_id", projectID)
 	s.emitAuditEvent(ctx, domain.AuditActionResourcePolicyDeleted, "resource_policy", input.PolicyID, map[string]any{"affected_user": userID})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type createTagPolicyRequest struct {
@@ -1035,7 +1035,7 @@ func (s *Server) handleDeleteTagPolicy(ctx context.Context, input *DeleteTagPoli
 		s.invalidatePermissionCacheForUser(ctx, projectID, userID)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionTagPolicyDeleted, "tag_policy", input.PolicyID, nil)
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type ListAuditEventsInput struct {

@@ -164,5 +164,5 @@ func (s *Server) handleRevokeSessions(ctx context.Context, input *RevokeSessions
 	if err := s.store.RevokeSessions(ctx, input.Body.SessionIDs, time.Now().Add(access.SessionRevocationTTL)); err != nil {
 		return nil, internalError("failed to revoke sessions", fmt.Errorf("%d sessions: %w", len(input.Body.SessionIDs), err))
 	}
-	return nil, nil
+	return noBody[struct{}]()
 }

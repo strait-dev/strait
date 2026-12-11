@@ -96,7 +96,7 @@ func (c *quotaCache) Stop() {
 
 func (c *quotaCache) Get(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
 	if c == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No cache means no quota to apply.
 	}
 	if !c.cacheEnabled() {
 		c.misses.Add(cacheMetricsContext, 1)

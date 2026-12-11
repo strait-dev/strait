@@ -668,7 +668,7 @@ func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflow
 		"slug": wf.Slug,
 	})
 
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type TriggerWorkflowInput struct {

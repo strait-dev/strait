@@ -119,7 +119,7 @@ func (q listRunsQuery) storeFilter() store.RunListFilter {
 // text is the caller's mistake and is answered here, not by the database.
 func parseRunJobIDFilter(raw string) (*string, error) {
 	if raw == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil filter filters nothing.
 	}
 	canonical, ok := canonicalUUID(raw)
 	if !ok {
@@ -140,7 +140,7 @@ func parsePayloadContains(raw string) (json.RawMessage, error) {
 
 func parseExecutionModeFilter(raw string) (*domain.ExecutionMode, error) {
 	if raw == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil filter filters nothing.
 	}
 	parsed := domain.ExecutionMode(raw)
 	if !parsed.IsValid() {
@@ -151,7 +151,7 @@ func parseExecutionModeFilter(raw string) (*domain.ExecutionMode, error) {
 
 func parseFailureReasonFilter(raw string) (*domain.FailureReason, error) {
 	if raw == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil filter filters nothing.
 	}
 	parsed, err := domain.ParseFailureReason(raw)
 	if err != nil {

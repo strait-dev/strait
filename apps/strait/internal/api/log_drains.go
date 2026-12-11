@@ -363,5 +363,5 @@ func (s *Server) handleDeleteLogDrain(ctx context.Context, input *DeleteLogDrain
 		return nil, internalError("failed to delete log drain", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionLogDrainDeleted, "log_drain", input.DrainID, nil)
-	return nil, nil
+	return noBody[struct{}]()
 }

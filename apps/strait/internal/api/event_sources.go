@@ -222,7 +222,7 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 		"changed_fields": changedFields,
 		"secret_changed": req.SignatureSecret != nil,
 	})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type DeleteEventSourceInput struct {
@@ -246,7 +246,7 @@ func (s *Server) handleDeleteEventSource(ctx context.Context, input *DeleteEvent
 		return nil, internalError("failed to delete event source", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceDeleted, "event_source", input.SourceID, nil)
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type SubscribeToEventSourceInput struct {
@@ -417,7 +417,7 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 		"target_type": sub.TargetType,
 		"target_id":   sub.TargetID,
 	})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 // requireOwnEventSubscription refuses an environment-bound key a change to a

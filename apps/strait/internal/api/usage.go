@@ -231,7 +231,7 @@ func (s *Server) handleExportUsage(ctx context.Context, input *ExportUsageInput)
 	})
 
 	// Return nil to signal that the response was already written.
-	return nil, nil
+	return noBody[ExportUsageOutput]()
 }
 
 type GetAnomalyAlertsInput struct {

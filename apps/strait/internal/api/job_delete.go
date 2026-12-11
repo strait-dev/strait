@@ -53,5 +53,5 @@ func (s *Server) handleDeleteJob(ctx context.Context, input *DeleteJobInput) (*s
 		"project_id", projectIDFromContext(ctx))
 	s.emitAuditEvent(ctx, domain.AuditActionJobDeleted, "job", input.JobID, nil)
 
-	return nil, nil
+	return noBody[struct{}]()
 }

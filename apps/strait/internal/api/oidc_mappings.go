@@ -121,5 +121,5 @@ func (s *Server) handleDeleteOIDCMapping(ctx context.Context, input *DeleteOIDCM
 		return nil, internalError("failed to delete claim mapping", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionOIDCMappingDeleted, "oidc_mapping", input.MappingID, nil)
-	return nil, nil
+	return noBody[struct{}]()
 }

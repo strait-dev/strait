@@ -357,7 +357,7 @@ func (s *Server) handleDeleteEnvironment(ctx context.Context, input *DeleteEnvir
 		"slug": env.Slug,
 	})
 
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 // GetResolvedVariablesInput is the typed input for getting resolved variables.

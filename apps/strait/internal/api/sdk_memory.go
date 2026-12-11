@@ -145,5 +145,5 @@ func (s *Server) handleSDKDeleteMemory(ctx context.Context, input *SDKDeleteMemo
 		}
 		return nil, internalError("failed to delete job memory", deleteErr)
 	}
-	return nil, nil
+	return noBody[struct{}]()
 }

@@ -23,7 +23,7 @@ func triggerIdempotencyKey(input *TriggerJobInput) (string, error) {
 
 func (s *Server) triggerIdempotencyHit(ctx context.Context, job *domain.Job, idempotencyKey string) (*rawStatusError, error) {
 	if idempotencyKey == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No hit is not a failure.
 	}
 
 	existingRun, err := s.runTriggerer().Existing(ctx, job.ID, idempotencyKey)
@@ -31,7 +31,7 @@ func (s *Server) triggerIdempotencyHit(ctx context.Context, job *domain.Job, ide
 		return nil, internalError("failed to check idempotency key", err)
 	}
 	if existingRun == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No hit is not a failure.
 	}
 
 	idempotencyKeyHash := hashIdempotencyKey(idempotencyKey)

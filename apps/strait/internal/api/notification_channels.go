@@ -301,7 +301,7 @@ func (s *Server) handleDeleteNotificationChannel(ctx context.Context, input *Del
 		return nil, internalError("failed to delete notification channel", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelDeleted, "notification_channel", input.ChannelID, nil)
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type ListNotificationDeliveriesInput struct {

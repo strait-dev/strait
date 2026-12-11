@@ -73,7 +73,7 @@ func (g *subWorkflowGraph) node(ctx context.Context, workflowID string) (*subWor
 	wf, err := g.server.store.GetWorkflowScoped(ctx, g.scope, workflowID)
 	if errors.Is(err, store.ErrWorkflowNotFound) || (err == nil && wf == nil) {
 		g.nodes[workflowID] = nil
-		return nil, nil
+		return nil, nil //nolint:nilnil // A workflow that is gone has no node.
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get workflow %s: %w", workflowID, err)

@@ -185,7 +185,7 @@ func (s *Server) handleDeleteProject(ctx context.Context, input *DeleteProjectIn
 
 	s.emitAuditEvent(ctx, domain.AuditActionProjectDeleted, "project", input.ProjectID, nil)
 
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 // ProjectSuspensionInput names the project to suspend or resume.
@@ -264,7 +264,7 @@ func (s *Server) handleAddOrgMember(ctx context.Context, input *AddOrgMemberInpu
 	if err := s.projectService().AddMember(ctx, org, input.UserID, role); err != nil {
 		return nil, projectAPIError(err, "add a member to")
 	}
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 func (s *Server) handleRemoveOrgMember(ctx context.Context, input *OrgMemberInput) (*struct{}, error) {
@@ -276,7 +276,7 @@ func (s *Server) handleRemoveOrgMember(ctx context.Context, input *OrgMemberInpu
 		return nil, projectAPIError(err, "remove a member from")
 	}
 	s.recordOrgRemoval(ctx, org, input.UserID)
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 // recordOrgRemoval drops the cached permissions of a removed member and records

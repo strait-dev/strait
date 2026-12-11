@@ -14,14 +14,14 @@ func (s *Server) triggerDedupOutput(ctx context.Context, state *triggerRequestSt
 		return nil, internalError("failed to evaluate payload deduplication", err)
 	}
 	if existingRun == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // A nil output means no earlier run answers the trigger.
 	}
 	return triggerRunOutput(existingRun, state.payloadHash, false), nil
 }
 
 func (s *Server) findRecentDeduplicatedRun(ctx context.Context, job *domain.Job, payload json.RawMessage) (*domain.JobRun, error) {
 	if job == nil || job.DedupWindowSecs <= 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No earlier run is not a failure.
 	}
 	since := time.Now().Add(-time.Duration(job.DedupWindowSecs) * time.Second)
 	return s.store.FindRecentRunByPayload(ctx, job.ID, payload, since)

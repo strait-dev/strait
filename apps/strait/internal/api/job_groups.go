@@ -180,7 +180,7 @@ func (s *Server) handleDeleteJobGroup(ctx context.Context, input *DeleteJobGroup
 		"name": group.Name,
 		"slug": group.Slug,
 	})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type ListJobsByGroupInput struct {

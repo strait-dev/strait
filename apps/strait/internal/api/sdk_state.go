@@ -84,7 +84,7 @@ func (s *Server) handleSDKDeleteState(ctx context.Context, input *SDKDeleteState
 		}
 		return nil, internalError("failed to delete run state", err)
 	}
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type ListRunStateInput struct {

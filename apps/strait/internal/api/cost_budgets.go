@@ -415,7 +415,7 @@ func (s *Server) handleDeleteCostBudget(ctx context.Context, input *DeleteCostBu
 	s.emitAuditEvent(ctx, domain.AuditActionCostBudgetDeleted, "cost_budget", input.BudgetID, map[string]any{
 		"scope": "project",
 	})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type ListOrgCostBudgetsInput struct {
@@ -489,7 +489,7 @@ func (s *Server) handleDeleteOrgCostBudget(ctx context.Context, input *DeleteOrg
 	s.emitAuditEvent(auditContextInOrg(ctx, scope), domain.AuditActionCostBudgetDeleted, "cost_budget", input.BudgetID, map[string]any{
 		"scope": "organization",
 	})
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 type orgCostTimezone struct {

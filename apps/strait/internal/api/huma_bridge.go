@@ -40,6 +40,13 @@ func requestFromContext(ctx context.Context) *http.Request {
 	return nil
 }
 
+// noBody is the answer of a handler that returns no output: the route writes its
+// status alone, or the handler has already written the response.
+func noBody[O any]() (*O, error) {
+	var none *O
+	return none, nil
+}
+
 // TypedHandler creates a chi-compatible http.HandlerFunc from a typed handler function.
 // It extracts path/query params into the input struct, decodes JSON body if present,
 // validates using the server's validator, and returns the output as JSON.
