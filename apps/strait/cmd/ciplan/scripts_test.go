@@ -74,6 +74,65 @@ func TestChecksThatShareAJobAllReport(t *testing.T) {
 	})
 }
 
+func TestTheReleasePullRequestFollowsMaster(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("the release script needs jq, which a CI runner has")
+	}
+	release := func(t *testing.T, pulls, fail string) ([]string, error) {
+		t.Helper()
+		dir := t.TempDir()
+		calls := filepath.Join(dir, "calls")
+		stub(t, dir, "gh", `if [[ "$2" == list ]]; then
+  cat <<'JSON'
+`+pulls+`
+JSON
+  exit
+fi
+echo "$*" >>"`+calls+`"
+[[ "$2" != "`+fail+`" ]]`)
+		out, err := runScript(t, dir, []string{
+			"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), "REPO=o/r", "BASE=master",
+		}, ".github/scripts/release-pr.sh")
+		data, readErr := os.ReadFile(calls)
+		if readErr != nil {
+			t.Log(out)
+			return nil, err
+		}
+		return strings.Split(strings.TrimSpace(string(data)), "\n"), err
+	}
+	pull := func(number int, head string, draft, fork bool) string {
+		return fmt.Sprintf(`{"number":%d,"headRefName":%q,"isDraft":%t,"isCrossRepository":%t}`, number, head, draft, fork)
+	}
+	const head = "release-please--branches--master"
+
+	t.Run("TOOL-141 a ready release pull request is drafted before its branch is updated", func(t *testing.T) {
+		t.Parallel()
+		calls, err := release(t, "["+pull(7, head, false, false)+"]", "")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"pr ready 7 --repo o/r --undo", "pr update-branch 7 --repo o/r"}, calls)
+	})
+	t.Run("TOOL-141 a draft is only updated, and no other pull request is touched", func(t *testing.T) {
+		t.Parallel()
+		calls, err := release(t, "["+strings.Join([]string{
+			pull(7, head, true, false), pull(8, "feature", false, false), pull(9, head, false, true),
+		}, ",")+"]", "")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"pr update-branch 7 --repo o/r"}, calls)
+	})
+	t.Run("TOOL-141 no release pull request is nothing to do", func(t *testing.T) {
+		t.Parallel()
+		calls, err := release(t, "[]", "")
+		require.NoError(t, err)
+		assert.Empty(t, calls)
+	})
+	t.Run("TOOL-141 a branch that cannot be updated fails the job", func(t *testing.T) {
+		t.Parallel()
+		_, err := release(t, "["+pull(7, head, false, false)+"]", "update-branch")
+		require.Error(t, err)
+	})
+}
+
 func TestTheStaticJobRunsEveryPlannedCheck(t *testing.T) {
 	t.Parallel()
 	static := repoFile(t, ".github/workflows/static.yml")

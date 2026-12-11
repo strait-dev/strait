@@ -14,13 +14,17 @@ by hand.
    failures strict, load, and fuzzing. A draft fails `ci-gate`, so it cannot merge.
 3. Merging it creates the `vX.Y.Z` tag and a GitHub Release.
 4. The tag push triggers `Publish Docker Images`. It first checks that the tagged commit is the
-   merge of a release pull request whose `ci-gate` passed, then builds, scans (Trivy), signs
-   (cosign keyless), and publishes the API image and the strait-app image to GHCR.
+   merge of a release pull request whose `ci-gate` passed and holds the same files as the head that
+   gate checked, then builds, scans (Trivy), signs (cosign keyless), and publishes the API image and
+   the strait-app image to GHCR.
 
-A push to the release pull request puts it back in draft, because what would ship has changed:
-mark it ready again. release-please pushes only when the release notes change, so a commit of a
-hidden type (`refactor:`, `build:`, `chore:`) can reach `master` after the suite ran. Update the
-branch of the release pull request when that happens.
+Every push to `master` returns the open release pull request to draft and merges `master` into its
+branch ([`release-pr.sh`](../../../../.github/scripts/release-pr.sh)), whether or not
+release-please pushed to it: a `refactor:`, `build:` or `chore:` commit changes what would ship
+without changing the release notes. Mark it ready again to run the suite on the new head.
+
+A release pull request merged between a push to `master` and that update tags commits the suite did
+not run. `Publish Docker Images` refuses such a tag. Cut a new release; do not move the tag.
 
 `draft-pull-request` in `release-please-config.json` drafts the pull request. Its `draft` option
 is another thing, which drafts the GitHub Release and creates no tag; it stays `false`.

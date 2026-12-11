@@ -93,8 +93,8 @@ GitHub offers a manual run only for a workflow that exists on the default branch
 ## The release pull request
 
 release-please opens it as a draft. A draft release pull request runs nothing and fails
-`ci-gate`, so it cannot merge. Mark it ready for review to run the full suite. When
-release-please pushes to it, the `Release Please` workflow returns it to draft. See
+`ci-gate`, so it cannot merge. Mark it ready for review to run the full suite. After every push to
+`master` the `Release Please` workflow returns it to draft and updates its branch. See
 [releases.md](releases.md).
 
 ## How ci-gate decides

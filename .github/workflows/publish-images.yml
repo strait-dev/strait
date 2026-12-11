@@ -18,7 +18,8 @@ env:
 
 jobs:
   # The tag comes from merging the release pull request, whose ci-gate ran the
-  # full suite. A commit that reached the tag any other way publishes nothing.
+  # full suite on its head. A commit that reached the tag any other way, or that
+  # holds anything the head did not, publishes nothing.
   check-ci:
     name: Check the release passed CI
     runs-on: ubuntu-latest
@@ -58,7 +59,10 @@ jobs:
           read -r head_sha head_ref <<<"$head"
           gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$head_sha&per_page=100" >"$RUNNER_TEMP/runs.json"
           gh api "repos/$REPO/commits/$head_sha/check-runs?check_name=ci-gate&per_page=100" >"$RUNNER_TEMP/checks.json"
-          go run ./cmd/ciplan release-gate -runs "$RUNNER_TEMP/runs.json" -checks "$RUNNER_TEMP/checks.json" -ref "$head_ref"
+          gh api "repos/$REPO/commits/$SHA" >"$RUNNER_TEMP/tagged.json"
+          gh api "repos/$REPO/commits/$head_sha" >"$RUNNER_TEMP/head.json"
+          go run ./cmd/ciplan release-gate -runs "$RUNNER_TEMP/runs.json" -checks "$RUNNER_TEMP/checks.json" -ref "$head_ref" \
+            -tagged "$RUNNER_TEMP/tagged.json" -head "$RUNNER_TEMP/head.json"
 
   api:
     needs: check-ci

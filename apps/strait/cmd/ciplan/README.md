@@ -22,7 +22,8 @@ go run ./cmd/ciplan integration-packages
 - `gate -plan -needs` is the `ci-gate` job: the plan against the results of the jobs it needs,
   as the workflow serializes them.
 - `release-head` and `release-gate` read GitHub REST answers for `publish-images.yml`: the tag
-  must be the merge of a release pull request whose newest `ci-gate` succeeded.
+  must be the merge of a release pull request whose newest `ci-gate` succeeded, and hold the same
+  tree as the head that gate checked.
 
 ## Invariants and gotchas
 
@@ -36,5 +37,7 @@ go run ./cmd/ciplan integration-packages
 - A fuzz test behind a build tag other than `integration` makes `plan` fail rather than skip it.
 - The tests in `wiring_test.go` read the workflows as text and expect job names indented by two
   spaces.
-- `scripts_test.go` runs the shell the folded jobs depend on (`parallel.sh`, `crash-job.sh`,
-  `lint-go.sh`).
+- `scripts_test.go` runs the shell the workflows depend on (`parallel.sh`, `crash-job.sh`,
+  `lint-go.sh`, `release-pr.sh`).
+- `crash_test.go` checks the crash shard split from the source of `internal/crash`; the static
+  checks run it.

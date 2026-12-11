@@ -189,11 +189,12 @@ func TestTheReleaseFlow(t *testing.T) {
 		assert.Equal(t, false, config["draft"])
 	})
 
-	t.Run("TOOL-088 a release-please push returns the pull request to draft", func(t *testing.T) {
+	t.Run("TOOL-141 every push to master drafts and updates the release pull request", func(t *testing.T) {
 		t.Parallel()
 		workflow := repoFile(t, ".github/workflows/release-please.yml")
-		assert.Contains(t, workflow, "steps.release.outputs.prs_created == 'true'")
-		assert.Contains(t, workflow, `gh pr ready "$number" --repo "$REPO" --undo`)
+		assert.Contains(t, workflow, "if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}\n")
+		assert.Contains(t, workflow, "run: .github/scripts/release-pr.sh\n")
+		assert.NotContains(t, workflow, "prs_created", "a push that moves no release note must draft it too")
 	})
 
 	t.Run("TOOL-088 the images wait for the gate of the release pull request", func(t *testing.T) {
@@ -201,6 +202,7 @@ func TestTheReleaseFlow(t *testing.T) {
 		jobs := jobBlocks(t, repoFile(t, ".github/workflows/publish-images.yml"))
 		assert.Contains(t, jobs["check-ci"], "go run ./cmd/ciplan release-head")
 		assert.Contains(t, jobs["check-ci"], "go run ./cmd/ciplan release-gate")
+		assert.Contains(t, jobs["check-ci"], `-tagged "$RUNNER_TEMP/tagged.json" -head "$RUNNER_TEMP/head.json"`)
 		for _, image := range []string{"api", "strait-app"} {
 			assert.Contains(t, jobs[image], "needs: check-ci", image)
 		}

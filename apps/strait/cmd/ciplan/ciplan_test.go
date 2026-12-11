@@ -432,4 +432,36 @@ func TestTheImagesPublishOnlyForAReleaseThatPassed(t *testing.T) {
 		require.ErrorContains(t, releaseVerdict(runs(ref), checks(check(1, 8, gateCheck, "success")), ref), "is missing")
 		require.ErrorContains(t, releaseVerdict(runs(ref), checks(check(1, 7, "ci-gate-manual", "success")), ref), "is missing")
 	})
+
+	commitOf := func(tree string) commit {
+		var c commit
+		c.Commit.Tree.SHA = tree
+		return c
+	}
+	t.Run("TOOL-142 the tag must hold exactly what the release head held", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, releaseTree(commitOf("aaa"), commitOf("aaa")))
+		require.ErrorContains(t, releaseTree(commitOf("bbb"), commitOf("aaa")), "the full suite did not run")
+		require.ErrorContains(t, releaseTree(commitOf(""), commitOf("")), "the full suite did not run")
+	})
+	t.Run("TOOL-142 a green gate does not publish a tag with later commits", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		file := func(name, content string) string {
+			path := filepath.Join(dir, name)
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			return path
+		}
+		args := []string{
+			"release-gate", "-ref", ref,
+			"-runs", file("runs.json", fmt.Sprintf(`{"workflow_runs":[{"event":"pull_request","head_branch":%q,"check_suite_id":7}]}`, ref)),
+			"-checks", file("checks.json", `{"check_runs":[`+check(1, 7, gateCheck, "success")+`]}`),
+			"-head", file("head.json", `{"commit":{"tree":{"sha":"tested"}}}`),
+			"-tagged",
+		}
+		same := file("same.json", `{"sha":"x","commit":{"tree":{"sha":"tested"}}}`)
+		later := file("later.json", `{"sha":"y","commit":{"tree":{"sha":"with-a-refactor"}}}`)
+		require.NoError(t, run(t.Context(), append(slices.Clone(args), same), &bytes.Buffer{}))
+		require.ErrorContains(t, run(t.Context(), append(slices.Clone(args), later), &bytes.Buffer{}), "with-a-refactor")
+	})
 }

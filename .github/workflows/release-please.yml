@@ -18,6 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
       # Mint a GitHub App installation token. This is required (not the
       # default GITHUB_TOKEN) because tags pushed using GITHUB_TOKEN do not
       # trigger downstream workflows. We need the v* tag push that
@@ -43,22 +47,14 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-      # release-please opens the release pull request as a draft and leaves one
-      # that was marked ready as it is. A push changes what would ship, so the
-      # pull request goes back to draft, and the full suite of ci.yml runs again
-      # when someone marks it ready.
-      - name: Return the release pull request to draft
-        if: ${{ steps.release.outputs.prs_created == 'true' }}
+      # release-please opens the release pull request as a draft, leaves one that
+      # was marked ready as it is, and pushes to it only when the release notes
+      # change. Every push to master changes what would ship, so this runs even
+      # when release-please did nothing or failed.
+      - name: Return the release pull request to draft and update its branch
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PRS: ${{ steps.release.outputs.prs }}
           REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          numbers="$(jq -r '.[].number' <<<"$PRS")"
-          for number in $numbers; do
-            draft="$(gh pr view "$number" --repo "$REPO" --json isDraft --jq .isDraft)"
-            if [[ "$draft" == "false" ]]; then
-              gh pr ready "$number" --repo "$REPO" --undo
-            fi
-          done
+          BASE: master
+        run: .github/scripts/release-pr.sh

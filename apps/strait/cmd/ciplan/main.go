@@ -7,7 +7,7 @@
 //	ciplan integration-packages
 //	ciplan gate -plan "$PLAN" -needs "$NEEDS"
 //	ciplan release-head -pulls pulls.json -sha SHA -repo owner/name
-//	ciplan release-gate -runs runs.json -checks checks.json -ref BRANCH
+//	ciplan release-gate -runs runs.json -checks checks.json -ref BRANCH -tagged tagged.json -head head.json
 //
 // plan, gate and the release checks serve .github/workflows; see
 // docs/contributing/ci.md.
@@ -211,6 +211,8 @@ func releaseGateCommand(flags *flag.FlagSet, args []string, stdout io.Writer) er
 	runsFile := flags.String("runs", "", "ci.yml runs of the release head, as the REST API lists them")
 	checksFile := flags.String("checks", "", "check runs of the release head, as the REST API lists them")
 	ref := flags.String("ref", "", "release branch")
+	taggedFile := flags.String("tagged", "", "the tagged commit, as the REST API answers it")
+	headFile := flags.String("head", "", "the release head commit, as the REST API answers it")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -225,7 +227,17 @@ func releaseGateCommand(flags *flag.FlagSet, args []string, stdout io.Writer) er
 	if err := releaseVerdict(runs, checks, *ref); err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, "the release pull request passed ci-gate")
+	var tagged, head commit
+	if err := readJSON(*taggedFile, &tagged); err != nil {
+		return err
+	}
+	if err := readJSON(*headFile, &head); err != nil {
+		return err
+	}
+	if err := releaseTree(tagged, head); err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "the release pull request passed ci-gate and the tag holds what it tested")
 	return nil
 }
 

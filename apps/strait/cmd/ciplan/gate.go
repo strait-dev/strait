@@ -102,6 +102,26 @@ type checkRuns struct {
 	} `json:"check_runs"`
 }
 
+type commit struct {
+	Commit struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	} `json:"commit"`
+}
+
+// releaseTree passes when the tagged commit holds exactly the files of the head
+// the suite ran on. A commit that reached the release branch after the suite,
+// under a title that moves no release note, makes the two differ.
+func releaseTree(tagged, head commit) error {
+	tag, tested := tagged.Commit.Tree.SHA, head.Commit.Tree.SHA
+	if tag == "" || tag != tested {
+		return fmt.Errorf("the tagged commit holds tree %q and the tested release head tree %q: "+
+			"it ships commits the full suite did not run, so cut a new release", tag, tested)
+	}
+	return nil
+}
+
 // gateCheck is the check run name branch protection requires.
 const gateCheck = "ci-gate"
 
