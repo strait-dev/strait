@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -273,4 +274,39 @@ func (s *versionedStatusStore) GetRunWithCacheVersion(ctx context.Context, id st
 
 func (s *versionedStatusStore) GetWorkflowRunWithCacheVersion(ctx context.Context, id string) (*domain.WorkflowRun, int64, error) {
 	return s.getWorkflowRunWithVersion(ctx, id)
+}
+
+// A run that is still live is worth more stale than not at all: when the
+// database cannot be read, the cached one is served.
+func TestREST391_ALiveCachedRunIsServedWhenTheDatabaseCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	models := newStatusReadModels(rdb, time.Minute)
+	_, err := models.run.CompareAndSet(context.Background(), "run-1", &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}, 3)
+	require.NoError(t, err)
+	_, err = models.workflowRun.CompareAndSet(context.Background(), "wfr-1", &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusRunning}, 3)
+	require.NoError(t, err)
+
+	down := errors.New("database is down")
+	srv := &Server{
+		store: &APIStoreMock{
+			GetRunFunc:         func(context.Context, string) (*domain.JobRun, error) { return nil, down },
+			GetWorkflowRunFunc: func(context.Context, string) (*domain.WorkflowRun, error) { return nil, down },
+		},
+		runStatusReadModel:         models.run,
+		workflowRunStatusReadModel: models.workflowRun,
+	}
+
+	run, err := srv.getRunWithStatusReadModel(context.Background(), "run-1")
+	require.NoError(t, err)
+	require.Equal(t, domain.RunStateRunning, run.Status)
+	workflowRun, err := srv.getWorkflowRunWithStatusReadModel(context.Background(), "wfr-1")
+	require.NoError(t, err)
+	require.Equal(t, domain.WfStatusRunning, workflowRun.Status)
+
+	_, err = srv.getRunWithStatusReadModel(context.Background(), "run-cold")
+	require.ErrorIs(t, err, down)
 }

@@ -51,76 +51,48 @@ func cloneStringMap(in map[string]string) map[string]string {
 	return out
 }
 
-func (s *Server) getRunFromStatusReadModel(ctx context.Context, id string) (*domain.JobRun, int64, bool) {
-	if s.runStatusReadModel == nil {
-		return nil, 0, false
-	}
-	got, err := s.runStatusReadModel.Get(ctx, id)
-	if err != nil || got.Value == nil {
-		return nil, 0, false
-	}
-	return got.Value, got.Version, true
-}
-
-func (s *Server) getWorkflowRunFromStatusReadModel(ctx context.Context, id string) (*domain.WorkflowRun, int64, bool) {
-	if s.workflowRunStatusReadModel == nil {
-		return nil, 0, false
-	}
-	got, err := s.workflowRunStatusReadModel.Get(ctx, id)
-	if err != nil || got.Value == nil {
-		return nil, 0, false
-	}
-	return got.Value, got.Version, true
-}
-
 func (s *Server) getRunWithStatusReadModel(ctx context.Context, id string) (*domain.JobRun, error) {
-	if run, cachedVersion, ok := s.getRunFromStatusReadModel(ctx, id); ok {
-		if run.Status.IsFinal() {
-			return run, nil
-		}
-		fresh, version, loadErr := s.loadRunForStatusReadModel(ctx, id)
-		if loadErr == nil {
-			if fresh != nil && (version > cachedVersion || fresh.Status.IsFinal()) {
-				if s.runStatusReadModel != nil {
-					_, _ = s.runStatusReadModel.CompareAndSet(ctx, id, fresh, version)
-				}
-				return fresh, nil
-			}
-		}
-		return run, nil
-	}
-	run, version, err := s.loadRunForStatusReadModel(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if s.runStatusReadModel != nil {
-		_ = s.runStatusReadModel.SetIfColdVersion(ctx, id, run, version)
-	}
-	return run, nil
+	return statusReadThrough(ctx, s.runStatusReadModel, id,
+		func(run *domain.JobRun) bool { return run.Status.IsFinal() },
+		s.loadRunForStatusReadModel)
 }
 
 func (s *Server) getWorkflowRunWithStatusReadModel(ctx context.Context, id string) (*domain.WorkflowRun, error) {
-	if run, cachedVersion, ok := s.getWorkflowRunFromStatusReadModel(ctx, id); ok {
-		if run.Status.IsTerminal() {
-			return run, nil
-		}
-		fresh, version, loadErr := s.loadWorkflowRunForStatusReadModel(ctx, id)
-		if loadErr == nil {
-			if fresh != nil && (version > cachedVersion || fresh.Status.IsTerminal()) {
-				if s.workflowRunStatusReadModel != nil {
-					_, _ = s.workflowRunStatusReadModel.CompareAndSet(ctx, id, fresh, version)
-				}
+	return statusReadThrough(ctx, s.workflowRunStatusReadModel, id,
+		func(run *domain.WorkflowRun) bool { return run.Status.IsTerminal() },
+		s.loadWorkflowRunForStatusReadModel)
+}
+
+// statusReadThrough serves a run from the status read model, which may be nil. A
+// cached run that is final is served as it is. A live one is checked against the
+// database and replaced when that is newer or final, and still served when the
+// database cannot be read.
+func statusReadThrough[T any](
+	ctx context.Context,
+	model *straitcache.ReadModel[*T],
+	id string,
+	final func(*T) bool,
+	load func(context.Context, string) (*T, int64, error),
+) (*T, error) {
+	if model != nil {
+		if cached, err := model.Get(ctx, id); err == nil && cached.Value != nil {
+			if final(cached.Value) {
+				return cached.Value, nil
+			}
+			fresh, version, loadErr := load(ctx, id)
+			if loadErr == nil && fresh != nil && (version > cached.Version || final(fresh)) {
+				_, _ = model.CompareAndSet(ctx, id, fresh, version)
 				return fresh, nil
 			}
+			return cached.Value, nil
 		}
-		return run, nil
 	}
-	run, version, err := s.loadWorkflowRunForStatusReadModel(ctx, id)
+	run, version, err := load(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if s.workflowRunStatusReadModel != nil {
-		_ = s.workflowRunStatusReadModel.SetIfColdVersion(ctx, id, run, version)
+	if model != nil {
+		_ = model.SetIfColdVersion(ctx, id, run, version)
 	}
 	return run, nil
 }
