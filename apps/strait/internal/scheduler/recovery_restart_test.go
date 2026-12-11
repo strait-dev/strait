@@ -25,6 +25,7 @@ func useRestartPolicy(t *testing.T, p restartPolicy) *atomic.Int32 {
 	return exitCalls
 }
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestDUR314_ASchedulerComponentPanicRestartsTheComponent(t *testing.T) {
 	// Not parallel: mutates package-level componentRestartPolicy and exitFunc.
 

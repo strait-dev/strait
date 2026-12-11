@@ -88,6 +88,7 @@ func (f *fakeLocker) ReleaseAdvisoryLock(_ context.Context, _ int64) error {
 }
 
 func TestPriorityPromoter_Defaults(t *testing.T) {
+	t.Parallel()
 	p := NewPriorityPromoter(&fakeDB{}, PriorityPromoterConfig{})
 	assert.Equal(t, 60*
 		time.Second,
@@ -106,6 +107,7 @@ func TestPriorityPromoter_Defaults(t *testing.T) {
 }
 
 func TestPriorityPromoter_RunOnce_CountsPromotedRuns(t *testing.T) {
+	t.Parallel()
 	db := &fakeDB{rows: 3}
 	p := NewPriorityPromoter(db, PriorityPromoterConfig{
 		Interval:     time.Second,
@@ -126,6 +128,7 @@ func TestPriorityPromoter_RunOnce_CountsPromotedRuns(t *testing.T) {
 }
 
 func TestPriorityPromoter_RunOnce_WithLock_Acquired(t *testing.T) {
+	t.Parallel()
 	db := &fakeDB{rows: 1}
 	locker := &fakeLocker{acquireOK: true}
 	p := NewPriorityPromoter(db, PriorityPromoterConfig{}).WithAdvisoryLocker(locker)
@@ -143,6 +146,7 @@ func TestPriorityPromoter_RunOnce_WithLock_Acquired(t *testing.T) {
 }
 
 func TestPriorityPromoter_RunOnce_WithLock_NotAcquired(t *testing.T) {
+	t.Parallel()
 	db := &fakeDB{rows: 1}
 	locker := &fakeLocker{acquireOK: false}
 	p := NewPriorityPromoter(db, PriorityPromoterConfig{}).WithAdvisoryLocker(locker)
@@ -157,6 +161,7 @@ func TestPriorityPromoter_RunOnce_WithLock_NotAcquired(t *testing.T) {
 }
 
 func TestPriorityPromoter_RunOnce_LockError(t *testing.T) {
+	t.Parallel()
 	db := &fakeDB{}
 	locker := &fakeLocker{err: errors.New("pg down")}
 	p := NewPriorityPromoter(db, PriorityPromoterConfig{}).WithAdvisoryLocker(locker)
@@ -167,6 +172,7 @@ func TestPriorityPromoter_RunOnce_LockError(t *testing.T) {
 }
 
 func TestPriorityPromoter_RunOnce_UpdateError(t *testing.T) {
+	t.Parallel()
 	db := &fakeDB{err: errors.New("deadlock")}
 	p := NewPriorityPromoter(db, PriorityPromoterConfig{})
 	require.Error(t, p.runOnce(context.
@@ -176,6 +182,7 @@ func TestPriorityPromoter_RunOnce_UpdateError(t *testing.T) {
 }
 
 func TestPriorityPromoter_QuerySanity(t *testing.T) {
+	t.Parallel()
 	db := &fakeDB{rows: 0}
 	p := NewPriorityPromoter(db, PriorityPromoterConfig{
 		MaxPriority:  42,
@@ -202,6 +209,7 @@ func TestPriorityPromoter_QuerySanity(t *testing.T) {
 }
 
 func TestPriorityPromoter_RunExitsOnContextCancel(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	db := &fakeDB{rows: 0}

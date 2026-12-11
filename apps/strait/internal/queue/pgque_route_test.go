@@ -25,6 +25,7 @@ var (
 )
 
 func TestPgQueQueueNameDeterministicAndNotifySafe(t *testing.T) {
+	t.Parallel()
 	routeKey := pgQueWorkerRouteKey(strings.Repeat("project", 20), strings.Repeat("queue", 20), strings.Repeat("env", 20))
 
 	first := pgQueQueueName(routeKey)
@@ -87,6 +88,7 @@ func BenchmarkPgQueWorkerRouteKey(b *testing.B) {
 }
 
 func TestPgQueRouteKeyForRun(t *testing.T) {
+	t.Parallel()
 	httpRun := &domain.JobRun{ProjectID: "project-a", ExecutionMode: domain.ExecutionModeHTTP}
 	require.Equal(t,
 		pgQueHTTPRouteKey,
@@ -102,6 +104,7 @@ func TestPgQueRouteKeyForRun(t *testing.T) {
 }
 
 func TestPgQueWorkerRouteRef(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		routeKey string
@@ -151,6 +154,7 @@ func TestPgQueWorkerRouteRef(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, ok := pgQueWorkerRouteRef(tt.routeKey)
 			require.Equal(t,
 				tt.wantOK,
@@ -163,6 +167,7 @@ func TestPgQueWorkerRouteRef(t *testing.T) {
 }
 
 func TestPgQueWorkerRouteKeysCachesWildcardLookup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	prefix := pgQueWorkerRouteKey("project-a", "priority", "")
 	knownRoutes := []string{
@@ -204,6 +209,7 @@ func TestPgQueWorkerRouteKeysCachesWildcardLookup(t *testing.T) {
 }
 
 func TestPgQueEnsureRouteInvalidatesWorkerRouteCache(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	prefix := pgQueWorkerRouteKey("project-a", "priority", "")
 	productionRoute := prefix + "production"
@@ -251,6 +257,7 @@ func TestPgQueEnsureRouteInvalidatesWorkerRouteCache(t *testing.T) {
 }
 
 func TestPgQueEnsureRouteInvalidatesExactWorkerRefCache(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	routeKey := pgQueWorkerRouteKey("project-a", "priority", "production")
 	db := &mockDBTX{}
@@ -290,6 +297,7 @@ func TestPgQueEnsureRouteInvalidatesExactWorkerRefCache(t *testing.T) {
 }
 
 func TestPgQueWorkerRouteKeysCachesMultiRefLookups(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	prefixA := pgQueWorkerRouteKey("project-a", "priority", "")
 	prefixB := pgQueWorkerRouteKey("project-b", "default", "")
@@ -483,6 +491,7 @@ func BenchmarkPgQueWorkerRouteKeysMultiRefCached(b *testing.B) {
 }
 
 func TestPgQueWorkerRouteKeysReloadsExpiredWildcardCache(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	prefix := pgQueWorkerRouteKey("project-a", "priority", "")
 	productionRoute := prefix + "production"

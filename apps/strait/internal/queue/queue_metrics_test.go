@@ -19,6 +19,7 @@ import (
 // no OTEL SDK is registered, which is the state during plain `go test`.
 
 func TestMetrics_SingletonIsShared(t *testing.T) {
+	t.Parallel()
 	a, err := Metrics()
 	require.NoError(t, err)
 
@@ -29,12 +30,14 @@ func TestMetrics_SingletonIsShared(t *testing.T) {
 }
 
 func TestRecordPartitionStats_NilSafe(t *testing.T) {
+	t.Parallel()
 	var m *QueueMetrics
 	// Must not panic.
 	m.RecordPartitionStats(context.Background(), "runs", PartitionStats{LiveTuples: 10})
 }
 
 func TestRecordPartitionStats_HotRatioNoDivByZero(t *testing.T) {
+	t.Parallel()
 	m, err := Metrics()
 	require.NoError(t, err)
 
@@ -47,6 +50,7 @@ func TestRecordPartitionStats_HotRatioNoDivByZero(t *testing.T) {
 }
 
 func TestRecordPartitionStats_BasicRatio(t *testing.T) {
+	t.Parallel()
 	m, err := Metrics()
 	require.NoError(t, err)
 
@@ -82,6 +86,7 @@ func TestPartitionMetricLabelBoundsPartitionNames(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // resets a package metrics singleton
 func TestResetMetricsForTest_AllowsReinit(t *testing.T) {
 	m1, err := Metrics()
 	require.NoError(t, err)
@@ -92,6 +97,7 @@ func TestResetMetricsForTest_AllowsReinit(t *testing.T) {
 	assert.NotSame(t, m1, m2)
 }
 
+//nolint:paralleltest // resets a package metrics singleton
 func TestQueueMetrics_AllFieldsInitialized(t *testing.T) {
 	ResetMetricsForTest()
 	defer ResetMetricsForTest()
@@ -110,6 +116,7 @@ func TestQueueMetrics_AllFieldsInitialized(t *testing.T) {
 }
 
 func TestQueueMetrics_NoBannedFieldNames(t *testing.T) {
+	t.Parallel()
 	banned := map[string]struct{}{
 		"ProjectID": {},
 		"JobID":     {},
@@ -127,6 +134,7 @@ func TestQueueMetrics_NoBannedFieldNames(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestPgQueBackgroundErrorIncrementsBoundedCounter(t *testing.T) {
 	reader := setupQueueMetricsReader(t)
 
@@ -141,6 +149,7 @@ func TestPgQueBackgroundErrorIncrementsBoundedCounter(t *testing.T) {
 		"other"))
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestPgQueConsumerLagRecordsGauge(t *testing.T) {
 	reader := setupQueueMetricsReader(t)
 
@@ -223,6 +232,7 @@ func queueMetricAttrEq(set attribute.Set, key, want string) bool {
 }
 
 func TestRecordPartitionStats_AllGaugesExercised(t *testing.T) {
+	t.Parallel()
 	m, err := Metrics()
 	require.NoError(t, err)
 
@@ -236,6 +246,7 @@ func TestRecordPartitionStats_AllGaugesExercised(t *testing.T) {
 }
 
 func TestRecordPartitionStats_ZeroLiveTuples(t *testing.T) {
+	t.Parallel()
 	m, err := Metrics()
 	require.NoError(t, err)
 
@@ -249,6 +260,7 @@ func TestRecordPartitionStats_ZeroLiveTuples(t *testing.T) {
 }
 
 func TestRecordPartitionStats_MaxValues(t *testing.T) {
+	t.Parallel()
 	m, err := Metrics()
 	require.NoError(t, err)
 
@@ -262,6 +274,7 @@ func TestRecordPartitionStats_MaxValues(t *testing.T) {
 }
 
 func TestPartitionMetricLabel_BoundsCardinality(t *testing.T) {
+	t.Parallel()
 	tests := map[string]string{
 		"runs":              "runs",
 		"run_attempts":      "run_attempts",
@@ -278,6 +291,7 @@ func TestPartitionMetricLabel_BoundsCardinality(t *testing.T) {
 }
 
 func TestPartitionMetricLabel_FuzzSeedsCollapseUnboundedNames(t *testing.T) {
+	t.Parallel()
 	for _, table := range []string{
 		"runs_p2026_04",
 		"runs_p2027_05",
@@ -353,6 +367,8 @@ func pgQueReturnedEventsSum(t *testing.T, reader *sdkmetric.ManualReader, reason
 // TestPgQueReturnedEventsAreCounted pins RUNS-185: events a claim leaves behind
 // are counted by why they went back, and only once the return was written. It is
 // serial because it installs a global meter provider.
+//
+//nolint:paralleltest // swaps the global meter provider
 func TestPgQueReturnedEventsAreCounted(t *testing.T) {
 	reader := setupQueueMetricsReader(t)
 	var execErr error

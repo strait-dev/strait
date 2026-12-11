@@ -92,6 +92,8 @@ func TestDecodePgQueReadyEvent(t *testing.T) {
 // TestDecodePgQueReadyEventAllocatesNothing pins DB-028 for the hot path: a
 // dequeue decodes every event of a batch, so the payloads the engine writes must
 // decode without allocating.
+//
+//nolint:paralleltest // counts allocations, which other tests would add to
 func TestDecodePgQueReadyEventAllocatesNothing(t *testing.T) {
 	payload := marshalPgQueReadyEventText(pgQueReadyEvent{
 		RunID:      "0192f0c1-7a2b-7c3d-8e4f-123456789abc",

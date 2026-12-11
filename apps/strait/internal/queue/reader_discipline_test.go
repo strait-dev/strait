@@ -37,6 +37,7 @@ var allowlistedFiles = map[string]bool{
 var selectFromRuns = regexp.MustCompile(`(?i)SELECT\s[\s\S]*?FROM\s+runs\b`)
 
 func TestReaderDiscipline_RunSelectsFilterVisibility(t *testing.T) {
+	t.Parallel()
 	storeDir := filepath.Join("..", "store")
 	entries, err := os.ReadDir(storeDir)
 	require.NoError(t, err)
@@ -132,6 +133,7 @@ func containsAny(s string, needles []string) bool {
 // accepts every file in the store package without error. Catches
 // syntax errors early.
 func TestReaderDiscipline_ASTWalkHasNoPanic(t *testing.T) {
+	t.Parallel()
 	storeDir := filepath.Join("..", "store")
 	entries, err := os.ReadDir(storeDir)
 	require.NoError(t, err)

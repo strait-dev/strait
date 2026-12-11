@@ -17,6 +17,7 @@ import (
 )
 
 func TestNewHealthSamplerDefaultsAndPreservesOptions(t *testing.T) {
+	t.Parallel()
 	sampler, err := NewHealthSampler(&healthSamplerFakeDB{}, 0, nil)
 	require.NoError(t, err)
 	require.Equal(t, 30*time.Second, sampler.interval)
@@ -30,6 +31,7 @@ func TestNewHealthSamplerDefaultsAndPreservesOptions(t *testing.T) {
 }
 
 func TestHealthSamplerSampleOnceRecoversPanicAndCountsIteration(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	db := &healthSamplerFakeDB{
@@ -48,7 +50,9 @@ func TestHealthSamplerSampleOnceRecoversPanicAndCountsIteration(t *testing.T) {
 	require.EqualValues(t, 1, sampler.Iterations())
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestHealthSamplerSamplePartitionsRecordsRowsAndHandlesErrors(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	ctx := context.Background()
@@ -104,7 +108,9 @@ func TestHealthSamplerSamplePartitionsRecordsRowsAndHandlesErrors(t *testing.T) 
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestHealthSamplerScalarSamplesHandleSuccessAndFailure(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	ctx := context.Background()
@@ -147,7 +153,9 @@ func TestHealthSamplerScalarSamplesHandleSuccessAndFailure(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestHealthSamplerQueueDepthByStatusHandlesRows(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	ctx := context.Background()
@@ -191,6 +199,7 @@ func TestHealthSamplerQueueDepthByStatusHandlesRows(t *testing.T) {
 }
 
 func TestHealthSamplerSkipsPgstatindexWhenExtensionUnavailable(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 
@@ -217,6 +226,7 @@ func TestHealthSamplerSkipsPgstatindexWhenExtensionUnavailable(t *testing.T) {
 }
 
 func TestHealthSamplerUsesCachedPgstatindexUnavailableState(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	db := &healthSamplerFakeDB{
@@ -237,6 +247,7 @@ func TestHealthSamplerUsesCachedPgstatindexUnavailableState(t *testing.T) {
 }
 
 func TestHealthSamplerCachesAvailablePgstatindex(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 
@@ -272,6 +283,7 @@ func TestHealthSamplerCachesAvailablePgstatindex(t *testing.T) {
 }
 
 func TestHealthSamplerPgstatindexProbeErrorIsNotCached(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	db := &healthSamplerFakeDB{
@@ -302,7 +314,9 @@ func TestHealthSamplerPgstatindexProbeErrorIsNotCached(t *testing.T) {
 	assert.Contains(t, db.queries[2], "FROM pgstatindex")
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestHealthSamplerOutboxClaimHealthHandlesDepthAndScalarPaths(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	ctx := context.Background()

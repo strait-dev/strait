@@ -413,6 +413,7 @@ func TestEnqueue_DBError(t *testing.T) {
 }
 
 func TestLoad_DefaultStatementTimeout(t *testing.T) {
+	t.Parallel()
 	// This is tested via config_test.go - just verify the option works
 	q := NewPostgresRunWriter(&mockDBTX{}, WithStatementTimeout(30*time.Second))
 	require.Equal(t,

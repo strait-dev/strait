@@ -45,6 +45,7 @@ func (f *fakeReadyRunRepairer) ReconcileReadyRuns(_ context.Context, limit int) 
 }
 
 func TestReadyRunReconciler_Defaults(t *testing.T) {
+	t.Parallel()
 	r := NewReadyRunReconciler(&fakeReadyRunRepairer{}, 0, 0)
 
 	require.Equal(t, DefaultReadyRunReconcileInterval, r.interval)
@@ -53,12 +54,14 @@ func TestReadyRunReconciler_Defaults(t *testing.T) {
 }
 
 func TestReadyRunReconciler_ReconcileOnceSkipsNilRepairer(t *testing.T) {
+	t.Parallel()
 	r := NewReadyRunReconciler(nil, time.Second, 10)
 
 	require.NoError(t, r.reconcileOnce(context.Background()))
 }
 
 func TestReadyRunReconciler_ReconcileOnceCallsRepairer(t *testing.T) {
+	t.Parallel()
 	repairer := &fakeReadyRunRepairer{}
 	r := NewReadyRunReconciler(repairer, time.Second, 25)
 
@@ -68,6 +71,7 @@ func TestReadyRunReconciler_ReconcileOnceCallsRepairer(t *testing.T) {
 }
 
 func TestReadyRunReconciler_ReconcileOnceWrapsRepairError(t *testing.T) {
+	t.Parallel()
 	repairer := &fakeReadyRunRepairer{err: errors.New("repair failed")}
 	r := NewReadyRunReconciler(repairer, time.Second, 25)
 
@@ -79,6 +83,7 @@ func TestReadyRunReconciler_ReconcileOnceWrapsRepairError(t *testing.T) {
 }
 
 func TestReadyRunReconciler_ReconcileOnceLogsRepairedRuns(t *testing.T) {
+	t.Parallel()
 	var logs lockedTestBuffer
 	repairer := &fakeReadyRunRepairer{repaired: 2}
 	r := NewReadyRunReconciler(repairer, time.Second, 25)
@@ -90,6 +95,7 @@ func TestReadyRunReconciler_ReconcileOnceLogsRepairedRuns(t *testing.T) {
 }
 
 func TestReadyRunReconciler_ReconcileOnceSkipsZeroRepairLog(t *testing.T) {
+	t.Parallel()
 	var logs lockedTestBuffer
 	r := NewReadyRunReconciler(&fakeReadyRunRepairer{}, time.Second, 25)
 	r.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
@@ -101,6 +107,7 @@ func TestReadyRunReconciler_ReconcileOnceSkipsZeroRepairLog(t *testing.T) {
 // TestReadyRunReconciler_ReleasesParkedRuns pins RUNS-290 for parked runs: the
 // release runs even when resending lost events fails, and both errors surface.
 func TestReadyRunReconciler_ReleasesParkedRuns(t *testing.T) {
+	t.Parallel()
 	var logs lockedTestBuffer
 	repairer := &fakeReadyRunRepairer{err: errors.New("repair failed"), releaseErr: errors.New("release failed"), released: 3}
 	r := NewReadyRunReconciler(repairer, time.Second, 25)
@@ -115,6 +122,7 @@ func TestReadyRunReconciler_ReleasesParkedRuns(t *testing.T) {
 }
 
 func TestReadyRunReconciler_RunLogsRepairError(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 
@@ -146,7 +154,9 @@ func TestReadyRunReconciler_RunLogsRepairError(t *testing.T) {
 // start deadline expires it. The shortest default deadline is the job timeout
 // floor (1 s) plus the 60 s grace every trigger path adds.
 func TestReadyRunReconciler_FirstRepairLandsInsideTheDefaultStartDeadline(t *testing.T) {
+	t.Parallel()
 	t.Run("RUNS-291 the reconciler repairs a lost ready event well inside the default start deadline", func(t *testing.T) {
+		t.Parallel()
 		const shortestDefaultStartDeadline = time.Second + 60*time.Second
 
 		// Worst case: the marker turns stale just after a pass, then the next
@@ -159,6 +169,7 @@ func TestReadyRunReconciler_FirstRepairLandsInsideTheDefaultStartDeadline(t *tes
 }
 
 func TestReadyRunReconciler_ReleasesGatedRunsWhateverElseFails(t *testing.T) {
+	t.Parallel()
 	repairer := &fakeReadyRunRepairer{
 		err:        errors.New("repair failed"),
 		releaseErr: errors.New("release failed"),

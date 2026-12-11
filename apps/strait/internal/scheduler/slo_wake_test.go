@@ -44,6 +44,7 @@ func sloWakeObjective(budget *float64) domain.JobSLOStatus {
 	}
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestSLOEvaluatorWake(t *testing.T) {
 	t.Parallel()
 

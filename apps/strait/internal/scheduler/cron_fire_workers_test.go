@@ -15,6 +15,7 @@ import (
 // fires, so the workers may take at most half of that pool, whatever the
 // operator configured, and the other background loops keep the rest.
 func TestCronFireWorkersLeaveHalfTheBackgroundPoolToOtherLoops(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		cfg        config.Config
@@ -33,6 +34,7 @@ func TestCronFireWorkersLeaveHalfTheBackgroundPoolToOtherLoops(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			cfg := tt.cfg
 			got, limit := clampCronFireWorkers(&cfg, tt.configured)
 			assert.Equal(t, tt.want, got)
@@ -65,6 +67,7 @@ func TestCronFireWorkersDefaultFitsTheDefaultPool(t *testing.T) {
 // the pools the process opens: the limit is half of what PlanPools gives the
 // background class.
 func TestCronFireWorkersCapMatchesThePoolPlan(t *testing.T) {
+	t.Parallel()
 	for _, conns := range []int32{16, 30, 50, 70, 100, 200} {
 		cfg := &config.Config{Mode: "all", DBMaxConns: conns}
 		plan := store.PlanPools(cfg)

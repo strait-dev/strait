@@ -22,6 +22,8 @@ import (
 )
 
 // TestTraceChain groups end-to-end trace chain tests that share global OTel state.
+//
+//nolint:paralleltest // swaps the global propagator
 func TestTraceChain(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
@@ -251,6 +253,8 @@ func TestTraceChain(t *testing.T) {
 }
 
 // TestTraceAdversarial groups adversarial and security tests that share global OTel state.
+//
+//nolint:paralleltest // swaps the global propagator
 func TestTraceAdversarial(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))

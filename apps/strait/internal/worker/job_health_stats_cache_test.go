@@ -25,6 +25,7 @@ func newExecutorWithHealthStatsCache(t *testing.T, ttl time.Duration, store Exec
 
 // Cache disabled (TTL=0) should reach the store on every call.
 func TestGetJobHealthStats_DisabledPassesThrough(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	want := &orcstore.JobHealthStats{TotalRuns: 7, P95DurationSecs: 1.5}
 	store := &mockExecutorStore{
@@ -48,6 +49,7 @@ func TestGetJobHealthStats_DisabledPassesThrough(t *testing.T) {
 
 // With TTL set, repeated calls for the same jobID should hit the store once.
 func TestGetJobHealthStats_TTLServesFromCache(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	want := &orcstore.JobHealthStats{TotalRuns: 42, P95DurationSecs: 0.25}
 	store := &mockExecutorStore{
@@ -73,6 +75,7 @@ func TestGetJobHealthStats_TTLServesFromCache(t *testing.T) {
 // via the singleflight group, since under 1000-VU load every dispatch hits this
 // path simultaneously.
 func TestGetJobHealthStats_SingleflightCoalescesMisses(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	release := make(chan struct{})
 	want := &orcstore.JobHealthStats{TotalRuns: 11}
@@ -109,6 +112,7 @@ func TestGetJobHealthStats_SingleflightCoalescesMisses(t *testing.T) {
 // Errors must propagate (and not poison the cache: a follow-up successful call
 // can re-populate it).
 func TestGetJobHealthStats_ErrorIsNotCached(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	storeErr := errors.New("transient")
 	want := &orcstore.JobHealthStats{TotalRuns: 3}
@@ -149,7 +153,9 @@ func sameJobHealthStats(got, want *orcstore.JobHealthStats) bool {
 // A load is shared by every dispatch waiting for the job, so the one that
 // started it giving up must not fail the others.
 func TestGetJobHealthStats_LoadOutlivesItsFirstCaller(t *testing.T) {
+	t.Parallel()
 	t.Run("RUNS-133 a canceled dispatch does not cancel the load", func(t *testing.T) {
+		t.Parallel()
 		started := make(chan struct{})
 		release := make(chan struct{})
 		var loadErr atomic.Value
@@ -190,7 +196,9 @@ func TestGetJobHealthStats_LoadOutlivesItsFirstCaller(t *testing.T) {
 // A job dispatched all the time must not stall on its entry expiring: a read
 // past the refresh point is served the old value while one load replaces it.
 func TestGetJobHealthStats_RefreshesAhead(t *testing.T) {
+	t.Parallel()
 	t.Run("RUNS-133 a read past the refresh point does not wait for the store", func(t *testing.T) {
+		t.Parallel()
 		var calls atomic.Int32
 		release := make(chan struct{})
 		store := &mockExecutorStore{

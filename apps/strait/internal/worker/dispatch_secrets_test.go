@@ -23,6 +23,7 @@ import (
 	"strait/internal/domain"
 )
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestDISP138_RotatedSecretIsPickedUpWithinTheCacheTTL(t *testing.T) {
 	t.Parallel()
 
@@ -104,6 +105,7 @@ func TestDISP138_RotatedSecretIsPickedUpWithinTheCacheTTL(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestDISP139_SecretsLoadFailure(t *testing.T) {
 	t.Parallel()
 
@@ -149,6 +151,7 @@ func TestDISP139_SecretsLoadFailure(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestDISP140_NoSecretCrossesAProject(t *testing.T) {
 	t.Parallel()
 
@@ -217,6 +220,7 @@ func TestDISP154_TenantScopedDispatchState(t *testing.T) {
 	exec.recordFailedDispatchSignals(context.Background(), jobB, failedDispatchSignalFailure)
 
 	t.Run("DISP-154 circuit rows are written under the call's own project", func(t *testing.T) {
+		t.Parallel()
 		mu.Lock()
 		defer mu.Unlock()
 		require.Len(t, circuitKeys, 2)
@@ -226,6 +230,7 @@ func TestDISP154_TenantScopedDispatchState(t *testing.T) {
 	})
 
 	t.Run("DISP-154 health rows are written under the call's own project", func(t *testing.T) {
+		t.Parallel()
 		keys := store.healthResults()
 		require.Len(t, keys, 2)
 		assert.Equal(t, dispatch.EndpointKey("proj-a", url), keys[0])
@@ -233,6 +238,7 @@ func TestDISP154_TenantScopedDispatchState(t *testing.T) {
 	})
 
 	t.Run("DISP-154 the guard cache never answers one project with another's decision", func(t *testing.T) {
+		t.Parallel()
 		cache := dispatch.NewGuardCache(time.Minute)
 		now := time.Now()
 		cache.SetAllowed(dispatch.EndpointKey("proj-a", url), now, dispatch.GuardState{CircuitAllowed: true, HealthAllowed: true})
@@ -245,6 +251,8 @@ func TestDISP154_TenantScopedDispatchState(t *testing.T) {
 
 // secretBearingLogs runs one dispatch with secrets in every header and returns
 // everything the executor logged.
+//
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestDISP141_SecretsStayOutOfEverySink(t *testing.T) {
 	t.Parallel()
 
@@ -308,6 +316,7 @@ func collectDispatchMetrics(t *testing.T, reader *sdkmetric.ManualReader) map[st
 	return out
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestDISP158_DispatchMetricsAndBoundedLabels(t *testing.T) {
 	reader := setupSnoozeSkippedMetrics(t)
 

@@ -33,6 +33,8 @@ func BenchmarkDequeueRunsIdle(b *testing.B) {
 // TestDequeueRunsIdlePollAllocatesNoRunSlice is the regression contract for
 // BenchmarkDequeueRunsIdle: the claim batch grows with what was claimed, never
 // with the poll's capacity.
+//
+//nolint:paralleltest // counts allocations, which other tests would add to
 func TestDequeueRunsIdlePollAllocatesNoRunSlice(t *testing.T) {
 	exec := &Executor{queue: &mockStrategyQueue{}, logger: slog.Default()}
 	ctx := context.Background()
@@ -45,6 +47,7 @@ func TestDequeueRunsIdlePollAllocatesNoRunSlice(t *testing.T) {
 // TestDequeueRunsReturnsEveryClaimedRun keeps the lazy batch from dropping or
 // reordering runs when several passes append to it.
 func TestDequeueRunsReturnsEveryClaimedRun(t *testing.T) {
+	t.Parallel()
 	q := &mockStrategyQueue{
 		dequeueNRuns: []domain.JobRun{{ID: "http-1"}, {ID: "http-2"}},
 		workerRuns:   []domain.JobRun{{ID: "worker-1"}},

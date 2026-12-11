@@ -14,6 +14,7 @@ import (
 	"strait/internal/httputil"
 )
 
+//nolint:paralleltest // swaps the global DNS lookup
 func TestNewExecutor_DefaultHTTPClientBlocksPrivateDNSAtDispatch_DISP049(t *testing.T) {
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
 		if host != "rebind.test" {

@@ -13,6 +13,8 @@ import (
 
 // A job endpoint saved while its name did not resolve is judged again when it is
 // called, with ALLOW_PRIVATE_ENDPOINTS on too.
+//
+//nolint:paralleltest // swaps the global DNS lookup
 func TestSEC092_JobDispatchNeverReachesMetadata(t *testing.T) {
 	t.Cleanup(httputil.SetLookupHostForTest(func(string) ([]string, error) { return []string{"169.254.169.254"}, nil }))
 	client := NewHTTPClient(HTTPClientConfig{AllowPrivateEndpoints: true, Timeout: 5 * time.Second})

@@ -438,6 +438,7 @@ func envelopeIDs(t *testing.T, messages []pubsub.PubSubMessage) []string {
 	return ids
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestRelayFanOut(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-fanout-project")
@@ -555,6 +556,7 @@ func TestRelayFeedsLogDrains(t *testing.T) {
 func TestRelayNeverCallsACustomerEndpoint(t *testing.T) {
 	t.Parallel()
 	t.Run("EVT-026 delivery is a pending row, not a request", func(t *testing.T) {
+		t.Parallel()
 		var calls atomic.Int32
 		endpoint := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
 		t.Cleanup(endpoint.Close)
@@ -576,6 +578,7 @@ func TestRelayNeverCallsACustomerEndpoint(t *testing.T) {
 func TestRelayKeepsProjectsApart(t *testing.T) {
 	t.Parallel()
 	t.Run("EVT-038 SEC-011 every sink carries the event's project", func(t *testing.T) {
+		t.Parallel()
 		projectA, projectB := testutil.ID("relay-tenant-a"), testutil.ID("relay-tenant-b")
 		memory := newRelayMemory()
 		memory.subscriptions = []domain.WebhookSubscription{
@@ -610,6 +613,7 @@ func TestRelayKeepsProjectsApart(t *testing.T) {
 		assert.Equal(t, projectA, analytics.rows[0].ProjectID)
 	})
 	t.Run("EVT-038 a run of another project lends nothing to a delivery", func(t *testing.T) {
+		t.Parallel()
 		project := testutil.ID("relay-tenant-a")
 		runID := testutil.ID("relay-foreign-run")
 		memory := newRelayMemory()
@@ -632,6 +636,7 @@ func TestRelayKeepsProjectsApart(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestRelayRetries(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-retry-project")
@@ -977,6 +982,7 @@ func TestRelayPayloadBytes(t *testing.T) {
 func TestRelayBackoff(t *testing.T) {
 	t.Parallel()
 	t.Run("EVT-059 doubles from one second up to the cap", func(t *testing.T) {
+		t.Parallel()
 		assert.Equal(t, time.Second, backoff(0))
 		assert.Equal(t, time.Second, backoff(1))
 		assert.Equal(t, 4*time.Second, backoff(3))
@@ -985,6 +991,7 @@ func TestRelayBackoff(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestRelayBatches(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-batch-project")
@@ -1015,6 +1022,7 @@ func TestRelayBatches(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestRelayLoopsAfterWork(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-loop-project")
@@ -1054,6 +1062,7 @@ func TestRelayPollInterval(t *testing.T) {
 	cfg := Config{Store: newRelayMemory(), Dial: func(context.Context) (Listener, error) { return nil, errors.New("unused") }}
 
 	t.Run("EVT-017 an idle relay polls every 250 ms and exports every 2 s", func(t *testing.T) {
+		t.Parallel()
 		relay, err := NewRelay(cfg)
 		require.NoError(t, err)
 
@@ -1075,6 +1084,7 @@ func TestRelayPassSpacingDefaults(t *testing.T) {
 		"EVT-016 a negative value turns the spacing off":           {set: -time.Second, want: 0},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			relay, err := NewRelay(Config{Store: newRelayMemory(), Dial: dial, PassSpacing: tc.set})
 			require.NoError(t, err)
 
@@ -1083,6 +1093,7 @@ func TestRelayPassSpacingDefaults(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestRelayOrder(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-order-project")
@@ -1185,6 +1196,7 @@ func FuzzRelayOrderAcrossAggregates(f *testing.F) {
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestRelayCacheInvalidation(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-cache-project")
@@ -1253,6 +1265,7 @@ func TestRelayBacklogAlert(t *testing.T) {
 		"EVT-063 over the alert age":  {age: lagAlertAfter + time.Second, alert: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			memory := newRelayMemory()
 			memory.backlog = store.OutboxBacklog{Pending: 1, OldestAge: tc.age}
 			var logs bytes.Buffer
@@ -1295,6 +1308,7 @@ func (a *relayAnalytics) Insert(_ context.Context, records []any) error {
 
 func (a *relayAnalytics) Healthy(context.Context) bool { return a.healthy }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestRelayAnalyticsExport(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-export-project")
@@ -1355,6 +1369,8 @@ func TestRelayAnalyticsExport(t *testing.T) {
 // A leader that is draining a backlog does not wait on its session, so it keeps
 // the session between batches and stops once the session, with the leader lock,
 // is gone.
+//
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestRelayKeepsItsSessionDuringABacklog(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-keepalive-project")
@@ -1477,6 +1493,7 @@ func TestRelayWebhookEventType(t *testing.T) {
 		"workflow types match no run state": {types: []string{"workflow.failed"}, state: domain.RunStateFailed},
 	} {
 		t.Run("EVT-027 "+name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.want, subscribedType(tc.types, tc.state))
 		})
 	}

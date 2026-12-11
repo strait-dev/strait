@@ -11,6 +11,7 @@ import (
 	"strait/internal/httputil"
 )
 
+//nolint:paralleltest // swaps the global DNS lookup
 func TestSEC092_RotationWebhookNeverReachesMetadata(t *testing.T) {
 	t.Cleanup(httputil.SetLookupHostForTest(func(string) ([]string, error) { return []string{"169.254.169.254"}, nil }))
 	r := NewReaper(&mockReaperStore{}, time.Second, 30*time.Second, 0, 0, false, nil).WithAllowPrivateEndpoints(true)

@@ -53,6 +53,7 @@ func (f *fakeReclaimerStore) DropPartitionIfEmptyWithTimeout(_ context.Context, 
 }
 
 func TestPartitionReclaimer_SkipsRecentPartitions(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	currentMonth := now.Format("2006_01")
 	prevMonth := now.AddDate(0, -1, 0).Format("2006_01")
@@ -72,6 +73,7 @@ func TestPartitionReclaimer_SkipsRecentPartitions(t *testing.T) {
 }
 
 func TestPartitionReclaimer_DropsEmptyOldPartition(t *testing.T) {
+	t.Parallel()
 	old := time.Now().UTC().AddDate(0, -6, 0).Format("2006_01")
 
 	s := &fakeReclaimerStore{
@@ -88,6 +90,7 @@ func TestPartitionReclaimer_DropsEmptyOldPartition(t *testing.T) {
 }
 
 func TestPartitionReclaimer_SkipsNonEmptyPartition(t *testing.T) {
+	t.Parallel()
 	old := time.Now().UTC().AddDate(0, -6, 0).Format("2006_01")
 
 	s := &fakeReclaimerStore{
@@ -102,6 +105,7 @@ func TestPartitionReclaimer_SkipsNonEmptyPartition(t *testing.T) {
 }
 
 func TestPartitionReclaimer_DropsOutboxHistoryPartition(t *testing.T) {
+	t.Parallel()
 	old := time.Now().UTC().AddDate(0, -6, 0).Format("2006_01")
 
 	s := &fakeReclaimerStore{
@@ -118,6 +122,7 @@ func TestPartitionReclaimer_DropsOutboxHistoryPartition(t *testing.T) {
 }
 
 func TestPartitionReclaimer_InvalidPartitionName(t *testing.T) {
+	t.Parallel()
 	s := &fakeReclaimerStore{
 		outboxPartitions: []string{
 			"not_a_valid_partition",
@@ -135,6 +140,7 @@ func TestPartitionReclaimer_InvalidPartitionName(t *testing.T) {
 }
 
 func TestPartitionReclaimer_DDLError(t *testing.T) {
+	t.Parallel()
 	old := time.Now().UTC().AddDate(0, -6, 0).Format("2006_01")
 	ddlErr := errors.New("lock timeout")
 
@@ -154,6 +160,7 @@ func TestPartitionReclaimer_DDLError(t *testing.T) {
 }
 
 func TestPartitionReclaimer_IterationsIncrement(t *testing.T) {
+	t.Parallel()
 	s := &fakeReclaimerStore{rowCounts: map[string]int64{}}
 	r := NewPartitionReclaimer(s, PartitionReclaimerConfig{})
 	for range 3 {
@@ -164,6 +171,7 @@ func TestPartitionReclaimer_IterationsIncrement(t *testing.T) {
 }
 
 func TestPartitionReclaimer_Defaults(t *testing.T) {
+	t.Parallel()
 	r := NewPartitionReclaimer(&fakeReclaimerStore{rowCounts: map[string]int64{}}, PartitionReclaimerConfig{})
 	assert.Equal(t, 24*
 		time.
@@ -175,6 +183,7 @@ func TestPartitionReclaimer_Defaults(t *testing.T) {
 }
 
 func TestPartitionReclaimer_SkipsOnEstimateNonEmpty(t *testing.T) {
+	t.Parallel()
 	old := time.Now().UTC().AddDate(0, -6, 0).Format("2006_01")
 	name := "enqueue_outbox_history_p" + old
 
@@ -192,6 +201,7 @@ func TestPartitionReclaimer_SkipsOnEstimateNonEmpty(t *testing.T) {
 }
 
 func TestPartitionReclaimer_FallsThroughOnEstimateZero(t *testing.T) {
+	t.Parallel()
 	old := time.Now().UTC().AddDate(0, -6, 0).Format("2006_01")
 	name := "enqueue_outbox_history_p" + old
 
@@ -211,6 +221,7 @@ func TestPartitionReclaimer_FallsThroughOnEstimateZero(t *testing.T) {
 }
 
 func TestPartitionReclaimer_UsesAtomicDropAfterEstimateZero(t *testing.T) {
+	t.Parallel()
 	old := time.Now().UTC().AddDate(0, -6, 0).Format("2006_01")
 	name := "enqueue_outbox_history_p" + old
 
@@ -236,7 +247,9 @@ func (f *fakeReclaimerStore) DatabaseTime(context.Context) (time.Time, error) {
 }
 
 func TestPartitionReclaimer_AgesOnTheDatabaseClock(t *testing.T) {
+	t.Parallel()
 	t.Run("DUR-091 which month is old enough follows the database clock", func(t *testing.T) {
+		t.Parallel()
 		s := &fakeReclaimerStore{
 			outboxPartitions: []string{"enqueue_outbox_history_p2020_01", "enqueue_outbox_history_p2020_02"},
 			rowCounts:        map[string]int64{},

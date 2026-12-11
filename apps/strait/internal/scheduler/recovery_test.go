@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGo_NoPanic_RunsNormally(t *testing.T) {
 	// Not parallel: mutates package-level exitFunc.
 	origExit := exitFunc
@@ -53,6 +54,7 @@ func TestSafeGoWithContext_AddsSchedulerBreadcrumb(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // replaces the package variable captureSchedulerCheckIn
 func TestSafeGoWithContext_CapturesSchedulerCheckIns(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn.
 	origCapture := captureSchedulerCheckIn
@@ -115,6 +117,7 @@ func TestSafeGoWithContext_PassesSentryContextToComponent(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // replaces the package variable captureSchedulerCheckIn
 func TestRunSchedulerCycleCheckIn_CapturesConfiguredCycle(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn.
 	origCapture := captureSchedulerCheckIn
@@ -164,6 +167,7 @@ func TestRunSchedulerCycleCheckIn_CapturesConfiguredCycle(t *testing.T) {
 			Status)
 }
 
+//nolint:paralleltest // replaces the package variable captureSchedulerCheckIn
 func TestRunSchedulerCycleCheckInWithError_CapturesFailedCycle(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn.
 	origCapture := captureSchedulerCheckIn
@@ -201,6 +205,7 @@ func TestRunSchedulerCycleCheckInWithError_CapturesFailedCycle(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGoWithContext_CapturesErrorCheckInOnPanic(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn and exitFunc.
 	origCapture := captureSchedulerCheckIn
@@ -268,6 +273,7 @@ func TestApplySchedulerSentryScopeAddsRuntimeTags(t *testing.T) {
 			Contexts["scheduler.component"]["component"])
 }
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGo_Panic_CallsExit(t *testing.T) {
 	// Not parallel: mutates package-level exitFunc.
 	var exitCode atomic.Int32
@@ -289,6 +295,7 @@ func TestSafeGo_Panic_CallsExit(t *testing.T) {
 			Load())
 }
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGo_Panic_NilValue(t *testing.T) {
 	// Not parallel: mutates package-level exitFunc.
 	var called atomic.Bool

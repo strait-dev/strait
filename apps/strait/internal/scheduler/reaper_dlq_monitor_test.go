@@ -31,6 +31,7 @@ func (s *storeDepthReaperStore) ListDLQDepthByJob(context.Context) ([]store.DLQJ
 	return s.depths, s.err
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestMonitorDLQDepth_RecordsOneUnlabeledSeries(t *testing.T) {
 	t.Parallel()
 

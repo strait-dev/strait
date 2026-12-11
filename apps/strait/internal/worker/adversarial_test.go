@@ -508,6 +508,7 @@ func TestIsTerminalStatus_MatchesDomainIsTerminal(t *testing.T) {
 	// isTerminalStatus.
 	for _, s := range domain.RunStates() {
 		t.Run(string(s), func(t *testing.T) {
+			t.Parallel()
 			got := isTerminalStatus(s)
 			want := s.IsFinal()
 			require.Equal(t,

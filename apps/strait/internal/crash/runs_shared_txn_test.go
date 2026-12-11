@@ -1,5 +1,6 @@
 //go:build crash
 
+//nolint:paralleltest // crash tests each run a whole stack and kill its processes, one at a time
 package crash
 
 import (

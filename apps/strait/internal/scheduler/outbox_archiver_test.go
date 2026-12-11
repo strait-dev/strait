@@ -28,6 +28,7 @@ func (s *testOutboxArchiveStore) ArchiveConsumedOutboxBatch(_ context.Context, o
 }
 
 func TestOutboxArchiver_ArchiveOnceRecordsProgress(t *testing.T) {
+	t.Parallel()
 	store := &testOutboxArchiveStore{archived: 3}
 	archiver := NewOutboxArchiver(store, OutboxArchiverConfig{
 		OlderThan: 2 * time.Second,
@@ -55,6 +56,7 @@ func TestOutboxArchiver_ArchiveOnceRecordsProgress(t *testing.T) {
 }
 
 func TestOutboxArchiver_ArchiveOnceRecordsErrors(t *testing.T) {
+	t.Parallel()
 	wantErr := errors.New("archive failed")
 	store := &testOutboxArchiveStore{err: wantErr}
 	archiver := NewOutboxArchiver(store, OutboxArchiverConfig{})

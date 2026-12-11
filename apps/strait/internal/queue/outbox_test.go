@@ -14,6 +14,7 @@ import (
 )
 
 func TestWriteOutboxInTx_EmptyEntries(t *testing.T) {
+	t.Parallel()
 	assert.NoError(
 		t, WriteOutboxInTx(context.
 			Background(), nil, nil))
@@ -23,6 +24,7 @@ func TestWriteOutboxInTx_EmptyEntries(t *testing.T) {
 }
 
 func TestWriteOutboxInTx_MissingProjectIDRejected(t *testing.T) {
+	t.Parallel()
 	err := WriteOutboxInTx(context.Background(), nil, []OutboxEntry{{
 		JobID: "job1",
 	}})
@@ -31,6 +33,7 @@ func TestWriteOutboxInTx_MissingProjectIDRejected(t *testing.T) {
 }
 
 func TestWriteOutboxInTx_MissingJobIDRejected(t *testing.T) {
+	t.Parallel()
 	err := WriteOutboxInTx(context.Background(), nil, []OutboxEntry{{
 		ProjectID: "p1",
 	}})
@@ -39,6 +42,7 @@ func TestWriteOutboxInTx_MissingJobIDRejected(t *testing.T) {
 }
 
 func TestUniqueJobIDs_DeduplicatesInFirstSeenOrder(t *testing.T) {
+	t.Parallel()
 	got := uniqueJobIDs([]OutboxEntry{
 		{JobID: "job-1"},
 		{JobID: "job-2"},
@@ -57,6 +61,7 @@ func TestUniqueJobIDs_DeduplicatesInFirstSeenOrder(t *testing.T) {
 }
 
 func TestWriteOutboxInTx_UsesBatchForInserts(t *testing.T) {
+	t.Parallel()
 	results := &outboxBatchResults{}
 	tx := &outboxMockTx{
 		rows:         &outboxRows{ids: []string{"job-1", "job-2"}},
@@ -95,6 +100,7 @@ func TestWriteOutboxInTx_UsesBatchForInserts(t *testing.T) {
 }
 
 func TestWriteOutboxInTx_BatchExecErrorIncludesEntryID(t *testing.T) {
+	t.Parallel()
 	writeErr := errors.New("insert failed")
 	results := &outboxBatchResults{execErrAt: 2, err: writeErr}
 	tx := &outboxMockTx{

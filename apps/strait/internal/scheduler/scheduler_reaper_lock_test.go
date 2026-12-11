@@ -26,6 +26,7 @@ func TestNew_TheStoreElectsTheReaperAndTheIndexMaintainer(t *testing.T) {
 }
 
 func TestReaperRun_UsesPinnedAdvisoryLockRunner(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	store := &mockReaperStore{}
@@ -65,6 +66,7 @@ func TestReaperRun_UsesPinnedAdvisoryLockRunner(t *testing.T) {
 }
 
 func TestReaperRun_SkipsWhenPinnedRunnerDoesNotAcquire(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	store := &mockReaperStore{}
@@ -101,6 +103,7 @@ func TestReaperRun_SkipsWhenPinnedRunnerDoesNotAcquire(t *testing.T) {
 }
 
 func TestReaperRun_LogsFallbackAdvisoryLockCheckError(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 
@@ -138,6 +141,7 @@ func TestReaperRun_LogsFallbackAdvisoryLockCheckError(t *testing.T) {
 }
 
 func TestReaperRun_LogsFallbackAdvisoryLockReleaseError(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 

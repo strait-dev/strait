@@ -16,7 +16,9 @@ import (
 // The ticker runs in a loop the database counts a transaction for on every pass, so a pass that
 // made no tick must make the next one wait longer, and a pass that made one must start over.
 func TestPgQueRunTickerBacksOffWhileNoTickIsMade(t *testing.T) {
+	t.Parallel()
 	t.Run("a call that makes no tick doubles the wait up to TickIdleInterval and a tick resets it", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			var (
 				mu    sync.Mutex
@@ -71,11 +73,13 @@ func TestPgQueRunTickerBacksOffWhileNoTickIsMade(t *testing.T) {
 	})
 
 	t.Run("the idle ceiling never goes below TickInterval", func(t *testing.T) {
+		t.Parallel()
 		cfg := PgQueConfig{TickInterval: 3 * time.Second, TickIdleInterval: time.Second}.normalized()
 		assert.Equal(t, 3*time.Second, cfg.TickIdleInterval)
 	})
 
 	t.Run("an unset ceiling is one second", func(t *testing.T) {
+		t.Parallel()
 		assert.Equal(t, time.Second, PgQueConfig{}.normalized().TickIdleInterval)
 	})
 }

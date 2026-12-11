@@ -26,6 +26,7 @@ func (s *queueDepthReaperStore) ListQueueDepthByJob(context.Context) ([]store.Qu
 	return s.depths, s.err
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestMonitorQueueDepth_RecordsOneUnlabeledSeries(t *testing.T) {
 	t.Parallel()
 

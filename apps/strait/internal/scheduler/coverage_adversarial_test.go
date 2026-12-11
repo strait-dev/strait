@@ -543,6 +543,7 @@ func TestCalculateErrorBudget_ExtremeValues(t *testing.T) {
 
 // safeGo panic recovery
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGo_RecoversPanic(t *testing.T) {
 	// Not parallel: mutates package-level exitFunc.
 

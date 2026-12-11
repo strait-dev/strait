@@ -24,6 +24,7 @@ func TestNextRetryDelay(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("attempt_%d", tt.attempt), func(t *testing.T) {
+			t.Parallel()
 			delay := NextRetryDelay(tt.attempt)
 			assert.False(t, delay <
 				tt.expectedMin ||
@@ -92,6 +93,7 @@ func TestNextRetryDelayWithStrategy_Linear(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("attempt_%d", tt.attempt), func(t *testing.T) {
+			t.Parallel()
 			delay := NextRetryDelayWithStrategy(tt.attempt, RetryLinear, nil)
 			assert.False(t, delay <
 				tt.expectedMin ||

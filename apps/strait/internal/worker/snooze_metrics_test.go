@@ -75,6 +75,7 @@ func attrEq(set attribute.Set, key, want string) bool {
 	return ok && got.AsString() == want
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestSnoozeRun_LockedIncrementsCounter(t *testing.T) {
 	reader := setupSnoozeSkippedMetrics(t)
 
@@ -98,6 +99,7 @@ func TestSnoozeRun_LockedIncrementsCounter(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestSnoozeRun_ConflictIncrementsCounter(t *testing.T) {
 	reader := setupSnoozeSkippedMetrics(t)
 
@@ -118,6 +120,7 @@ func TestSnoozeRun_ConflictIncrementsCounter(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestSnoozeRunFromExecuting_LockedIncrementsCounter(t *testing.T) {
 	reader := setupSnoozeSkippedMetrics(t)
 
@@ -137,6 +140,7 @@ func TestSnoozeRunFromExecuting_LockedIncrementsCounter(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestSnoozeRun_HappyPathDoesNotIncrementCounter(t *testing.T) {
 	reader := setupSnoozeSkippedMetrics(t)
 

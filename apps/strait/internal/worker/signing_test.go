@@ -232,6 +232,7 @@ func TestDispatchSigningFromJobCache(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestDispatchSignsEveryAttemptAndFallbackFromJobCache(t *testing.T) {
 	t.Parallel()
 

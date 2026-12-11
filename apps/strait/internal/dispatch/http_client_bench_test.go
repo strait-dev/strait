@@ -75,6 +75,7 @@ func BenchmarkHTTPClientBurst(b *testing.B) {
 }
 
 func TestNewHTTPClientSizesIdleConnections(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		perHost     int
@@ -88,6 +89,7 @@ func TestNewHTTPClientSizesIdleConnections(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			wrapper, ok := NewHTTPClient(HTTPClientConfig{MaxIdleConnsPerHost: tc.perHost}).Transport.(interface{ Unwrap() http.RoundTripper })
 			if !ok {
 				t.Fatal("transport does not wrap the guarded transport")

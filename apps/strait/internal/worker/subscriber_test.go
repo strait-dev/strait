@@ -395,6 +395,7 @@ func TestIsTerminalStatus_AllCases(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.status), func(t *testing.T) {
+			t.Parallel()
 			got := isTerminalStatus(tc.status)
 			require.Equal(t,
 				tc.terminal, got,

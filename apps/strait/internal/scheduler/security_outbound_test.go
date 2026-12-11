@@ -15,7 +15,9 @@ import (
 // never follows a redirect from the receiver, even when the injected client
 // carries no redirect policy of its own.
 func TestSecurityOutboundRotationWebhook(t *testing.T) {
+	t.Parallel()
 	t.Run("SEC-021 the rotation webhook does not follow a redirect", func(t *testing.T) {
+		t.Parallel()
 		var targetHits atomic.Int32
 		target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 			targetHits.Add(1)
@@ -38,6 +40,7 @@ func TestSecurityOutboundRotationWebhook(t *testing.T) {
 	})
 
 	t.Run("SEC-023 the rotation webhook refuses an internal receiver by default", func(t *testing.T) {
+		t.Parallel()
 		var hits atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			hits.Add(1)

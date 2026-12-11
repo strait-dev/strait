@@ -17,11 +17,13 @@ import (
 )
 
 func TestThrottledError_Unwrap(t *testing.T) {
+	t.Parallel()
 	e := &ThrottledError{ProjectID: "p", RetryAfter: 0}
 	assert.ErrorIs(t, e, ErrEnqueueThrottled)
 }
 
 func TestAsThrottled_Positive(t *testing.T) {
+	t.Parallel()
 	err := &ThrottledError{ProjectID: "p"}
 	throttled, ok := AsThrottled(err)
 	require.True(t, ok)
@@ -29,12 +31,14 @@ func TestAsThrottled_Positive(t *testing.T) {
 }
 
 func TestAsThrottled_Negative(t *testing.T) {
+	t.Parallel()
 	if _, ok := AsThrottled(errors.New("other")); ok {
 		assert.Fail(t, "non-throttled should not match")
 	}
 }
 
 func TestBackpressure_NilSafeAndDisabled(t *testing.T) {
+	t.Parallel()
 	var b *Backpressure
 	require.NoError(t, b.TryConsume(context.Background(), "p"))
 	require.NoError(t, b.TryConsumeN(context.Background(), "p", 3))
@@ -44,6 +48,7 @@ func TestBackpressure_NilSafeAndDisabled(t *testing.T) {
 }
 
 func TestBackpressure_EmptyProjectID(t *testing.T) {
+	t.Parallel()
 	b := NewBackpressure(nil, BackpressureConfig{}, true)
 	require.NoError(t, b.TryConsume(context.Background(), ""))
 }
@@ -68,6 +73,7 @@ func TestBackpressure_SampleAvailableTokensNoOpGuards(t *testing.T) {
 }
 
 func TestBackpressure_DefaultConfig(t *testing.T) {
+	t.Parallel()
 	b := NewBackpressure(nil, BackpressureConfig{}, true)
 	assert.Equal(t, 1000, b.cfg.DefaultMaxTokens)
 	assert.Equal(t, 100, b.cfg.DefaultRefillPerSec)

@@ -105,6 +105,7 @@ func newTestRelease(s DependencyReleaseStore, cfg DependencyReleaseConfig) *Depe
 // DEPREL-010: the sweep queues the held runs whose dependencies are met, from waiting to queued,
 // and leaves the others held.
 func TestDependencyRelease_QueuesOnlyRunsWhoseDependenciesAreMet(t *testing.T) {
+	t.Parallel()
 	s := newFakeHeldRuns(3)
 	s.unmet["run-01"] = true
 
@@ -123,6 +124,7 @@ func TestDependencyRelease_QueuesOnlyRunsWhoseDependenciesAreMet(t *testing.T) {
 // DEPREL-011: a run that left waiting between the read and the write is the write's conflict,
 // which is no error and no release.
 func TestDependencyRelease_ConflictIsNotAnError(t *testing.T) {
+	t.Parallel()
 	s := newFakeHeldRuns(2)
 	s.conflicts["run-00"] = true
 
@@ -134,6 +136,7 @@ func TestDependencyRelease_ConflictIsNotAnError(t *testing.T) {
 
 // DEPREL-012: a run whose check fails is left for the next pass and does not hold back the rest.
 func TestDependencyRelease_CheckFailureSkipsOneRun(t *testing.T) {
+	t.Parallel()
 	s := newFakeHeldRuns(3)
 	s.checkErr["run-00"] = errors.New("database busy")
 
@@ -148,6 +151,7 @@ func TestDependencyRelease_CheckFailureSkipsOneRun(t *testing.T) {
 // DEPREL-013: a pass reads a bounded number of pages and the next one resumes after the last run
 // it read, so a backlog larger than one pass is read to its end and then again from the start.
 func TestDependencyRelease_PassesResumeAfterTheCursor(t *testing.T) {
+	t.Parallel()
 	s := newFakeHeldRuns(5)
 	for _, run := range s.runs {
 		s.unmet[run.ID] = true
@@ -175,6 +179,7 @@ func TestDependencyRelease_PassesResumeAfterTheCursor(t *testing.T) {
 
 // DEPREL-014: a process that does not hold the leader lock reads and writes nothing.
 func TestDependencyRelease_FollowerDoesNothing(t *testing.T) {
+	t.Parallel()
 	s := newFakeHeldRuns(3)
 	d := NewDependencyRelease(s, DependencyReleaseConfig{}).WithAdvisoryLocker(&fakeLocker{acquireOK: false})
 
@@ -188,6 +193,7 @@ func TestDependencyRelease_FollowerDoesNothing(t *testing.T) {
 
 // DEPREL-015: a batch that fails is read again by the next pass, not skipped.
 func TestDependencyRelease_FailedBatchIsReadAgain(t *testing.T) {
+	t.Parallel()
 	s := newFakeHeldRuns(2)
 	s.moveErr = errors.New("connection reset")
 	d := newTestRelease(s, DependencyReleaseConfig{PageSize: 2})
@@ -207,6 +213,7 @@ func TestDependencyRelease_FailedBatchIsReadAgain(t *testing.T) {
 
 // DEPREL-016: a store without runs to release is a quiet pass.
 func TestDependencyRelease_NothingHeld(t *testing.T) {
+	t.Parallel()
 	s := newFakeHeldRuns(0)
 
 	released, err := newTestRelease(s, DependencyReleaseConfig{}).RunOnce(context.Background())
@@ -218,6 +225,7 @@ func TestDependencyRelease_NothingHeld(t *testing.T) {
 
 // DEPREL-017: the loop ends with its context.
 func TestDependencyRelease_RunStopsWithContext(t *testing.T) {
+	t.Parallel()
 	s := newFakeHeldRuns(1)
 	d := newTestRelease(s, DependencyReleaseConfig{Interval: 5 * time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())

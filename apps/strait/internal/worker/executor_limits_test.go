@@ -50,7 +50,9 @@ func newLimitedExecutor(t *testing.T, st *mockExecutorStore, httpClient *http.Cl
 }
 
 func TestExecutor_RunAdmission(t *testing.T) {
+	t.Parallel()
 	t.Run("USE-066 a run whose limits cannot be checked is queued again and never called", func(t *testing.T) {
+		t.Parallel()
 		var called atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			called.Add(1)
@@ -130,6 +132,7 @@ func TestExecutor_RunAdmission(t *testing.T) {
 		"RUNS-114 USE-057 a refused run ends non_retryable and is not retried": {err: fmt.Errorf("%w: budget", ErrRunRefused), statuses: []domain.RunStateName{domain.RunStateDeadLetter}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var called atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				called.Add(1)
@@ -156,6 +159,7 @@ func TestExecutor_RunAdmission(t *testing.T) {
 	}
 
 	t.Run("USE-055 an admitted run executes and its admission is released when the run ends", func(t *testing.T) {
+		t.Parallel()
 		var called atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			called.Add(1)
@@ -176,6 +180,7 @@ func TestExecutor_RunAdmission(t *testing.T) {
 	})
 
 	t.Run("USE-055 with no admission configured the run executes", func(t *testing.T) {
+		t.Parallel()
 		var called atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			called.Add(1)
@@ -222,9 +227,11 @@ func (f *fakeRunCostRecorder) snapshot() []recordedRunCost {
 }
 
 func TestExecutor_RunCostRecording(t *testing.T) {
+	t.Parallel()
 	run := func() *domain.JobRun { return testRun(1) }
 
 	t.Run("USE-014 a completed http run records one cost row at the http rate", func(t *testing.T) {
+		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 		defer srv.Close()
 		st := &mockExecutorStore{}
@@ -244,6 +251,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 	})
 
 	t.Run("USE-014 a run that ends failed with no attempts left is costed once", func(t *testing.T) {
+		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
 		defer srv.Close()
 		st := &mockExecutorStore{}
@@ -258,6 +266,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 	})
 
 	t.Run("USE-014 a worker mode run records at the worker rate", func(t *testing.T) {
+		t.Parallel()
 		exec := newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) {
 			c.RunCostRecorder = &fakeRunCostRecorder{}
 		})
@@ -274,6 +283,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 	})
 
 	t.Run("USE-013 a recorder failure is logged and does not fail the caller", func(t *testing.T) {
+		t.Parallel()
 		rec := &fakeRunCostRecorder{err: errors.New("db down")}
 		exec := newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) { c.RunCostRecorder = rec })
 
@@ -285,6 +295,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 	})
 
 	t.Run("USE-014 no recorder, a nil job, or a nil run records nothing", func(t *testing.T) {
+		t.Parallel()
 		exec := newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(*ExecutorConfig) {})
 		assert.NotPanics(t, func() {
 			exec.recordTerminalRunCost(context.Background(), testJob("", 1, 5), run())
@@ -299,6 +310,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 	})
 
 	t.Run("USE-013 the record outlives a canceled request context", func(t *testing.T) {
+		t.Parallel()
 		rec := &fakeRunCostRecorder{}
 		exec := newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) { c.RunCostRecorder = rec })
 		ctx, cancel := context.WithCancel(context.Background())
@@ -311,6 +323,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 	})
 
 	t.Run("USE-013 shutdown waits for an in-flight cost record", func(t *testing.T) {
+		t.Parallel()
 		rec := &fakeRunCostRecorder{release: make(chan struct{})}
 		exec := newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) { c.RunCostRecorder = rec })
 		exec.recordTerminalRunCost(context.Background(), testJob("", 1, 5), run())

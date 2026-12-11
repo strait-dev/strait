@@ -132,6 +132,8 @@ func TestExecuteWorkerMode_RunCanceledBeforeAssignmentIsLeftAlone(t *testing.T) 
 
 // A run left alone for its cancel is counted, so an operator can tell it from a lost call. Not
 // parallel: it swaps the package's meter.
+//
+//nolint:paralleltest // swaps the global meter provider
 func TestExecute_CanceledBeforeSendIsCounted(t *testing.T) {
 	t.Run("RUNS-152 a call skipped for a cancel is counted", func(t *testing.T) {
 		reader := setupSnoozeSkippedMetrics(t)

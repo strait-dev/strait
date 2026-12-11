@@ -33,9 +33,11 @@ func TestPublishNeedsATransaction(t *testing.T) {
 	t.Parallel()
 
 	t.Run("EVT-015 publish outside a transaction is refused", func(t *testing.T) {
+		t.Parallel()
 		require.ErrorIs(t, Publish(context.Background(), nil, outboxTestEvent()), ErrNoTransaction)
 	})
 	t.Run("EVT-006 an empty list writes nothing", func(t *testing.T) {
+		t.Parallel()
 		require.NoError(t, Publish(context.Background(), outboxUntouchedTx{}))
 	})
 }
@@ -55,6 +57,7 @@ func TestPublishPayloadLimit(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			event := outboxTestEvent()
 			event.Payload = strings.Repeat("a", tc.size-2)
 
@@ -92,6 +95,7 @@ func TestPublishRejectsMalformedEventsBeforeTheInsert(t *testing.T) {
 	}
 	for name, mutate := range tests {
 		t.Run("EVT-010 "+name, func(t *testing.T) {
+			t.Parallel()
 			bad := outboxTestEvent()
 			mutate(&bad)
 			// The valid event first: every event is checked before any is written.
@@ -105,6 +109,7 @@ func TestPublishEventID(t *testing.T) {
 	t.Parallel()
 
 	t.Run("EVT-004 a caller id is kept", func(t *testing.T) {
+		t.Parallel()
 		event := outboxTestEvent()
 		event.ID = uuid.Must(uuid.NewV7()).String()
 		row, err := outboxRow(event)
@@ -112,6 +117,7 @@ func TestPublishEventID(t *testing.T) {
 		assert.Equal(t, event.ID, row.ID)
 	})
 	t.Run("EVT-005 new ids are distinct", func(t *testing.T) {
+		t.Parallel()
 		rows, err := outboxRows(context.Background(), []Event{outboxTestEvent(), outboxTestEvent()})
 		require.NoError(t, err)
 		require.Len(t, rows, 2)
@@ -123,6 +129,7 @@ func TestPublishTraceContext(t *testing.T) {
 	t.Parallel()
 
 	t.Run("EVT-012 the publisher span is recorded as a traceparent", func(t *testing.T) {
+		t.Parallel()
 		span := trace.NewSpanContext(trace.SpanContextConfig{
 			TraceID:    trace.TraceID{1, 2, 3},
 			SpanID:     trace.SpanID{4, 5, 6},
@@ -133,12 +140,14 @@ func TestPublishTraceContext(t *testing.T) {
 		assert.Equal(t, "00-"+span.TraceID().String()+"-"+span.SpanID().String()+"-01", rows[0].TraceContext)
 	})
 	t.Run("EVT-012 no span records nothing", func(t *testing.T) {
+		t.Parallel()
 		rows, err := outboxRows(context.Background(), []Event{outboxTestEvent()})
 		require.NoError(t, err)
 		assert.Empty(t, rows[0].TraceContext)
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestPublishScope(t *testing.T) {
 	t.Parallel()
 

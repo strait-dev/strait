@@ -171,6 +171,7 @@ func TestChain_ExecutionContextModification(t *testing.T) {
 // These tests share a global TracerProvider, so they run sequentially under a
 // single parent test to avoid races on the global OTel state.
 
+//nolint:paralleltest // swaps the global propagator
 func TestTracingMiddleware(t *testing.T) {
 	// Do NOT call t.Parallel() — these subtests mutate global OTel state.
 

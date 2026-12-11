@@ -227,6 +227,7 @@ func TestTRIG009_PausedScheduleDoesNotFire(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestTRIG010_ResumeDoesNotReplayMissedFires(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
@@ -484,6 +485,8 @@ func TestTRIG038_SkipPolicyCountFailure(t *testing.T) {
 }
 
 // Not parallel: it reads the process wide logger.
+//
+//nolint:paralleltest // swaps the default logger
 func TestTRIG038_SkippedFireIsLogged(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()

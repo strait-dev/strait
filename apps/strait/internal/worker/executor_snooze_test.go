@@ -242,6 +242,7 @@ func TestSnoozeRun_SendsNoReadyEvent(t *testing.T) {
 	exec.snoozeRun(context.Background(), run, "circuit breaker open", nil)
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestSnoozeRun_FieldsMap(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}

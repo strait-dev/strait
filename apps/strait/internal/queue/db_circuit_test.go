@@ -26,6 +26,7 @@ func newTestCircuit(now *time.Time) *DBCircuit {
 }
 
 func TestCircuit_ClosedPassesThrough(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	err := c.Do(context.Background(), func(_ context.Context) error { return nil })
@@ -37,6 +38,7 @@ func TestCircuit_ClosedPassesThrough(t *testing.T) {
 }
 
 func TestCircuit_OpensAtThreshold(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -59,6 +61,7 @@ func TestCircuit_OpensAtThreshold(t *testing.T) {
 }
 
 func TestCircuit_HalfOpenAfterCooldown(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -78,6 +81,7 @@ func TestCircuit_HalfOpenAfterCooldown(t *testing.T) {
 }
 
 func TestCircuit_HalfOpenSuccessCloses(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -96,6 +100,7 @@ func TestCircuit_HalfOpenSuccessCloses(t *testing.T) {
 }
 
 func TestCircuit_HalfOpenCanceledProbeAllowsRetry(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -123,6 +128,7 @@ func TestCircuit_HalfOpenCanceledProbeAllowsRetry(t *testing.T) {
 }
 
 func TestCircuit_HalfOpenAllowsOnlyOneProbe(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	now := time.Now()
@@ -176,6 +182,7 @@ func TestCircuit_HalfOpenAllowsOnlyOneProbe(t *testing.T) {
 }
 
 func TestCircuit_HalfOpenFailureReopensExponentially(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -203,6 +210,7 @@ func TestCircuit_HalfOpenFailureReopensExponentially(t *testing.T) {
 }
 
 func TestCircuit_DoesNotCountContextCanceled(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	for range 10 {
@@ -215,6 +223,7 @@ func TestCircuit_DoesNotCountContextCanceled(t *testing.T) {
 }
 
 func TestCircuit_WindowPruning(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -232,6 +241,7 @@ func TestCircuit_WindowPruning(t *testing.T) {
 }
 
 func TestCircuit_ConcurrentFailuresOpenOnce(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -253,6 +263,7 @@ func TestCircuit_ConcurrentFailuresOpenOnce(t *testing.T) {
 }
 
 func TestCircuit_MaxOpenForCap(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := NewDBCircuit(DBCircuitConfig{
 		FailureThreshold: 1,
@@ -278,6 +289,7 @@ func TestCircuit_MaxOpenForCap(t *testing.T) {
 // recordTransitionLocked hook that emits the telemetry counter is
 // exercised on every transition here.
 func TestCircuit_AllTransitionsVisible(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := NewDBCircuit(DBCircuitConfig{
 		FailureThreshold: 2,
@@ -361,7 +373,9 @@ func FuzzCircuitTransitions(f *testing.F) {
 }
 
 func TestCircuit_ClaimsResumeSoonAfterALongOutage(t *testing.T) {
+	t.Parallel()
 	t.Run("DUR-072 DUR-102 claims resume within 15 s of the database returning however long it was gone", func(t *testing.T) {
+		t.Parallel()
 		now := time.Now()
 		c := NewDBCircuit(DBCircuitConfig{Clock: func() time.Time { return now }})
 		down, probes := true, 0

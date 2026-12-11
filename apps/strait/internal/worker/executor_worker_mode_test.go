@@ -710,6 +710,7 @@ func TestExecuteWorkerMode_DisconnectRequeueLeavesRunAlone(t *testing.T) {
 	exec.executeWorkerMode(context.Background(), testRun(1), workerModeJob(3))
 
 	t.Run("DUR-045 a run the disconnect cleanup requeued gets no second transition or lost attempt", func(t *testing.T) {
+		t.Parallel()
 		updates := ms.statusUpdates()
 		require.Empty(t, updates, "the cleanup owns the requeue")
 		require.Empty(t, ms.scheduleRetries())

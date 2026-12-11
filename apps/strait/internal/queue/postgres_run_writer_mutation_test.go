@@ -61,6 +61,7 @@ func TestPostgresRunWriterEnqueueInTxClaimsTriggerKeyBeforeInsert(t *testing.T) 
 }
 
 func TestPostgresRunWriterManagedTxErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("begin error", func(t *testing.T) {

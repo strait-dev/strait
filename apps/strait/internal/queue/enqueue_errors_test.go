@@ -9,6 +9,7 @@ import (
 )
 
 func TestTerminalEnqueueError_Error(t *testing.T) {
+	t.Parallel()
 	baseErr := errors.New("duplicate idempotency key")
 
 	tests := []struct {
@@ -40,12 +41,14 @@ func TestTerminalEnqueueError_Error(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.want, tc.err.Error())
 		})
 	}
 }
 
 func TestTerminalEnqueueError_Unwrap(t *testing.T) {
+	t.Parallel()
 	var nilTerminal *TerminalEnqueueError
 	require.ErrorIs(t, nilTerminal.Unwrap(), ErrEnqueueTerminal)
 
@@ -62,6 +65,7 @@ func TestTerminalEnqueueError_Unwrap(t *testing.T) {
 }
 
 func TestAsTerminalEnqueue(t *testing.T) {
+	t.Parallel()
 	terminal := &TerminalEnqueueError{
 		Reason: "invalid payload",
 		Err:    errors.New("json marshal failed"),

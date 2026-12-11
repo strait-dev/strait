@@ -534,6 +534,7 @@ func TestDISP076_HeaderInjectionIsRefused(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestDISP083_StraitHeadersCannotBeOverridden(t *testing.T) {
 	t.Parallel()
 
@@ -1042,6 +1043,7 @@ func TestDISP104_TLSFailures(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestDISP133_134_FallbackCall(t *testing.T) {
 	t.Parallel()
 

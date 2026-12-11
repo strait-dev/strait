@@ -47,6 +47,7 @@ func TestPgQueConfigNormalizedUsesMaintenanceDefaults(t *testing.T) {
 }
 
 func TestPgQueFinishBatchReservationReopensAfterAckFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ackErr := errors.New("temporary ack failure")
 	ackAttempts := 0
@@ -140,6 +141,7 @@ func TestPgQueBatchLifecycleIgnoresInactiveBatch(t *testing.T) {
 }
 
 func TestPgQueMaintainRunsRotationPhases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	type execCall struct {
 		sql  string
@@ -176,6 +178,7 @@ func TestPgQueMaintainRunsRotationPhases(t *testing.T) {
 }
 
 func TestPgQuePrepareRouteForJobWarmsFreshWorkerRoute(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var calls []string
 	db := &mockDBTX{
@@ -213,6 +216,7 @@ func TestPgQuePrepareRouteForJobWarmsFreshWorkerRoute(t *testing.T) {
 }
 
 func TestPgQueMaintainWrapsPhaseErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	operationsErr := errors.New("operations failed")
 	step1Err := errors.New("step1 failed")
@@ -253,6 +257,7 @@ func TestPgQueMaintainWrapsPhaseErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			db := &mockDBTX{
 				queryFn: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
 					if tt.queryErr != nil {
@@ -277,6 +282,7 @@ func TestPgQueMaintainWrapsPhaseErrors(t *testing.T) {
 }
 
 func TestPgQueNextWorkerRouteStartRotates(t *testing.T) {
+	t.Parallel()
 	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 	got := []int{
 		q.nextWorkerRouteStart(3),
@@ -291,6 +297,7 @@ func TestPgQueNextWorkerRouteStartRotates(t *testing.T) {
 }
 
 func TestPgQueNextWorkerRouteStartHandlesSmallRouteCounts(t *testing.T) {
+	t.Parallel()
 	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 	require.Equal(t, 0, q.nextWorkerRouteStart(0))
 	require.Equal(t, 0, q.nextWorkerRouteStart(1))
@@ -299,6 +306,7 @@ func TestPgQueNextWorkerRouteStartHandlesSmallRouteCounts(t *testing.T) {
 }
 
 func TestPgQueEnsureCachedRouteKeyOnceSpillsToSeenMap(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := &mockDBTX{
 		execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -323,7 +331,9 @@ func TestPgQueEnsureCachedRouteKeyOnceSpillsToSeenMap(t *testing.T) {
 }
 
 func TestPgQueRunTickerLogsTickerAndMaintenanceErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("ticker error", func(t *testing.T) {
+		t.Parallel()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		tickerCalled := make(chan struct{}, 1)
@@ -364,6 +374,7 @@ func TestPgQueRunTickerLogsTickerAndMaintenanceErrors(t *testing.T) {
 	})
 
 	t.Run("maintenance error", func(t *testing.T) {
+		t.Parallel()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		maintenanceCalled := make(chan struct{}, 1)
@@ -405,6 +416,7 @@ func TestPgQueRunTickerLogsTickerAndMaintenanceErrors(t *testing.T) {
 }
 
 func TestPgQueScanWorkerRoutesRotatesAcrossManyRoutes(t *testing.T) {
+	t.Parallel()
 	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 	routes := []string{"route-a", "route-b", "route-c", "route-d"}
 	var firstScan, secondScan []string
@@ -439,6 +451,7 @@ func TestPgQueScanWorkerRoutesRotatesAcrossManyRoutes(t *testing.T) {
 }
 
 func TestPgQueScanWorkerRoutesStopsAtCapacity(t *testing.T) {
+	t.Parallel()
 	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 	routes := []string{"route-a", "route-b", "route-c"}
 	var scanned []string
@@ -465,6 +478,7 @@ func TestPgQueScanWorkerRoutesStopsAtCapacity(t *testing.T) {
 }
 
 func TestPgQueScanWorkerRoutesSingleRouteReturnsBatch(t *testing.T) {
+	t.Parallel()
 	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 	batch := []domain.JobRun{{ID: "run-a"}, {ID: "run-b"}}
 	scans := 0
@@ -1002,6 +1016,7 @@ func BenchmarkPgQueScanWorkerRoutesSingleRoute(b *testing.B) {
 }
 
 func TestPgQueLogBackgroundErrorWritesWarning(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
 		Level: slog.LevelWarn,
@@ -1018,6 +1033,7 @@ func TestPgQueLogBackgroundErrorWritesWarning(t *testing.T) {
 }
 
 func TestPgQueLogBackgroundErrorSkipsCanceledContext(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
 		Level: slog.LevelWarn,
@@ -1032,6 +1048,7 @@ func TestPgQueLogBackgroundErrorSkipsCanceledContext(t *testing.T) {
 }
 
 func TestPgQueBackgroundOperationLabelBoundsCardinality(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		operation string
@@ -1047,6 +1064,7 @@ func TestPgQueBackgroundOperationLabelBoundsCardinality(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			require.Equal(t, tt.want,
 				pgQueBackgroundOperationLabel(tt.operation))
 		})
@@ -1054,6 +1072,7 @@ func TestPgQueBackgroundOperationLabelBoundsCardinality(t *testing.T) {
 }
 
 func TestPgQueNackReservedLogsFailure(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
 		Level: slog.LevelWarn,
@@ -1080,6 +1099,7 @@ func TestPgQueNackReservedLogsFailure(t *testing.T) {
 }
 
 func TestPgQueNackReservedSkipsCanceledContext(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
 		Level: slog.LevelWarn,
@@ -1235,6 +1255,7 @@ func (r *noRows) RawValues() [][]byte { return nil }
 func (r *noRows) Conn() *pgx.Conn { return nil }
 
 func TestPgQueActiveBatchLockedReturnsSentinelForEmptyReceive(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
@@ -1250,6 +1271,7 @@ func TestPgQueActiveBatchLockedReturnsSentinelForEmptyReceive(t *testing.T) {
 }
 
 func TestPgQueActiveBatchLockedBoundsEmptyLagCatchUp(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var receiveCalls int
 	var lagCalls int
@@ -1278,6 +1300,7 @@ func TestPgQueActiveBatchLockedBoundsEmptyLagCatchUp(t *testing.T) {
 	require.Less(t, receiveCalls, 1024)
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestPgQueActiveBatchLockedReturnsExistingActiveBatch(t *testing.T) {
 	t.Parallel()
 
@@ -1484,6 +1507,7 @@ func TestPgQueReserveFromActiveBatchHandsOverEveryEventOfTheBatch(t *testing.T) 
 }
 
 func TestMarshalPgQueReadyEventEscapesFields(t *testing.T) {
+	t.Parallel()
 	want := pgQueReadyEvent{
 		RunID:      "run-\"\\\n\u2603",
 		RouteKey:   "project:env:worker:<queue>&",
@@ -1499,6 +1523,7 @@ func TestMarshalPgQueReadyEventEscapesFields(t *testing.T) {
 }
 
 func TestMarshalPgQueReadyEventEscapesControlCharacters(t *testing.T) {
+	t.Parallel()
 	want := pgQueReadyEvent{
 		RunID:      "run-\b\f\r\t\x01\x1f",
 		RouteKey:   "route-\b\f\r\t\x02\x1e",
@@ -1618,6 +1643,7 @@ func BenchmarkNormalizePgQueWorkerQueueRefsSmall(b *testing.B) {
 }
 
 func TestWorkerQueueRefArgsFromNormalized(t *testing.T) {
+	t.Parallel()
 	refs := []domain.WorkerQueueRef{
 		{ProjectID: "project-a", QueueName: "default"},
 		{ProjectID: "project-a", QueueName: "critical", EnvironmentID: "production"},
@@ -1649,6 +1675,7 @@ func TestWorkerQueueRefArgsFromNormalized(t *testing.T) {
 }
 
 func TestPgQueClaimFilterWorkerArgsUsesPrecomputedArgs(t *testing.T) {
+	t.Parallel()
 	refs := []domain.WorkerQueueRef{
 		{ProjectID: "project-a", QueueName: "default"},
 	}
@@ -1679,6 +1706,7 @@ func TestPgQueClaimFilterWorkerArgsUsesPrecomputedArgs(t *testing.T) {
 }
 
 func TestPgQueEnsureRouteConfiguresRotationPeriod(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var rotationPeriod string
 	db := &mockDBTX{
@@ -1710,6 +1738,7 @@ func TestPgQueEnsureRouteConfiguresRotationPeriod(t *testing.T) {
 }
 
 func TestPgQueSendReadyEventsFetchesGenerationsSetBased(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var queryCalls int
 	var queryRowCalls int
@@ -1835,6 +1864,7 @@ func TestPgQueSendReadyEventsFetchesGenerationsSetBased(t *testing.T) {
 }
 
 func TestPgQueSendFreshReadyEventsUsesInitialGenerationWithoutLookup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var queryCalls int
 	var queryRowCalls int
@@ -1905,6 +1935,7 @@ func TestPgQueSendFreshReadyEventsUsesInitialGenerationWithoutLookup(t *testing.
 }
 
 func TestPgQueSendReadyEventWrapsRouteSetupError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	wantErr := errors.New("create queue failed")
 	db := &mockDBTX{
@@ -1925,9 +1956,11 @@ func TestPgQueSendReadyEventWrapsRouteSetupError(t *testing.T) {
 }
 
 func TestPgQueSendFreshReadyEventWrapsRouteLookupSetupSendAndRecordErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("route lookup error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("lookup failed")
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
@@ -1950,6 +1983,7 @@ func TestPgQueSendFreshReadyEventWrapsRouteLookupSetupSendAndRecordErrors(t *tes
 	})
 
 	t.Run("route setup error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("create queue failed")
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -1965,6 +1999,7 @@ func TestPgQueSendFreshReadyEventWrapsRouteLookupSetupSendAndRecordErrors(t *tes
 	})
 
 	t.Run("send error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("send failed")
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -1982,6 +2017,7 @@ func TestPgQueSendFreshReadyEventWrapsRouteLookupSetupSendAndRecordErrors(t *tes
 	})
 
 	t.Run("record error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("record failed")
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -2003,9 +2039,11 @@ func TestPgQueSendFreshReadyEventWrapsRouteLookupSetupSendAndRecordErrors(t *tes
 }
 
 func TestPgQueSendReadyPayloadBatchWrapsRouteSetupAndSendErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("route setup error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("create queue failed")
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -2021,6 +2059,7 @@ func TestPgQueSendReadyPayloadBatchWrapsRouteSetupAndSendErrors(t *testing.T) {
 	})
 
 	t.Run("send batch error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("send batch failed")
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -2039,6 +2078,7 @@ func TestPgQueSendReadyPayloadBatchWrapsRouteSetupAndSendErrors(t *testing.T) {
 }
 
 func TestPgQueSendReadyEventsFetchesWorkerRoutesSetBased(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var jobRouteQueries int
 	var generationQueries int
@@ -2187,6 +2227,7 @@ func BenchmarkPgQueSendReadyEventsHTTPBatch(b *testing.B) {
 }
 
 func TestPgQueEnsureRunRoutesCachedFetchesWorkerRoutesSetBased(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var jobRouteQueries int
 	var queryRowCalls int
@@ -2248,6 +2289,7 @@ func TestPgQueEnsureRunRoutesCachedFetchesWorkerRoutesSetBased(t *testing.T) {
 }
 
 func TestPgQueEnsureRunRoutesCachedFailsWhenWorkerJobMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
@@ -2273,6 +2315,7 @@ func TestPgQueEnsureRunRoutesCachedFailsWhenWorkerJobMissing(t *testing.T) {
 }
 
 func TestPgQueSendReadyEventsSkipsNoQueuedRuns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
@@ -2305,6 +2348,7 @@ func TestPgQueSendReadyEventsSkipsNoQueuedRuns(t *testing.T) {
 }
 
 func TestPgQueEnsureRunRoutesCachedSkipsNoQueuedRuns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
@@ -2421,6 +2465,7 @@ func BenchmarkPgQueReadyRunsForEventsSingleWorkerJob(b *testing.B) {
 }
 
 func TestPgQueSendFreshReadyEventsFetchesWorkerRoutesButNotGenerations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var jobRouteQueries int
 	var generationQueries int
@@ -2502,6 +2547,7 @@ func TestPgQueSendFreshReadyEventsFetchesWorkerRoutesButNotGenerations(t *testin
 }
 
 func TestPgQueReadyRunsForEventsFailsWhenWorkerJobMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
@@ -2527,6 +2573,7 @@ func TestPgQueReadyRunsForEventsFailsWhenWorkerJobMissing(t *testing.T) {
 }
 
 func TestPgQueReadyRunsForEventsKeepsDistinctWorkerRouteOverrides(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
@@ -2554,6 +2601,7 @@ func TestPgQueReadyRunsForEventsKeepsDistinctWorkerRouteOverrides(t *testing.T) 
 }
 
 func TestPgQueSendReadyEventsFailsWhenGenerationMissing(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
@@ -2586,6 +2634,7 @@ func TestPgQueSendReadyEventsFailsWhenGenerationMissing(t *testing.T) {
 }
 
 func TestPgQueRecordReadyEmitBatchRejectsMismatchedInputs(t *testing.T) {
+	t.Parallel()
 	db := &mockDBTX{
 		execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 			require.Failf(t, "test failure",
@@ -2603,6 +2652,7 @@ func TestPgQueRecordReadyEmitBatchRejectsMismatchedInputs(t *testing.T) {
 }
 
 func TestPgQueRecordReadyEmitBatchSkipsEmptyAndWrapsExecError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var execCalls int
 	db := &mockDBTX{
@@ -2623,9 +2673,11 @@ func TestPgQueRecordReadyEmitBatchSkipsEmptyAndWrapsExecError(t *testing.T) {
 }
 
 func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("non positive limit skips query", func(t *testing.T) {
+		t.Parallel()
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 				require.Failf(t, "test failure", "unexpected Query SQL = %q", sql)
@@ -2641,6 +2693,7 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 	})
 
 	t.Run("query error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("query failed")
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
@@ -2659,6 +2712,7 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 	})
 
 	t.Run("scan error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("scan failed")
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
@@ -2676,6 +2730,7 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 	})
 
 	t.Run("rows error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("rows failed")
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
@@ -2693,6 +2748,7 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 	})
 
 	t.Run("empty rows", func(t *testing.T) {
+		t.Parallel()
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
 				return routeErrorRows{}, nil
@@ -2708,6 +2764,7 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 	})
 
 	t.Run("send ready event error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("send failed")
 		var queryCalls int
 		db := &mockDBTX{
@@ -2749,6 +2806,7 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 	})
 
 	t.Run("another process holds the leader lock", func(t *testing.T) {
+		t.Parallel()
 		tx := &readyMockTx{
 			queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 				require.Failf(t, "test failure", "unexpected Query SQL = %q", sql)
@@ -2767,9 +2825,11 @@ func TestPgQueReconcileReadyRunsHandlesEmptyAndErrors(t *testing.T) {
 }
 
 func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("non positive limit skips transaction", func(t *testing.T) {
+		t.Parallel()
 		db := &mockDBTX{}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
@@ -2780,6 +2840,7 @@ func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testi
 	})
 
 	t.Run("requires transaction support", func(t *testing.T) {
+		t.Parallel()
 		db := &mockDBTX{}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
@@ -2790,6 +2851,7 @@ func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testi
 	})
 
 	t.Run("begin error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("begin failed")
 		db := &mockTxDBTX{
 			beginFn: func(context.Context) (pgx.Tx, error) {
@@ -2806,6 +2868,7 @@ func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testi
 	})
 
 	t.Run("empty promotion commits", func(t *testing.T) {
+		t.Parallel()
 		tx := &readyMockTx{
 			queryRowFn: pgQueLeaderQueryRow,
 			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
@@ -2828,6 +2891,7 @@ func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testi
 	})
 
 	t.Run("empty promotion commit error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("commit failed")
 		tx := &readyMockTx{
 			commitErr:  wantErr,
@@ -2852,6 +2916,7 @@ func TestPgQueActivateDueRunsHandlesGuardsEmptyPromotionAndCommitErrors(t *testi
 }
 
 func TestPgQueActivateDueRunsSendsReadyEventsAndHandlesCommitErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	newTx := func(t *testing.T, execErr func(string) error, commitErr error) *readyMockTx {
@@ -2904,6 +2969,7 @@ func TestPgQueActivateDueRunsSendsReadyEventsAndHandlesCommitErrors(t *testing.T
 	}
 
 	t.Run("commit error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("commit failed")
 		tx := newTx(t, nil, wantErr)
 		db := &mockTxDBTX{
@@ -2924,9 +2990,11 @@ func TestPgQueActivateDueRunsSendsReadyEventsAndHandlesCommitErrors(t *testing.T
 }
 
 func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("empty workflow id skips transaction", func(t *testing.T) {
+		t.Parallel()
 		db := &mockDBTX{}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
@@ -2937,6 +3005,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 	})
 
 	t.Run("requires transaction support", func(t *testing.T) {
+		t.Parallel()
 		db := &mockDBTX{}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
@@ -2947,6 +3016,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 	})
 
 	t.Run("begin error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("begin failed")
 		db := &mockTxDBTX{
 			beginFn: func(context.Context) (pgx.Tx, error) {
@@ -2963,6 +3033,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 	})
 
 	t.Run("empty requeue commits", func(t *testing.T) {
+		t.Parallel()
 		tx := &readyMockTx{
 			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 				return routeErrorRows{}, nil
@@ -2984,6 +3055,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 	})
 
 	t.Run("commit error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("commit failed")
 		tx := &readyMockTx{
 			commitErr: wantErr,
@@ -3007,6 +3079,7 @@ func TestPgQueRequeuePausedJobRunsHandlesGuardsEmptyAndCommitErrors(t *testing.T
 	})
 
 	t.Run("send ready event error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("generation failed")
 		queryCalls := 0
 		tx := &readyMockTx{
@@ -3069,9 +3142,11 @@ func BenchmarkPgQueRecordReadyEmitBatch(b *testing.B) {
 }
 
 func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("ready run", func(t *testing.T) {
+		t.Parallel()
 		var inserted bool
 		var sendCalls int
 		var recordCalls int
@@ -3121,6 +3196,7 @@ func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
 	})
 
 	t.Run("future scheduled run", func(t *testing.T) {
+		t.Parallel()
 		future := time.Now().Add(time.Hour)
 		var insertedStatus domain.RunStateName
 		var execCalls int
@@ -3158,9 +3234,11 @@ func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
 }
 
 func TestPgQueEnqueueTransactionalRouteBeginCommitAndSendErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("route cache error prevents transaction", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("route lookup failed")
 		var began bool
 		db := &mockTxDBTX{
@@ -3188,6 +3266,7 @@ func TestPgQueEnqueueTransactionalRouteBeginCommitAndSendErrors(t *testing.T) {
 	})
 
 	t.Run("begin error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("begin failed")
 		db := &mockTxDBTX{
 			beginFn: func(context.Context) (pgx.Tx, error) {
@@ -3204,6 +3283,7 @@ func TestPgQueEnqueueTransactionalRouteBeginCommitAndSendErrors(t *testing.T) {
 	})
 
 	t.Run("a run with nothing to claim is one statement and its failure begins no transaction", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("insert failed")
 		var began bool
 		var statements []string
@@ -3230,6 +3310,7 @@ func TestPgQueEnqueueTransactionalRouteBeginCommitAndSendErrors(t *testing.T) {
 	})
 
 	t.Run("commit error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("commit failed")
 		tx := &readyMockTx{
 			commitErr: wantErr,
@@ -3271,9 +3352,11 @@ func TestPgQueEnqueueTransactionalRouteBeginCommitAndSendErrors(t *testing.T) {
 }
 
 func TestPgQueEnqueueInTxHandlesMarkWriterAndNonReadyPaths(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("run writer error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("insert failed")
 		tx := &readyMockTx{
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
@@ -3290,6 +3373,7 @@ func TestPgQueEnqueueInTxHandlesMarkWriterAndNonReadyPaths(t *testing.T) {
 	})
 
 	t.Run("non ready run skips ready event", func(t *testing.T) {
+		t.Parallel()
 		future := time.Now().Add(time.Hour)
 		var inserted bool
 		var sendCalls int
@@ -3322,9 +3406,11 @@ func TestPgQueEnqueueInTxHandlesMarkWriterAndNonReadyPaths(t *testing.T) {
 }
 
 func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("empty batch", func(t *testing.T) {
+		t.Parallel()
 		db := &mockBatchDB{}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
@@ -3336,6 +3422,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 	})
 
 	t.Run("route cache error", func(t *testing.T) {
+		t.Parallel()
 		db := &mockBatchDB{}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
@@ -3351,6 +3438,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 	})
 
 	t.Run("non transactional writer error", func(t *testing.T) {
+		t.Parallel()
 		db := &mockNoCopyDB{}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 		q.routeState(pgQueHTTPRouteKey).configured.Store(true)
@@ -3366,6 +3454,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 	})
 
 	t.Run("non transactional ready event error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("send failed")
 		db := &mockBatchDB{
 			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -3390,6 +3479,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 	})
 
 	t.Run("transaction begin error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("begin failed")
 		db := &mockTxDBTX{
 			beginFn: func(context.Context) (pgx.Tx, error) {
@@ -3407,6 +3497,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 	})
 
 	t.Run("transaction writer error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("insert failed")
 		tx := &readyMockTx{batchResults: &mockInsertResults{scanErr: wantErr}}
 		db := &mockTxDBTX{
@@ -3425,6 +3516,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 	})
 
 	t.Run("transaction ready event error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("send failed")
 		tx := &readyMockTx{
 			batchResults: &mockInsertResults{},
@@ -3451,6 +3543,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 	})
 
 	t.Run("transaction commit error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("commit failed")
 		future := time.Now().Add(time.Hour)
 		tx := &readyMockTx{
@@ -3480,11 +3573,14 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 }
 
 func TestNormalizePgQueEnqueueStatus(t *testing.T) {
+	t.Parallel()
 	t.Run("nil run", func(t *testing.T) {
+		t.Parallel()
 		require.False(t, normalizePgQueEnqueueStatus(nil))
 	})
 
 	t.Run("terminal run is not ready", func(t *testing.T) {
+		t.Parallel()
 		run := &domain.JobRun{Status: domain.RunStateCompleted}
 
 		require.False(t, normalizePgQueEnqueueStatus(run))
@@ -3492,6 +3588,7 @@ func TestNormalizePgQueEnqueueStatus(t *testing.T) {
 	})
 
 	t.Run("blank status becomes queued", func(t *testing.T) {
+		t.Parallel()
 		run := &domain.JobRun{}
 
 		require.True(t, normalizePgQueEnqueueStatus(run))
@@ -3499,6 +3596,7 @@ func TestNormalizePgQueEnqueueStatus(t *testing.T) {
 	})
 
 	t.Run("future schedule becomes delayed", func(t *testing.T) {
+		t.Parallel()
 		future := time.Now().Add(time.Hour)
 		run := &domain.JobRun{ScheduledAt: &future}
 
@@ -3507,6 +3605,7 @@ func TestNormalizePgQueEnqueueStatus(t *testing.T) {
 	})
 
 	t.Run("past schedule stays queued", func(t *testing.T) {
+		t.Parallel()
 		past := time.Now().Add(-time.Hour)
 		run := &domain.JobRun{ScheduledAt: &past}
 
@@ -3516,6 +3615,7 @@ func TestNormalizePgQueEnqueueStatus(t *testing.T) {
 }
 
 func TestPgQueEnqueueExistingSendsReadyEventForQueuedRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var sentPayload string
 	var tickedQueue string
@@ -3627,6 +3727,7 @@ func TestPgQueEnqueueExistingSendsReadyEventForQueuedRun(t *testing.T) {
 }
 
 func TestPgQueEnqueueExistingIgnoresNonQueuedRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := &mockDBTX{
 		queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {

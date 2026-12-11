@@ -106,6 +106,7 @@ func TestHeartbeatManager_RegisterDeregister_WRK070(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			h := NewHeartbeatManager(&mockHeartbeatStore{}, 5*time.Millisecond)
 			tt.run(h)
 			require.Equal(t,
@@ -115,6 +116,7 @@ func TestHeartbeatManager_RegisterDeregister_WRK070(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestHeartbeatManager_Run_Batching(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
@@ -223,6 +225,7 @@ func TestHeartbeatManager_ConcurrentRegisterDeregister(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			h := NewHeartbeatManager(&mockHeartbeatStore{}, time.Hour)
 
 			var wg conc.WaitGroup

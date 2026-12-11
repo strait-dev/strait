@@ -70,6 +70,7 @@ func TestGuardCache(t *testing.T) {
 // again after it expired, so an endpoint called once stayed for the life of the process, and
 // endpoints are chosen by tenants.
 func TestDUR332_TheGuardCacheKeepsAtMostAFixedNumberOfEndpoints(t *testing.T) {
+	t.Parallel()
 	cache := NewGuardCache(time.Second)
 	allowed := GuardState{CircuitAllowed: true, HealthAllowed: true}
 	now := time.Unix(1_000, 0)
@@ -88,6 +89,7 @@ func TestDUR332_TheGuardCacheKeepsAtMostAFixedNumberOfEndpoints(t *testing.T) {
 	}
 
 	t.Run("DUR-332 a full cache of live entries refuses a new one instead of growing", func(t *testing.T) {
+		t.Parallel()
 		live := NewGuardCache(time.Hour)
 		for i := range maxGuardCacheEntries + 50 {
 			live.SetAllowed(fmt.Sprintf("live-%d", i), now, allowed)

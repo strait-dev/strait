@@ -56,6 +56,7 @@ var (
 )
 
 func TestParsePlanTopNode_IndexScan(t *testing.T) {
+	t.Parallel()
 	node, cost, err := ParsePlanTopNode(indexScanPlan)
 	require.NoError(t,
 		err)
@@ -67,6 +68,7 @@ func TestParsePlanTopNode_IndexScan(t *testing.T) {
 }
 
 func TestParsePlanTopNode_SeqScan(t *testing.T) {
+	t.Parallel()
 	node, cost, err := ParsePlanTopNode(seqScanPlan)
 	require.NoError(t,
 		err)
@@ -78,6 +80,7 @@ func TestParsePlanTopNode_SeqScan(t *testing.T) {
 }
 
 func TestParsePlanTopNode_BitmapHeap(t *testing.T) {
+	t.Parallel()
 	node, _, err := ParsePlanTopNode(bitmapHeapPlan)
 	assert.False(t, err !=
 		nil ||
@@ -86,6 +89,7 @@ func TestParsePlanTopNode_BitmapHeap(t *testing.T) {
 }
 
 func TestParsePlanTopNode_Malformed(t *testing.T) {
+	t.Parallel()
 	if _, _, err := ParsePlanTopNode([]byte("garbage")); err == nil {
 		assert.Fail(t,
 
@@ -99,6 +103,7 @@ func TestParsePlanTopNode_Malformed(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_FirstRunCapturesBaseline(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	s.nextExplain = indexScanPlan
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
@@ -119,6 +124,7 @@ func TestPlanDriftMonitor_FirstRunCapturesBaseline(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_NodeTypeChangeDetected(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
 		Queries: []WatchedQuery{{Name: "q1", SQL: "SELECT 1"}},
@@ -142,6 +148,7 @@ func TestPlanDriftMonitor_NodeTypeChangeDetected(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_CostChangeBeyondTolerance(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
 		Queries: []WatchedQuery{{Name: "q1", SQL: "SELECT 1"}},
@@ -156,6 +163,7 @@ func TestPlanDriftMonitor_CostChangeBeyondTolerance(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_CostChangeWithinTolerance(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
 		Queries: []WatchedQuery{{Name: "q1", SQL: "SELECT 1"}},
@@ -170,6 +178,7 @@ func TestPlanDriftMonitor_CostChangeWithinTolerance(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_SamePlanNoDrift(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
 		Queries: []WatchedQuery{{Name: "q1", SQL: "SELECT 1"}},
@@ -183,6 +192,7 @@ func TestPlanDriftMonitor_SamePlanNoDrift(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_ExplainErrorContinues(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	s.explainErr = errors.New("boom")
 	m := NewPlanDriftMonitor(s, PlanDriftMonitorConfig{
@@ -198,6 +208,7 @@ func TestPlanDriftMonitor_ExplainErrorContinues(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_LockNotAcquired(t *testing.T) {
+	t.Parallel()
 	s := newFakePlanStore()
 	s.nextExplain = indexScanPlan
 	locker := &fakeLocker{acquireOK: false}
@@ -211,6 +222,7 @@ func TestPlanDriftMonitor_LockNotAcquired(t *testing.T) {
 }
 
 func TestPlanDriftMonitor_RunExitsOnCancel(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	s := newFakePlanStore()

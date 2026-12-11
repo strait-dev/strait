@@ -44,6 +44,7 @@ func (r triggerPresenceRow) Scan(dest ...any) error {
 }
 
 func TestEnsureQueueTriggersPresent_QueryError(t *testing.T) {
+	t.Parallel()
 	db := &triggerPresenceDB{
 		row: triggerPresenceRow{err: errors.New("catalog unavailable")},
 	}

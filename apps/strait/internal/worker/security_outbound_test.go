@@ -19,6 +19,7 @@ import (
 // TestSecurityOutboundWorker pins that the job dispatch client does not follow
 // a redirect from a customer endpoint.
 func TestSecurityOutboundWorker(t *testing.T) {
+	t.Parallel()
 	probe := func(t *testing.T, client *http.Client) {
 		t.Helper()
 		var targetHits atomic.Int32
@@ -43,6 +44,7 @@ func TestSecurityOutboundWorker(t *testing.T) {
 	}
 
 	t.Run("SEC-021 the job dispatch client does not follow a redirect", func(t *testing.T) {
+		t.Parallel()
 		// Private endpoints are allowed only so the loopback fixture is
 		// reachable on the first hop; the redirect policy is what is under test.
 		probe(t, resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true, ExecutorHTTPTimeout: 5 * time.Second}))
@@ -51,7 +53,10 @@ func TestSecurityOutboundWorker(t *testing.T) {
 
 // TestSecurityOutboundDispatchLimits pins the size and time limits on a
 // customer endpoint's response during dispatch.
+//
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestSecurityOutboundDispatchLimits(t *testing.T) {
+	t.Parallel()
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1}
 
 	t.Run("SEC-030 a huge success body is read only up to the cap", func(t *testing.T) {

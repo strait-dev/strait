@@ -17,6 +17,7 @@ import (
 // the threshold plus a quarter of it and not plus a whole maintenance interval.
 // The rest of the maintenance cycle keeps its own interval.
 func TestReaperStaleScanTicks(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		interval  time.Duration
@@ -34,6 +35,7 @@ func TestReaperStaleScanTicks(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			tick, cycleEach := reaperScanTicks(tt.interval, tt.threshold)
 			assert.Equal(t, tt.tick, tick)
 			assert.Equal(t, tt.cycleEach, cycleEach)
@@ -46,6 +48,7 @@ func TestReaperStaleScanTicks(t *testing.T) {
 // short timings and counts what each tick reads: stale runs every tick, and the
 // rest of the cycle (the expired runs) every cycleEach-th.
 func TestReaperScansStaleRunsMoreOftenThanItRunsTheCycle(t *testing.T) {
+	t.Parallel()
 	var stale, expired atomic.Int64
 	store := &mockReaperStore{
 		listStaleRunsFn: func(context.Context, time.Duration) ([]domain.JobRun, error) {
