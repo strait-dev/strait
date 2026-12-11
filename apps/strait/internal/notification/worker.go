@@ -21,6 +21,10 @@ import (
 	"strait/internal/store"
 )
 
+// redeliveryBaseSeconds is the wait after the first failed attempt; each later
+// attempt waits four times longer.
+const redeliveryBaseSeconds = 30
+
 // Worker polls for pending notification deliveries and dispatches them.
 type Worker struct {
 	store             store.NotificationStore
@@ -268,7 +272,7 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 		} else {
 			d.Status = "pending"
 			// Exponential backoff: 30s, 120s, 480s, ...
-			backoff := time.Duration(30*math.Pow(4, float64(d.Attempts-1))) * time.Second
+			backoff := time.Duration(redeliveryBaseSeconds*math.Pow(4, float64(d.Attempts-1))) * time.Second
 			next := time.Now().Add(backoff)
 			d.NextRetryAt = &next
 		}

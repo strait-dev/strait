@@ -19,6 +19,9 @@ import (
 	"strait/internal/httputil"
 )
 
+// minRedactedSecretLen keeps very short values from blanking unrelated text.
+const minRedactedSecretLen = 4
+
 // ProtectedHeaders are HTTP headers that must not be overridden by
 // user-provided auth config to prevent request smuggling and
 // header injection attacks.
@@ -202,7 +205,7 @@ func redactDrainError(drain *domain.LogDrain, err error) error {
 	}
 	msg = strings.ReplaceAll(msg, drain.EndpointURL, redactedEndpoint(parseOrEmpty(drain.EndpointURL)))
 	for _, v := range drain.AuthConfig {
-		if len(v) >= 4 {
+		if len(v) >= minRedactedSecretLen {
 			msg = strings.ReplaceAll(msg, v, "[redacted]")
 		}
 	}

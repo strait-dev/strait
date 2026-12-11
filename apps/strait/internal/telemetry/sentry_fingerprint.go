@@ -13,6 +13,8 @@ import (
 	"strait/internal/domain"
 )
 
+const shortCommitLen = 12
+
 const defaultFingerprintValue = "unknown"
 
 // BuildSentryRelease returns the default release string for Sentry events.
@@ -181,8 +183,8 @@ func fallbackFingerprintValue(value string) string {
 }
 
 func shortCommit(commit string) string {
-	if len(commit) <= 12 {
+	if len(commit) <= shortCommitLen {
 		return commit
 	}
-	return commit[:12]
+	return commit[:shortCommitLen]
 }

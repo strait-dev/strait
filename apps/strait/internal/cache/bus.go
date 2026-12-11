@@ -185,7 +185,7 @@ func jsonStringExtraBytes(value string) int {
 	extra := 0
 	for i := range len(value) {
 		c := value[i]
-		if c < 0x20 {
+		if c < ' ' {
 			extra += len(`\u00xx`) - 1
 			continue
 		}
@@ -239,7 +239,7 @@ func appendBusJSONString(out []byte, value string) []byte {
 			start = i + 1
 			continue
 		}
-		if c < 0x20 {
+		if c < ' ' {
 			out = append(out, value[start:i]...)
 			out = append(out, '\\', 'u', '0', '0', hex[c>>4], hex[c&0xf])
 			start = i + 1

@@ -15,6 +15,9 @@ import (
 	"strait/internal/httputil"
 )
 
+// operatorResponseDrainLimit bounds what is read to reuse a connection.
+const operatorResponseDrainLimit = 4 << 10
+
 const (
 	operatorWebhookTimeout  = 10 * time.Second
 	operatorWebhookAttempts = 3
@@ -93,7 +96,7 @@ func (w *OperatorWebhook) post(ctx context.Context, body []byte) error {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, operatorResponseDrainLimit))
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return fmt.Errorf("the receiver answered %d", resp.StatusCode)
 	}

@@ -16,6 +16,8 @@ import (
 	"strait/internal/store"
 )
 
+const oneDay = 24 * time.Hour
+
 const (
 	// HTTPCostPerRunMicrousd is the flat cost recorded for a completed HTTP
 	// execution mode run.
@@ -219,7 +221,7 @@ func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID st
 	}
 
 	now := time.Now().UTC()
-	today := now.Truncate(24 * time.Hour)
+	today := now.Truncate(oneDay)
 	// ID/CreatedAt/UpdatedAt must be set explicitly: UpsertCostRecord passes
 	// every column by parameter, so the schema's DEFAULT clauses do not fire.
 	// Without an explicit ID, the second insert in a day under a different

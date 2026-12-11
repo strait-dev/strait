@@ -25,6 +25,9 @@ import (
 	"strait/internal/httputil"
 )
 
+// siemBufferBatches is how many batches the event buffer holds.
+const siemBufferBatches = 4
+
 // Default batching and flushing tunables for the SIEM drain. These are used
 // when the constructor receives zero values.
 const (
@@ -386,7 +389,7 @@ func (d *AuditSIEMDrain) Start(ctx context.Context) {
 		return
 	}
 	d.startOnce.Do(func() {
-		bufSize := max(d.batchSize*4, minSIEMBufferSize)
+		bufSize := max(d.batchSize*siemBufferBatches, minSIEMBufferSize)
 		d.ch = make(chan domain.AuditEvent, bufSize)
 		d.done = make(chan struct{})
 		d.shutdownCh = make(chan struct{})
@@ -542,10 +545,10 @@ func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.Audit
 		// Drain and close immediately — we only care about the status code.
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+		if resp.StatusCode >= http.StatusBadRequest && resp.StatusCode < http.StatusInternalServerError {
 			return resp, &terminalStatusError{status: resp.StatusCode}
 		}
-		if resp.StatusCode >= 500 {
+		if resp.StatusCode >= http.StatusInternalServerError {
 			return resp, &retryableStatusError{status: resp.StatusCode}
 		}
 		return resp, nil

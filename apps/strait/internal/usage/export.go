@@ -11,6 +11,8 @@ import (
 	"unicode"
 )
 
+const microPerUnit = 1_000_000
+
 const (
 	maxUsageExportPeriod       = 370 * 24 * time.Hour
 	maxUsageExportRows         = 10_000
@@ -83,7 +85,7 @@ func validateExportPeriod(period ExportPeriod) error {
 		return errors.New("usage export period to must be on or after from")
 	}
 	if period.To.Sub(period.From) > maxUsageExportPeriod {
-		return fmt.Errorf("usage export period cannot exceed %d days", int(maxUsageExportPeriod.Hours()/24))
+		return fmt.Errorf("usage export period cannot exceed %d days", int(maxUsageExportPeriod/oneDay))
 	}
 	return nil
 }
@@ -130,5 +132,5 @@ func escapeCSVFormulaCell(value string) string {
 }
 
 func microToUSDString(micro int64) string {
-	return fmt.Sprintf("%.6f", float64(micro)/1_000_000)
+	return fmt.Sprintf("%.6f", float64(micro)/microPerUnit)
 }

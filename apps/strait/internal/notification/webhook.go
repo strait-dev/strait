@@ -19,6 +19,8 @@ import (
 	"strait/internal/httputil"
 )
 
+const webhookMaxRetryDelay = 4 * time.Second
+
 // WebhookSender sends notifications via generic HTTP webhooks with HMAC-SHA256 signing.
 type WebhookSender struct {
 	client      *http.Client
@@ -49,7 +51,7 @@ func NewWebhookSender(client *http.Client, opts ...WebhookSenderOption) *Webhook
 	w := &WebhookSender{
 		retryPolicy: retrypolicy.NewBuilder[*http.Response]().
 			WithMaxRetries(2).
-			WithBackoff(time.Second, 4*time.Second).
+			WithBackoff(time.Second, webhookMaxRetryDelay).
 			HandleIf(func(resp *http.Response, err error) bool {
 				if err != nil {
 					return true

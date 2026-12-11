@@ -19,6 +19,9 @@ import (
 	"strait/internal/domain"
 )
 
+// minAuditAsyncBuffer is the smallest accepted AUDIT_ASYNC_BUFFER_SIZE.
+const minAuditAsyncBuffer = 256
+
 type Config struct {
 	// BlobConfig holds the object storage settings; see blob.go.
 	BlobConfig
@@ -791,7 +794,7 @@ func validateAuditConfig(cfg *Config) error {
 			Message: fmt.Sprintf("must be <= %d", domain.MaxAuditRetentionDays),
 		}
 	}
-	if cfg.AuditAsyncBufferSize < 256 {
+	if cfg.AuditAsyncBufferSize < minAuditAsyncBuffer {
 		return &domain.ConfigError{Field: "AUDIT_ASYNC_BUFFER_SIZE", Message: "must be >= 256"}
 	}
 	if cfg.AuditDLQReclaimBatch <= 0 {

@@ -10,6 +10,9 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// dayThresholdMemory outlives a daily budget period, so a threshold is told once.
+const dayThresholdMemory = 36 * time.Hour
+
 // thresholdPercents enumerates the boundaries we notify on as a project's
 // spend approaches its budget. Order matters: Emit
 // only emits the highest crossed bucket so an org racing past 80 → 100 in a
@@ -62,7 +65,7 @@ func usageThresholdMonthlyTTL() time.Duration {
 // would leave 90% of the keyspace as garbage that Redis must eventually
 // evict, costing memory for nothing.
 func usageThresholdDailyTTL() time.Duration {
-	return 36 * time.Hour
+	return dayThresholdMemory
 }
 
 // dailyPeriodLen is len("YYYY-MM-DD"). Monthly periods use len("YYYY-MM")

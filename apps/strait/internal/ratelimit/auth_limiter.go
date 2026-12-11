@@ -12,6 +12,8 @@ import (
 	"strait/internal/redisadapter"
 )
 
+const defaultAuthLockout = 15 * time.Minute
+
 const (
 	authFailKeyPrefix  = "auth:fail:"
 	authBlockKeyPrefix = "auth:block:"
@@ -33,7 +35,7 @@ type AuthLimiterThreshold struct {
 }
 
 func authFailWindow() time.Duration {
-	return 15 * time.Minute
+	return defaultAuthLockout
 }
 
 func defaultAuthThresholds() []AuthLimiterThreshold {

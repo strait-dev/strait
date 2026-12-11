@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/idna"
 )
@@ -261,7 +262,7 @@ func normalizeHost(host string) (string, error) {
 		return "", errors.New("host has a zone id")
 	}
 	for i := range len(host) {
-		if host[i] >= 0x80 {
+		if host[i] >= utf8.RuneSelf {
 			ascii, err := idna.Lookup.ToASCII(host)
 			if err != nil {
 				return "", fmt.Errorf("host is not a valid name: %w", err)
@@ -297,7 +298,7 @@ func hostIsNonCanonicalIPv4(host string) bool {
 		return false
 	}
 	parts := strings.Split(host, ".")
-	if len(parts) > 4 {
+	if len(parts) > net.IPv4len {
 		return false
 	}
 	for _, part := range parts {
@@ -486,7 +487,7 @@ func embeddedIPv4(ip net.IP) net.IP {
 func looksLikeNonStandardIP(host string) bool {
 	// Must look like a dotted-quad (4 parts separated by dots).
 	parts := strings.Split(host, ".")
-	if len(parts) != 4 {
+	if len(parts) != net.IPv4len {
 		return false
 	}
 	allNumeric := true
@@ -681,6 +682,7 @@ func CheckPublicPort(port string) error {
 	if err != nil || n < 1 || n > 65535 {
 		return errors.New("invalid port number")
 	}
+	//nolint:mnd // this case list is the table of allowed ports
 	switch n {
 	case 80, 443, 3000, 4000, 5000, 8080, 8443, 9000:
 		return nil

@@ -36,7 +36,7 @@ func Hit(name Point) {
 		// A process that cannot signal itself still has to die here, or the run
 		// would continue past the point it was meant to stop at. 137 is the
 		// status a shell reports for SIGKILL.
-		os.Exit(137)
+		os.Exit(137) //nolint:mnd // the status a shell reports for SIGKILL
 	}
 	// SIGKILL cannot be caught; block so no more code on the run path runs
 	// while the kernel tears the process down.

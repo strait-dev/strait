@@ -10,6 +10,9 @@ import (
 	"strait/internal/redisadapter"
 )
 
+// leaseReplyFields is the number of values the lease script returns.
+const leaseReplyFields = 5
+
 // countScript counts one request in a fixed window.
 var countScript = redis.NewScript(`
 local current = redis.call("INCR", KEYS[1])
@@ -153,7 +156,7 @@ func (r *RedisRateLimiter) askLease(
 		recordLease(ctx, leaseFailed, 0)
 		return leaseReply{}, fmt.Errorf("rate limit lease: %w", err)
 	}
-	if len(vals) < 5 {
+	if len(vals) < leaseReplyFields {
 		recordLease(ctx, leaseFailed, 0)
 		return leaseReply{}, fmt.Errorf("rate limit lease: unexpected script response length %d", len(vals))
 	}

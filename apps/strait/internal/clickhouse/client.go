@@ -14,6 +14,8 @@ import (
 	_ "github.com/ClickHouse/clickhouse-go/v2" // registers "clickhouse" database/sql driver
 )
 
+const connMaxLifetime = 30 * time.Minute
+
 // Client wraps a ClickHouse connection pool with health checks and graceful shutdown.
 // When disabled (nil), all operations are no-ops.
 type Client struct {
@@ -62,7 +64,7 @@ func New(cfg Config, logger *slog.Logger) (*Client, error) {
 	}
 	db.SetMaxOpenConns(maxOpen)
 	db.SetMaxIdleConns(maxIdle)
-	db.SetConnMaxLifetime(30 * time.Minute)
+	db.SetConnMaxLifetime(connMaxLifetime)
 
 	return &Client{db: db, logger: logger}, nil
 }

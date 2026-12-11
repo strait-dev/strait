@@ -17,6 +17,9 @@ import (
 	"strait/internal/domain"
 )
 
+// reservedShare sets aside one slot in this many.
+const reservedShare = 5
+
 const (
 	// DefaultPollInterval is how soon a due delivery is picked up when nothing
 	// wakes the worker: a retry, a redelivery, or a lost notification.
@@ -124,7 +127,7 @@ func (d *dispatcher) fill(ctx, sendCtx context.Context) {
 
 // reservedSlots is how many of a node's slots only hosts holding none may take,
 // so that fewer hanging hosts than that can never fill the node.
-func reservedSlots(concurrency int) int { return max(1, concurrency/5) }
+func reservedSlots(concurrency int) int { return max(1, concurrency/reservedShare) }
 
 // walkStart draws where a claim begins its walk over the hosts, from the whole
 // range of their hashes.

@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// allowListFields counts the columns of a line: directory, import, phase, owner.
+const allowListFields = 4
+
 // AllowListFile is the allow-list, relative to the Go module root.
 const AllowListFile = "internal/depguardcheck/allowlist.txt"
 
@@ -46,7 +49,7 @@ func ParseAllowList(r io.Reader) ([]Edge, error) {
 			continue
 		}
 		fields := strings.Fields(text)
-		if len(fields) != 4 {
+		if len(fields) != allowListFields {
 			return nil, fmt.Errorf("line %d: want \"dir import phase owner\", got %q", line, text)
 		}
 		e := Edge{Dir: fields[0], Import: fields[1], Phase: fields[2], Owner: fields[3], Line: line}

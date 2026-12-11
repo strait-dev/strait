@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -42,6 +43,15 @@ import (
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/telemetry"
+)
+
+const (
+	firstDeliveryTimeout     = 5 * time.Second
+	retryDeliveryTimeout     = 15 * time.Second
+	linearBackoffStepSeconds = 5
+	// jitterShare caps jitter at one part in this many of the wait.
+	jitterShare    = 5
+	maxInt64Digits = 20
 )
 
 // DeliveryStore is the subset of store operations needed by the webhook worker.
@@ -615,7 +625,7 @@ func (n *DeliveryWorker) handleBatchResponseStatus(
 		span.SetStatus(codes.Error, errMsg)
 		return true
 	}
-	if statusCode >= 500 {
+	if statusCode >= http.StatusInternalServerError {
 		if n.circuitBreaker != nil {
 			n.circuitBreaker.RecordFailure(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		}
@@ -627,7 +637,7 @@ func (n *DeliveryWorker) handleBatchResponseStatus(
 		span.SetStatus(codes.Error, errMsg)
 		return true
 	}
-	if statusCode >= 400 {
+	if statusCode >= http.StatusBadRequest {
 		n.circuitReachable(ctx, breakerKey(batchTenantScope(deliveries), webhookURL))
 		errMsg := fmt.Sprintf("client error: status %d", statusCode)
 		for i := range deliveries {
@@ -637,7 +647,7 @@ func (n *DeliveryWorker) handleBatchResponseStatus(
 		span.SetStatus(codes.Error, errMsg)
 		return true
 	}
-	if statusCode >= 300 {
+	if statusCode >= http.StatusMultipleChoices {
 		// 3xx: redirect. We deliberately do not follow redirects to defend
 		// against SSRF-via-redirect, so a 3xx is a configuration error on
 		// the receiver side and should not be treated as success.
@@ -801,7 +811,7 @@ func (n *DeliveryWorker) enqueueDeliveryEvent(d *domain.WebhookDelivery, duratio
 		ProjectID:      d.ProjectID,
 		WebhookURL:     d.WebhookURL,
 		Status:         d.Status,
-		Attempts:       uint8(min(d.Attempts, 255)), //nolint:gosec // clamped to uint8 range
+		Attempts:       uint8(min(d.Attempts, math.MaxUint8)), //nolint:gosec // clamped to uint8 range
 		LastStatusCode: statusCode,
 		DurationMs:     durationMs,
 		EventType:      eventType,
@@ -837,9 +847,9 @@ func webhookDeliveryPayload(d *domain.WebhookDelivery) []byte {
 
 func webhookDeliveryTimeout(attempts int) time.Duration {
 	if attempts > 1 {
-		return 15 * time.Second
+		return retryDeliveryTimeout
 	}
-	return 5 * time.Second
+	return firstDeliveryTimeout
 }
 
 func applyDeliveryMetadataHeaders(req *http.Request, d *domain.WebhookDelivery) {
@@ -1124,7 +1134,7 @@ func (n *DeliveryWorker) handleDeliveryResponse(
 		return
 	}
 
-	if statusCode >= 500 {
+	if statusCode >= http.StatusInternalServerError {
 		if n.circuitBreaker != nil {
 			n.circuitBreaker.RecordFailure(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 		}
@@ -1133,14 +1143,14 @@ func (n *DeliveryWorker) handleDeliveryResponse(
 		span.SetStatus(codes.Error, errMsg)
 		return
 	}
-	if statusCode >= 400 {
+	if statusCode >= http.StatusBadRequest {
 		n.circuitReachable(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 		errMsg := fmt.Sprintf("client error: status %d", statusCode)
 		n.recordFailure(ctx, d, now, false, errMsg)
 		span.SetStatus(codes.Error, errMsg)
 		return
 	}
-	if statusCode >= 300 {
+	if statusCode >= http.StatusMultipleChoices {
 		n.circuitReachable(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
 		errMsg := fmt.Sprintf("redirect not followed: status %d", statusCode)
 		n.recordFailure(ctx, d, now, false, errMsg)
@@ -1261,7 +1271,7 @@ func (n *DeliveryWorker) deferCircuitBreakerRetry(ctx context.Context, d *domain
 	if breaker, ok := n.circuitBreaker.(probingBreaker); ok {
 		if open := breaker.OpenFor(breakerKey(deliveryTenantScope(*d), d.WebhookURL)); open > 0 {
 			// Not before the breaker half-opens, and not all at that instant.
-			wait = max(wait, open+jitterBackoff(open/5))
+			wait = max(wait, open+jitterBackoff(open/jitterShare))
 		}
 	}
 	nextAttempt := now.Add(wait)
@@ -1423,10 +1433,10 @@ func backoffForRetryPolicy(policy string, attempts int) time.Duration {
 
 func linearWebhookBackoff(attempts int) time.Duration {
 	maxSeconds := int64(maxWebhookBackoff / time.Second)
-	if attempts > int(maxSeconds/5) {
+	if attempts > int(maxSeconds/linearBackoffStepSeconds) {
 		return maxWebhookBackoff
 	}
-	return cappedBackoffSeconds(int64(attempts) * 5)
+	return cappedBackoffSeconds(int64(attempts) * linearBackoffStepSeconds)
 }
 
 func exponentialWebhookBackoff(attempts int) time.Duration {
@@ -1457,7 +1467,7 @@ func jitterBackoff(d time.Duration) time.Duration {
 		return d
 	}
 	webhookRandMu.Lock()
-	jitter := webhookRand.Int64N(int64(d) / 5) // up to 20%
+	jitter := webhookRand.Int64N(int64(d) / jitterShare) // up to 20%
 	sign := webhookRand.Int64N(2)
 	webhookRandMu.Unlock()
 	if sign == 0 {
@@ -1528,7 +1538,7 @@ func ComputeIdempotencyKey(secret []byte, deliveryID string, attempt int) string
 	}
 	if len(secret) == 0 {
 		var raw strings.Builder
-		raw.Grow(len(deliveryID) + 1 + 20)
+		raw.Grow(len(deliveryID) + 1 + maxInt64Digits)
 		raw.WriteString(deliveryID)
 		raw.WriteByte(':')
 		raw.WriteString(strconv.Itoa(attempt))

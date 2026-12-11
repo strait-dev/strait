@@ -77,6 +77,7 @@ func isStatusMarkRune(r rune) bool {
 	return false
 }
 
+//nolint:mnd // the ranges are the Unicode emoji table
 func isEmojiRune(r rune) bool {
 	switch {
 	case r >= 0x1F000 && r <= 0x1FAFF: // pictographs, emoticons, flags, symbols

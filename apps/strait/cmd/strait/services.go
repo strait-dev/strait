@@ -54,6 +54,14 @@ import (
 	"strait/internal/workflow"
 )
 
+const (
+	logDrainRetryDelay    = 500 * time.Millisecond
+	logDrainRetryMaxDelay = 2 * time.Second
+	samplerInterval       = 15 * time.Second
+	queueHealthInterval   = 30 * time.Second
+	anomalyCheckInterval  = 15 * time.Minute
+)
+
 func shutdownReason(err error) string {
 	if err == nil {
 		return "graceful"
@@ -524,7 +532,7 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, allow *httputi
 		return
 	}
 
-	svc := logdrain.NewService(httputil.Allowing(allow)).WithRetryBackoff(500*time.Millisecond, 2*time.Second)
+	svc := logdrain.NewService(httputil.Allowing(allow)).WithRetryBackoff(logDrainRetryDelay, logDrainRetryMaxDelay)
 	w := logdrain.NewWorker(queries, svc, cfg.LogDrainWorkerInterval)
 	if metrics != nil {
 		w.WithEventsCounter(metrics.LogDrainEventsTotal)
@@ -1508,7 +1516,7 @@ func recordWorkerBacklogMetrics(
 	queries *store.Queries,
 	chExporter *clickhouse.Exporter,
 ) {
-	ticker := time.NewTicker(15 * time.Second)
+	ticker := time.NewTicker(samplerInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -1546,7 +1554,7 @@ func runMigrations(databaseURL, mode string, lockTimeout time.Duration) error {
 // every 30s and publishes live/
 // dead tuple counts, HOT ratio, and oldest queued age gauges.
 func startQueueHealthSampler(g *pool.ContextPool, db *store.ScopedPool) {
-	sampler, err := queue.NewHealthSampler(db, 30*time.Second, slog.Default())
+	sampler, err := queue.NewHealthSampler(db, queueHealthInterval, slog.Default())
 	if err != nil {
 		slog.Warn("failed to create queue health sampler, skipping", "error", err)
 		return
@@ -1562,7 +1570,7 @@ func startQueueHealthSampler(g *pool.ContextPool, db *store.ScopedPool) {
 // as OTel gauges labeled with the pool's name.
 func startDBPoolSamplers(g *pool.ContextPool, pools *databasePools) {
 	for _, opened := range pools.opened {
-		sampler, err := telemetry.NewPoolSampler(opened.pool, 15*time.Second, slog.Default())
+		sampler, err := telemetry.NewPoolSampler(opened.pool, samplerInterval, slog.Default())
 		if err != nil {
 			slog.Warn("failed to create db pool sampler, skipping", "pool", opened.class, "error", err)
 			continue
@@ -1643,7 +1651,7 @@ func (a *anomalyMonitorStore) CreateNotificationDelivery(ctx context.Context, d 
 func appendAnomalySchedulerOptions(opts []scheduler.SchedulerOption, deps workerRuntimeDeps) []scheduler.SchedulerOption {
 	anomalyMonitor := scheduler.NewAnomalyMonitor(
 		&anomalyMonitorStore{PgStore: insights.NewPgStore(deps.analyticsDB), queries: deps.queries},
-		15*time.Minute,
+		anomalyCheckInterval,
 	).WithAdvisoryLocker(deps.queries)
 	if deps.redisClient != nil {
 		// Share the cooldown through Redis so a restart or a second node does
