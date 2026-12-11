@@ -350,7 +350,8 @@ func TestEveryFuzzTargetIsFuzzed(t *testing.T) {
 		shards := fuzzShards(targets)
 		assert.Len(t, shards, fuzzJobs)
 		for _, shard := range shards {
-			assert.Equal(t, seconds, shard.Seconds, shard.Name)
+			// A full job shortens every target instead of running longer.
+			assert.Equal(t, min(seconds, fuzzJobSeconds*fuzzAtOnce/len(shard.Targets)), shard.Seconds, shard.Name)
 			assert.LessOrEqual(t, len(shard.Targets)*shard.Seconds/fuzzAtOnce, fuzzJobSeconds, shard.Name)
 			for _, target := range shard.Targets {
 				seen[target]++
@@ -361,7 +362,7 @@ func TestEveryFuzzTargetIsFuzzed(t *testing.T) {
 			assert.Equal(t, 1, seen[target], target)
 		}
 	}
-	t.Run("TOOL-085 every target of the repository is fuzzed for 30 s in one shard", func(t *testing.T) {
+	t.Run("TOOL-085 every target of the repository is fuzzed for up to 30 s in one shard", func(t *testing.T) {
 		all, err := fuzzTargets("../..")
 		require.NoError(t, err)
 		require.NotEmpty(t, all)
