@@ -63,6 +63,23 @@ func (p Problem) String() string {
 	return fmt.Sprintf("%s [%s] %s", loc, p.Rule, p.Message)
 }
 
+// rowID is the shape of a scenario ID, alone in its cell.
+var rowID = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
+
+// redacted formats a problem as `file:line [rule] row`, with nothing read from a
+// matrix cell: the message quotes cells, and so does the row of a malformed one.
+func (p Problem) redacted() string {
+	out := filepath.Base(p.File)
+	if p.Line > 0 {
+		out = fmt.Sprintf("%s:%d", out, p.Line)
+	}
+	out = fmt.Sprintf("%s [%s]", out, p.Rule)
+	if rowID.MatchString(p.Row) {
+		out += " " + p.Row
+	}
+	return out
+}
+
 // Options says where the matrices and the Go source are.
 type Options struct {
 	// CoverageDir holds the matrix files, README.md, and conventions.md.

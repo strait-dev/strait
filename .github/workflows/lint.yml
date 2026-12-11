@@ -1,10 +1,14 @@
 name: Lint
 
 # Called by ci.yml: golangci-lint over the whole module, and a build and vet of
-# every tag set.
+# every tag set with the coverage check. The check reads the private plan, so it
+# runs here, beside Go only, and not in the static job with its JavaScript.
 
 on:
   workflow_call:
+    secrets:
+      V2_PLAN_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -49,6 +53,10 @@ jobs:
     name: build and vet
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      HAS_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN != '' }}
+      # A fork gets no secrets. Every other run must have the token.
+      FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -66,3 +74,33 @@ jobs:
             go vet -tags="$tags" ./...
             echo "::endgroup::"
           done
+
+      # After the build, so that nothing of the plan is on disk while it runs.
+      - name: Check out the coverage matrices
+        if: ${{ env.HAS_PLAN_TOKEN == 'true' }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: strait-dev/strait-v2-plan
+          token: ${{ secrets.V2_PLAN_TOKEN }}
+          path: .v2-plan
+          # .github holds the CODEOWNERS the check reads.
+          sparse-checkout: |
+            .github
+            coverage
+            v2
+          persist-credentials: false
+
+      # -redact: the log is public and the plan is not.
+      - name: Check the coverage matrices against the tests
+        working-directory: apps/strait
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_PLAN_TOKEN" != true ]]; then
+            if [[ "$FROM_FORK" == true ]]; then
+              echo "::warning::coveragecheck did not run: a fork gets no V2_PLAN_TOKEN"
+              exit 0
+            fi
+            echo "::error::coveragecheck needs the V2_PLAN_TOKEN secret"
+            exit 1
+          fi
+          go run ./cmd/coveragecheck -redact -coverage ../../.v2-plan/coverage -src .

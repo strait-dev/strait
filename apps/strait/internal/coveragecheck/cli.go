@@ -23,6 +23,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var opts Options
 	var skip string
+	var redact bool
 	maxShown := defaultShown
 	fs.StringVar(&opts.CoverageDir, "coverage", "", "directory with the coverage matrices (required)")
 	fs.StringVar(&opts.SrcDir, "src", "", "Go module root that Test column paths are relative to, apps/strait (required)")
@@ -31,6 +32,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&skip, "skip", "", "comma-separated rule names to ignore: "+strings.Join(Rules, ", "))
 	fs.StringVar(&opts.PhaseEnd, "phase-end", "", "phase that is closing: also fail on its missing and partial rows, and on those of earlier phases")
 	fs.IntVar(&maxShown, "max", defaultShown, "number of problems to print (0 prints all; -phase-end prints all unless -max is set)")
+	fs.BoolVar(&redact, "redact", false, "print the rule, row ID and place of each problem only, for a log that must not quote the private plan")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -47,7 +49,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if opts.CoverageDir == "" || opts.SrcDir == "" {
-		fmt.Fprintln(stderr, "usage: coveragecheck -coverage <dir> -src <apps/strait> [-questions file] [-codeowners file] [-skip rules] [-phase-end phase]")
+		fmt.Fprintln(stderr, "usage: coveragecheck -coverage <dir> -src <apps/strait> [-questions file] [-codeowners file] [-skip rules] [-phase-end phase] [-redact]")
 		return 2
 	}
 	if skip != "" {
@@ -73,6 +75,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		shown = shown[:maxShown]
 	}
 	for _, p := range shown {
+		if redact {
+			fmt.Fprintln(stdout, p.redacted())
+			continue
+		}
 		fmt.Fprintln(stdout, p)
 	}
 	if hidden := len(res.Problems) - len(shown); hidden > 0 {

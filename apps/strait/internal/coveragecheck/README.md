@@ -3,8 +3,9 @@
 The coverage check. It reads the coverage matrices of the Strait v2 plan (one markdown file
 per module, plus an index) and the Go tests in this repository, and fails when a matrix
 contradicts itself, its index, or the tests. It replaces the port ledger. Nothing in the
-server imports it; the `cmd/coveragecheck` command runs it, and the plan repo's CI job
-`coverage.yml` calls that command with the plan checkout and this repo side by side.
+server imports it; the `cmd/coveragecheck` command runs it. This repository's `build and vet` job
+and the plan repo's CI job `coverage.yml` call that command with the plan checkout and this repo
+side by side.
 
 ## Interface
 
@@ -15,8 +16,10 @@ server imports it; the `cmd/coveragecheck` command runs it, and the plan repo's 
 - `Problem{Rule, File, Line, Row, Message}`; `Problem.String()` prints
   `file:line [rule] row: message`. The rule names are the `Rule*` constants, listed in `Rules`.
 - `Run(args, stdout, stderr) int`: the command. Flags: `-coverage`, `-src`, `-questions`,
-  `-codeowners`, `-skip rule,rule`, `-phase-end phase`, `-max N` (default 20, 0 prints every
-  problem; with `-phase-end` the default is every problem). Exit 0
+  `-codeowners`, `-skip rule,rule`, `-phase-end phase`, `-redact`, `-max N` (default 20, 0 prints
+  every problem; with `-phase-end` the default is every problem). `-redact` prints each problem as
+  `file:line [rule] row` without its message, which can quote a matrix cell; CI uses it because the
+  plan is private and the log is not. Exit 0
   when clean, 1 when any check fails or the coverage directory cannot be read, 2 for a bad
   command line. It prints the first 20 problems, a line of problem counts per rule, and a
   summary line.

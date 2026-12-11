@@ -154,13 +154,14 @@ jobs:
     with:
       checks: ${{ toJSON(fromJSON(needs.plan.outputs.plan).checks) }}
     secrets:
-      V2_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN }}
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
 
   go-lint:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.plan).run['go-lint'] }}
     uses: $/.github/workflows/lint.yml
+    secrets:
+      V2_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN }} # coveragecheck
 
   go-security:
     needs: plan

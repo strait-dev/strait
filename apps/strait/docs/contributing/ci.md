@@ -44,12 +44,12 @@ with warm caches. A pull request skips the ones whose files it does not touch.
 |---|---|---|
 | `static checks` | gitleaks, commitlint | anything |
 | | actionlint, zizmor | `.github/` |
-| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, OpenAPI parity, buf lint, nilaway, `coveragecheck` | Go inputs: `apps/strait`, `packages/configs`, compose and env files |
+| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split, OpenAPI parity, buf lint, nilaway | Go inputs: `apps/strait`, `packages/configs`, compose and env files |
 | | docs lint, README check | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |
 | | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
 | | `docker compose config` | compose files and their env examples |
 | `golangci-lint` | the whole module, then the packages the `crash` tag changes | Go inputs |
-| `build and vet` | `go build` and `go vet` for every tag set | Go inputs |
+| `build and vet` | `go build` and `go vet` for every tag set, then `coveragecheck` against the private plan, printing no matrix text | Go inputs |
 | `security` | govulncheck, gosec, license check | Go inputs |
 | `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
 
@@ -160,7 +160,8 @@ These live on GitHub, not in the repository.
   Actions.
 - The labels `ci:test`, `ci:integration`, `ci:e2e`, `ci:crash`, `ci:load`, and `ci:full` exist.
 - `V2_PLAN_TOKEN` is a token that can read the private plan repository, for `coveragecheck`.
-  Without it, and on a pull request from a fork, the check warns and passes.
+  Without it `build and vet` fails, except on a pull request from a fork, which gets no secrets and
+  only warns.
 - `TURBO_TOKEN`, with the variables `TURBO_TEAM` and `TURBO_API`, turns on the Turbo remote cache.
 
 ## Check a workflow change

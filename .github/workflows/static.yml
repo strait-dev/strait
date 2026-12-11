@@ -12,8 +12,6 @@ on:
         type: string
         required: true
     secrets:
-      V2_PLAN_TOKEN:
-        required: false
       TURBO_TOKEN:
         required: false
 
@@ -30,9 +28,6 @@ jobs:
       pull-requests: read # commitlint
       actions: read # zizmor's online audits
     env:
-      # The coverage matrices live in the private plan repository. A fork gets no
-      # secrets, and a repository without the token cannot run the check.
-      HAS_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN != '' }}
       # Turbo remote cache. Turbo auto-detects Turbo Cloud when TURBO_TOKEN and
       # TURBO_TEAM are set; TURBO_API lets you point at a self-hosted cache. When
       # none are configured, turbo falls back to the local filesystem cache.
@@ -67,20 +62,6 @@ jobs:
         with:
           path: ~/.local/bin/gitleaks
           key: gitleaks-${{ runner.os }}-${{ hashFiles('.github/scripts/gitleaks.sh') }}
-
-      - name: Check out the coverage matrices
-        if: ${{ fromJSON(inputs.checks).go && env.HAS_PLAN_TOKEN == 'true' }}
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          repository: strait-dev/strait-v2-plan
-          token: ${{ secrets.V2_PLAN_TOKEN }}
-          path: .v2-plan
-          # .github holds the CODEOWNERS the check reads.
-          sparse-checkout: |
-            .github
-            coverage
-            v2
-          persist-credentials: false
 
       - name: Run the checks
         env:
@@ -134,13 +115,6 @@ jobs:
               # that rules it out.
               "nilaway=cd apps/strait && go run go.uber.org/nilaway/cmd/nilaway@v0.0.0-20261207123437-be94db5d41cc -include-pkgs=strait -test=false ./..."
             )
-            if [[ "$HAS_PLAN_TOKEN" == true ]]; then
-              # Outside the workspace, where no other check reads it.
-              mv .v2-plan "$RUNNER_TEMP/v2-plan"
-              checks+=("coverage=cd apps/strait && go run ./cmd/coveragecheck -coverage $RUNNER_TEMP/v2-plan/coverage -src .")
-            else
-              echo "::warning::coveragecheck did not run, the V2_PLAN_TOKEN secret is not available to this run"
-            fi
           fi
           if want docs; then
             checks+=(

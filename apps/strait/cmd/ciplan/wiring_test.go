@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v4"
 )
 
 // The tests here hold the workflows to what the planner and the gate assume.
@@ -290,4 +292,61 @@ func TestTheStaticChecksRunNilaway_TOOL113(t *testing.T) {
 	// A pinned version over the product code, and a finding fails the job.
 	assert.Regexp(t, `"nilaway=cd apps/strait && go run go\.uber\.org/nilaway/cmd/nilaway@v\S+ -include-pkgs=strait -test=false .*\./\.\.\."`, jobs["static"])
 	assert.NotContains(t, jobs["static"], "continue-on-error")
+}
+
+func TestTheCoverageCheckKeepsThePlanPrivate(t *testing.T) {
+	t.Parallel()
+	lint := repoFile(t, ".github/workflows/lint.yml")
+
+	t.Run("TOOL-152 only the build and vet job checks the plan out", func(t *testing.T) {
+		t.Parallel()
+		for name, workflow := range workflows(t) {
+			if name != "lint.yml" {
+				assert.NotContains(t, workflow, "strait-v2-plan", name)
+			}
+		}
+		jobs := jobBlocks(t, lint)
+		assert.NotContains(t, jobs["golangci"], "strait-v2-plan")
+		assert.Contains(t, jobs["build"], "go run ./cmd/coveragecheck -redact ")
+		assert.NotContains(t, jobs["build"], "setup-js")
+		assert.Contains(t, repoFile(t, ".github/workflows/ci.yml"), "V2_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN }} # coveragecheck\n")
+		assert.Contains(t, jobs["build"], "FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}")
+	})
+
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name string `yaml:"name"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(lint), &workflow))
+	var step string
+	for _, s := range workflow.Jobs["build"].Steps {
+		if strings.Contains(s.Run, "coveragecheck") {
+			step = s.Run
+		}
+	}
+	require.NotEmpty(t, step)
+	run := func(t *testing.T, fork string) (string, error) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "bash", "-c", step)
+		cmd.Env = append(os.Environ(), "HAS_PLAN_TOKEN=false", "FROM_FORK="+fork)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	t.Run("TOOL-152 a run of the repository without the token fails, the release one too", func(t *testing.T) {
+		t.Parallel()
+		out, err := run(t, "false")
+		require.Error(t, err)
+		assert.Contains(t, out, "::error::coveragecheck needs the V2_PLAN_TOKEN secret")
+	})
+	t.Run("TOOL-152 a fork without the token warns", func(t *testing.T) {
+		t.Parallel()
+		out, err := run(t, "true")
+		require.NoError(t, err, out)
+		assert.Contains(t, out, "::warning::coveragecheck did not run")
+	})
 }
