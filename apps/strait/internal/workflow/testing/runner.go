@@ -33,7 +33,7 @@ func evaluateAssertion(a Assertion, stepStatuses map[string]string, workflowStat
 	// Workflow-level status assertion.
 	if a.WorkflowStatus != "" {
 		return AssertionResult{
-			Description: fmt.Sprintf("workflow_status == %s", a.WorkflowStatus),
+			Description: "workflow_status == " + a.WorkflowStatus,
 			Passed:      workflowStatus == a.WorkflowStatus,
 			Expected:    a.WorkflowStatus,
 			Actual:      workflowStatus,
@@ -82,7 +82,7 @@ func evaluateAssertion(a Assertion, stepStatuses map[string]string, workflowStat
 			}
 		}
 		return AssertionResult{
-			Description: fmt.Sprintf("duration < %s", a.DurationUnder),
+			Description: "duration < " + a.DurationUnder,
 			Passed:      totalDuration < dur,
 			Expected:    a.DurationUnder,
 			Actual:      totalDuration.String(),

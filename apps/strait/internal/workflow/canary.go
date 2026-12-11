@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"time"
@@ -117,10 +118,10 @@ func EvaluateHealth(health CanaryHealthCheck, config *AutoPromoteConfig) CanaryD
 // ValidateCanaryRequest validates a canary deployment creation request.
 func ValidateCanaryRequest(workflowID string, sourceVersion, targetVersion, trafficPct int) error {
 	if workflowID == "" {
-		return fmt.Errorf("workflow_id is required")
+		return errors.New("workflow_id is required")
 	}
 	if sourceVersion == targetVersion {
-		return fmt.Errorf("source and target versions must be different")
+		return errors.New("source and target versions must be different")
 	}
 	if trafficPct < 0 || trafficPct > 100 {
 		return fmt.Errorf("traffic_pct must be between 0 and 100, got %d", trafficPct)

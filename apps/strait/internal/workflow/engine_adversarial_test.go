@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -439,7 +440,7 @@ func TestSnapshotEnforcement_ConcurrentUpdate(t *testing.T) {
 	snapshotStore := &snapshotTrackingEngineStore{
 		mockEngineStore: ms,
 		getOrCreateWorkflowSnapshotFn: func(_ context.Context, _ *domain.Workflow, _ []domain.WorkflowStep) (*domain.WorkflowSnapshot, error) {
-			return nil, fmt.Errorf("concurrent modification: version changed")
+			return nil, errors.New("concurrent modification: version changed")
 		},
 	}
 

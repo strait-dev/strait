@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -210,7 +211,7 @@ func descendants(dependents map[string][]string, ref string) []string {
 // - No cycle.
 func ValidateDAG(steps []domain.WorkflowStep) error {
 	if len(steps) == 0 {
-		return fmt.Errorf("workflow must have at least one step")
+		return errors.New("workflow must have at least one step")
 	}
 
 	listed := make(map[string]struct{}, len(steps))

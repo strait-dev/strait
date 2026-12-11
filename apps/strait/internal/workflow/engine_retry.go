@@ -320,7 +320,7 @@ func applyStepOverridesFiltered(steps []domain.WorkflowStep, overrides []domain.
 	}
 
 	if len(filtered) == 0 {
-		return nil, fmt.Errorf("all steps disabled by overrides")
+		return nil, errors.New("all steps disabled by overrides")
 	}
 
 	return filtered, nil
@@ -328,7 +328,7 @@ func applyStepOverridesFiltered(steps []domain.WorkflowStep, overrides []domain.
 
 func applySingleDisabledStepOverride(steps []domain.WorkflowStep, disabledRef string) ([]domain.WorkflowStep, error) {
 	if len(steps) == 1 && steps[0].StepRef == disabledRef {
-		return nil, fmt.Errorf("all steps disabled by overrides")
+		return nil, errors.New("all steps disabled by overrides")
 	}
 
 	disabledIdx := -1

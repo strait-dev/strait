@@ -2,6 +2,7 @@ package testing
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -9,7 +10,7 @@ import (
 // ParseTestSuiteJSON parses a test suite from JSON bytes.
 func ParseTestSuiteJSON(data []byte) (*TestSuite, error) {
 	if len(data) == 0 {
-		return nil, fmt.Errorf("empty test suite data")
+		return nil, errors.New("empty test suite data")
 	}
 
 	var suite TestSuite

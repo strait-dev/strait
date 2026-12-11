@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -163,7 +164,7 @@ func evaluateStepStatusCondition(cond gjson.Result, stepStatuses map[string]doma
 
 	stepRef := stepRefValue.Str
 	if stepRef == "" {
-		return false, fmt.Errorf("step_ref is required for step_status condition")
+		return false, errors.New("step_ref is required for step_status condition")
 	}
 	actualStatus, found := stepStatuses[stepRef]
 	if !found {
@@ -185,7 +186,7 @@ func evaluateStepStatusInCondition(cond gjson.Result, stepStatuses map[string]do
 
 	stepRef := stepRefValue.Str
 	if stepRef == "" {
-		return false, fmt.Errorf("step_ref is required for step_status_in condition")
+		return false, errors.New("step_ref is required for step_status_in condition")
 	}
 	actualStatus, found := stepStatuses[stepRef]
 	if !found {
@@ -216,7 +217,7 @@ func evaluateStepStatusInCondition(cond gjson.Result, stepStatuses map[string]do
 func evaluateNotCondition(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
 	nested := cond.Get("condition")
 	if !nested.Exists() {
-		return false, fmt.Errorf("condition is required for not condition")
+		return false, errors.New("condition is required for not condition")
 	}
 	ok, err := evaluateConditionResult(nested, stepStatuses)
 	if err != nil {
@@ -325,7 +326,7 @@ func evaluateNumericCondition(condType string, left, right any) (bool, error) {
 	lf, lok := asFloat(left)
 	rf, rok := asFloat(right)
 	if !lok || !rok {
-		return false, fmt.Errorf("numeric comparison requires numeric left/right")
+		return false, errors.New("numeric comparison requires numeric left/right")
 	}
 	switch condType {
 	case "gt":
@@ -342,7 +343,7 @@ func evaluateNumericCondition(condType string, left, right any) (bool, error) {
 func evaluateInCondition(left, right any) (bool, error) {
 	items, ok := right.([]any)
 	if !ok {
-		return false, fmt.Errorf("in requires right operand array")
+		return false, errors.New("in requires right operand array")
 	}
 	needle := fmt.Sprint(left)
 	for _, item := range items {

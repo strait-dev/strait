@@ -911,7 +911,7 @@ type snapshotFailStore struct {
 }
 
 func (s *snapshotFailStore) GetOrCreateWorkflowSnapshot(_ context.Context, _ *domain.Workflow, _ []domain.WorkflowStep) (*domain.WorkflowSnapshot, error) {
-	return nil, fmt.Errorf("database connection failed")
+	return nil, errors.New("database connection failed")
 }
 
 func TestTriggerWorkflow_NestingDepthExceeded(t *testing.T) {
@@ -4752,7 +4752,7 @@ func TestRetryWorkflowRun(t *testing.T) {
 		t.Parallel()
 		ms := &mockEngineStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return nil, fmt.Errorf("database connection error")
+				return nil, errors.New("database connection error")
 			},
 		}
 		engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())

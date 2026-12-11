@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -77,7 +78,7 @@ func undoOrder(steps []domain.WorkflowStep) []int {
 // ValidateCompensationRequest checks that a workflow run is eligible for compensation.
 func ValidateCompensationRequest(run *domain.WorkflowRun) error {
 	if run == nil {
-		return fmt.Errorf("workflow run is nil")
+		return errors.New("workflow run is nil")
 	}
 
 	switch run.Status {

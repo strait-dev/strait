@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"strait/internal/domain"
@@ -84,10 +85,10 @@ func SimulateWorkflow(
 	costEstimates map[string]int64,
 ) (*SimulationResult, error) {
 	if req == nil {
-		return nil, fmt.Errorf("simulation request is nil")
+		return nil, errors.New("simulation request is nil")
 	}
 	if len(steps) == 0 {
-		return nil, fmt.Errorf("workflow has no steps")
+		return nil, errors.New("workflow has no steps")
 	}
 
 	graph := newStepGraph(steps)
@@ -233,7 +234,7 @@ func buildSimulationDAG(steps []domain.WorkflowStep, groups []int) SimulationDAG
 // ValidateSimulateRequest checks that a simulation request is valid.
 func ValidateSimulateRequest(req *SimulateRequest, steps []domain.WorkflowStep) error {
 	if req == nil {
-		return fmt.Errorf("request is nil")
+		return errors.New("request is nil")
 	}
 
 	switch req.Mode {

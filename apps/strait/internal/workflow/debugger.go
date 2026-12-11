@@ -2,7 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"time"
 
 	"strait/internal/domain"
@@ -80,7 +80,7 @@ func BuildDebugView(
 	stepCosts map[string]int64,
 ) (*DebugView, error) {
 	if wfRun == nil {
-		return nil, fmt.Errorf("workflow run is nil")
+		return nil, errors.New("workflow run is nil")
 	}
 
 	stepMap := make(map[string]*domain.WorkflowStep, len(steps))

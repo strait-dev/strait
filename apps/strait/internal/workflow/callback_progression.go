@@ -282,7 +282,7 @@ func aggregateChildStepOutputs(childStepRuns []domain.WorkflowStepRun) json.RawM
 }
 
 func appendJSONKey(dst []byte, key string) []byte {
-	for i := 0; i < len(key); i++ {
+	for i := range len(key) {
 		c := key[i]
 		if c < 0x20 || c == '\\' || c == '"' || c >= utf8.RuneSelf {
 			quoted, _ := json.Marshal(key) // a string always marshals

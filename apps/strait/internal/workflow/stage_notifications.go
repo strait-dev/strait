@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -137,13 +138,13 @@ func (n *StageNotifier) NotifyStepTransition(
 func parseStageNotificationConfig(raw []byte) (domain.StageNotificationConfig, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return domain.StageNotificationConfig{}, fmt.Errorf("empty stage notification config")
+		return domain.StageNotificationConfig{}, errors.New("empty stage notification config")
 	}
 	if bytes.Equal(trimmed, []byte("null")) {
 		return domain.StageNotificationConfig{}, nil
 	}
 	if trimmed[0] != '{' || !gjson.ValidBytes(trimmed) {
-		return domain.StageNotificationConfig{}, fmt.Errorf("invalid stage notification config")
+		return domain.StageNotificationConfig{}, errors.New("invalid stage notification config")
 	}
 
 	onComplete, err := stageNotificationBool(trimmed, "on_complete")
