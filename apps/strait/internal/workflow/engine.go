@@ -30,7 +30,6 @@ type WorkflowEngine struct {
 	logger          *slog.Logger
 	maxNestingDepth int
 	metrics         *telemetry.Metrics
-	runInTx         func(ctx context.Context, fn func(s EngineStore) error) error
 	stepsCache      *DefinitionCache
 	// effects and unbound are set on the copy that writes inside a step transition.
 	effects *effects
@@ -57,6 +56,7 @@ type EngineStore interface {
 	ListStepRunsByWorkflowRunScoped(ctx context.Context, scope store.TenantScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	GetWorkflowRunsByParentScoped(ctx context.Context, scope store.ProjectScope, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
 	GetOrCreateWorkflowSnapshot(ctx context.Context, wf *domain.Workflow, steps []domain.WorkflowStep) (*domain.WorkflowSnapshot, error)
+	GetWorkflowSnapshotScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowSnapshot, error)
 	CopyRunState(ctx context.Context, fromRunID, toRunID string) error
 	GetJobCostEstimateScoped(ctx context.Context, scope store.ProjectScope, jobID string) (*domain.JobCostEstimate, error)
 	ListEnabledNotificationChannelsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.NotificationChannel, error)
@@ -104,16 +104,12 @@ func NewWorkflowEngine(store EngineStore, queue EngineQueue, logger *slog.Logger
 		logger = slog.Default()
 	}
 
-	e := &WorkflowEngine{
+	return &WorkflowEngine{
 		store:           store,
 		queue:           queue,
 		logger:          logger,
 		maxNestingDepth: DefaultMaxNestingDepth,
 	}
-	e.runInTx = func(_ context.Context, fn func(s EngineStore) error) error {
-		return fn(e.store)
-	}
-	return e
 }
 
 func (e *WorkflowEngine) WithMetrics(m *telemetry.Metrics) *WorkflowEngine {
@@ -143,13 +139,6 @@ func (e *WorkflowEngine) recordEventTriggerCreated(ctx context.Context, trigger 
 		attribute.String("project_id", trigger.ProjectID),
 		attribute.String("trigger_type", trigger.TriggerType),
 	))
-}
-
-// WithRunInTx overrides the default pass-through transaction runner.
-// The provided function must call fn with a transactional EngineStore.
-func (e *WorkflowEngine) WithRunInTx(fn func(ctx context.Context, fn func(s EngineStore) error) error) *WorkflowEngine {
-	e.runInTx = fn
-	return e
 }
 
 // WithMaxNestingDepth overrides the default sub-workflow nesting depth limit.

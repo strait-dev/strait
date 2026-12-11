@@ -187,6 +187,10 @@ func (m *mockEngineStore) GetOrCreateWorkflowSnapshot(_ context.Context, _ *doma
 	return &domain.WorkflowSnapshot{ID: "snap-test"}, nil
 }
 
+func (m *mockEngineStore) GetWorkflowSnapshotScoped(_ context.Context, _ store.ProjectScope, _ string) (*domain.WorkflowSnapshot, error) {
+	return nil, store.ErrWorkflowSnapshotNotFound
+}
+
 func (m *mockEngineStore) CopyRunState(_ context.Context, _, _ string) error {
 	return nil
 }
@@ -4835,41 +4839,6 @@ func TestRetryWorkflowRun(t *testing.T) {
 		assert.Contains(
 			t, err.Error(), "database connection error",
 		)
-	})
-
-	t.Run("retry returns transaction error", func(t *testing.T) {
-		t.Parallel()
-		txErr := errors.New("transaction failed")
-		ms := &mockEngineStore{
-			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-				return &domain.WorkflowRun{
-					ID:              id,
-					WorkflowID:      "wf-1",
-					ProjectID:       "proj-1",
-					Status:          domain.WfStatusFailed,
-					WorkflowVersion: 1,
-				}, nil
-			},
-			getWorkflowFn: func(_ context.Context, _ string) (*domain.Workflow, error) {
-				return &domain.Workflow{ID: "wf-1", ProjectID: "proj-1", Enabled: true, Version: 1}, nil
-			},
-			listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
-				return []domain.WorkflowStep{{ID: "step-a", JobID: "job-a", StepRef: "a"}}, nil
-			},
-			listStepRunsByWorkflowRunFn: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
-				return []domain.WorkflowStepRun{{ID: "orig-sr-a", StepRef: "a", Status: domain.StepFailed}}, nil
-			},
-		}
-		engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default()).WithRunInTx(
-			func(context.Context, func(EngineStore) error) error {
-				return txErr
-			},
-		)
-
-		run, err := engine.RetryWorkflowRun(context.Background(), "orig-run")
-		require.Error(t, err)
-		assert.Nil(t, run)
-		assert.ErrorIs(t, err, txErr)
 	})
 
 	t.Run("retry with fan-out DAG: a->{b,c} where c failed", func(t *testing.T) {

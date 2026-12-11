@@ -3,13 +3,17 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 )
 
@@ -18,77 +22,108 @@ type retryReadyStep struct {
 	step    *domain.WorkflowStep
 }
 
-func (e *WorkflowEngine) buildRetryStepRuns(
-	ctx context.Context,
-	store EngineStore,
-	wfRun *domain.WorkflowRun,
+// retryStepRuns builds the step runs of a retry: the steps that completed in the
+// original run keep their output and the others start over. ready holds those
+// that need no step still to run.
+func retryStepRuns(
+	workflowRunID string,
 	steps []domain.WorkflowStep,
-	origStepRunByRef map[string]domain.WorkflowStepRun,
-	completedRefs map[string]struct{},
+	completed map[string]domain.WorkflowStepRun,
 	now time.Time,
-) ([]retryReadyStep, error) {
-	roots := make([]retryReadyStep, 0)
-
+) (stepRuns []domain.WorkflowStepRun, ready []retryReadyStep) {
+	stepRuns = make([]domain.WorkflowStepRun, len(steps))
 	for i := range steps {
 		step := &steps[i]
-		origSR, wasInOriginal := origStepRunByRef[step.StepRef]
-		_, wasCompleted := completedRefs[step.StepRef]
-
-		if wasInOriginal && wasCompleted {
-			// Pre-complete: copy output from original run.
-			finished := now
-			sr := &domain.WorkflowStepRun{
-				WorkflowRunID:  wfRun.ID,
-				WorkflowStepID: step.ID,
-				StepRef:        step.StepRef,
-				Status:         domain.StepCompleted,
-				DepsCompleted:  len(step.DependsOn),
-				DepsRequired:   len(step.DependsOn),
-				Output:         cloneRaw(origSR.Output),
-				StartedAt:      &finished,
-				FinishedAt:     &finished,
-				Counted:        true,
-			}
-			if err := store.CreateWorkflowStepRun(ctx, sr); err != nil {
-				return nil, fmt.Errorf("create pre-completed step run %s: %w", step.StepRef, err)
-			}
-			continue
-		}
-
-		// Fresh step run.
-		sr := &domain.WorkflowStepRun{
-			WorkflowRunID:  wfRun.ID,
+		sr := &stepRuns[i]
+		*sr = domain.WorkflowStepRun{
+			ID:             uuid.Must(uuid.NewV7()).String(),
+			WorkflowRunID:  workflowRunID,
 			WorkflowStepID: step.ID,
 			StepRef:        step.StepRef,
-			DepsCompleted:  0,
 			DepsRequired:   len(step.DependsOn),
+		}
+
+		if original, ok := completed[step.StepRef]; ok {
+			finished := now
+			sr.Status = domain.StepCompleted
+			sr.DepsCompleted = len(step.DependsOn)
+			sr.Output = cloneRaw(original.Output)
+			sr.StartedAt, sr.FinishedAt = &finished, &finished
+			sr.Counted = true
+			continue
 		}
 
 		// The pre-completed parents already count.
 		for _, dep := range step.DependsOn {
-			if _, ok := completedRefs[dep]; ok {
+			if _, ok := completed[dep]; ok {
 				sr.DepsCompleted++
 			}
 		}
-
 		if sr.DepsCompleted == len(step.DependsOn) {
 			sr.Status = domain.StepPending
-			roots = append(roots, retryReadyStep{stepRun: sr, step: step})
+			ready = append(ready, retryReadyStep{stepRun: sr, step: step})
 		} else {
 			sr.Status = domain.StepWaiting
 		}
+	}
+	return stepRuns, ready
+}
 
-		if err := store.CreateWorkflowStepRun(ctx, sr); err != nil {
-			return nil, fmt.Errorf("create step run %s: %w", step.StepRef, err)
+// retryDefinition returns the steps the original run executed and the snapshot
+// that holds them. A snapshot leaves out the steps the trigger disabled; a run
+// without one executed its version.
+func (e *WorkflowEngine) retryDefinition(
+	ctx context.Context,
+	scope store.ProjectScope,
+	original *domain.WorkflowRun,
+) ([]domain.WorkflowStep, string, error) {
+	if original.WorkflowSnapshotID != "" {
+		snapshot, err := e.store.GetWorkflowSnapshotScoped(ctx, scope, original.WorkflowSnapshotID)
+		switch {
+		case errors.Is(err, store.ErrWorkflowSnapshotNotFound):
+		case err != nil:
+			return nil, "", fmt.Errorf("get workflow snapshot: %w", err)
+		default:
+			parsed, err := store.ParseSnapshotDefinition(snapshot.Definition)
+			if err != nil {
+				return nil, "", fmt.Errorf("parse workflow snapshot: %w", err)
+			}
+			return parsed.Steps, snapshot.ID, nil
 		}
 	}
+	steps, err := e.listStepsByWorkflowVersion(ctx, original.ProjectID, original.WorkflowID, original.WorkflowVersion)
+	if err != nil {
+		return nil, "", fmt.Errorf("list workflow steps: %w", err)
+	}
+	return steps, "", nil
+}
 
-	return roots, nil
+// newRetryRun is a new run with the definition, tags, payload and trace of the
+// original. The run timeout is the workflow's current one.
+func newRetryRun(
+	ctx context.Context,
+	wf *domain.Workflow,
+	original *domain.WorkflowRun,
+	snapshotID string,
+) *domain.WorkflowRun {
+	then := *wf
+	then.Version = original.WorkflowVersion
+	then.VersionID = original.WorkflowVersionID
+	then.MaxParallelSteps = original.MaxParallelSteps
+	then.Tags = nil
+	run := newWorkflowRun(ctx, &then, original.WorkflowID, original.ProjectID, cloneRaw(original.Payload),
+		domain.TriggerRetry, "", "", &domain.WorkflowSnapshot{ID: snapshotID}, original.Tags)
+	run.RetryOfRunID = original.ID
+	if len(original.TraceContext) > 0 {
+		run.TraceContext = maps.Clone(original.TraceContext)
+	}
+	return run
 }
 
 // RetryWorkflowRun creates a new workflow run that replays from the first failed step.
 // Steps that completed successfully in the original run are copied as-is (pre-completed),
-// while the failed step and all downstream steps are re-executed from scratch.
+// while the failed step and all downstream steps are re-executed from scratch. The new
+// run, its step runs, their state and the first job runs are stored in one transaction.
 func (e *WorkflowEngine) RetryWorkflowRun(
 	ctx context.Context,
 	originalRunID string,
@@ -99,7 +134,6 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		"original_workflow_run_id": originalRunID,
 	})
 
-	// 1. Fetch the original workflow run.
 	origRun, err := e.store.GetWorkflowRun(ctx, originalRunID)
 	if err != nil {
 		return nil, fmt.Errorf("get original workflow run: %w", err)
@@ -111,7 +145,6 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		return nil, fmt.Errorf("cannot retry workflow run %s: status is %s (must be terminal)", originalRunID, origRun.Status)
 	}
 
-	// 2. Fetch the workflow definition.
 	scope, err := projectScopeOf(origRun.ProjectID)
 	if err != nil {
 		return nil, err
@@ -127,90 +160,64 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		return nil, fmt.Errorf("%w: %s", domain.ErrWorkflowDisabled, origRun.WorkflowID)
 	}
 
-	// 3. Get step definitions for the original version.
-	steps, err := e.listStepsByWorkflowVersion(ctx, origRun.ProjectID, origRun.WorkflowID, origRun.WorkflowVersion)
+	steps, snapshotID, err := e.retryDefinition(ctx, scope, origRun)
 	if err != nil {
-		return nil, fmt.Errorf("list workflow steps: %w", err)
+		return nil, err
 	}
 	if err := ValidateDAG(steps); err != nil {
 		return nil, fmt.Errorf("validate workflow dag: %w", err)
 	}
 
-	// 4. Get original step runs to determine which completed.
 	origStepRuns, err := e.store.ListStepRunsByWorkflowRunScoped(ctx, scope, originalRunID, 10000, nil)
 	if err != nil {
 		return nil, fmt.Errorf("list original step runs: %w", err)
 	}
-	origStepRunByRef := make(map[string]domain.WorkflowStepRun, len(origStepRuns))
-	for _, sr := range origStepRuns {
-		origStepRunByRef[sr.StepRef] = sr
-	}
-
-	// Build set of completed step refs from the original run.
-	completedRefs := make(map[string]struct{})
+	completed := make(map[string]domain.WorkflowStepRun, len(origStepRuns))
 	for _, sr := range origStepRuns {
 		if sr.Status == domain.StepCompleted {
-			completedRefs[sr.StepRef] = struct{}{}
+			completed[sr.StepRef] = sr
 		}
 	}
 
-	// 5-6. Create the retry workflow run and step runs inside a transaction.
-	wfRun := &domain.WorkflowRun{
-		WorkflowID:       origRun.WorkflowID,
-		ProjectID:        origRun.ProjectID,
-		Status:           domain.WfStatusPending,
-		TriggeredBy:      domain.TriggerRetry,
-		WorkflowVersion:  origRun.WorkflowVersion,
-		MaxParallelSteps: origRun.MaxParallelSteps,
-		Payload:          cloneRaw(origRun.Payload),
-		RetryOfRunID:     originalRunID,
-	}
-	if wf.TimeoutSecs > 0 {
-		expiresAt := time.Now().Add(time.Duration(wf.TimeoutSecs) * time.Second)
-		wfRun.ExpiresAt = &expiresAt
-	}
+	var wfRun *domain.WorkflowRun
+	var readyCount int
+	err = e.inTransition(ctx, func(ctx context.Context, e *WorkflowEngine) error {
+		now := time.Now()
+		wfRun = newRetryRun(ctx, wf, origRun, snapshotID)
+		stepRuns, ready := retryStepRuns(wfRun.ID, steps, completed, now)
+		readyCount = len(ready)
 
-	var roots []retryReadyStep
-	now := time.Now()
-	err = e.runInTx(ctx, func(txStore EngineStore) error {
 		// A retry is a new run, so it takes a place under the run limit.
-		if err := startWorkflowRun(ctx, txStore, wfRun, nil, now, wf.MaxConcurrentRuns); err != nil {
+		if err := startWorkflowRun(ctx, e.store, wfRun, stepRuns, now, wf.MaxConcurrentRuns); err != nil {
 			return fmt.Errorf("start retry workflow run: %w", err)
 		}
-		var buildErr error
-		roots, buildErr = e.buildRetryStepRuns(ctx, txStore, wfRun, steps, origStepRunByRef, completedRefs, now)
-		if buildErr != nil {
-			return buildErr
-		}
+		wfRun.Status = domain.WfStatusRunning
+		wfRun.StartedAt = &now
+		e.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, wfRun.ProjectID, 1) })
 
-		// Copy run state KV from completed job runs so downstream steps retain context.
-		for ref := range completedRefs {
-			origSR := origStepRunByRef[ref]
-			if origSR.JobRunID != "" {
-				_ = txStore.CopyRunState(ctx, origSR.JobRunID, wfRun.ID)
+		// The state the completed steps left behind goes with their output.
+		for _, sr := range origStepRuns {
+			if sr.Status != domain.StepCompleted || sr.JobRunID == "" {
+				continue
+			}
+			if err := e.store.CopyRunState(ctx, sr.JobRunID, wfRun.ID); err != nil {
+				return fmt.Errorf("copy run state of step %s: %w", sr.StepRef, err)
 			}
 		}
 
-		return nil
+		return e.startRetryReadySteps(ctx, wfRun, ready)
 	})
 	if err != nil {
 		return nil, err
 	}
-	wfRun.Status = domain.WfStatusRunning
-	wfRun.StartedAt = &now
+
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.state", "workflow retry started", map[string]any{
 		"workflow_id":              wfRun.WorkflowID,
 		"workflow_run_id":          wfRun.ID,
 		"project_id":               wfRun.ProjectID,
 		"original_workflow_run_id": originalRunID,
-		"root_count":               len(roots),
+		"root_count":               readyCount,
 	})
-
-	// 7. Start ready steps (same logic as TriggerWorkflow).
-	if err := e.startRetryReadySteps(ctx, wfRun, roots); err != nil {
-		return nil, err
-	}
-
 	return wfRun, nil
 }
 
