@@ -491,7 +491,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 // startExporter starts the analytics exporter on a context the shutdown signal does not end:
 // runs that finish during the drain still enqueue records, and the deferred Stop sends them.
-func startExporter(ctx context.Context, exporter interface{ Start(context.Context) }) {
+func startExporter(ctx context.Context, exporter interface{ Start(ctx context.Context) }) {
 	exporter.Start(context.WithoutCancel(ctx))
 }
 

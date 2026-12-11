@@ -7,20 +7,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 )
-
-// querier is the subset of pgxpool.Pool and pgx.Tx that the usage queries
-// use, so one helper serves both transactional and pool callers.
-type querier interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
 
 // CostDB is what the cost store reads and writes through: one pool, or the
 // scoped pools that follow the caller's context.
@@ -97,7 +88,7 @@ func (s *CostPGStore) RecordCostEvent(ctx context.Context, rec *CostRecord, idem
 // upsertCostRecord adds the record's cost to usage_daily: compute cost under compute_cost
 // and token cost under token_cost. The run count is not written here: runs are metered
 // once, when the run is created.
-func upsertCostRecord(ctx context.Context, q querier, rec *CostRecord) error {
+func upsertCostRecord(ctx context.Context, q DBTX, rec *CostRecord) error {
 	day := Day(rec.PeriodDate)
 	for _, row := range []struct {
 		meter  Meter
