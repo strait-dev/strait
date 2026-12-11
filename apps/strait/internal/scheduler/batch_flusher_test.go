@@ -329,7 +329,9 @@ func TestBatchFlusher_TransactionalIdempotencyConflictCommitsDrain(t *testing.T)
 	)
 }
 
-func TestBatchFlusher_EnqueueFailureDoesNotDeleteBufferedItems(t *testing.T) {
+// A batch is drained only in the transaction that writes its run: there is no
+// path that deletes the items apart from it.
+func TestBatchFlusher_DUR372_ARefusedEnqueueRollsTheDrainBack(t *testing.T) {
 	t.Parallel()
 
 	bs := &mockBatchStore{
@@ -350,6 +352,8 @@ func TestBatchFlusher_EnqueueFailureDoesNotDeleteBufferedItems(t *testing.T) {
 	}
 	flusher := NewBatchFlusher(bs, q, time.Second)
 	flusher.poll(context.Background())
+	require.True(t, bs.drainTxCalled)
+	require.True(t, bs.rolledBack)
 	require.Empty(t, bs.deletedItems)
 }
 
