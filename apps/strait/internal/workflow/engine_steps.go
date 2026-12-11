@@ -83,8 +83,8 @@ func (e *WorkflowEngine) startStep(
 			expiresAt := now.Add(time.Duration(step.ApprovalTimeoutSecs) * time.Second)
 			approval.ExpiresAt = &expiresAt
 		}
-		if err := e.markStepWaitingWithApproval(ctx, wfRun.ProjectID, stepRun.ID, now, approval, "set approval step waiting", "create workflow step approval"); err != nil {
-			return err
+		if err := e.store.MarkApprovalStepWaiting(ctx, stepRun.ID, now, approval); err != nil {
+			return fmt.Errorf("mark approval step waiting: %w", err)
 		}
 		e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
 
@@ -176,8 +176,8 @@ func (e *WorkflowEngine) startStep(
 				RequestedAt:       now,
 				ExpiresAt:         &expiresAt,
 			}
-			if err := e.markStepWaitingWithApproval(ctx, wfRun.ProjectID, stepRun.ID, now, approval, "set cost gate step waiting", "create cost gate approval"); err != nil {
-				return err
+			if err := e.store.MarkApprovalStepWaiting(ctx, stepRun.ID, now, approval); err != nil {
+				return fmt.Errorf("mark cost gate step waiting: %w", err)
 			}
 			e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
 
@@ -361,11 +361,10 @@ func (e *WorkflowEngine) markStarted(ctx context.Context, starts []jobStepStart,
 // Inside one it runs on a savepoint, because a failed statement aborts the
 // transaction.
 func (e *WorkflowEngine) attempt(ctx context.Context, fn func(context.Context, EngineStore) error) error {
-	db, ok := e.store.(transactor)
-	if !ok || e.effects == nil {
+	if e.effects == nil {
 		return fn(ctx, e.store)
 	}
-	return db.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
+	return e.store.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
 		return fn(ctx, q)
 	})
 }
@@ -384,28 +383,6 @@ func (e *WorkflowEngine) notifyApprovalRequested(
 	e.after(ctx, func(ctx context.Context) {
 		root.enqueueApprovalNotifications(ctx, wfRun.ProjectID, approval, stepRun, wfRun)
 	})
-}
-
-// stepApprovalWaiter is implemented by a store that can put a step in `waiting`
-// and create its approval row in one transaction.
-type stepApprovalWaiter interface {
-	MarkApprovalStepWaiting(ctx context.Context, stepRunID string, startedAt time.Time, approval *domain.WorkflowStepApproval) error
-}
-
-// markStepWaitingWithApproval makes a step wait and creates the approval it
-// waits for as one write. The status and the row never exist apart: a run that
-// waits on an approval always has the approval row a person can decide.
-func (e *WorkflowEngine) markStepWaitingWithApproval(ctx context.Context, projectID, stepRunID string, startedAt time.Time, approval *domain.WorkflowStepApproval, waitingErr, createErr string) error {
-	if waiter, ok := e.store.(stepApprovalWaiter); ok {
-		return waiter.MarkApprovalStepWaiting(ctx, stepRunID, startedAt, approval)
-	}
-	if err := e.setStepRunStatus(ctx, projectID, stepRunID, domain.StepWaiting, map[string]any{"started_at": startedAt}); err != nil {
-		return fmt.Errorf("%s: %w", waitingErr, err)
-	}
-	if err := e.store.CreateWorkflowStepApproval(ctx, approval); err != nil {
-		return fmt.Errorf("%s: %w", createErr, err)
-	}
-	return nil
 }
 
 // startSubWorkflowStep triggers a child workflow for a sub_workflow step.

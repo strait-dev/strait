@@ -19,23 +19,6 @@ import (
 // admission leaves waiting.
 const eventResumeChunk = 500
 
-// ErrEventBatchUnsupported reports a store that cannot receive many event waits at once. The caller
-// resumes the waits one at a time.
-var ErrEventBatchUnsupported = errors.New("store cannot receive event waits in a batch")
-
-// eventStepReceiver is a store that receives the event waits of many workflow steps in a fixed
-// number of statements.
-type eventStepReceiver interface {
-	ReceiveEventsAndCompleteSteps(
-		ctx context.Context,
-		scope storepkg.TenantScope,
-		waits []storepkg.EventStepWait,
-		payload json.RawMessage,
-		receivedAt time.Time,
-		sentBy string,
-	) ([]storepkg.EventStepWait, error)
-}
-
 // ReceiveEvents delivers payload to the event waits of workflow steps and moves their workflow runs
 // on, in transitions of at most eventResumeChunk waits. A transition marks its waits received,
 // completes their steps, counts the steps toward their dependents and creates the job runs that
@@ -62,9 +45,6 @@ func (s *StepCallback) ReceiveEvents(
 	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.ReceiveEvents")
 	defer span.End()
 
-	if _, ok := s.store.(eventStepReceiver); !ok {
-		return nil, ErrEventBatchUnsupported
-	}
 	received := make([]storepkg.EventStepWait, 0, len(waits))
 	size := eventResumeChunk
 	for start := 0; start < len(waits); {
@@ -97,11 +77,7 @@ func (s *StepCallback) receiveEventChunk(
 	receivedAt time.Time,
 	sentBy string,
 ) ([]storepkg.EventStepWait, error) {
-	receiver, ok := s.store.(eventStepReceiver)
-	if !ok {
-		return nil, ErrEventBatchUnsupported
-	}
-	done, err := receiver.ReceiveEventsAndCompleteSteps(ctx, scope, chunk, payload, receivedAt, sentBy)
+	done, err := s.store.ReceiveEventsAndCompleteSteps(ctx, scope, chunk, payload, receivedAt, sentBy)
 	if err != nil {
 		return nil, fmt.Errorf("receive event waits: %w", err)
 	}

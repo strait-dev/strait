@@ -14,7 +14,6 @@ import (
 	"strait/internal/eventfilter"
 	"strait/internal/queue"
 	"strait/internal/store"
-	"strait/internal/workflow"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel/attribute"
@@ -742,10 +741,7 @@ func (s *Server) receiveEventTriggers(
 		if len(stepWaits) > 0 {
 			done, err = batcher.ReceiveEvents(ctx, scope, stepWaits, payload, now, sentBy)
 		}
-		switch {
-		case errors.Is(err, workflow.ErrEventBatchUnsupported):
-			stepWaits = nil
-		case err != nil:
+		if err != nil {
 			logBatchReceiveFailure(ctx, err, len(stepWaits)-len(done))
 		}
 		for _, wait := range done {

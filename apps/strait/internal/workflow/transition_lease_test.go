@@ -17,6 +17,10 @@ type leaseRecordingQueue struct {
 
 func (q *leaseRecordingQueue) Enqueue(context.Context, *domain.JobRun) error { return nil }
 
+func (q *leaseRecordingQueue) RequeuePausedJobRuns(context.Context, string) (int64, error) {
+	return 0, nil
+}
+
 func (q *leaseRecordingQueue) PrepareLeasesFor(_ context.Context, ends map[string]int) {
 	q.prepared = append(q.prepared, ends)
 }
@@ -61,3 +65,7 @@ func TestStepCallback_PrepareLeases(t *testing.T) {
 type fakeQueueWithoutLeases struct{}
 
 func (*fakeQueueWithoutLeases) Enqueue(context.Context, *domain.JobRun) error { return nil }
+
+func (*fakeQueueWithoutLeases) RequeuePausedJobRuns(context.Context, string) (int64, error) {
+	return 0, nil
+}

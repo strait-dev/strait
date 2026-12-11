@@ -48,18 +48,10 @@ func retryAfter(attempts int, cause error) (failures int, delay time.Duration) {
 	return 1, retryDelay(attempts + 1)
 }
 
-// stepRetrier records that the transition of some steps has to run again.
-type stepRetrier interface {
-	RetryStepAdvances(ctx context.Context, stepRunIDs []string, failures int, cause string, delay time.Duration) error
-}
-
-var _ stepRetrier = (*store.Queries)(nil)
-
 // scheduleStepRetry records a transition that rolled back. Inside a transition
 // it does nothing: the transaction is lost and whoever owns it retries.
 func (s *StepCallback) scheduleStepRetry(ctx context.Context, stepRunIDs []string, cause error) {
-	retrier, ok := s.store.(stepRetrier)
-	if !ok || s.effects != nil {
+	if s.effects != nil {
 		return
 	}
 	failures, delay := retryAfter(0, cause)
@@ -69,7 +61,7 @@ func (s *StepCallback) scheduleStepRetry(ctx context.Context, stepRunIDs []strin
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retryRecordTimeout)
 	defer cancel()
-	if err := retrier.RetryStepAdvances(ctx, stepRunIDs, failures, cause.Error(), delay); err != nil {
+	if err := s.store.RetryStepAdvances(ctx, stepRunIDs, failures, cause.Error(), delay); err != nil {
 		// The repair sweep finds the step later.
 		s.logger.Error("failed to schedule a retry of a step transition", "step_run_ids", stepRunIDs, "error", err)
 	}

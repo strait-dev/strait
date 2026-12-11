@@ -104,19 +104,12 @@ func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep)
 	return skipped, nil
 }
 
-// workflowRunCompleter is a store that completes the finished workflow runs of a project in one
-// statement.
-type workflowRunCompleter interface {
-	CompleteFinishedWorkflowRuns(ctx context.Context, scope storepkg.ProjectScope, runs []storepkg.WorkflowRunHeld, finishedAt time.Time) ([]string, error)
-}
-
 // completeFinishedRuns completes the runs that have nothing left to do, a project at a time, and
 // returns the others for checkWorkflowCompletion: a run whose steps failed, a child run and a run
 // that moved on its own are decided the way a single run is. Closing one run is no cheaper this way,
 // so a single run takes the ordinary path.
 func (s *StepCallback) completeFinishedRuns(ctx context.Context, closing []*wfCtx) ([]*wfCtx, error) {
-	completer, ok := s.store.(workflowRunCompleter)
-	if !ok || len(closing) < 2 {
+	if len(closing) < 2 {
 		return closing, nil
 	}
 	var projects []string
@@ -140,7 +133,7 @@ func (s *StepCallback) completeFinishedRuns(ctx context.Context, closing []*wfCt
 		for i, wc := range group {
 			held[i] = storepkg.WorkflowRunHeld{ID: wc.run.ID, Status: wc.run.Status}
 		}
-		completed, err := completer.CompleteFinishedWorkflowRuns(ctx, scope, held, now)
+		completed, err := s.store.CompleteFinishedWorkflowRuns(ctx, scope, held, now)
 		if err != nil {
 			return nil, fmt.Errorf("complete finished workflow runs: %w", err)
 		}

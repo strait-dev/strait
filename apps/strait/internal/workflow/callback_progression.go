@@ -59,11 +59,11 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 	if err != nil {
 		return err
 	}
-	nonTerminalCount, failedStepRefs, err := s.workflowCompletionCounts(ctx, scope, workflowRunID)
+	summary, err := s.store.GetWorkflowStepCompletionSummaryScoped(ctx, scope, workflowRunID)
 	if err != nil {
-		return err
+		return fmt.Errorf("get workflow step completion summary: %w", err)
 	}
-	if nonTerminalCount > 0 {
+	if summary.NonTerminalCount > 0 {
 		return nil
 	}
 
@@ -79,7 +79,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 	wc.run = wfRun
 
 	now := time.Now()
-	if hasBlockingFailedStep(wc.steps, failedStepRefs) {
+	if hasBlockingFailedStep(wc.steps, summary.FailedStepRefs) {
 		if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, wfRun.Status, domain.WfStatusFailed, map[string]any{"finished_at": now}); err != nil {
 			return fmt.Errorf("mark workflow run failed: %w", err)
 		}
@@ -110,30 +110,6 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 		return s.propagateToParent(ctx, wfRun, stepRuns)
 	}
 	return nil
-}
-
-func (s *StepCallback) workflowCompletionCounts(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (int, []string, error) {
-	if summaryStore, ok := s.store.(interface {
-		GetWorkflowStepCompletionSummaryScoped(context.Context, storepkg.ProjectScope, string) (storepkg.WorkflowStepCompletionSummary, error)
-	}); ok {
-		summary, err := summaryStore.GetWorkflowStepCompletionSummaryScoped(ctx, scope, workflowRunID)
-		if err != nil {
-			return 0, nil, fmt.Errorf("get workflow step completion summary: %w", err)
-		}
-		return summary.NonTerminalCount, summary.FailedStepRefs, nil
-	}
-	nonTerminalCount, err := s.store.CountNonTerminalStepRunsScoped(ctx, scope, workflowRunID)
-	if err != nil {
-		return 0, nil, fmt.Errorf("count non-terminal step runs: %w", err)
-	}
-	if nonTerminalCount > 0 {
-		return nonTerminalCount, nil, nil
-	}
-	failedStepRefs, err := s.store.ListFailedStepRunRefsScoped(ctx, scope, workflowRunID)
-	if err != nil {
-		return 0, nil, fmt.Errorf("list failed step refs: %w", err)
-	}
-	return nonTerminalCount, failedStepRefs, nil
 }
 
 func hasBlockingFailedStep(steps []domain.WorkflowStep, failedStepRefs []string) bool {
@@ -592,7 +568,7 @@ func (s *StepCallback) ResumeWorkflowRun(ctx context.Context, workflowRunID stri
 		wc.run.Status = domain.WfStatusRunning
 
 		// The job runs the pause stopped go back on the queue.
-		if requeued, err = s.requeuePausedJobRuns(ctx, workflowRunID); err != nil {
+		if requeued, err = s.engine.queue.RequeuePausedJobRuns(ctx, workflowRunID); err != nil {
 			return fmt.Errorf("requeue paused job runs: %w", err)
 		}
 		if err := s.startAllReady(ctx, wc); err != nil {
@@ -650,15 +626,6 @@ func (s *StepCallback) ReconcileWorkflowRun(ctx context.Context, workflowRunID s
 		}
 		return s.checkWorkflowCompletion(ctx, workflowRunID, wc)
 	})
-}
-
-func (s *StepCallback) requeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {
-	if s.engine != nil {
-		if requeuer, ok := s.engine.queue.(pausedRunQueueRequeuer); ok {
-			return requeuer.RequeuePausedJobRuns(ctx, workflowRunID)
-		}
-	}
-	return s.store.RequeuePausedJobRuns(ctx, workflowRunID)
 }
 
 func effectiveResourceClass(v string) string {

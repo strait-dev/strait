@@ -36,15 +36,24 @@ type WorkflowEngine struct {
 	unbound *WorkflowEngine
 }
 
+// EngineStore is what starting a pipeline run and its steps needs. Every method
+// is required: a store that lacked one would skip a limit or split a write.
 type EngineStore interface {
+	transactor
+	// CreateWorkflowRunBootstrap stores a running pipeline run with its step runs
+	// and takes one of the maxRunning places, all in one transaction.
+	CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time, maxRunning int) error
+	// MarkApprovalStepWaiting makes a step wait and creates the approval it waits
+	// for as one write, so a person can always decide a run that waits.
+	MarkApprovalStepWaiting(ctx context.Context, stepRunID string, startedAt time.Time, approval *domain.WorkflowStepApproval) error
+	IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error)
+	GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
+	GetWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) (*domain.WorkflowVersion, error)
 	// GetWorkflow reads a workflow for a trigger that names no project.
 	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
 	GetWorkflowScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Workflow, error)
 	ListStepsByWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error)
 	CountRunningWorkflowRunsScoped(ctx context.Context, scope store.ProjectScope, workflowID string) (int, error)
-	CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error
-	CreateWorkflowStepRun(ctx context.Context, sr *domain.WorkflowStepRun) error
-	CreateWorkflowStepApproval(ctx context.Context, approval *domain.WorkflowStepApproval) error
 	CreateEventTrigger(ctx context.Context, trigger *domain.EventTrigger) error
 	UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	UpdateStepRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error
@@ -67,31 +76,14 @@ type EngineStore interface {
 
 type EngineQueue interface {
 	Enqueue(ctx context.Context, run *domain.JobRun) error
-}
-
-// The engine skips routing for a store without these, so the real one is checked here.
-var _ workflowCanaryStore = (*store.Queries)(nil)
-
-type workflowCanaryStore interface {
-	GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
-	GetWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) (*domain.WorkflowVersion, error)
+	// RequeuePausedJobRuns queues the paused job runs of a pipeline run again and
+	// publishes them as ready, which only the queue can do.
+	RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error)
 }
 
 // ErrProjectNotRunnable refuses a workflow run in a project that does not exist,
 // was deleted or is suspended.
 var ErrProjectNotRunnable = errors.New("project is not active for workflow execution")
-
-type projectExecutionStateStore interface {
-	IsProjectRunnable(ctx context.Context, scope store.ProjectScope) (bool, error)
-}
-
-type bootstrapStore interface {
-	CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time, maxRunning int) error
-}
-
-// The run limit holds only through bootstrapStore, so the real store must not
-// drop out of it unnoticed.
-var _ bootstrapStore = (*store.Queries)(nil)
 
 type rootStepStart struct {
 	stepRun *domain.WorkflowStepRun
@@ -397,18 +389,16 @@ func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, p
 	if wf.ProjectID != "" && projectID != wf.ProjectID {
 		return nil, "", false, fmt.Errorf("workflow %s does not belong to project %s", workflowID, projectID)
 	}
-	if projectChecker, ok := e.store.(projectExecutionStateStore); ok {
-		scope, err := store.NewProjectScope(projectID)
-		if err != nil {
-			return nil, "", false, fmt.Errorf("check workflow project execution state: %w", err)
-		}
-		runnable, err := projectChecker.IsProjectRunnable(ctx, scope)
-		if err != nil {
-			return nil, "", false, fmt.Errorf("check workflow project execution state: %w", err)
-		}
-		if !runnable {
-			return nil, "", false, fmt.Errorf("%w: %s", ErrProjectNotRunnable, projectID)
-		}
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, "", false, fmt.Errorf("check workflow project execution state: %w", err)
+	}
+	runnable, err := e.store.IsProjectRunnable(ctx, scope)
+	if err != nil {
+		return nil, "", false, fmt.Errorf("check workflow project execution state: %w", err)
+	}
+	if !runnable {
+		return nil, "", false, fmt.Errorf("%w: %s", ErrProjectNotRunnable, projectID)
 	}
 	// A schedule's overlap is judged on the live definition, the one the
 	// scheduler reads, not on a canary version routed to below.
@@ -542,8 +532,8 @@ func (e *WorkflowEngine) bootstrapWorkflowRun(
 	return startWorkflowRun(ctx, e.store, wfRun, stepRuns, now, maxRunning)
 }
 
-// startWorkflowRun stores a running workflow run with its step runs. Through
-// bootstrapStore it takes one of the maxRunning places in the same transaction.
+// startWorkflowRun stores a running workflow run with its step runs, taking one
+// of the maxRunning places.
 func startWorkflowRun(
 	ctx context.Context,
 	runStore EngineStore,
@@ -552,26 +542,8 @@ func startWorkflowRun(
 	now time.Time,
 	maxRunning int,
 ) error {
-	if bs, ok := runStore.(bootstrapStore); ok {
-		if err := bs.CreateWorkflowRunBootstrap(ctx, wfRun, stepRuns, now, maxRunning); err != nil {
-			return fmt.Errorf("create workflow bootstrap: %w", err)
-		}
-		return nil
-	}
-	if err := runStore.CreateWorkflowRun(ctx, wfRun); err != nil {
-		return fmt.Errorf("create workflow run: %w", err)
-	}
-	runScope, err := projectScopeOf(wfRun.ProjectID)
-	if err != nil {
-		return err
-	}
-	if err := runStore.UpdateWorkflowRunStatusScoped(ctx, runScope, wfRun.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": now}); err != nil {
-		return fmt.Errorf("start workflow run: %w", err)
-	}
-	for i := range stepRuns {
-		if err := runStore.CreateWorkflowStepRun(ctx, &stepRuns[i]); err != nil {
-			return fmt.Errorf("create step run %s: %w", stepRuns[i].StepRef, err)
-		}
+	if err := runStore.CreateWorkflowRunBootstrap(ctx, wfRun, stepRuns, now, maxRunning); err != nil {
+		return fmt.Errorf("create workflow bootstrap: %w", err)
 	}
 	return nil
 }
@@ -639,15 +611,11 @@ func (e *WorkflowEngine) startRootWorkflowSteps(
 }
 
 func (e *WorkflowEngine) applyCanaryRouting(ctx context.Context, wf *domain.Workflow) error {
-	canaryStore, ok := e.store.(workflowCanaryStore)
-	if !ok {
-		return nil
-	}
 	scope, err := store.NewProjectScope(wf.ProjectID)
 	if err != nil {
 		return fmt.Errorf("load workflow canary: %w", err)
 	}
-	canary, err := canaryStore.GetLatestWorkflowCanary(ctx, scope, wf.ID)
+	canary, err := e.store.GetLatestWorkflowCanary(ctx, scope, wf.ID)
 	if err != nil {
 		if errors.Is(err, domain.ErrCanaryNotFound) {
 			return nil
@@ -672,7 +640,7 @@ func (e *WorkflowEngine) applyCanaryRouting(ctx context.Context, wf *domain.Work
 	if resolved == 0 || resolved == wf.Version {
 		return nil
 	}
-	version, err := canaryStore.GetWorkflowVersionScoped(ctx, scope, wf.ID, resolved)
+	version, err := e.store.GetWorkflowVersionScoped(ctx, scope, wf.ID, resolved)
 	if err != nil {
 		return fmt.Errorf("load canary workflow version %d: %w", resolved, err)
 	}

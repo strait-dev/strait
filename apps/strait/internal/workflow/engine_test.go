@@ -243,96 +243,36 @@ func (m *mockEngineQueue) DequeueN(context.Context, int) ([]domain.JobRun, error
 	return nil, nil
 }
 
-type nonBootstrapEngineStore struct {
-	EngineStore
-
-	createWorkflowRunFn       func(ctx context.Context, run *domain.WorkflowRun) error
-	updateWorkflowRunStatusFn func(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
-	createWorkflowStepRunFn   func(ctx context.Context, sr *domain.WorkflowStepRun) error
-}
-
-func (s *nonBootstrapEngineStore) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error {
-	if s.createWorkflowRunFn != nil {
-		return s.createWorkflowRunFn(ctx, run)
-	}
-	return nil
-}
-
-func (s *nonBootstrapEngineStore) UpdateWorkflowRunStatusScoped(ctx context.Context, _ store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
-	if s.updateWorkflowRunStatusFn != nil {
-		return s.updateWorkflowRunStatusFn(ctx, id, from, to, fields)
-	}
-	return nil
-}
-
-func (s *nonBootstrapEngineStore) CreateWorkflowStepRun(ctx context.Context, sr *domain.WorkflowStepRun) error {
-	if s.createWorkflowStepRunFn != nil {
-		return s.createWorkflowStepRunFn(ctx, sr)
-	}
-	return nil
-}
-
-func TestBootstrapWorkflowRunFallsBackWhenStoreHasNoBootstrapMethod_PIPE061(t *testing.T) {
+func TestBootstrapWorkflowRunWritesRunAndStepsTogether_PIPE061(t *testing.T) {
 	t.Parallel()
 
+	insertErr := errors.New("insert failed")
 	startedAt := time.Unix(1_704_067_200, 0).UTC()
-	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-fallback"}
+	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-bootstrap"}
 	stepRuns := []domain.WorkflowStepRun{
 		{ID: "sr-a", WorkflowRunID: wfRun.ID, StepRef: "a"},
 		{ID: "sr-b", WorkflowRunID: wfRun.ID, StepRef: "b"},
 	}
-	calls := make([]string, 0, 4)
-	createdStepRefs := make([]string, 0, len(stepRuns))
-
-	store := &nonBootstrapEngineStore{
-		createWorkflowRunFn: func(_ context.Context, run *domain.WorkflowRun) error {
-			calls = append(calls, "create-run")
+	var written []domain.WorkflowStepRun
+	ms := &mockEngineStore{
+		createWorkflowRunBootstrapFn: func(_ context.Context, run *domain.WorkflowRun, steps []domain.WorkflowStepRun, at time.Time) error {
 			assert.Equal(t, wfRun.ID, run.ID)
-			return nil
+			assert.Equal(t, startedAt, at)
+			written = steps
+			return insertErr
 		},
-		updateWorkflowRunStatusFn: func(_ context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
-			calls = append(calls, "start-run")
-			assert.Equal(t, wfRun.ID, id)
-			assert.Equal(t, domain.WfStatusPending, from)
-			assert.Equal(t, domain.WfStatusRunning, to)
-			assert.Equal(t, startedAt, fields["started_at"])
-			return nil
-		},
-		createWorkflowStepRunFn: func(_ context.Context, sr *domain.WorkflowStepRun) error {
-			calls = append(calls, "create-step")
-			createdStepRefs = append(createdStepRefs, sr.StepRef)
+		createWorkflowRunFn: func(context.Context, *domain.WorkflowRun) error {
+			t.Error("a run was written on its own")
 			return nil
 		},
 	}
+	engine := NewWorkflowEngine(ms, &mockEngineQueue{}, slog.Default())
 
-	engine := NewWorkflowEngine(store, &mockEngineQueue{}, slog.Default())
 	err := engine.bootstrapWorkflowRun(context.Background(), wfRun, stepRuns, startedAt, 0)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"create-run", "start-run", "create-step", "create-step"}, calls)
-	assert.Equal(t, []string{"a", "b"}, createdStepRefs)
-}
 
-func TestBootstrapWorkflowRunFallbackReportsStepCreateError(t *testing.T) {
-	t.Parallel()
-
-	insertErr := errors.New("insert failed")
-	store := &nonBootstrapEngineStore{
-		createWorkflowStepRunFn: func(_ context.Context, sr *domain.WorkflowStepRun) error {
-			if sr.StepRef == "b" {
-				return insertErr
-			}
-			return nil
-		},
-	}
-	engine := NewWorkflowEngine(store, &mockEngineQueue{}, slog.Default())
-
-	err := engine.bootstrapWorkflowRun(context.Background(), &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-fallback"}, []domain.WorkflowStepRun{
-		{ID: "sr-a", StepRef: "a"},
-		{ID: "sr-b", StepRef: "b"},
-	}, time.Now(), 0)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "create step run b")
-	assert.ErrorIs(t, err, insertErr)
+	require.ErrorIs(t, err, insertErr)
+	assert.ErrorContains(t, err, "create workflow bootstrap")
+	assert.Equal(t, stepRuns, written)
 }
 
 func TestStartRootWorkflowStepsRespectsMaxParallelSteps(t *testing.T) {
@@ -473,7 +413,7 @@ func TestStartStepCostGateReturnsApprovalError(t *testing.T) {
 
 	err := engine.startStep(context.Background(), stepRun, step, &domain.WorkflowRun{ID: "wr-cost-gate", ProjectID: "proj-1"}, nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "create cost gate approval")
+	assert.Contains(t, err.Error(), "mark cost gate step waiting")
 	assert.ErrorIs(t, err, createErr)
 }
 
@@ -1277,7 +1217,6 @@ type mockCallbackStore struct {
 	createWorkflowStepDecisionFn        func(ctx context.Context, d *domain.WorkflowStepDecision) error
 	markCompensationRunTerminalFn       func(ctx context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error)
 	countIncompleteCompensationRunsFn   func(ctx context.Context, workflowRunID string) (int, error)
-	requeuePausedJobRunsFn              func(ctx context.Context, workflowRunID string) (int64, error)
 	scheduleRetryFn                     func(ctx context.Context, runID string, at time.Time, attempt int) error
 	listWorkflowEnvironmentIDsFn        func(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]string, error)
 	getRunEnvironmentIDFn               func(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
@@ -1713,13 +1652,6 @@ func (m *mockCallbackStore) ReopenStepRuns(ctx context.Context, scope store.Proj
 		return m.reopenStepRunsFn(ctx, scope, workflowRunID, reopen, uncount)
 	}
 	return int64(len(reopen)), nil
-}
-
-func (m *mockCallbackStore) RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {
-	if m.requeuePausedJobRunsFn != nil {
-		return m.requeuePausedJobRunsFn(ctx, workflowRunID)
-	}
-	return 0, nil
 }
 
 func (m *mockCallbackStore) ScheduleRetry(ctx context.Context, runID string, at time.Time, attempt int) error {
@@ -4023,19 +3955,15 @@ func TestStepCallback_ResumeWorkflowRun(t *testing.T) {
 		)
 	})
 
-	t.Run("queue_requeue_preferred_when_available", func(t *testing.T) {
+	t.Run("resume_requeues_on_the_queue", func(t *testing.T) {
 		t.Parallel()
-		var queueRequeueCalled, storeRequeueCalled bool
+		var queueRequeueCalled bool
 		ms := &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 				return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1, Status: domain.WfStatusPaused}, nil
 			},
 			updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 				return nil
-			},
-			requeuePausedJobRunsFn: func(_ context.Context, _ string) (int64, error) {
-				storeRequeueCalled = true
-				return 0, nil
 			},
 		}
 		mq := &mockEngineQueue{
@@ -4055,9 +3983,6 @@ func TestStepCallback_ResumeWorkflowRun(t *testing.T) {
 				"wr-1"))
 		require.True(t,
 			queueRequeueCalled,
-		)
-		require.False(t,
-			storeRequeueCalled,
 		)
 	})
 

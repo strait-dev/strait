@@ -53,8 +53,9 @@ cache, the order locks are taken in, the retry backoff, and the timer leader ele
 
 ## Seams
 
-- `CallbackStore` and `EngineStore`: `store.Queries` in production, mock stores in unit tests. A store with
-  `RunInTx` gets one transaction per transition; a mock makes each write on its own.
+- `CallbackStore` and `EngineStore`: `store.Queries` in production, mock stores in unit tests. Every method
+  is required, so a transition cannot silently split a write or skip a limit. A mock's `RunInTx` runs the
+  transition with no queries and makes each write on its own.
 - `EngineQueue`: `queue.PgQueQueue` and a mock.
 
 ## Edges

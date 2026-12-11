@@ -19,8 +19,7 @@ import (
 // fail without failing the transition (a failed statement would abort the
 // transaction), is collected with after and runs once it commits.
 
-// transactor is a store that can run a transition in one transaction. A store
-// without it, as in unit tests, makes each write on its own.
+// transactor runs a transition in one transaction.
 type transactor interface {
 	RunInTx(ctx context.Context, fn func(ctx context.Context, q *storepkg.Queries) error) error
 }
@@ -187,7 +186,12 @@ func (e *WorkflowEngine) bind(ctx context.Context, q *storepkg.Queries, in trans
 		return nil, nil
 	}
 	bound := *e
-	bound.store, bound.transition, bound.unbound = q, in, e
+	bound.transition, bound.unbound = in, e
+	// A test double runs the transaction without queries and keeps writing
+	// through itself.
+	if q != nil {
+		bound.store = q
+	}
 	if runs, ok := e.queue.(txRunQueue); ok {
 		tx, ok := storepkg.TxFromContext(ctx)
 		if !ok {
@@ -201,11 +205,10 @@ func (e *WorkflowEngine) bind(ctx context.Context, q *storepkg.Queries, in trans
 // inTransition runs fn with an engine whose writes join one transaction. Inside
 // a transition already, fn joins it.
 func (e *WorkflowEngine) inTransition(ctx context.Context, fn func(context.Context, *WorkflowEngine) error) error {
-	db, ok := e.store.(transactor)
-	if !ok || e.effects != nil {
+	if e.effects != nil {
 		return fn(ctx, e)
 	}
-	return transact(ctx, db, e.queue, func(ctx context.Context, q *storepkg.Queries, in transition) error {
+	return transact(ctx, e.store, e.queue, func(ctx context.Context, q *storepkg.Queries, in transition) error {
 		bound, err := e.bind(ctx, q, in)
 		if err != nil {
 			return err
@@ -229,18 +232,20 @@ func (s *StepCallback) bind(ctx context.Context, q *storepkg.Queries, in transit
 		return nil, err
 	}
 	bound := *s
-	bound.store, bound.engine, bound.transition, bound.unbound = q, engine, in, s
+	bound.engine, bound.transition, bound.unbound = engine, in, s
+	if q != nil {
+		bound.store = q
+	}
 	return &bound, nil
 }
 
 // inTransition runs fn with a callback and engine whose writes join one
 // transaction. Inside a transition already, fn joins it.
 func (s *StepCallback) inTransition(ctx context.Context, fn func(context.Context, *StepCallback) error) error {
-	db, ok := s.store.(transactor)
-	if !ok || s.effects != nil {
+	if s.effects != nil {
 		return fn(ctx, s)
 	}
-	return transact(ctx, db, s.runQueue(), func(ctx context.Context, q *storepkg.Queries, in transition) error {
+	return transact(ctx, s.store, s.runQueue(), func(ctx context.Context, q *storepkg.Queries, in transition) error {
 		bound, err := s.bind(ctx, q, in)
 		if err != nil {
 			return err

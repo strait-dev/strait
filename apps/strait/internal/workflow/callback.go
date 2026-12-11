@@ -36,7 +36,23 @@ type StepCallback struct {
 // event wait.
 type WaitFilter func(filterExpr, payload json.RawMessage) (bool, error)
 
+// CallbackStore is what advancing a pipeline run needs. Every method is
+// required: a store that lacked one would split a transition or lose a repair.
 type CallbackStore interface {
+	transactor
+	LockWorkflowStepsByJobRunIDs(ctx context.Context, jobRunIDs []string) ([]domain.WorkflowRun, []domain.WorkflowStepRun, error)
+	// ReceiveEventsAndCompleteSteps receives the event waits of many workflow
+	// steps in a fixed number of statements.
+	ReceiveEventsAndCompleteSteps(ctx context.Context, scope storepkg.TenantScope, waits []storepkg.EventStepWait, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]storepkg.EventStepWait, error)
+	// RetryStepAdvances records that the transition of some steps has to run again.
+	RetryStepAdvances(ctx context.Context, stepRunIDs []string, failures int, cause string, delay time.Duration) error
+	// CompleteFinishedWorkflowRuns completes the finished workflow runs of a
+	// project in one statement.
+	CompleteFinishedWorkflowRuns(ctx context.Context, scope storepkg.ProjectScope, runs []storepkg.WorkflowRunHeld, finishedAt time.Time) ([]string, error)
+	GetWorkflowStepCompletionSummaryScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (storepkg.WorkflowStepCompletionSummary, error)
+	MarkCompensationRunTerminalByJobRunID(ctx context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error)
+	CountIncompleteCompensationRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (int, error)
+	CreateWorkflowStepDecisions(ctx context.Context, decisions []*domain.WorkflowStepDecision) error
 	GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.WorkflowStepRun, error)
 	GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
 	GetWorkflowStepRunScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.WorkflowStepRun, error)
@@ -56,8 +72,6 @@ type CallbackStore interface {
 	ListRunnableStepRunsByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
 	ListRunningStepRunsByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
 	ListStepRunStatusesByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (map[string]domain.StepRunStatus, error)
-	CountNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (int, error)
-	ListFailedStepRunRefsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) ([]string, error)
 	CancelNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	LockWorkflowRunsScoped(ctx context.Context, scope storepkg.ProjectScope, ids []string) ([]domain.WorkflowRun, error)
 	CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
@@ -84,20 +98,9 @@ type CallbackStore interface {
 	GetEventTriggerByEventKeyScoped(ctx context.Context, scope storepkg.ProjectScope, eventKey string) (*domain.EventTrigger, error)
 	ListWorkflowEnvironmentIDs(ctx context.Context, scope storepkg.ProjectScope, workflowID string, version int) ([]string, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
-	CreateWorkflowStepDecision(ctx context.Context, d *domain.WorkflowStepDecision) error
 	GetWorkflowSnapshotScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.WorkflowSnapshot, error)
-	RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error)
 	ListStepRunsWithCounts(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) ([]domain.WorkflowStepRun, error)
 	ReopenStepRuns(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, reopen []storepkg.StepReopen, uncount map[string]int) (int64, error)
-}
-
-type compensationCallbackStore interface {
-	MarkCompensationRunTerminalByJobRunID(ctx context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error)
-	CountIncompleteCompensationRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (int, error)
-}
-
-type pausedRunQueueRequeuer interface {
-	RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error)
 }
 
 // NewStepCallback creates a new step callback handler for workflow progression.
@@ -393,10 +396,6 @@ func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *d
 	if !isCompensationJobRun(run) {
 		return false, nil
 	}
-	compStore, ok := s.store.(compensationCallbackStore)
-	if !ok {
-		return true, fmt.Errorf("workflow compensation store unavailable")
-	}
 
 	status := domain.CompensationCompleted
 	errMsg := run.Error
@@ -408,7 +407,7 @@ func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *d
 	}
 
 	finishedAt := time.Now()
-	compRun, err := compStore.MarkCompensationRunTerminalByJobRunID(ctx, run.ID, status, run.Result, errMsg, finishedAt)
+	compRun, err := s.store.MarkCompensationRunTerminalByJobRunID(ctx, run.ID, status, run.Result, errMsg, finishedAt)
 	if err != nil {
 		return true, fmt.Errorf("mark compensation run terminal: %w", err)
 	}
@@ -427,7 +426,7 @@ func (s *StepCallback) handleCompensationJobTerminal(ctx context.Context, run *d
 	if err != nil {
 		return true, err
 	}
-	remaining, err := compStore.CountIncompleteCompensationRunsScoped(ctx, scope, compRun.WorkflowRunID)
+	remaining, err := s.store.CountIncompleteCompensationRunsScoped(ctx, scope, compRun.WorkflowRunID)
 	if err != nil {
 		return true, fmt.Errorf("count incomplete compensation runs: %w", err)
 	}
@@ -730,25 +729,16 @@ func (s *StepCallback) recordDecision(ctx context.Context, stepRun *domain.Workf
 	})
 }
 
-// decisionBatcher is a store that writes many step decisions at once.
-type decisionBatcher interface {
-	CreateWorkflowStepDecisions(ctx context.Context, decisions []*domain.WorkflowStepDecision) error
-}
-
 // writeDecisions records why steps moved or waited. A decision explains and
 // never drives a step, so a failed write is only logged.
 func writeDecisions(ctx context.Context, store CallbackStore, decisions []*domain.WorkflowStepDecision) {
-	if batcher, ok := store.(decisionBatcher); ok && len(decisions) > 1 {
-		if err := batcher.CreateWorkflowStepDecisions(ctx, decisions); err != nil {
-			slog.WarnContext(ctx, "failed to record step decisions",
-				"workflow_run_id", decisions[0].WorkflowRunID, "decisions", len(decisions), "error", err)
-		}
+	if len(decisions) == 0 {
 		return
 	}
-	for _, record := range decisions {
-		if err := store.CreateWorkflowStepDecision(ctx, record); err != nil {
-			slog.WarnContext(ctx, "failed to record step decision", "step_run_id", record.StepRunID, "error", err)
-		}
+	if err := store.CreateWorkflowStepDecisions(ctx, decisions); err != nil {
+		slog.WarnContext(ctx, "failed to record step decisions",
+			"workflow_run_id", decisions[0].WorkflowRunID, "step_run_id", decisions[0].StepRunID,
+			"decisions", len(decisions), "error", err)
 	}
 }
 

@@ -18,13 +18,6 @@ import (
 // the transaction, and the row locks it holds, stay short.
 const handoffGroupLimit = 64
 
-// handoffStore is the part of the callback store that records many step ends in
-// one transaction. A store without it records each end in a transaction of its
-// own.
-type handoffStore interface {
-	LockWorkflowStepsByJobRunIDs(ctx context.Context, jobRunIDs []string) ([]domain.WorkflowRun, []domain.WorkflowStepRun, error)
-}
-
 type handoffOutcome int
 
 const (
@@ -61,7 +54,7 @@ type handoffRequest struct {
 }
 
 // WithHandoffGroups makes the ends of steps that arrive together be recorded in
-// one transaction. It takes effect with a store that records many step ends.
+// one transaction.
 func (s *StepCallback) WithHandoffGroups() *StepCallback {
 	s.handoffs = &handoffGroup{}
 	return s
@@ -70,10 +63,8 @@ func (s *StepCallback) WithHandoffGroups() *StepCallback {
 // finishRun records the end of the step that run executed and advances its
 // workflow run.
 func (s *StepCallback) finishRun(ctx context.Context, run *domain.JobRun) error {
-	if s.handoffs != nil && s.effects == nil {
-		if _, ok := s.store.(handoffStore); ok && !heldTransaction(ctx) {
-			return s.handoffs.submit(ctx, s, run)
-		}
+	if s.handoffs != nil && s.effects == nil && !heldTransaction(ctx) {
+		return s.handoffs.submit(ctx, s, run)
 	}
 	return s.finishRunAlone(ctx, run)
 }
@@ -166,11 +157,7 @@ func (s *StepCallback) recordHandoffs(ctx context.Context, group []*handoffReque
 // finishJobSteps is finishJobStep for many job runs in one transaction. A step
 // already final is left as it is.
 func (s *StepCallback) finishJobSteps(ctx context.Context, runs []*domain.JobRun) error {
-	locker, ok := s.store.(handoffStore)
-	if !ok {
-		return fmt.Errorf("workflow store cannot record step ends together")
-	}
-	wfRuns, steps, err := locker.LockWorkflowStepsByJobRunIDs(ctx, lo.Uniq(lo.Map(runs, func(run *domain.JobRun, _ int) string { return run.ID })))
+	wfRuns, steps, err := s.store.LockWorkflowStepsByJobRunIDs(ctx, lo.Uniq(lo.Map(runs, func(run *domain.JobRun, _ int) string { return run.ID })))
 	if err != nil {
 		return fmt.Errorf("lock workflow steps of job runs: %w", err)
 	}

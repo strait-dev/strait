@@ -18,31 +18,6 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-type fallbackCompletionCountStore struct {
-	CallbackStore
-
-	count               int
-	countErr            error
-	failedRefs          []string
-	failedRefsErr       error
-	listFailedRefsCalls int
-}
-
-func (s *fallbackCompletionCountStore) CountNonTerminalStepRunsScoped(context.Context, storepkg.ProjectScope, string) (int, error) {
-	if s.countErr != nil {
-		return 0, s.countErr
-	}
-	return s.count, nil
-}
-
-func (s *fallbackCompletionCountStore) ListFailedStepRunRefsScoped(context.Context, storepkg.ProjectScope, string) ([]string, error) {
-	s.listFailedRefsCalls++
-	if s.failedRefsErr != nil {
-		return nil, s.failedRefsErr
-	}
-	return s.failedRefs, nil
-}
-
 func TestMutationCoverage_StepStatusCondition(t *testing.T) {
 	t.Parallel()
 
@@ -396,46 +371,6 @@ func TestMutationCoverage_WorkflowCompletionParentListErrors(t *testing.T) {
 			assert.Contains(t, err.Error(), "list step runs")
 		})
 	}
-}
-
-func TestMutationCoverage_WorkflowCompletionCountsFallbackErrors(t *testing.T) {
-	t.Parallel()
-
-	t.Run("count error", func(t *testing.T) {
-		t.Parallel()
-		countErr := errors.New("count failed")
-		cb := &StepCallback{store: &fallbackCompletionCountStore{countErr: countErr}}
-
-		count, refs, err := cb.workflowCompletionCounts(context.Background(), testScope(), "wr-1")
-		require.Error(t, err)
-		assert.Zero(t, count)
-		assert.Nil(t, refs)
-		assert.ErrorIs(t, err, countErr)
-	})
-
-	t.Run("non-terminal count skips failed refs", func(t *testing.T) {
-		t.Parallel()
-		store := &fallbackCompletionCountStore{count: 1}
-		cb := &StepCallback{store: store}
-
-		count, refs, err := cb.workflowCompletionCounts(context.Background(), testScope(), "wr-1")
-		require.NoError(t, err)
-		assert.Equal(t, 1, count)
-		assert.Nil(t, refs)
-		assert.Zero(t, store.listFailedRefsCalls)
-	})
-
-	t.Run("failed refs error", func(t *testing.T) {
-		t.Parallel()
-		failedRefsErr := errors.New("failed refs failed")
-		cb := &StepCallback{store: &fallbackCompletionCountStore{failedRefsErr: failedRefsErr}}
-
-		count, refs, err := cb.workflowCompletionCounts(context.Background(), testScope(), "wr-1")
-		require.Error(t, err)
-		assert.Zero(t, count)
-		assert.Nil(t, refs)
-		assert.ErrorIs(t, err, failedRefsErr)
-	})
 }
 
 func TestMutationCoverage_RecordStepQueueDurationPositive(t *testing.T) {
