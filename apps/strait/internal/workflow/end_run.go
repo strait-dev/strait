@@ -3,10 +3,14 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
+
+	"github.com/google/uuid"
+	"github.com/samber/lo"
 )
 
 // A pipeline run that is ended from outside its steps (a cancel, its timeout or
@@ -78,18 +82,21 @@ func (s *StepCallback) EndRuns(ctx context.Context, scope storepkg.ProjectScope,
 	if len(ids) == 0 {
 		return nil, nil
 	}
+	requested := lo.SliceToMap(ids, func(id string) (string, struct{}) { return canonicalID(id), struct{}{} })
 	var ended []string
 	err := s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
 		ended = nil
-		runs, err := s.store.LockWorkflowRunsScoped(ctx, scope, ids)
+		runs, err := s.store.LockWorkflowRunLineagesScoped(ctx, scope, ids)
 		if err != nil {
 			return fmt.Errorf("lock pipeline runs to end: %w", err)
 		}
 		// Every run is closed before any parent hears of it, so a parent that is
 		// ended here too is not failed by its child first.
-		closed := make([]closedRun, 0, len(runs))
+		closed := make([]closedRun, 0, len(requested))
 		for i := range runs {
-			if !end.Applies(runs[i].Status) {
+			// The lock covers the runs waiting for these ones too, which are not
+			// ended here.
+			if _, ok := requested[runs[i].ID]; !ok || !end.Applies(runs[i].Status) {
 				continue
 			}
 			one, err := closeRun(ctx, s.store, runs[i], end)
@@ -109,5 +116,14 @@ func (s *StepCallback) EndRuns(ctx context.Context, scope storepkg.ProjectScope,
 	if err != nil {
 		return nil, err
 	}
+	slices.Sort(ended)
 	return ended, nil
+}
+
+// canonicalID is id as the database writes it back.
+func canonicalID(id string) string {
+	if parsed, err := uuid.Parse(id); err == nil {
+		return parsed.String()
+	}
+	return id
 }

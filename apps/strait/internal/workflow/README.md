@@ -146,6 +146,10 @@ snapshot id (`definition.go`).
   so two parents that finish together are serialised there and their dependent starts once. Anything that
   writes a run's steps, approvals or waits and then advances it locks the run row first, and the timer driver
   locks every run its batch touches before applying an effect.
+- **A child run is locked before its parent.** A finishing child holds its own run when it takes its
+  parent's, so `EndRuns` locks the runs it ends and every run above them in that order
+  (`store.LockWorkflowRunLineagesScoped`) before it writes. Event and timer batches lock in id order and
+  rely on the transaction running again after a deadlock.
 - **Writes go through the `...Scoped` store methods** with the project of the run (`scoped_writes.go`). A run
   without a project fails the write, and a row of another project is never reached, whichever scope the
   calling loop runs under. A read by an id that arrives before the project is known (a callback, a timer, a

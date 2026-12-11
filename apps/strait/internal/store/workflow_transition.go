@@ -37,8 +37,13 @@ func (q *Queries) LockWorkflowRuns(ctx context.Context, ids []string) ([]domain.
 }
 
 func (q *Queries) lockWorkflowRuns(ctx context.Context, where string, args ...any) ([]domain.WorkflowRun, error) {
-	rows, err := q.db.Query(ctx, `SELECT `+lockedWorkflowRunColumns+`
+	return q.queryLockedWorkflowRuns(ctx, `SELECT `+lockedWorkflowRunColumns+`
 		FROM workflow_runs WHERE `+where+` ORDER BY id FOR NO KEY UPDATE`, args...)
+}
+
+// queryLockedWorkflowRuns runs a locking select of lockedWorkflowRunColumns.
+func (q *Queries) queryLockedWorkflowRuns(ctx context.Context, query string, args ...any) ([]domain.WorkflowRun, error) {
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("lock workflow runs: %w", err)
 	}
@@ -58,17 +63,40 @@ func (q *Queries) lockWorkflowRuns(ctx context.Context, where string, args ...an
 	return runs, nil
 }
 
-// LockWorkflowRunsScoped is LockWorkflowRuns for the runs of the project, so an id
-// a caller was given never locks the run of another.
-func (q *Queries) LockWorkflowRunsScoped(ctx context.Context, scope ProjectScope, ids []string) ([]domain.WorkflowRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRunsScoped")
+// LockWorkflowRunLineagesScoped locks the runs of ids that belong to the project,
+// so an id a caller was given never locks the run of another, and every run that
+// waits for one of them as a step, however far up. A child is locked before its
+// parent: a finishing child holds its own run when it takes its parent's, so a
+// transaction that ends several runs takes them in that order and cannot deadlock
+// with it. Runs at one depth are locked in id order.
+func (q *Queries) LockWorkflowRunLineagesScoped(ctx context.Context, scope ProjectScope, ids []string) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRunLineagesScoped")
 	defer span.End()
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("lock workflow runs: %w", err)
 	}
-	return q.lockWorkflowRuns(ctx, `id = ANY($1::uuid[]) AND project_id = $2 AND `+liveProject("$2"), ids, projectID)
+	return q.queryLockedWorkflowRuns(ctx, `
+		WITH RECURSIVE lineage AS (
+			SELECT id AS run_id, parent_workflow_run_id AS parent_id FROM workflow_runs
+			WHERE id = ANY($1::uuid[]) AND project_id = $2 AND `+liveProject("$2")+`
+			UNION
+			SELECT p.id, p.parent_workflow_run_id FROM lineage l
+			JOIN workflow_runs p ON p.id = l.parent_id AND p.project_id = $2
+		),
+		ancestry AS (
+			SELECT run_id, parent_id AS above, 0 AS depth FROM lineage
+			UNION ALL
+			SELECT a.run_id, l.parent_id, a.depth + 1 FROM ancestry a
+			JOIN lineage l ON l.run_id = a.above
+			WHERE a.depth < 1000
+		),
+		depths AS (SELECT run_id, max(depth) AS depth FROM ancestry GROUP BY run_id)
+		SELECT `+lockedWorkflowRunColumns+`
+		FROM workflow_runs JOIN depths ON depths.run_id = workflow_runs.id
+		ORDER BY depths.depth DESC, workflow_runs.id
+		FOR NO KEY UPDATE OF workflow_runs`, ids, projectID)
 }
 
 // LockWorkflowRunsOfTimers locks, in id order, the pipeline runs whose waits,

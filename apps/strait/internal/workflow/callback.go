@@ -73,7 +73,7 @@ type CallbackStore interface {
 	ListRunningStepRunsByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
 	ListStepRunStatusesByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string) (map[string]domain.StepRunStatus, error)
 	CancelNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
-	LockWorkflowRunsScoped(ctx context.Context, scope storepkg.ProjectScope, ids []string) ([]domain.WorkflowRun, error)
+	LockWorkflowRunLineagesScoped(ctx context.Context, scope storepkg.ProjectScope, ids []string) ([]domain.WorkflowRun, error)
 	CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	CancelEventTriggersByWorkflowRunScoped(ctx context.Context, scope storepkg.TenantScope, workflowRunID string) (int64, error)
 	SkipStepRunsByRefs(ctx context.Context, workflowRunID string, refs []string, finishedAt time.Time) (int64, error)
