@@ -67,13 +67,13 @@ func (r *recorder) sent() []send {
 // the function that stops it and waits for it.
 func runWaker(t *testing.T, r *recorder) (w *Waker, stop func()) {
 	t.Helper()
-	w = New(slog.New(slog.DiscardHandler))
+	waker := New(slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	start := epoch{start: time.Now()}
 	go func() {
 		defer close(done)
-		w.Run(ctx, r.exec(start))
+		waker.Run(ctx, r.exec(start))
 	}()
 	var once sync.Once
 	stop = func() {
@@ -83,7 +83,7 @@ func runWaker(t *testing.T, r *recorder) (w *Waker, stop func()) {
 		})
 	}
 	t.Cleanup(stop)
-	return w, stop
+	return waker, stop
 }
 
 func TestWakerCoalesces(t *testing.T) {
