@@ -230,16 +230,17 @@ func currentUnits() []Unit {
 		current("clickhouse", "internal/clickhouse"),
 		current("dbscan", "internal/dbscan"),
 		current("eventfilter", "internal/eventfilter"),
+		current("fanout", "internal/fanout"),
 		current("health", "internal/health"),
 		current("logdrain", "internal/logdrain"),
 		current("notification", "internal/notification"),
 		current("pubsub", "internal/pubsub"),
 		current("queue", "internal/queue"),
-		current("scheduler", "internal/scheduler", "internal/runs"),
+		current("scheduler", "internal/scheduler", "internal/fanout", "internal/runs"),
 		current("webhook", "internal/webhook"),
 		// worker becomes part of runs, which may import dispatch.
 		current("worker", "internal/worker", "internal/dispatch"),
-		current("workflow", "internal/workflow"),
+		current("workflow", "internal/workflow", "internal/fanout"),
 	}
 }
 

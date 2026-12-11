@@ -748,6 +748,33 @@ linters:
               desc: "events may import clickhouse, httputil, logdrain, notification, pubsub, webhook and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
+        fanout:
+          list-mode: lax
+          files:
+            - "**/internal/fanout/**"
+            - "!$test"
+          allow:
+            - "strait/internal/api/grpc/proto/workerv1$"
+            - "strait/internal/config$"
+            - "strait/internal/crashpoint$"
+            - "strait/internal/crypto$"
+            - "strait/internal/deadletter$"
+            - "strait/internal/dispatch/workertask$"
+            - "strait/internal/domain$"
+            - "strait/internal/errors$"
+            - "strait/internal/fanout$"
+            - "strait/internal/fanout/"
+            - "strait/internal/pgtuning$"
+            - "strait/internal/redisadapter$"
+            - "strait/internal/store$"
+            - "strait/internal/telemetry$"
+            - "strait/internal/testutil$"
+            - "strait/internal/wake$"
+          deny:
+            - pkg: "strait/"
+              desc: "fanout may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+            - pkg: "github.com/jackc/pgx"
+              desc: "only internal/store imports the database driver"
         health:
           list-mode: lax
           files:
@@ -1307,6 +1334,7 @@ linters:
             - "strait/internal/dispatch/workertask$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/fanout$"
             - "strait/internal/httputil$"
             - "strait/internal/insights$"
             - "strait/internal/pgtuning$"
@@ -1322,7 +1350,7 @@ linters:
             - "strait/internal/wake$"
           deny:
             - pkg: "strait/"
-              desc: "scheduler may import runs and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "scheduler may import fanout, runs and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         skiplocklint:
@@ -1579,6 +1607,7 @@ linters:
             - "strait/internal/dispatch/workertask$"
             - "strait/internal/domain$"
             - "strait/internal/errors$"
+            - "strait/internal/fanout$"
             - "strait/internal/pgtuning$"
             - "strait/internal/queue$"
             - "strait/internal/redisadapter$"
@@ -1590,7 +1619,7 @@ linters:
             - "strait/internal/workflow/"
           deny:
             - pkg: "strait/"
-              desc: "workflow may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "workflow may import fanout and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         workflows:
@@ -1667,6 +1696,7 @@ linters:
             - "!**/internal/errors/**"
             - "!**/internal/eventfilter/**"
             - "!**/internal/events/**"
+            - "!**/internal/fanout/**"
             - "!**/internal/health/**"
             - "!**/internal/httputil/**"
             - "!**/internal/insights/**"

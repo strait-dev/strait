@@ -135,6 +135,7 @@ itself; check there first.
 | `clickhouse/` | Optional analytics export, schema, exporter |
 | `webhook/` | HMAC delivery, retry, circuit breaker, review queue |
 | `events/` | Transactional event outbox and its relay |
+| `fanout/` | One delivery row per receiver, for the events the scheduler and the pipeline engine announce themselves |
 | `wake/` | The notification a node sends after its commits, to wake the relay, the executors and the timer leader |
 | `pgtuning/` | The PostgreSQL server settings Strait recommends, and the startup check that logs where a server differs |
 | `record/` | The Record: one hash chain of audit events per project, its verification, export and retention |
@@ -219,7 +220,8 @@ Much of the server does not fit the table yet: `api`, `worker`, `queue`, `schedu
 of their other internal imports is a line in
 [`allowlist.txt`](../../internal/depguardcheck/allowlist.txt) with the module whose work
 removes it. That list only shrinks. Two of them may also import a module of the home they
-move to: `api` imports `projects`, and `worker` imports `dispatch`.
+move to: `api` imports `projects`, and `worker` imports `dispatch`. `scheduler` and `workflow`
+may import `fanout`, which they share.
 
 ### Queues
 
