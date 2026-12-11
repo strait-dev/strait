@@ -2641,7 +2641,7 @@ func TestMetrics_Unauthenticated_Returns401(t *testing.T) {
 		Config:         cfg,
 		Store:          &APIStoreMock{},
 		Queue:          &mockQueue{},
-		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
+		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 	})
 	closeOnCleanup(t, srv)
 
@@ -2663,7 +2663,7 @@ func TestMetrics_Authenticated_Returns200(t *testing.T) {
 		Config:         cfg,
 		Store:          &APIStoreMock{},
 		Queue:          &mockQueue{},
-		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
+		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 	})
 	closeOnCleanup(t, srv)
 
@@ -2685,7 +2685,7 @@ func TestMetrics_AuthorizationBearerInternalSecret_Returns200(t *testing.T) {
 		Config:         cfg,
 		Store:          &APIStoreMock{},
 		Queue:          &mockQueue{},
-		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
+		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 	})
 	closeOnCleanup(t, srv)
 

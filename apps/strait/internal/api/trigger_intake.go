@@ -231,7 +231,7 @@ func appendCanonicalJSONArray(dst []byte, array gjson.Result) ([]byte, error) {
 }
 
 func appendCanonicalJSONString(dst []byte, s string) []byte {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if c < 0x20 || c == '\\' || c == '"' || c == '<' || c == '>' || c == '&' || c >= utf8.RuneSelf {
 			quoted, _ := json.Marshal(s)
