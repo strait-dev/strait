@@ -19,8 +19,6 @@ type passRecordingStore struct {
 	passes []string
 }
 
-func (s *passRecordingStore) note(pass string) { s.passes = append(s.passes, pass) }
-
 func (s *passRecordingStore) ListStaleRuns(context.Context, time.Duration) ([]domain.JobRun, error) {
 	s.note("stale runs")
 	return nil, nil
@@ -80,6 +78,8 @@ func (s *passRecordingStore) ListAuditEventsDeadletterWithAttempts(context.Conte
 	s.note("audit dead letter")
 	return nil, nil, nil, nil
 }
+
+func (s *passRecordingStore) note(pass string) { s.passes = append(s.passes, pass) }
 
 func TestReaperJobs(t *testing.T) {
 	t.Parallel()

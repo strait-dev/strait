@@ -504,20 +504,6 @@ func cached[V any](values map[string]V, key string, read func() (V, error)) (V, 
 	return value, err
 }
 
-func (l *cronLimits) quota(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
-	return cached(l.quotas, projectID, func() (*store.ProjectQuota, error) {
-		scope, err := store.NewProjectScope(projectID)
-		if err != nil {
-			return nil, fmt.Errorf("scope cron project: %w", err)
-		}
-		return l.store.GetProjectQuota(ctx, scope)
-	})
-}
-
-func (l *cronLimits) activeRuns(ctx context.Context, jobID string) (int, error) {
-	return cached(l.active, jobID, func() (int, error) { return l.store.CountActiveRunsForJob(ctx, jobID) })
-}
-
 // CountProjectQueuedRuns implements runs.AdmissionStore.
 func (l *cronLimits) CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error) {
 	return cached(l.queued, projectID, func() (int, error) { return l.store.CountProjectQueuedRuns(ctx, projectID) })
@@ -538,6 +524,20 @@ func (l *cronLimits) SumProjectDailyCostMicrousd(ctx context.Context, projectID,
 	return cached(l.cost, projectID, func() (int64, error) {
 		return l.store.SumProjectDailyCostMicrousd(ctx, projectID, timezone)
 	})
+}
+
+func (l *cronLimits) quota(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
+	return cached(l.quotas, projectID, func() (*store.ProjectQuota, error) {
+		scope, err := store.NewProjectScope(projectID)
+		if err != nil {
+			return nil, fmt.Errorf("scope cron project: %w", err)
+		}
+		return l.store.GetProjectQuota(ctx, scope)
+	})
+}
+
+func (l *cronLimits) activeRuns(ctx context.Context, jobID string) (int, error) {
+	return cached(l.active, jobID, func() (int, error) { return l.store.CountActiveRunsForJob(ctx, jobID) })
 }
 
 // admitted counts a run the batch is about to add against the later checks.

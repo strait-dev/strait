@@ -187,26 +187,8 @@ func (b *Backpressure) PrepareLease(ctx context.Context, projectID string, want 
 // preparedLeaseBucketShare divides the bucket into the most one process may hold.
 const preparedLeaseBucketShare = 8
 
-// maxPreparedLease bounds the tokens a process holds for a project that it took
-// ahead of its transactions. They stay in memory until spent and no other
-// process can use them, so the bound is an eighth of the bucket, and never below
-// a lease.
-func (b *Backpressure) maxPreparedLease() int {
-	return min(max(b.cfg.DefaultMaxTokens/preparedLeaseBucketShare, b.localLeaseSize()), maxPreparedLeaseTokens)
-}
-
 // maxPreparedLeaseTokens is the largest lease PrepareLease builds whatever the bucket holds.
 const maxPreparedLeaseTokens = 128
-
-func (b *Backpressure) tryConsumeInCallerTx(ctx context.Context, tx store.DBTX, projectID string, n int) error {
-	if !b.admits(projectID, n, tx) {
-		return nil
-	}
-	if n == 1 && b.cfg.LocalLeaseSize > 1 && b.takeLocalLease(projectID) {
-		return nil
-	}
-	return b.tryConsumeNOnDB(ctx, tx, projectID, n)
-}
 
 // TryConsumeInManagedTx reserves one token on a transaction the caller begins
 // and ends itself. The lease the refill takes from the bucket is credited to
@@ -235,6 +217,71 @@ func (b *Backpressure) TryConsumeInManagedTx(ctx context.Context, tx store.DBTX,
 			return noop, waitErr
 		}
 	}
+}
+
+// waitForLeaseRefill waits for the leader of a refill to end it. A nil error
+// means the caller looks at the lease again. The leader's own context ending
+// says nothing about this caller, so that error does not fail it: it refills
+// for itself.
+func waitForLeaseRefill(ctx context.Context, refill *leaseRefill) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-refill.done:
+		if refill.err != nil && (!isContextError(refill.err) || ctx.Err() != nil) {
+			return refill.err
+		}
+		return nil
+	}
+}
+
+func isContextError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// LowestAvailableTokens reads the balance of the emptiest project bucket, with
+// the refill it has earned since its last take: the stored balance of an idle
+// bucket stays low until the next take. It reports false when there is no bucket
+// to read. Used by a scheduler sampler to populate the
+// backpressure_tokens_available gauge. Read-only. The table holds one row per
+// project and has no index on a column a take sets, because one would make every
+// take a non-HOT update; the query scans the rows once per sample instead.
+func (b *Backpressure) LowestAvailableTokens(ctx context.Context) (tokens int64, ok bool, err error) {
+	if b == nil || !b.enabled {
+		return 0, false, nil
+	}
+	err = b.db.QueryRow(ctx, `
+		SELECT LEAST(max_tokens, tokens + GREATEST(0,
+				FLOOR(EXTRACT(EPOCH FROM (NOW() - last_refill_at)) * refill_per_sec)))::bigint AS available
+		FROM project_rate_limits
+		ORDER BY available
+		LIMIT 1
+	`).Scan(&tokens)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("sample backpressure tokens: %w", err)
+	}
+	return tokens, true, nil
+}
+
+// maxPreparedLease bounds the tokens a process holds for a project that it took
+// ahead of its transactions. They stay in memory until spent and no other
+// process can use them, so the bound is an eighth of the bucket, and never below
+// a lease.
+func (b *Backpressure) maxPreparedLease() int {
+	return min(max(b.cfg.DefaultMaxTokens/preparedLeaseBucketShare, b.localLeaseSize()), maxPreparedLeaseTokens)
+}
+
+func (b *Backpressure) tryConsumeInCallerTx(ctx context.Context, tx store.DBTX, projectID string, n int) error {
+	if !b.admits(projectID, n, tx) {
+		return nil
+	}
+	if n == 1 && b.cfg.LocalLeaseSize > 1 && b.takeLocalLease(projectID) {
+		return nil
+	}
+	return b.tryConsumeNOnDB(ctx, tx, projectID, n)
 }
 
 // leadLeaseRefillInTx takes a whole lease from the bucket on tx and hands the
@@ -343,22 +390,6 @@ func (b *Backpressure) tryConsumeWithLocalLease(ctx context.Context, db store.DB
 	}
 }
 
-// waitForLeaseRefill waits for the leader of a refill to end it. A nil error
-// means the caller looks at the lease again. The leader's own context ending
-// says nothing about this caller, so that error does not fail it: it refills
-// for itself.
-func waitForLeaseRefill(ctx context.Context, refill *leaseRefill) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-refill.done:
-		if refill.err != nil && (!isContextError(refill.err) || ctx.Err() != nil) {
-			return refill.err
-		}
-		return nil
-	}
-}
-
 func (b *Backpressure) beginLocalLeaseRefill(projectID string) (*leaseRefill, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -422,10 +453,6 @@ func (b *Backpressure) endLeaseRefill(projectID string, refill *leaseRefill, cre
 	delete(b.leaseRefills, projectID)
 	close(refill.done)
 	b.mu.Unlock()
-}
-
-func isContextError(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // takeLocal takes one token without a round trip. It reports false when the process holds
@@ -519,31 +546,4 @@ func (b *Backpressure) tryConsumeNOnDB(ctx context.Context, db store.DBTX, proje
 	_ = maxTokens
 	_ = refill
 	return nil
-}
-
-// LowestAvailableTokens reads the balance of the emptiest project bucket, with
-// the refill it has earned since its last take: the stored balance of an idle
-// bucket stays low until the next take. It reports false when there is no bucket
-// to read. Used by a scheduler sampler to populate the
-// backpressure_tokens_available gauge. Read-only. The table holds one row per
-// project and has no index on a column a take sets, because one would make every
-// take a non-HOT update; the query scans the rows once per sample instead.
-func (b *Backpressure) LowestAvailableTokens(ctx context.Context) (tokens int64, ok bool, err error) {
-	if b == nil || !b.enabled {
-		return 0, false, nil
-	}
-	err = b.db.QueryRow(ctx, `
-		SELECT LEAST(max_tokens, tokens + GREATEST(0,
-				FLOOR(EXTRACT(EPOCH FROM (NOW() - last_refill_at)) * refill_per_sec)))::bigint AS available
-		FROM project_rate_limits
-		ORDER BY available
-		LIMIT 1
-	`).Scan(&tokens)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, fmt.Errorf("sample backpressure tokens: %w", err)
-	}
-	return tokens, true, nil
 }

@@ -65,6 +65,16 @@ func (s *BackpressureSampler) Job() Job {
 	}
 }
 
+// Tick runs a single sampling pass. Exposed for deterministic unit
+// tests that drive the loop manually instead of waiting on a real
+// ticker.
+func (s *BackpressureSampler) Tick(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.sampleOnce(ctx)
+}
+
 // sampleOnce is exported-for-test via the exported Tick helper.
 func (s *BackpressureSampler) sampleOnce(ctx context.Context) {
 	lowest, ok, err := s.sampler.LowestAvailableTokens(ctx)
@@ -76,14 +86,4 @@ func (s *BackpressureSampler) sampleOnce(ctx context.Context) {
 		return
 	}
 	s.metrics.BackpressureTokensAvailable.Record(ctx, lowest)
-}
-
-// Tick runs a single sampling pass. Exposed for deterministic unit
-// tests that drive the loop manually instead of waiting on a real
-// ticker.
-func (s *BackpressureSampler) Tick(ctx context.Context) {
-	if s == nil {
-		return
-	}
-	s.sampleOnce(ctx)
 }

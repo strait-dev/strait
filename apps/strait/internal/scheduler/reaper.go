@@ -172,23 +172,6 @@ type Reaper struct {
 	rotationSecretDecryptor    SecretDecryptor
 }
 
-func (r *Reaper) recordOperation(ctx context.Context, operation, status string) {
-	if r.metrics == nil {
-		return
-	}
-	r.metrics.ReaperOperations.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("operation", operation),
-		attribute.String("status", status),
-	))
-}
-
-func (r *Reaper) recordDeleted(ctx context.Context, recordType string, count int64) {
-	if r.metrics == nil || count <= 0 {
-		return
-	}
-	r.metrics.ReaperRecordsDeleted.Add(ctx, count, metric.WithAttributes(attribute.String("type", recordType)))
-}
-
 // NewReaper creates a new stale and expired run reaper.
 func NewReaper(
 	s ReaperStore,
@@ -295,16 +278,6 @@ func (r *Reaper) WithDeadLetterCap(limit DeadLetterCap) *Reaper {
 	return r
 }
 
-// notifyEndedRuns tells the workflow engine about the runs a pass ended.
-func (r *Reaper) notifyEndedRuns(ctx context.Context, runs []*domain.JobRun) {
-	if len(runs) == 0 || r.workflowCallback == nil {
-		return
-	}
-	if err := r.workflowCallback.OnJobRunsTerminal(ctx, runs); err != nil {
-		r.logger.Error("workflow callback failed", "runs", len(runs), "error", err)
-	}
-}
-
 // ReapOnce runs all reaper passes exactly once. Exported for integration tests.
 func (r *Reaper) ReapOnce(ctx context.Context) {
 	r.runMaintenanceCycle(ctx)
@@ -383,6 +356,33 @@ func (r *Reaper) Job() Job {
 			r.recoverRuns(ctx)
 			return nil
 		},
+	}
+}
+
+func (r *Reaper) recordOperation(ctx context.Context, operation, status string) {
+	if r.metrics == nil {
+		return
+	}
+	r.metrics.ReaperOperations.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("operation", operation),
+		attribute.String("status", status),
+	))
+}
+
+func (r *Reaper) recordDeleted(ctx context.Context, recordType string, count int64) {
+	if r.metrics == nil || count <= 0 {
+		return
+	}
+	r.metrics.ReaperRecordsDeleted.Add(ctx, count, metric.WithAttributes(attribute.String("type", recordType)))
+}
+
+// notifyEndedRuns tells the workflow engine about the runs a pass ended.
+func (r *Reaper) notifyEndedRuns(ctx context.Context, runs []*domain.JobRun) {
+	if len(runs) == 0 || r.workflowCallback == nil {
+		return
+	}
+	if err := r.workflowCallback.OnJobRunsTerminal(ctx, runs); err != nil {
+		r.logger.Error("workflow callback failed", "runs", len(runs), "error", err)
 	}
 }
 

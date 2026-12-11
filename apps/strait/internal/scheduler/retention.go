@@ -140,19 +140,6 @@ type retentionJob struct {
 	pass     func(ctx context.Context, now time.Time) (int64, error)
 }
 
-func (r *Retention) jobs() []retentionJob {
-	return []retentionJob{
-		{name: "retention_runs", lockID: retentionRunsLockID, interval: 5 * time.Minute, pass: r.deleteRuns},
-		{name: "retention_events", lockID: retentionEventsLockID, interval: 10 * time.Minute, pass: r.deleteEvents},
-		{name: "sweep_keys", lockID: retentionKeysLockID, interval: 5 * time.Minute, pass: r.sweepKeys},
-		{name: "sweep_engine", lockID: retentionEngineLockID, interval: 15 * time.Minute, pass: r.sweepEngine},
-		{name: "sweep_buffers", lockID: retentionBuffersLockID, interval: 15 * time.Minute, pass: r.sweepBuffers},
-		{name: "announce_project_deletes", lockID: retentionAlertsLockID, interval: time.Minute, pass: r.announceProjectDeletes},
-		{name: "purge_project", lockID: retentionPurgeLockID, interval: time.Hour, pass: r.purgeProjects},
-		{name: "purge_connections", lockID: retentionConnectionsLockID, interval: time.Hour, pass: r.purgeConnections},
-	}
-}
-
 // Jobs returns the background deletes, one job for each.
 func (r *Retention) Jobs() []Job {
 	jobs := r.jobs()
@@ -182,6 +169,19 @@ func (r *Retention) RunOnce(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (r *Retention) jobs() []retentionJob {
+	return []retentionJob{
+		{name: "retention_runs", lockID: retentionRunsLockID, interval: 5 * time.Minute, pass: r.deleteRuns},
+		{name: "retention_events", lockID: retentionEventsLockID, interval: 10 * time.Minute, pass: r.deleteEvents},
+		{name: "sweep_keys", lockID: retentionKeysLockID, interval: 5 * time.Minute, pass: r.sweepKeys},
+		{name: "sweep_engine", lockID: retentionEngineLockID, interval: 15 * time.Minute, pass: r.sweepEngine},
+		{name: "sweep_buffers", lockID: retentionBuffersLockID, interval: 15 * time.Minute, pass: r.sweepBuffers},
+		{name: "announce_project_deletes", lockID: retentionAlertsLockID, interval: time.Minute, pass: r.announceProjectDeletes},
+		{name: "purge_project", lockID: retentionPurgeLockID, interval: time.Hour, pass: r.purgeProjects},
+		{name: "purge_connections", lockID: retentionConnectionsLockID, interval: time.Hour, pass: r.purgeConnections},
+	}
 }
 
 func (r *Retention) pass(ctx context.Context, job retentionJob) error {

@@ -177,44 +177,6 @@ func healthSignals(result DispatchResult) (success, timeout, failure, latency fl
 	return 1, 0, 0, 1
 }
 
-func (hs *HealthScorer) skipSampledSuccess(endpointURL string, latencyVal float64, now time.Time) bool {
-	if hs == nil || hs.successSampleInterval <= 0 || endpointURL == "" {
-		return false
-	}
-	hs.successMu.Lock()
-	defer hs.successMu.Unlock()
-	if hs.lastSuccess == nil {
-		hs.lastSuccess = make(map[string]time.Time)
-	}
-	last, ok := hs.lastSuccess[endpointURL]
-	if ok && now.Sub(last) < hs.successSampleInterval {
-		pending := hs.skipped[endpointURL]
-		pending.count++
-		pending.latencySum += latencyVal
-		hs.skipped[endpointURL] = pending
-		return true
-	}
-	hs.lastSuccess[endpointURL] = now
-	return false
-}
-
-func (hs *HealthScorer) clearSampledSuccess(endpointURL string) {
-	if hs == nil || endpointURL == "" || hs.successSampleInterval <= 0 {
-		return
-	}
-	hs.successMu.Lock()
-	defer hs.successMu.Unlock()
-	delete(hs.lastSuccess, endpointURL)
-}
-
-func (hs *HealthScorer) takeSkippedSuccesses(endpointURL string) skippedSuccesses {
-	hs.successMu.Lock()
-	defer hs.successMu.Unlock()
-	pending := hs.skipped[endpointURL]
-	delete(hs.skipped, endpointURL)
-	return pending
-}
-
 // CheckHealth retrieves the current health status for an endpoint.
 // Returns the health score and whether the endpoint is allowed to receive traffic.
 func (hs *HealthScorer) CheckHealth(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, bool, error) {
@@ -253,6 +215,44 @@ func (hs *HealthScorer) ClaimProbe(ctx context.Context, endpointURL string) (boo
 		return false, fmt.Errorf("claim health probe: %w", err)
 	}
 	return claimed, nil
+}
+
+func (hs *HealthScorer) skipSampledSuccess(endpointURL string, latencyVal float64, now time.Time) bool {
+	if hs == nil || hs.successSampleInterval <= 0 || endpointURL == "" {
+		return false
+	}
+	hs.successMu.Lock()
+	defer hs.successMu.Unlock()
+	if hs.lastSuccess == nil {
+		hs.lastSuccess = make(map[string]time.Time)
+	}
+	last, ok := hs.lastSuccess[endpointURL]
+	if ok && now.Sub(last) < hs.successSampleInterval {
+		pending := hs.skipped[endpointURL]
+		pending.count++
+		pending.latencySum += latencyVal
+		hs.skipped[endpointURL] = pending
+		return true
+	}
+	hs.lastSuccess[endpointURL] = now
+	return false
+}
+
+func (hs *HealthScorer) clearSampledSuccess(endpointURL string) {
+	if hs == nil || endpointURL == "" || hs.successSampleInterval <= 0 {
+		return
+	}
+	hs.successMu.Lock()
+	defer hs.successMu.Unlock()
+	delete(hs.lastSuccess, endpointURL)
+}
+
+func (hs *HealthScorer) takeSkippedSuccesses(endpointURL string) skippedSuccesses {
+	hs.successMu.Lock()
+	defer hs.successMu.Unlock()
+	pending := hs.skipped[endpointURL]
+	delete(hs.skipped, endpointURL)
+	return pending
 }
 
 // ThrottledConcurrency returns the effective max concurrency for a given
