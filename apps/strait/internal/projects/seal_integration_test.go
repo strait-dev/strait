@@ -77,6 +77,7 @@ func (c sealedColumn) dump(t *testing.T) string {
 // recordingKeys remembers every plaintext data key a provider handed out.
 type recordingKeys struct {
 	crypto.KeyProvider
+
 	dataKeys [][]byte
 }
 

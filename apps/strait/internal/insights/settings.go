@@ -33,6 +33,7 @@ type Store interface {
 // module's cost store; the anomaly config lives in anomaly_settings.
 type PgStore struct {
 	*usage.CostPGStore
+
 	pool usage.CostDB
 }
 

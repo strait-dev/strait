@@ -408,6 +408,7 @@ func TestSealKeyStoreFailures(t *testing.T) {
 // batchCountingKeys counts how the local provider is asked to unwrap.
 type batchCountingKeys struct {
 	*crypto.LocalKeyProvider
+
 	batches, singles atomic.Int32
 }
 
@@ -424,6 +425,7 @@ func (b *batchCountingKeys) UnwrapDataKeys(ctx context.Context, scope crypto.Key
 // unwrapFunc is a provider without a batch form whose unwraps run unwrap.
 type unwrapFunc struct {
 	crypto.KeyProvider
+
 	unwrap func(context.Context, crypto.KeyScope, crypto.WrappedKey) (crypto.Secret, error)
 }
 

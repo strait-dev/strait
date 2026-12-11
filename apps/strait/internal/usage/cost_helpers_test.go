@@ -69,6 +69,7 @@ func (f *fakeCostStore) GetOrgCostForPeriod(_ context.Context, orgID string, fro
 // writes before succeeding.
 type durableFakeStore struct {
 	*fakeCostStore
+
 	durableCalls int
 	failFirst    int
 	failWith     error
@@ -101,6 +102,7 @@ func (d *durableFakeStore) RecordCostEvent(_ context.Context, rec *CostRecord, k
 // records the row limit it was asked for.
 type boundedFakeStore struct {
 	*fakeCostStore
+
 	rows       []CostRecord
 	limitAsked int
 }

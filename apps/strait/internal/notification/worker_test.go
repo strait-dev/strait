@@ -107,6 +107,7 @@ func TestNewWorkerWithEmail_SkipsEmailSenderWithoutClient(t *testing.T) {
 // panicNotificationStore panics on ClaimPendingNotificationDeliveries to test recovery.
 type panicNotificationStore struct {
 	stubNotificationStore
+
 	called chan struct{}
 }
 

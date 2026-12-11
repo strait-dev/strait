@@ -200,6 +200,7 @@ func (h switchHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.Pr
 // replica is a limiter on a Redis that the test can take away, on a clock it moves.
 type replica struct {
 	*AuthLimiter
+
 	down *atomic.Bool
 	now  *atomic.Int64
 }

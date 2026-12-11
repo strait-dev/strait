@@ -20,6 +20,9 @@ import (
 )
 
 type Config struct {
+	// BlobConfig holds the object storage settings; see blob.go.
+	BlobConfig
+
 	DatabaseURL string `env:"DATABASE_URL" secret:"true"`
 	// DatabaseDirectURL reaches PostgreSQL without a transaction-mode pooler, for
 	// the sessions that listen for wakes: the outbox relay's, the executors', the
@@ -265,9 +268,6 @@ type Config struct {
 	// UsageEnforcement is enforce (refuse past a limit), warn (allow and report), or
 	// disabled (skip the check; meters are still recorded).
 	UsageEnforcement string `env:"USAGE_ENFORCEMENT" default:"enforce"`
-
-	// BlobConfig holds the object storage settings; see blob.go.
-	BlobConfig
 
 	// Worker/Executor timeouts
 	WebhookTimeout             time.Duration `env:"WEBHOOK_TIMEOUT" default:"10s"`

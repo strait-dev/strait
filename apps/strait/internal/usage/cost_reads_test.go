@@ -154,6 +154,7 @@ func TestExportCSV(t *testing.T) {
 
 type failingBoundedStore struct {
 	fakeCostStore
+
 	err error
 }
 

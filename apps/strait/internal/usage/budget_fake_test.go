@@ -26,6 +26,7 @@ type fakeBudgetRun struct {
 
 type fakeBudgetHold struct {
 	domain.CostHold
+
 	open       bool
 	releasedBy string
 }

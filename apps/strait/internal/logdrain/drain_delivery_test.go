@@ -152,6 +152,7 @@ func TestEVT196_ServerErrorThenSuccessLosesNothingAndRepeatsNothing(t *testing.T
 
 type drainCounter struct {
 	metric.Int64Counter
+
 	mu     sync.Mutex
 	counts map[string]int64
 }

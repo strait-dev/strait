@@ -11,6 +11,7 @@ import (
 // When a non-critical checker fails, the registry reports "degraded" instead of "down".
 type CriticalChecker struct {
 	Checker
+
 	Critical bool
 }
 

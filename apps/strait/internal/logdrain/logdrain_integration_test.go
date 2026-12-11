@@ -163,6 +163,7 @@ func seedLogDrain(t *testing.T, ctx context.Context, st *store.Queries, projectI
 // endpoint records what a drain receives and answers with status.
 type endpoint struct {
 	*httptest.Server
+
 	mu       sync.Mutex
 	requests []received
 	status   func(call int) int

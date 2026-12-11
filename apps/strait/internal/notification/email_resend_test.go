@@ -198,6 +198,7 @@ func TestWorkerDispatch_EmailChannelWithoutTransportFailsWithReason(t *testing.T
 
 type recordingDeliveryStore struct {
 	stubNotificationStore
+
 	channel *domain.NotificationChannel
 	updated *domain.NotificationDelivery
 }

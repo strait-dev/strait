@@ -107,6 +107,7 @@ func sampleWaits(b *testing.B, ctx context.Context) func() {
 		<-finished
 		type entry struct {
 			key
+
 			n int
 		}
 		all := make([]entry, 0, len(counts))

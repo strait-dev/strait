@@ -111,6 +111,7 @@ func onlyWarns(set domain.CostBudgetSet) bool {
 // appliedBudget is a budget of a run's set with the window it counts now.
 type appliedBudget struct {
 	domain.CostBudgetWindow
+
 	// key names the window, or the run for a run budget.
 	key string
 }

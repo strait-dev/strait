@@ -1205,6 +1205,7 @@ func (c *chainStarter) TriggerWorkflow(
 // end runs that no executor chains.
 type chainingStepCallback struct {
 	*workflow.StepCallback
+
 	chaining *worker.ChainingCallback
 }
 
@@ -1621,6 +1622,7 @@ func startDBWatchdog(g *pool.ContextPool, cfg *config.Config, dbPool *pgxpool.Po
 // through a single dependency.
 type anomalyMonitorStore struct {
 	*insights.PgStore
+
 	queries *store.Queries
 }
 

@@ -39,6 +39,7 @@ import (
 // tasks quickly.
 type echoWorkerServer struct {
 	workerv1.UnimplementedWorkerServiceServer
+
 	totalDispatched atomic.Int64
 	totalResults    atomic.Int64
 	totalToDispatch int

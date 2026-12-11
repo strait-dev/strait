@@ -161,6 +161,7 @@ func (b *Budgets) WithEstimator(e JobCostEstimator) *Budgets {
 // BudgetStatus is a budget with what its current period has used.
 type BudgetStatus struct {
 	domain.CostBudget
+
 	// SpentMicroUSD and PercentUsed are zero for a run budget, which limits each run.
 	SpentMicroUSD int64   `json:"spent_microusd"`
 	PercentUsed   float64 `json:"percent_used"`

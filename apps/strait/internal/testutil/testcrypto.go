@@ -92,9 +92,10 @@ func GenerateTestSignatureSecret() string {
 // and signing key, matching the format used by the SDK auth system.
 func GenerateTestRunToken(runID, signingKey string) string {
 	claims := struct {
+		jwt.RegisteredClaims
+
 		Attempt int   `json:"attempt,omitempty"`
 		Claim   int64 `json:"claim,omitempty"`
-		jwt.RegisteredClaims
 	}{
 		Attempt:   1,
 		Claim:     1,
@@ -116,6 +117,7 @@ func GenerateTestRunToken(runID, signingKey string) string {
 func GenerateTestSSEToken(projectID string, scopes []string, signingKey string) string {
 	type sseTokenClaims struct {
 		jwt.RegisteredClaims
+
 		ProjectID string   `json:"pid"`
 		Scopes    []string `json:"scp,omitempty"`
 	}

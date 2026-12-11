@@ -38,6 +38,7 @@ type AlertThresholds struct {
 // EnduranceResult captures endurance test outcomes.
 type EnduranceResult struct {
 	RampResult
+
 	SpikesInjected   int `json:"spikes_injected"`
 	LongRunTotal     int `json:"long_run_total"`
 	LongRunCompleted int `json:"long_run_completed"`

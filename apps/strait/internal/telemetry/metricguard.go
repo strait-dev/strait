@@ -20,6 +20,7 @@ const (
 // bad call site shows up in one place instead of silently skewing a rate.
 type guardedMeter struct {
 	metric.Meter
+
 	rejected metric.Int64Counter
 }
 
@@ -67,6 +68,7 @@ func (g *guardedMeter) Float64Histogram(name string, opts ...metric.Float64Histo
 
 type guardedInt64Counter struct {
 	metric.Int64Counter
+
 	g *guardedMeter
 }
 
@@ -80,6 +82,7 @@ func (c guardedInt64Counter) Add(ctx context.Context, incr int64, opts ...metric
 
 type guardedFloat64Counter struct {
 	metric.Float64Counter
+
 	g *guardedMeter
 }
 
@@ -96,6 +99,7 @@ func (c guardedFloat64Counter) Add(ctx context.Context, incr float64, opts ...me
 
 type guardedFloat64Histogram struct {
 	metric.Float64Histogram
+
 	g *guardedMeter
 }
 

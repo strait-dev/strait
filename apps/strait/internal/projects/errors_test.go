@@ -18,6 +18,7 @@ import (
 // failingStore answers the calls below with one error.
 type failingStore struct {
 	projects.Store
+
 	err error
 }
 

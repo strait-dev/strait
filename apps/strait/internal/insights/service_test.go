@@ -14,6 +14,7 @@ import (
 
 type fakeSettingsStore struct {
 	mockAnomalyStore
+
 	settings map[string]AnomalyConfig
 	getErr   error
 	setErr   error

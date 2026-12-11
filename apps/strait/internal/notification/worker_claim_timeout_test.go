@@ -16,6 +16,7 @@ import (
 // node holds a row it must lock: until its context ends.
 type lockedClaimStore struct {
 	stubNotificationStore
+
 	entered chan struct{}
 }
 

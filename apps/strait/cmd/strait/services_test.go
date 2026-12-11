@@ -269,6 +269,7 @@ func (noopServicePub) Close() error {
 
 type flakyPingPub struct {
 	noopServicePub
+
 	pingFn func(context.Context) error
 }
 

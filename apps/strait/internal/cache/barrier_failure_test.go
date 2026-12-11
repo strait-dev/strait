@@ -15,6 +15,7 @@ import (
 // that times out on a write while still answering reads.
 type flakyBarrierL2 struct {
 	*fakeL2[string, string]
+
 	casFailures atomic.Int32
 }
 

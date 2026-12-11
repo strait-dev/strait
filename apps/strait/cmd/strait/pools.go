@@ -147,6 +147,7 @@ type workflowRuntime struct {
 // dispatchRuntime is what the executor claims, heartbeats and completes with.
 type dispatchRuntime struct {
 	dataPath
+
 	engine       *workflow.WorkflowEngine
 	stepCallback *workflow.StepCallback
 }

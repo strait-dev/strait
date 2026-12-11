@@ -16,6 +16,7 @@ import (
 // writtenSettings records the patches that reach the store.
 type writtenSettings struct {
 	projects.Store
+
 	patches []domain.ProjectSettingsPatch
 }
 

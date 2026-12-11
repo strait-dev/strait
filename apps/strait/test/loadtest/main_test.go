@@ -387,8 +387,9 @@ func seedManyJobs(t *testing.T, projectID string, n int) []string {
 }
 
 type loadtestRunTokenClaims struct {
-	Attempt int `json:"attempt,omitempty"`
 	jwt.RegisteredClaims
+
+	Attempt int `json:"attempt,omitempty"`
 }
 
 // seedRun triggers a job and returns run ID plus an internal test SDK token.

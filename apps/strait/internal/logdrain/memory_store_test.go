@@ -45,6 +45,7 @@ type memoryStore struct {
 
 type memoryDead struct {
 	domain.LogDrainDead
+
 	cursorThen int64
 }
 
