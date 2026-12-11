@@ -165,17 +165,9 @@ func (r *Reaper) reapDeadletter(ctx context.Context) {
 		r.recordOperation(ctx, "audit_dlq_retention", "error")
 		return
 	}
-	retentionStore, ok := r.store.(interface {
-		DeleteAuditDeadletterOlderThanWithAudit(ctx context.Context, cutoff time.Time, maxAgeDays int) (map[string]int64, error)
-	})
-	if !ok {
-		r.logger.Error("audit deadletter retention requires atomic audit-delete store support")
-		r.recordOperation(ctx, "audit_dlq_retention", "error")
-		return
-	}
 	deleteCtx, cancel := context.WithTimeout(ctx, auditDLQRetentionTimeout)
 	defer cancel()
-	dropped, err := retentionStore.DeleteAuditDeadletterOlderThanWithAudit(deleteCtx, cutoff, r.auditDLQMaxAgeDays)
+	dropped, err := r.store.DeleteAuditDeadletterOlderThanWithAudit(deleteCtx, cutoff, r.auditDLQMaxAgeDays)
 	if err != nil {
 		r.logger.Error("failed to drop aged audit deadletter rows", "error", err)
 		r.recordOperation(ctx, "audit_dlq_retention", "error")

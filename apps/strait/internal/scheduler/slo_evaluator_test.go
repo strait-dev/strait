@@ -222,6 +222,10 @@ type mockSLOEvaluationStore struct {
 	pruneCutoff time.Time
 }
 
+func (m *mockSLOEvaluationStore) ListJobSLOs(context.Context, string) ([]domain.JobSLOStatus, error) {
+	return nil, nil
+}
+
 func (m *mockSLOEvaluationStore) ListAllJobSLOs(context.Context) ([]domain.JobSLO, error) {
 	if m.listErr != nil {
 		return nil, m.listErr

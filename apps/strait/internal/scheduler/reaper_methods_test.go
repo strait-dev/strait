@@ -26,7 +26,7 @@ func TestReaper_NotifyWorkflowCallbackIgnoresCallbackError(t *testing.T) {
 	}
 
 	r := NewReaper(&mockReaperStore{}, time.Second, 30*time.Second, 0, 0, false, cb)
-	r.notifyWorkflowCallback(context.Background(), &domain.JobRun{ID: "run-terminal"})
+	r.notifyEndedRuns(context.Background(), []*domain.JobRun{{ID: "run-terminal"}})
 
 	require.EqualValues(t, 1, called.Load())
 }

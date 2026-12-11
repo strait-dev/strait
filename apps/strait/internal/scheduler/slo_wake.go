@@ -31,10 +31,6 @@ func newSLOWake() sloWake {
 	return sloWake{signal: make(chan struct{}, 1), delay: sloWakeDelay}
 }
 
-type sloJobLister interface {
-	ListJobSLOs(ctx context.Context, jobID string) ([]domain.JobSLOStatus, error)
-}
-
 // Wake asks Run to evaluate the job's objectives before the next timer. It never
 // blocks. The timer evaluates every objective regardless, so a lost wake only
 // delays one.
@@ -67,10 +63,6 @@ func (e *SLOEvaluator) evaluateWoken(ctx context.Context) error {
 	e.wake.jobs = nil
 	e.wake.mu.Unlock()
 
-	lister, ok := e.store.(sloJobLister)
-	if !ok {
-		return nil
-	}
 	var (
 		slos   []domain.JobSLO
 		warned []bool
@@ -79,7 +71,7 @@ func (e *SLOEvaluator) evaluateWoken(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		objectives, err := lister.ListJobSLOs(ctx, jobID)
+		objectives, err := e.store.ListJobSLOs(ctx, jobID)
 		if err != nil {
 			e.logger.Warn("list slos for early evaluation", "job_id", jobID, "error", err)
 			continue

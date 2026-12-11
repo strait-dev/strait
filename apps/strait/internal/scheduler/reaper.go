@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	mathrand "math/rand/v2"
 	"net/http"
 	"time"
@@ -63,14 +64,23 @@ type ReaperStore interface {
 	PurgeQuarantinedOutboxOlderThan(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 	// ListDLQDepthByJob lists the jobs whose dead letter queue reached their alert threshold.
 	ListDLQDepthByJob(ctx context.Context) ([]store.DLQJobDepth, error)
-}
-
-// staleRunRetryStore reads the jobs the retry decision needs. A reaper whose
-// store lacks it ends every stale run.
-type staleRunRetryStore interface {
+	// GetJob and GetJobsByIDs read the jobs the retry decision of a stale run needs.
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetJobsByIDs(ctx context.Context, system store.SystemScope, ids []string) (map[string]*domain.Job, error)
+	ListStalledWorkflowRuns(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error)
+	// PurgeDeadAPIKeys deletes keys that stopped working before the cutoff.
+	PurgeDeadAPIKeys(ctx context.Context, cutoff time.Time, limit int) (int64, error)
+	DeleteAuditDeadletterOlderThanWithAudit(ctx context.Context, cutoff time.Time, maxAgeDays int) (map[string]int64, error)
+
+	ReconciliationStore
+	StepRepairStore
+	QueueDepthMonitorStore
+	AutoRotateAPIKeysStore
+	ApprovalReminderStore
+	ApprovalNotifierStore
 }
+
+var _ ReaperStore = (*store.Queries)(nil)
 
 // DeadLetterCap bounds the dead-letter queue for the runs of one pass.
 type DeadLetterCap interface {
@@ -83,18 +93,18 @@ type DeadLetterCap interface {
 	TrimOnEntry() store.DLQLimits
 }
 
-// ReconciliationStore is an optional interface for orphaned step run and stuck webhook reconciliation.
+// ReconciliationStore repairs orphaned step runs and stuck webhook deliveries.
 type ReconciliationStore interface {
 	ListOrphanedStepRuns(ctx context.Context) ([]store.OrphanedStepRun, error)
 	ResetStuckWebhookDeliveries(ctx context.Context) (int64, error)
 }
 
-// QueueDepthMonitorStore is an optional interface for queue depth monitoring.
+// QueueDepthMonitorStore reads what queue depth monitoring alerts on.
 type QueueDepthMonitorStore interface {
 	ListQueueDepthByJob(ctx context.Context) ([]store.QueueJobDepth, error)
 }
 
-// AutoRotateAPIKeysStore is an optional interface for automatic API key rotation.
+// AutoRotateAPIKeysStore is what automatic API key rotation reads and writes.
 type AutoRotateAPIKeysStore interface {
 	ListAPIKeysDueRotation(ctx context.Context) ([]domain.APIKey, error)
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
@@ -106,10 +116,7 @@ type AutoRotateAPIKeysStore interface {
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 }
 
-// The reaper finds this capability by type assertion, so a store that stopped
-// matching it would silently stop rotating keys.
-var _ AutoRotateAPIKeysStore = (*store.Queries)(nil)
-
+// WorkflowCallback tells the workflow engine what the scheduler ended or resumed.
 type WorkflowCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
 	OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error
@@ -117,26 +124,20 @@ type WorkflowCallback interface {
 	OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string)
 	ResumeWorkflowRun(ctx context.Context, workflowRunID string) error
 	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error)
-}
-
-// workflowBatchCallback is a WorkflowCallback that takes the runs a pass ended in
-// one call, so that it can advance them in a fixed number of round trips. ctx
-// holds the claims the pass judged, so anything written to those runs stays
-// fenced on them. It handles every run it is given: a failure is reported, not
-// retried run by run.
-type workflowBatchCallback interface {
+	// OnJobRunsTerminal takes the runs a pass ended in one call, so that it can
+	// advance them in a fixed number of round trips. ctx holds the claims the
+	// pass judged, so anything written to those runs stays fenced on them. It
+	// handles every run it is given: a failure is reported, not retried run by run.
 	OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error
+	// ReconcileWorkflowRun advances a running pipeline run in place.
+	ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error
 }
 
-// ApprovalNotifierStore is an optional interface for sending approval lifecycle notifications.
+// ApprovalNotifierStore sends approval lifecycle notifications.
 type ApprovalNotifierStore interface {
 	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
-}
-
-// ApprovalNotifierBulkChannelStore optionally bulk-lists channels for approval notifications.
-type ApprovalNotifierBulkChannelStore interface {
 	ListEnabledNotificationChannelsByProjectIDs(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error)
 }
 
@@ -155,7 +156,7 @@ type AdvisoryLockRunner interface {
 // reaperAdvisoryLockID is the pg_advisory_lock key for single-leader reaper.
 const reaperAdvisoryLockID int64 = 0x5374726169745265 // "StraitRe" as int64
 
-// ApprovalReminderStore is an optional interface for querying approvals past their reminder point.
+// ApprovalReminderStore queries the approvals past their reminder point.
 type ApprovalReminderStore interface {
 	ListApprovalsPastReminderPoint(ctx context.Context) ([]domain.WorkflowStepApproval, error)
 }
@@ -341,30 +342,12 @@ func (r *Reaper) WithDeadLetterCap(limit DeadLetterCap) *Reaper {
 	return r
 }
 
-func (r *Reaper) notifyWorkflowCallback(ctx context.Context, run *domain.JobRun) {
-	if r.workflowCallback == nil {
-		return
-	}
-
-	if err := r.workflowCallback.OnJobRunTerminal(ctx, run); err != nil {
-		r.logger.Error("workflow callback failed", "run_id", run.ID, "error", err)
-	}
-}
-
-// notifyEndedRuns tells the workflow engine about the runs a pass ended: together
-// when it takes them so, and one at a time otherwise.
+// notifyEndedRuns tells the workflow engine about the runs a pass ended.
 func (r *Reaper) notifyEndedRuns(ctx context.Context, runs []*domain.JobRun) {
-	if len(runs) == 0 {
+	if len(runs) == 0 || r.workflowCallback == nil {
 		return
 	}
-	batched, ok := r.workflowCallback.(workflowBatchCallback)
-	if !ok {
-		for _, run := range runs {
-			r.notifyWorkflowCallback(ctx, run)
-		}
-		return
-	}
-	if err := batched.OnJobRunsTerminal(ctx, runs); err != nil {
+	if err := r.workflowCallback.OnJobRunsTerminal(ctx, runs); err != nil {
 		r.logger.Error("workflow callback failed", "runs", len(runs), "error", err)
 	}
 }
@@ -508,15 +491,6 @@ func (r *Reaper) reapOldWorkflowRuns(ctx context.Context) {
 }
 
 func (r *Reaper) reapApprovalReminders(ctx context.Context) {
-	rs, ok := r.store.(ApprovalReminderStore)
-	if !ok {
-		return
-	}
-	ns, hasNotifier := r.store.(ApprovalNotifierStore)
-	if !hasNotifier {
-		return
-	}
-
 	// Clean stale entries from reminderSent once the approval has expired.
 	now := time.Now()
 	for id, expiresAt := range r.reminderSent {
@@ -525,7 +499,7 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 		}
 	}
 
-	approvals, err := rs.ListApprovalsPastReminderPoint(ctx)
+	approvals, err := r.store.ListApprovalsPastReminderPoint(ctx)
 	if err != nil {
 		slog.Warn("failed to list approvals past reminder point", "error", err)
 		return
@@ -546,7 +520,7 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 		wfRun, ok := workflowRuns[approval.WorkflowRunID]
 		if !ok {
 			var wfErr error
-			wfRun, wfErr = ns.GetWorkflowRun(ctx, approval.WorkflowRunID)
+			wfRun, wfErr = r.store.GetWorkflowRun(ctx, approval.WorkflowRunID)
 			if wfErr != nil {
 				slog.Warn("failed to get workflow run for approval reminder", "workflow_run_id", approval.WorkflowRunID, "error", wfErr)
 				continue
@@ -564,12 +538,12 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 		}
 	}
 
-	if bulkStore, ok := r.store.(ApprovalNotifierBulkChannelStore); ok && len(projectIDs) > 0 {
-		bulkChannels, chBulkErr := bulkStore.ListEnabledNotificationChannelsByProjectIDs(ctx, projectIDs)
+	if len(projectIDs) > 0 {
+		bulkChannels, chBulkErr := r.store.ListEnabledNotificationChannelsByProjectIDs(ctx, projectIDs)
 		if chBulkErr != nil {
 			slog.Warn("failed to bulk-list notification channels for approval reminders", "error", chBulkErr)
 		} else {
-			channelsByProject = bulkChannels
+			maps.Copy(channelsByProject, bulkChannels)
 		}
 	}
 
@@ -590,7 +564,7 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 		channels, ok := channelsByProject[wfRun.ProjectID]
 		if !ok {
 			var chErr error
-			channels, chErr = ns.ListEnabledNotificationChannels(ctx, wfRun.ProjectID)
+			channels, chErr = r.store.ListEnabledNotificationChannels(ctx, wfRun.ProjectID)
 			if chErr != nil {
 				slog.Warn("failed to list notification channels for approval reminder", "error", chErr)
 				continue
@@ -627,7 +601,7 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 				Status:      "pending",
 				MaxAttempts: 3,
 			}
-			if err := ns.CreateNotificationDelivery(ctx, d); err != nil {
+			if err := r.store.CreateNotificationDelivery(ctx, d); err != nil {
 				slog.Warn("failed to create approval reminder delivery", "channel_id", ch.ID, "error", err)
 			}
 		}
@@ -686,15 +660,7 @@ func (r *Reaper) reapStalledWorkflows(ctx context.Context) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapStalledWorkflows")
 	defer span.End()
 
-	type stalledLister interface {
-		ListStalledWorkflowRuns(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error)
-	}
-	lister, ok := r.store.(stalledLister)
-	if !ok {
-		return
-	}
-
-	runs, err := lister.ListStalledWorkflowRuns(ctx, r.stalledThreshold)
+	runs, err := r.store.ListStalledWorkflowRuns(ctx, r.stalledThreshold)
 	if err != nil {
 		slog.Error("failed to list stalled workflow runs", "error", err)
 		return
@@ -729,14 +695,8 @@ func (r *Reaper) reapStalledWorkflows(ctx context.Context) {
 			}
 			// A stalled run is `running`, which ResumeWorkflowRun refuses (it
 			// resumes a paused run), so reconcile it in place.
-			var reconcileErr error
-			if rec, ok := r.workflowCallback.(workflowReconciler); ok {
-				reconcileErr = rec.ReconcileWorkflowRun(ctx, run.ID)
-			} else {
-				reconcileErr = r.workflowCallback.ResumeWorkflowRun(ctx, run.ID)
-			}
-			if reconcileErr != nil {
-				slog.Error("failed to reconcile stalled workflow run", "workflow_run_id", run.ID, "error", reconcileErr)
+			if err := r.workflowCallback.ReconcileWorkflowRun(ctx, run.ID); err != nil {
+				slog.Error("failed to reconcile stalled workflow run", "workflow_run_id", run.ID, "error", err)
 			} else {
 				slog.Info("reconciled stalled workflow run", "workflow_run_id", run.ID)
 			}
@@ -843,12 +803,8 @@ func (r *Reaper) reapStale(ctx context.Context) {
 // entry; one that could not be read is in unread, and its runs wait for the
 // next pass: ending them could end a run that still has attempts left.
 func (r *Reaper) staleRunJobs(ctx context.Context, runs []domain.JobRun) (jobs map[string]*domain.Job, unread map[string]bool) {
-	retryStore, ok := r.store.(staleRunRetryStore)
-	if !ok {
-		return nil, nil
-	}
 	ids := lo.Uniq(lo.Map(runs, func(run domain.JobRun, _ int) string { return run.JobID }))
-	jobs, err := retryStore.GetJobsByIDs(ctx, store.NewSystemScope("stale_run_reaper"), ids)
+	jobs, err := r.store.GetJobsByIDs(ctx, store.NewSystemScope("stale_run_reaper"), ids)
 	if err == nil {
 		return jobs, nil
 	}
@@ -861,7 +817,7 @@ func (r *Reaper) staleRunJobs(ctx context.Context, runs []domain.JobRun) (jobs m
 			unread[id] = true
 			continue
 		}
-		job, err := retryStore.GetJob(ctx, id)
+		job, err := r.store.GetJob(ctx, id)
 		switch {
 		case errors.Is(err, store.ErrJobNotFound):
 			failures = 0
@@ -1121,7 +1077,7 @@ func (r *Reaper) monitorDLQDepth(ctx context.Context) {
 // is still advancing.
 const stepRepairGrace = 30 * time.Second
 
-// StepRepairStore is the optional store the reaper uses to repair pipeline
+// StepRepairStore is what the reaper repairs pipeline
 // runs that stopped moving: a step that was never advanced, and a waiting step
 // with no wait row.
 type StepRepairStore interface {
@@ -1130,24 +1086,13 @@ type StepRepairStore interface {
 	ReopenWaitingStepRun(ctx context.Context, id string) (bool, error)
 }
 
-// workflowReconciler is the optional callback the reaper uses to advance a
-// running pipeline run in place.
-type workflowReconciler interface {
-	ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error
-}
-
 // reapOrphanedStepRuns finishes steps that are still `running` after their job
 // run reached a terminal state, which is what a kill between the job run's
 // completion write and the step's update leaves behind. It hands the terminal
 // job run to the callback, which maps its status onto the step, applies the
 // retry and failure policy, and advances the run.
 func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
-	reconciler, ok := r.store.(ReconciliationStore)
-	if !ok {
-		return
-	}
-
-	orphans, err := reconciler.ListOrphanedStepRuns(ctx)
+	orphans, err := r.store.ListOrphanedStepRuns(ctx)
 	if err != nil {
 		r.logger.Error("failed to list orphaned step runs", "error", err)
 		return
@@ -1181,11 +1126,7 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 // timer driver, which retries them like any failed workflow event. A step
 // advances its run in the transaction that ends it, so this is a backstop.
 func (r *Reaper) repairStalledRuns(ctx context.Context) {
-	repair, ok := r.store.(StepRepairStore)
-	if !ok {
-		return
-	}
-	scheduled, err := repair.ScheduleStepRepairs(ctx, stepRepairGrace, 100)
+	scheduled, err := r.store.ScheduleStepRepairs(ctx, stepRepairGrace, 100)
 	if err != nil {
 		r.logger.Error("failed to schedule step repairs", "error", err)
 		return
@@ -1199,17 +1140,13 @@ func (r *Reaper) repairStalledRuns(ctx context.Context) {
 // approval row nor an event trigger. Nothing can settle such a step, so it goes
 // back to `pending` and the run starts it again, which writes the wait row.
 func (r *Reaper) repairWaitingStepsWithoutWait(ctx context.Context) {
-	repair, ok := r.store.(StepRepairStore)
-	if !ok {
-		return
-	}
-	waiting, err := repair.ListWaitingStepRunsWithoutWait(ctx, stepRepairGrace, 100)
+	waiting, err := r.store.ListWaitingStepRunsWithoutWait(ctx, stepRepairGrace, 100)
 	if err != nil {
 		r.logger.Error("failed to list waiting step runs without a wait row", "error", err)
 		return
 	}
 	for _, w := range waiting {
-		reopened, err := repair.ReopenWaitingStepRun(ctx, w.StepRunID)
+		reopened, err := r.store.ReopenWaitingStepRun(ctx, w.StepRunID)
 		if err != nil {
 			r.logger.Error("failed to reopen waiting step run", "step_run_id", w.StepRunID, "error", err)
 			continue
@@ -1219,8 +1156,8 @@ func (r *Reaper) repairWaitingStepsWithoutWait(ctx context.Context) {
 		}
 		r.logger.Warn("restarting step that waited with no wait row",
 			"step_run_id", w.StepRunID, "workflow_run_id", w.WorkflowRunID)
-		if rec, ok := r.workflowCallback.(workflowReconciler); ok {
-			if err := rec.ReconcileWorkflowRun(ctx, w.WorkflowRunID); err != nil {
+		if r.workflowCallback != nil {
+			if err := r.workflowCallback.ReconcileWorkflowRun(ctx, w.WorkflowRunID); err != nil {
 				r.logger.Error("failed to restart reopened step", "step_run_id", w.StepRunID, "error", err)
 			}
 		}
@@ -1228,12 +1165,7 @@ func (r *Reaper) repairWaitingStepsWithoutWait(ctx context.Context) {
 }
 
 func (r *Reaper) reapStuckWebhookDeliveries(ctx context.Context) {
-	reconciler, ok := r.store.(ReconciliationStore)
-	if !ok {
-		return
-	}
-
-	count, err := reconciler.ResetStuckWebhookDeliveries(ctx)
+	count, err := r.store.ResetStuckWebhookDeliveries(ctx)
 	if err != nil {
 		r.logger.Error("failed to reset stuck webhook deliveries", "error", err)
 		return
@@ -1245,11 +1177,7 @@ func (r *Reaper) reapStuckWebhookDeliveries(ctx context.Context) {
 }
 
 func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
-	rotateStore, ok := r.store.(AutoRotateAPIKeysStore)
-	if !ok {
-		return
-	}
-
+	rotateStore := r.store
 	keys, err := rotateStore.ListAPIKeysDueRotation(ctx)
 	if err != nil {
 		r.logger.Error("failed to list api keys due rotation", "error", err)
@@ -1517,12 +1445,7 @@ func canonicalRotationWebhookSecret(plaintext []byte) []byte {
 // threshold and records how many queued runs those jobs hold together. The
 // gauge has no job label: nothing bounds the number of jobs.
 func (r *Reaper) monitorQueueDepth(ctx context.Context) {
-	qdStore, ok := r.store.(QueueDepthMonitorStore)
-	if !ok {
-		return
-	}
-
-	depths, err := qdStore.ListQueueDepthByJob(ctx)
+	depths, err := r.store.ListQueueDepthByJob(ctx)
 	if err != nil {
 		r.logger.Error("failed to query queue depth", "error", err)
 		return

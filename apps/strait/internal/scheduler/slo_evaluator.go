@@ -25,6 +25,8 @@ type SLOEvaluator struct {
 
 type sloEvaluationStore interface {
 	ListAllJobSLOs(ctx context.Context) ([]domain.JobSLO, error)
+	// ListJobSLOs reads the objectives of one woken job.
+	ListJobSLOs(ctx context.Context, jobID string) ([]domain.JobSLOStatus, error)
 	GetJobHealthStatsForWindows(ctx context.Context, windows []store.JobStatsWindow) ([]*store.JobHealthStats, error)
 	InsertSLOEvaluation(ctx context.Context, eval *domain.JobSLOEvaluation) error
 	PruneSLOEvaluationsBefore(ctx context.Context, cutoff time.Time) (int64, error)

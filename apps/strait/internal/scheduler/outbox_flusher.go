@@ -28,10 +28,7 @@ const (
 
 type outboxEnqueuer interface {
 	EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error
-}
-
-// outboxRoutePreparer is a queue that sets its routes up on a connection of its own.
-type outboxRoutePreparer interface {
+	// PrepareRoutes sets queue routes up on a connection of its own.
 	PrepareRoutes(ctx context.Context, routeKeys []string) error
 }
 
@@ -161,11 +158,10 @@ func (f *OutboxFlusher) flushOnce(ctx context.Context) (err error) {
 // prepareRoutes sets up the routes err says are missing and reports whether it did.
 func (f *OutboxFlusher) prepareRoutes(ctx context.Context, err error) bool {
 	var unprepared *queue.UnpreparedRoutesError
-	preparer, ok := f.queue.(outboxRoutePreparer)
-	if !errors.As(err, &unprepared) || !ok {
+	if !errors.As(err, &unprepared) {
 		return false
 	}
-	if prepErr := preparer.PrepareRoutes(ctx, unprepared.RouteKeys); prepErr != nil {
+	if prepErr := f.queue.PrepareRoutes(ctx, unprepared.RouteKeys); prepErr != nil {
 		f.logger.Warn("outbox flusher: prepare queue routes", "routes", unprepared.RouteKeys, "error", prepErr)
 		return false
 	}

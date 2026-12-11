@@ -26,6 +26,7 @@ const dlqAgeOutAdvisoryLockID int64 = 0x5374446C5130 // "StDlQ0"
 // DLQAgeOutStore is the minimal store interface the archiver needs.
 type DLQAgeOutStore interface {
 	MaskOldDLQRows(ctx context.Context, retention time.Duration, limit int) (int64, error)
+	OldestUnmaskedDLQAge(ctx context.Context) (float64, error)
 }
 
 // DLQAgeOut archives stale dead_letter rows.
@@ -140,18 +141,13 @@ func (a *DLQAgeOut) sampleOldestUnmaskedAge(ctx context.Context) {
 	if a.store == nil {
 		return
 	}
-	type ager interface {
-		OldestUnmaskedDLQAge(ctx context.Context) (float64, error)
+	age, err := a.store.OldestUnmaskedDLQAge(ctx)
+	if err != nil {
+		a.logger.Debug("dlq oldest age sample failed", "error", err)
+		return
 	}
-	if s, ok := a.store.(ager); ok {
-		age, err := s.OldestUnmaskedDLQAge(ctx)
-		if err != nil {
-			a.logger.Debug("dlq oldest age sample failed", "error", err)
-			return
-		}
-		a.logger.Debug("dlq oldest unmasked age", "seconds", age)
-		if qm, qmErr := queue.Metrics(); qmErr == nil && qm != nil && qm.DLQOldestUnmaskedAge != nil {
-			qm.DLQOldestUnmaskedAge.Record(ctx, age)
-		}
+	a.logger.Debug("dlq oldest unmasked age", "seconds", age)
+	if qm, qmErr := queue.Metrics(); qmErr == nil && qm != nil && qm.DLQOldestUnmaskedAge != nil {
+		qm.DLQOldestUnmaskedAge.Record(ctx, age)
 	}
 }

@@ -630,19 +630,19 @@ func TestReapInconsistentEventTriggers_EmptyJobRunID(t *testing.T) {
 func TestReaper_ReapStalledWorkflows_Reconcile(t *testing.T) {
 	t.Parallel()
 
-	var resumed atomic.Int32
+	var reconciled atomic.Int32
 	ms := &mockReaperStore{
 		listStalledWorkflowRunsFn: func(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
 			return []domain.WorkflowRun{{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}}, nil
 		},
 	}
 	cb := &mockWorkflowCallback{
-		resumeWorkflowFn: func(_ context.Context, workflowRunID string) error {
+		reconcileFn: func(_ context.Context, workflowRunID string) error {
 			require.Equal(t, "wr-1",
 				workflowRunID,
 			)
 
-			resumed.Add(1)
+			reconciled.Add(1)
 			return nil
 		},
 	}
@@ -650,25 +650,25 @@ func TestReaper_ReapStalledWorkflows_Reconcile(t *testing.T) {
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, cb).WithStalledAction("reconcile")
 	r.reapStalledWorkflows(context.Background())
 	require.EqualValues(t, 1,
-		resumed.Load())
+		reconciled.Load())
 }
 
 func TestReaper_ReapStalledWorkflows_DefaultReconciles(t *testing.T) {
 	t.Parallel()
 
-	var resumed atomic.Int32
+	var reconciled atomic.Int32
 	ms := &mockReaperStore{
 		listStalledWorkflowRunsFn: func(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
 			return []domain.WorkflowRun{{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}}, nil
 		},
 	}
 	cb := &mockWorkflowCallback{
-		resumeWorkflowFn: func(_ context.Context, workflowRunID string) error {
+		reconcileFn: func(_ context.Context, workflowRunID string) error {
 			require.Equal(t, "wr-1",
 				workflowRunID,
 			)
 
-			resumed.Add(1)
+			reconciled.Add(1)
 			return nil
 		},
 	}
@@ -680,7 +680,7 @@ func TestReaper_ReapStalledWorkflows_DefaultReconciles(t *testing.T) {
 
 	r.reapStalledWorkflows(context.Background())
 	require.EqualValues(t, 1,
-		resumed.Load())
+		reconciled.Load())
 }
 
 func TestReaper_WithStalledActionEmptyUsesReconcile(t *testing.T) {

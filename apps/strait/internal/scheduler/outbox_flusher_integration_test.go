@@ -36,6 +36,8 @@ func (q *outboxTestQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *d
 	return nil
 }
 
+func (q *outboxTestQueue) PrepareRoutes(context.Context, []string) error { return nil }
+
 func (q *outboxTestQueue) EnqueueBatch(_ context.Context, runs []*domain.JobRun) (int64, error) {
 	return int64(len(runs)), nil
 }

@@ -5,6 +5,7 @@ package scheduler_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,9 +20,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Mock stores for reaper optional-interface tests.
-// These embed a base mock that satisfies scheduler.ReaperStore, plus
-// optional interfaces that the reaper discovers via type assertions.
+// Mock stores for the reaper passes. Each embeds a base that answers nothing and
+// overrides the reads of the pass it drives.
 
 // baseReaperStore provides stub implementations for all ReaperStore methods.
 type baseReaperStore struct{}
@@ -121,9 +121,105 @@ func (baseReaperStore) ResumeFromReceivedWait(_ context.Context, _, _ string) (b
 	return false, nil
 }
 
+func (baseReaperStore) GetJob(context.Context, string) (*domain.Job, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) GetJobsByIDs(context.Context, store.SystemScope, []string) (map[string]*domain.Job, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ListStalledWorkflowRuns(context.Context, time.Duration) ([]domain.WorkflowRun, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) PurgeDeadAPIKeys(context.Context, time.Time, int) (int64, error) {
+	return 0, nil
+}
+
+func (baseReaperStore) DeleteAuditDeadletterOlderThanWithAudit(context.Context, time.Time, int) (map[string]int64, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ListOrphanedStepRuns(context.Context) ([]store.OrphanedStepRun, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ResetStuckWebhookDeliveries(context.Context) (int64, error) {
+	return 0, nil
+}
+
+func (baseReaperStore) ScheduleStepRepairs(context.Context, time.Duration, int) (int64, error) {
+	return 0, nil
+}
+
+func (baseReaperStore) ListWaitingStepRunsWithoutWait(
+	context.Context, time.Duration, int,
+) ([]store.ApprovalStepMissingApproval, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ReopenWaitingStepRun(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (baseReaperStore) ListQueueDepthByJob(context.Context) ([]store.QueueJobDepth, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ListAPIKeysDueRotation(context.Context) ([]domain.APIKey, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) CreateAPIKey(context.Context, *domain.APIKey) error {
+	return nil
+}
+
+func (baseReaperStore) CreateRotatedAPIKey(context.Context, string, *domain.APIKey, time.Time) error {
+	return nil
+}
+
+func (baseReaperStore) MarkAPIKeyRotated(context.Context, string, string, time.Time) error {
+	return nil
+}
+
+func (baseReaperStore) RevokeAPIKey(context.Context, store.ProjectScope, string) error {
+	return nil
+}
+
+func (baseReaperStore) DisableAPIKeyAutoRotation(context.Context, string) error {
+	return nil
+}
+
+func (baseReaperStore) ListApprovalsPastReminderPoint(context.Context) ([]domain.WorkflowStepApproval, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ListEnabledNotificationChannels(context.Context, string) ([]domain.NotificationChannel, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ListEnabledNotificationChannelsByProjectIDs(
+	context.Context, []string,
+) (map[string][]domain.NotificationChannel, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) CreateNotificationDelivery(context.Context, *domain.NotificationDelivery) error {
+	return nil
+}
+
+func (baseReaperStore) GetWorkflowRun(context.Context, string) (*domain.WorkflowRun, error) {
+	return nil, nil
+}
+
 // 1. monitorQueueDepth
 
-// qdStore satisfies ReaperStore + QueueDepthMonitorStore.
+// qdStore answers the queue depth query.
 type qdStore struct {
 	baseReaperStore
 	listFn func(ctx context.Context) ([]store.QueueJobDepth, error)
@@ -237,7 +333,7 @@ func TestIntegration_MonitorDLQDepth_StoreError(t *testing.T) {
 
 // 3. reapOrphanedStepRuns
 
-// reconciliationStore satisfies ReaperStore + ReconciliationStore.
+// reconciliationStore answers the orphaned step and webhook queries.
 type reconciliationStore struct {
 	baseReaperStore
 	listOrphansFn   func(ctx context.Context) ([]store.OrphanedStepRun, error)
@@ -482,6 +578,16 @@ func (m *intMockWorkflowCallback) OnJobRunTerminal(ctx context.Context, run *dom
 	}
 	return nil
 }
+
+func (m *intMockWorkflowCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+	var errs []error
+	for _, run := range runs {
+		errs = append(errs, m.OnJobRunTerminal(ctx, run))
+	}
+	return errors.Join(errs...)
+}
+
+func (m *intMockWorkflowCallback) ReconcileWorkflowRun(context.Context, string) error { return nil }
 
 func (m *intMockWorkflowCallback) OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error {
 	if m.onEventReceivedFn != nil {

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
@@ -527,6 +528,7 @@ type mockWorkflowCallback struct {
 	resumeWorkflowFn   func(ctx context.Context, workflowRunID string) error
 	approveStepFn      func(ctx context.Context, workflowRunID, stepRef, approver string) error
 	endRunsFn          func(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error)
+	reconcileFn        func(ctx context.Context, workflowRunID string) error
 }
 
 func (m *mockWorkflowCallback) EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
@@ -534,6 +536,22 @@ func (m *mockWorkflowCallback) EndRuns(ctx context.Context, scope store.ProjectS
 		return m.endRunsFn(ctx, scope, ids, end)
 	}
 	return ids, nil
+}
+
+// OnJobRunsTerminal hands each run to OnJobRunTerminal, as the engine does.
+func (m *mockWorkflowCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+	var errs []error
+	for _, run := range runs {
+		errs = append(errs, m.OnJobRunTerminal(ctx, run))
+	}
+	return errors.Join(errs...)
+}
+
+func (m *mockWorkflowCallback) ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error {
+	if m.reconcileFn != nil {
+		return m.reconcileFn(ctx, workflowRunID)
+	}
+	return nil
 }
 
 func (m *mockWorkflowCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
@@ -585,5 +603,89 @@ func (m *mockReaperStore) DatabaseTime(context.Context) (time.Time, error) {
 }
 
 func (m *mockReaperStore) ListDLQDepthByJob(context.Context) ([]store.DLQJobDepth, error) {
+	return nil, nil
+}
+
+func (*mockReaperStore) PurgeDeadAPIKeys(context.Context, time.Time, int) (int64, error) {
+	return 0, nil
+}
+
+func (*mockReaperStore) DeleteAuditDeadletterOlderThanWithAudit(context.Context, time.Time, int) (map[string]int64, error) {
+	return nil, nil
+}
+
+func (*mockReaperStore) ListOrphanedStepRuns(context.Context) ([]store.OrphanedStepRun, error) {
+	return nil, nil
+}
+
+func (*mockReaperStore) ResetStuckWebhookDeliveries(context.Context) (int64, error) {
+	return 0, nil
+}
+
+func (*mockReaperStore) ScheduleStepRepairs(context.Context, time.Duration, int) (int64, error) {
+	return 0, nil
+}
+
+func (*mockReaperStore) ListWaitingStepRunsWithoutWait(
+	context.Context, time.Duration, int,
+) ([]store.ApprovalStepMissingApproval, error) {
+	return nil, nil
+}
+
+func (*mockReaperStore) ReopenWaitingStepRun(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (*mockReaperStore) ListQueueDepthByJob(context.Context) ([]store.QueueJobDepth, error) {
+	return nil, nil
+}
+
+func (*mockReaperStore) ListAPIKeysDueRotation(context.Context) ([]domain.APIKey, error) {
+	return nil, nil
+}
+
+func (*mockReaperStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+	return nil, nil
+}
+
+func (*mockReaperStore) CreateAPIKey(context.Context, *domain.APIKey) error {
+	return nil
+}
+
+func (*mockReaperStore) CreateRotatedAPIKey(context.Context, string, *domain.APIKey, time.Time) error {
+	return nil
+}
+
+func (*mockReaperStore) MarkAPIKeyRotated(context.Context, string, string, time.Time) error {
+	return nil
+}
+
+func (*mockReaperStore) RevokeAPIKey(context.Context, store.ProjectScope, string) error {
+	return nil
+}
+
+func (*mockReaperStore) DisableAPIKeyAutoRotation(context.Context, string) error {
+	return nil
+}
+
+func (*mockReaperStore) ListApprovalsPastReminderPoint(context.Context) ([]domain.WorkflowStepApproval, error) {
+	return nil, nil
+}
+
+func (*mockReaperStore) ListEnabledNotificationChannels(context.Context, string) ([]domain.NotificationChannel, error) {
+	return nil, nil
+}
+
+func (*mockReaperStore) ListEnabledNotificationChannelsByProjectIDs(
+	context.Context, []string,
+) (map[string][]domain.NotificationChannel, error) {
+	return nil, nil
+}
+
+func (*mockReaperStore) CreateNotificationDelivery(context.Context, *domain.NotificationDelivery) error {
+	return nil
+}
+
+func (*mockReaperStore) GetWorkflowRun(context.Context, string) (*domain.WorkflowRun, error) {
 	return nil, nil
 }

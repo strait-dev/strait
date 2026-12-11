@@ -74,6 +74,15 @@ func (c *callbackLog) OnJobRunTerminal(_ context.Context, run *domain.JobRun) er
 	return nil
 }
 
+func (c *callbackLog) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+	for _, run := range runs {
+		if err := c.OnJobRunTerminal(ctx, run); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func staleRun(id, jobID string, attempt int) domain.JobRun {
 	beat := time.Unix(1_700_000_000, 0)
 	return domain.JobRun{

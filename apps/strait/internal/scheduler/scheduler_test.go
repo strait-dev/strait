@@ -562,3 +562,83 @@ func TestScheduler_Stop_CalledTwice_NoPanic(t *testing.T) {
 func (m *mockSchedulerStore) ResumeFromReceivedWait(context.Context, string, string) (bool, error) {
 	return false, nil
 }
+
+func (*mockSchedulerStore) PurgeDeadAPIKeys(context.Context, time.Time, int) (int64, error) {
+	return 0, nil
+}
+
+func (*mockSchedulerStore) DeleteAuditDeadletterOlderThanWithAudit(context.Context, time.Time, int) (map[string]int64, error) {
+	return nil, nil
+}
+
+func (*mockSchedulerStore) ListOrphanedStepRuns(context.Context) ([]store.OrphanedStepRun, error) {
+	return nil, nil
+}
+
+func (*mockSchedulerStore) ResetStuckWebhookDeliveries(context.Context) (int64, error) {
+	return 0, nil
+}
+
+func (*mockSchedulerStore) ScheduleStepRepairs(context.Context, time.Duration, int) (int64, error) {
+	return 0, nil
+}
+
+func (*mockSchedulerStore) ListWaitingStepRunsWithoutWait(
+	context.Context, time.Duration, int,
+) ([]store.ApprovalStepMissingApproval, error) {
+	return nil, nil
+}
+
+func (*mockSchedulerStore) ReopenWaitingStepRun(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (*mockSchedulerStore) ListQueueDepthByJob(context.Context) ([]store.QueueJobDepth, error) {
+	return nil, nil
+}
+
+func (*mockSchedulerStore) ListAPIKeysDueRotation(context.Context) ([]domain.APIKey, error) {
+	return nil, nil
+}
+
+func (*mockSchedulerStore) CreateAPIKey(context.Context, *domain.APIKey) error {
+	return nil
+}
+
+func (*mockSchedulerStore) CreateRotatedAPIKey(context.Context, string, *domain.APIKey, time.Time) error {
+	return nil
+}
+
+func (*mockSchedulerStore) MarkAPIKeyRotated(context.Context, string, string, time.Time) error {
+	return nil
+}
+
+func (*mockSchedulerStore) RevokeAPIKey(context.Context, store.ProjectScope, string) error {
+	return nil
+}
+
+func (*mockSchedulerStore) DisableAPIKeyAutoRotation(context.Context, string) error {
+	return nil
+}
+
+func (*mockSchedulerStore) ListApprovalsPastReminderPoint(context.Context) ([]domain.WorkflowStepApproval, error) {
+	return nil, nil
+}
+
+func (*mockSchedulerStore) ListEnabledNotificationChannels(context.Context, string) ([]domain.NotificationChannel, error) {
+	return nil, nil
+}
+
+func (*mockSchedulerStore) ListEnabledNotificationChannelsByProjectIDs(
+	context.Context, []string,
+) (map[string][]domain.NotificationChannel, error) {
+	return nil, nil
+}
+
+func (*mockSchedulerStore) CreateNotificationDelivery(context.Context, *domain.NotificationDelivery) error {
+	return nil
+}
+
+func (*mockSchedulerStore) GetWorkflowRun(context.Context, string) (*domain.WorkflowRun, error) {
+	return nil, nil
+}
