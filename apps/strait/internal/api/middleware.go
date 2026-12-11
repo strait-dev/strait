@@ -1302,7 +1302,9 @@ const txRollbackTimeout = 2 * time.Second
 
 // rollbackDetached rolls the transaction back on a context that survives the
 // request's cancellation, and logs a failure that is not a cancellation.
-func rollbackDetached(ctx context.Context, tx interface{ Rollback(context.Context) error }, reason string) {
+func rollbackDetached(ctx context.Context, tx interface {
+	Rollback(ctx context.Context) error
+}, reason string) {
 	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txRollbackTimeout)
 	defer cancel()
 	if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {

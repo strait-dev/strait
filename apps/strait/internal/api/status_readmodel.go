@@ -12,11 +12,11 @@ import (
 )
 
 type runStatusVersionStore interface {
-	GetRunWithCacheVersion(context.Context, string) (*domain.JobRun, int64, error)
+	GetRunWithCacheVersion(ctx context.Context, id string) (*domain.JobRun, int64, error)
 }
 
 type workflowRunStatusVersionStore interface {
-	GetWorkflowRunWithCacheVersion(context.Context, string) (*domain.WorkflowRun, int64, error)
+	GetWorkflowRunWithCacheVersion(ctx context.Context, id string) (*domain.WorkflowRun, int64, error)
 }
 
 func cloneJobRunForStatusCache(run *domain.JobRun) *domain.JobRun {

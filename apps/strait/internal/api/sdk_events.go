@@ -17,7 +17,7 @@ import (
 // sdkEventBatchStore writes several events of one run's attempt at once. It is
 // required: the batch route has no unfenced fallback.
 type sdkEventBatchStore interface {
-	InsertEventsForActiveRun(context.Context, store.ProjectScope, string, []*domain.RunEvent, int) (int, error)
+	InsertEventsForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, events []*domain.RunEvent, attempt int) (int, error)
 }
 
 type SDKEventsRequest struct {

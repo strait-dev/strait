@@ -42,7 +42,7 @@ type grpcAuthLimiter interface {
 }
 
 type apiKeyResolver interface {
-	LookupAPIKeyByHash(context.Context, string) (*domain.APIKey, error)
+	LookupAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
 }
 
 type apiKeyResolverFunc func(context.Context, string) (*domain.APIKey, error)

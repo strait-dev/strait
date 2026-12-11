@@ -39,7 +39,7 @@ type SDKCapabilities struct {
 type runTokenClaims = straitcrypto.RunTokenClaims
 
 type runTokenStateGetter interface {
-	GetRunTokenState(context.Context, string) (store.RunTokenState, error)
+	GetRunTokenState(ctx context.Context, id string) (store.RunTokenState, error)
 }
 
 // runClaimSuperseded reports whether the run has moved past the attempt or the
@@ -60,22 +60,22 @@ var errRunTokenStateUnsupported = errors.New("store does not support run token s
 // attempt and the claim of the run its token names. APIStore embeds it, so an SDK handler has no
 // unfenced call to fall back to.
 type activeRunMutationStore interface {
-	EnsureRunActiveForAttempt(context.Context, store.ProjectScope, string, int) error
-	InsertEventForActiveRun(context.Context, store.ProjectScope, *domain.RunEvent, int) error
-	UpdateRunMetadataForActiveRun(context.Context, store.ProjectScope, string, map[string]string, int) error
-	UpdateHeartbeatForActiveRun(context.Context, store.ProjectScope, string, int) error
-	CreateRunCheckpointForActiveRun(context.Context, store.ProjectScope, *domain.RunCheckpoint, int) error
-	UpsertRunStateForActiveRun(context.Context, store.ProjectScope, *domain.RunState, int) error
-	GetRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) (*domain.RunState, error)
-	ListRunStateForActiveRun(context.Context, store.ProjectScope, string, int) ([]domain.RunState, error)
-	DeleteRunStateForActiveRun(context.Context, store.ProjectScope, string, string, int) error
-	UpsertRunOutputForActiveRun(context.Context, store.ProjectScope, *domain.RunOutput, int) error
-	UpsertJobMemoryWithQuotaForActiveRun(context.Context, store.ProjectScope, string, *domain.JobMemory, int, int, int) error
-	GetJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) (*domain.JobMemory, error)
-	ListJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, int) ([]domain.JobMemory, error)
-	DeleteJobMemoryForActiveRun(context.Context, store.ProjectScope, string, string, string, int) error
-	CreateRunResourceSnapshotForActiveRun(context.Context, store.ProjectScope, *domain.RunResourceSnapshot, int) error
-	UpdateRunStatusForActiveRunScoped(context.Context, store.ProjectScope, string, domain.RunStateName, domain.RunStateName, map[string]any, int) error
+	EnsureRunActiveForAttempt(ctx context.Context, scope store.ProjectScope, id string, attempt int) error
+	InsertEventForActiveRun(ctx context.Context, scope store.ProjectScope, event *domain.RunEvent, attempt int) error
+	UpdateRunMetadataForActiveRun(ctx context.Context, scope store.ProjectScope, id string, annotations map[string]string, attempt int) error
+	UpdateHeartbeatForActiveRun(ctx context.Context, scope store.ProjectScope, id string, attempt int) error
+	CreateRunCheckpointForActiveRun(ctx context.Context, scope store.ProjectScope, checkpoint *domain.RunCheckpoint, attempt int) error
+	UpsertRunStateForActiveRun(ctx context.Context, scope store.ProjectScope, s *domain.RunState, attempt int) error
+	GetRunStateForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, key string, attempt int) (*domain.RunState, error)
+	ListRunStateForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, attempt int) ([]domain.RunState, error)
+	DeleteRunStateForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, key string, attempt int) error
+	UpsertRunOutputForActiveRun(ctx context.Context, scope store.ProjectScope, output *domain.RunOutput, attempt int) error
+	UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, mem *domain.JobMemory, maxPerKey int, maxPerJob int, attempt int) error
+	GetJobMemoryForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, jobID string, key string, attempt int) (*domain.JobMemory, error)
+	ListJobMemoryForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, jobID string, attempt int) ([]domain.JobMemory, error)
+	DeleteJobMemoryForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, jobID string, key string, attempt int) error
+	CreateRunResourceSnapshotForActiveRun(ctx context.Context, scope store.ProjectScope, snapshot *domain.RunResourceSnapshot, attempt int) error
+	UpdateRunStatusForActiveRunScoped(ctx context.Context, scope store.ProjectScope, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any, attempt int) error
 }
 
 var _ activeRunMutationStore = (*store.Queries)(nil)
@@ -370,7 +370,7 @@ func (s *Server) getRunTokenState(ctx context.Context, runID string) (store.RunT
 
 func (s *Server) verifyRunTokenAssignment(ctx context.Context, runID, projectID, assignmentID string) error {
 	getter, ok := s.store.(interface {
-		GetWorkerTask(context.Context, string) (*domain.WorkerTask, error)
+		GetWorkerTask(ctx context.Context, taskID string) (*domain.WorkerTask, error)
 	})
 	if !ok {
 		return errors.New("failed to verify run assignment")

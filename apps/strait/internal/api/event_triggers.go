@@ -218,7 +218,7 @@ func waitsForWorkflowStep(trigger *domain.EventTrigger) bool {
 }
 
 type existingRunEnqueuer interface {
-	EnqueueExisting(context.Context, *domain.JobRun) error
+	EnqueueExisting(ctx context.Context, run *domain.JobRun) error
 }
 
 func (s *Server) enqueueExistingRunIfSupported(ctx context.Context, run *domain.JobRun) error {
