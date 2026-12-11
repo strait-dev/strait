@@ -23,26 +23,7 @@ func newCachedAPIKeyResolver(client redis.Cmdable, ttl time.Duration, fallback a
 	if client == nil || ttl <= 0 || fallback == nil {
 		return fallback
 	}
-	l2 := straitcache.NewRedisL2[string, *domain.APIKey](straitcache.RedisL2Config[string, *domain.APIKey]{
-		Client:    client,
-		Namespace: grpcAPIKeyAuthCacheNamespace,
-	})
-	return &cachedAPIKeyResolver{
-		fallback: fallback,
-		tier: straitcache.NewTier[string, *domain.APIKey](straitcache.TierConfig[string, *domain.APIKey]{
-			Name:           grpcAPIKeyAuthCacheNamespace,
-			L2:             l2,
-			Consistency:    straitcache.Strong,
-			MaximumSize:    50_000,
-			TTL:            ttl,
-			TTLJitter:      0.1,
-			RefreshAfter:   apikeycache.RefreshAfter(ttl),
-			EnableNegative: true,
-			DisableL1:      true,
-			Clone:          apikeycache.Clone,
-			Sanitize:       apikeycache.Sanitize,
-		}),
-	}
+	return &cachedAPIKeyResolver{fallback: fallback, tier: apikeycache.NewTier(client, ttl)}
 }
 
 func (r *cachedAPIKeyResolver) LookupAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error) {

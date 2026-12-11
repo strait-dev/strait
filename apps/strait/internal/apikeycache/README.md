@@ -2,11 +2,13 @@
 
 The shared rules for caching an API key by its hash. `internal/api` (the REST path) and
 `internal/api/grpc` (the worker plane) both authenticate with the same keys; this package gives
-them one loader shape, one refresh timing and one way to copy a key, so the two caches cannot
-disagree about a key's version or leak a secret into shared storage.
+them one cache, one loader shape, one refresh timing and one way to copy a key, so the two planes
+cannot disagree about a key's version or leak a secret into shared storage.
 
 ## Interface
 
+- `NewTier(client, ttl)`: the cache of keys by hash. With a Redis client entries live there only;
+  without one they live in the process.
 - `Loader`: `func(ctx, keyHash) (*domain.APIKey, error)`, the store lookup each caller supplies.
 - `VersionedLoader(loader, notFound)`: adapts a `Loader` to the `cache` package's versioned loader. A
   not-found error becomes a negative entry (nil value, version 0) rather than an error.
@@ -18,7 +20,8 @@ disagree about a key's version or leak a secret into shared storage.
 
 ## Hides
 
-The cache layers and Redis keys; those belong to `internal/cache` and the two callers.
+The tier's configuration. The Redis key layout belongs to `internal/cache`, and invalidation to
+`internal/api`.
 
 ## Seams
 
@@ -26,7 +29,7 @@ None. The store lookup is passed in as a `Loader`.
 
 ## Edges
 
-Imports `cache` and `domain`. Imported by `internal/api` and `internal/api/grpc`.
+Imports `cache`, `domain` and the Redis client interface. Imported by `internal/api` and `internal/api/grpc`.
 
 ## Data
 

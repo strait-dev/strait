@@ -48,7 +48,6 @@ func (s *workerService) checkAPIKey(ctx context.Context, projectID, apiKeyID str
 	defer cancel()
 
 	key, err := s.readAPIKeyByID(ctx, projectID, apiKeyID)
-	now := time.Now()
 	switch {
 	case errors.Is(err, store.ErrAPIKeyNotFound):
 		err = errAPIKeyRevoked
@@ -56,10 +55,14 @@ func (s *workerService) checkAPIKey(ctx context.Context, projectID, apiKeyID str
 		err = fmt.Errorf("re-read api key: %w", err)
 	case key == nil:
 		err = errors.New("re-read api key: no key and no error")
-	case key.RevokedAt != nil:
-		err = errAPIKeyRevoked
-	case key.ExpiredAt(now), key.GraceEndedAt(now):
-		err = errAPIKeyExpired
+	default:
+		switch key.LifetimeAt(time.Now()) {
+		case domain.KeyRevoked:
+			err = errAPIKeyRevoked
+		case domain.KeyExpired, domain.KeyGraceEnded:
+			err = errAPIKeyExpired
+		case domain.KeyLive:
+		}
 	}
 	recordAPIKeyRecheck(ctx, err)
 	if err != nil {

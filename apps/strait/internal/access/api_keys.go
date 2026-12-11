@@ -89,13 +89,14 @@ func (a KeyAuthenticator) verify(ctx context.Context, authorization string) (*do
 	if a.Now != nil {
 		now = a.Now()
 	}
-	switch {
-	case key.RevokedAt != nil:
+	switch key.LifetimeAt(now) {
+	case domain.KeyRevoked:
 		return nil, deny(ErrKeyRevoked, "api key has been revoked")
-	case key.ExpiredAt(now):
+	case domain.KeyExpired:
 		return nil, deny(ErrKeyExpired, "api key has expired")
-	case key.GraceEndedAt(now):
+	case domain.KeyGraceEnded:
 		return nil, deny(ErrGraceExpired, "api key rotation grace period has ended")
+	case domain.KeyLive:
 	}
 	return key, nil
 }

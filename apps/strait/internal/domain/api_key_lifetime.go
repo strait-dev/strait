@@ -40,3 +40,28 @@ func (k *APIKey) ExpiredAt(now time.Time) bool {
 func (k *APIKey) GraceEndedAt(now time.Time) bool {
 	return k.GraceExpiresAt != nil && !now.Before(*k.GraceExpiresAt)
 }
+
+// KeyLifetime is whether a key still works at an instant and, if not, why.
+type KeyLifetime string
+
+const (
+	KeyLive       KeyLifetime = ""
+	KeyRevoked    KeyLifetime = "revoked"
+	KeyExpired    KeyLifetime = "expired"
+	KeyGraceEnded KeyLifetime = "rotation_grace_ended"
+)
+
+// LifetimeAt is the one rule for when a key stops, which every plane that accepts
+// API keys asks. A revocation is reported before an expiry, and an expiry before
+// an ended rotation grace.
+func (k *APIKey) LifetimeAt(now time.Time) KeyLifetime {
+	switch {
+	case k.RevokedAt != nil:
+		return KeyRevoked
+	case k.ExpiredAt(now):
+		return KeyExpired
+	case k.GraceEndedAt(now):
+		return KeyGraceEnded
+	}
+	return KeyLive
+}

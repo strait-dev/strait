@@ -39,28 +39,11 @@ func newAPIKeyCache(ttl time.Duration, deps ...apiCacheDeps) *apiKeyCache {
 	if len(deps) > 0 {
 		dep = deps[0]
 	}
-	var l2 straitcache.L2[string, *domain.APIKey]
-	if dep.Redis != nil {
-		l2 = straitcache.NewRedisL2[string, *domain.APIKey](straitcache.RedisL2Config[string, *domain.APIKey]{
-			Client:    dep.Redis,
-			Namespace: apiKeyAuthCacheNamespace,
-		})
+	c := &apiKeyCache{
+		tier:  apikeycache.NewTier(dep.Redis, ttl),
+		bus:   dep.Bus,
+		hints: newKeyProjectHints(keyProjectHintLimit),
 	}
-	c := &apiKeyCache{bus: dep.Bus, hints: newKeyProjectHints(keyProjectHintLimit)}
-	c.tier = straitcache.NewTier[string, *domain.APIKey](straitcache.TierConfig[string, *domain.APIKey]{
-		Name:           apiKeyAuthCacheNamespace,
-		L2:             l2,
-		Consistency:    straitcache.Strong,
-		MaximumSize:    50_000,
-		TTL:            ttl,
-		TTLJitter:      0.1,
-		RefreshAfter:   apikeycache.RefreshAfter(ttl),
-		EnableNegative: true,
-		DisableL1:      l2 != nil,
-		DisableL2:      l2 == nil,
-		Clone:          apikeycache.Clone,
-		Sanitize:       apikeycache.Sanitize,
-	})
 	if dep.Registry != nil {
 		dep.Registry.Register(apiKeyAuthCacheNamespace, straitcache.UpdatingStringTierHandler[*domain.APIKey]{Tier: c.tier})
 	}

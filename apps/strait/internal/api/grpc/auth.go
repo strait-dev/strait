@@ -191,17 +191,8 @@ func validateWorkerAPIKey(apiKey *domain.APIKey) error {
 	// caller holding a revoked/expired/grace-ended key cannot distinguish it from
 	// a never-valid one (which would confirm the key was once real). The specific
 	// reason is logged server-side for operator forensics.
-	now := time.Now()
-	if apiKey.RevokedAt != nil {
-		slog.Warn("grpc worker auth rejected", "reason", "revoked", "api_key_id", apiKey.ID)
-		return status.Error(codes.Unauthenticated, "invalid api key")
-	}
-	if apiKey.ExpiredAt(now) {
-		slog.Warn("grpc worker auth rejected", "reason", "expired", "api_key_id", apiKey.ID)
-		return status.Error(codes.Unauthenticated, "invalid api key")
-	}
-	if apiKey.GraceEndedAt(now) {
-		slog.Warn("grpc worker auth rejected", "reason", "rotation_grace_ended", "api_key_id", apiKey.ID)
+	if lifetime := apiKey.LifetimeAt(time.Now()); lifetime != domain.KeyLive {
+		slog.Warn("grpc worker auth rejected", "reason", string(lifetime), "api_key_id", apiKey.ID)
 		return status.Error(codes.Unauthenticated, "invalid api key")
 	}
 
