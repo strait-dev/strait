@@ -15,7 +15,8 @@ func TestCompletedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	startedAt := createdAt.Add(250 * time.Millisecond)
 	trace := &domain.ExecutionTrace{DispatchMs: 42}
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		ID:        "run-1",
 		JobID:     "job-1",
 		Status:    domain.RunStateCompleted,
@@ -73,7 +74,8 @@ func TestTerminalRunEvent_UsesTerminalStatusAndRunState(t *testing.T) {
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	startedAt := createdAt.Add(300 * time.Millisecond)
 	trace := &domain.ExecutionTrace{DispatchMs: 24}
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		ID:        "run-1",
 		JobID:     "job-1",
 		Status:    domain.RunStateTimedOut,
@@ -121,11 +123,12 @@ func TestTerminalRunEvent_UsesTerminalStatusAndRunState(t *testing.T) {
 func TestTerminalRunEvent_DeadLettered(t *testing.T) {
 	t.Parallel()
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Status:  domain.RunStateDeadLetter,
-		Attempt: 4,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Status:    domain.RunStateDeadLetter,
+		Attempt:   4,
 	}
 	job := &domain.Job{ID: "job-1"}
 
@@ -151,7 +154,8 @@ func TestRetriedRunEvent_UsesNextAttemptAndRunState(t *testing.T) {
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	startedAt := createdAt.Add(400 * time.Millisecond)
 	trace := &domain.ExecutionTrace{DispatchMs: 12}
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		ID:        "run-1",
 		JobID:     "job-1",
 		Status:    domain.RunStateRunning,
@@ -201,7 +205,8 @@ func TestSystemFailedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	startedAt := createdAt.Add(500 * time.Millisecond)
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		ID:        "run-1",
 		JobID:     "job-1",
 		Status:    domain.RunStateDeadLetter,

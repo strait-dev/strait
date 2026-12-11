@@ -78,10 +78,12 @@ func TestOutbox_IdempotentOnIDConflict(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, queue.
 			WriteOutboxInTx(ctx,
-				tx, []queue.OutboxEntry{{ID: fixedID,
+				tx, []queue.OutboxEntry{{
+					ID: fixedID,
 
 					ProjectID: job.ProjectID,
-					JobID:     job.ID}}))
+					JobID:     job.ID,
+				}}))
 		require.NoError(t, tx.Commit(ctx))
 	}
 	count, _ := st.CountUnconsumedOutbox(ctx)

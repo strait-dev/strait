@@ -113,7 +113,8 @@ func TestResolveJobForRun_DifferentJobIDs_NotDeduped(t *testing.T) {
 	var wg conc.WaitGroup
 	for i := range jobs {
 		wg.Go(func() {
-			run := &domain.JobRun{ProjectID: testProjectID,
+			run := &domain.JobRun{
+				ProjectID:  testProjectID,
 				ID:         "run-" + string(rune('a'+i)),
 				JobID:      "job-" + string(rune('a'+i)),
 				JobVersion: 1,

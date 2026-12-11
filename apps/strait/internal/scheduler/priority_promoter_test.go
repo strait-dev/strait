@@ -36,9 +36,11 @@ func (f *fakeDB) Exec(_ context.Context, sql string, args ...any) (pgconn.Comman
 	// fabricate a tag that reports the right RowsAffected via fake string.
 	return pgconn.NewCommandTag("UPDATE " + toBase10(f.rows)), nil
 }
+
 func (f *fakeDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
 	return nil, errors.New("not implemented")
 }
+
 func (f *fakeDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
 	return nil
 }
@@ -79,6 +81,7 @@ func (f *fakeLocker) TryAdvisoryLock(_ context.Context, _ int64) (bool, error) {
 	f.acquired = true
 	return f.acquireOK, nil
 }
+
 func (f *fakeLocker) ReleaseAdvisoryLock(_ context.Context, _ int64) error {
 	f.released = true
 	return nil

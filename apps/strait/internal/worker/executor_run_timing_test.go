@@ -14,7 +14,8 @@ func TestRunTimingHelpers(t *testing.T) {
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	startedAt := createdAt.Add(250 * time.Millisecond)
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
 	}
@@ -40,7 +41,8 @@ func TestRunTimingHelpersClampClockSkew(t *testing.T) {
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	startedAt := createdAt.Add(-time.Second)
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
 	}

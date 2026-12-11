@@ -248,7 +248,8 @@ func TestMaybeTriggerOnFailure_ChainDepthLimit(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID:    testProjectID,
 		ID:           "run-deep",
 		Status:       domain.RunStateDeadLetter,
 		LineageDepth: domain.DefaultMaxLineageDepth, // already at max
@@ -300,7 +301,8 @@ func TestMaybeTriggerOnFailure_FailurePayloadMapping(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID:     testProjectID,
 		ID:            "run-1",
 		Status:        domain.RunStateDeadLetter,
 		FailureReason: domain.FailureReasonJobError,
@@ -414,9 +416,10 @@ func TestMaybeTrigger_ConcurrentCalls(t *testing.T) {
 	var wg conc.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			run := &domain.JobRun{ProjectID: testProjectID,
-				ID:     fmt.Sprintf("run-%d", i),
-				Status: domain.RunStateCompleted,
+			run := &domain.JobRun{
+				ProjectID: testProjectID,
+				ID:        fmt.Sprintf("run-%d", i),
+				Status:    domain.RunStateCompleted,
 			}
 			job := &domain.Job{
 				ID:                        fmt.Sprintf("job-%d", i),

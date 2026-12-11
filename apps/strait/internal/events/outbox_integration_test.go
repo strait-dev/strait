@@ -3,8 +3,6 @@
 package events_test
 
 import (
-	"strait/internal/testutil/leakcheck"
-
 	"context"
 	"errors"
 	"log"
@@ -12,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"strait/internal/testutil/leakcheck"
 
 	"strait/internal/domain"
 	"strait/internal/events"

@@ -37,11 +37,12 @@ func BenchmarkEndpointStateKey(b *testing.B) {
 }
 
 func BenchmarkBuildDispatchHeadersWithSecrets(b *testing.B) {
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
-		Payload: []byte(`{"ok":true}`),
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Payload:   []byte(`{"ok":true}`),
 	}
 	secrets := make([]domain.JobSecret, 16)
 	for i := range secrets {

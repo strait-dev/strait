@@ -164,10 +164,13 @@ func NewPgQueQueue(db store.DBTX, runWriter *PostgresRunWriter, cfg PgQueConfig)
 	}
 }
 
-var _ Queue = (*PgQueQueue)(nil)
-var _ interface {
-	EnqueueExisting(context.Context, *domain.JobRun) error
-} = (*PgQueQueue)(nil)
+var (
+	_ Queue = (*PgQueQueue)(nil)
+	_ interface {
+		EnqueueExisting(context.Context, *domain.JobRun) error
+	} = (*PgQueQueue)(nil)
+)
+
 var _ interface {
 	RunTicker(context.Context)
 	Maintain(context.Context) error

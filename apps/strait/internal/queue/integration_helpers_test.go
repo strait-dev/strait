@@ -3,13 +3,13 @@
 package queue_test
 
 import (
-	"strait/internal/testutil/leakcheck"
-
 	"context"
 	"log"
 	"os"
 	"testing"
 	"time"
+
+	"strait/internal/testutil/leakcheck"
 
 	"strait/internal/domain"
 	"strait/internal/queue"

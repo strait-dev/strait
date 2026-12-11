@@ -27,9 +27,9 @@ func (l *tokenLedger) db() *mockDBTX {
 			l.asked = append(l.asked, n)
 			l.mu.Unlock()
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*int)) = 90
-				*(dest[1].(*int)) = 100
-				*(dest[2].(*int)) = 100
+				*dest[0].(*int) = 90
+				*dest[1].(*int) = 100
+				*dest[2].(*int) = 100
 				return nil
 			}}
 		},
@@ -319,9 +319,9 @@ func TestBackpressure_PrepareLease(t *testing.T) {
 				entered <- struct{}{}
 				<-release
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 90
-					*(dest[1].(*int)) = 100
-					*(dest[2].(*int)) = 100
+					*dest[0].(*int) = 90
+					*dest[1].(*int) = 100
+					*dest[2].(*int) = 100
 					return nil
 				}}
 			},

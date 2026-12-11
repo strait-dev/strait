@@ -292,7 +292,8 @@ func TestMetricsSubscriber_TerminalEvent_RecordsRunDuration(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run: &domain.JobRun{ProjectID: testProjectID,
+		Run: &domain.JobRun{
+			ProjectID:  testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &end,
@@ -312,7 +313,8 @@ func TestMetricsSubscriber_NonTerminal_NoRunDuration(t *testing.T) {
 		Type:       EventRetried,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateQueued,
-		Run: &domain.JobRun{ProjectID: testProjectID,
+		Run: &domain.JobRun{
+			ProjectID:  testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &end,
@@ -331,7 +333,8 @@ func TestMetricsSubscriber_Terminal_NilStartedAt_NoRunDuration(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run: &domain.JobRun{ProjectID: testProjectID,
+		Run: &domain.JobRun{
+			ProjectID:  testProjectID,
 			ID:         "run-1",
 			StartedAt:  nil,
 			FinishedAt: &end,

@@ -26,9 +26,9 @@ func TestDUR311_ALeaseRefillSurvivesItsLeaderCanceling(t *testing.T) {
 					return &mockRow{scanFn: func(...any) error { return ctx.Err() }}
 				}
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 90
-					*(dest[1].(*int)) = 100
-					*(dest[2].(*int)) = 100
+					*dest[0].(*int) = 90
+					*dest[1].(*int) = 100
+					*dest[2].(*int) = 100
 					return nil
 				}}
 			},

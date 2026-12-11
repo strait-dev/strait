@@ -154,11 +154,12 @@ func FuzzPoisonPillDetection(f *testing.F) {
 			meta["_error_hash_count"] = prevCount
 		}
 
-		run := &domain.JobRun{ProjectID: testProjectID,
-			ID:       "fuzz-run",
-			JobID:    "fuzz-job",
-			Attempt:  attempt,
-			Metadata: meta,
+		run := &domain.JobRun{
+			ProjectID: testProjectID,
+			ID:        "fuzz-run",
+			JobID:     "fuzz-job",
+			Attempt:   attempt,
+			Metadata:  meta,
 		}
 		job := &domain.Job{
 			ID:                  "fuzz-job",
@@ -247,8 +248,9 @@ func FuzzPoisonPillDifferentErrors(f *testing.F) {
 
 		// First failure with errA.
 		endpointA := &domain.EndpointError{StatusCode: 500, Body: errA}
-		run1 := &domain.JobRun{ProjectID: testProjectID,
-			ID: "fuzz-run", JobID: "fuzz-job", Attempt: 1,
+		run1 := &domain.JobRun{
+			ProjectID: testProjectID,
+			ID:        "fuzz-run", JobID: "fuzz-job", Attempt: 1,
 			Metadata: map[string]string{},
 		}
 		exec.handleFailure(context.Background(), run1, job, policy, endpointA, nil)
@@ -257,8 +259,9 @@ func FuzzPoisonPillDifferentErrors(f *testing.F) {
 
 		// Second failure with errB.
 		endpointB := &domain.EndpointError{StatusCode: 500, Body: errB}
-		run2 := &domain.JobRun{ProjectID: testProjectID,
-			ID: "fuzz-run", JobID: "fuzz-job", Attempt: 2,
+		run2 := &domain.JobRun{
+			ProjectID: testProjectID,
+			ID:        "fuzz-run", JobID: "fuzz-job", Attempt: 2,
 			Metadata: copyMap(meta1),
 		}
 		exec.handleFailure(context.Background(), run2, job, policy, endpointB, nil)

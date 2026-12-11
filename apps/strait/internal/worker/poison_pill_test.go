@@ -309,11 +309,12 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 				meta["_error_hash_count"] = tc.prevCount
 			}
 
-			run := &domain.JobRun{ProjectID: testProjectID,
-				ID:       "run-1",
-				JobID:    "job-1",
-				Attempt:  tc.attempt,
-				Metadata: meta,
+			run := &domain.JobRun{
+				ProjectID: testProjectID,
+				ID:        "run-1",
+				JobID:     "job-1",
+				Attempt:   tc.attempt,
+				Metadata:  meta,
 			}
 			job := &domain.Job{
 				ID:                  "job-1",
@@ -428,8 +429,9 @@ func TestPoisonPill_DisabledDoesNotWriteMetadata(t *testing.T) {
 		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 2,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2,
 		Metadata: map[string]string{"user_key": "preserved"},
 	}
 	// No poison pill threshold set.
@@ -463,8 +465,9 @@ func TestPoisonPill_DisabledNilMetadataDoesNotOverwrite(t *testing.T) {
 	})
 
 	// nil metadata with disabled poison pill must not overwrite DB metadata.
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 2,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2,
 		Metadata: nil,
 	}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
@@ -489,8 +492,9 @@ func TestPoisonPill_DLQWithoutPoisonPillDoesNotWriteMetadata(t *testing.T) {
 	})
 
 	// Client error -> DLQ via class, no poison pill involved.
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 1,
 		Metadata: nil,
 	}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
@@ -521,8 +525,9 @@ func TestPoisonPill_CorruptMetadataCount(t *testing.T) {
 	})
 
 	errBody := "500 internal server error"
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errBody),
 			"_error_hash_count": "not_a_number", // corrupt
@@ -558,8 +563,9 @@ func TestPoisonPill_NegativeCount(t *testing.T) {
 	})
 
 	errBody := "server error"
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errBody),
 			"_error_hash_count": "-5", // negative
@@ -593,8 +599,9 @@ func TestPoisonPill_VeryLargeCount(t *testing.T) {
 	})
 
 	errBody := "error"
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errBody),
 			"_error_hash_count": "2147483646", // near max int32
@@ -625,8 +632,9 @@ func TestPoisonPill_EmptyErrorString(t *testing.T) {
 
 	// Empty error string: hash should be deterministic and count should work
 	emptyHash := errorHash("")
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       emptyHash,
 			"_error_hash_count": "2",
@@ -654,8 +662,9 @@ func TestPoisonPill_NilMetadataMap(t *testing.T) {
 		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 1,
 		Metadata: nil, // nil map
 	}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", PoisonPillThreshold: new(3)}
@@ -694,8 +703,9 @@ func TestPoisonPill_HashCollisionByDesign(t *testing.T) {
 	errB := bodyPrefix + "BBB"
 
 	// First run with errA
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 2,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errA),
 			"_error_hash_count": "1",
@@ -721,8 +731,9 @@ func TestPoisonPill_MetadataPreservesExistingKeys(t *testing.T) {
 		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 2,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2,
 		Metadata: map[string]string{
 			"user_tag": "important",
 			"region":   "us-east",
@@ -759,8 +770,9 @@ func TestPoisonPill_SameClassDifferentMessage(t *testing.T) {
 	// Previous error was "500: db timeout" (server class).
 	// Current error is "500: null pointer" (same endpoint status, different body).
 	prevMsg := "500: db timeout"
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, prevMsg),
 			"_error_hash_count": "2",
@@ -794,8 +806,9 @@ func TestPoisonPill_DLQFieldsCorrect(t *testing.T) {
 	})
 
 	errBody := "500 internal server error"
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errBody),
 			"_error_hash_count": "2",
@@ -855,8 +868,9 @@ func TestPoisonPill_DoesNotInterfereWithCircuitBreaker(t *testing.T) {
 	})
 
 	errBody := "server error"
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errBody),
 			"_error_hash_count": "2",
@@ -886,8 +900,9 @@ func TestPoisonPill_TimeoutBypassesPoisonPill(t *testing.T) {
 	})
 
 	// Run with metadata that would trigger poison pill in handleFailure
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       errorHash("execution timed out"),
 			"_error_hash_count": "2",
@@ -917,8 +932,9 @@ func TestPoisonPill_RetryPriorityBoostPreserved(t *testing.T) {
 		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 2, Priority: 3,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2, Priority: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, "err"),
 			"_error_hash_count": "1",
@@ -973,8 +989,9 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 	endpointErr := &domain.EndpointError{StatusCode: 500, Body: errBody}
 
 	// Attempt 1: first failure
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 1,
 		Metadata: map[string]string{},
 	}
 	exec.handleFailure(context.Background(), run, job, policy, endpointErr, nil)
@@ -989,8 +1006,9 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 		"1", meta1["_error_hash_count"])
 
 	// Attempt 2: second failure with metadata from attempt 1
-	run2 := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 2,
+	run2 := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2,
 		Metadata: map[string]string{
 			"_error_hash":       meta1["_error_hash"],
 			"_error_hash_count": meta1["_error_hash_count"],
@@ -1008,8 +1026,9 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 		"2", meta2["_error_hash_count"])
 
 	// Attempt 3: third failure -> should DLQ
-	run3 := &domain.JobRun{ProjectID: testProjectID,
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+	run3 := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       meta2["_error_hash"],
 			"_error_hash_count": meta2["_error_hash_count"],
@@ -1045,8 +1064,9 @@ func TestPoisonPill_Integration_VaryingEndpointBodiesCannotBypassThreshold(t *te
 	meta := map[string]string{}
 	for i := 1; i <= 3; i++ {
 		errBody := fmt.Sprintf("error variant %d", i)
-		run := &domain.JobRun{ProjectID: testProjectID,
-			ID: "run-1", JobID: "job-1", Attempt: i,
+		run := &domain.JobRun{
+			ProjectID: testProjectID,
+			ID:        "run-1", JobID: "job-1", Attempt: i,
 			Metadata: copyMap(meta),
 		}
 		exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: errBody}, nil)
@@ -1096,8 +1116,9 @@ func TestPoisonPill_Integration_ErrorThenRecoveryThenSameError(t *testing.T) {
 
 	meta := map[string]string{}
 	for i, endpointErr := range errors {
-		run := &domain.JobRun{ProjectID: testProjectID,
-			ID: "run-1", JobID: "job-1", Attempt: i + 1,
+		run := &domain.JobRun{
+			ProjectID: testProjectID,
+			ID:        "run-1", JobID: "job-1", Attempt: i + 1,
 			Metadata: copyMap(meta),
 		}
 		exec.handleFailure(context.Background(), run, job, policy, &endpointErr, nil)

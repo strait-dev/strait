@@ -332,9 +332,10 @@ func TestOnCompleteTrigger_ConcurrentTriggers(t *testing.T) {
 	var wg conc.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			run := &domain.JobRun{ProjectID: testProjectID,
-				ID:     fmt.Sprintf("run-%d", i),
-				Status: domain.RunStateCompleted,
+			run := &domain.JobRun{
+				ProjectID: testProjectID,
+				ID:        fmt.Sprintf("run-%d", i),
+				Status:    domain.RunStateCompleted,
 			}
 			job := &domain.Job{
 				ID: fmt.Sprintf("job-%d", i), ProjectID: "proj-1",

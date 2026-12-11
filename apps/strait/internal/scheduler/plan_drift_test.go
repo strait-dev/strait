@@ -29,6 +29,7 @@ func newFakePlanStore() *fakePlanStore {
 func (f *fakePlanStore) Explain(_ context.Context, _ string) ([]byte, error) {
 	return f.nextExplain, f.explainErr
 }
+
 func (f *fakePlanStore) GetPlanBaseline(_ context.Context, name string) (store.PlanBaselineRow, bool, error) {
 	if f.getErr != nil {
 		return store.PlanBaselineRow{}, false, f.getErr
@@ -36,6 +37,7 @@ func (f *fakePlanStore) GetPlanBaseline(_ context.Context, name string) (store.P
 	b, ok := f.baselines[name]
 	return b, ok, nil
 }
+
 func (f *fakePlanStore) UpsertPlanBaseline(_ context.Context, b store.PlanBaselineRow) error {
 	f.upsertCalls++
 	if f.upsertErr != nil {
@@ -45,11 +47,13 @@ func (f *fakePlanStore) UpsertPlanBaseline(_ context.Context, b store.PlanBaseli
 	return nil
 }
 
-var indexScanPlan = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":12.5}}]`)
-var seqScanPlan = []byte(`[{"Plan":{"Node Type":"Seq Scan","Total Cost":500.0}}]`)
-var bitmapHeapPlan = []byte(`[{"Plan":{"Node Type":"Bitmap Heap Scan","Total Cost":42.0}}]`)
-var samePlanHigherCost = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":50.0}}]`)
-var samePlanSimilarCost = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":13.5}}]`)
+var (
+	indexScanPlan       = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":12.5}}]`)
+	seqScanPlan         = []byte(`[{"Plan":{"Node Type":"Seq Scan","Total Cost":500.0}}]`)
+	bitmapHeapPlan      = []byte(`[{"Plan":{"Node Type":"Bitmap Heap Scan","Total Cost":42.0}}]`)
+	samePlanHigherCost  = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":50.0}}]`)
+	samePlanSimilarCost = []byte(`[{"Plan":{"Node Type":"Index Scan","Total Cost":13.5}}]`)
+)
 
 func TestParsePlanTopNode_IndexScan(t *testing.T) {
 	node, cost, err := ParsePlanTopNode(indexScanPlan)

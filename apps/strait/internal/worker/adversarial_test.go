@@ -543,7 +543,8 @@ func TestMetricsSubscriber_ZeroDuration_NotRecorded(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run: &domain.JobRun{ProjectID: testProjectID,
+		Run: &domain.JobRun{
+			ProjectID:  testProjectID,
 			ID:         "run-1",
 			StartedAt:  &now,
 			FinishedAt: &now,
@@ -562,7 +563,8 @@ func TestMetricsSubscriber_NegativeDuration_NotRecorded(t *testing.T) {
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCompleted,
-		Run: &domain.JobRun{ProjectID: testProjectID,
+		Run: &domain.JobRun{
+			ProjectID:  testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &finish,
@@ -582,7 +584,8 @@ func TestMetricsSubscriber_CrashedStatus_RecordsDuration(t *testing.T) {
 		Type:       EventSystemFailed,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateDeadLetter,
-		Run: &domain.JobRun{ProjectID: testProjectID,
+		Run: &domain.JobRun{
+			ProjectID:  testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &end,
@@ -601,7 +604,8 @@ func TestMetricsSubscriber_CanceledStatus_RecordsDuration(t *testing.T) {
 		Type:       EventSystemFailed,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateCanceled,
-		Run: &domain.JobRun{ProjectID: testProjectID,
+		Run: &domain.JobRun{
+			ProjectID:  testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &end,
@@ -620,7 +624,8 @@ func TestMetricsSubscriber_ExpiredStatus_RecordsDuration(t *testing.T) {
 		Type:       EventSystemFailed,
 		FromStatus: domain.RunStateRunning,
 		ToStatus:   domain.RunStateExpired,
-		Run: &domain.JobRun{ProjectID: testProjectID,
+		Run: &domain.JobRun{
+			ProjectID:  testProjectID,
 			ID:         "run-1",
 			StartedAt:  &start,
 			FinishedAt: &end,

@@ -35,6 +35,7 @@ func (m *mockStrategyQueue) Enqueue(context.Context, *domain.JobRun) error { ret
 func (m *mockStrategyQueue) EnqueueInTx(context.Context, store.DBTX, *domain.JobRun) error {
 	return nil
 }
+
 func (m *mockStrategyQueue) EnqueueBatch(context.Context, []*domain.JobRun) (int64, error) {
 	return 0, nil
 }
@@ -43,10 +44,12 @@ func (m *mockStrategyQueue) DequeueN(_ context.Context, _ int) ([]domain.JobRun,
 	m.dequeueNCalled.Add(1)
 	return m.dequeueNRuns, nil
 }
+
 func (m *mockStrategyQueue) DequeueNByProject(_ context.Context, _ int, _ string) ([]domain.JobRun, error) {
 	m.dequeueNByProject.Add(1)
 	return nil, nil
 }
+
 func (m *mockStrategyQueue) DequeueNForWorkerQueues(_ context.Context, n int, queues []domain.WorkerQueueRef) ([]domain.JobRun, error) {
 	m.workerQueueCalled.Add(1)
 	m.workerQueueN.Store(int32(n))

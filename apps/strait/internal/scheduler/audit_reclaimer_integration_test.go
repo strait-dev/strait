@@ -46,7 +46,7 @@ func TestReclaimAuditDeadletter_ReplaysIntoChain(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("reclaimer-integration")
 	q.SetAuditSigningKey(key)
 
-	var projectID = testutil.ID("proj-reclaim-int")
+	projectID := testutil.ID("proj-reclaim-int")
 	seedDLQ(t, ctx, q, projectID, 5)
 
 	r := scheduler.NewReaper(q, time.Second, time.Minute, 0, 0, false, nil).
@@ -71,7 +71,7 @@ func TestReclaimAuditDeadletter_RespectsBatchCap(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("reclaimer-cap")
 	q.SetAuditSigningKey(key)
 
-	var projectID = testutil.ID("proj-reclaim-cap")
+	projectID := testutil.ID("proj-reclaim-cap")
 	seedDLQ(t, ctx, q, projectID, 500)
 
 	r := scheduler.NewReaper(q, time.Second, time.Minute, 0, 0, false, nil).
@@ -101,7 +101,7 @@ func TestReclaimAuditDeadletter_PermanentFailure_LeavesInDLQ(t *testing.T) {
 	key, _ := store.DeriveAuditSigningKey("reclaimer-permfail")
 	q.SetAuditSigningKey(key)
 
-	var projectID = testutil.ID("proj-reclaim-permfail")
+	projectID := testutil.ID("proj-reclaim-permfail")
 	seedDLQ(t, ctx, q, projectID, 3)
 
 	r := scheduler.NewReaper(&failingReplayStore{Queries: q}, time.Second, time.Minute, 0, 0, false, nil).

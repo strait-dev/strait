@@ -62,9 +62,9 @@ func TestBackpressure_PrepareLeaseSizesTheLeaseToTheWantedTokens(t *testing.T) {
 					if n > 4 {
 						return pgx.ErrNoRows
 					}
-					*(dest[0].(*int)) = 0
-					*(dest[1].(*int)) = 100
-					*(dest[2].(*int)) = 100
+					*dest[0].(*int) = 0
+					*dest[1].(*int) = 100
+					*dest[2].(*int) = 100
 					return nil
 				}}
 			},

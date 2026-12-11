@@ -683,11 +683,12 @@ func TestDispatchToEndpoint_MalformedURL_ReturnsError_DISP014(t *testing.T) {
 	t.Parallel()
 
 	e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{})}
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
-		Payload: json.RawMessage(`{}`),
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Payload:   json.RawMessage(`{}`),
 	}
 
 	// A URL with control characters triggers request build failure.
@@ -718,10 +719,11 @@ func TestDispatchToEndpoint_ExtraHeaders_Injected(t *testing.T) {
 	defer srv.Close()
 
 	e := &Executor{httpClient: srv.Client()}
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 	}
 
 	extras := map[string]string{
@@ -759,10 +761,11 @@ func TestDispatchToEndpoint_LargeResponseBody_Rejected(t *testing.T) {
 	defer srv.Close()
 
 	e := &Executor{httpClient: srv.Client()}
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 	}
 
 	result, err := e.dispatchToEndpoint(t.Context(), srv.URL, run, nil)

@@ -425,8 +425,10 @@ func TestPgQue_ReplayedDeadLetterRunBecomesClaimable(t *testing.T) {
 		domain.RunStateRunning,
 
 		domain.
-			RunStateDeadLetter, map[string]any{"error": "manual replay regression",
-			"failure_reason": domain.FailureReasonJobError}))
+			RunStateDeadLetter, map[string]any{
+			"error":          "manual replay regression",
+			"failure_reason": domain.FailureReasonJobError,
+		}))
 
 	replayed := &domain.JobRun{
 		ID: newID(), JobID: run.JobID, ProjectID: run.ProjectID,

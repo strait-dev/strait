@@ -3,10 +3,9 @@ package scheduler
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/sourcegraph/conc"
-
-	"time"
 
 	"strait/internal/config"
 	"strait/internal/store"

@@ -38,7 +38,7 @@ func (r triggerPresenceRow) Scan(dest ...any) error {
 	if r.err != nil {
 		return r.err
 	}
-	*(dest[0].(*bool)) = r.present
+	*dest[0].(*bool) = r.present
 	return nil
 }
 

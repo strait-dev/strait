@@ -14,10 +14,11 @@ func TestSystemFailureTransition_PreservesSourceStatus(t *testing.T) {
 	t.Parallel()
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:     "run-1",
-		JobID:  "job-1",
-		Status: domain.RunStateQueued,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Status:    domain.RunStateQueued,
 	}
 
 	transition := newSystemFailureTransition(run, "pool unavailable", finishedAt)
@@ -52,7 +53,8 @@ func TestSuccessfulRunTransition_WithResultTraceAndDuration(t *testing.T) {
 	finishedAt := startedAt.Add(1500 * time.Millisecond)
 	result := json.RawMessage(`{"ok":true}`)
 	trace := &domain.ExecutionTrace{DispatchMs: 42}
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		ID:        "run-1",
 		JobID:     "job-1",
 		Status:    domain.RunStateRunning,
@@ -93,10 +95,11 @@ func TestSuccessfulRunTransition_EmptyResultSkipsOptionalFields(t *testing.T) {
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	trace := &domain.ExecutionTrace{DispatchMs: 42}
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:     "run-1",
-		JobID:  "job-1",
-		Status: domain.RunStateRunning,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Status:    domain.RunStateRunning,
 	}
 	exec := &Executor{executionTraceMode: executionTraceOff}
 
@@ -123,11 +126,12 @@ func TestSuccessfulRunTransition_EmptyResultSkipsOptionalFields(t *testing.T) {
 func TestTimeoutRunTransition_Retry(t *testing.T) {
 	t.Parallel()
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  1,
-		Priority: 4,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Priority:  4,
 	}
 	job := &domain.Job{
 		ID:                 "job-1",
@@ -167,11 +171,12 @@ func TestTimeoutRunTransition_Terminal(t *testing.T) {
 	t.Parallel()
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  3,
-		Priority: 4,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   3,
+		Priority:  4,
 	}
 	job := &domain.Job{
 		ID:                 "job-1",
@@ -212,11 +217,12 @@ func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
 
 	threshold := 3
 	errInput := &domain.EndpointError{StatusCode: 500, Body: "db down"}
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  1,
-		Priority: 4,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Priority:  4,
 	}
 	job := &domain.Job{
 		ID:                  "job-1",
@@ -272,11 +278,12 @@ func TestFailureRunTransition_PoisonPillTerminal(t *testing.T) {
 	threshold := 3
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	errInput := &domain.EndpointError{StatusCode: 500, Body: "db down"}
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  2,
-		Priority: 4,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   2,
+		Priority:  4,
 		Metadata: map[string]string{
 			"_error_hash":       errorHashForError(errInput),
 			"_error_hash_count": "2",
@@ -332,10 +339,11 @@ func TestFailureRunTransition_NonRetryableSkipsPoisonMetadata(t *testing.T) {
 
 	threshold := 3
 	errInput := &domain.EndpointError{StatusCode: 400, Body: "bad request"}
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 	}
 	job := &domain.Job{
 		ID:                  "job-1",

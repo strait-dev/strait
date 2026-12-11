@@ -129,6 +129,7 @@ func (m *outboxMockTx) Rollback(context.Context) error        { return nil }
 func (m *outboxMockTx) CopyFrom(context.Context, pgx.Identifier, []string, pgx.CopyFromSource) (int64, error) {
 	return 0, nil
 }
+
 func (m *outboxMockTx) SendBatch(_ context.Context, b *pgx.Batch) pgx.BatchResults {
 	m.sentBatch = b
 	return m.batchResults
@@ -137,10 +138,12 @@ func (m *outboxMockTx) LargeObjects() pgx.LargeObjects { return pgx.LargeObjects
 func (m *outboxMockTx) Prepare(context.Context, string, string) (*pgconn.StatementDescription, error) {
 	return nil, nil
 }
+
 func (m *outboxMockTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
 	m.execCalls++
 	return pgconn.CommandTag{}, nil
 }
+
 func (m *outboxMockTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	return m.rows, nil
 }
@@ -165,6 +168,7 @@ func (r *outboxRows) Next() bool {
 	r.index++
 	return true
 }
+
 func (r *outboxRows) Scan(dest ...any) error {
 	if len(dest) != 1 {
 		return errors.New("outboxRows: expected one destination")

@@ -502,10 +502,11 @@ func TestHTTPDispatch_InjectsTraceparentHeader_DISP077(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			domain.RunMetadataTraceParent: "00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
 		},
@@ -543,10 +544,11 @@ func TestHTTPDispatch_InjectsTracestateHeader(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			domain.RunMetadataTraceParent: "00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
 			domain.RunMetadataTraceState:  "congo=t61rcWkgMzE",
@@ -588,10 +590,11 @@ func TestHTTPDispatch_InjectsSentryTraceHeaders(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			domain.RunMetadataSentryTrace:   "0123456789abcdef0123456789abcdef-0123456789abcdef-1",
 			domain.RunMetadataSentryBaggage: "sentry-release=test-release,sentry-public_key=public",
@@ -634,11 +637,12 @@ func TestHTTPDispatch_NoTraceMetadata(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  1,
-		Metadata: map[string]string{"some_key": "some_value"},
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Metadata:  map[string]string{"some_key": "some_value"},
 	}
 
 	_, err := e.dispatchToEndpoint(t.Context(), srv.URL, run, nil)
@@ -679,10 +683,11 @@ func TestHTTPDispatch_EmptyTraceParent(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			domain.RunMetadataTraceParent: "",
 		},
@@ -717,11 +722,12 @@ func TestHTTPDispatch_NilMetadata(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  1,
-		Metadata: nil,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Metadata:  nil,
 	}
 
 	_, err := e.dispatchToEndpoint(t.Context(), srv.URL, run, nil)
@@ -756,10 +762,11 @@ func TestHTTPDispatch_TraceHeadersCoexistWithExtraHeaders(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			domain.RunMetadataTraceParent: "00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
 		},
@@ -805,10 +812,11 @@ func TestHTTPDispatch_NonTraceMetadataNotLeaked(t *testing.T) {
 
 	e := &Executor{httpClient: srv.Client()}
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			"secret":                      "super-secret-value",
 			domain.RunMetadataTraceParent: "00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",

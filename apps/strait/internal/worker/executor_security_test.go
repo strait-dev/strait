@@ -27,11 +27,12 @@ func TestNewExecutor_DefaultHTTPClientBlocksPrivateDNSAtDispatch_DISP049(t *test
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
-	_, err := exec.dispatchToEndpoint(ctx, "http://rebind.test/hook", &domain.JobRun{ProjectID: testProjectID,
-		ID:      "run-ssrf",
-		JobID:   "job-ssrf",
-		Attempt: 1,
-		Payload: json.RawMessage(`{"ok":true}`),
+	_, err := exec.dispatchToEndpoint(ctx, "http://rebind.test/hook", &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-ssrf",
+		JobID:     "job-ssrf",
+		Attempt:   1,
+		Payload:   json.RawMessage(`{"ok":true}`),
 	}, nil)
 	require.Error(t,
 		err)

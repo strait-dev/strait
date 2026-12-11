@@ -72,14 +72,20 @@ func TestOnComplete_ChainDepthFollowsTheProjectSetting(t *testing.T) {
 		depth    int
 		enqueued int
 	}{
-		{name: "SEC-080 below the project depth the chain goes on", depth: 2, enqueued: 1,
-			lookup: func(m *mockJobLookup) boundedJobLookup { return boundedJobLookup{mockJobLookup: m, maxDepth: 3} }},
-		{name: "SEC-080 at the project depth the chain stops", depth: 3,
-			lookup: func(m *mockJobLookup) boundedJobLookup { return boundedJobLookup{mockJobLookup: m, maxDepth: 3} }},
-		{name: "SEC-080 unreadable settings chain nothing",
+		{
+			name: "SEC-080 below the project depth the chain goes on", depth: 2, enqueued: 1,
+			lookup: func(m *mockJobLookup) boundedJobLookup { return boundedJobLookup{mockJobLookup: m, maxDepth: 3} },
+		},
+		{
+			name: "SEC-080 at the project depth the chain stops", depth: 3,
+			lookup: func(m *mockJobLookup) boundedJobLookup { return boundedJobLookup{mockJobLookup: m, maxDepth: 3} },
+		},
+		{
+			name: "SEC-080 unreadable settings chain nothing",
 			lookup: func(m *mockJobLookup) boundedJobLookup {
 				return boundedJobLookup{mockJobLookup: m, maxDepth: 3, err: errors.New("down")}
-			}},
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -339,7 +345,8 @@ func TestOnFailure_TriggersOnDeadLetter(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID:     testProjectID,
 		ID:            "run-1",
 		Status:        domain.RunStateDeadLetter,
 		FailureReason: domain.FailureReasonJobError,
@@ -467,7 +474,8 @@ func TestOnFailure_PassesErrorContext(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID:     testProjectID,
 		ID:            "run-1",
 		Status:        domain.RunStateDeadLetter,
 		FailureReason: domain.FailureReasonJobError,
@@ -514,9 +522,10 @@ func TestOnFailure_PayloadMapping(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:     "run-1",
-		Status: domain.RunStateDeadLetter,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		Status:    domain.RunStateDeadLetter,
 	}
 	job := &domain.Job{
 		ID:                      "job-1",
@@ -557,7 +566,8 @@ func TestChainDepth_Enforcement(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID:    testProjectID,
 		ID:           "run-1",
 		Status:       domain.RunStateCompleted,
 		LineageDepth: domain.DefaultMaxLineageDepth, // at limit
@@ -586,7 +596,8 @@ func TestChainDepth_Propagation(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID:    testProjectID,
 		ID:           "run-1",
 		Status:       domain.RunStateCompleted,
 		LineageDepth: 5,
@@ -618,7 +629,8 @@ func TestChainDepth_StartsAtZero(t *testing.T) {
 	enqueuer := &mockJobEnqueuer{}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID:    testProjectID,
 		ID:           "run-1",
 		Status:       domain.RunStateCompleted,
 		LineageDepth: 0,
@@ -651,7 +663,8 @@ func TestChainDepth_ExactlyAtLimit(t *testing.T) {
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
 	// depth = 9 should work (limit is 10)
-	run := &domain.JobRun{ProjectID: testProjectID,
+	run := &domain.JobRun{
+		ProjectID:    testProjectID,
 		ID:           "run-ok",
 		Status:       domain.RunStateCompleted,
 		LineageDepth: domain.DefaultMaxLineageDepth - 1,
@@ -670,7 +683,8 @@ func TestChainDepth_ExactlyAtLimit(t *testing.T) {
 	require.Equal(t, 1, okCalls)
 
 	// depth = 10 should NOT work
-	run2 := &domain.JobRun{ProjectID: testProjectID,
+	run2 := &domain.JobRun{
+		ProjectID:    testProjectID,
 		ID:           "run-blocked",
 		Status:       domain.RunStateCompleted,
 		LineageDepth: domain.DefaultMaxLineageDepth,
@@ -720,7 +734,8 @@ func FuzzChainDepthOverflow(f *testing.F) {
 		enqueuer := &mockJobEnqueuer{}
 		oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
-		run := &domain.JobRun{ProjectID: testProjectID,
+		run := &domain.JobRun{
+			ProjectID:    testProjectID,
 			ID:           "r",
 			Status:       domain.RunStateCompleted,
 			LineageDepth: depth,
@@ -862,9 +877,10 @@ func TestChaining_ConcurrentCompletions(t *testing.T) {
 	var wg conc.WaitGroup
 	for i := range 50 {
 		wg.Go(func() {
-			run := &domain.JobRun{ProjectID: testProjectID,
-				ID:     fmt.Sprintf("run-%d", i),
-				Status: domain.RunStateCompleted,
+			run := &domain.JobRun{
+				ProjectID: testProjectID,
+				ID:        fmt.Sprintf("run-%d", i),
+				Status:    domain.RunStateCompleted,
 			}
 			job := &domain.Job{
 				ID:                   fmt.Sprintf("job-%d", i),

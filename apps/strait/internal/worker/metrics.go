@@ -10,13 +10,15 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-type workerDispatchMode string
-type workerDispatchOutcome string
-type workerRetryReason string
-type dispatchMode string
-type dispatchOutcome string
-type snoozeSkippedReason string
-type responseStatusClass string
+type (
+	workerDispatchMode    string
+	workerDispatchOutcome string
+	workerRetryReason     string
+	dispatchMode          string
+	dispatchOutcome       string
+	snoozeSkippedReason   string
+	responseStatusClass   string
+)
 
 const (
 	workerDispatchModeGRPC       workerDispatchMode    = "grpc"

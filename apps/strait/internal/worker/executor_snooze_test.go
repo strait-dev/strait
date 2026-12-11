@@ -86,7 +86,7 @@ func TestSnoozeTransitionStateFields(t *testing.T) {
 func TestSnoozeTransitionStateExceeds(t *testing.T) {
 	t.Parallel()
 	require.True(t,
-		((snoozeTransitionState{count: 4}).exceeds(3)))
+		(snoozeTransitionState{count: 4}).exceeds(3))
 	require.False(t,
 		(snoozeTransitionState{count: 3}).exceeds(3))
 	require.False(t,

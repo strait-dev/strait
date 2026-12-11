@@ -289,9 +289,10 @@ func TestOnComplete_TriggerDeletedJob(t *testing.T) {
 	}, json.RawMessage(`{}`))
 
 	// Nil job.
-	oct.MaybeTrigger(context.Background(), &domain.JobRun{ProjectID: testProjectID,
-		ID:     "run-1",
-		Status: domain.RunStateCompleted,
+	oct.MaybeTrigger(context.Background(), &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		Status:    domain.RunStateCompleted,
 	}, nil, json.RawMessage(`{}`))
 
 	trigger.mu.Lock()
@@ -322,9 +323,10 @@ func TestOnComplete_ConcurrentCompletionTrigger(t *testing.T) {
 	var wg conc.WaitGroup
 	for i := range 10 {
 		wg.Go(func() {
-			run := &domain.JobRun{ProjectID: testProjectID,
-				ID:     fmt.Sprintf("run-%d", i),
-				Status: domain.RunStateCompleted,
+			run := &domain.JobRun{
+				ProjectID: testProjectID,
+				ID:        fmt.Sprintf("run-%d", i),
+				Status:    domain.RunStateCompleted,
 			}
 			oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{"idx":`+fmt.Sprintf("%d", i)+`}`))
 		})

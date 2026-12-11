@@ -439,6 +439,7 @@ func (r *healthSamplerRows) Next() bool {
 	r.idx++
 	return true
 }
+
 func (r *healthSamplerRows) Scan(dest ...any) error {
 	return r.rows[r.idx-1](dest...)
 }

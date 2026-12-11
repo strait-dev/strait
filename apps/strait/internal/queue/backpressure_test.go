@@ -81,9 +81,9 @@ func TestBackpressure_LocalLeaseReducesDBConsumes(t *testing.T) {
 		queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			queryRowCalls++
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*int)) = 0
-				*(dest[1].(*int)) = 10
-				*(dest[2].(*int)) = 1
+				*dest[0].(*int) = 0
+				*dest[1].(*int) = 10
+				*dest[2].(*int) = 1
 				return nil
 			}}
 		},
@@ -119,9 +119,9 @@ func TestBackpressure_LocalLeaseSerializesConcurrentRefill(t *testing.T) {
 				return &mockRow{scanFn: func(...any) error { return ctx.Err() }}
 			case <-release:
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 0
-					*(dest[1].(*int)) = 100
-					*(dest[2].(*int)) = 100
+					*dest[0].(*int) = 0
+					*dest[1].(*int) = 100
+					*dest[2].(*int) = 100
 					return nil
 				}}
 			}
@@ -221,9 +221,9 @@ func TestBackpressure_StrictLeaseConsumesDBEveryCall(t *testing.T) {
 		queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			queryRowCalls++
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*int)) = 0
-				*(dest[1].(*int)) = 10
-				*(dest[2].(*int)) = 1
+				*dest[0].(*int) = 0
+				*dest[1].(*int) = 10
+				*dest[2].(*int) = 1
 				return nil
 			}}
 		},

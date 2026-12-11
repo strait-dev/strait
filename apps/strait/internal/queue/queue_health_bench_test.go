@@ -1084,7 +1084,6 @@ func enforceQueueHealthBenchThresholds(t *testing.T, snapshots []healthSnapshot)
 
 			maxMaxDequeueP99,
 		)
-
 	}
 	if maxLatestCompletionP99, ok := optionalBenchDurationThreshold(t, "BENCH_MAX_COMPLETION_P99"); ok {
 		assert.LessOrEqual(t, time.Duration(
@@ -1093,7 +1092,6 @@ func enforceQueueHealthBenchThresholds(t *testing.T, snapshots []healthSnapshot)
 		)*time.Microsecond,
 			maxLatestCompletionP99,
 		)
-
 	}
 	if maxMaxCompletionP99, ok := optionalBenchDurationThreshold(t, "BENCH_MAX_COMPLETION_MAX_P99"); ok {
 		assert.LessOrEqual(t, time.Duration(
@@ -1101,7 +1099,6 @@ func enforceQueueHealthBenchThresholds(t *testing.T, snapshots []healthSnapshot)
 		)*time.Microsecond,
 			maxMaxCompletionP99,
 		)
-
 	}
 	if maxOldestQueuedAge, ok := optionalBenchDurationThreshold(t, "BENCH_MAX_OLDEST_QUEUED_AGE"); ok {
 		assert.LessOrEqual(t, time.Duration(
@@ -1109,7 +1106,6 @@ func enforceQueueHealthBenchThresholds(t *testing.T, snapshots []healthSnapshot)
 				float64(time.
 					Second)), maxOldestQueuedAge,
 		)
-
 	}
 	if maxWAL, ok := optionalBenchFloatThreshold(t, "BENCH_MAX_WAL_PER_RUN"); ok && maxWALPerRun > maxWAL {
 		assert.Failf(t, "test failure",

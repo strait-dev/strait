@@ -322,7 +322,8 @@ func TestCircuit_AllTransitionsVisible(t *testing.T) {
 		c.State())
 	require.NoError(t, c.Do(context.
 		Background(), func(_ context.
-		Context) error {
+		Context,
+	) error {
 		return nil
 	}))
 	require.Equal(t,

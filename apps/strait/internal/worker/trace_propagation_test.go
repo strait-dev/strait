@@ -289,7 +289,6 @@ func TestTraceAdversarial(t *testing.T) {
 
 		e := &Executor{httpClient: srv.Client()}
 		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
-
 		// Go's net/http rejects header values containing \r\n entirely,
 		// so either the request fails (safe) or the header is sanitized (also safe).
 		if err != nil {

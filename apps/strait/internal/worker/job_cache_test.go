@@ -196,7 +196,8 @@ func TestWorkerJobCache_UsesUpdatedAtVersionForRedisCAS(t *testing.T) {
 		t, cache.Set(t.Context(), "job-versioned",
 
 			&domain.
-				Job{ID: "job-versioned", Version: 3,
+				Job{
+				ID: "job-versioned", Version: 3,
 				Name: "cached", UpdatedAt: updatedAt,
 			}))
 

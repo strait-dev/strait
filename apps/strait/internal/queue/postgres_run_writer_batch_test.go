@@ -116,8 +116,10 @@ func (m *mockBatchDB) getExecCalls() []execCall {
 	return out
 }
 
-var _ store.DBTX = (*mockBatchDB)(nil)
-var _ batchSender = (*mockBatchDB)(nil)
+var (
+	_ store.DBTX  = (*mockBatchDB)(nil)
+	_ batchSender = (*mockBatchDB)(nil)
+)
 
 // mockNoCopyDB implements store.DBTX without pgx batches.
 type mockNoCopyDB struct{}
@@ -125,6 +127,7 @@ type mockNoCopyDB struct{}
 func (m *mockNoCopyDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
 	return pgconn.NewCommandTag(""), nil
 }
+
 func (m *mockNoCopyDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
 	return nil, nil
 }

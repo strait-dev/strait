@@ -760,8 +760,9 @@ func TestHandleFailure_RapidSequentialRetriesNoDataRace(t *testing.T) {
 	var wg conc.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			run := &domain.JobRun{ProjectID: testProjectID,
-				ID: fmt.Sprintf("run-%d", i), JobID: "job-1",
+			run := &domain.JobRun{
+				ProjectID: testProjectID,
+				ID:        fmt.Sprintf("run-%d", i), JobID: "job-1",
 				Attempt: 1, Priority: i % 10,
 			}
 			exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: "fail"}, nil)

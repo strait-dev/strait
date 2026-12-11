@@ -1635,19 +1635,22 @@ func TestWorkerQueueRefArgsFromNormalized(t *testing.T) {
 	args := workerQueueRefArgsFromNormalized(refs)
 	require.True(
 		t, slices.Equal(args.ProjectIDs,
-			[]string{"project-a",
+			[]string{
+				"project-a",
 				"project-a",
 				"project-b",
 			}))
 	require.True(
 		t, slices.Equal(args.QueueNames,
-			[]string{"default",
+			[]string{
+				"default",
 				"critical",
 				"bulk",
 			}))
 	require.True(
 		t, slices.Equal(args.EnvironmentIDs,
-			[]string{"",
+			[]string{
+				"",
 				"production",
 				"staging",
 			}))
@@ -1767,13 +1770,17 @@ func TestPgQueSendReadyEventsFetchesGenerationsSetBased(t *testing.T) {
 				require.True(
 					t, ok)
 				require.True(
-					t, slices.Equal(runIDs, []string{"run-a",
-						"run-b"},
+					t, slices.Equal(runIDs, []string{
+						"run-a",
+						"run-b",
+					},
 					))
 				require.True(
 					t, slices.Equal(generations,
-						[]int64{11,
-							12}))
+						[]int64{
+							11,
+							12,
+						}))
 
 				return pgconn.CommandTag{}, nil
 			}
@@ -1813,7 +1820,8 @@ func TestPgQueSendReadyEventsFetchesGenerationsSetBased(t *testing.T) {
 	require.Equal(t, 1, sendBatchCalls)
 	require.Equal(t, 1, recordCalls)
 	require.True(
-		t, slices.Equal(gotRunIDs, []string{"run-a",
+		t, slices.Equal(gotRunIDs, []string{
+			"run-a",
 			"run-b",
 		}))
 	require.Len(t,
@@ -2130,7 +2138,8 @@ func TestPgQueSendReadyEventsFetchesWorkerRoutesSetBased(t *testing.T) {
 	)
 	require.Equal(t, 1, jobRouteQueries)
 	require.True(
-		t, slices.Equal(gotJobIDs, []string{"job-a",
+		t, slices.Equal(gotJobIDs, []string{
+			"job-a",
 			"job-b",
 		}))
 	require.Equal(t, 1, generationQueries)
@@ -2239,7 +2248,8 @@ func TestPgQueEnsureRunRoutesCachedFetchesWorkerRoutesSetBased(t *testing.T) {
 	require.NoError(t, q.ensureRunRoutesCached(ctx, runs))
 	require.Equal(t, 1, jobRouteQueries)
 	require.True(
-		t, slices.Equal(gotJobIDs, []string{"job-a",
+		t, slices.Equal(gotJobIDs, []string{
+			"job-a",
 			"job-b",
 		}))
 	require.Equal(t, 0, queryRowCalls)
@@ -3642,7 +3652,8 @@ func TestPgQueEnqueueExistingIgnoresNonQueuedRun(t *testing.T) {
 	}
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 	require.NoError(t, q.EnqueueExisting(ctx,
-		&domain.JobRun{ID: "run-done",
+		&domain.JobRun{
+			ID: "run-done",
 
 			Status: domain.
 				RunStateCompleted,
@@ -3779,11 +3790,13 @@ type pgQueReceiveBatchResults struct {
 }
 
 func (r *pgQueReceiveBatchResults) Exec() (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil }
+
 func (r *pgQueReceiveBatchResults) Query() (pgx.Rows, error) {
 	q := r.batch.QueuedQueries[r.next]
 	r.next++
 	return r.db.Query(r.ctx, q.SQL, q.Arguments...)
 }
+
 func (r *pgQueReceiveBatchResults) QueryRow() pgx.Row {
 	q := r.batch.QueuedQueries[r.next]
 	r.next++
@@ -3811,6 +3824,7 @@ type pgQueClaimBatchResults struct {
 }
 
 func (r *pgQueClaimBatchResults) Exec() (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil }
+
 func (r *pgQueClaimBatchResults) Query() (pgx.Rows, error) {
 	r.queries++
 	if r.err != nil {

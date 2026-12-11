@@ -309,10 +309,11 @@ func TestTerminalRunCompletion_CompletedEndpointWebhook(t *testing.T) {
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	result := json.RawMessage(`{"ok":true}`)
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:     "run-1",
-		JobID:  "job-1",
-		Status: domain.RunStateRunning,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Status:    domain.RunStateRunning,
 	}
 	job := &domain.Job{
 		ID:          "job-1",
@@ -370,10 +371,11 @@ func TestTerminalRunCompletion_FailedRunSkipsEndpointSuccess(t *testing.T) {
 	t.Parallel()
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	run := &domain.JobRun{ProjectID: testProjectID,
-		ID:     "run-1",
-		JobID:  "job-1",
-		Status: domain.RunStateRunning,
+	run := &domain.JobRun{
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Status:    domain.RunStateRunning,
 	}
 	job := &domain.Job{
 		ID:          "job-1",

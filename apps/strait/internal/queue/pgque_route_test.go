@@ -16,11 +16,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var pgQueQueueNameBenchmarkSink string
-var pgQueWorkerRouteRefBenchmarkSink domain.WorkerQueueRef
-var pgQueWorkerRouteRefOKBenchmarkSink bool
-var pgQueWorkerRouteKeyBenchmarkSink string
-var pgQueRouteBenchmarkSink []string
+var (
+	pgQueQueueNameBenchmarkSink        string
+	pgQueWorkerRouteRefBenchmarkSink   domain.WorkerQueueRef
+	pgQueWorkerRouteRefOKBenchmarkSink bool
+	pgQueWorkerRouteKeyBenchmarkSink   string
+	pgQueRouteBenchmarkSink            []string
+)
 
 func TestPgQueQueueNameDeterministicAndNotifySafe(t *testing.T) {
 	routeKey := pgQueWorkerRouteKey(strings.Repeat("project", 20), strings.Repeat("queue", 20), strings.Repeat("env", 20))
@@ -228,9 +230,11 @@ func TestPgQueEnsureRouteInvalidatesWorkerRouteCache(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t,
 		slices.Equal(first,
-			[]string{productionRoute,
+			[]string{
+				productionRoute,
 
-				prefix}))
+				prefix,
+			}))
 	require.NoError(t, q.ensureRoute(ctx,
 		db, stagingRoute,
 
@@ -505,9 +509,11 @@ func TestPgQueWorkerRouteKeysReloadsExpiredWildcardCache(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t,
 		slices.Equal(first,
-			[]string{productionRoute,
+			[]string{
+				productionRoute,
 
-				prefix}))
+				prefix,
+			}))
 
 	q.routeMu.Lock()
 	refCacheKey := refs[0]
