@@ -277,11 +277,13 @@ func (s *Server) sseTokenAuth(next http.Handler) http.Handler {
 			if claims.IssuedAt != nil {
 				recordAuthTokenAge(r.Context(), fieldJWT, claims.IssuedAt.Time)
 			}
-			ctx := context.WithValue(r.Context(), ctxProjectIDKey, claims.ProjectID)
-			ctx = bindEnvironment(ctx, claims.EnvironmentID)
-			ctx = context.WithValue(ctx, ctxScopesKey, claims.Scopes)
-			ctx = context.WithValue(ctx, ctxActorTypeKey, "sse_token")
-			ctx = context.WithValue(ctx, ctxActorIDKey, "sse:"+claims.ProjectID)
+			ctx := withActor(r.Context(), access.Actor{
+				Kind:          access.KindSSEToken,
+				ID:            "sse:" + claims.ProjectID,
+				ProjectID:     claims.ProjectID,
+				EnvironmentID: claims.EnvironmentID,
+				Scopes:        claims.Scopes,
+			})
 			s.serveAuthenticated(next, w, r.WithContext(ctx))
 			return
 		}
@@ -507,7 +509,7 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 			authenticator.Lookup = pre.lookup(s)
 			authenticator.Checked = &pre.check
 		}
-		_, apiKey, err := authenticator.Authenticate(r.Context(), clientIP, r.Header.Get("Authorization"))
+		actor, apiKey, err := authenticator.Authenticate(r.Context(), clientIP, r.Header.Get("Authorization"))
 		if err != nil {
 			if pre != nil {
 				pre.refused(r.Context(), s, err)
@@ -533,33 +535,23 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 			}
 		})
 
-		ctx := context.WithValue(r.Context(), ctxProjectIDKey, apiKey.ProjectID)
-		if pre != nil {
-			ctx = pre.settle(ctx, s, apiKey)
-		}
-		ctx = context.WithValue(ctx, ctxScopesKey, apiKey.Scopes)
-		ctx = context.WithValue(ctx, ctxAPIKeyIDKey, apiKey.ID)
-		ctx = context.WithValue(ctx, ctxAuthKeyObjKey, apiKey)
-
-		// Org-scoped keys get org context set so cross-project queries work.
-		if apiKey.OrgID != "" {
-			ctx = context.WithValue(ctx, ctxOrgIDKey, apiKey.OrgID)
-		}
-
-		// Environment-scoped keys carry their bound environment so resource
-		// handlers can reject requests targeting a different environment
-		// (see requireEnvironmentMatch). A key with no EnvironmentID has
-		// project-wide reach and is unaffected.
-		ctx = bindEnvironment(ctx, apiKey.EnvironmentID)
-
-		// Tenant ids go on the span, never on metric labels (see telemetry.SetSpanTenant).
-		telemetry.SetSpanTenant(ctx, apiKey.ProjectID, apiKey.EnvironmentID)
-
 		// Actor identity: API key requests are always attributed to the key itself.
 		// User-level actor context is only set via internal secret auth (see below)
 		// to prevent API key holders from impersonating users via X-Actor-Id headers.
-		ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:"+apiKey.ID)
-		ctx = context.WithValue(ctx, ctxActorTypeKey, fieldAPIKey)
+		//
+		// An org-scoped key carries its org so cross-project queries work. An
+		// environment-scoped key carries its bound environment so resource handlers
+		// can reject requests targeting a different environment (see
+		// requireEnvironmentMatch); a key with none has project-wide reach.
+		ctx := withActor(r.Context(), actor)
+		if pre != nil {
+			ctx = pre.settle(ctx, s, apiKey)
+		}
+		ctx = context.WithValue(ctx, ctxAPIKeyIDKey, apiKey.ID)
+		ctx = context.WithValue(ctx, ctxAuthKeyObjKey, apiKey)
+
+		// Tenant ids go on the span, never on metric labels (see telemetry.SetSpanTenant).
+		telemetry.SetSpanTenant(ctx, apiKey.ProjectID, apiKey.EnvironmentID)
 
 		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
@@ -660,20 +652,9 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 			recordAuthTokenAge(r.Context(), "oidc", claims.IssuedAt.Time)
 		}
 
-		ctx := r.Context()
-		ctx = context.WithValue(ctx, ctxActorIDKey, claims.Subject)
-		ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
-		// Use scopes from the JWT if present; otherwise fall back to empty
-		// (non-nil) to signal the RBAC path in requirePermission. When scopes
-		// are set from the token, they restrict what the user can do beyond
-		// their database role — enforcing the principle of least privilege
-		// from the OAuth consent screen.
-		if tokenScopes := claims.Scopes(); tokenScopes != nil {
-			ctx = context.WithValue(ctx, ctxScopesKey, tokenScopes)
-			ctx = context.WithValue(ctx, ctxOIDCScopeClaimPresentKey, true)
-		} else {
-			ctx = context.WithValue(ctx, ctxScopesKey, []string{})
-		}
+		// Scopes the token names restrict what the person can do beyond their
+		// database role: least privilege from the OAuth consent screen.
+		ctx := withActor(r.Context(), access.Actor{Kind: access.KindUser, ID: claims.Subject, Ceiling: claims.Scopes()})
 		if projectID := canonicalID(strings.TrimSpace(r.Header.Get("X-Project-Id"))); projectID != "" {
 			if s.store == nil {
 				respondError(w, r, http.StatusServiceUnavailable, "service unavailable")
@@ -718,11 +699,7 @@ func (s *Server) serveMachine(next http.Handler, w http.ResponseWriter, r *http.
 		respondAccessError(w, r, err)
 		return
 	}
-	ctx := context.WithValue(r.Context(), ctxActorIDKey, actor.ID)
-	ctx = context.WithValue(ctx, ctxActorTypeKey, string(actor.Kind))
-	ctx = context.WithValue(ctx, ctxScopesKey, actor.Scopes)
-	ctx = context.WithValue(ctx, ctxProjectIDKey, actor.ProjectID)
-	s.serveAuthenticated(next, w, r.WithContext(ctx))
+	s.serveAuthenticated(next, w, r.WithContext(withActor(r.Context(), actor)))
 }
 
 func (s *Server) internalSecretAuth(next http.Handler) http.Handler {

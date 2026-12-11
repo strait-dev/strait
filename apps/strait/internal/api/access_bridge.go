@@ -13,6 +13,35 @@ import (
 	"strait/internal/store"
 )
 
+// withActor puts an authenticated caller on the context. It is the one writer of
+// a caller's identity and grant, and accessActor reads back what it wrote. The
+// management secret does not use it: its requests are marked as internal and
+// carry no grant.
+func withActor(ctx context.Context, actor access.Actor) context.Context {
+	ctx = context.WithValue(ctx, ctxActorIDKey, actor.ID)
+	ctx = context.WithValue(ctx, ctxActorTypeKey, string(actor.Kind))
+	if actor.ProjectID != "" {
+		ctx = context.WithValue(ctx, ctxProjectIDKey, actor.ProjectID)
+	}
+	if actor.OrgID != "" {
+		ctx = context.WithValue(ctx, ctxOrgIDKey, actor.OrgID)
+	}
+	ctx = bindEnvironment(ctx, actor.EnvironmentID)
+	switch {
+	case actor.Kind != access.KindUser:
+		if actor.Scopes != nil {
+			ctx = context.WithValue(ctx, ctxScopesKey, actor.Scopes)
+		}
+	case actor.Ceiling != nil:
+		ctx = context.WithValue(ctx, ctxScopesKey, actor.Ceiling)
+		ctx = context.WithValue(ctx, ctxOIDCScopeClaimPresentKey, true)
+	default:
+		// Empty and not nil: a nil list reads as the management secret.
+		ctx = context.WithValue(ctx, ctxScopesKey, []string{})
+	}
+	return ctx
+}
+
 // accessActor is the caller of the request as the access module sees it.
 func accessActor(ctx context.Context) access.Actor {
 	scopes := scopesFromContext(ctx)

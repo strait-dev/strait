@@ -105,11 +105,7 @@ func (s *Server) sessionAuth(next http.Handler) http.Handler {
 		}
 		recordAuthDecision(r.Context(), "session", fieldSuccess)
 
-		ctx := context.WithValue(r.Context(), ctxActorIDKey, actor.ID)
-		ctx = context.WithValue(ctx, ctxActorTypeKey, string(access.KindUser))
-		// Empty and not nil: a nil list reads as the management secret.
-		ctx = context.WithValue(ctx, ctxScopesKey, []string{})
-		ctx = context.WithValue(ctx, ctxProjectIDKey, actor.ProjectID)
+		ctx := withActor(r.Context(), actor)
 		s.syncKnownActor(ctx, actor.ID, session.Email, session.Name)
 
 		s.serveAuthenticated(next, w, r.WithContext(ctx))

@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"strait/internal/access"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -330,10 +331,7 @@ func withRunTokenIdentity(ctx context.Context, r *http.Request, claims *straitcr
 	ctx = store.WithRunClaim(ctx, subject, claims.Claim)
 	ctx = context.WithValue(ctx, ctxSDKVersionKey, sdkVersion)
 	ctx = context.WithValue(ctx, ctxSDKCapabilitiesKey, sdkCaps)
-	ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "run_token")
-	ctx = context.WithValue(ctx, ctxActorIDKey, "run:"+subject)
-	return ctx
+	return withActor(ctx, access.Actor{Kind: access.KindRunToken, ID: "run:" + subject, ProjectID: projectID})
 }
 
 func (s *Server) emitRunTokenRejectedAudit(ctx context.Context, runID, projectID, reason string, issuerPresent bool) {
