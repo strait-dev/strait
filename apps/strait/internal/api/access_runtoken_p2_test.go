@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -107,5 +109,43 @@ func TestRunTokenManagementRoutesP2(t *testing.T) {
 				require.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
 			})
 		}
+	})
+}
+
+// TestRunTokenParsedOnceP2 pins what the one verified parse hands on: the audit
+// entry of a refused token still says the token named its issuer.
+func TestRunTokenParsedOnceP2(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ACC-180 a token refused for its run is audited as naming its issuer", func(t *testing.T) {
+		t.Parallel()
+		events := make(chan *domain.AuditEvent, 1)
+		ms := &workerTaskAPIStoreMock{
+			APIStoreMock: &APIStoreMock{
+				AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+					events <- ev
+					return nil
+				}),
+			},
+			status:    domain.RunStateCompleted,
+			attempt:   1,
+			projectID: "proj-1",
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+		handler := srv.runTokenAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		r := authRequest(t, "run-1")
+		r.Header.Set("Authorization", "Bearer "+signToken(t, testSigningKey, "run-1", time.Now().Add(time.Hour)))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		require.Equal(t, http.StatusGone, w.Code, w.Body.String())
+
+		ev := waitForAuditEvent(t, events)
+		require.Equal(t, domain.AuditActionAuthRunTokenRejected, ev.Action)
+		var details map[string]any
+		require.NoError(t, json.Unmarshal(ev.Details, &details))
+		assert.Equal(t, true, details["issuer_present"])
+		assert.Equal(t, "terminal_run", details["reason"])
 	})
 }

@@ -13,7 +13,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
 	straitcrypto "strait/internal/crypto"
@@ -200,11 +199,11 @@ func (s *Server) sdkResponseHeaders(next http.Handler) http.Handler {
 
 func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		claims, issuerPresent, ok := s.runTokenClaims(w, r)
+		claims, ok := s.runTokenClaims(w, r)
 		if !ok {
 			return
 		}
-		projectID, ok := s.admitRunToken(w, r, claims, issuerPresent)
+		projectID, ok := s.admitRunToken(w, r, claims)
 		if !ok {
 			return
 		}
@@ -222,35 +221,34 @@ func refuseRunToken(w http.ResponseWriter, r *http.Request, status int, message 
 	respondError(w, r, status, message)
 }
 
-// runTokenClaims reads and checks the token itself. It answers the request
-// when the token is refused.
-func (s *Server) runTokenClaims(w http.ResponseWriter, r *http.Request) (claims *straitcrypto.RunTokenClaims, issuerPresent, ok bool) {
+// runTokenClaims reads and checks the token itself. It is the only parse of the
+// token in a request: the claims it returns are what the rest of the request
+// reads. It answers the request when the token is refused.
+func (s *Server) runTokenClaims(w http.ResponseWriter, r *http.Request) (*straitcrypto.RunTokenClaims, bool) {
 	auth := r.Header.Get("Authorization")
 	if auth == "" || !strings.HasPrefix(auth, "Bearer ") {
 		refuseRunToken(w, r, http.StatusUnauthorized, "missing or invalid authorization header")
-		return nil, false, false
+		return nil, false
 	}
-	tokenString := strings.TrimPrefix(auth, "Bearer ")
-	issuerPresent = runTokenIssuerPresent(tokenString)
 	// The issuer binding keeps a token issued for another audience, such as
 	// an SSE token, off the SDK plane.
-	claims, err := straitcrypto.ParseRunToken(s.config.JWTSigningKey, tokenString, s.authNow)
+	claims, err := straitcrypto.ParseRunToken(s.config.JWTSigningKey, strings.TrimPrefix(auth, "Bearer "), s.authNow)
 	if err != nil {
 		refuseRunToken(w, r, http.StatusUnauthorized, "invalid run token")
-		return nil, false, false
+		return nil, false
 	}
 	subject := claims.Subject
 	if subject == "" {
 		refuseRunToken(w, r, http.StatusUnauthorized, "missing run ID in token")
-		return nil, false, false
+		return nil, false
 	}
 	if claims.Attempt <= 0 {
 		refuseRunToken(w, r, http.StatusUnauthorized, "missing run attempt in token")
-		return nil, false, false
+		return nil, false
 	}
 	if claims.Claim <= 0 {
 		refuseRunToken(w, r, http.StatusUnauthorized, "missing run claim in token")
-		return nil, false, false
+		return nil, false
 	}
 	// This runs before requireUUIDPath, and must compare the same id the
 	// handler gets from it.
@@ -262,15 +260,16 @@ func (s *Server) runTokenClaims(w http.ResponseWriter, r *http.Request) (claims 
 	}
 	if urlRunID != "" && subject != urlRunID {
 		refuseRunToken(w, r, http.StatusForbidden, "token does not match run ID")
-		return nil, false, false
+		return nil, false
 	}
-	return claims, issuerPresent, true
+	return claims, true
 }
 
 // admitRunToken checks the token against the run as it stands and returns the
 // run's project. It answers the request when the token is refused.
-func (s *Server) admitRunToken(w http.ResponseWriter, r *http.Request, claims *straitcrypto.RunTokenClaims, issuerPresent bool) (string, bool) {
+func (s *Server) admitRunToken(w http.ResponseWriter, r *http.Request, claims *straitcrypto.RunTokenClaims) (string, bool) {
 	subject := claims.Subject
+	issuerPresent := claims.Issuer != ""
 	// Reject run tokens for runs that have already reached a terminal
 	// state. The token's exp typically outlives the run, so without this
 	// guard a stolen token could keep writing logs/state/memory long
@@ -335,12 +334,6 @@ func withRunTokenIdentity(ctx context.Context, r *http.Request, claims *straitcr
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "run_token")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "run:"+subject)
 	return ctx
-}
-
-func runTokenIssuerPresent(tokenString string) bool {
-	claims := &runTokenClaims{}
-	_, _, err := jwt.NewParser().ParseUnverified(tokenString, claims)
-	return err == nil && claims.Issuer != ""
 }
 
 func (s *Server) emitRunTokenRejectedAudit(ctx context.Context, runID, projectID, reason string, issuerPresent bool) {
