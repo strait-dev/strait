@@ -40,6 +40,8 @@ func (f *fakeDLQAgeOutStore) OldestUnmaskedDLQAge(_ context.Context) (float64, e
 }
 
 func TestDLQAgeOut_Defaults(t *testing.T) {
+	t.Parallel()
+
 	a := NewDLQAgeOut(&fakeDLQAgeOutStore{}, DLQAgeOutConfig{})
 	assert.Equal(t, 24*
 		time.Hour,
@@ -55,6 +57,8 @@ func TestDLQAgeOut_Defaults(t *testing.T) {
 }
 
 func TestDLQAgeOut_RunOnceMasksRows(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{masked: 7, oldestAge: 42}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{Retention: time.Hour, BatchLimit: 100})
 	require.NoError(t,
@@ -70,6 +74,8 @@ func TestDLQAgeOut_RunOnceMasksRows(t *testing.T) {
 }
 
 func TestDLQAgeOut_AccumulatesAcrossCycles(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{masked: 3}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{})
 	_ = a.runOnce(context.Background())
@@ -79,6 +85,8 @@ func TestDLQAgeOut_AccumulatesAcrossCycles(t *testing.T) {
 }
 
 func TestDLQAgeOut_StoreErrorPropagates(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{err: errors.New("locked")}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{})
 	assert.Error(t, a.runOnce(context.
@@ -86,6 +94,8 @@ func TestDLQAgeOut_StoreErrorPropagates(t *testing.T) {
 }
 
 func TestDLQAgeOut_OldestAgeSampleErrorDoesNotFailRun(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{oldestAgeErr: errors.New("age sample failed")}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{})
 
@@ -93,6 +103,7 @@ func TestDLQAgeOut_OldestAgeSampleErrorDoesNotFailRun(t *testing.T) {
 	assert.Equal(t, 1, s.oldestAgeCalls)
 }
 
+//nolint:paralleltest // swaps the global meter provider and resets the queue metrics
 func TestDLQAgeOut_RecordsOldestUnmaskedAgeMetric(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
@@ -114,6 +125,8 @@ func TestDLQAgeOut_RecordsOldestUnmaskedAgeMetric(t *testing.T) {
 }
 
 func TestDLQAgeOut_PanicReturnsError(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{panicRun: true}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{})
 	require.Error(t, a.
@@ -124,6 +137,8 @@ func TestDLQAgeOut_PanicReturnsError(t *testing.T) {
 }
 
 func TestDLQAgeOut_LockNotAcquired(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{masked: 5}
 	locker := &fakeLocker{acquireOK: false}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{}).WithAdvisoryLocker(locker)
@@ -133,6 +148,8 @@ func TestDLQAgeOut_LockNotAcquired(t *testing.T) {
 }
 
 func TestDLQAgeOut_LockAcquiredAndReleased(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{masked: 5}
 	locker := &fakeLocker{acquireOK: true}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{}).WithAdvisoryLocker(locker)
@@ -144,6 +161,8 @@ func TestDLQAgeOut_LockAcquiredAndReleased(t *testing.T) {
 }
 
 func TestDLQAgeOut_RunExitsOnCancel(t *testing.T) {
+	t.Parallel()
+
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	s := &fakeDLQAgeOutStore{}

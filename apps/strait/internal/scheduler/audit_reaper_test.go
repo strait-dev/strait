@@ -150,6 +150,8 @@ func emptyAttempts(n int) []store.AuditDeadletterAttemptInfo {
 }
 
 func TestReclaimAuditDeadletter_UsesConfiguredBatchSize(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	fake.listFn = func(_ context.Context, _ int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
@@ -166,6 +168,8 @@ func TestReclaimAuditDeadletter_UsesConfiguredBatchSize(t *testing.T) {
 }
 
 func TestReclaimAuditDeadletter_DefaultBatchWhenUnset(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil)
@@ -177,6 +181,8 @@ func TestReclaimAuditDeadletter_DefaultBatchWhenUnset(t *testing.T) {
 }
 
 func TestReclaimAuditDeadletter_DeletesFromDLQAfterChainInsert(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	events, _ := newFakeDLQEvents(3)
 	fake := &fakeAuditReclaimerStore{}
@@ -204,6 +210,8 @@ func TestReclaimAuditDeadletter_DeletesFromDLQAfterChainInsert(t *testing.T) {
 }
 
 func TestReclaimAuditDeadletter_ChainInsertFailure_SkipsDelete(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	events, _ := newFakeDLQEvents(2)
 	fake := &fakeAuditReclaimerStore{}
@@ -237,6 +245,8 @@ func TestReclaimAuditDeadletter_ChainInsertFailure_SkipsDelete(t *testing.T) {
 }
 
 func TestReclaimAuditDeadletter_ListError_RecordsOperation(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	fake.listFn = func(_ context.Context, _ int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
@@ -251,6 +261,8 @@ func TestReclaimAuditDeadletter_ListError_RecordsOperation(t *testing.T) {
 // attempt_count has reached the configured cap are skipped this tick (no
 // chain insert) and counted as abandoned.
 func TestReclaimAuditDeadletter_RespectsMaxAttempts(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	events, ids := newFakeDLQEvents(3)
 	// Row 0 is fresh, rows 1 and 2 have hit the cap.
@@ -284,6 +296,8 @@ func TestReclaimAuditDeadletter_RespectsMaxAttempts(t *testing.T) {
 // a previous successful insert + failed delete must not produce a second
 // chain row on retry.
 func TestReclaimAuditDeadletter_IdempotentWhenAlreadyReclaimed(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	events, ids := newFakeDLQEvents(2)
 	prevEventID := "previously-inserted-id"
@@ -309,6 +323,8 @@ func TestReclaimAuditDeadletter_IdempotentWhenAlreadyReclaimed(t *testing.T) {
 }
 
 func TestReclaimAuditDeadletter_PreviouslyReclaimedDeleteFailure(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	events, ids := newFakeDLQEvents(1)
 	prevEventID := "previously-inserted-id"
@@ -335,6 +351,8 @@ func TestReclaimAuditDeadletter_PreviouslyReclaimedDeleteFailure(t *testing.T) {
 // delegates to the atomic store path that writes audit.deadletter_aged markers
 // in the same transaction as the delete.
 func TestReapDeadletter_DropsAgedRows_CallsDelete(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	fake.deleteAgedWithAuditFn = func(_ context.Context, _ time.Time, maxAgeDays int) (map[string]int64, error) {
@@ -357,6 +375,8 @@ func TestReapDeadletter_DropsAgedRows_CallsDelete(t *testing.T) {
 
 // TestReapDeadletter_DisabledByZero asserts the sweep is opt-in.
 func TestReapDeadletter_DisabledByZero(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil)
@@ -372,6 +392,8 @@ func TestReapDeadletter_DisabledByZero(t *testing.T) {
 // remaining rows in the batch. Each per-row insert ctx is derived from
 // auditDLQPerEventReclaimTimeout so a misbehaving store wakes up after
 // ~10s (shortened to 100ms for the test) and the tick converges.
+//
+//nolint:paralleltest // shortens the package-level per-event timeout
 func TestReclaimAuditDeadletter_PerEventTimeout(t *testing.T) {
 	// Shorten the per-event bound for the test.
 	prev := auditDLQPerEventReclaimTimeout
@@ -418,6 +440,8 @@ func TestReclaimAuditDeadletter_PerEventTimeout(t *testing.T) {
 // TestDUR328_TheDeadletterRetentionDeleteHasADeadline pins that the retention delete locks the rows
 // it drops and waits for the ones another writer holds, so a held row must not stall the reaper
 // pass for as long as the holder lives.
+//
+//nolint:paralleltest // shortens the package-level retention timeout
 func TestDUR328_TheDeadletterRetentionDeleteHasADeadline(t *testing.T) {
 	prev := auditDLQRetentionTimeout
 	auditDLQRetentionTimeout = 50 * time.Millisecond
