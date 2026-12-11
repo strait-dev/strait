@@ -47,6 +47,7 @@ func TestNewBulkTriggerRun_BuildsDelayedRun(t *testing.T) {
 		batchID:     "batch-1",
 		now:         now,
 		scheduledAt: &scheduledAt,
+		expiresAt:   now.Add(2 * time.Hour),
 	})
 	require.NotEmpty(t, run.ID)
 	require.False(t, run.JobID !=
@@ -95,7 +96,7 @@ func TestNewBulkTriggerRun_BuildsDelayedRun(t *testing.T) {
 	require.False(t, run.ExpiresAt ==
 		nil ||
 		!run.ExpiresAt.
-			Equal(now.Add(120*time.Second)),
+			Equal(now.Add(2*time.Hour)),
 	)
 	require.False(t, run.ExecutionMode !=
 		domain.ExecutionModeWorker ||
@@ -132,32 +133,4 @@ func TestNewBulkTriggerRun_BuildsQueuedRun(t *testing.T) {
 
 		run.Status)
 	require.Nil(t, run.ScheduledAt)
-}
-
-func TestBulkTriggerExpiresAt_Precedence(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
-	job := &domain.Job{TimeoutSecs: 30, RunTTLSecs: 600}
-	ttlSecs := 120
-
-	if got := bulkTriggerExpiresAt(job, BulkTriggerItem{TTLSecs: &ttlSecs}, now); !got.Equal(now.Add(120 * time.Second)) {
-		require.Failf(t, "test failure",
-
-			"item ttl expires_at = %v, want %v", got, now.Add(120*time.Second))
-	}
-
-	zeroTTL := 0
-	if got := bulkTriggerExpiresAt(job, BulkTriggerItem{TTLSecs: &zeroTTL}, now); !got.Equal(now.Add(600 * time.Second)) {
-		require.Failf(t, "test failure",
-
-			"job ttl expires_at = %v, want %v", got, now.Add(600*time.Second))
-	}
-
-	job.RunTTLSecs = 0
-	if got := bulkTriggerExpiresAt(job, BulkTriggerItem{}, now); !got.Equal(now.Add(90 * time.Second)) {
-		require.Failf(t, "test failure",
-
-			"timeout expires_at = %v, want %v", got, now.Add(90*time.Second))
-	}
 }

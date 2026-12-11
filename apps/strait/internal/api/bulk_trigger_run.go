@@ -17,6 +17,7 @@ type bulkTriggerRunRequest struct {
 	batchID     string
 	now         time.Time
 	scheduledAt *time.Time
+	expiresAt   time.Time
 }
 
 func newBulkTriggerRun(ctx context.Context, request bulkTriggerRunRequest) *domain.JobRun {
@@ -25,7 +26,6 @@ func newBulkTriggerRun(ctx context.Context, request bulkTriggerRunRequest) *doma
 		status = domain.RunStateScheduled
 	}
 
-	expiresAt := bulkTriggerExpiresAt(request.job, request.item, request.now)
 	run := &domain.JobRun{
 		ID:             uuid.Must(uuid.NewV7()).String(),
 		JobID:          request.job.ID,
@@ -42,7 +42,7 @@ func newBulkTriggerRun(ctx context.Context, request bulkTriggerRunRequest) *doma
 		JobVersionID:   request.job.VersionID,
 		CreatedBy:      actorFromContext(ctx),
 		BatchID:        request.batchID,
-		ExpiresAt:      &expiresAt,
+		ExpiresAt:      &request.expiresAt,
 		ExecutionMode:  request.job.ExecutionMode,
 		QueueName:      request.job.Queue,
 		ConcurrencyKey: request.item.ConcurrencyKey,
@@ -54,14 +54,4 @@ func newBulkTriggerRun(ctx context.Context, request bulkTriggerRunRequest) *doma
 	}
 	run.Metadata = applyDefaultRunMetadata(run.Metadata, request.job.DefaultRunMetadata)
 	return run
-}
-
-func bulkTriggerExpiresAt(job *domain.Job, item BulkTriggerItem, now time.Time) time.Time {
-	if item.TTLSecs != nil && *item.TTLSecs > 0 {
-		return now.Add(time.Duration(*item.TTLSecs) * time.Second)
-	}
-	if job.RunTTLSecs > 0 {
-		return now.Add(time.Duration(job.RunTTLSecs) * time.Second)
-	}
-	return now.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
 }

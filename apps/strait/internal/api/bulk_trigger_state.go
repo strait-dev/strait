@@ -125,6 +125,7 @@ func (b *bulkTriggerState) processItem(item BulkTriggerItem) error {
 		batchID:     b.batchID,
 		now:         b.now,
 		scheduledAt: scheduledAt,
+		expiresAt:   b.server.triggerExpiresAt(b.job, TriggerRequest{TTLSecs: item.TTLSecs}, scheduledAt, b.now),
 	})
 	handled, err := b.enqueueOrBufferRun(run, item, itemIdx)
 	if err != nil || handled {
