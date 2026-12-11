@@ -1314,6 +1314,14 @@ func (c chainingStepCallback) ReconcileWorkflowRun(ctx context.Context, workflow
 	return c.steps.ReconcileWorkflowRun(ctx, workflowRunID)
 }
 
+// EndRuns ends pipeline runs whole; the step callback releases the dependents of
+// the job runs it cancels on the way.
+func (c chainingStepCallback) EndRuns(
+	ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd,
+) ([]string, error) {
+	return c.steps.EndRuns(ctx, scope, ids, end)
+}
+
 // newDeadLetterCap builds the cap every path that dead-letters a run applies.
 func newDeadLetterCap(cfg *config.Config, queries *store.Queries) *deadletter.Cap {
 	return deadletter.NewCap(queries, cfg.DeadLetterLimits(), slog.Default())
