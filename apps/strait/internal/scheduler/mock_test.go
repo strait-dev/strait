@@ -484,3 +484,7 @@ func (m *mockReaperStore) DatabaseTime(context.Context) (time.Time, error) {
 	}
 	return cmp.Or(m.dbNow, time.Now()), nil
 }
+
+func (m *mockReaperStore) ListDLQDepthByJob(context.Context) ([]store.DLQJobDepth, error) {
+	return nil, nil
+}

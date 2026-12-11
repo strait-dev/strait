@@ -19,7 +19,7 @@ import (
 type alertMonitorStore struct {
 	*mockReaperStore
 
-	dlqDepths    []DLQJobDepth
+	dlqDepths    []store.DLQJobDepth
 	dlqErr       error
 	dlqCallCount int
 
@@ -36,7 +36,7 @@ type alertMonitorStore struct {
 	stuckWebhookCalls int
 }
 
-func (s *alertMonitorStore) ListDLQDepthByJob(_ context.Context) ([]DLQJobDepth, error) {
+func (s *alertMonitorStore) ListDLQDepthByJob(_ context.Context) ([]store.DLQJobDepth, error) {
 	s.dlqCallCount++
 	return s.dlqDepths, s.dlqErr
 }
@@ -110,7 +110,7 @@ func TestMonitorDLQDepth_RecordsNewAlertsAndSkipsFreshCooldown(t *testing.T) {
 	now := time.Now()
 	store := &alertMonitorStore{
 		mockReaperStore: &mockReaperStore{},
-		dlqDepths: []DLQJobDepth{
+		dlqDepths: []store.DLQJobDepth{
 			{JobID: "new-job", DLQCount: 7, DLQAlertThreshold: 3},
 			{JobID: "fresh-job", DLQCount: 8, DLQAlertThreshold: 4},
 			{JobID: "stale-job", DLQCount: 9, DLQAlertThreshold: 5},

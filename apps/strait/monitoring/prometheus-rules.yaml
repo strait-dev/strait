@@ -286,9 +286,10 @@ groups:
         annotations:
           summary: Strait DLQ depth is growing
           description: |
-            The dead-letter queue has been monotonically increasing for 15
-            minutes. A recurring failure mode is likely parking runs in
-            the DLQ faster than operators are replaying or purging them.
+            The dead letters of jobs past their DLQ alert threshold have been
+            increasing for 15 minutes. A recurring failure mode is likely
+            parking runs in the DLQ faster than operators are replaying or
+            purging them. The reaper log names each job.
 
       - alert: StraitDLQOldestUnmaskedAged
         expr: max(strait_queue_dlq_oldest_unmasked_age_seconds) > 86400

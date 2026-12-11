@@ -61,6 +61,8 @@ type ReaperStore interface {
 	ArchiveConsumedOutboxBatch(ctx context.Context, olderThan time.Duration, batchSize int) (int64, error)
 	DeleteOutboxHistoryPastRetention(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 	PurgeQuarantinedOutboxOlderThan(ctx context.Context, cutoff time.Time, limit int) (int64, error)
+	// ListDLQDepthByJob lists the jobs whose dead letter queue reached their alert threshold.
+	ListDLQDepthByJob(ctx context.Context) ([]store.DLQJobDepth, error)
 }
 
 // staleRunRetryStore reads the jobs the retry decision needs. A reaper whose
@@ -79,11 +81,6 @@ type DeadLetterCap interface {
 	// TrimOnEntry returns the limits the moves into the queue trim it to in
 	// their own transaction, or zero.
 	TrimOnEntry() store.DLQLimits
-}
-
-// DLQMonitorStore is an optional interface for DLQ depth monitoring.
-type DLQMonitorStore interface {
-	ListDLQDepthByJob(ctx context.Context) ([]DLQJobDepth, error)
 }
 
 // ReconciliationStore is an optional interface for orphaned step run and stuck webhook reconciliation.
@@ -112,14 +109,6 @@ type AutoRotateAPIKeysStore interface {
 // The reaper finds this capability by type assertion, so a store that stopped
 // matching it would silently stop rotating keys.
 var _ AutoRotateAPIKeysStore = (*store.Queries)(nil)
-
-// DLQJobDepth represents the dead-letter queue depth for a single job.
-type DLQJobDepth struct {
-	JobID             string
-	WebhookURL        string
-	DLQCount          int
-	DLQAlertThreshold int
-}
 
 type WorkflowCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
@@ -1092,28 +1081,25 @@ func (r *Reaper) pruneAlertCooldowns(now time.Time) {
 	}
 }
 
+// monitorDLQDepth warns for each job whose dead letter queue reached its alert
+// threshold and records how many dead letters those jobs hold together. The
+// gauge has no job label: nothing bounds the number of jobs.
 func (r *Reaper) monitorDLQDepth(ctx context.Context) {
-	dlqStore, ok := r.store.(DLQMonitorStore)
-	if !ok {
-		return
-	}
-
-	depths, err := dlqStore.ListDLQDepthByJob(ctx)
+	depths, err := r.store.ListDLQDepthByJob(ctx)
 	if err != nil {
 		r.logger.Error("failed to query DLQ depth", "error", err)
 		return
 	}
 
+	// Recorded when no job is over its threshold too, so an alert on the gauge clears.
+	if r.metrics != nil {
+		r.metrics.DLQDepth.Record(ctx, int64(lo.SumBy(depths, func(d store.DLQJobDepth) int { return d.DLQCount })))
+	}
+
 	now := time.Now()
 	r.pruneAlertCooldowns(now)
 	for _, d := range depths {
-		if r.metrics != nil {
-			r.metrics.DLQDepth.Record(ctx, int64(d.DLQCount), metric.WithAttributes(
-				attribute.String("job_id", d.JobID),
-			))
-		}
-
-		// Check cooldown — skip if alerted within the last hour.
+		// Skip a job alerted within the last hour.
 		if lastAlert, exists := r.dlqAlertCooldown[d.JobID]; exists && now.Sub(lastAlert) < time.Hour {
 			continue
 		}

@@ -648,10 +648,11 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create shutdown total counter: %w", err)
 	}
 
+	// No unit: the Prometheus exporter names a gauge of unit "1" strait_dlq_depth_ratio,
+	// and the alert rules query strait_dlq_depth.
 	dlqDepth, err := meter.Int64Gauge(
 		"strait_dlq_depth",
-		metric.WithDescription("Current DLQ depth per job"),
-		metric.WithUnit("1"),
+		metric.WithDescription("Dead letters held by jobs at or past their DLQ alert threshold"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create dlq depth gauge: %w", err)

@@ -28,6 +28,10 @@ type baseReaperStore struct{}
 
 func (baseReaperStore) DatabaseTime(context.Context) (time.Time, error) { return time.Now(), nil }
 
+func (baseReaperStore) ListDLQDepthByJob(context.Context) ([]store.DLQJobDepth, error) {
+	return nil, nil
+}
+
 func (baseReaperStore) ListStaleRuns(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
 	return nil, nil
 }
@@ -180,13 +184,13 @@ func TestIntegration_MonitorQueueDepth_StoreError(t *testing.T) {
 
 // 2. monitorDLQDepth
 
-// dlqStore satisfies ReaperStore + DLQMonitorStore.
+// dlqStore answers the dead letter depth query.
 type dlqStore struct {
 	baseReaperStore
-	listFn func(ctx context.Context) ([]scheduler.DLQJobDepth, error)
+	listFn func(ctx context.Context) ([]store.DLQJobDepth, error)
 }
 
-func (s *dlqStore) ListDLQDepthByJob(ctx context.Context) ([]scheduler.DLQJobDepth, error) {
+func (s *dlqStore) ListDLQDepthByJob(ctx context.Context) ([]store.DLQJobDepth, error) {
 	if s.listFn != nil {
 		return s.listFn(ctx)
 	}
@@ -197,9 +201,9 @@ func TestIntegration_MonitorDLQDepth_WithFailedRuns(t *testing.T) {
 	ctx := context.Background()
 	called := atomic.Bool{}
 	ms := &dlqStore{
-		listFn: func(_ context.Context) ([]scheduler.DLQJobDepth, error) {
+		listFn: func(_ context.Context) ([]store.DLQJobDepth, error) {
 			called.Store(true)
-			return []scheduler.DLQJobDepth{
+			return []store.DLQJobDepth{
 				{JobID: testutil.ID("job-dlq-1"), WebhookURL: "https://example.com", DLQCount: 5, DLQAlertThreshold: 3},
 			}, nil
 		},
@@ -213,7 +217,7 @@ func TestIntegration_MonitorDLQDepth_WithFailedRuns(t *testing.T) {
 func TestIntegration_MonitorDLQDepth_Empty(t *testing.T) {
 	ctx := context.Background()
 	ms := &dlqStore{
-		listFn: func(_ context.Context) ([]scheduler.DLQJobDepth, error) {
+		listFn: func(_ context.Context) ([]store.DLQJobDepth, error) {
 			return nil, nil
 		},
 	}
@@ -225,7 +229,7 @@ func TestIntegration_MonitorDLQDepth_Empty(t *testing.T) {
 func TestIntegration_MonitorDLQDepth_StoreError(t *testing.T) {
 	ctx := context.Background()
 	ms := &dlqStore{
-		listFn: func(_ context.Context) ([]scheduler.DLQJobDepth, error) {
+		listFn: func(_ context.Context) ([]store.DLQJobDepth, error) {
 			return nil, errSimulated
 		},
 	}

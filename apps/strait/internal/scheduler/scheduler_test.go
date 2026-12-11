@@ -148,6 +148,10 @@ func (m *mockSchedulerStore) DeleteEventTriggersFinishedBefore(ctx context.Conte
 	return m.reaper.DeleteEventTriggersFinishedBefore(ctx, before, limit)
 }
 
+func (m *mockSchedulerStore) ListDLQDepthByJob(ctx context.Context) ([]store.DLQJobDepth, error) {
+	return m.reaper.ListDLQDepthByJob(ctx)
+}
+
 func (m *mockSchedulerStore) DatabaseTime(ctx context.Context) (time.Time, error) {
 	return m.reaper.DatabaseTime(ctx)
 }
