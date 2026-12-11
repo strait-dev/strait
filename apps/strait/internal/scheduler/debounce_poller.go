@@ -176,10 +176,8 @@ func (p *DebouncePoller) completePending(ctx context.Context, tx store.DBTX, d d
 	}
 	slog.Info("debounce poller: trigger dropped", "id", d.ID, "job_id", d.JobID, "reason", rejected)
 	return runs.PublishRejections(ctx, tx, runs.Rejection{
-		ProjectID: d.ProjectID,
-		TriggerRejection: domain.TriggerRejection{
-			TargetType: domain.RejectedTargetJob, TargetID: d.JobID, Reason: rejected, PendingID: d.ID,
-		},
+		ProjectID:  d.ProjectID,
+		TargetType: domain.RejectedTargetJob, TargetID: d.JobID, Reason: rejected, PendingID: d.ID,
 	})
 }
 

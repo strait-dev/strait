@@ -104,7 +104,7 @@ func TestIntegration_TriggerLimitGuard_SerializesQueuedQuota(t *testing.T) {
 	var successes atomic.Int64
 	var quotaFailures atomic.Int64
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		wg.Add(1)
 		concWG.Go(func() {
 			defer wg.Done()
@@ -232,7 +232,7 @@ func TestIntegration_TriggerLimitGuard_SerializesJobRateLimit_RUNS200(t *testing
 	var successes atomic.Int64
 	var rateFailures atomic.Int64
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		wg.Add(1)
 		concWG.Go(func() {
 			defer wg.Done()

@@ -380,8 +380,7 @@ func (s *Server) loadScopedWorkflowRunForStepMutation(ctx context.Context, workf
 // stepActionError answers a failed approve, skip or force-complete: what the
 // step does not allow is the caller's to know, and anything else is ours.
 func stepActionError(failed string, err error) error {
-	var refused *workflow.StepRefusedError
-	if errors.As(err, &refused) {
+	if refused, ok := errors.AsType[*workflow.StepRefusedError](err); ok {
 		return huma.Error400BadRequest(refused.Error())
 	}
 	return internalError(failed, err)

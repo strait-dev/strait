@@ -42,8 +42,7 @@ type DryRunJobInfo struct {
 func (s *Server) handleTriggerDryRun(ctx context.Context, jobID string, req TriggerRequest) (*TriggerJobOutput, error) {
 	result, err := s.validateTriggerRequest(ctx, jobID, req)
 	if err != nil {
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
+		if statusErr, ok := errors.AsType[huma.StatusError](err); ok {
 			return nil, statusErr
 		}
 		return nil, huma.Error400BadRequest(err.Error())

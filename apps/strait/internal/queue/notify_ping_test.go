@@ -156,8 +156,7 @@ func TestDUR312_NotifierDetectsAHalfOpenListen(t *testing.T) {
 		t.Parallel()
 		conn := newHalfOpenConn()
 		n := notifierWith(conn)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		ctx := t.Context()
 
 		go func() { _, _ = n.listenLoop(ctx) }()
 

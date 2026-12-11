@@ -39,7 +39,7 @@ func (s *sloWakeStore) jobs() []string {
 
 func sloWakeObjective(budget *float64) domain.JobSLOStatus {
 	return domain.JobSLOStatus{
-		JobSLO:          domain.JobSLO{ID: "slo-1", JobID: "job-1", ProjectID: "proj-1", Metric: domain.SLOMetricSuccessRate, Target: 0.99, WindowHours: 1},
+		ID: "slo-1", JobID: "job-1", ProjectID: "proj-1", Metric: domain.SLOMetricSuccessRate, Target: 0.99, WindowHours: 1,
 		BudgetRemaining: budget,
 	}
 }

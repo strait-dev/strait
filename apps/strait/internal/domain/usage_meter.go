@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -51,12 +52,7 @@ func ParseUsageMeter(s string) (UsageMeter, error) {
 
 // Valid reports whether m is one of the recorded meters.
 func (m UsageMeter) Valid() bool {
-	for _, known := range usageMeters {
-		if m == known {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(usageMeters, m)
 }
 
 // Unit is the unit name that goes with a meter amount (USE-Q13).

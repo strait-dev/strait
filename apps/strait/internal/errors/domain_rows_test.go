@@ -59,9 +59,7 @@ func TestDOM093_ContextIsSafeUnderConcurrentUse(t *testing.T) {
 	shared := In("worker").With("run_id", "run-1")
 	var wg sync.WaitGroup
 	for i := range 50 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			err := shared.With("n", i).Wrap(errSentinel)
 			oopsErr, ok := oops.AsOops(err)
 			if !assert.True(t, ok) {
@@ -69,7 +67,7 @@ func TestDOM093_ContextIsSafeUnderConcurrentUse(t *testing.T) {
 			}
 			assert.Equal(t, i, oopsErr.Context()["n"], "a sibling's attribute never leaks into this error")
 			assert.Equal(t, "run-1", oopsErr.Context()["run_id"])
-		}()
+		})
 	}
 	wg.Wait()
 

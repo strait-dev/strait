@@ -84,16 +84,14 @@ admin_users = %s
 	userlist := fmt.Sprintf("\"%s\" \"%s\"\n", pgbouncerRole, pgbouncerPassword)
 
 	pooler, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        pgbouncerImage,
-			ExposedPorts: []string{"6432/tcp"},
-			Files: []testcontainers.ContainerFile{
-				{Reader: strings.NewReader(ini), ContainerFilePath: "/etc/pgbouncer/pgbouncer.ini", FileMode: 0o644},
-				{Reader: strings.NewReader(userlist), ContainerFilePath: "/etc/pgbouncer/userlist.txt", FileMode: 0o644},
-			},
-			WaitingFor: wait.ForListeningPort("6432/tcp").WithStartupTimeout(60 * time.Second),
+		Image:        pgbouncerImage,
+		ExposedPorts: []string{"6432/tcp"},
+		Files: []testcontainers.ContainerFile{
+			{Reader: strings.NewReader(ini), ContainerFilePath: "/etc/pgbouncer/pgbouncer.ini", FileMode: 0o644},
+			{Reader: strings.NewReader(userlist), ContainerFilePath: "/etc/pgbouncer/userlist.txt", FileMode: 0o644},
 		},
-		Started: true,
+		WaitingFor: wait.ForListeningPort("6432/tcp").WithStartupTimeout(60 * time.Second),
+		Started:    true,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pooler.Terminate(context.Background()) })
@@ -175,9 +173,7 @@ func TestDB074StoreThroughTransactionModePooler(t *testing.T) {
 			projectIDs[i] = testutil.ID(fmt.Sprintf("project-db074-%d", i))
 		}
 		for i := range clients {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				projectID := projectIDs[i]
 				job := testutil.BuildJob(&testutil.JobOpts{ProjectID: &projectID})
 				if err := q.CreateJob(ctx, job); err != nil {
@@ -199,7 +195,7 @@ func TestDB074StoreThroughTransactionModePooler(t *testing.T) {
 				if err != nil {
 					errs <- fmt.Errorf("transaction: %w", err)
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		close(errs)

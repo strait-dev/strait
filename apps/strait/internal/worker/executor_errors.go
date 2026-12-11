@@ -96,8 +96,7 @@ func isConnectionError(err error) bool {
 	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
 		return true
 	}
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return true
 	}
 	var certVerifyErr *tls.CertificateVerificationError
@@ -135,8 +134,7 @@ func errorHash(errMsg string) string {
 }
 
 func errorHashForError(err error) string {
-	var endpointErr *domain.EndpointError
-	if errors.As(err, &endpointErr) {
+	if endpointErr, ok := errors.AsType[*domain.EndpointError](err); ok {
 		return errorHash(fmt.Sprintf("endpoint returned %d", endpointErr.StatusCode))
 	}
 	return errorHash(err.Error())

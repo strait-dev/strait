@@ -3,6 +3,7 @@ package diag
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -219,9 +220,7 @@ func (r samplerResult) summary(topN int) WaitSummary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := WaitSummary{Ticks: s.ticks, Readings: s.readings, States: map[string]int{}}
-	for k, v := range s.states {
-		out.States[k] = v
-	}
+	maps.Copy(out.States, s.states)
 	if s.ticks > 0 {
 		out.AvgSessions = float64(s.readings) / float64(s.ticks)
 	}
@@ -276,8 +275,8 @@ func Normalize(query string) string {
 	for {
 		trimmed := strings.TrimSpace(q)
 		if strings.HasPrefix(trimmed, "/*") {
-			if end := strings.Index(trimmed, "*/"); end >= 0 {
-				q = trimmed[end+2:]
+			if _, after, ok := strings.Cut(trimmed, "*/"); ok {
+				q = after
 				continue
 			}
 		}

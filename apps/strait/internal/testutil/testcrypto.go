@@ -96,14 +96,12 @@ func GenerateTestRunToken(runID, signingKey string) string {
 		Claim   int64 `json:"claim,omitempty"`
 		jwt.RegisteredClaims
 	}{
-		Attempt: 1,
-		Claim:   1,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    domain.RunTokenIssuer,
-			Subject:   runID,
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Attempt:   1,
+		Claim:     1,
+		Issuer:    domain.RunTokenIssuer,
+		Subject:   runID,
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	signed, err := token.SignedString([]byte(signingKey))
@@ -122,12 +120,10 @@ func GenerateTestSSEToken(projectID string, scopes []string, signingKey string) 
 		Scopes    []string `json:"scp,omitempty"`
 	}
 	claims := sseTokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "strait:sse",
-			Subject:   projectID,
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:    "strait:sse",
+		Subject:   projectID,
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ProjectID: projectID,
 		Scopes:    scopes,
 	}

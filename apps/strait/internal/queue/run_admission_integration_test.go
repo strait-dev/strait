@@ -140,9 +140,7 @@ func TestRunAdmission_Integration(t *testing.T) {
 		var accepted, refused atomic.Int32
 		var wg sync.WaitGroup
 		for range 30 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				err := q.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID})
 				switch {
 				case err == nil:
@@ -152,7 +150,7 @@ func TestRunAdmission_Integration(t *testing.T) {
 				default:
 					assert.NoError(t, err)
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		assert.EqualValues(t, 10, accepted.Load())

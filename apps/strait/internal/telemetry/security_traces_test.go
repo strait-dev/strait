@@ -41,7 +41,7 @@ func secTracesEvent() *sentry.Event {
 			Value: secret,
 			Stacktrace: &sentry.Stacktrace{Frames: []sentry.Frame{{
 				Function: "handler",
-				Vars:     map[string]interface{}{"password": secTracesCanary, "payload": secTracesCanary},
+				Vars:     map[string]any{"password": secTracesCanary, "payload": secTracesCanary},
 			}}},
 		}},
 		Tags:     map[string]string{"authorization": secret},
@@ -53,7 +53,7 @@ func secTracesEvent() *sentry.Event {
 		}},
 		Spans: []*sentry.Span{{
 			Description: "POST https://example.com/hook?token=" + secTracesCanary,
-			Data:        map[string]interface{}{"http.request.body": secTracesCanary, "db.statement": "SELECT 1 WHERE token = '" + secTracesCanary + "'"},
+			Data:        map[string]any{"http.request.body": secTracesCanary, "db.statement": "SELECT 1 WHERE token = '" + secTracesCanary + "'"},
 			Tags:        map[string]string{"authorization": secret},
 		}},
 	}

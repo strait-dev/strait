@@ -96,8 +96,7 @@ func runTokenClaimFromContext(ctx context.Context) int64 {
 }
 
 func (s *Server) guardedSDKMutationError(ctx context.Context, err error) error {
-	var answered huma.StatusError
-	if errors.As(err, &answered) {
+	if answered, ok := errors.AsType[huma.StatusError](err); ok {
 		return answered
 	}
 	if errors.Is(err, store.ErrRunConflict) {
@@ -110,8 +109,7 @@ func (s *Server) guardedSDKMutationError(ctx context.Context, err error) error {
 		return huma.Error404NotFound("run not found")
 	}
 	// A waiting run cannot complete or fail until it runs again.
-	var transitionErr *domain.InvalidTransitionError
-	if errors.As(err, &transitionErr) {
+	if _, ok := errors.AsType[*domain.InvalidTransitionError](err); ok {
 		return huma.Error409Conflict("run status conflict")
 	}
 	return nil

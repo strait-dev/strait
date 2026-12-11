@@ -181,11 +181,9 @@ func TestJobSLOStatus_WithEvaluation(t *testing.T) {
 	cv := 0.95
 	br := 0.8
 	status := domain.JobSLOStatus{
-		JobSLO: domain.JobSLO{
-			ID:     "slo-1",
-			Metric: domain.SLOMetricSuccessRate,
-			Target: 0.99,
-		},
+		ID:              "slo-1",
+		Metric:          domain.SLOMetricSuccessRate,
+		Target:          0.99,
 		CurrentValue:    &cv,
 		BudgetRemaining: &br,
 	}
@@ -200,11 +198,9 @@ func TestJobSLOStatus_WithEvaluation(t *testing.T) {
 func TestJobSLOStatus_WithoutEvaluation(t *testing.T) {
 	t.Parallel()
 	status := domain.JobSLOStatus{
-		JobSLO: domain.JobSLO{
-			ID:     "slo-1",
-			Metric: domain.SLOMetricSuccessRate,
-			Target: 0.99,
-		},
+		ID:     "slo-1",
+		Metric: domain.SLOMetricSuccessRate,
+		Target: 0.99,
 	}
 	assert.Nil(t, status.CurrentValue)
 	assert.Nil(t, status.BudgetRemaining)

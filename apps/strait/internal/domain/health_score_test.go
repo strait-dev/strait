@@ -56,12 +56,10 @@ func TestSLOMetricConstants_Values(t *testing.T) {
 func TestJobSLOStatus_NilEvaluation(t *testing.T) {
 	t.Parallel()
 	status := JobSLOStatus{
-		JobSLO: JobSLO{
-			ID:          "slo-1",
-			Metric:      SLOMetricSuccessRate,
-			Target:      0.99,
-			WindowHours: 24,
-		},
+		ID:          "slo-1",
+		Metric:      SLOMetricSuccessRate,
+		Target:      0.99,
+		WindowHours: 24,
 	}
 	assert.Nil(t, status.CurrentValue)
 	assert.Nil(t, status.BudgetRemaining)
@@ -72,11 +70,9 @@ func TestJobSLOStatus_WithEvaluation(t *testing.T) {
 	cv := 0.95
 	br := 0.6
 	status := JobSLOStatus{
-		JobSLO: JobSLO{
-			ID:     "slo-1",
-			Metric: SLOMetricP95LatencySecs,
-			Target: 2.0,
-		},
+		ID:              "slo-1",
+		Metric:          SLOMetricP95LatencySecs,
+		Target:          2.0,
 		CurrentValue:    &cv,
 		BudgetRemaining: &br,
 	}

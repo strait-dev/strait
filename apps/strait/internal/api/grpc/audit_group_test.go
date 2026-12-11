@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -76,9 +77,7 @@ func (a *recordingAppender) snapshot() (calls [][]string, committed map[string]i
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	committed = make(map[string]int, len(a.committed))
-	for k, v := range a.committed {
-		committed[k] = v
-	}
+	maps.Copy(committed, a.committed)
 	return append([][]string(nil), a.calls...), committed
 }
 

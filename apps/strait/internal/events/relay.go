@@ -726,8 +726,7 @@ func (e *sinkError) Unwrap() error { return e.err }
 // kind of failure are kept.
 func describe(err error) string {
 	sink := "relay"
-	var failed *sinkError
-	if errors.As(err, &failed) {
+	if failed, ok := errors.AsType[*sinkError](err); ok {
 		sink = failed.sink
 	}
 	switch code := store.SQLState(err); {

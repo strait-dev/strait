@@ -101,11 +101,9 @@ func TestReaperStepRepair(t *testing.T) {
 			runs:            []domain.WorkflowRun{{ID: "wr-stalled", WorkflowID: "wf-1", Status: domain.WfStatusRunning, StartedAt: &started}},
 		}
 		cb := &reconcilingCallback{
-			mockWorkflowCallback: mockWorkflowCallback{
-				resumeWorkflowFn: func(context.Context, string) error {
-					require.Fail(t, "ResumeWorkflowRun resumes a paused run and refuses a running one")
-					return nil
-				},
+			resumeWorkflowFn: func(context.Context, string) error {
+				require.Fail(t, "ResumeWorkflowRun resumes a paused run and refuses a running one")
+				return nil
 			},
 		}
 		r := NewReaper(st, time.Second, 30*time.Second, 0, 0, false, cb).

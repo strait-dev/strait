@@ -85,8 +85,7 @@ func (s *Server) handleCreateProject(ctx context.Context, input *CreateProjectIn
 // projectAPIError maps a projects failure to its response. A limit seam's own
 // status is kept.
 func projectAPIError(err error, action string) error {
-	var statusErr huma.StatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := errors.AsType[huma.StatusError](err); ok {
 		return statusErr
 	}
 	switch {

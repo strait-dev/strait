@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -122,10 +123,8 @@ func appendUniqueWorkerQueueRef(
 		return append(refs, ref), seen
 	}
 
-	for _, existing := range refs {
-		if existing == ref {
-			return refs, nil
-		}
+	if slices.Contains(refs, ref) {
+		return refs, nil
 	}
 	refs = append(refs, ref)
 	if len(refs) > pgQueSmallWorkerRefLimit {
@@ -206,12 +205,7 @@ func workerQueueRefSeen(
 		_, ok := seen[ref]
 		return ok
 	}
-	for _, existing := range smallRefs {
-		if existing == ref {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(smallRefs, ref)
 }
 
 func workerQueueRefArgsFromNormalized(refs []domain.WorkerQueueRef) pgQueWorkerRefArgs {
@@ -557,10 +551,5 @@ func (q *PgQueQueue) loadWorkerRoutesForPrefix(ctx context.Context, prefix strin
 }
 
 func containsRoute(routes []string, route string) bool {
-	for _, candidate := range routes {
-		if candidate == route {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(routes, route)
 }

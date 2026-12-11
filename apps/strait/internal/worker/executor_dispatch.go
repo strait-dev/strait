@@ -79,8 +79,7 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	if !e.transitionRunToRunning(ctx, run) {
 		return
 	}
-	var overrideErr *dispatch.SetupError
-	if errors.As(readiness.setupErr, &overrideErr) {
+	if overrideErr, ok := errors.AsType[*dispatch.SetupError](readiness.setupErr); ok {
 		e.handleDispatchSetupFailure(ctx, run, job, overrideErr)
 		return
 	}
@@ -105,8 +104,7 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 		return
 	}
 	if err != nil {
-		var setupErr *dispatch.SetupError
-		if errors.As(err, &setupErr) {
+		if setupErr, ok := errors.AsType[*dispatch.SetupError](err); ok {
 			e.handleDispatchSetupFailure(ctx, run, job, setupErr)
 			return
 		}

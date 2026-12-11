@@ -79,8 +79,7 @@ func TestDUR311_ALeaseRefillSurvivesItsLeaderCanceling(t *testing.T) {
 			LocalLeaseSize:      10,
 		}, true)
 
-		leaderCtx, cancelLeader := context.WithCancel(context.Background())
-		defer cancelLeader()
+		leaderCtx := t.Context()
 		go func() { _ = b.TryConsume(leaderCtx, "project-own") }()
 		<-started
 

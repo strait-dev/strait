@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"strait/internal/domain"
@@ -116,12 +117,7 @@ func uniqueStrings(in []string) []string {
 }
 
 func containsString(in []string, s string) bool {
-	for _, v := range in {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(in, s)
 }
 
 // ReopenSteps takes the named steps of a workflow run back to pending so the engine runs them

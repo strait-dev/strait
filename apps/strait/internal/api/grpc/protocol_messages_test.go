@@ -118,7 +118,7 @@ func TestProtocolMessages(t *testing.T) {
 		assert.True(t, strings.HasSuffix(over, truncationMarker))
 
 		// A three-byte character that straddles the cut must not be split.
-		for offset := 0; offset < 4; offset++ {
+		for offset := range 4 {
 			text := ascii(maxErrorMsgBytes-len(truncationMarker)-offset) + strings.Repeat("€", 40)
 			cut := truncateWithMarker(text, maxErrorMsgBytes)
 			assert.LessOrEqual(t, len(cut), maxErrorMsgBytes, "offset %d", offset)
@@ -168,7 +168,7 @@ func TestProtocolMessages(t *testing.T) {
 		assert.Equal(t, ascii(maxLogMessageBytes), truncateUTF8(ascii(maxLogMessageBytes), maxLogMessageBytes))
 		assert.Len(t, truncateUTF8(ascii(maxLogMessageBytes+1), maxLogMessageBytes), maxLogMessageBytes)
 
-		for offset := 0; offset < 4; offset++ {
+		for offset := range 4 {
 			text := ascii(maxLogMessageBytes-offset) + strings.Repeat("\U0001F600", 8)
 			cut := truncateUTF8(text, maxLogMessageBytes)
 			assert.LessOrEqual(t, len(cut), maxLogMessageBytes, "offset %d", offset)

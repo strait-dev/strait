@@ -189,7 +189,7 @@ var listDockerContainerNames = func() ([]string, error) {
 
 func splitDockerNames(out string) []string {
 	var names []string
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		name := strings.TrimSpace(line)
 		if name != "" {
 			names = append(names, name)
@@ -889,7 +889,7 @@ const (
 // mounts is /proc/mounts as the Postgres container sees it.
 func requireChaosDisk(mounts string, size int64) error {
 	var device string
-	for _, line := range strings.Split(mounts, "\n") {
+	for line := range strings.SplitSeq(mounts, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[1] == chaosDiskMount {
 			device = fields[0]
@@ -1097,7 +1097,7 @@ func serverLogLine(ctx context.Context, container string, since time.Time, text 
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if strings.Contains(line, text) {
 			return strings.TrimSpace(line)
 		}
@@ -1291,10 +1291,7 @@ func (ce *ChaosEngine) runTrafficSpike(ctx context.Context, duration, interval t
 	var attempts atomic.Int64
 	var successes atomic.Int64
 	var failures atomic.Int64
-	limit := max(ce.loadRate*10, 1)
-	if limit > 1000 {
-		limit = 1000
-	}
+	limit := min(max(ce.loadRate*10, 1), 1000)
 	inFlight := make(chan struct{}, limit)
 	var wg conc.WaitGroup
 

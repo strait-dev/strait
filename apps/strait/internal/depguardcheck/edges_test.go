@@ -34,7 +34,7 @@ func documentedTable(t *testing.T) map[string][]string {
 
 	rows := map[string][]string{}
 	inTable := false
-	for _, line := range strings.Split(section, "\n") {
+	for line := range strings.SplitSeq(section, "\n") {
 		if !strings.HasPrefix(line, "|") {
 			if inTable {
 				break

@@ -23,8 +23,7 @@ func enqueueAPIError(err error) error {
 	if usageErr := usageAPIError(err); usageErr != nil {
 		return usageErr
 	}
-	var unprepared *queue.UnpreparedRoutesError
-	if errors.As(err, &unprepared) {
+	if _, ok := errors.AsType[*queue.UnpreparedRoutesError](err); ok {
 		// The route is set up as soon as a connection is free; the request is
 		// refused rather than left holding one while it waits.
 		return &typedAPIError{

@@ -4,8 +4,6 @@ import (
 	"time"
 
 	straitcrypto "strait/internal/crypto"
-
-	"github.com/golang-jwt/jwt/v5"
 )
 
 // newRunToken signs the token the endpoint uses to call back for one claim of
@@ -16,9 +14,9 @@ func newRunToken(key string, opts Options, expiresAt time.Time) (string, error) 
 		return "", &SetupError{Permanent: true, Err: ErrNoRunTokenKey}
 	}
 	signed, err := straitcrypto.SignRunToken(key, straitcrypto.RunTokenClaims{
-		Attempt:          opts.Attempt,
-		Claim:            opts.Claim,
-		RegisteredClaims: jwt.RegisteredClaims{Subject: opts.RunID},
+		Attempt: opts.Attempt,
+		Claim:   opts.Claim,
+		Subject: opts.RunID,
 	}, expiresAt)
 	if err != nil {
 		return "", &SetupError{Permanent: true, Err: err}

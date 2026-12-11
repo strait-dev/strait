@@ -657,7 +657,7 @@ func TestPgQue_DequeueWindowDoesNotLoseUnseenBatchMessages(t *testing.T) {
 	})
 
 	want := 25
-	for i := 0; i < want; i++ {
+	for range want {
 		run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
@@ -739,7 +739,7 @@ func TestPgQue_DequeueCatchesUpAcrossEmptyTickLag(t *testing.T) {
 	primed, err := q.DequeueN(ctx, 1)
 	require.NoError(t, err)
 	require.Empty(t, primed)
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		require.NoErrorf(t, q.ForceTick(ctx, "http"), "ForceTick empty %d", i)
 	}
 
@@ -831,9 +831,7 @@ func TestPgQue_ConcurrentDequeueDrainsSingleBatchWithoutDuplicates_RUNS192(t *te
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			for {
 				mu.Lock()
@@ -868,7 +866,7 @@ func TestPgQue_ConcurrentDequeueDrainsSingleBatchWithoutDuplicates_RUNS192(t *te
 				}
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	close(start)
 
@@ -1072,9 +1070,7 @@ func TestPgQue_ConcurrentLimitedClaimsAdmitTheLimit(t *testing.T) {
 		claimedCh := make(chan []domain.JobRun, 8)
 		var wg sync.WaitGroup
 		for range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				claimed, err := q.DequeueN(ctx, 1)
 				if err != nil {
@@ -1082,7 +1078,7 @@ func TestPgQue_ConcurrentLimitedClaimsAdmitTheLimit(t *testing.T) {
 					return
 				}
 				claimedCh <- claimed
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()

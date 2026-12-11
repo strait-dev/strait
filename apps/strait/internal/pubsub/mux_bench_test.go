@@ -61,9 +61,7 @@ func BenchmarkRouteWhileSubscribersChurn(b *testing.B) {
 	}
 	done := make(chan struct{})
 	var churn sync.WaitGroup
-	churn.Add(1)
-	go func() {
-		defer churn.Done()
+	churn.Go(func() {
 		for i := 0; ; i++ {
 			select {
 			case <-done:
@@ -72,7 +70,7 @@ func BenchmarkRouteWhileSubscribersChurn(b *testing.B) {
 			}
 			conn.remove(conn.add(channels[i%100]))
 		}
-	}()
+	})
 	data := []byte("line")
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {

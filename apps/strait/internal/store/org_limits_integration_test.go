@@ -133,14 +133,12 @@ func TestOrganizationLimitsSpanEveryProject(t *testing.T) {
 		results := make(chan error, 2)
 		var wg sync.WaitGroup
 		for _, project := range []string{f.a, f.b} {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				results <- q.WithTx(store.ProjectScopedContext(ctx, project), func(txCtx context.Context, _ store.DBTX) error {
 					env := &domain.Environment{ProjectID: project, Name: "last", Slug: "last"}
 					return q.CreateEnvironmentWithOrgLimit(txCtx, scopedProject(project), env, f.orgID, 1)
 				})
-			}()
+			})
 		}
 		wg.Wait()
 		close(results)

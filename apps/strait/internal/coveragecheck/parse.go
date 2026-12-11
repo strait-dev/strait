@@ -294,8 +294,8 @@ func headerMatches(cells []string) bool {
 // splitStatus splits a Status cell into its leading mark and the note after it.
 func splitStatus(cell string) (mark, note string) {
 	for _, mk := range statusMarks {
-		if strings.HasPrefix(cell, mk) {
-			rest := strings.TrimSpace(strings.TrimPrefix(cell, mk))
+		if after, ok := strings.CutPrefix(cell, mk); ok {
+			rest := strings.TrimSpace(after)
 			return mk, strings.TrimSpace(strings.Trim(rest, ":,;.-"))
 		}
 	}
@@ -307,7 +307,7 @@ func splitStatus(cell string) (mark, note string) {
 func parseCites(cell string) []Cite {
 	cell = strings.ReplaceAll(cell, "`", "")
 	var out []Cite
-	for _, seg := range strings.Split(cell, ";") {
+	for seg := range strings.SplitSeq(cell, ";") {
 		seg = strings.TrimSpace(seg)
 		low := strings.ToLower(seg)
 		if seg == "" || seg == "-" || strings.HasPrefix(low, "none") {
@@ -315,7 +315,7 @@ func parseCites(cell string) []Cite {
 		}
 		c := Cite{Planned: strings.HasPrefix(low, "planned:")}
 		for _, g := range groupRe.FindAllStringSubmatch(seg, -1) {
-			for _, part := range strings.Split(g[1], ",") {
+			for part := range strings.SplitSeq(g[1], ",") {
 				part = strings.TrimSpace(part)
 				switch part {
 				case "planned":
@@ -444,7 +444,7 @@ func parsePairs(line string, s *Summary, lineNo int) (map[string]int, int) {
 	rest = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "."))
 	out := map[string]int{}
 	rest = strings.ReplaceAll(rest, "\u00b7", ",")
-	for _, part := range strings.Split(rest, ",") {
+	for part := range strings.SplitSeq(rest, ",") {
 		fields := strings.Fields(part)
 		if len(fields) != 2 {
 			s.FormatIssues = append(s.FormatIssues, fmt.Sprintf("line %d: cannot read %q as `name count`", lineNo, strings.TrimSpace(part)))

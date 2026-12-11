@@ -33,16 +33,13 @@ type errorAnswer struct {
 func answerOf(err error) errorAnswer {
 	// A 500 that carries its cause is looked at first: the cause may hold a
 	// status of its own, which is not this answer's.
-	var internal *internalServerError
-	if errors.As(err, &internal) {
+	if internal, ok := errors.AsType[*internalServerError](err); ok {
 		return answerOfCause(internal.cause)
 	}
-	var typed *typedAPIError
-	if errors.As(err, &typed) {
+	if typed, ok := errors.AsType[*typedAPIError](err); ok {
 		return errorAnswer{status: typed.status, body: typed.apiError, headers: typed.headers, cause: typed.cause}
 	}
-	var statusErr huma.StatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := errors.AsType[huma.StatusError](err); ok {
 		status := statusErr.GetStatus()
 		if status >= http.StatusInternalServerError {
 			return errorAnswer{status: status, body: APIError{Message: internalErrorMessage}, cause: err}

@@ -292,12 +292,11 @@ func FuzzUpdateLogDrainColumnName(f *testing.F) {
 					errors.As(resultErr, &fe))
 		} else {
 			// Disallowed columns: must return a FieldError (never reach SQL).
-			var fe *domain.FieldError
 			if panicked {
 				assert.Failf(t, "test failure",
 
 					"disallowed column %q caused a panic instead of FieldError", colName)
-			} else if !errors.As(resultErr, &fe) {
+			} else if _, ok := errors.AsType[*domain.FieldError](resultErr); !ok {
 				assert.Error(
 					t, resultErr,
 				)
@@ -340,12 +339,11 @@ func FuzzUpdateEventSourceColumnName(f *testing.F) {
 				!panicked &&
 					errors.As(resultErr, &fe))
 		} else {
-			var fe *domain.FieldError
 			if panicked {
 				assert.Failf(t, "test failure",
 
 					"disallowed column %q caused a panic instead of FieldError", colName)
-			} else if !errors.As(resultErr, &fe) {
+			} else if _, ok := errors.AsType[*domain.FieldError](resultErr); !ok {
 				assert.Error(
 					t, resultErr,
 				)

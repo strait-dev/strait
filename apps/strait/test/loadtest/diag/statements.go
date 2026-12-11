@@ -221,11 +221,11 @@ func stripLeadingComments(q string) string {
 		if !strings.HasPrefix(trimmed, "/*") {
 			return trimmed
 		}
-		end := strings.Index(trimmed, "*/")
-		if end < 0 {
+		_, after, ok := strings.Cut(trimmed, "*/")
+		if !ok {
 			return trimmed
 		}
-		q = trimmed[end+2:]
+		q = after
 	}
 }
 

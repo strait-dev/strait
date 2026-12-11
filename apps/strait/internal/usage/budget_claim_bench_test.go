@@ -48,7 +48,7 @@ func budgetBenchRows(b *testing.B) []int {
 		return []int{10_000}
 	}
 	var sizes []int
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		n, err := strconv.Atoi(strings.TrimSpace(part))
 		require.NoError(b, err)
 		sizes = append(sizes, n)

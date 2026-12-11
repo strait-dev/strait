@@ -133,9 +133,7 @@ func TestPgQueBehavior_ConcurrentClaimsAreUnique(t *testing.T) {
 			errCh := make(chan error, 5)
 			var wg sync.WaitGroup
 			for range 5 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					runs, err := q.DequeueN(ctx, 10)
 					if err != nil {
 						errCh <- err
@@ -147,7 +145,7 @@ func TestPgQueBehavior_ConcurrentClaimsAreUnique(t *testing.T) {
 							return
 						}
 					}
-				}()
+				})
 			}
 			wg.Wait()
 			close(errCh)

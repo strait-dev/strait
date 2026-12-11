@@ -271,11 +271,9 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 		var wg sync.WaitGroup
 		errs := make(chan error, writers)
 		for i := range writers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				errs <- q.AppendAuditEvents(ctx, newEvent(project, i))
-			}()
+			})
 		}
 		wg.Wait()
 		close(errs)

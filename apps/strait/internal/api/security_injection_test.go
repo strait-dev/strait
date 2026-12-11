@@ -63,7 +63,7 @@ func secInjectionReplaceStrings(v any, value string) any {
 
 func secInjectionPath(route, value string) string {
 	var b strings.Builder
-	for _, seg := range strings.Split(route, "/") {
+	for seg := range strings.SplitSeq(route, "/") {
 		if seg == "" {
 			continue
 		}
@@ -372,7 +372,7 @@ func TestSecurityLogInjection(t *testing.T) {
 		text := logs.String()
 		require.NotEmpty(t, text, "the request log must record these requests")
 		mentioned := false
-		for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
 			var entry map[string]any
 			require.NoError(t, json.Unmarshal([]byte(line), &entry), "every log line is one JSON object: %q", line)
 			assert.NotEqual(t, marker, entry["msg"], "a client value became its own log entry")
@@ -391,7 +391,7 @@ func TestSecurityLogInjection(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs", body, secSweepOwner))
 
-		for _, line := range strings.Split(strings.TrimRight(logs.String(), "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.TrimRight(logs.String(), "\n"), "\n") {
 			if line == "" {
 				continue
 			}

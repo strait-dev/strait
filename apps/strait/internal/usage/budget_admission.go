@@ -120,7 +120,7 @@ func (b *Budgets) apply(set domain.CostBudgetSet, runID string) ([]appliedBudget
 	now := b.instant(set)
 	applied := make([]appliedBudget, 0, len(set.Budgets))
 	for _, budget := range set.Budgets {
-		a := appliedBudget{CostBudgetWindow: domain.CostBudgetWindow{Budget: budget}, key: runID}
+		a := appliedBudget{Budget: budget, key: runID}
 		if budget.Period != domain.CostPeriodRun {
 			a.Timezone = set.ProjectTimezone
 			if budget.Scope == domain.CostBudgetOrganization {

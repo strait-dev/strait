@@ -71,7 +71,7 @@ func loadConfig() (config, error) {
 		return cfg, fmt.Errorf("DOGFOOD_WORKER_SLOTS must be greater than zero")
 	}
 	if raw := strings.TrimSpace(os.Getenv("DOGFOOD_WORKER_JOB_SLUGS")); raw != "" {
-		for _, part := range strings.Split(raw, ",") {
+		for part := range strings.SplitSeq(raw, ",") {
 			if slug := strings.TrimSpace(part); slug != "" {
 				cfg.JobSlugs = append(cfg.JobSlugs, slug)
 			}

@@ -36,8 +36,7 @@ var selfhostStackSets = map[string]string{
 func serverSettings(t *testing.T, typ reflect.Type) []string {
 	t.Helper()
 	var names []string
-	for i := range typ.NumField() {
-		field := typ.Field(i)
+	for field := range typ.Fields() {
 		if name := field.Tag.Get("env"); name != "" {
 			names = append(names, name)
 		}

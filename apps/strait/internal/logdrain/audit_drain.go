@@ -242,13 +242,12 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 			if err == nil {
 				return false
 			}
-			var terminal *terminalStatusError
 			// Terminal 4xx, request construction errors, and context
 			// cancellation / deadline from the caller are all
 			// deterministic or caller-directed. They must not burn the
 			// retry budget or open the circuit. Only transient network
 			// errors and retryableStatusError are retried.
-			if errors.As(err, &terminal) {
+			if _, ok := errors.AsType[*terminalStatusError](err); ok {
 				return false
 			}
 			if errors.Is(err, errRequestConstruct) {
@@ -273,8 +272,7 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 			// is healthy, the payload was rejected. Request-construction
 			// errors and caller-context cancellations are also excluded —
 			// they tell us nothing about SIEM health.
-			var terminal *terminalStatusError
-			if errors.As(err, &terminal) {
+			if _, ok := errors.AsType[*terminalStatusError](err); ok {
 				return false
 			}
 			if errors.Is(err, errRequestConstruct) {
@@ -796,12 +794,10 @@ func classifyForwardError(err error) string {
 	if errors.Is(err, ErrSIEMCircuitOpen) {
 		return "circuit_open"
 	}
-	var terminal *terminalStatusError
-	if errors.As(err, &terminal) {
+	if _, ok := errors.AsType[*terminalStatusError](err); ok {
 		return "siem_4xx"
 	}
-	var retryable *retryableStatusError
-	if errors.As(err, &retryable) {
+	if _, ok := errors.AsType[*retryableStatusError](err); ok {
 		return "siem_5xx_exhausted"
 	}
 	// failsafe-go's circuitbreaker.ErrOpen indicates the breaker short-

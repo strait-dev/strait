@@ -192,8 +192,8 @@ func hasPartialNote(r Row) bool {
 		return true
 	}
 	low := strings.ToLower(r.Test)
-	if i := strings.Index(low, "gap:"); i >= 0 {
-		return hasContent(low[i+len("gap:"):])
+	if _, after, ok := strings.Cut(low, "gap:"); ok {
+		return hasContent(after)
 	}
 	return false
 }
@@ -537,7 +537,7 @@ func (st *state) readCodeowners() (string, string, error) {
 // directory named dir has at least one owner.
 func codeownersCovers(text, dir string) bool {
 	covered := false
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

@@ -1483,10 +1483,8 @@ func (s *Server) handleAPIReference(w http.ResponseWriter, r *http.Request) {
 	htmlContent, err := scalar.ApiReferenceHTML(&scalar.Options{
 		SpecURL:     "/reference/openapi.json",
 		SpecContent: "{}",
-		CustomOptions: scalar.CustomOptions{
-			PageTitle: "Strait API",
-		},
-		DarkMode: true,
+		PageTitle:   "Strait API",
+		DarkMode:    true,
 	})
 	if err != nil {
 		respondServerError(w, r, "failed to generate API reference", err)

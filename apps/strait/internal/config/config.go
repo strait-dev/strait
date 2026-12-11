@@ -607,7 +607,7 @@ func databaseSSLMode(databaseURL string) string {
 		return strings.ToLower(strings.TrimSpace(u.Query().Get("sslmode")))
 	}
 	mode, seen := "", 0
-	for _, field := range strings.Fields(databaseURL) {
+	for field := range strings.FieldsSeq(databaseURL) {
 		if k, v, _ := strings.Cut(field, "="); k == "sslmode" {
 			mode = strings.ToLower(v)
 			seen++

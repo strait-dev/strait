@@ -95,11 +95,9 @@ func TestDISP138_RotatedSecretIsPickedUpWithinTheCacheTTL(t *testing.T) {
 		time.Sleep(dispatchMetadataCacheTTL + 150*time.Millisecond)
 		var wg sync.WaitGroup
 		for range 16 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				_, _ = exec.dispatchSecrets(context.Background(), job)
-			}()
+			})
 		}
 		wg.Wait()
 		assert.Equal(t, before+1, loads.Load())

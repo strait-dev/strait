@@ -90,7 +90,7 @@ type secSweepStore struct {
 
 func secSweepOnlySecretWrites(args []reflect.Value) bool {
 	for _, a := range args {
-		events, ok := a.Interface().([]*domain.AuditEvent)
+		events, ok := reflect.TypeAssert[[]*domain.AuditEvent](a)
 		if !ok {
 			continue
 		}
@@ -268,8 +268,8 @@ func secSweepTexts(a reflect.Value) []string {
 // fillable reports whether a result struct can carry the canary: any struct
 // with a string field. Rows with a ProjectID are owned by tenant A.
 func fillable(t reflect.Type) bool {
-	for i := range t.NumField() {
-		if t.Field(i).Type.Kind() == reflect.String {
+	for field := range t.Fields() {
+		if field.Type.Kind() == reflect.String {
 			return true
 		}
 	}
@@ -316,8 +316,8 @@ func secSweepDump(sb *strings.Builder, v reflect.Value, depth int) {
 			secSweepDump(sb, v.Elem(), depth+1)
 		}
 	case reflect.Struct:
-		for i := range v.NumField() {
-			secSweepDump(sb, v.Field(i), depth+1)
+		for _, field := range v.Fields() {
+			secSweepDump(sb, field, depth+1)
 		}
 	case reflect.Slice, reflect.Array:
 		if v.Type().Elem().Kind() == reflect.Uint8 {
@@ -421,7 +421,7 @@ func secSweepRoutes(t *testing.T, srv *Server) []secSweepRoute {
 func secSweepPath(route string) (string, bool) {
 	hasParam := false
 	var b strings.Builder
-	for _, seg := range strings.Split(route, "/") {
+	for seg := range strings.SplitSeq(route, "/") {
 		if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") {
 			hasParam = true
 			name := strings.ToLower(strings.Trim(seg, "{}"))

@@ -39,12 +39,10 @@ func RefusalOf(err error) (status int, publicMsg string, ok bool) {
 	if err == nil {
 		return 0, "", false
 	}
-	var invalidID *domain.InvalidIDError
-	if errors.As(err, &invalidID) {
+	if _, ok := errors.AsType[*domain.InvalidIDError](err); ok {
 		return http.StatusBadRequest, refusedMalformedID, true
 	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		switch pgErr.Code {
 		case "22P02":
 			if value, found := strings.CutPrefix(pgErr.Message, "invalid input syntax for type uuid: "); found && value != `""` {

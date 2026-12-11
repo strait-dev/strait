@@ -106,8 +106,7 @@ func TestUsageLeases(t *testing.T) {
 			wg.Go(func() {
 				for admitted.Load() <= limit+8 {
 					err := admit(t, node, project, 1)
-					var over *usage.OverLimitError
-					if errors.As(err, &over) {
+					if _, ok := errors.AsType[*usage.OverLimitError](err); ok {
 						return
 					}
 					if err != nil {

@@ -386,8 +386,7 @@ func classifyOutboxEnqueueError(err error) outboxEnqueueDisposition {
 	if errors.Is(err, domain.ErrIdempotencyConflict) {
 		return outboxEnqueueTerminal
 	}
-	var unprepared *queue.UnpreparedRoutesError
-	if errors.As(err, &unprepared) {
+	if _, ok := errors.AsType[*queue.UnpreparedRoutesError](err); ok {
 		return outboxEnqueueRetryable
 	}
 	if errors.Is(err, queue.ErrEnqueueThrottled) {
@@ -408,8 +407,7 @@ func classifyOutboxEnqueueError(err error) outboxEnqueueDisposition {
 		return outboxEnqueueRetryable
 	}
 
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		switch pgErr.Code {
 		case "40001", "40P01", "55P03", "57014":
 			return outboxEnqueueRetryable

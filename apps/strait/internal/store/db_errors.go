@@ -68,8 +68,7 @@ func ClassifyDBError(err error) error {
 }
 
 func dbErrorKind(err error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		switch {
 		case pgErr.Code == "57014" && strings.Contains(pgErr.Message, "statement timeout"):
 			return ErrStatementTimeout

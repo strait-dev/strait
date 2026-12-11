@@ -357,7 +357,7 @@ func extractTopLevelDependencyKey(payload []byte) (string, bool) {
 	depth := 0
 	inString := false
 	escaped := false
-	for i := 0; i < len(payload); i++ {
+	for i := range payload {
 		c := payload[i]
 		if inString {
 			if escaped {

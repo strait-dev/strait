@@ -39,8 +39,7 @@ func (e *ThrottledError) Unwrap() error { return ErrEnqueueThrottled }
 
 // AsThrottled returns (*ThrottledError, true) if err wraps ErrEnqueueThrottled.
 func AsThrottled(err error) (*ThrottledError, bool) {
-	var t *ThrottledError
-	if errors.As(err, &t) {
+	if t, ok := errors.AsType[*ThrottledError](err); ok {
 		return t, true
 	}
 	return nil, false

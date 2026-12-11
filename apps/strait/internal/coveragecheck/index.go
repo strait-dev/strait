@@ -134,7 +134,7 @@ func (d *indexDoc) parseMatrices(path string, sec *Section) {
 		row := indexRow{File: lm[1], Line: tr.Line, Rows: nums[0], Pct: nums[5], Questions: nums[6], PhaseText: tr.Cells[9]}
 		copy(row.Counts[:], nums[1:5])
 		row.Phases = map[string]int{}
-		for _, part := range strings.Split(tr.Cells[9], ",") {
+		for part := range strings.SplitSeq(tr.Cells[9], ",") {
 			fields := strings.Fields(part)
 			if len(fields) != 2 {
 				continue

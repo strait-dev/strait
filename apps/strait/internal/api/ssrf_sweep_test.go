@@ -219,8 +219,8 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 
 		for _, typ := range []any{domain.Project{}, domain.Environment{}, domain.Job{}} {
 			rt := reflect.TypeOf(typ)
-			for i := range rt.NumField() {
-				assert.NotContains(t, strings.ToLower(rt.Field(i).Name), "allowprivate", "%s must not carry a private-target switch", rt.Name())
+			for field := range rt.Fields() {
+				assert.NotContains(t, strings.ToLower(field.Name), "allowprivate", "%s must not carry a private-target switch", rt.Name())
 			}
 		}
 

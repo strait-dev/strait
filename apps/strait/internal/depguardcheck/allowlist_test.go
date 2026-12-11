@@ -17,7 +17,7 @@ func startingEdges(t *testing.T) map[string]bool {
 	data, err := os.ReadFile(filepath.Join("testdata", "allowlist.start"))
 	require.NoError(t, err)
 	out := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		out[line] = true
 	}
 	return out

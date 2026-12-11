@@ -5,6 +5,7 @@ package crash
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -338,9 +339,7 @@ func TestJobGracefulDrain(t *testing.T) {
 		require.NoError(t, draining.Start(ctx))
 		time.Sleep(2 * time.Second)
 		got, failed := load.Stop()
-		for k, v := range got {
-			accepted[k] = v
-		}
+		maps.Copy(accepted, got)
 		rep, err := s.WaitFinished(ctx, accepted, recoveryBound)
 		require.NoError(t, err)
 		t.Logf("%d runs executing at SIGTERM; worker exited %s after SIGTERM; runs: %s", inFlight, drained.Round(time.Millisecond), rep)
@@ -632,9 +631,7 @@ func TestJobCountersAfterKills(t *testing.T) {
 	doomedAccepted, _ := doomedLoad.Stop()
 	require.NoError(t, killErr, stats.String())
 	assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
-	for k, v := range doomedAccepted {
-		accepted[k] = v
-	}
+	maps.Copy(accepted, doomedAccepted)
 	// The doomed job's calls failed into the dead letter queue until its gate
 	// closed. Runs of either job can expire after many lost attempts.
 	gate.Fail(false)

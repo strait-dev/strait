@@ -150,7 +150,7 @@ func TestSpecREADMEsNameExistingCode(t *testing.T) {
 					if _, listed := specNamesNotInCode[token]; listed {
 						continue
 					}
-					for _, part := range strings.Split(token, ".") {
+					for part := range strings.SplitSeq(token, ".") {
 						if regexp.MustCompile(`[A-Z]`).MatchString(part) && !declared[part] {
 							missing = append(missing, token)
 							break

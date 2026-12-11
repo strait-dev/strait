@@ -5,7 +5,7 @@ package grpc
 import (
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -151,7 +151,7 @@ func BenchmarkAuditLifecycleStorm(b *testing.B) {
 				elapsed := time.Since(start)
 				b.StopTimer()
 
-				sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
+				slices.Sort(latencies)
 				b.ReportMetric(float64(counter.calls.Load()), "appends")
 				b.ReportMetric(float64(counter.calls.Load())/elapsed.Seconds(), "appends/s")
 				b.ReportMetric(float64(streams)/elapsed.Seconds(), "events/s")

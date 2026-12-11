@@ -4,6 +4,7 @@ package crash
 
 import (
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
@@ -72,9 +73,7 @@ func (e *Endpoint) Effects() map[string]int {
 	e.effectMu.Lock()
 	defer e.effectMu.Unlock()
 	out := make(map[string]int, len(e.effects))
-	for k, v := range e.effects {
-		out[k] = v
-	}
+	maps.Copy(out, e.effects)
 	return out
 }
 

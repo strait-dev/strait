@@ -75,7 +75,7 @@ var testPostgresSettings = [][2]string{
 // server settings on one harness.
 func PostgresCommand() []string {
 	settings := slices.Clone(testPostgresSettings)
-	for _, pair := range strings.Fields(os.Getenv("STRAIT_TEST_POSTGRES_ARGS")) {
+	for pair := range strings.FieldsSeq(os.Getenv("STRAIT_TEST_POSTGRES_ARGS")) {
 		name, value, ok := strings.Cut(pair, "=")
 		if !ok {
 			continue

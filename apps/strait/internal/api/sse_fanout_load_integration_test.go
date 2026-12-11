@@ -72,7 +72,7 @@ func envInts(t *testing.T, name string, def []int) []int {
 		return def
 	}
 	var out []int
-	for _, part := range strings.Split(env, ",") {
+	for part := range strings.SplitSeq(env, ",") {
 		n, err := strconv.Atoi(strings.TrimSpace(part))
 		require.NoError(t, err, name)
 		out = append(out, n)
@@ -180,16 +180,16 @@ func runSSEFanout(t *testing.T, subs, projects, perProject, burst int, window ti
 				if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
 					return
 				}
-				idx := bytes.Index(line, needle)
-				if idx < 0 {
+				_, after, ok := bytes.Cut(line, needle)
+				if !ok {
 					continue
 				}
-				rest := line[idx+len(needle):]
-				end := bytes.IndexByte(rest, ',')
-				if end < 0 {
+				rest := after
+				before0, _, ok0 := bytes.Cut(rest, []byte{','})
+				if !ok0 {
 					continue
 				}
-				sent, perr := strconv.ParseInt(string(rest[:end]), 10, 64)
+				sent, perr := strconv.ParseInt(string(before0), 10, 64)
 				if perr != nil || sent < windowStart.Load() || sent > windowEnd.Load() {
 					continue
 				}

@@ -285,10 +285,8 @@ func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow doma
 				}
 			}
 			return runs.PublishRejections(ctx, tx, runs.Rejection{
-				ProjectID: workflow.ProjectID,
-				TriggerRejection: domain.TriggerRejection{
-					TargetType: domain.RejectedTargetWorkflow, TargetID: workflow.ID, Reason: reason, FireKey: fireKey,
-				},
+				ProjectID:  workflow.ProjectID,
+				TargetType: domain.RejectedTargetWorkflow, TargetID: workflow.ID, Reason: reason, FireKey: fireKey,
 			})
 		})
 		if err != nil {

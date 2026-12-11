@@ -31,19 +31,17 @@ func SetupTestClickHouse(ctx context.Context) (*TestClickHouse, error) {
 	defer testTiming("SetupTestClickHouse")()
 
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        testClickHouseImage,
-			ExposedPorts: []string{"8123/tcp", "9000/tcp"},
-			Env: map[string]string{
-				"CLICKHOUSE_DB":       TestClickHouseDatabase,
-				"CLICKHOUSE_USER":     "strait",
-				"CLICKHOUSE_PASSWORD": "strait",
-			},
-			WaitingFor: wait.ForAll(
-				wait.ForHTTP("/ping").WithPort("8123/tcp"),
-				wait.ForListeningPort("9000/tcp").SkipInternalCheck(),
-			).WithDeadline(2 * time.Minute),
+		Image:        testClickHouseImage,
+		ExposedPorts: []string{"8123/tcp", "9000/tcp"},
+		Env: map[string]string{
+			"CLICKHOUSE_DB":       TestClickHouseDatabase,
+			"CLICKHOUSE_USER":     "strait",
+			"CLICKHOUSE_PASSWORD": "strait",
 		},
+		WaitingFor: wait.ForAll(
+			wait.ForHTTP("/ping").WithPort("8123/tcp"),
+			wait.ForListeningPort("9000/tcp").SkipInternalCheck(),
+		).WithDeadline(2 * time.Minute),
 		Started: true,
 	})
 	if err != nil {

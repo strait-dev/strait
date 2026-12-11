@@ -78,11 +78,9 @@ func TestActivityFrame(t *testing.T) {
 		frames := make([]*activityFrame, readers)
 		var wg sync.WaitGroup
 		for i := range readers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				frames[i] = activityFrameFor(msg)
-			}()
+			})
 		}
 		wg.Wait()
 		for _, f := range frames {

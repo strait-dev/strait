@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -114,9 +115,7 @@ func TestBatchCreateStoresWhatSingleCreateStores(t *testing.T) {
 	}
 	encode := func(slug string) string {
 		item := map[string]any{"slug": slug}
-		for k, v := range body {
-			item[k] = v
-		}
+		maps.Copy(item, body)
 		out, err := json.Marshal(item)
 		require.NoError(t, err)
 		return string(out)

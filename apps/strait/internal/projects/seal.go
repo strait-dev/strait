@@ -225,8 +225,7 @@ func (s *Sealer) openAll(ctx context.Context, scope Scope, sealed []Sealed) ([][
 	}
 	dataKeys, err := s.unwrapAll(ctx, scope, wrapped)
 	if err != nil {
-		var failed *crypto.BatchError
-		if errors.As(err, &failed) {
+		if failed, ok := errors.AsType[*crypto.BatchError](err); ok {
 			return nil, &crypto.BatchError{
 				Index: failed.Index,
 				Err:   s.unwrapError(ctx, scope, sealed[failed.Index], failed.Err),

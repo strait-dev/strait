@@ -161,11 +161,9 @@ func TestRecordIntegration(t *testing.T) {
 		svc := newService(t, "", nil)
 		var wg sync.WaitGroup
 		for range 100 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				assert.NoError(t, svc.Record(ctx, testDB.Pool, project, usage.MeterTokenCost, 3))
-			}()
+			})
 		}
 		wg.Wait()
 		assert.EqualValues(t, 300, usedTotal(t, testDB.Pool, project, usage.MeterTokenCost))
@@ -202,9 +200,7 @@ func TestCheckIntegration(t *testing.T) {
 			var allowed, refused atomic.Int32
 			var wg sync.WaitGroup
 			for range 2 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					err := inTx(t, func(tx pgx.Tx) error {
 						_, err := svc.AdmitRun(ctx, tx, usage.RunMeta{ProjectID: project, Kind: usage.RunKindJob, Attempt: 1})
 						return err
@@ -217,7 +213,7 @@ func TestCheckIntegration(t *testing.T) {
 					default:
 						assert.NoError(t, err)
 					}
-				}()
+				})
 			}
 			wg.Wait()
 			assert.EqualValues(t, 1, allowed.Load(), "round %d", round)
@@ -231,14 +227,12 @@ func TestCheckIntegration(t *testing.T) {
 		svc := newService(t, `{"default":{"runs_per_month":20}}`, nil)
 		var wg sync.WaitGroup
 		for range 60 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				_ = inTx(t, func(tx pgx.Tx) error {
 					_, err := svc.AdmitRun(ctx, tx, usage.RunMeta{ProjectID: project, Kind: usage.RunKindJob, Attempt: 1})
 					return err
 				})
-			}()
+			})
 		}
 		wg.Wait()
 		assert.EqualValues(t, 20, usedTotal(t, testDB.Pool, project, usage.MeterRuns))
@@ -289,9 +283,7 @@ func TestResourceLimitsIntegration(t *testing.T) {
 			var ok, over atomic.Int32
 			var wg sync.WaitGroup
 			for i := range 2 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					switch err := create(svc, project, fmt.Sprintf("c%d", i)); {
 					case err == nil:
 						ok.Add(1)
@@ -300,7 +292,7 @@ func TestResourceLimitsIntegration(t *testing.T) {
 					default:
 						assert.NoError(t, err)
 					}
-				}()
+				})
 			}
 			wg.Wait()
 			assert.EqualValues(t, 1, ok.Load(), "round %d", round)

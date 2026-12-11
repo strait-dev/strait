@@ -56,14 +56,12 @@ func TestDUR300_AuditEmitAfterCloseIsWrittenNotDropped(t *testing.T) {
 		start := make(chan struct{})
 		var wg sync.WaitGroup
 		for range emitters {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				for range perEmitter {
 					srv.emitAuditEventAsync(auditShutdownContext(), domain.AuditActionJobTriggered, "job", "j1", nil)
 				}
-			}()
+			})
 		}
 		close(start)
 		srv.Close()

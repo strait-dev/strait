@@ -61,12 +61,10 @@ func TestPgQue_ConcurrentFirstEnqueuesForANewProjectAllSucceed(t *testing.T) {
 		errs := make([]error, processes)
 		var wg sync.WaitGroup
 		for i := range queues {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				errs[i] = queues[i].Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID})
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()

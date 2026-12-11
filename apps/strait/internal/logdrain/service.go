@@ -173,16 +173,14 @@ func drainErrorRetryable(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	var statusErr *drainStatusError
-	if errors.As(err, &statusErr) {
+	if statusErr, ok := errors.AsType[*drainStatusError](err); ok {
 		return !statusErr.permanent()
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return true
 	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
+	if _, ok := errors.AsType[*net.OpError](err); ok {
 		return true
 	}
 	return errors.Is(err, context.DeadlineExceeded) ||
@@ -197,8 +195,7 @@ func redactDrainError(drain *domain.LogDrain, err error) error {
 		return nil
 	}
 	msg := err.Error()
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		if u, parseErr := url.Parse(urlErr.URL); parseErr == nil {
 			msg = strings.ReplaceAll(msg, urlErr.URL, redactedEndpoint(u))
 		}

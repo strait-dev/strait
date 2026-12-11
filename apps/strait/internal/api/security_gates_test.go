@@ -335,7 +335,7 @@ func TestSecurityScopeSweep(t *testing.T) {
 		assert.Greater(t, forbidden, 100, "the sweep must reach the routes that ask for a scope")
 		sort.Strings(open)
 		for _, route := range open {
-			name := strings.SplitN(route, " ->", 2)[0]
+			name, _, _ := strings.Cut(route, " ->")
 			_, reviewed := secScopeOpenRoutes[name]
 			assert.True(t, reviewed, "write route answered a key with no matching scope: %s", route)
 		}

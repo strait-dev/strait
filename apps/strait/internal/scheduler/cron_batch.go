@@ -647,9 +647,10 @@ func droppedCronFires(fires []*cronJobFire) []runs.Rejection {
 }
 
 func jobFireRejection(f *cronJobFire, reason string) runs.Rejection {
-	return runs.Rejection{ProjectID: f.job.ProjectID, TriggerRejection: domain.TriggerRejection{
+	return runs.Rejection{
+		ProjectID:  f.job.ProjectID,
 		TargetType: domain.RejectedTargetJob, TargetID: f.job.ID, Reason: reason, FireKey: f.key,
-	}}
+	}
 }
 
 // checkCronLimits holds a fire to the limits every trigger source is held to.

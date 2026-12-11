@@ -144,8 +144,7 @@ func (s *Server) checkRetentionLimit(projectID string, patch domain.ProjectSetti
 // limitSeamError maps an error returned by a limit seam to the error the caller
 // sees. check names the seam for the log line.
 func limitSeamError(check string, err error) error {
-	var statusErr huma.StatusError
-	if errors.As(err, &statusErr) {
+	if _, ok := errors.AsType[huma.StatusError](err); ok {
 		return err
 	}
 	if usageErr := usageAPIError(err); usageErr != nil {

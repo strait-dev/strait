@@ -36,7 +36,7 @@ func (c Config) Redacted() map[string]any {
 }
 
 func redactedFieldValue(v reflect.Value) any {
-	if d, ok := v.Interface().(time.Duration); ok {
+	if d, ok := reflect.TypeAssert[time.Duration](v); ok {
 		return d.String()
 	}
 	if v.Kind() == reflect.Slice {
@@ -98,8 +98,7 @@ func (c Config) LogValue() slog.Value {
 func (c Config) Clone() *Config {
 	cp := c
 	v := reflect.ValueOf(&cp).Elem()
-	for i := range v.NumField() {
-		f := v.Field(i)
+	for _, f := range v.Fields() {
 		if f.Kind() != reflect.Slice || f.IsNil() {
 			continue
 		}

@@ -48,12 +48,10 @@ func (s *Server) handleCreateSSEToken(ctx context.Context, _ *CreateSSETokenInpu
 	expiresAt := now.Add(sseTokenTTL)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   projectID,
-			ExpiresAt: jwt.NewNumericDate(expiresAt),
-			IssuedAt:  jwt.NewNumericDate(now),
-		},
+		Issuer:        sseTokenIssuer,
+		Subject:       projectID,
+		ExpiresAt:     jwt.NewNumericDate(expiresAt),
+		IssuedAt:      jwt.NewNumericDate(now),
 		ProjectID:     projectID,
 		EnvironmentID: environmentIDFromContext(ctx),
 		Scopes:        scopes,

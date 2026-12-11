@@ -709,11 +709,9 @@ func RedactURLForLog(rawURL string) string {
 // url.Error includes the full URL, and webhook/callback URLs often carry query
 // tokens, userinfo, or path secrets.
 func SanitizeHTTPClientError(err error) string {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		if urlErr.Err != nil {
-			var nested *url.Error
-			if errors.As(urlErr.Err, &nested) {
+			if _, ok := errors.AsType[*url.Error](urlErr.Err); ok {
 				return SanitizeHTTPClientError(urlErr.Err)
 			}
 			return fmt.Sprintf("%s: %s", urlErr.Op, sanitizeHTTPClientRootError(urlErr.Err))

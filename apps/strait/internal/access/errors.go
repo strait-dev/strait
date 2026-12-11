@@ -64,8 +64,7 @@ func denyCause(kind error, reason string, cause error) error {
 // Reason returns the message a refusal shows the caller, or fallback for an
 // error that is not a DeniedError.
 func Reason(err error, fallback string) string {
-	var d *DeniedError
-	if errors.As(err, &d) {
+	if d, ok := errors.AsType[*DeniedError](err); ok {
 		return d.Reason
 	}
 	return fallback

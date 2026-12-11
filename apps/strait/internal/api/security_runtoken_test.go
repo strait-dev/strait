@@ -29,14 +29,12 @@ func secRunTokenMint(t *testing.T, key string, claims runTokenClaims) string {
 
 func secRunTokenClaims(attempt int) runTokenClaims {
 	return runTokenClaims{
-		Attempt: attempt,
-		Claim:   testTokenClaim,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    domain.RunTokenIssuer,
-			Subject:   secRunTokenRun,
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Attempt:   attempt,
+		Claim:     testTokenClaim,
+		Issuer:    domain.RunTokenIssuer,
+		Subject:   secRunTokenRun,
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 	}
 }
 

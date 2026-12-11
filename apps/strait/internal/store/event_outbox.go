@@ -97,8 +97,7 @@ func outboxNullable(s string) *string {
 // SQLState returns the PostgreSQL error code inside err, or "". It describes a
 // failure without repeating the values the failed statement held.
 func SQLState(err error) string {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 		return pgErr.Code
 	}
 	return ""

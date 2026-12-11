@@ -47,9 +47,7 @@ func TestExecutorMetadataCacheSingleflightsConcurrentMisses(t *testing.T) {
 	var wg sync.WaitGroup
 	errCh := make(chan error, 32)
 	for range 32 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			got, err := cache.Load(context.Background(), "secrets:job-1:env-1", func(context.Context) ([]domain.JobSecret, error) {
 				calls.Add(1)
 				time.Sleep(10 * time.Millisecond)
@@ -62,7 +60,7 @@ func TestExecutorMetadataCacheSingleflightsConcurrentMisses(t *testing.T) {
 			if len(got) != 1 {
 				errCh <- context.Canceled
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errCh)

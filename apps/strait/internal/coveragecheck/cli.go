@@ -82,12 +82,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 }
 
 func knownRule(name string) bool {
-	for _, r := range Rules {
-		if r == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(Rules, name)
 }
 
 func byRule(problems []Problem) string {

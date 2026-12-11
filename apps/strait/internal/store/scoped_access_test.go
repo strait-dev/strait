@@ -326,8 +326,8 @@ func TestScopeCannotBeWidened(t *testing.T) {
 			reflect.TypeFor[OrgScope](),
 			reflect.TypeFor[SystemScope](),
 		} {
-			for i := range typ.NumField() {
-				assert.False(t, typ.Field(i).IsExported(), "%s.%s is writable", typ.Name(), typ.Field(i).Name)
+			for field := range typ.Fields() {
+				assert.False(t, field.IsExported(), "%s.%s is writable", typ.Name(), field.Name)
 			}
 			assert.Equal(t, typ.NumMethod(), reflect.PointerTo(typ).NumMethod(),
 				"%s has a pointer receiver method that could change it", typ.Name())

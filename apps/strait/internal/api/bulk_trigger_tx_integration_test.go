@@ -38,8 +38,7 @@ func bulkTriggerRequestTx(t *testing.T, srv *Server, projectID, jobID string, it
 		if handlerErr != nil {
 			// The request transaction rolls back on a 4xx, so the status must be the real one.
 			status := http.StatusInternalServerError
-			var statusErr huma.StatusError
-			if errors.As(handlerErr, &statusErr) {
+			if statusErr, ok := errors.AsType[huma.StatusError](handlerErr); ok {
 				status = statusErr.GetStatus()
 			}
 			w.WriteHeader(status)

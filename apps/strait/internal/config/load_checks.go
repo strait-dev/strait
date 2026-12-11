@@ -31,7 +31,7 @@ func validateDatabaseURLShape(cfg *Config) error {
 		return nil
 	}
 	// libpq key/value form: at least one key=value pair, such as host=db.
-	for _, field := range strings.Fields(raw) {
+	for field := range strings.FieldsSeq(raw) {
 		if k, _, ok := strings.Cut(field, "="); ok && k != "" {
 			return nil
 		}

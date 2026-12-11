@@ -105,24 +105,19 @@ func domainErrorFingerprint(err error) []string {
 	if err == nil {
 		return nil
 	}
-	var transitionErr *domain.InvalidTransitionError
-	if errors.As(err, &transitionErr) {
+	if transitionErr, ok := errors.AsType[*domain.InvalidTransitionError](err); ok {
 		return []string{"domain.transition", transitionErr.From, transitionErr.To}
 	}
-	var valueErr *domain.UnknownValueError
-	if errors.As(err, &valueErr) {
+	if valueErr, ok := errors.AsType[*domain.UnknownValueError](err); ok {
 		return []string{"domain.unknown_status", fallbackFingerprintValue(valueErr.Subject)}
 	}
-	var fieldErr *domain.FieldError
-	if errors.As(err, &fieldErr) {
+	if fieldErr, ok := errors.AsType[*domain.FieldError](err); ok {
 		return []string{"domain.field", fallbackFingerprintValue(fieldErr.Field)}
 	}
-	var configErr *domain.ConfigError
-	if errors.As(err, &configErr) {
+	if configErr, ok := errors.AsType[*domain.ConfigError](err); ok {
 		return []string{"domain.config", fallbackFingerprintValue(configErr.Field)}
 	}
-	var endpointErr *domain.EndpointError
-	if errors.As(err, &endpointErr) {
+	if endpointErr, ok := errors.AsType[*domain.EndpointError](err); ok {
 		return []string{"endpoint", NormalizeHTTPStatusClass(endpointErr.StatusCode)}
 	}
 	return nil

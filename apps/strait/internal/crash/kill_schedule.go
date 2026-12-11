@@ -87,10 +87,7 @@ func killSchedule(order []string, points map[string][]crashpoint.Point, blockLen
 		}
 		length := blockLen
 		if length <= 0 {
-			length = len(list)
-			if length < 3 {
-				length = 3
-			}
+			length = max(len(list), 3)
 		}
 		block := make([]pointKill, 0, length)
 		for i := range length {

@@ -411,8 +411,7 @@ func workerStreamEndedByTransport(ctx context.Context, err error) bool {
 	}
 	// A typed close (stalled reader, silent stream, undeliverable cancel,
 	// malformed messages) is the gateway closing the stream on purpose.
-	var closeErr *streamCloseError
-	if errors.As(err, &closeErr) {
+	if _, ok := errors.AsType[*streamCloseError](err); ok {
 		return false
 	}
 	return err != nil || ctx.Err() != nil

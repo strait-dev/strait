@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -512,9 +513,7 @@ func (h *Harness) SetupLoadTestJobs(ctx context.Context, projectID string) (map[
 
 	h.jobIDsMu.Lock()
 	h.jobIDs = make(map[string]string, len(jobs))
-	for slug, id := range jobs {
-		h.jobIDs[slug] = id
-	}
+	maps.Copy(h.jobIDs, jobs)
 	h.jobIDsMu.Unlock()
 
 	return jobs, nil

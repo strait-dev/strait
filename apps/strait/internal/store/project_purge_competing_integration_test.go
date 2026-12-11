@@ -155,8 +155,7 @@ func TestPurgeProjectBatch_BesideClaims(t *testing.T) {
 		}, 10*time.Second, 20*time.Millisecond, "the purge never waited for the row the claim holds")
 
 		_, err = claim.Exec(ctx, `SELECT 1 FROM webhook_deliveries WHERE id = $1 FOR UPDATE`, high)
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 			require.NotEqual(t, "40P01", pgErr.Code, "the claim and the purge waited on each other")
 		}
 		require.NoError(t, err)

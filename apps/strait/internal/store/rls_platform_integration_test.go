@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 
@@ -280,9 +281,7 @@ func appRolePool(t *testing.T, ctx context.Context, mode pgx.QueryExecMode, sett
 	cfg := testDB.Pool.Config()
 	cfg.MaxConns, cfg.MinConns = 1, 0
 	cfg.ConnConfig.DefaultQueryExecMode = mode
-	for name, value := range settings {
-		cfg.ConnConfig.RuntimeParams[name] = value
-	}
+	maps.Copy(cfg.ConnConfig.RuntimeParams, settings)
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(ctx, "SET ROLE strait_app")
 		return err

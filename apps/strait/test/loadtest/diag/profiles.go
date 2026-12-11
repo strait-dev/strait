@@ -54,9 +54,7 @@ func startProfiler(ctx context.Context, cfg Config) *profiler {
 		client: &http.Client{Timeout: time.Duration(cfg.CPUSeconds)*time.Second + profileFetchMargin},
 		cancel: cancel, retryWait: profileRetryWait,
 	}
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
+	p.wg.Go(func() {
 		select {
 		case <-ctx.Done():
 			return
@@ -70,7 +68,7 @@ func startProfiler(ctx context.Context, cfg Config) *profiler {
 			return
 		}
 		p.cpu = &Profile{Name: "cpu", Data: data}
-	}()
+	})
 	return p
 }
 

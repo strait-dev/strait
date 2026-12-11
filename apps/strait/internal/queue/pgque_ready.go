@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -400,10 +401,8 @@ func appendUniqueReadyWorkerJobID(workerJobIDs []string, seen map[string]struct{
 		return append(workerJobIDs, jobID), seen
 	}
 
-	for _, workerJobID := range workerJobIDs {
-		if workerJobID == jobID {
-			return workerJobIDs, nil
-		}
+	if slices.Contains(workerJobIDs, jobID) {
+		return workerJobIDs, nil
 	}
 	workerJobIDs = append(workerJobIDs, jobID)
 	if len(workerJobIDs) > pgQueSmallReadyWorkerJobSetLimit {

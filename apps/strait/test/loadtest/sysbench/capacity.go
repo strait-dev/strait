@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -297,9 +299,7 @@ func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config str
 	if config == "pool200" {
 		settings["DB_MAX_CONNS"] = "200"
 	}
-	for k, v := range sc.Env {
-		settings[k] = v
-	}
+	maps.Copy(settings, sc.Env)
 	grpcAddr := ""
 	if a.GRPC {
 		port, err := freePort()
@@ -323,8 +323,8 @@ func runCell(ctx context.Context, in *infra, a area, bin namedBinary, config str
 	c := &cell{e: e, bin: bin, config: config, grpcAddr: grpcAddr, values: map[string]float64{}}
 	c.circuits = c.openCircuits
 	defer func() {
-		for i := len(c.cleanup) - 1; i >= 0; i-- {
-			c.cleanup[i]()
+		for _, v := range slices.Backward(c.cleanup) {
+			v()
 		}
 	}()
 
@@ -413,7 +413,7 @@ func roundsFor(name string, rounds int, single map[string]bool) int {
 // parseSet reads a comma separated list into a set.
 func parseSet(list string) map[string]bool {
 	out := map[string]bool{}
-	for _, name := range strings.Split(list, ",") {
+	for name := range strings.SplitSeq(list, ",") {
 		if name = strings.TrimSpace(name); name != "" {
 			out[name] = true
 		}
@@ -528,7 +528,7 @@ func selectAreas(only string) ([]area, error) {
 		return all, nil
 	}
 	var picked []area
-	for _, name := range strings.Split(only, ",") {
+	for name := range strings.SplitSeq(only, ",") {
 		name = strings.TrimSpace(name)
 		found := false
 		for _, a := range all {

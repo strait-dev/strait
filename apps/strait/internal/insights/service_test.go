@@ -187,7 +187,7 @@ func TestService_DetectAnomalies(t *testing.T) {
 	})
 
 	t.Run("INS-074 a 2x spike is below the default warning and raises no alert", func(t *testing.T) {
-		svc := NewService(&fakeSettingsStore{mockAnomalyStore: mockAnomalyStore{usageRecords: records}})
+		svc := NewService(&fakeSettingsStore{usageRecords: records})
 
 		alerts, err := svc.DetectAnomalies(context.Background(), "org-1")
 		require.NoError(t, err)
@@ -196,8 +196,8 @@ func TestService_DetectAnomalies(t *testing.T) {
 
 	t.Run("INS-074 the same spike raises a warning under the org's lower threshold", func(t *testing.T) {
 		svc := NewService(&fakeSettingsStore{
-			mockAnomalyStore: mockAnomalyStore{usageRecords: records},
-			settings:         map[string]AnomalyConfig{"org-1": {WarningThreshold: 1.5, CriticalThreshold: 4}},
+			usageRecords: records,
+			settings:     map[string]AnomalyConfig{"org-1": {WarningThreshold: 1.5, CriticalThreshold: 4}},
 		})
 
 		alerts, err := svc.DetectAnomalies(context.Background(), "org-1")

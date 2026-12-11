@@ -513,16 +513,14 @@ func TestSecurityNoisyNeighbor(t *testing.T) {
 			if i%10 == 0 {
 				project = "proj-quiet"
 			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				w := httptest.NewRecorder()
 				body := fmt.Sprintf(`{"project_id":%q,"name":"S","slug":"s"}`, project)
 				srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/environments/", body, project))
 				if project == "proj-quiet" && w.Code >= 300 {
 					quietRefused.Add(1)
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		assert.Zero(t, quietRefused.Load())

@@ -5,6 +5,7 @@ package loadtest
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"runtime"
@@ -417,9 +418,7 @@ func createTimers(t *testing.T, stack *p0Stack, jobID string, due []time.Time, p
 
 	all := make(map[string]time.Time, len(due))
 	for _, r := range results {
-		for id, at := range r {
-			all[id] = at
-		}
+		maps.Copy(all, r)
 	}
 	return all
 }

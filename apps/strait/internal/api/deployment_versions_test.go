@@ -107,12 +107,12 @@ func TestValidCanaryPercent(t *testing.T) {
 		want    bool
 	}{
 		{name: "nil", percent: nil, want: false},
-		{name: "zero", percent: intPtr(0), want: false},
-		{name: "one", percent: intPtr(1), want: true},
-		{name: "fifty", percent: intPtr(50), want: true},
-		{name: "ninety nine", percent: intPtr(99), want: true},
-		{name: "hundred", percent: intPtr(100), want: false},
-		{name: "negative", percent: intPtr(-1), want: false},
+		{name: "zero", percent: new(0), want: false},
+		{name: "one", percent: new(1), want: true},
+		{name: "fifty", percent: new(50), want: true},
+		{name: "ninety nine", percent: new(99), want: true},
+		{name: "hundred", percent: new(100), want: false},
+		{name: "negative", percent: new(-1), want: false},
 	}
 
 	for _, tt := range tests {
@@ -122,10 +122,6 @@ func TestValidCanaryPercent(t *testing.T) {
 			require.Equal(t, tt.want, validCanaryPercent(tt.percent))
 		})
 	}
-}
-
-func intPtr(v int) *int {
-	return &v
 }
 
 func TestCreateDeploymentVersion_CanaryRequiresPercent_BUN064(t *testing.T) {

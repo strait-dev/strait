@@ -314,8 +314,7 @@ func TestExecutor_RunCostRecording(t *testing.T) {
 		exec := newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) { c.RunCostRecorder = rec })
 		exec.recordTerminalRunCost(context.Background(), testJob("", 1, 5), run())
 
-		runCtx, cancelRun := context.WithCancel(context.Background())
-		defer cancelRun()
+		runCtx := t.Context()
 		runDone := make(chan struct{})
 		go func() {
 			defer close(runDone)

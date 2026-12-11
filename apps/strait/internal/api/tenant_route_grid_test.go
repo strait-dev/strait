@@ -346,7 +346,7 @@ func newGridServer(t *testing.T, issuers gridIssuers, credential gridCredential,
 // get as far as their service.
 func gridPath(route string) string {
 	var b strings.Builder
-	for _, segment := range strings.Split(route, "/") {
+	for segment := range strings.SplitSeq(route, "/") {
 		switch {
 		case segment == "":
 			continue

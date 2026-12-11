@@ -124,11 +124,9 @@ func TestTriggerHoldsOneConnection(t *testing.T) {
 		var wg sync.WaitGroup
 		started := time.Now()
 		for i := range triggers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				codes[i] = trigger("")
-			}()
+			})
 		}
 		wg.Wait()
 		for i, code := range codes {
@@ -142,11 +140,9 @@ func TestTriggerHoldsOneConnection(t *testing.T) {
 		codes := make([]int, triggers)
 		var wg sync.WaitGroup
 		for i := range triggers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				codes[i] = trigger("one-connection-key")
-			}()
+			})
 		}
 		wg.Wait()
 		for i, code := range codes {
@@ -203,11 +199,9 @@ func TestTriggersWaitingOnTheBucketRowHoldNoConnection(t *testing.T) {
 	codes := make([]int, triggers)
 	var wg sync.WaitGroup
 	for i := range triggers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			codes[i] = rig.trigger("")
-		}()
+		})
 	}
 
 	t.Run("RUNS-298 the pool has connections to spare while triggers wait on the bucket row", func(t *testing.T) {

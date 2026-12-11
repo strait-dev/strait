@@ -169,9 +169,7 @@ func TestDBAdmissionGate(t *testing.T) {
 		var running, peak atomic.Int32
 		var wg sync.WaitGroup
 		for range 200 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				ticket, verdict := g.acquire(context.Background(), dbAdmissionWrite)
 				if !verdict.Admitted {
 					return
@@ -186,7 +184,7 @@ func TestDBAdmissionGate(t *testing.T) {
 				time.Sleep(200 * time.Microsecond)
 				running.Add(-1)
 				ticket.Release()
-			}()
+			})
 		}
 		wg.Wait()
 
@@ -387,13 +385,11 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 		var wg sync.WaitGroup
 		codes := make(chan int, 3)
 		for range 3 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				w := httptest.NewRecorder()
 				handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/jobs/j/trigger", nil))
 				codes <- w.Code
-			}()
+			})
 		}
 		<-entered
 		<-entered

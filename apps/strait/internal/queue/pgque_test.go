@@ -4016,7 +4016,7 @@ func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 		func() error { return assignStringPtrDest(dest[29], nil) },
 		func() error { return assignStringPtrDest(dest[30], nil) },
 		func() error { return assignStringPtrDest(dest[31], nil) },
-		func() error { return assignStringPtrDest(dest[32], stringPtr(string(domain.ExecutionModeHTTP))) },
+		func() error { return assignStringPtrDest(dest[32], new(string(domain.ExecutionModeHTTP))) },
 		func() error { return assignBoolDest(dest[33], false) },
 		func() error { return assignStringPtrDest(dest[34], nil) },
 		func() error { return assignIntDest(dest[35], run.MaxAttempts) },
@@ -4155,10 +4155,6 @@ func assignBoolDest(dest any, value bool) error {
 	}
 	*ptr = value
 	return nil
-}
-
-func stringPtr(value string) *string {
-	return &value
 }
 
 type pgQueGenerationRows struct {

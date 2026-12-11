@@ -18,8 +18,7 @@ import (
 // sent to the client. A check that deadlocked or timed out on its lock is answered like
 // any other write that lost to a concurrent one.
 func usageAPIError(err error) error {
-	var over *usage.OverLimitError
-	if errors.As(err, &over) {
+	if over, ok := errors.AsType[*usage.OverLimitError](err); ok {
 		limit, current := over.Limit, over.Used
 		body := APIError{
 			Code:    ErrorCodeLimitExceeded,

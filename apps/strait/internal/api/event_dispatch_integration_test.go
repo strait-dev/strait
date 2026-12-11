@@ -51,8 +51,7 @@ func eventDispatchRequestTx(t *testing.T, srv *Server, body DispatchEventRequest
 		require.ErrorAs(t, handlerErr, &statusErr)
 		require.Equal(t, statusErr.GetStatus(), rec.Code, rec.Body.String())
 	}
-	var failed *rawStatusError
-	if errors.As(handlerErr, &failed) {
+	if failed, ok := errors.AsType[*rawStatusError](handlerErr); ok {
 		response, ok := failed.body.(DispatchEventResponse)
 		require.True(t, ok)
 		return response, handlerErr

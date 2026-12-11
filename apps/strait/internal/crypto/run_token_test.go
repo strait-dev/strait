@@ -18,7 +18,7 @@ func TestRunToken(t *testing.T) {
 	t.Parallel()
 	claims := crypto.RunTokenClaims{
 		Attempt: 2, Claim: 9, AssignmentID: "task-1",
-		RegisteredClaims: jwt.RegisteredClaims{Subject: "run-1"},
+		Subject: "run-1",
 	}
 
 	t.Run("ACC-084 the claims signed are the claims read", func(t *testing.T) {

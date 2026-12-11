@@ -264,7 +264,7 @@ func TestRunsRetryRows(t *testing.T) {
 
 		calls := store.statusUpdates()
 		require.Len(t, calls, maxAttempts)
-		for i := 0; i < maxAttempts-1; i++ {
+		for i := range maxAttempts - 1 {
 			assert.Equal(t, domain.RunStateQueued, calls[i].to, "attempt %d is retried", i+1)
 			assert.EqualValues(t, i+2, calls[i].fields["attempt"])
 		}

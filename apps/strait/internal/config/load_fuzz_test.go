@@ -22,8 +22,7 @@ func hostileValues() []string {
 func stringEnvNames() []string {
 	var names []string
 	t := reflect.TypeFor[Config]()
-	for i := range t.NumField() {
-		f := t.Field(i)
+	for f := range t.Fields() {
 		if f.Type.Kind() == reflect.String && f.Tag.Get("env") != "" && f.Tag.Get("default") == "" {
 			names = append(names, f.Tag.Get("env"))
 		}
@@ -56,11 +55,11 @@ func TestCFG039HostileValuesInEveryStringFieldNeverPanicValidate(t *testing.T) {
 	for _, value := range append(hostileValues(), "nul\x00byte", "\x00") {
 		cfg := Config{}
 		v := reflect.ValueOf(&cfg).Elem()
-		for i := range v.NumField() {
-			if v.Field(i).Kind() == reflect.String {
-				v.Field(i).SetString(value)
-			} else if v.Field(i).Kind() == reflect.Slice {
-				v.Field(i).Set(reflect.ValueOf([]string{value}))
+		for _, field := range v.Fields() {
+			if field.Kind() == reflect.String {
+				field.SetString(value)
+			} else if field.Kind() == reflect.Slice {
+				field.Set(reflect.ValueOf([]string{value}))
 			}
 		}
 		_ = cfg.Validate()

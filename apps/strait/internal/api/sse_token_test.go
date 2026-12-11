@@ -210,12 +210,10 @@ func TestParseSSEToken_Valid_ACC093(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:    sseTokenIssuer,
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ProjectID: "proj-1",
 		Scopes:    []string{domain.ScopeRunsRead},
 	}
@@ -251,12 +249,10 @@ func TestParseSSEToken_Expired(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now().Add(-6 * time.Minute)),
-		},
+		Issuer:    sseTokenIssuer,
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now().Add(-6 * time.Minute)),
 		ProjectID: "proj-1",
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -281,12 +277,10 @@ func TestParseSSEToken_WrongIssuer(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "wrong-issuer",
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:    "wrong-issuer",
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ProjectID: "proj-1",
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -311,11 +305,9 @@ func TestParseSSEToken_WrongKey(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-		},
+		Issuer:    sseTokenIssuer,
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
 		ProjectID: "proj-1",
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -361,12 +353,10 @@ func TestSSETokenAuth_ShortLivedJWT_BypassesAPIKeyAuth(t *testing.T) {
 
 	// Create a valid SSE token.
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:    sseTokenIssuer,
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ProjectID: "proj-1",
 		Scopes:    []string{domain.ScopeJobsRead},
 	}
@@ -400,12 +390,10 @@ func TestSSETokenAuth_ProjectActivityStreamBypassesAPIKeyAuth(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:    sseTokenIssuer,
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ProjectID: "proj-1",
 		Scopes: []string{
 			domain.ScopeJobsRead,
@@ -441,12 +429,10 @@ func TestSSETokenAuth_RestoresEnvironmentScope(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:        sseTokenIssuer,
+		Subject:       "proj-1",
+		ExpiresAt:     jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:      jwt.NewNumericDate(time.Now()),
 		ProjectID:     "proj-1",
 		EnvironmentID: "env-prod",
 		Scopes:        []string{domain.ScopeJobsRead},

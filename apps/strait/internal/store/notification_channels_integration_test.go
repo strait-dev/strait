@@ -396,7 +396,7 @@ func TestCreateNotificationDelivery_DedupeKeySkipsDuplicate(t *testing.T) {
 	}
 	require.NoError(t, q.CreateNotificationChannel(ctx, ch))
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		d := &domain.NotificationDelivery{
 			ChannelID:   ch.ID,
 			ProjectID:   projectID,

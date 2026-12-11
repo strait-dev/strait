@@ -432,8 +432,7 @@ func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req Upd
 		if errors.Is(err, store.ErrJobNotFound) {
 			return huma.Error404NotFound("job not found")
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
+		if _, ok := errors.AsType[huma.StatusError](err); ok {
 			return err
 		}
 		return internalError("failed to update job", err)

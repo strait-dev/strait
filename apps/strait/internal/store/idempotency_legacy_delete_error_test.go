@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,12 +102,7 @@ func (d *idempotencyDeleteErrTx) attemptedRetryInsertAfterDelete() bool {
 }
 
 func (d *idempotencyDeleteErrTx) hasCall(name string) bool {
-	for _, call := range d.calls {
-		if call == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(d.calls, name)
 }
 
 // TestTryAcquireIdempotencyKeyLegacy_DeletePropagatesError verifies the

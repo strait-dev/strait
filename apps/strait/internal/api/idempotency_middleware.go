@@ -274,8 +274,7 @@ func (s *Server) idempotencyMiddleware(next http.Handler) http.Handler {
 
 		body, err := s.bufferRequestBody(w, r)
 		if err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
+			if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
 				respondError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes", tooLarge.Limit))
 				return
 			}

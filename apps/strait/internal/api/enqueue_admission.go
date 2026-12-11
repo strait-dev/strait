@@ -97,8 +97,7 @@ func (s *Server) admitEnqueueBeforeTx(w http.ResponseWriter, r *http.Request, pr
 		return queue.WithAdmittedEnqueue(ctx, projectID, 1), true
 	}
 	if apiErr := enqueueAPIError(err); apiErr != nil {
-		var typed *typedAPIError
-		if errors.As(apiErr, &typed) {
+		if typed, ok := errors.AsType[*typedAPIError](apiErr); ok {
 			s.recordEnqueueAdmission(ctx, "throttled")
 			for key, value := range typed.headers {
 				w.Header().Set(key, value)

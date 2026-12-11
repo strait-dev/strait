@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -26,9 +27,7 @@ func newTimeoutPool(t *testing.T, maxConns int32, params map[string]string) *pgx
 	require.NoError(t, err)
 	cfg.MaxConns = maxConns
 	cfg.MinConns = 0
-	for k, v := range params {
-		cfg.ConnConfig.RuntimeParams[k] = v
-	}
+	maps.Copy(cfg.ConnConfig.RuntimeParams, params)
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
@@ -80,13 +79,11 @@ func TestDB040PoolExhaustedByLongTransactions(t *testing.T) {
 		var wg sync.WaitGroup
 		results := make(chan error, waiters)
 		for range waiters {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				waiting, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 				defer cancel()
 				results <- store.WithTx(waiting, pool, func(*store.Queries) error { return nil })
-			}()
+			})
 		}
 		done := make(chan struct{})
 		go func() { wg.Wait(); close(done) }()
@@ -187,9 +184,7 @@ func TestDB077ServerRestartUnderLoad(t *testing.T) {
 		errs := make(chan error, inFlight)
 		started.Add(inFlight)
 		for range inFlight {
-			finished.Add(1)
-			go func() {
-				defer finished.Done()
+			finished.Go(func() {
 				conn, err := pool.Acquire(ctx)
 				if err != nil {
 					started.Done()
@@ -200,7 +195,7 @@ func TestDB077ServerRestartUnderLoad(t *testing.T) {
 				started.Done()
 				_, err = conn.Exec(ctx, `SELECT pg_sleep(30)`)
 				errs <- err
-			}()
+			})
 		}
 		started.Wait()
 		require.Eventually(t, func() bool {

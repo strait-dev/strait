@@ -188,12 +188,10 @@ func signTokenWithAttempt(t *testing.T, key, subject string, expiry time.Time, a
 		Attempt:      attempt,
 		Claim:        testTokenClaim,
 		AssignmentID: assignmentID,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "strait:run-token",
-			Subject:   subject,
-			ExpiresAt: jwt.NewNumericDate(expiry),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:       "strait:run-token",
+		Subject:      subject,
+		ExpiresAt:    jwt.NewNumericDate(expiry),
+		IssuedAt:     jwt.NewNumericDate(time.Now()),
 	})
 	signed, err := token.SignedString([]byte(key))
 	require.NoError(t, err)
@@ -423,14 +421,12 @@ func TestRunTokenAuth_BadIssuerDoesNotWriteAudit(t *testing.T) {
 	closeOnCleanup(t, srv)
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, runTokenClaims{
-		Attempt: 1,
-		Claim:   testTokenClaim,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "strait:sse",
-			Subject:   "run-issuer-audit",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Attempt:   1,
+		Claim:     testTokenClaim,
+		Issuer:    "strait:sse",
+		Subject:   "run-issuer-audit",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 	})
 	signed, err := token.SignedString([]byte(testSigningKey))
 	require.NoError(t, err)

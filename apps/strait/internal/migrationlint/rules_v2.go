@@ -251,7 +251,7 @@ func statementFindings(text string, created, tenants map[string]bool, indexMarke
 		}
 	}
 	// A DO block holds several statements, each of which may alter a table.
-	for _, part := range strings.Split(text, ";") {
+	for part := range strings.SplitSeq(text, ";") {
 		m := v2AlterTableRE.FindStringSubmatch(strings.TrimSpace(part))
 		if m == nil {
 			continue

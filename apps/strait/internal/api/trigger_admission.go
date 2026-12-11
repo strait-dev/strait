@@ -95,8 +95,7 @@ func (s *Server) triggerLimitAPIError(err error, fallback string) error {
 }
 
 func triggerLimitAPIErrorWithDatabaseAdmission(err error, fallback string, databaseAdmission429Enabled bool) error {
-	var statusErr huma.StatusError
-	if errors.As(err, &statusErr) {
+	if _, ok := errors.AsType[huma.StatusError](err); ok {
 		return err
 	}
 	switch {

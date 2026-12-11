@@ -140,12 +140,10 @@ func TestBackpressure_LocalLeaseSerializesConcurrentRefill(t *testing.T) {
 	errs := make(chan error, consumers)
 	var wg sync.WaitGroup
 	for range consumers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			errs <- b.TryConsume(ctx, "project-refill")
-		}()
+		})
 	}
 
 	close(start)

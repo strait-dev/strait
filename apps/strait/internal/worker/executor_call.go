@@ -74,8 +74,7 @@ func (m meteredTarget) Send(ctx context.Context, payload []byte, opts dispatch.O
 }
 
 func (e *Executor) recordHTTPCall(ctx context.Context, result dispatch.Result, err error) {
-	var setupErr *dispatch.SetupError
-	if errors.As(err, &setupErr) {
+	if _, ok := errors.AsType[*dispatch.SetupError](err); ok {
 		return
 	}
 	if result.StatusCode == 0 {

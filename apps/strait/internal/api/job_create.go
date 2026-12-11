@@ -205,8 +205,7 @@ func (s *Server) insertJob(ctx context.Context, job *domain.Job, failed string) 
 		if errors.Is(err, store.ErrJobSlugConflict) {
 			return huma.Error409Conflict(err.Error())
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
+		if _, ok := errors.AsType[huma.StatusError](err); ok {
 			return err
 		}
 		return internalError(failed, err)

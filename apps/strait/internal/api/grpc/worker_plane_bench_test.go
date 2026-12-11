@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
-	"sort"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -140,15 +140,13 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 	// STRAIT_PLANE_AUDIT_GROUP=off leaves the group commit of lifecycle audit events stopped, so
 	// every connect appends its own entry, as before the group commit existed.
 	if os.Getenv("STRAIT_PLANE_AUDIT_GROUP") != "off" {
-		loops.Add(1)
-		go func() { defer loops.Done(); srv.audit.run(ctx) }()
+		loops.Go(func() { ; srv.audit.run(ctx) })
 	}
 	lc := net.ListenConfig{}
 	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 	require.NoError(b, err)
 	var served sync.WaitGroup
-	served.Add(1)
-	go func() { defer served.Done(); _ = srv.gs.Serve(ln) }()
+	served.Go(func() { ; _ = srv.gs.Serve(ln) })
 
 	conns := make([]*grpc.ClientConn, planeClientConns)
 	for i := range conns {
@@ -178,9 +176,7 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 	var connecting sync.WaitGroup
 	for i := range streams {
 		slots <- struct{}{}
-		connecting.Add(1)
-		go func() {
-			defer connecting.Done()
+		connecting.Go(func() {
 			defer func() { <-slots }()
 			project := projects[i/planeStreamsPerProject]
 			began := time.Now()
@@ -192,7 +188,7 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 			connectMu.Lock()
 			connectLatencies = append(connectLatencies, time.Since(began))
 			connectMu.Unlock()
-		}()
+		})
 	}
 	connecting.Wait()
 	require.Zero(b, connectErrors.Load(), "worker streams that did not register: %v", firstConnectError.Load())
@@ -238,7 +234,7 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 
 	dbTrips.Report(b, b.N)
 	b.ReportMetric(float64(redisTrips.roundTrips.Load())/float64(b.N), "redis-rt/op")
-	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
+	slices.Sort(latencies)
 	if len(latencies) > 0 {
 		b.ReportMetric(float64(latencies[len(latencies)/2].Microseconds())/1000, "p50-ms")
 		b.ReportMetric(float64(latencies[len(latencies)*99/100].Microseconds())/1000, "p99-ms")
@@ -246,7 +242,7 @@ func benchmarkWorkerPlane(b *testing.B, streams int) {
 	b.ReportMetric(float64(heapAfter-heapBefore)/float64(streams), "heap-B/stream")
 	b.ReportMetric(float64(goroutinesAfter-goroutinesBefore)/float64(streams), "goroutines/stream")
 	b.ReportMetric(float64(connectTime.Microseconds())/float64(streams), "connect-us/stream")
-	sort.Slice(connectLatencies, func(i, j int) bool { return connectLatencies[i] < connectLatencies[j] })
+	slices.Sort(connectLatencies)
 	if len(connectLatencies) > 0 {
 		b.ReportMetric(float64(connectLatencies[len(connectLatencies)/2].Microseconds())/1000, "connect-p50-ms")
 		b.ReportMetric(float64(connectLatencies[len(connectLatencies)*99/100].Microseconds())/1000, "connect-p99-ms")

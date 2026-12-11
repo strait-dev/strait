@@ -82,8 +82,7 @@ func secSecretsStoredFields(t *testing.T) []string {
 			return
 		}
 		seen[rt] = true
-		for i := range rt.NumField() {
-			f := rt.Field(i)
+		for f := range rt.Fields() {
 			hidden := f.Tag.Get("json") == "-"
 			bytesOrString := f.Type.Kind() == reflect.String || f.Type == reflect.TypeFor[[]byte]() || f.Type == reflect.TypeFor[map[string]string]() ||
 				f.Type == reflect.TypeFor[domain.SecretValue]()
@@ -96,13 +95,12 @@ func secSecretsStoredFields(t *testing.T) []string {
 		}
 	}
 	mt := reflect.TypeFor[APIStoreMock]()
-	for i := range mt.NumField() {
-		f := mt.Field(i)
+	for f := range mt.Fields() {
 		if f.Type.Kind() != reflect.Func {
 			continue
 		}
-		for j := range f.Type.NumOut() {
-			walk(f.Type.Out(j))
+		for out := range f.Type.Outs() {
+			walk(out)
 		}
 	}
 	// Environment variable values are secrets whatever the variable is named.
@@ -378,7 +376,7 @@ func secFillDeep(v reflect.Value, depth int) {
 				f.SetString(canary)
 				// A closed set such as a run state refuses to print any other
 				// text, so it can carry no secret and stays empty.
-				if m, ok := f.Interface().(encoding.TextMarshaler); ok {
+				if m, ok := reflect.TypeAssert[encoding.TextMarshaler](f); ok {
 					if _, err := m.MarshalText(); err != nil {
 						f.SetZero()
 					}

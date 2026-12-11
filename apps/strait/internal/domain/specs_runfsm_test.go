@@ -183,7 +183,7 @@ func TestSpecsUseOneRunFSM(t *testing.T) {
 
 			extended := map[string]bool{}
 			for _, m := range tlaExtends.FindAllStringSubmatch(src, -1) {
-				for _, name := range strings.Split(m[1], ",") {
+				for name := range strings.SplitSeq(m[1], ",") {
 					extended[strings.TrimSpace(name)] = true
 				}
 			}

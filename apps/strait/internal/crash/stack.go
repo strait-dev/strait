@@ -252,9 +252,7 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	default:
 		tb.Fatalf("crash harness: %s=%q is not \"short\" or %q", LeaseEnv, lease, leaseProduction)
 	}
-	for k, v := range cfg.Env {
-		base[k] = v
-	}
+	maps.Copy(base, cfg.Env)
 	for _, spec := range specs {
 		if _, dup := s.byName[spec.Name]; dup || spec.Name == "" {
 			tb.Fatalf("crash harness: process name %q is empty or repeated", spec.Name)

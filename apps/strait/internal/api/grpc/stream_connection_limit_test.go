@@ -122,15 +122,13 @@ func TestReserveWorkerConnection(t *testing.T) {
 		var wg sync.WaitGroup
 		var ok, refused atomic.Int32
 		for range 20 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				if _, _, err := s.reserveWorkerConnection(ctx, "proj-1"); err != nil {
 					refused.Add(1)
 					return
 				}
 				ok.Add(1)
-			}()
+			})
 		}
 		wg.Wait()
 

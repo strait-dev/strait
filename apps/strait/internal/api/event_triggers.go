@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"strait/internal/domain"
@@ -558,12 +559,7 @@ func jsonValuesEqual(a, b any) bool {
 }
 
 func payloadHasJSONWhitespace(payload []byte) bool {
-	for _, c := range payload {
-		if isJSONWhitespace(c) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(payload, isJSONWhitespace)
 }
 
 func payloadsEqualIgnoringJSONWhitespace(a, b []byte) bool {

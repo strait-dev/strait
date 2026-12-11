@@ -82,7 +82,7 @@ func writeTree(t *testing.T, files map[string]string) string {
 	}
 	for file, content := range files {
 		write(file, content)
-		for _, line := range strings.Split(content, "\n") {
+		for line := range strings.SplitSeq(content, "\n") {
 			_, quoted, ok := strings.Cut(line, `_ "`+modulePath+"/")
 			if !ok {
 				continue
@@ -132,7 +132,7 @@ func lint(t *testing.T, root string, linters string) (string, bool) {
 // and contains every fragment.
 func requireLintFinding(t *testing.T, output, file, rule string, fragments ...string) {
 	t.Helper()
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if !strings.Contains(line, file+":") || !strings.Contains(line, "list '"+rule+"'") {
 			continue
 		}

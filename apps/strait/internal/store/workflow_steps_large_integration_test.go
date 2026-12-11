@@ -32,7 +32,7 @@ func TestIntegration_ListStepsByWorkflow_ReturnsMoreThanFiveHundredSteps(t *test
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
 
 	const stepCount = 501
-	for i := 0; i < stepCount; i++ {
+	for i := range stepCount {
 		stepRef := fmt.Sprintf("step-%03d", i)
 		testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
 			JobID:   &job.ID,

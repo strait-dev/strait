@@ -214,8 +214,7 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 		if errors.Is(err, store.ErrWorkflowSlugConflict) {
 			return nil, workflowSlugConflict(wf.Slug)
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
+		if _, ok := errors.AsType[huma.StatusError](err); ok {
 			return nil, err
 		}
 		return nil, internalError("failed to create workflow", err)
@@ -564,8 +563,7 @@ func (s *Server) persistWorkflowUpdate(ctx context.Context, state *updateWorkflo
 		if errors.Is(err, store.ErrWorkflowSlugConflict) {
 			return workflowSlugConflict(wf.Slug)
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
+		if _, ok := errors.AsType[huma.StatusError](err); ok {
 			return err
 		}
 		return internalError("failed to update workflow", err)
@@ -1105,8 +1103,7 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 		if errors.Is(err, store.ErrWorkflowSlugConflict) {
 			return nil, workflowSlugConflict(newSlug)
 		}
-		var statusErr huma.StatusError
-		if errors.As(err, &statusErr) {
+		if _, ok := errors.AsType[huma.StatusError](err); ok {
 			return nil, err
 		}
 		return nil, internalError("failed to clone workflow", err)

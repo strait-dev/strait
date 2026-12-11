@@ -363,9 +363,7 @@ func TestAuthHint_WrongGuessNeverApplies(t *testing.T) {
 		var wg sync.WaitGroup
 		got := make([]string, 40)
 		for i := range got {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				raw, want := a.raw, "7000"
 				if i%2 == 1 {
 					raw, want = b.raw, "3000"
@@ -376,7 +374,7 @@ func TestAuthHint_WrongGuessNeverApplies(t *testing.T) {
 				} else {
 					got[i] = "wrong " + strconv.Itoa(rec.Code) + " " + limitOf(t, rec) + " want " + want
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		for i, g := range got {
@@ -547,9 +545,7 @@ func TestKeyProjectHints(t *testing.T) {
 		hints := newKeyProjectHints(16)
 		var wg sync.WaitGroup
 		for i := range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				for j := range 500 {
 					key := "h" + strconv.Itoa((i*31+j)%40)
 					hints.set(key, "p")
@@ -558,7 +554,7 @@ func TestKeyProjectHints(t *testing.T) {
 						hints.forget(key)
 					}
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		assert.LessOrEqual(t, hints.len(), 16)

@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"strings"
 
@@ -37,9 +38,7 @@ func (n *DeliveryWorker) processIndividual(ctx context.Context, deliveries []dom
 // claimed holds the rows taken and not yet written back.
 func claimRows(rows []domain.WebhookDelivery, claim domain.WebhookClaim, claimed map[string]bool) []domain.WebhookDelivery {
 	held := make(map[string]int, len(claim.InFlight))
-	for host, count := range claim.InFlight {
-		held[host] = count
-	}
+	maps.Copy(held, claim.InFlight)
 	var taken []domain.WebhookDelivery
 	// pass takes the oldest rows that allowed admits, up to total in all.
 	pass := func(total int, allowed func(host string) bool) {

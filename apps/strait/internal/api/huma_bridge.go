@@ -59,8 +59,7 @@ func TypedHandler[I any, O any](s *Server, status int, handler func(ctx context.
 		}
 		if hasBodyField(&input) {
 			if err := decodeBody(s, r, &input); err != nil {
-				var tooLarge *http.MaxBytesError
-				if errors.As(err, &tooLarge) {
+				if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
 					respondError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes", tooLarge.Limit))
 					return
 				}
@@ -308,8 +307,8 @@ func stripNullBytesFromStruct(v reflect.Value) {
 	}
 	switch v.Kind() {
 	case reflect.Struct:
-		for i := range v.NumField() { //nolint:modernize // Fields() returns StructField not Value
-			stripNullBytesFromStruct(v.Field(i))
+		for _, field := range v.Fields() {
+			stripNullBytesFromStruct(field)
 		}
 	case reflect.Slice, reflect.Array:
 		for i := range v.Len() {
@@ -380,14 +379,12 @@ func extractBodyField(output any) any {
 }
 
 func writeTypedError(w http.ResponseWriter, r *http.Request, err error) {
-	var internal *internalServerError
-	if errors.As(err, &internal) {
+	if internal, ok := errors.AsType[*internalServerError](err); ok {
 		writeAnswer(w, r, answerOf(err), internal.Error())
 		return
 	}
 	// Raw JSON status errors carry the whole body (SDK handlers).
-	var rse *rawStatusError
-	if errors.As(err, &rse) {
+	if rse, ok := errors.AsType[*rawStatusError](err); ok {
 		respondJSON(w, rse.status, rse.body)
 		return
 	}
@@ -436,7 +433,7 @@ func (e *rawStatusError) GetStatus() int {
 func newRequestValidator() *validator.Validate {
 	v := validator.New(validator.WithRequiredStructEnabled())
 	v.RegisterTagNameFunc(func(fld reflect.StructField) string {
-		name := strings.SplitN(fld.Tag.Get("json"), ",", 2)[0]
+		name, _, _ := strings.Cut(fld.Tag.Get("json"), ",")
 		if name == "" || name == "-" {
 			return fld.Name
 		}
@@ -450,8 +447,7 @@ func newRequestValidator() *validator.Validate {
 // with the canonical validation_failed code; non-validation errors fall back
 // to 400 bad_request.
 func newValidationError(err error) error {
-	var ve validator.ValidationErrors
-	if errors.As(err, &ve) {
+	if ve, ok := errors.AsType[validator.ValidationErrors](err); ok {
 		messages := make([]string, 0, len(ve))
 		for _, fe := range ve {
 			messages = append(messages, fmt.Sprintf("%s: failed on '%s'", fe.Field(), fe.Tag()))

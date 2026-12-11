@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	straitcache "strait/internal/cache"
@@ -135,9 +136,7 @@ func cloneAPIJob(job *domain.Job) *domain.Job {
 	}
 	if job.Tags != nil {
 		clone.Tags = make(map[string]string, len(job.Tags))
-		for k, v := range job.Tags {
-			clone.Tags[k] = v
-		}
+		maps.Copy(clone.Tags, job.Tags)
 	}
 	clone.RetryPolicy = domain.CloneRetryPolicy(job.RetryPolicy)
 	if job.RetryDelaysSecs != nil {
@@ -145,9 +144,7 @@ func cloneAPIJob(job *domain.Job) *domain.Job {
 	}
 	if job.DefaultRunMetadata != nil {
 		clone.DefaultRunMetadata = make(map[string]string, len(job.DefaultRunMetadata))
-		for k, v := range job.DefaultRunMetadata {
-			clone.DefaultRunMetadata[k] = v
-		}
+		maps.Copy(clone.DefaultRunMetadata, job.DefaultRunMetadata)
 	}
 	if job.ResultSchema != nil {
 		clone.ResultSchema = append([]byte(nil), job.ResultSchema...)

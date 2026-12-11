@@ -107,7 +107,7 @@ func selectScenarios(only string) ([]scenario, error) {
 		return all, nil
 	}
 	var picked []scenario
-	for _, name := range strings.Split(only, ",") {
+	for name := range strings.SplitSeq(only, ",") {
 		found := false
 		for _, s := range all {
 			if s.Name == strings.TrimSpace(name) {

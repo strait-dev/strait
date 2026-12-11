@@ -212,7 +212,7 @@ func TestPoolBackpressureSampler_StopIsIdempotent(t *testing.T) {
 func waitForEmptyAcquireCountReads(t *testing.T, ch <-chan struct{}, want int) {
 	t.Helper()
 	timeout := time.After(time.Second)
-	for got := 0; got < want; got++ {
+	for got := range want {
 		select {
 		case <-ch:
 		case <-timeout:

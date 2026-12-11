@@ -116,8 +116,7 @@ func (c *cell) jobLoadSeen(targets []target, obs seen) stepFunc {
 
 // codeOf is the status code a failed call carries, "0" for a transport error.
 func codeOf(err error) string {
-	var refused *statusError
-	if errors.As(err, &refused) {
+	if refused, ok := errors.AsType[*statusError](err); ok {
 		return fmt.Sprintf("%d", refused.Status)
 	}
 	return "0"

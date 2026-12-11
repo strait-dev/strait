@@ -310,12 +310,10 @@ func TestDB065ConcurrentMigrators(t *testing.T) {
 			results := make(chan error, 2)
 			var wg sync.WaitGroup
 			for range 2 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					<-start
 					results <- store.RunMigrations(context.Background(), migrationOptions(connStr, store.MigrationModeAuto, src))
-				}()
+				})
 			}
 			close(start)
 			wg.Wait()
@@ -366,11 +364,9 @@ func TestDB065RunnerWaitsForAVersionBeingApplied(t *testing.T) {
 	done := make(chan error, 1)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		done <- store.RunMigrations(ctx, opts)
-	}()
+	})
 	require.Eventually(t, func() bool { return waiting("relation") }, 10*time.Second, 10*time.Millisecond)
 	_, err = tx.Exec(ctx, `SELECT pg_advisory_lock($1)`, lockID)
 	require.NoError(t, err)

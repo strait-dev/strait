@@ -19,7 +19,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
@@ -699,10 +698,10 @@ func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, 
 		return nil, errNoRunTokenKey
 	}
 	signed, err := straitcrypto.SignRunToken(d.jwtSigningKey, straitcrypto.RunTokenClaims{
-		Attempt:          attempt,
-		Claim:            run.ClaimGeneration,
-		AssignmentID:     assignmentID,
-		RegisteredClaims: jwt.RegisteredClaims{Subject: run.ID},
+		Attempt:      attempt,
+		Claim:        run.ClaimGeneration,
+		AssignmentID: assignmentID,
+		Subject:      run.ID,
 	}, domain.RunTokenExpiry(run, job.TimeoutSecs, time.Now()))
 	if err != nil {
 		// Do not dispatch a worker task with an empty run token: every SDK
