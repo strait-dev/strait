@@ -4,6 +4,7 @@ package crash
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -39,7 +40,7 @@ type SharedKillPlan struct {
 // self-kills per point. It runs in the caller's goroutine and polls.
 func RunSharedKills(ctx context.Context, plan SharedKillPlan) (KillStats, error) {
 	if plan.Kills <= 0 || plan.BlockLen <= 0 || len(plan.Targets) == 0 || len(plan.Points) == 0 {
-		return KillStats{}, fmt.Errorf("shared kill plan needs kills > 0, a block length, targets, and points")
+		return KillStats{}, errors.New("shared kill plan needs kills > 0, a block length, targets, and points")
 	}
 	l := newScheduledLoop(ctx, ScheduledKillPlan{
 		Kills: plan.Kills, Targets: plan.Targets, Seed: plan.Seed, PointTimeout: plan.PointTimeout,

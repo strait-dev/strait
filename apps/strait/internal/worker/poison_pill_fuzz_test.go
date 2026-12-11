@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -353,8 +352,8 @@ func isValidInt(s string) bool {
 func FuzzErrorHashCollisions(f *testing.F) {
 	f.Add("error 1", "error 2")
 	f.Add("same", "same")
-	f.Add(fmt.Sprintf("endpoint returned 500: %s", strings.Repeat("x", 200)),
-		fmt.Sprintf("endpoint returned 500: %s", strings.Repeat("y", 200)))
+	f.Add("endpoint returned 500: "+strings.Repeat("x", 200),
+		"endpoint returned 500: "+strings.Repeat("y", 200))
 
 	seen := make(map[string]string) // hash -> first input that produced it
 	var collisions int

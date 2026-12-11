@@ -297,7 +297,7 @@ func (q *PostgresRunWriter) EnqueueBatch(ctx context.Context, runs []*domain.Job
 func insertRunBatch(ctx context.Context, db store.DBTX, runs []*domain.JobRun, inserts []store.RunInsert) (int64, error) {
 	sender, ok := db.(batchSender)
 	if !ok {
-		return 0, fmt.Errorf("enqueue batch: underlying db does not support batches")
+		return 0, errors.New("enqueue batch: underlying db does not support batches")
 	}
 
 	var batch pgx.Batch

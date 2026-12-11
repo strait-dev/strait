@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -680,7 +681,7 @@ func (q *PgQueQueue) recordReadyEmitBatch(ctx context.Context, db store.DBTX, ru
 		return nil
 	}
 	if len(runIDs) != len(readyGenerations) {
-		return fmt.Errorf("pgque record ready emits: mismatched id/generation counts")
+		return errors.New("pgque record ready emits: mismatched id/generation counts")
 	}
 	if _, err := db.Exec(ctx, `
 		INSERT INTO strait_pgque_ready_events (run_id, ready_generation)

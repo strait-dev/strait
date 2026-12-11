@@ -347,7 +347,7 @@ func (n *QueueNotifier) listenLoop(ctx context.Context) (connected bool, err err
 		_ = conn.Close(closeCtx)
 	}()
 
-	listenSQL := fmt.Sprintf("LISTEN %s", n.channel)
+	listenSQL := "LISTEN " + n.channel
 	if _, err := conn.Exec(setupCtx, listenSQL); err != nil {
 		return false, fmt.Errorf("listen on %s: %w", n.channel, err)
 	}

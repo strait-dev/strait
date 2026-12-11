@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -219,7 +220,7 @@ func (p *Process) Start(ctx context.Context) error {
 	maps.Copy(env, p.spec.Env)
 	maps.Copy(env, p.extraEnv)
 	p.mu.Unlock()
-	env["PORT"] = fmt.Sprint(p.port)
+	env["PORT"] = strconv.Itoa(p.port)
 	cmd.Env = os.Environ()
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)

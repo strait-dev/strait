@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -276,7 +277,7 @@ func TestMaybeTriggerOnFailure_JobEnqueueError_NoPanic(t *testing.T) {
 			"proj-1/handler": {ID: "job-h"},
 		},
 	}
-	enqueuer := &mockJobEnqueuer{err: fmt.Errorf("queue full")}
+	enqueuer := &mockJobEnqueuer{err: errors.New("queue full")}
 	oct := NewOnCompleteTrigger(nil, nil, jobLookup, enqueuer, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateDeadLetter}

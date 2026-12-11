@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -604,7 +603,7 @@ func TestMetricValue(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(fmt.Sprintf("metric_%s", tt.metric), func(t *testing.T) {
+		t.Run("metric_"+tt.metric, func(t *testing.T) {
 			t.Parallel()
 			got := metricValue(tt.metric, stats)
 			assert.InDelta(t, tt.

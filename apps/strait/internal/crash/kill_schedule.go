@@ -4,6 +4,7 @@ package crash
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -113,7 +114,7 @@ func killSchedule(order []string, points map[string][]crashpoint.Point, blockLen
 // starts no goroutines.
 func RunScheduledKills(ctx context.Context, plan ScheduledKillPlan) (KillStats, error) {
 	if plan.Kills <= 0 || len(plan.Targets) == 0 {
-		return KillStats{}, fmt.Errorf("kill plan needs kills > 0 and at least one target")
+		return KillStats{}, errors.New("kill plan needs kills > 0 and at least one target")
 	}
 	l := newScheduledLoop(ctx, plan)
 	return l.run()

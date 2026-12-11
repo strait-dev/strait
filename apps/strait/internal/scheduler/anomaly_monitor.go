@@ -301,7 +301,7 @@ func NewRedisCooldown(client RedisCooldownClient, ttl time.Duration) *RedisCoold
 }
 
 func cooldownKey(orgID string) string {
-	return fmt.Sprintf("strait:anomaly_cooldown:%s", orgID)
+	return "strait:anomaly_cooldown:" + orgID
 }
 
 func (r *RedisCooldown) InCooldown(ctx context.Context, orgID string) (bool, error) {

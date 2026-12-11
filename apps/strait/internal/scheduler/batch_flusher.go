@@ -180,7 +180,7 @@ func invalidBatchPayloadItemError(items []domain.BatchBufferItem) error {
 			return fmt.Errorf("batch payload item %s: invalid JSON", item.ID)
 		}
 	}
-	return fmt.Errorf("batch payload: invalid JSON")
+	return errors.New("batch payload: invalid JSON")
 }
 
 func batchIdempotencyKey(batch store.FlushableBatch, items []domain.BatchBufferItem) string {

@@ -2,8 +2,10 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -643,7 +645,7 @@ func TestPoisonPill_EmptyErrorString(t *testing.T) {
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", PoisonPillThreshold: new(3)}
 	policy := executionPolicy{maxAttempts: 10, timeoutSecs: 30}
 	// Use a fmt error that produces empty Error() string
-	exec.handleFailure(context.Background(), run, job, policy, fmt.Errorf(""), nil)
+	exec.handleFailure(context.Background(), run, job, policy, errors.New(""), nil)
 
 	calls := st.statusUpdates()
 	last := calls[len(calls)-1]
@@ -1085,7 +1087,7 @@ func TestPoisonPill_Integration_VaryingEndpointBodiesCannotBypassThreshold(t *te
 		// Update meta for next iteration
 		meta, _ = last.fields["metadata"].(map[string]string)
 		require.Equal(t,
-			fmt.Sprintf("%d", i), meta["_error_hash_count"])
+			strconv.Itoa(i), meta["_error_hash_count"])
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -328,7 +329,7 @@ func TestOnComplete_ConcurrentCompletionTrigger(t *testing.T) {
 				ID:        fmt.Sprintf("run-%d", i),
 				Status:    domain.RunStateCompleted,
 			}
-			oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{"idx":`+fmt.Sprintf("%d", i)+`}`))
+			oct.MaybeTrigger(context.Background(), run, job, json.RawMessage(`{"idx":`+strconv.Itoa(i)+`}`))
 		})
 	}
 	wg.Wait()

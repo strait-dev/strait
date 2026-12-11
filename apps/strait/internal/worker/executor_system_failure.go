@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -23,7 +22,7 @@ func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, 
 		e.applyWorkerSentryScope(scope, run, map[string]any{"failure_reason": string(domain.FailureReasonSystemError)})
 		scope.SetLevel(sentry.LevelError)
 		scope.SetFingerprint([]string{"system_failure", reason})
-		sentry.CaptureMessage(fmt.Sprintf("system failure: %s", reason))
+		sentry.CaptureMessage("system failure: " + reason)
 	})
 
 	transition := newSystemFailureTransition(run, reason, time.Now())

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -137,7 +138,7 @@ func TestClassifyError_ContextCanceledAdversarial(t *testing.T) {
 // TestClassifyError_ConnectionRefused verifies that connection refused errors mean unreachable.
 func TestClassifyError_ConnectionRefused(t *testing.T) {
 	t.Parallel()
-	err := fmt.Errorf("dial tcp 127.0.0.1:8080: connection refused")
+	err := errors.New("dial tcp 127.0.0.1:8080: connection refused")
 	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
@@ -149,7 +150,7 @@ func TestClassifyError_ConnectionRefused(t *testing.T) {
 // TestClassifyError_OOM verifies RUNS-114: out of memory is never retried.
 func TestClassifyError_OOM(t *testing.T) {
 	t.Parallel()
-	err := fmt.Errorf("process killed: out of memory")
+	err := errors.New("process killed: out of memory")
 	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
@@ -160,7 +161,7 @@ func TestClassifyError_OOM(t *testing.T) {
 // TestClassifyError_BudgetExceeded verifies RUNS-114: a spent budget is never retried.
 func TestClassifyError_BudgetExceeded(t *testing.T) {
 	t.Parallel()
-	err := fmt.Errorf("operation failed: budget exceeded for project xyz")
+	err := errors.New("operation failed: budget exceeded for project xyz")
 	got := runFailureReason(err)
 	require.Equal(t,
 		domain.
@@ -221,13 +222,13 @@ func TestFallbackWorthTrying_Errors(t *testing.T) {
 		{name: "nil", err: nil, want: false},
 		{name: "deadline", err: context.DeadlineExceeded, want: true},
 		{name: "canceled", err: context.Canceled, want: true},
-		{name: "connection refused", err: fmt.Errorf("dial tcp: connection refused"), want: true},
+		{name: "connection refused", err: errors.New("dial tcp: connection refused"), want: true},
 		{name: "rate limited", err: &domain.EndpointError{StatusCode: 429}, want: true},
 		{name: "request timeout", err: &domain.EndpointError{StatusCode: 408}, want: true},
 		{name: "client error", err: &domain.EndpointError{StatusCode: 400}, want: false},
 		{name: "unauthorized", err: &domain.EndpointError{StatusCode: 401}, want: false},
 		{name: "server error", err: &domain.EndpointError{StatusCode: 500}, want: false},
-		{name: "other", err: fmt.Errorf("something else"), want: false},
+		{name: "other", err: errors.New("something else"), want: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

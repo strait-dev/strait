@@ -3,7 +3,7 @@ package scheduler
 import (
 	"cmp"
 	"context"
-	"fmt"
+	"errors"
 	"testing"
 	"time"
 
@@ -136,7 +136,7 @@ func TestPartitionReclaimer_InvalidPartitionName(t *testing.T) {
 
 func TestPartitionReclaimer_DDLError(t *testing.T) {
 	old := time.Now().UTC().AddDate(0, -6, 0).Format("2006_01")
-	ddlErr := fmt.Errorf("lock timeout")
+	ddlErr := errors.New("lock timeout")
 
 	s := &fakeReclaimerStore{
 		outboxPartitions: []string{"enqueue_outbox_history_p" + old},

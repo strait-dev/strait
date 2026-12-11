@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -200,7 +201,7 @@ func ParsePlanTopNode(jsonBytes []byte) (string, float64, error) {
 		return "", 0, fmt.Errorf("unmarshal: %w", err)
 	}
 	if len(plans) == 0 {
-		return "", 0, fmt.Errorf("empty plan")
+		return "", 0, errors.New("empty plan")
 	}
 	return plans[0].Plan.NodeType, plans[0].Plan.TotalCost, nil
 }

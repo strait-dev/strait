@@ -3,8 +3,8 @@ package worker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -155,7 +155,7 @@ func TestTOCTOU_PoisonPillThresholdBoundary(t *testing.T) {
 			}
 		}
 		metadata["_error_hash"] = hash
-		metadata["_error_hash_count"] = fmt.Sprintf("%d", count)
+		metadata["_error_hash_count"] = strconv.Itoa(count)
 
 		if count >= threshold {
 			poisonDetected = true
@@ -185,7 +185,7 @@ func TestTOCTOU_PoisonPillThresholdBoundary(t *testing.T) {
 			}
 		}
 		metadata2["_error_hash"] = hash
-		metadata2["_error_hash_count"] = fmt.Sprintf("%d", count)
+		metadata2["_error_hash_count"] = strconv.Itoa(count)
 		require.Less(t,
 			count, threshold,
 		)

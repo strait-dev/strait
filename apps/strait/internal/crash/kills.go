@@ -4,6 +4,7 @@ package crash
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -79,7 +80,7 @@ func (k KillStats) String() string {
 // It runs in the caller's goroutine and polls, so it starts no goroutines.
 func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 	if plan.Kills <= 0 || len(plan.Targets) == 0 {
-		return KillStats{}, fmt.Errorf("kill plan needs kills > 0 and at least one target")
+		return KillStats{}, errors.New("kill plan needs kills > 0 and at least one target")
 	}
 	minGap, maxGap := plan.MinGap, plan.MaxGap
 	if minGap <= 0 {

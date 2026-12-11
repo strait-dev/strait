@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -77,10 +76,10 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 		})
 		if targetStatus == domain.RunStateDeadLetter {
 			scope.SetFingerprint([]string{"run_dead_lettered", run.JobID})
-			sentry.CaptureMessage(fmt.Sprintf("run dead-lettered: %s", errMsg))
+			sentry.CaptureMessage("run dead-lettered: " + errMsg)
 		} else {
 			scope.SetFingerprint([]string{"run_dlq_overflow", run.JobID})
-			sentry.CaptureMessage(fmt.Sprintf("run failed before dead-lettering: %s", errMsg))
+			sentry.CaptureMessage("run failed before dead-lettering: " + errMsg)
 		}
 	})
 

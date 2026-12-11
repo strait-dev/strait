@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -180,7 +181,7 @@ func TestOnCompleteTrigger_TriggerError(t *testing.T) {
 			"proj-1/deploy": {ID: "wf-1"},
 		},
 	}
-	trigger := &mockWorkflowTriggerer{err: fmt.Errorf("trigger failed")}
+	trigger := &mockWorkflowTriggerer{err: errors.New("trigger failed")}
 	oct := NewOnCompleteTrigger(lookup, trigger, nil, nil, nil)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}

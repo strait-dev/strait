@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -238,7 +239,7 @@ func (q *PgQueQueue) claimBatch(
 	}
 	sender, ok := q.db.(batchSender)
 	if !ok {
-		return pgQueClaimResult{}, fmt.Errorf("pgque claim runs: db does not support batches")
+		return pgQueClaimResult{}, errors.New("pgque claim runs: db does not support batches")
 	}
 
 	runIDs := make([]string, len(candidates))

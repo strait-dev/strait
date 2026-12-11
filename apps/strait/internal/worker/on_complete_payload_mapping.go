@@ -3,6 +3,7 @@ package worker
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -70,7 +71,7 @@ type payloadMappingPath struct {
 
 func parsePayloadMapping(mapping json.RawMessage) ([]payloadMappingPath, bool, error) {
 	if firstNonSpaceJSONByte(mapping) != '{' || !gjson.ValidBytes(mapping) {
-		return nil, false, fmt.Errorf("unmarshal payload mapping: invalid JSON object")
+		return nil, false, errors.New("unmarshal payload mapping: invalid JSON object")
 	}
 
 	paths := make([]payloadMappingPath, 0, bytes.Count(mapping, []byte{':'}))
