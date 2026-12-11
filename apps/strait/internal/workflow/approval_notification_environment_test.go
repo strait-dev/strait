@@ -68,6 +68,7 @@ func TestStageNotificationStaysInItsEnvironment(t *testing.T) {
 	}
 
 	t.Run("DB-050 a production run's step", func(t *testing.T) {
+		t.Parallel()
 		NewStageNotifier(ms, slog.Default()).NotifyStepTransition(context.Background(),
 			&domain.WorkflowStep{StepRef: "ship", StageNotifications: []byte(`{"on_complete":true}`)},
 			&domain.WorkflowStepRun{ID: "step-run-1"},

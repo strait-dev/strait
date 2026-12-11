@@ -31,6 +31,8 @@ func secCondWithin(t *testing.T, limit time.Duration, fn func()) {
 
 // TestSecurityConditionLanguage proves a workflow condition is data, never
 // code: it names a fixed set of operators, and an operand is only compared.
+//
+//nolint:paralleltest // Its time limits need the processor to themselves.
 func TestSecurityConditionLanguage(t *testing.T) {
 	statuses := map[string]domain.StepRunStatus{"build": domain.StepCompleted}
 

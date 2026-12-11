@@ -17,6 +17,8 @@ import (
 )
 
 // Not parallel: it swaps the package metrics.
+//
+//nolint:paralleltest // It swaps the package metrics.
 func TestWorkflowMetricsNameNoTenantOrRun_OBS051(t *testing.T) {
 	reader := setupWorkflowRuntimeMetrics(t)
 	meter := otel.Meter("test")

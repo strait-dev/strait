@@ -63,10 +63,12 @@ func TestCanaryEvaluatorKeepsGoing(t *testing.T) {
 	err := NewCanaryEvaluator(fake, slog.Default()).Evaluate(context.Background())
 
 	t.Run("RUNS-224 a canary that cannot be judged is reported and does not stop the others", func(t *testing.T) {
+		t.Parallel()
 		require.ErrorContains(t, err, "canary unreadable")
 		assert.Equal(t, map[string]string{"moved": "active"}, fake.moves)
 	})
 	t.Run("RUNS-224 a move carries the entry that records it", func(t *testing.T) {
+		t.Parallel()
 		assert.Equal(t, []string{"moved canary_deployment.updated"}, fake.entries)
 	})
 }

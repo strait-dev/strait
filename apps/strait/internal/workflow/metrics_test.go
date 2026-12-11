@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
+//nolint:paralleltest // It swaps the package metrics.
 func TestWorkflowRuntimeMetrics_RecordStepLifecycle_PIPE184(t *testing.T) {
 	reader := setupWorkflowRuntimeMetrics(t)
 	ctx := context.Background()

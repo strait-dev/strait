@@ -566,6 +566,7 @@ func TestMutationCoverage_ConditionOperandStringBranches(t *testing.T) {
 	assert.False(t, ok)
 }
 
+//nolint:paralleltest // It fills the package regex cache, which parallel tests would reset.
 func TestMutationCoverage_CachedConditionRegexResetsWhenFull(t *testing.T) {
 	conditionRegexCache.mu.Lock()
 	conditionRegexCache.compiled = make(map[string]*regexp.Regexp, maxConditionRegexCacheEntries)

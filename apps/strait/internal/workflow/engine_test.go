@@ -752,6 +752,7 @@ func TestTriggerWorkflow_PIPE052_PIPE056_PIPE057_PIPE059(t *testing.T) {
 }
 
 func TestTriggerWorkflow_AppliesActiveCanaryRouting(t *testing.T) {
+	t.Parallel()
 	var listedVersion int
 	var createdVersion int
 	var createdVersionID string
@@ -7248,6 +7249,7 @@ func traceTestStore(capturedRun **domain.WorkflowRun) *mockEngineStore {
 	}
 }
 
+//nolint:paralleltest // It swaps the global tracer provider.
 func TestTriggerWorkflow_CapturesTraceContext_PIPE066(t *testing.T) {
 	cleanup := traceTestSetup()
 	defer cleanup()
@@ -7281,6 +7283,7 @@ func TestTriggerWorkflow_CapturesTraceContext_PIPE066(t *testing.T) {
 		tp, inputTraceID)
 }
 
+//nolint:paralleltest // It swaps the global tracer provider.
 func TestTriggerWorkflow_CapturesTraceState(t *testing.T) {
 	cleanup := traceTestSetup()
 	defer cleanup()
@@ -7323,6 +7326,7 @@ func TestTriggerWorkflow_CapturesTraceState(t *testing.T) {
 		tsVal)
 }
 
+//nolint:paralleltest // It swaps the global tracer provider.
 func TestTriggerWorkflow_NoActiveSpan(t *testing.T) {
 	// Use a no-op tracer provider so no valid spans are created.
 	prev := otel.GetTracerProvider()
@@ -7350,6 +7354,7 @@ func TestTriggerWorkflow_NoActiveSpan(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // It swaps the global tracer provider.
 func TestTriggerWorkflow_TraceparentFormat(t *testing.T) {
 	cleanup := traceTestSetup()
 	defer cleanup()
@@ -7382,6 +7387,7 @@ func TestTriggerWorkflow_TraceparentFormat(t *testing.T) {
 		matched)
 }
 
+//nolint:paralleltest // It swaps the global tracer provider.
 func TestTriggerWorkflow_TraceStateTruncation(t *testing.T) {
 	cleanup := traceTestSetup()
 	defer cleanup()
@@ -7435,6 +7441,7 @@ func TestTriggerWorkflow_TraceStateTruncation(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // It swaps the global tracer provider.
 func TestTriggerWorkflow_TraceStateExactly512(t *testing.T) {
 	cleanup := traceTestSetup()
 	defer cleanup()
@@ -7485,6 +7492,7 @@ func TestTriggerWorkflow_TraceStateExactly512(t *testing.T) {
 
 // 4g. Workflow step trace propagation.
 
+//nolint:paralleltest // It swaps the global tracer provider.
 func TestStartStep_PropagatesTraceContext_PIPE067(t *testing.T) {
 	cleanup := traceTestSetup()
 	defer cleanup()
@@ -7542,6 +7550,7 @@ func TestStartStep_PropagatesTraceContext_PIPE067(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // It swaps the global tracer provider.
 func TestStartStep_NoTraceContext(t *testing.T) {
 	prev := otel.GetTracerProvider()
 	otel.SetTracerProvider(noopTrace.NewTracerProvider())
@@ -7577,6 +7586,7 @@ func TestStartStep_NoTraceContext(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // It swaps the global tracer provider.
 func TestStartStep_OnlyTraceparent(t *testing.T) {
 	cleanup := traceTestSetup()
 	defer cleanup()
@@ -7622,6 +7632,7 @@ func TestStartStep_OnlyTraceparent(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // It swaps the global tracer provider.
 func TestStartStep_MultipleSteps_SameTraceID(t *testing.T) {
 	cleanup := traceTestSetup()
 	defer cleanup()

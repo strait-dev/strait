@@ -70,6 +70,7 @@ func TestWaitForEventStepCarriesItsFilter(t *testing.T) {
 	}, &mockEngineQueue{}, slog.Default())
 
 	t.Run("TRIG-076 the wait of a step carries the step's filter", func(t *testing.T) {
+		t.Parallel()
 		require.NoError(t, engine.startStep(context.Background(),
 			&domain.WorkflowStepRun{ID: "sr-1", WorkflowRunID: "wr-1", StepRef: "wait", Status: domain.StepPending},
 			&domain.WorkflowStep{
