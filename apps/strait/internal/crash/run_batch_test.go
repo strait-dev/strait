@@ -53,6 +53,8 @@ func triggerBatch(ctx context.Context, t *testing.T, s *Stack, jobID string) map
 }
 
 // holdRunRow locks one run, so a statement that moves it waits inside Postgres.
+//
+//nolint:contextcheck // the release runs in cleanup, after ctx is cancelled
 func holdRunRow(ctx context.Context, t *testing.T, s *Stack, runID string) (release func()) {
 	t.Helper()
 	tx, err := s.DB.Begin(ctx)

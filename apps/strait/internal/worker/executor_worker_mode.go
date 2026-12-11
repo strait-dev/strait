@@ -21,7 +21,7 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 	dispatchStarted := time.Now()
 	dispatchOutcome := workerDispatchOutcomeSuccess
 	defer func() {
-		recordWorkerDispatch(context.Background(), workerDispatchModeGRPC, dispatchOutcome, dispatchStarted)
+		recordWorkerDispatch(context.WithoutCancel(ctx), workerDispatchModeGRPC, dispatchOutcome, dispatchStarted)
 	}()
 
 	policy := defaultExecutionPolicy(job).forRun(run)

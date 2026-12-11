@@ -208,6 +208,8 @@ func (s *Stack) allEndpoints() []*Endpoint {
 
 // Start brings a stack up and registers Stop with tb.Cleanup. It fails the
 // test when a dependency or a process does not come up.
+//
+//nolint:contextcheck // the stack outlives any one context; Stop tears it down
 func Start(tb testing.TB, cfg Config) *Stack {
 	tb.Helper()
 	binary := Binary(tb)

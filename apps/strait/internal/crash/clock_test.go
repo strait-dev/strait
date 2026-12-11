@@ -298,6 +298,8 @@ func clockStackWith(ctx context.Context, t *testing.T, env map[string]string) (*
 // setClocks sets each named clock, waits until its process confirms it applied
 // the offset, and returns a func that puts every clock back to zero and waits
 // the same way.
+//
+//nolint:contextcheck // each clock change has its own deadline, also when restoring in cleanup
 func setClocks(t *testing.T, clocks map[string]*Clock, offsets map[string]time.Duration) func() {
 	t.Helper()
 	apply := func(c *Clock, d time.Duration) {
