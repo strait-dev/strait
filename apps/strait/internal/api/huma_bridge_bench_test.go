@@ -10,8 +10,7 @@ import (
 )
 
 func BenchmarkExtractParamsListRuns(b *testing.B) {
-	r := httptest.NewRequest(http.MethodGet,
-		"/v1/runs?status=completed&tag_key=team&tag_value=platform&triggered_by=manual&limit=50&cursor=2026-06-03T12:00:00Z", nil)
+	r := httptest.NewRequest(http.MethodGet, "/v1/runs?status=completed&tag_key=team&tag_value=platform&triggered_by=manual&limit=50&cursor=2026-06-03T12:00:00Z", http.NoBody)
 
 	b.ReportAllocs()
 	for b.Loop() {

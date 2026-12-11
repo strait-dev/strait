@@ -43,7 +43,8 @@ func (h *capturingHandler) allLogText() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var sb strings.Builder
-	for _, r := range h.records {
+	for i := range h.records {
+		r := &h.records[i]
 		sb.WriteString(r.Message)
 		sb.WriteString(" ")
 		r.Attrs(func(a slog.Attr) bool {

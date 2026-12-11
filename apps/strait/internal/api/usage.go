@@ -89,7 +89,7 @@ func organizationReadContext(ctx context.Context) context.Context {
 
 const maxUsageDateRange = 370 * 24 * time.Hour
 
-func parseDateRangeTyped(fromStr, toStr string) (time.Time, time.Time, error) {
+func parseDateRangeTyped(fromStr, toStr string) (start, end time.Time, err error) {
 	if fromStr == "" || toStr == "" {
 		return time.Time{}, time.Time{}, huma.Error400BadRequest("from and to query parameters are required (format: YYYY-MM-DD)")
 	}

@@ -300,8 +300,8 @@ func TestTenantIso_SDKAuth_FallbackAttemptDoesNotBypass(t *testing.T) {
 	// outer noRunTokenStateStore promotes only APIStore methods, leaving
 	// GetRunTokenState behind on the embedded mock and unreachable through
 	// the wrapper.
-	store := &noRunTokenStateStore{APIStore: &APIStoreMock{}}
-	srv := NewServer(ServerDeps{Config: cfg, Store: store, Queue: &mockQueue{}})
+	ms := &noRunTokenStateStore{APIStore: &APIStoreMock{}}
+	srv := NewServer(ServerDeps{Config: cfg, Store: ms, Queue: &mockQueue{}})
 	closeOnCleanup(t, srv)
 
 	var called atomic.Bool

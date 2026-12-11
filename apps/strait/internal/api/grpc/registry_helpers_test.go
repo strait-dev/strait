@@ -3,7 +3,7 @@ package grpc
 import workerv1 "strait/internal/api/grpc/proto/workerv1"
 
 // reserveWorker takes a slot the way a dispatch does and says whose it is.
-func reserveWorker(r *ConnectionRegistry, projectID, queue, environmentID string) (string, chan<- *workerv1.ServerMessage, bool) {
+func reserveWorker(r *ConnectionRegistry, projectID, queue, environmentID string) (workerID string, send chan<- *workerv1.ServerMessage, ok bool) {
 	reserved, ok := r.reserveStreamForQueue(projectID, queue, environmentID)
 	return reserved.workerID, reserved.sendCh, ok
 }

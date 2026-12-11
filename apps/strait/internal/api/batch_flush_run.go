@@ -42,7 +42,8 @@ func (s *Server) newBatchFlushRun(ctx context.Context, request batchFlushRunRequ
 
 func batchFlushPayload(items []domain.BatchBufferItem) (json.RawMessage, error) {
 	size := len(`{"items":[]}`)
-	for _, item := range items {
+	for i := range items {
+		item := &items[i]
 		if item.Payload == nil {
 			size += len("null")
 			continue
@@ -55,7 +56,8 @@ func batchFlushPayload(items []domain.BatchBufferItem) (json.RawMessage, error) 
 
 	out := make([]byte, 0, size)
 	out = append(out, `{"items":[`...)
-	for i, item := range items {
+	for i := range items {
+		item := &items[i]
 		if i > 0 {
 			out = append(out, ',')
 		}

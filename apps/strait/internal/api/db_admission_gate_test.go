@@ -395,6 +395,7 @@ func TestDBAdmissionClassOf(t *testing.T) {
 	}
 }
 
+//nolint:gocritic // Each test hands the builder its own copy of the settings.
 func newGateServer(t *testing.T, ps PoolStatter, cfg config.Config) *Server {
 	t.Helper()
 	srv := &Server{poolStatter: ps, config: &cfg}

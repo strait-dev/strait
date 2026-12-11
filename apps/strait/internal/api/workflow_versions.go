@@ -238,7 +238,8 @@ func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *Workflo
 		return nil, internalError("failed to list workflow runs", err)
 	}
 	pinned := 0
-	for _, run := range runs {
+	for i := range runs {
+		run := &runs[i]
 		if run.WorkflowVersion == version.Version {
 			pinned++
 		}

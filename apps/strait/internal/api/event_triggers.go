@@ -35,7 +35,7 @@ const (
 )
 
 func validateEventKey(key string) string {
-	if len(key) == 0 {
+	if key == "" {
 		return "event key is required"
 	}
 	if len(key) > maxEventKeyLength {
@@ -543,7 +543,7 @@ func payloadsEqualIgnoringJSONWhitespace(a, b []byte) bool {
 	}
 }
 
-func nextJSONPayloadByte(payload []byte, index *int, inString *bool, escaped *bool) (byte, bool) {
+func nextJSONPayloadByte(payload []byte, index *int, inString, escaped *bool) (byte, bool) {
 	for *index < len(payload) {
 		c := payload[*index]
 		*index++
@@ -661,7 +661,8 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	}
 	resolved := s.receiveEventTriggers(ctx, scope, triggers, req.Payload, now, senderIdentity(ctx))
 	if s.metrics != nil {
-		for _, t := range resolved {
+		for i := range resolved {
+			t := &resolved[i]
 			attrs := metric.WithAttributes(attribute.String("source_type", t.SourceType))
 			s.metrics.EventTriggersReceived.Add(ctx, 1, attrs)
 			s.metrics.EventTriggerWaitDuration.Record(ctx, now.Sub(t.RequestedAt).Seconds(), attrs)

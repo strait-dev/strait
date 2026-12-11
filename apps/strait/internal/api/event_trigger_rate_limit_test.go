@@ -19,7 +19,7 @@ import (
 // a real (miniredis) Redis client so projectRateLimit can actually count.
 // The two API keys returned bind to distinct projects with a 1 req / 60s
 // quota so the second hit on the same key trips the limiter.
-func makeEventStreamAPIKeyServer(t *testing.T) (*Server, map[string]*domain.APIKey) {
+func makeEventStreamAPIKeyServer(t *testing.T) (server *Server, byHash map[string]*domain.APIKey) {
 	t.Helper()
 
 	now := time.Now()

@@ -252,7 +252,8 @@ func (r *ConnectionRegistry) removeLocked(w *ConnectedWorker) {
 	r.removeReadyLocked(w)
 	delete(r.workers, workerRegistryKey(w.ProjectID, w.WorkerID))
 	delete(r.byToken, w.regToken)
-	if r.projectStreams[w.ProjectID]--; r.projectStreams[w.ProjectID] <= 0 {
+	r.projectStreams[w.ProjectID]--
+	if r.projectStreams[w.ProjectID] <= 0 {
 		delete(r.projectStreams, w.ProjectID)
 	}
 	if w.APIKeyID != "" {

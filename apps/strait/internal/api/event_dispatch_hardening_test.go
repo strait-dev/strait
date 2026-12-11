@@ -119,7 +119,8 @@ func (r *trigRunRecorder) jobIDs() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make([]string, 0, len(r.runs))
-	for _, run := range r.runs {
+	for i := range r.runs {
+		run := &r.runs[i]
 		out = append(out, run.JobID)
 	}
 	return out

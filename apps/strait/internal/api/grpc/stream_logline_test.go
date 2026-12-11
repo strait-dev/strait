@@ -149,7 +149,7 @@ func newLogLineFixture(t *testing.T) *logLineFixture {
 
 // dispatch assigns runID to the fixture's worker and returns the assignment. The
 // dispatch keeps waiting for a result until the test ends or one arrives.
-func (f *logLineFixture) dispatch(t *testing.T, runID string) (*workerv1.TaskAssignment, <-chan error) {
+func (f *logLineFixture) dispatch(t *testing.T, runID string) (assignment *workerv1.TaskAssignment, result <-chan error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

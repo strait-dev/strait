@@ -603,8 +603,9 @@ func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkfl
 	}
 
 	runByRef := make(map[string]domain.WorkflowStepRun, len(stepRuns))
-	for _, sr := range stepRuns {
-		runByRef[sr.StepRef] = sr
+	for i := range stepRuns {
+		sr := &stepRuns[i]
+		runByRef[sr.StepRef] = *sr
 	}
 
 	now := time.Now()

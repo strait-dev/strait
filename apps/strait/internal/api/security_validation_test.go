@@ -89,7 +89,7 @@ func TestHandleCreateJob_RejectsCGNATEndpointURL(t *testing.T) {
 func TestHandleTriggerJob_RejectsPayloadOver5MB(t *testing.T) {
 	t.Parallel()
 
-	store := &APIStoreMock{
+	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 		},
@@ -100,7 +100,7 @@ func TestHandleTriggerJob_RejectsPayloadOver5MB(t *testing.T) {
 			JWTSigningKey:      testJWTSigningKey,
 			MaxRequestBodySize: 8 * 1024 * 1024,
 		},
-		Store: store,
+		Store: ms,
 		Queue: &mockQueue{},
 	})
 	closeOnCleanup(t, srv)
@@ -119,7 +119,7 @@ func TestHandleTriggerJob_RejectsPayloadOver5MB(t *testing.T) {
 func TestHandleSDKSpawn_RejectsEmptyResolvedJobID(t *testing.T) {
 	t.Parallel()
 
-	store := &APIStoreMock{
+	ms := &APIStoreMock{
 		GetJobBySlugFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "", ProjectID: "proj-1", Enabled: true}, nil
 		},
@@ -127,7 +127,7 @@ func TestHandleSDKSpawn_RejectsEmptyResolvedJobID(t *testing.T) {
 			return &domain.JobRun{ID: "run-parent", Status: domain.RunStateWaiting}, nil
 		},
 	}
-	srv := newTestServer(t, store, &mockQueue{}, nil)
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 
 	r := sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-parent/spawn", "run-parent", `{"job_slug":"child","project_id":"proj-1"}`)

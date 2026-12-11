@@ -8,7 +8,7 @@ import (
 	"strait/internal/workflow"
 )
 
-func estimateWorkflowCriticalPath(steps []domain.WorkflowStep, runByRef map[string]domain.WorkflowStepRun, now time.Time) ([]string, int64, int64) {
+func estimateWorkflowCriticalPath(steps []domain.WorkflowStep, runByRef map[string]domain.WorkflowStepRun, now time.Time) (criticalPath []string, estimatedMS, leftMS int64) {
 	if len(steps) == 0 {
 		return nil, 0, 0
 	}
@@ -72,7 +72,7 @@ func longestStepPaths(steps []domain.WorkflowStep, stepIndex map[string]int, run
 
 // longestPathEnd is the step the longest path ends on, the first by ref among
 // equals, and that path's length.
-func longestPathEnd(steps []domain.WorkflowStep, longestByStep []int64) (int, int64) {
+func longestPathEnd(steps []domain.WorkflowStep, longestByStep []int64) (end int, length int64) {
 	pathEnd := -1
 	pathDistance := int64(0)
 	for stepIdx, distance := range longestByStep {
@@ -84,7 +84,7 @@ func longestPathEnd(steps []domain.WorkflowStep, longestByStep []int64) (int, in
 	return pathEnd, pathDistance
 }
 
-func estimateStepTiming(step *domain.WorkflowStep, stepRun domain.WorkflowStepRun, now time.Time) (int64, int64) {
+func estimateStepTiming(step *domain.WorkflowStep, stepRun domain.WorkflowStepRun, now time.Time) (estimateMS, usedMS int64) {
 	totalEstimateMS := int64(0)
 	if step.TimeoutSecsOverride > 0 {
 		totalEstimateMS = int64(step.TimeoutSecsOverride) * 1000

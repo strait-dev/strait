@@ -100,11 +100,12 @@ func AuthenticateMachine(ctx context.Context, mappings MachineMappingStore, toke
 // token, within the scopes the token itself is limited to.
 func mappedScopes(configured []domain.OIDCClaimMapping, token MachineToken, projectID string) []string {
 	var scopes []string
-	for _, mapping := range configured {
+	for i := range configured {
+		mapping := &configured[i]
 		if mapping.ProjectID != projectID || !claimHolds(token.Claims, mapping.ClaimName, mapping.ClaimValue) {
 			continue
 		}
-		for _, granted := range MappingScopes(mapping) {
+		for _, granted := range MappingScopes(*mapping) {
 			if token.Scopes == nil || domain.HasScope(token.Scopes, granted) {
 				scopes = append(scopes, granted)
 			}

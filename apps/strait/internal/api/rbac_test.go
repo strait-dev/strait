@@ -205,7 +205,8 @@ func BenchmarkUsersAffectedByRoleMutation(b *testing.B) {
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			members := make([]domain.ProjectMemberRole, len(tc.roles))
-			for i, role := range tc.roles {
+			for i := range tc.roles {
+				role := &tc.roles[i]
 				members[i] = domain.ProjectMemberRole{UserID: fmt.Sprintf("user-%03d", i), RoleID: role.ID, ProjectID: role.ProjectID}
 			}
 			s := rbacInvalidationTestServer(tc.roles, members)

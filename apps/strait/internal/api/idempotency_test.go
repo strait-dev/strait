@@ -1906,7 +1906,7 @@ func TestIdempotency_MissWithScheduledAt(t *testing.T) {
 
 	srv := newTestServer(t, ms, mq, nil)
 	future := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
-	body := fmt.Sprintf(`{"scheduled_at":"%s"}`, future)
+	body := fmt.Sprintf(`{"scheduled_at":%q}`, future)
 
 	w := httptest.NewRecorder()
 	r := authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body)
@@ -2162,7 +2162,7 @@ func TestIdempotency_BulkKeyTooLong_Returns400(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 	longKey := strings.Repeat("c", 257)
-	body := fmt.Sprintf(`{"items":[{"payload":{},"idempotency_key":"%s"}]}`, longKey)
+	body := fmt.Sprintf(`{"items":[{"payload":{},"idempotency_key":%q}]}`, longKey)
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger/bulk", body))
 	require.Equal(t, http.StatusBadRequest,
 
@@ -2188,7 +2188,7 @@ func TestIdempotency_BulkKeyExactlyMaxLength_Succeeds(t *testing.T) {
 	srv := newTestServer(t, ms, mq, nil)
 	w := httptest.NewRecorder()
 	exactKey := strings.Repeat("d", 256)
-	body := fmt.Sprintf(`{"items":[{"payload":{},"idempotency_key":"%s"}]}`, exactKey)
+	body := fmt.Sprintf(`{"items":[{"payload":{},"idempotency_key":%q}]}`, exactKey)
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger/bulk", body))
 	require.Equal(t, http.StatusCreated,
 		w.Code,

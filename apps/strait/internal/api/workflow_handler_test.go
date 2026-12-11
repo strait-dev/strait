@@ -104,7 +104,7 @@ func (m *mockWorkflowTrigger) OnEventReceived(ctx context.Context, trigger *doma
 	return nil
 }
 
-func (m *mockWorkflowTrigger) OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string) {
+func (m *mockWorkflowTrigger) OnStepFailed(ctx context.Context, workflowRunID, stepRunID string) {
 	if m.onStepFailedFn != nil {
 		m.onStepFailedFn(ctx, workflowRunID, stepRunID)
 	}

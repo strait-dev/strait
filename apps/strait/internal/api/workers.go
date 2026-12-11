@@ -309,7 +309,7 @@ func (s *Server) handleListWorkerTasks(ctx context.Context, input *ListWorkerTas
 }
 
 // parseSimplePagination parses limit and offset query parameters with sane defaults.
-func parseSimplePagination(limitStr, offsetStr string) (int, int, error) {
+func parseSimplePagination(limitStr, offsetStr string) (pageLimit, pageOffset int, err error) {
 	limit := defaultPageLimit
 	if limitStr != "" {
 		v, err := strconv.Atoi(limitStr)

@@ -109,7 +109,7 @@ func validateTriggerScheduledAt(scheduledAt *time.Time) error {
 
 const canonicalEmptyPayloadHash = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 
-func canonicalizePayload(payload json.RawMessage) (json.RawMessage, string, error) {
+func canonicalizePayload(payload json.RawMessage) (body json.RawMessage, digest string, err error) {
 	if len(payload) == 0 || (len(payload) == 2 && payload[0] == '{' && payload[1] == '}') {
 		return json.RawMessage(`{}`), canonicalEmptyPayloadHash, nil
 	}
@@ -128,7 +128,7 @@ func canonicalizePayload(payload json.RawMessage) (json.RawMessage, string, erro
 	return canonical, string(hashHex[:]), nil
 }
 
-func canonicalizePayloadSlow(payload json.RawMessage) (json.RawMessage, string, error) {
+func canonicalizePayloadSlow(payload json.RawMessage) (body json.RawMessage, digest string, err error) {
 	var v any
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.UseNumber()

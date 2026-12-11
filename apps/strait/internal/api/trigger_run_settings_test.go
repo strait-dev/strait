@@ -15,6 +15,8 @@ import (
 )
 
 // newRunSettingsTestServer serves triggers of one enabled job and reports every run it enqueues.
+//
+//nolint:gocritic // The server keeps its own copy of the job.
 func newRunSettingsTestServer(t *testing.T, job domain.Job, enqueued func(*domain.JobRun)) *Server {
 	t.Helper()
 	ms := &APIStoreMock{

@@ -36,7 +36,7 @@ func TestAuditSchemaGeneratedIsFresh(t *testing.T) {
 	cmd.Stderr = &out
 	require.NoError(t, cmd.Run())
 
-	committedPath := filepath.Join(repoRoot, "internal/api/audit_schema_generated.json")
+	committedPath := filepath.Join(repoRoot, "internal", "api", "audit_schema_generated.json")
 	committed, err := os.ReadFile(committedPath)
 	require.NoError(t, err)
 

@@ -83,12 +83,12 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 }
 
 // newTestWebhookRequest is the test delivery, signed when a secret is given.
-func newTestWebhookRequest(ctx context.Context, url, secret string) (*http.Request, error) {
+func newTestWebhookRequest(ctx context.Context, target, secret string) (*http.Request, error) {
 	testPayload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // A string and a time always marshal.
 		"type":      "webhook.test",
 		"timestamp": time.Now().UTC(),
 	})
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(testPayload))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(testPayload))
 	if err != nil {
 		return nil, err
 	}

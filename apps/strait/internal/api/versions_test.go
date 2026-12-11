@@ -28,6 +28,7 @@ func (versionedStore) GetJobAtVersion(_ context.Context, jobID string, version i
 	}, nil
 }
 
+//nolint:gocritic // The server keeps its own copy of the job.
 func newVersionedTestServer(t *testing.T, current domain.Job, enqueued func(*domain.JobRun)) *Server {
 	t.Helper()
 	ms := &APIStoreMock{

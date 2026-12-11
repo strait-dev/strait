@@ -175,9 +175,10 @@ func (s *Server) handleListEnvironments(ctx context.Context, input *ListEnvironm
 	}
 	if environmentID := environmentIDFromContext(ctx); environmentID != "" {
 		filtered := envs[:0]
-		for _, env := range envs {
+		for i := range envs {
+			env := &envs[i]
 			if env.ID == environmentID {
-				filtered = append(filtered, env)
+				filtered = append(filtered, *env)
 			}
 		}
 		envs = filtered

@@ -21,6 +21,8 @@ type replayFixture struct {
 }
 
 // newReplayFixture serves one original run of a job that is now at version 2.
+//
+//nolint:gocritic // The fixture keeps its own copy of the original run.
 func newReplayFixture(t *testing.T, original domain.JobRun) *replayFixture {
 	t.Helper()
 	fixture := &replayFixture{}

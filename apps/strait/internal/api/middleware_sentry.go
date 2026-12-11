@@ -142,7 +142,7 @@ func chiRoutePattern(r *http.Request) string {
 	return ""
 }
 
-func otelTraceIDs(ctx context.Context) (string, string) {
+func otelTraceIDs(ctx context.Context) (traceHex, spanHex string) {
 	sc := trace.SpanContextFromContext(ctx)
 	if !sc.IsValid() {
 		return "", ""

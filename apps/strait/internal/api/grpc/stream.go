@@ -288,7 +288,7 @@ func (s *workerService) ensureAPIKeyControlSubscriptions(
 	apiKeyID string,
 	revokeSub *pubsub.Subscription,
 	expireSub *pubsub.Subscription,
-) (*pubsub.Subscription, *pubsub.Subscription, error) {
+) (revoke, expire *pubsub.Subscription, err error) {
 	// The API key context is refreshed after the registration receive, so this
 	// helper is safe to call both before and after the first worker message.
 	if apiKeyID == "" {
@@ -981,7 +981,7 @@ func streamDisconnectReason(err error) string {
 // reserveWorkerConnection asks the ConnectionLimit for a slot and returns the
 // reservation ID and the release function. With no ConnectionLimit it returns
 // an empty reservation ID and a no-op release, so the stream is admitted.
-func (s *workerService) reserveWorkerConnection(ctx context.Context, projectID string) (string, func(), error) {
+func (s *workerService) reserveWorkerConnection(ctx context.Context, projectID string) (id string, done func(), err error) {
 	if s.connectionLimit == nil {
 		return "", func() {}, nil
 	}
@@ -1277,14 +1277,14 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 func (s *workerService) settleUnawaitedResult(
 	ctx context.Context,
 	task *domain.WorkerTask,
-	status, errorMessage string,
+	resultStatus, errorMessage string,
 	output json.RawMessage,
 	durationMS int64,
 ) {
 	finalizer := s.finalizer()
 	if finalizer == nil {
 		stored, err := s.queries.MarkWorkerTaskResultReceivedByAssignment(ctx,
-			task.ID, task.WorkerID, task.ProjectID, task.RunID, task.Attempt, status, errorMessage, output, durationMS)
+			task.ID, task.WorkerID, task.ProjectID, task.RunID, task.Attempt, resultStatus, errorMessage, output, durationMS)
 		if err != nil || !stored {
 			slog.Warn("grpc task result: not stored for the sweep",
 				"task_id", task.ID, "run_id", task.RunID, "stored", stored, "error", err)
@@ -1292,7 +1292,7 @@ func (s *workerService) settleUnawaitedResult(
 		return
 	}
 
-	taskStatus, err := finalizer.FinalizeWorkerRunResult(ctx, task.RunID, status, errorMessage, output)
+	taskStatus, err := finalizer.FinalizeWorkerRunResult(ctx, task.RunID, resultStatus, errorMessage, output)
 	if err != nil {
 		slog.Warn("grpc task result: finalizer failed", "task_id", task.ID, "run_id", task.RunID, "error", err)
 		return

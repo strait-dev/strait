@@ -405,7 +405,7 @@ func TestRunTokenAuth_BadIssuerDoesNotWriteAudit(t *testing.T) {
 	t.Parallel()
 
 	var captured *domain.AuditEvent
-	store := &APIStoreMock{
+	ms := &APIStoreMock{
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			captured = ev
 			return nil
@@ -417,7 +417,7 @@ func TestRunTokenAuth_BadIssuerDoesNotWriteAudit(t *testing.T) {
 			MaxBulkTriggerItems: 500,
 			JWTSigningKey:       testSigningKey,
 		},
-		Store: store,
+		Store: ms,
 		Queue: &mockQueue{},
 	})
 	closeOnCleanup(t, srv)

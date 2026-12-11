@@ -182,7 +182,8 @@ func TestWorkerDispatchReplacedStream(t *testing.T) {
 			reserved, ok := registry.reserveStreamForQueue("proj-a", "q", "")
 			sendCh := reserved.sendCh
 			require.True(t, ok)
-			assert.Equal(t, (chan<- *workerv1.ServerMessage)(fresh), sendCh)
+			var want chan<- *workerv1.ServerMessage = fresh
+			assert.Equal(t, want, sendCh)
 		}
 	})
 }

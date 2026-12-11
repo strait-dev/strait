@@ -117,7 +117,7 @@ func (k *KeySet) load(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jwksFetchTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.url, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("build key set request: %w", err)
 	}
@@ -137,11 +137,12 @@ func (k *KeySet) load(ctx context.Context) error {
 	}
 
 	keys := make(map[string]crypto.PublicKey, len(set.Keys))
-	for _, jwk := range set.Keys {
+	for i := range set.Keys {
+		jwk := &set.Keys[i]
 		if jwk.Kid == "" || (jwk.Use != "" && jwk.Use != "sig") {
 			continue
 		}
-		if key, err := parseJSONWebKey(jwk); err == nil {
+		if key, err := parseJSONWebKey(*jwk); err == nil {
 			keys[jwk.Kid] = key
 		}
 	}

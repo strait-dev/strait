@@ -18,7 +18,7 @@ import (
 	"strait/internal/store"
 )
 
-func mustOIDCKeyPair(t *testing.T) (*rsa.PrivateKey, []byte) {
+func mustOIDCKeyPair(t *testing.T) (key *rsa.PrivateKey, publicPEM []byte) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)

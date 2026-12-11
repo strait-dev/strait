@@ -97,7 +97,7 @@ func acceptsJSONResponse(accept string) bool {
 	if accept == "application/json" {
 		return true
 	}
-	for len(accept) > 0 {
+	for accept != "" {
 		part := accept
 		if comma := strings.IndexByte(accept, ','); comma >= 0 {
 			part = accept[:comma]
@@ -168,7 +168,7 @@ func realIP(r *http.Request, trustedProxies []net.IPNet) string {
 		// The connecting peer is not a trusted proxy; ignore its XFF.
 		return remote
 	}
-	for len(xff) > 0 {
+	for xff != "" {
 		idx := strings.LastIndexByte(xff, ',')
 		raw := xff
 		if idx >= 0 {
@@ -977,7 +977,7 @@ type versionedUserPermissionStore interface {
 	GetUserPermissionsWithVersionScoped(ctx context.Context, scope store.ProjectScope, userID string) ([]string, int64, error)
 }
 
-func (s *Server) loadUserPermissionsForCache(ctx context.Context, projectID, actorID string) ([]string, int64, error) {
+func (s *Server) loadUserPermissionsForCache(ctx context.Context, projectID, actorID string) (permissions []string, version int64, err error) {
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
 		return nil, 0, err
@@ -994,7 +994,7 @@ func (s *Server) loadUserPermissionsForCache(ctx context.Context, projectID, act
 
 // resourceFromRequest extracts the resource type and ID from the chi route context.
 // Returns empty strings if the request doesn't target a specific resource.
-func resourceFromRequest(r *http.Request) (string, string) {
+func resourceFromRequest(r *http.Request) (resourceType, resourceID string) {
 	rctx := chi.RouteContext(r.Context())
 	if rctx == nil {
 		return "", ""

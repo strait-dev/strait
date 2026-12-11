@@ -103,8 +103,8 @@ func idempotencyPath(r *http.Request) string {
 // separator confusion (e.g. a path containing ":env:"). The hex digest
 // is also bounded to a known column-friendly length regardless of the
 // input sizes.
-func idempotencyCompositeKey(actorID, path, envID, key string) string {
-	return idempotencyDigest(actorID, path, envID, key)
+func idempotencyCompositeKey(actorID, route, envID, key string) string {
+	return idempotencyDigest(actorID, route, envID, key)
 }
 
 // idempotencyRequestHash is what a key is compared by: the query parameters in

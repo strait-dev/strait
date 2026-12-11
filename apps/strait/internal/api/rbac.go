@@ -889,7 +889,8 @@ func (s *Server) handleSeedSystemRoles(ctx context.Context, _ *SeedSystemRolesIn
 		return nil, internalError("failed to list roles after seeding", err)
 	}
 	roleNames := make([]string, 0, len(roles))
-	for _, r := range roles {
+	for i := range roles {
+		r := &roles[i]
 		if r.IsSystem {
 			roleNames = append(roleNames, r.Name)
 		}

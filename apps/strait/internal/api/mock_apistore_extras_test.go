@@ -148,7 +148,8 @@ func (mock *APIStoreMock) ListDeadLetterRunIDs(ctx context.Context, scope store.
 		return nil, err
 	}
 	ids := make([]string, 0, len(runs))
-	for _, run := range runs {
+	for i := range runs {
+		run := &runs[i]
 		ids = append(ids, run.ID)
 	}
 	return ids, nil
@@ -216,9 +217,9 @@ func (mock *APIStoreMock) SetEventOutcomes(_ context.Context, _ store.ProjectSco
 	table := eventDispatchMockTableOf(mock)
 	event, ok := table.accepted[eventID]
 	if !ok {
-		for _, stored := range table.committed {
-			if stored.ID == eventID {
-				event, ok = stored, true
+		for key := range table.committed {
+			if table.committed[key].ID == eventID {
+				event, ok = table.committed[key], true
 			}
 		}
 	}

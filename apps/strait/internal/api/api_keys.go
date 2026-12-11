@@ -312,7 +312,8 @@ func (s *Server) handleListExpiringKeys(ctx context.Context, input *ListExpiring
 
 	now := time.Now()
 	result := make([]ExpiringKeyInfo, 0, len(keys))
-	for _, k := range keys {
+	for i := range keys {
+		k := &keys[i]
 		info := ExpiringKeyInfo{
 			ID:        k.ID,
 			Name:      k.Name,
@@ -612,9 +613,10 @@ func filterAPIKeysForEnvironment(ctx context.Context, keys []domain.APIKey) []do
 		return keys
 	}
 	filtered := keys[:0]
-	for _, key := range keys {
+	for i := range keys {
+		key := &keys[i]
 		if key.EnvironmentID == callerEnv {
-			filtered = append(filtered, key)
+			filtered = append(filtered, *key)
 		}
 	}
 	return filtered

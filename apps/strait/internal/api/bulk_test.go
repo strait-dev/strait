@@ -220,7 +220,7 @@ func TestHandleBulkTrigger_WithScheduledAt(t *testing.T) {
 	srv := newTestServer(t, ms, mq, nil)
 
 	future := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
-	body := fmt.Sprintf(`{"items":[{"scheduled_at":"%s"},{}]}`, future)
+	body := fmt.Sprintf(`{"items":[{"scheduled_at":%q},{}]}`, future)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", body))
 	require.Equal(t, http.StatusCreated,
@@ -254,12 +254,12 @@ func TestHandleBulkTrigger_RejectsOutOfRangeScheduledAtAndTTL_RUNS244(t *testing
 	}{
 		{
 			name: "past scheduled_at",
-			body: fmt.Sprintf(`{"items":[{"scheduled_at":"%s"}]}`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)),
+			body: fmt.Sprintf(`{"items":[{"scheduled_at":%q}]}`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)),
 			want: "scheduled_at",
 		},
 		{
 			name: "far future scheduled_at",
-			body: fmt.Sprintf(`{"items":[{"scheduled_at":"%s"}]}`, time.Now().Add(31*24*time.Hour).UTC().Format(time.RFC3339)),
+			body: fmt.Sprintf(`{"items":[{"scheduled_at":%q}]}`, time.Now().Add(31*24*time.Hour).UTC().Format(time.RFC3339)),
 			want: "30 days",
 		},
 		{

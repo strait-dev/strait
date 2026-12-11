@@ -142,7 +142,7 @@ func (l *workerLiveness) quiesce() {
 		return
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.mu.Unlock() //nolint:gocritic // Taking the lock is the wait; there is nothing to do under it.
 }
 
 // flush renews the reservations that are due and records what changed since the
@@ -178,7 +178,8 @@ func (l *workerLiveness) flushRows(ctx context.Context, workers []ConnectedWorke
 		return cmp.Or(cmp.Compare(a.worker.ProjectID, b.worker.ProjectID), cmp.Compare(a.worker.WorkerID, b.worker.WorkerID))
 	})
 	rows := make([]store.WorkerLiveness, len(due))
-	for i, d := range due {
+	for i := range due {
+		d := &due[i]
 		rows[i] = store.WorkerLiveness{
 			WorkerID:       d.worker.WorkerID,
 			ProjectID:      d.worker.ProjectID,
@@ -203,13 +204,14 @@ func (l *workerLiveness) flushRows(ctx context.Context, workers []ConnectedWorke
 // dueRows picks the workers whose stored row is out of date.
 func (l *workerLiveness) dueRows(workers []ConnectedWorker, now time.Time) []livenessWrite {
 	var due []livenessWrite
-	for _, w := range workers {
+	for i := range workers {
+		w := &workers[i]
 		heartbeat := w.live.heartbeatAt.Load()
 		seen := now.Sub(w.live.storedSeenAt) >= l.seenEvery
 		if heartbeat == w.live.storedHeartbeat && !seen && w.Status == w.live.storedStatus {
 			continue
 		}
-		due = append(due, livenessWrite{worker: w, heartbeat: heartbeat, seen: seen})
+		due = append(due, livenessWrite{worker: *w, heartbeat: heartbeat, seen: seen})
 	}
 	return due
 }
@@ -221,7 +223,8 @@ func (l *workerLiveness) markStored(ctx context.Context, due []livenessWrite, wr
 	for _, ref := range written {
 		stored[ref] = struct{}{}
 	}
-	for _, d := range due {
+	for i := range due {
+		d := &due[i]
 		if _, ok := stored[store.ActiveWorkerRef{WorkerID: d.worker.WorkerID, ProjectID: d.worker.ProjectID}]; !ok {
 			l.restoreRow(ctx, d.worker, now)
 			continue
@@ -271,7 +274,8 @@ func (l *workerLiveness) renewConnections(ctx context.Context, workers []Connect
 func (l *workerLiveness) dueRenewals(workers []ConnectedWorker, now time.Time) ([]ConnectedWorker, []domain.WorkerConnectionRef) {
 	var due []ConnectedWorker
 	var refs []domain.WorkerConnectionRef
-	for _, w := range workers {
+	for i := range workers {
+		w := &workers[i]
 		if w.live.reservationID == "" || now.Sub(w.live.renewedAt) < l.lease/3 {
 			continue
 		}
@@ -280,7 +284,7 @@ func (l *workerLiveness) dueRenewals(workers []ConnectedWorker, now time.Time) (
 			continue
 		default:
 		}
-		due = append(due, w)
+		due = append(due, *w)
 		refs = append(refs, domain.WorkerConnectionRef{ProjectID: w.ProjectID, ReservationID: w.live.reservationID})
 	}
 	return due, refs
@@ -291,7 +295,8 @@ func (l *workerLiveness) dueRenewals(workers []ConnectedWorker, now time.Time) (
 func (l *workerLiveness) settleRenewals(ctx context.Context, due []ConnectedWorker, errs []error, now time.Time) time.Time {
 	var lapse time.Time
 	tolerated, toleratedErr := 0, error(nil)
-	for i, w := range due {
+	for i := range due {
+		w := &due[i]
 		switch {
 		case i >= len(errs) || errs[i] == nil:
 			w.live.renewedAt = now

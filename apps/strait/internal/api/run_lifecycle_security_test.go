@@ -361,7 +361,7 @@ func TestRunLifecycle_CompletionWithHugeResult(t *testing.T) {
 	t.Parallel()
 
 	hugePayload := strings.Repeat("x", 10*1024*1024)
-	result := json.RawMessage(fmt.Sprintf(`{"data":"%s"}`, hugePayload))
+	result := json.RawMessage(fmt.Sprintf(`{"data":%q}`, hugePayload))
 
 	// Just verify the JSON round-trips without issue.
 	var parsed map[string]any

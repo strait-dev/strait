@@ -115,7 +115,8 @@ func FuzzTenantGrid(f *testing.F) {
 	}
 	callers := tenantCallers(f)
 	f.Fuzz(func(t *testing.T, project, permission string) {
-		for _, caller := range callers {
+		for i := range callers {
+			caller := &callers[i]
 			err := access.Authorize(context.Background(), tenantGrants(), caller.actor, access.Request{Permission: permission, ProjectID: project})
 
 			if err == nil && caller.actor.Kind != access.KindInternal && project != testProject {

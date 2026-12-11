@@ -21,7 +21,8 @@ func buildWorkflowRunTimeline(run *domain.WorkflowRun, stepRuns []domain.Workflo
 	waitTracker := newWorkflowTimelineWaitTracker(stepRuns)
 
 	timelineSteps := make([]domain.TimelineStep, 0, len(stepRuns))
-	for _, sr := range stepRuns {
+	for i := range stepRuns {
+		sr := &stepRuns[i]
 		ts := domain.TimelineStep{
 			StepRunID:      sr.ID,
 			StepRef:        sr.StepRef,
@@ -66,7 +67,8 @@ func sortStepRunsByStart(stepRuns []domain.WorkflowStepRun) {
 // timelineWindows is the time each started step ran, up to now if it still does.
 func timelineWindows(stepRuns []domain.WorkflowStepRun, now time.Time) []workflowTimelineWindow {
 	windows := make([]workflowTimelineWindow, 0, len(stepRuns))
-	for _, sr := range stepRuns {
+	for i := range stepRuns {
+		sr := &stepRuns[i]
 		if sr.StartedAt == nil {
 			continue
 		}
@@ -92,7 +94,7 @@ func elapsedMillis(startedAt, finishedAt *time.Time, now time.Time) int64 {
 	}
 }
 
-func buildWorkflowTimelineRelationships(windows []workflowTimelineWindow) (map[string][]string, map[string]bool) {
+func buildWorkflowTimelineRelationships(windows []workflowTimelineWindow) (parallel map[string][]string, critical map[string]bool) {
 	parallelMap := make(map[string][]string, len(windows))
 	criticalRefs := make(map[string]bool, len(windows))
 	if len(windows) == 0 {
@@ -127,7 +129,7 @@ const timelineActiveHint = 64
 func countWorkflowTimelineRelationships(
 	windows []workflowTimelineWindow,
 	criticalRefs map[string]bool,
-) ([]int, int) {
+) (perWindow []int, total int) {
 	var counts []int
 	totalParallelRefs := 0
 	countOverlap := func(windowIdx int) {
@@ -203,7 +205,8 @@ type workflowTimelineWaitTracker struct {
 
 func newWorkflowTimelineWaitTracker(stepRuns []domain.WorkflowStepRun) workflowTimelineWaitTracker {
 	finishedAt := make([]time.Time, 0, len(stepRuns))
-	for _, sr := range stepRuns {
+	for i := range stepRuns {
+		sr := &stepRuns[i]
 		if sr.FinishedAt != nil {
 			finishedAt = append(finishedAt, *sr.FinishedAt)
 		}

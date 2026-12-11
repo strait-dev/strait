@@ -34,6 +34,7 @@ type runsTriggerOptions struct {
 	maxBodyBytes int64
 }
 
+//nolint:gocritic // Each test writes its options as a literal.
 func newRunsTriggerHarness(t *testing.T, opts runsTriggerOptions) *runsTriggerHarness {
 	t.Helper()
 	h := &runsTriggerHarness{}

@@ -113,7 +113,7 @@ func (s *Server) handleGetUsageMeters(ctx context.Context, input *GetUsageMeters
 
 // usageMetersWindow resolves the optional from and to query values to UTC days. With
 // neither set the window is the current month to date.
-func usageMetersWindow(fromStr, toStr string, now time.Time) (time.Time, time.Time, error) {
+func usageMetersWindow(fromStr, toStr string, now time.Time) (start, end time.Time, err error) {
 	if fromStr == "" && toStr == "" {
 		today := usage.Day(now)
 		return time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC), today, nil

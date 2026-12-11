@@ -62,7 +62,7 @@ func TestEVT258_SSEStreamOutlivesServerWriteTimeout(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+route.path, nil)
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+route.path, http.NoBody)
 			require.NoError(t, err)
 			request.Header.Set("X-Internal-Secret", "test-secret-value")
 			request.Header.Set("X-Project-Id", "proj-1")

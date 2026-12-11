@@ -72,7 +72,7 @@ func (s *Server) handleGetPerformanceAnalytics(ctx context.Context, input *Perfo
 	return &PerformanceAnalyticsOutput{Body: analytics}, nil
 }
 
-func parseCostTimeRangeTyped(fromStr, toStr string) (time.Time, time.Time, error) {
+func parseCostTimeRangeTyped(fromStr, toStr string) (start, end time.Time, err error) {
 	if fromStr == "" || toStr == "" {
 		return time.Time{}, time.Time{}, huma.Error400BadRequest("from and to query parameters are required (RFC3339 format)")
 	}

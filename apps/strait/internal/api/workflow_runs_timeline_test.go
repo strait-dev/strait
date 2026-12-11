@@ -483,7 +483,8 @@ func buildWorkflowRunTimelineOldForBenchmark(run *domain.WorkflowRun, stepRuns [
 	})
 
 	windows := make([]workflowTimelineWindow, 0, len(stepRuns))
-	for _, sr := range stepRuns {
+	for i := range stepRuns {
+		sr := &stepRuns[i]
 		if sr.StartedAt == nil {
 			continue
 		}
@@ -515,7 +516,8 @@ func buildWorkflowRunTimelineOldForBenchmark(run *domain.WorkflowRun, stepRuns [
 	}
 
 	timelineSteps := make([]domain.TimelineStep, 0, len(stepRuns))
-	for i, sr := range stepRuns {
+	for i := range stepRuns {
+		sr := &stepRuns[i]
 		var durationMs int64
 		if sr.StartedAt != nil {
 			if sr.FinishedAt != nil {

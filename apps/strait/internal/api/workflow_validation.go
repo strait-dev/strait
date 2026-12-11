@@ -15,7 +15,8 @@ import (
 
 func workflowStepsFromRequests(stepReqs []workflowStepRequest) []domain.WorkflowStep {
 	steps := make([]domain.WorkflowStep, 0, len(stepReqs))
-	for _, stepReq := range stepReqs {
+	for i := range stepReqs {
+		stepReq := &stepReqs[i]
 		steps = append(steps, domain.WorkflowStep{
 			JobID:                   stepReq.JobID,
 			StepRef:                 stepReq.StepRef,
@@ -55,7 +56,8 @@ func workflowStepsFromRequests(stepReqs []workflowStepRequest) []domain.Workflow
 // steps to the workflow's project. Its errors name their status.
 func (s *Server) validateWorkflowStepProjectReferences(ctx context.Context, projectID string, steps []workflowStepRequest) error {
 	seenJobs := make(map[string]struct{})
-	for _, step := range steps {
+	for i := range steps {
+		step := &steps[i]
 		for _, jobID := range []string{step.JobID, step.CompensationJobID} {
 			if jobID == "" {
 				continue
@@ -68,7 +70,7 @@ func (s *Server) validateWorkflowStepProjectReferences(ctx context.Context, proj
 				return err
 			}
 		}
-		if err := s.checkStepSubWorkflow(ctx, projectID, step); err != nil {
+		if err := s.checkStepSubWorkflow(ctx, projectID, *step); err != nil {
 			return err
 		}
 	}
@@ -142,8 +144,9 @@ func (s *Server) validateWorkflowSteps(ctx context.Context, steps []workflowStep
 	if err != nil {
 		return err
 	}
-	for _, step := range steps {
-		if err := s.validateWorkflowStepFields(ctx, step, knownRefs); err != nil {
+	for i := range steps {
+		step := &steps[i]
+		if err := s.validateWorkflowStepFields(ctx, *step, knownRefs); err != nil {
 			return err
 		}
 	}
@@ -155,7 +158,8 @@ func (s *Server) validateWorkflowSteps(ctx context.Context, steps []workflowStep
 
 func workflowStepRefs(steps []workflowStepRequest) (map[string]bool, error) {
 	knownRefs := make(map[string]bool, len(steps))
-	for _, step := range steps {
+	for i := range steps {
+		step := &steps[i]
 		if step.StepRef == "" {
 			return nil, errors.New("each step requires step_ref")
 		}

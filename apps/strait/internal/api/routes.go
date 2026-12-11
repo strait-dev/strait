@@ -39,7 +39,7 @@ var (
 // because the middleware treats an empty list as "allow all"; only a
 // development or test deployment keeps that open default, so a production
 // deployment that forgot CORS_ALLOWED_ORIGINS exposes no browser access.
-func corsOriginPolicy(cfg *config.Config) ([]string, func(*http.Request, string) bool) {
+func corsOriginPolicy(cfg *config.Config) (origins []string, allow func(*http.Request, string) bool) {
 	if len(cfg.CORSAllowedOrigins) > 0 || config.IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment) {
 		return cfg.CORSAllowedOrigins, nil
 	}

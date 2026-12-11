@@ -269,7 +269,7 @@ func newOIDCUsageTestServer(
 	t *testing.T,
 	opts usageTestServerOpts,
 	getUserPermissions func(context.Context, string, string) ([]string, error),
-) (*Server, string) {
+) (srv *Server, bearer string) {
 	t.Helper()
 
 	key, pubPEM := mustOIDCKeyPair(t)

@@ -116,8 +116,9 @@ func (s *Server) handleAdminListOutbox(ctx context.Context, input *ListAdminOutb
 	}
 
 	items := make([]AdminOutboxRow, len(rows))
-	for i, row := range rows {
-		items[i] = adminOutboxRow(row)
+	for i := range rows {
+		row := &rows[i]
+		items[i] = adminOutboxRow(*row)
 	}
 
 	return &ListAdminOutboxOutput{Body: paginatedResult(items, limit, func(row AdminOutboxRow) string {

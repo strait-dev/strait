@@ -42,7 +42,7 @@ func TestCompensateWorkflowRun_EnqueuesCompensationJobs(t *testing.T) {
 		FinishedAt:    &now,
 	}}
 
-	store := &APIStoreMock{
+	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			require.Equal(t, wfRun.ID, id)
 
@@ -83,7 +83,7 @@ func TestCompensateWorkflowRun_EnqueuesCompensationJobs(t *testing.T) {
 		enqueued = append(enqueued, run)
 		return nil
 	}}
-	srv := newTestServer(t, store, q, nil)
+	srv := newTestServer(t, ms, q, nil)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/wfr-compensate/compensate", "", "proj-compensate"))

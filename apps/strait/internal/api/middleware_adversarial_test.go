@@ -1051,7 +1051,7 @@ func TestTriggerJob_ScheduledAtInThePast(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	pastTime := time.Now().Add(-1 * time.Hour).Format(time.RFC3339)
-	body := fmt.Sprintf(`{"scheduled_at":"%s"}`, pastTime)
+	body := fmt.Sprintf(`{"scheduled_at":%q}`, pastTime)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body, "proj-1"))
 	require.Equal(t, http.StatusBadRequest,
@@ -1080,7 +1080,7 @@ func TestTriggerJob_ScheduledAtFarFuture(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	futureTime := time.Now().Add(60 * 24 * time.Hour).Format(time.RFC3339)
-	body := fmt.Sprintf(`{"scheduled_at":"%s"}`, futureTime)
+	body := fmt.Sprintf(`{"scheduled_at":%q}`, futureTime)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body, "proj-1"))
 	require.Equal(t, http.StatusBadRequest,

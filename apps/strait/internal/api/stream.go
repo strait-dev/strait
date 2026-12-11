@@ -68,7 +68,7 @@ func sseDataFramePrefix(eventName string) []byte {
 // writeSSEDataFrame writes msg as one SSE event. CR and LF end a field in SSE,
 // so each line of msg gets its own data field and none of them can start another
 // field or event; the client joins them with LF.
-func writeSSEDataFrame(w io.Writer, framePrefix []byte, msg []byte) error {
+func writeSSEDataFrame(w io.Writer, framePrefix, msg []byte) error {
 	if _, err := w.Write(framePrefix); err != nil {
 		return err
 	}

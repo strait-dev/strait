@@ -234,7 +234,7 @@ func grpcEnvironmentIDFromContext(ctx context.Context) string {
 	return v
 }
 
-func grpcOTelTraceIDs(ctx context.Context) (string, string) {
+func grpcOTelTraceIDs(ctx context.Context) (traceHex, spanHex string) {
 	sc := trace.SpanContextFromContext(ctx)
 	if !sc.IsValid() {
 		return "", ""

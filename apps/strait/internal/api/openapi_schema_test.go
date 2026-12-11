@@ -122,7 +122,7 @@ func TestOpenAPISchema_DoesNotExposeRemovedLaunchSurfaces(t *testing.T) {
 		"compute_cost_microusd",
 		"compute_microusd",
 		"by_model",
-		strings.Join([]string{"BY", "OK"}, ""),
+		"BY" + "OK",
 		"OpenAI",
 		"Anthropic",
 		"LLM",

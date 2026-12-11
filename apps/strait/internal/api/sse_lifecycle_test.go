@@ -76,7 +76,7 @@ func (f *sseFixture) open(t *testing.T, path string) *http.Response {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url+path, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url+path, http.NoBody)
 	require.NoError(t, err)
 	request.Header.Set("X-Internal-Secret", "test-secret-value")
 	request.Header.Set("X-Project-Id", "proj-1")

@@ -73,7 +73,7 @@ func closeOnCleanup(tb testing.TB, srv *Server) {
 	})
 }
 
-func authedRequest(method, path string, body string) *http.Request {
+func authedRequest(method, path, body string) *http.Request {
 	var r *http.Request
 	if body != "" {
 		r = httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
@@ -2749,7 +2749,7 @@ func TestHandleTriggerJob_PastScheduledAt_Returns400_RUNS053(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	pastTime := time.Now().Add(-1 * time.Hour).Format(time.RFC3339)
-	body := fmt.Sprintf(`{"scheduled_at":"%s"}`, pastTime)
+	body := fmt.Sprintf(`{"scheduled_at":%q}`, pastTime)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body))
 	require.Equal(t, http.StatusBadRequest,
@@ -2770,7 +2770,7 @@ func TestHandleTriggerJob_ScheduledAtTooFar_Returns400(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	futureTime := time.Now().Add(31 * 24 * time.Hour).Format(time.RFC3339)
-	body := fmt.Sprintf(`{"scheduled_at":"%s"}`, futureTime)
+	body := fmt.Sprintf(`{"scheduled_at":%q}`, futureTime)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger", body))
 	require.Equal(t, http.StatusBadRequest,

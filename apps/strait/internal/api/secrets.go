@@ -271,7 +271,8 @@ func (s *Server) resolveSecretEnvironment(ctx context.Context, projectID, reques
 // among those the caller may use.
 func matchSecretEnvironment(ctx context.Context, envs []domain.Environment, requested string) (string, error) {
 	requestedID := canonicalID(requested)
-	for _, env := range envs {
+	for i := range envs {
+		env := &envs[i]
 		if env.ID == requestedID || env.Slug == requested || env.Name == requested {
 			if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
 				return "", huma.Error404NotFound("environment not found")

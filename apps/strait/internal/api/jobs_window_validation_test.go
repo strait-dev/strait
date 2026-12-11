@@ -64,13 +64,13 @@ func TestValidateWindowsAgainstRetention_NilConfig(t *testing.T) {
 func TestHandleJobTriggerWindowCap(t *testing.T) {
 	t.Parallel()
 
-	store := &APIStoreMock{
+	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "job", Slug: "job", EndpointURL: "https://example.com", Enabled: true}, nil
 		},
 		UpdateJobFunc: func(context.Context, store.TenantScope, *domain.Job) error { return nil },
 	}
-	srv := newTestServer(t, store, &mockQueue{}, nil)
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	serve := func(method, path, body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(method, path, body))
@@ -86,7 +86,7 @@ func TestHandleJobTriggerWindowCap(t *testing.T) {
 		changed := serve(http.MethodPatch, "/v1/jobs/job-1", `{"`+field+`":86401}`)
 		require.Equal(t, http.StatusBadRequest, changed.Code, changed.Body.String())
 		assert.Contains(t, changed.Body.String(), field+" must not exceed 86400")
-		assert.Empty(t, store.UpdateJobCalls(), "a refused change reached the store")
+		assert.Empty(t, ms.UpdateJobCalls(), "a refused change reached the store")
 	}
 
 	atCap := serve(http.MethodPatch, "/v1/jobs/job-1", `{"debounce_window_secs":86400}`)

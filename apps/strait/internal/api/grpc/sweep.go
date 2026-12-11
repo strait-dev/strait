@@ -148,8 +148,9 @@ func recoverDurableResultHandoffs(
 		slog.Warn("grpc sweep: claim recoverable worker results failed", "error", err)
 		return
 	}
-	for _, task := range tasks {
-		recoverResultHandoff(ctx, q, runFinalizer, task)
+	for i := range tasks {
+		task := &tasks[i]
+		recoverResultHandoff(ctx, q, runFinalizer, *task)
 	}
 }
 
@@ -190,7 +191,8 @@ func connectedWorkerRefs(registry *ConnectionRegistry) []store.ActiveWorkerRef {
 	}
 	workers := registry.Snapshot()
 	refs := make([]store.ActiveWorkerRef, 0, len(workers))
-	for _, worker := range workers {
+	for i := range workers {
+		worker := &workers[i]
 		if worker.WorkerID != "" && worker.ProjectID != "" {
 			refs = append(refs, store.ActiveWorkerRef{
 				WorkerID:  worker.WorkerID,

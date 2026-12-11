@@ -144,7 +144,8 @@ func (f *eventEnvFixture) refusedTargets(t *testing.T) []map[string]string {
 	require.Eventually(t, func() bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		for _, event := range f.audited {
+		for i := range f.audited {
+			event := &f.audited[i]
 			if event.Action != domain.AuditActionEventSourceDispatched {
 				continue
 			}

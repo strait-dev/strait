@@ -16,7 +16,7 @@ import (
 	"strait/internal/store"
 )
 
-func newTestRedisCacheDeps(t *testing.T, registry *straitcache.Registry) (apiCacheDeps, func()) {
+func newTestRedisCacheDeps(t *testing.T, registry *straitcache.Registry) (deps apiCacheDeps, cleanup func()) {
 	t.Helper()
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})

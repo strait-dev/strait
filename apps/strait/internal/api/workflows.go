@@ -436,7 +436,8 @@ func (s *Server) prepareWorkflowStepUpdate(ctx context.Context, state *updateWor
 	if err := s.checkPipelineStepLimit(wf.ProjectID, len(*req.Steps)); err != nil {
 		return err
 	}
-	for _, step := range *req.Steps {
+	for i := range *req.Steps {
+		step := &(*req.Steps)[i]
 		// A run of it would start itself again until the nesting limit failed it.
 		if step.SubWorkflowID == wf.ID {
 			return huma.Error400BadRequest(fmt.Sprintf("step %s cannot run its own workflow", step.StepRef))
@@ -470,10 +471,12 @@ func (s *Server) ensureWorkflowStepRefsNotRemoved(ctx context.Context, wf *domai
 		return internalError("failed to load existing workflow steps", err)
 	}
 	requestedRefs := make(map[string]struct{}, len(requested))
-	for _, stepReq := range requested {
+	for i := range requested {
+		stepReq := &requested[i]
 		requestedRefs[stepReq.StepRef] = struct{}{}
 	}
-	for _, step := range existingSteps {
+	for i := range existingSteps {
+		step := &existingSteps[i]
 		if _, ok := requestedRefs[step.StepRef]; !ok {
 			return huma.Error400BadRequest(fmt.Sprintf("removing step_ref %q is not supported; disable it with step overrides instead", step.StepRef))
 		}
@@ -820,7 +823,8 @@ func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflow
 	}
 
 	steps := make([]domain.WorkflowStep, 0, len(req.Steps))
-	for _, sreq := range req.Steps {
+	for i := range req.Steps {
+		sreq := &req.Steps[i]
 		steps = append(steps, domain.WorkflowStep{StepRef: sreq.StepRef, DependsOn: sreq.DependsOn})
 	}
 	if err := workflow.ValidateDAG(steps); err != nil {
@@ -1047,7 +1051,8 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 		if err := txStore.CreateWorkflow(ctx, newWf); err != nil {
 			return fmt.Errorf("create cloned workflow: %w", err)
 		}
-		for _, step := range sourceSteps {
+		for i := range sourceSteps {
+			step := sourceSteps[i]
 			// The source step under a new identity, so that no field is left out.
 			step.ID = ""
 			step.WorkflowID = newWf.ID
