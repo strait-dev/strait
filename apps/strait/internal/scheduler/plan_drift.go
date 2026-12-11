@@ -193,9 +193,9 @@ func (m *PlanDriftMonitor) checkOne(ctx context.Context, q WatchedQuery) error {
 func ParsePlanTopNode(jsonBytes []byte) (string, float64, error) {
 	var plans []struct {
 		Plan struct {
-			NodeType  string  `json:"Node Type"`
-			TotalCost float64 `json:"Total Cost"`
-		} `json:"Plan"`
+			NodeType  string  `json:"Node Type"`  //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names the field
+			TotalCost float64 `json:"Total Cost"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names the field
+		} `json:"Plan"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names the field
 	}
 	if err := json.Unmarshal(jsonBytes, &plans); err != nil {
 		return "", 0, fmt.Errorf("unmarshal: %w", err)
