@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestCFG030ClickHouseSettings(t *testing.T) {
 	t.Run("CFG-030 unset is accepted: ClickHouse is optional", func(t *testing.T) {
 		setRequiredEnv(t)

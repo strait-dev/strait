@@ -285,7 +285,7 @@ func TestSSLMode_EveryDatabaseURLFollowsTheRule(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestOperatorAlertWebhookURL(t *testing.T) {
 	setEnv := func(t *testing.T, value, environment string) {
 		t.Helper()
@@ -322,7 +322,7 @@ func TestOperatorAlertWebhookURL(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestResendFromEmailRequiredWithAPIKey(t *testing.T) {
 	setEnv := func(t *testing.T, apiKey, from string) {
 		t.Helper()

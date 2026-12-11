@@ -39,7 +39,7 @@ func TestInitLogBridge_WithEndpoint(t *testing.T) {
 	_ = shutdown(ctx)
 }
 
-//nolint:paralleltest,tparallel // replaces the process default logger
+//nolint:paralleltest // replaces the process default logger
 func TestInitLogBridge_RedactsCredentialedEndpointInStartupLog(t *testing.T) {
 	ctx := context.Background()
 	var buf bytes.Buffer

@@ -231,7 +231,7 @@ func TestValidateExternalURL_DNSResolvesToPrivate_DISP048(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSafeDialContext_RejectsUnusableDNSAnswers(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
@@ -275,7 +275,7 @@ func TestNewExternalTransport_UsesSSRFHardenedDefaults(t *testing.T) {
 	assert.True(t, tr.ForceAttemptHTTP2)
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestValidateExternalURL_DNSLookupFailure(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
@@ -290,7 +290,7 @@ func TestValidateExternalURL_DNSLookupFailure(t *testing.T) {
 	assert.NotContains(t, err.Error(), "unknown.example.com")
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSafeDialContext_BlocksPrivateResolvedAddresses(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost
@@ -407,7 +407,7 @@ func TestIsPrivateIP_IPv4CompatibleIPv6_DISP041(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestValidateExternalURL_OctalIPBypass(t *testing.T) {
 	// Not parallel: modifies package-level lookupHost.
 	origLookup := lookupHost

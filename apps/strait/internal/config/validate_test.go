@@ -437,7 +437,7 @@ func TestValidate_AuditSIEMEndpointUnparseable(t *testing.T) {
 		err)
 }
 
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestValidate_AuditDefaultsValid(t *testing.T) {
 	setRequiredAuditEnv(t)
 

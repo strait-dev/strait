@@ -179,7 +179,7 @@ func TestAnomalyDetector_ReportedCost(t *testing.T) {
 		return alerts
 	}
 
-	//nolint:paralleltest,tparallel // the parent checks state after the subtests finish
+	//nolint:paralleltest // the parent checks state after the subtests finish
 	t.Run("INS-075 USE-061 an alert shows reported cost apart from the spend and the ratio", func(t *testing.T) {
 		alerts := detect(t, append(history(7),
 			usage.CostRecord{ProjectID: "proj-a", PeriodDate: today, ComputeCostMicro: 5_000_000, ReportedCostMicro: 70_000_000},

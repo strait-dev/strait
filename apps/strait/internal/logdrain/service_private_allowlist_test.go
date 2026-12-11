@@ -78,7 +78,7 @@ func TestDrainRunEvents_UnlistedPrivateEndpointIsRefused_EVT272(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
+//nolint:paralleltest // swaps process state through httputil.SetLookupHostForTest
 func TestDrainRunEvents_NameResolvingIntoListedRange_EVT273(t *testing.T) {
 	_, port, hits := privateDrainServer(t)
 	resolved := "127.0.0.1"
@@ -105,7 +105,7 @@ func TestDrainRunEvents_NameResolvingIntoListedRange_EVT273(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
+//nolint:paralleltest // swaps process state through httputil.SetLookupHostForTest
 func TestDrainRunEvents_RebindingAfterValidationIsRefusedAtDial_EVT273(t *testing.T) {
 	_, port, hits := privateDrainServer(t)
 	var lookups atomic.Int32

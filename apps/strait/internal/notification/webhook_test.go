@@ -727,7 +727,7 @@ func TestWebhookSender_DefaultRetryPolicy_429IsRetried(t *testing.T) {
 		int32(2))
 }
 
-//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
+//nolint:paralleltest // swaps process state through httputil.SetLookupHostForTest
 func TestWebhookSender_DefaultClientBlocksDNSRebindingAtSendTime_EVT245(t *testing.T) {
 	var lookups atomic.Int32
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {

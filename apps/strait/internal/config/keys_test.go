@@ -13,7 +13,7 @@ import (
 // PROJ-063: a deployment that requires KMS does not start on the local key, and
 // no other half-set key provider configuration starts either.
 //
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestPROJ063KeyProviderSettings(t *testing.T) {
 	refused := []struct {
 		name  string

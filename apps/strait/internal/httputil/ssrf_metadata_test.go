@@ -112,7 +112,7 @@ func literalURL(ip string) string {
 	return "http://" + net.JoinHostPort(ip, "80") + "/latest/meta-data/"
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSEC086_MetadataLiteralIsRefusedAtRegistrationInEveryMode(t *testing.T) {
 	setLookup(t, func(string) ([]string, error) { return nil, errors.New("a literal needs no lookup") })
 	for _, mode := range guardModes(t) {
@@ -127,7 +127,7 @@ func TestSEC086_MetadataLiteralIsRefusedAtRegistrationInEveryMode(t *testing.T) 
 	}
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSEC087_MetadataLiteralIsNeverDialedInAnyMode(t *testing.T) {
 	setLookup(t, func(string) ([]string, error) { return nil, errors.New("a literal needs no lookup") })
 	for _, mode := range guardModes(t) {
@@ -166,7 +166,7 @@ func refusedByName(t *testing.T, mode guardMode, answers []string, what string) 
 	assert.Empty(t, rec.addrs(), "dial: %s", what)
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSEC088_NameResolvingToMetadataIsRefusedInEveryMode(t *testing.T) {
 	// Each partner is an answer at least one mode would dial on its own.
 	partners := []string{"93.184.216.34", "10.0.0.5", "127.0.0.1"}
@@ -207,7 +207,7 @@ func TestSEC088_NameResolvingToMetadataIsRefusedInEveryMode(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSEC089_MetadataNamesAreRefusedInEveryMode(t *testing.T) {
 	// The answer is public, so only the name can refuse these.
 	publicLookup(t)
@@ -228,7 +228,7 @@ func TestSEC089_MetadataNamesAreRefusedInEveryMode(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSEC090_AllowPrivateStillReachesEveryOtherDestination(t *testing.T) {
 	open := AllowPrivate(true)
 

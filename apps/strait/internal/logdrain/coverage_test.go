@@ -38,7 +38,7 @@ func TestWithEventsCounter(t *testing.T) {
 	)
 }
 
-//nolint:paralleltest,tparallel // changes the package variable jsonMarshal
+//nolint:paralleltest // changes the package variable jsonMarshal
 func TestDrainRunEvents_MarshalError(t *testing.T) {
 	// Not parallel: modifies package-level jsonMarshal.
 	orig := jsonMarshal

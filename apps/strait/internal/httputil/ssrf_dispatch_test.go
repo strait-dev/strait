@@ -65,7 +65,7 @@ func requireGuardBlocks(t *testing.T, rawURL, dialAddress string) {
 	assert.Empty(t, rec.addrs(), "a block must not open a connection (%s)", dialAddress)
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP022_GuardAndDialerReadTheSameHost(t *testing.T) {
 	publicLookup(t)
 
@@ -114,7 +114,7 @@ func TestDISP022_GuardAndDialerReadTheSameHost(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP024_BlockedNameVariants(t *testing.T) {
 	publicLookup(t)
 
@@ -143,7 +143,7 @@ func TestDISP024_BlockedNameVariants(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP025_NonStandardIPv4Notation(t *testing.T) {
 	publicLookup(t)
 
@@ -170,7 +170,7 @@ func TestDISP025_NonStandardIPv4Notation(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP030_ECSMetadataEndpoints(t *testing.T) {
 	for _, ip := range []string{"169.254.170.2", "169.254.170.23"} {
 		t.Run(fmt.Sprintf("DISP-030 %s is blocked as a literal and as a DNS answer", ip), func(t *testing.T) {
@@ -211,7 +211,7 @@ func TestDISP035_ReservedRangesWithNoOtherRow(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP036_CloudInternalAddressesInPublicSpace(t *testing.T) {
 	// DISP-Q6: the Azure wire server is on an explicit block list; fixed NAT egress
 	// does not make it safe to call.
@@ -256,7 +256,7 @@ func TestDISP039_DeprecatedORCHID(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP045_IPv6ZoneIdentifier(t *testing.T) {
 	// A zone id must not hide the range: even if the resolver would accept the
 	// name, the guard refuses it without a lookup.
@@ -280,7 +280,7 @@ func TestDISP045_IPv6ZoneIdentifier(t *testing.T) {
 	assert.Zero(t, lookups.Load(), "a zone id never reaches the resolver")
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP047_PropertyBlockedRangesInEveryEmbeddedForm(t *testing.T) {
 	rng := rand.New(rand.NewSource(47))
 
@@ -395,7 +395,7 @@ func embeddings(v4 net.IP) map[string]net.IP {
 	}
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP051_OneLookupPerConnection(t *testing.T) {
 	t.Run("DISP-051 the socket goes to the address that was checked, after one lookup", func(t *testing.T) {
 		var lookups atomic.Int32
@@ -446,7 +446,7 @@ func TestDISP051_OneLookupPerConnection(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP052_TLSNameStaysTheHostname(t *testing.T) {
 	var gotHost, gotSNI string
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -502,7 +502,7 @@ func TestDISP052_TLSNameStaysTheHostname(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP053_DNSFailureNeverFallsThrough(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -535,7 +535,7 @@ func TestDISP053_DNSFailureNeverFallsThrough(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP054_PrivateIPv6AnswerBesideAPublicIPv4(t *testing.T) {
 	answers := map[string][]string{
 		"public v4 then ULA v6":      {"93.184.216.34", "fd00::1"},
@@ -557,7 +557,7 @@ func TestDISP054_PrivateIPv6AnswerBesideAPublicIPv4(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDISP055_NamesThatResolveToLoopback(t *testing.T) {
 	for _, host := range []string{"localtest.me", "127.0.0.1.nip.io", "spoofed.burpcollaborator.net", "lvh.me"} {
 		t.Run("DISP-055 "+host+" is blocked through the answer check", func(t *testing.T) {
@@ -567,7 +567,7 @@ func TestDISP055_NamesThatResolveToLoopback(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestDISP056_NoProxyEnvironment(t *testing.T) {
 	t.Run("DISP-056 the guarded transport has no proxy function", func(t *testing.T) {
 		assert.Nil(t, NewExternalTransport(Strict()).Proxy)

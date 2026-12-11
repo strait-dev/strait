@@ -495,7 +495,7 @@ func initTestSentry(t *testing.T, collector *sentryEventCollector) {
 	})
 }
 
-//nolint:paralleltest,tparallel // initializes the global Sentry client
+//nolint:paralleltest // initializes the global Sentry client
 func TestSentryHandler_ErrorLevel_CapturesCalled_OBS038(t *testing.T) {
 	collector := &sentryEventCollector{}
 	initTestSentry(t, collector)
@@ -511,7 +511,7 @@ func TestSentryHandler_ErrorLevel_CapturesCalled_OBS038(t *testing.T) {
 			len())
 }
 
-//nolint:paralleltest,tparallel // initializes the global Sentry client
+//nolint:paralleltest // initializes the global Sentry client
 func TestSentryHandler_WarnLevel_NoCaptureCall(t *testing.T) {
 	collector := &sentryEventCollector{}
 	initTestSentry(t, collector)
@@ -527,7 +527,7 @@ func TestSentryHandler_WarnLevel_NoCaptureCall(t *testing.T) {
 			len())
 }
 
-//nolint:paralleltest,tparallel // initializes the global Sentry client
+//nolint:paralleltest // initializes the global Sentry client
 func TestSentryHandler_ErrorWithErrorAttr_CapturesException(t *testing.T) {
 	collector := &sentryEventCollector{}
 	initTestSentry(t, collector)
@@ -548,7 +548,7 @@ func TestSentryHandler_ErrorWithErrorAttr_CapturesException(t *testing.T) {
 	)
 }
 
-//nolint:paralleltest,tparallel // initializes the global Sentry client
+//nolint:paralleltest // initializes the global Sentry client
 func TestSentryHandler_ErrorWithoutErrorAttr_CapturesMessage(t *testing.T) {
 	collector := &sentryEventCollector{}
 	initTestSentry(t, collector)
@@ -570,7 +570,7 @@ func TestSentryHandler_ErrorWithoutErrorAttr_CapturesMessage(t *testing.T) {
 	)
 }
 
-//nolint:paralleltest,tparallel // initializes the global Sentry client
+//nolint:paralleltest // initializes the global Sentry client
 func TestSentryHandler_TagKeys_SetAsTag(t *testing.T) {
 	collector := &sentryEventCollector{}
 	initTestSentry(t, collector)
@@ -594,7 +594,7 @@ func TestSentryHandler_TagKeys_SetAsTag(t *testing.T) {
 		event.Tags["project_id"])
 }
 
-//nolint:paralleltest,tparallel // initializes the global Sentry client
+//nolint:paralleltest // initializes the global Sentry client
 func TestSentryHandler_UsesContextHubScope(t *testing.T) {
 	collector := &sentryEventCollector{}
 	initTestSentry(t, collector)
@@ -628,7 +628,7 @@ func TestSentryHandler_UsesContextHubScope(t *testing.T) {
 		event.Contexts["http.request"]["route"])
 }
 
-//nolint:paralleltest,tparallel // initializes the global Sentry client
+//nolint:paralleltest // initializes the global Sentry client
 func TestSentryHandler_NonTagKeys_SetAsExtra(t *testing.T) {
 	collector := &sentryEventCollector{}
 	initTestSentry(t, collector)

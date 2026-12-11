@@ -12,7 +12,7 @@ import (
 	"strait/internal/httputil"
 )
 
-//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
+//nolint:paralleltest // swaps process state through httputil.SetLookupHostForTest
 func TestSEC092_WebhookDeliveryNeverReachesMetadata(t *testing.T) {
 	t.Cleanup(httputil.SetLookupHostForTest(func(string) ([]string, error) { return []string{"169.254.169.254"}, nil }))
 

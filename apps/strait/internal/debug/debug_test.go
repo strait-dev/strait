@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-//nolint:paralleltest,tparallel // changes the package variable newStatsvizServer
+//nolint:paralleltest // changes the package variable newStatsvizServer
 func TestMountDebugRoutes_ServerCreationError(t *testing.T) {
 	// Not parallel: mutates package-level newStatsvizServer.
 	original := newStatsvizServer

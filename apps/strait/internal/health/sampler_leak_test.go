@@ -10,7 +10,7 @@ import (
 
 // Not parallel: it counts the goroutines of the whole process.
 //
-//nolint:paralleltest,tparallel // checks for leaked goroutines across the process
+//nolint:paralleltest // checks for leaked goroutines across the process
 func TestREST188_AStoppedSamplerLeavesNoGoroutine(t *testing.T) {
 	before := goleak.IgnoreCurrent()
 	sampler := NewSampler(NewRegistry(), SamplerConfig{Interval: time.Millisecond})

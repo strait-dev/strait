@@ -661,7 +661,7 @@ func TestNewKeyProvider(t *testing.T) {
 
 // TestSealingLeaksNothing is serial: it installs a global tracer provider.
 //
-//nolint:paralleltest,tparallel // replaces the global tracer provider
+//nolint:paralleltest // replaces the global tracer provider
 func TestSealingLeaksNothing(t *testing.T) {
 	const canary = "canary-plaintext-7f3a9c51e04b"
 	recorder := tracetest.NewSpanRecorder()

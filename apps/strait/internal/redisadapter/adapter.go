@@ -89,7 +89,7 @@ func New(cfg Config) *Adapter {
 
 func newBreaker(c class, cfg Config) circuitbreaker.CircuitBreaker[any] {
 	return circuitbreaker.NewBuilder[any]().
-		WithFailureThreshold(uint(cfg.Failures)). //nolint:gosec // New replaces values below one
+		WithFailureThreshold(uint(cfg.Failures)).
 		WithDelay(cfg.Cooldown).
 		WithSuccessThreshold(1).
 		OnStateChanged(func(e circuitbreaker.StateChangedEvent) {

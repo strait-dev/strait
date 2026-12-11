@@ -177,7 +177,7 @@ func TestCFG037LegacyVariableNames(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestCFG044UnknownStraitVariables(t *testing.T) {
 	environ := []string{
 		"STRAIT_TYPO=top-secret-value",

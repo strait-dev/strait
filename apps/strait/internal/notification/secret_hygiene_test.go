@@ -21,7 +21,7 @@ import (
 // A channel's webhook URL token and signing secret must not reach last_error or
 // the logs, for every sender and every way a send can fail.
 //
-//nolint:paralleltest,tparallel // replaces the process default logger
+//nolint:paralleltest // replaces the process default logger
 func TestEVT248_ChannelSinkKeepsSecretsOutOfLastErrorAndLogs(t *testing.T) {
 	// Not parallel: the test swaps the default logger.
 	const (

@@ -48,7 +48,7 @@ func TestInit_WithEndpoint_OBS002(t *testing.T) {
 	// If error occurs, that's acceptable for a non-existent endpoint
 }
 
-//nolint:paralleltest,tparallel // replaces the process default logger
+//nolint:paralleltest // replaces the process default logger
 func TestInit_RedactsCredentialedEndpointInStartupLog_OBS004(t *testing.T) {
 	ctx := context.Background()
 	var buf bytes.Buffer

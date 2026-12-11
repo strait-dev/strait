@@ -64,7 +64,7 @@ func withSweepDNS(t *testing.T, answers map[string][]string) {
 	t.Cleanup(restore)
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSecuritySweepAddressClasses(t *testing.T) {
 	withSweepDNS(t, nil)
 
@@ -96,7 +96,7 @@ func TestSecuritySweepAddressClasses(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSecuritySweepEncodedHosts(t *testing.T) {
 	// A resolver that would hand back a public answer for any name proves the
 	// guard does not lean on DNS to refuse a spelled-out loopback or metadata
@@ -136,7 +136,7 @@ func TestSecuritySweepEncodedHosts(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestSecuritySweepDNSRebinding(t *testing.T) {
 	t.Run("SEC-020 a name that turns private after create is refused at call time", func(t *testing.T) {
 		var phase atomic.Int32

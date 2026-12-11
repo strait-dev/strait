@@ -29,7 +29,7 @@ func TestNewService_ClientTimeout(t *testing.T) {
 	)
 }
 
-//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
+//nolint:paralleltest // swaps process state through httputil.SetLookupHostForTest
 func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime_EVT246(t *testing.T) {
 	var lookups atomic.Int32
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {

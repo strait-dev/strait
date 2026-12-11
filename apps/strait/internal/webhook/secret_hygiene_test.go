@@ -17,7 +17,7 @@ import (
 // The signing secret, the URL query token, and a sealed value must not reach
 // the stored last_error or the logs, whatever way the delivery fails.
 //
-//nolint:paralleltest,tparallel // replaces the process default logger
+//nolint:paralleltest // replaces the process default logger
 func TestEVT248_WebhookSinkKeepsSecretsOutOfLastErrorAndLogs_EVT139(t *testing.T) {
 	// Not parallel: the test swaps the default logger.
 	const (

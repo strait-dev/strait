@@ -24,7 +24,7 @@ func setMinimalLoadEnv(t *testing.T) {
 // A list setting is split on commas, so a stray comma makes an empty entry. The rule is the
 // same one the private allowlist uses: blanks are dropped, not carried into the policy.
 //
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestCORSBlankOriginsAreDropped(t *testing.T) {
 	t.Run("CFG-047 a lone comma is an empty list", func(t *testing.T) {
 		setMinimalLoadEnv(t)
@@ -52,7 +52,7 @@ func TestCORSBlankOriginsAreDropped(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestRouteRateLimitMultiplierZeroIsRefused(t *testing.T) {
 	for _, multiplier := range []int{0, -1} {
 		t.Run("CFG-048 a multiplier below one is refused with the range in the message", func(t *testing.T) {

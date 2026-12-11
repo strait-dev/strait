@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestLoad_CFG034_EachSequinVariableWarnsOnce(t *testing.T) {
 	sequin := []string{
 		"SEQUIN_API_TOKEN",

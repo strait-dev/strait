@@ -20,7 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-//nolint:paralleltest,tparallel // reads process-wide memory
+//nolint:paralleltest // reads process-wide memory
 func TestLoadTestMassiveParallel(t *testing.T) {
 	if os.Getenv("STRAIT_E2E") == "" {
 		t.Skip("set STRAIT_E2E=1 to run")

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-//nolint:paralleltest,tparallel // t.Setenv cannot run in a parallel test
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestCFG041ConfigIsReadOnceAndCopiesAreIndependent(t *testing.T) {
 	t.Run("CFG-041 two loads give equal values and share no slice", func(t *testing.T) {
 		setRequiredEnv(t)

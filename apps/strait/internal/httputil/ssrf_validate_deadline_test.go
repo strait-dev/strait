@@ -37,7 +37,7 @@ func returnsWithin(t *testing.T, limit time.Duration, fn func() error) error {
 // so a name server that never answered held the API request that registered the URL for the
 // resolver's own timeouts.
 //
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestDUR334_ValidatingAURLDoesNotWaitForDNSWithoutABound(t *testing.T) {
 	t.Run("DUR-334 the context of the caller ends the lookup", func(t *testing.T) {
 		blockedLookup(t)

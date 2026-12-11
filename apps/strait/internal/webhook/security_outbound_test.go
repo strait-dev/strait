@@ -23,7 +23,7 @@ import (
 // treats an untrusted receiver: redirects are never followed, delivery to an
 // internal address is refused at call time, and response bodies are bounded.
 //
-//nolint:paralleltest,tparallel // swaps process state through httputil.SetLookupHostForTest
+//nolint:paralleltest // swaps process state through httputil.SetLookupHostForTest
 func TestSecurityOutboundDelivery(t *testing.T) {
 	t.Run("SEC-021 a redirect to an internal address is not followed", func(t *testing.T) {
 		for _, code := range []int{

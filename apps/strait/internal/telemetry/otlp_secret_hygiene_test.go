@@ -13,7 +13,7 @@ import (
 // An OTLP endpoint can carry credentials in its userinfo or query. Neither the
 // startup logs nor the errors for an unusable endpoint may repeat them.
 //
-//nolint:paralleltest,tparallel // replaces the process default logger
+//nolint:paralleltest // replaces the process default logger
 func TestEVT248_OTLPEndpointCredentialsStayOutOfLogsAndErrors(t *testing.T) {
 	// Not parallel: the test swaps the default logger.
 	const (

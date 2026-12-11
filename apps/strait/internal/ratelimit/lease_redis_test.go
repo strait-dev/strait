@@ -166,7 +166,7 @@ func TestREST176_ASliceEndsWithItsWindow(t *testing.T) {
 	var mu sync.Mutex
 	limiter.leased.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 
-	//nolint:paralleltest,tparallel // the subtests share state and run in order
+	//nolint:paralleltest // the subtests share state and run in order
 	t.Run("REST-176 an exhausted key is admitted again once the window ends", func(t *testing.T) {
 		require.True(t, limiter.AllowOrLocal(t.Context(), "rl:project:window", 1, time.Minute).Allowed)
 		require.False(t, limiter.AllowOrLocal(t.Context(), "rl:project:window", 1, time.Minute).Allowed)

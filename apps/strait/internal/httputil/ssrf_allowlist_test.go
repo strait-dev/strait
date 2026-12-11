@@ -55,7 +55,7 @@ func TestEVT275_ParsePrivateAllowlist(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestEVT271_ListedPrivateDestinationIsDialed(t *testing.T) {
 	allow := mustAllowlist(t, "10.20.0.0/16", "192.168.1.9", "127.0.0.0/8", "fd12::/64")
 
@@ -131,7 +131,7 @@ func TestEVT272_UnlistedPrivateDestinationIsRefused(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestEVT273_NameResolvingIntoListedRange(t *testing.T) {
 	allow := mustAllowlist(t, "10.20.0.0/16")
 
@@ -192,7 +192,7 @@ func TestEVT273_NameResolvingIntoListedRange(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestEVT276_ListedNameReachesLoopbackOnlyWhenLoopbackIsListed(t *testing.T) {
 	setLookup(t, func(string) ([]string, error) { return []string{"127.0.0.1"}, nil })
 
@@ -217,7 +217,7 @@ func TestEVT276_ListedNameReachesLoopbackOnlyWhenLoopbackIsListed(t *testing.T) 
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestEVT274_ListNeverOpensMetadataAndStaysLocal(t *testing.T) {
 	broad := mustAllowlist(t, "169.254.0.0/16", "10.0.0.0/8", "168.63.129.16", "fd00:ec2::254", "metadata.google.internal", "instance-data.ec2.internal", "fe80::/10")
 
@@ -270,7 +270,7 @@ func TestEVT274_ListNeverOpensMetadataAndStaysLocal(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestEVT279_ListNeverOpensCloudCredentialAddressesOverIPv6(t *testing.T) {
 	// GCP and OCI metadata, AWS IMDS, and the EKS Pod Identity Agent.
 	addresses := []string{"fd20:ce::254", "fd00:c1::a9fe:a9fe", "fd00:ec2::254", "fd00:ec2::23"}
@@ -300,7 +300,7 @@ func TestEVT279_ListNeverOpensCloudCredentialAddressesOverIPv6(t *testing.T) {
 // when ValidateViaList says so. The dialer takes the first answer, so one public
 // answer is enough for the port list to apply.
 //
-//nolint:paralleltest,tparallel // changes the package variable lookupHost
+//nolint:paralleltest // changes the package variable lookupHost
 func TestEVT280_PortListStaysForAPublicAnswer(t *testing.T) {
 	const public, listed = "93.184.216.34", "10.20.4.5"
 	allow := mustAllowlist(t, "10.20.0.0/16", "collector.localhost")

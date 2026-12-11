@@ -14,7 +14,7 @@ import (
 
 // Not parallel: InitMetrics replaces the global meter provider.
 //
-//nolint:paralleltest,tparallel // replaces the global meter provider
+//nolint:paralleltest // replaces the global meter provider
 func TestQueueDepthGauges_ExportedNames(t *testing.T) {
 	t.Run("OBS-049 exports the queue depth gauges under the names the rules and dashboards query", func(t *testing.T) {
 		// The server observes queue depth through the "strait" meter, so the
