@@ -2,7 +2,6 @@ package access
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"strait/internal/domain"
@@ -58,9 +57,9 @@ func TestStartEnvironmentReadsEachJobOnce_ACC173(t *testing.T) {
 		"missing":      {step("one", "", ""), step("gone", "", "")},
 	} {
 		_, err := check("env-a", steps...)
-		assert.True(t, errors.Is(err, ErrForbidden), "%s: %v", name, err)
+		require.ErrorIs(t, err, ErrForbidden, name)
 	}
 
 	_, err = check("env-b", step("there", "", ""), step("one", "", ""))
-	assert.True(t, errors.Is(err, ErrForbidden), "a job read once for one environment is not trusted for another: %v", err)
+	assert.ErrorIs(t, err, ErrForbidden, "a job read once for one environment is not trusted for another")
 }

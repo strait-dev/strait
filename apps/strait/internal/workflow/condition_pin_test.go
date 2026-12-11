@@ -73,7 +73,7 @@ func TestConditionSameAtAnyNesting_PIPE207(t *testing.T) {
 				require.Error(t, err, name)
 				assert.True(t, strings.HasPrefix(err.Error(), tc.err), "%s: %v", name, err)
 			default:
-				assert.EqualError(t, err, tc.err, name)
+				require.EqualError(t, err, tc.err, name)
 			}
 		}
 	}
