@@ -3783,7 +3783,7 @@ func (m *pgQueClaimDB) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.Batc
 // pgQueReceiveBatchResults answers the receive and lag batch from the mock's own query funcs, so a
 // test that scripts queue_receive and the lag read sees them whether they travel alone or together.
 type pgQueReceiveBatchResults struct {
-	ctx   context.Context
+	ctx   context.Context //nolint:containedctx // pgx.BatchResults methods take no context
 	db    *mockDBTX
 	batch *pgx.Batch
 	next  int

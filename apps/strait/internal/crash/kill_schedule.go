@@ -122,7 +122,7 @@ func RunScheduledKills(ctx context.Context, plan ScheduledKillPlan) (KillStats, 
 
 // scheduledLoop is the state of one RunScheduledKills.
 type scheduledLoop struct {
-	ctx     context.Context
+	ctx     context.Context //nolint:containedctx // the struct is one call's locals and never outlives it
 	plan    ScheduledKillPlan
 	rng     *rand.Rand
 	byName  map[string]*Process

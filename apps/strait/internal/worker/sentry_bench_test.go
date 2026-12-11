@@ -25,7 +25,7 @@ func BenchmarkAddWorkerRunBreadcrumb(b *testing.B) {
 
 	benchmarks := []struct {
 		name string
-		ctx  context.Context
+		ctx  context.Context //nolint:containedctx // the benchmark case is its context
 		data func() map[string]any
 	}{
 		{
