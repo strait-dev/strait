@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -96,7 +97,7 @@ func fetchOpenAPISpec(jwtSigningKey string) (status int, body []byte) {
 	defer srv.Close()
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", http.NoBody)
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/reference/openapi.json", http.NoBody)
 	srv.ServeHTTP(w, r)
 	return w.Code, w.Body.Bytes()
 }
