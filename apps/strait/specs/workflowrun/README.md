@@ -23,7 +23,7 @@ each is fixed and has a configuration that passes, and a mutation that shows the
 
 | Action | Code |
 |---|---|
-| `Start` | `startStep`, `internal/workflow/engine_steps.go`: the run moves from pending to running, then the steps with no dependency start |
+| `Start` | `startStep`, `internal/workflow/engine_steps.go`: the run moves from pending to running, then the steps with no dependency start (`startFirstSteps`, `internal/workflow/engine.go`, under the limits and conditions of every later step, which the model leaves out) |
 | `Begin` | `startStep`: a job step becomes running when its job run is enqueued, a wait step becomes waiting |
 | `StepOk` | `checkWorkflowCompletion`, `internal/workflow/callback_progression.go`: the job run, event, sleep or approval ends and the step completes, which owes the run a completion check |
 | `FailEnd` | `handleFailedStep`, `failWorkflowAndCancel`, `internal/workflow/callback_retry.go`: the step's `on_failure` policy decides between failing the run (a running or paused one), skipping the dependents and continuing |
@@ -33,7 +33,7 @@ each is fixed and has a configuration that passes, and a mutation that shows the
 | `Reconcile_` | `ReconcileWorkflowRun`, `ListStalledWorkflowRuns`, `internal/workflow/callback_progression.go`, `internal/store/workflow_runs.go`: the stalled-run pass closes a running run whose steps are all final |
 | `Pause` | `handlePauseWorkflowRun`, `internal/api/workflow_runs.go` |
 | `Resume` | `handleResumeWorkflowRun`, `ResumeWorkflowRun`: paused to running, then the runnable steps start; it does not check completion |
-| `Cancel` | `handleCancelWorkflowRun`, `CancelNonTerminalStepRuns`, `internal/store/workflow_step_runs.go`: any run that is not over, and the steps still open |
+| `Cancel` | `handleCancelWorkflowRun`, `handleBulkCancelWorkflowRuns`, `StepCallback.EndRuns`, `internal/workflow/end_run.go`: any run that is not over, and the steps still open |
 | `Expire` | `TimerDriver.timeOutWorkflow`, `internal/workflow/timers.go`: a running or paused run past its timeout |
 | `BeginCompensation`, `EndCompensation` | `UpdateWorkflowRunStatus`, `ValidateWorkflowTransition`, `handleCompensationJobTerminal`: a failed or timed out run compensates and ends compensated or compensation_failed |
 | `Retry` | `handleRetryWorkflowStep`, `handleReplayWorkflowSubtree`, `ReopenSteps`, `internal/workflow/callback_reopen.go`: reopen a failed or timed out run and reset an ended step to pending |

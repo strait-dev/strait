@@ -19,7 +19,7 @@ three at once, and the three single-cause configurations pass with the sweep and
 | `DepEnds` | the dependency's run reaches a final state: the executor, the reaper or the SDK handlers commit it |
 | `Crash` | the process dies after that commit and before `OnJobRunTerminal`, or in the middle of a pass or of a sweep |
 | `ReleaseList` | `tryReleaseDependencyRuns`, `ListDependentsByDependencyJob`, `ListWaitingRunsByJobIDs` (oldest first, limit 1000), `internal/workflow/callback.go`, `internal/store/job_dependencies.go` |
-| `ReleaseWrite` | `AreJobDependenciesSatisfied` again, then `UpdateRunStatus(waiting, queued)` under `store.WithRunNeverStarted` |
+| `ReleaseWrite` | `ListRunsWithSatisfiedDependencies`, one statement for every listed run, then `UpdateRunStatus(waiting, queued)` under `store.WithRunNeverStarted` for each run it names |
 | `SweepCheck` | `DependencyRelease`, `ListHeldRuns`, `AreJobDependenciesSatisfied`, `internal/scheduler/dependency_release.go`, `internal/store/dependency_held_runs.go`: every held run is paged by `(created_at, id)` with no window, under one leader lock |
 | `SweepWrite` | `UpdateRunStatus` from `waiting` to `queued` under `store.WithRunNeverStarted`, one run at a time: it holds only while the run is `waiting` and has never started, and a conflict is not an error |
 | `Start`, `OpensWait` | a claim of the queued run, and an event wait the job opens: the run is `waiting` again with `started_at` set. Its wake is the event's, so no release may queue it ([dependency-release](../dependency-release/README.md) models the two releases of the callback) |

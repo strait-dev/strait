@@ -91,7 +91,7 @@ ReleaseList ==
          /\ pass' = Window
     /\ UNCHANGED <<met, seen, st, started, swept, crashes, early, resumed>>
 
-\* AreJobDependenciesSatisfied, then UpdateRunStatus(waiting, queued) with
+\* ListRunsWithSatisfiedDependencies, then UpdateRunStatus(waiting, queued) with
 \* WithRunNeverStarted: the move also requires started_at IS NULL, so a run that started and
 \* opened a wait since the list is not queued.
 Releasable(r) == st[r] = "waiting" /\ (Fenced => ~started[r])
