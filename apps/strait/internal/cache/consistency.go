@@ -157,36 +157,9 @@ func (t *Tier[K, V]) loadVersionedThroughL2(
 ) (cacheEntry[V], error) {
 	since := t.flushes.Load()
 	minVersion = max(minVersion, t.floors.get(key))
-	if !t.disableL2 && t.l2 != nil {
-		entry, err := t.l2.Get(ctx, key)
-		if err == nil && entry.Barrier {
-			recordCacheOperation(ctx, t.name, "barrier")
-			if minVersion < entry.Version {
-				minVersion = entry.Version
-			}
-			if t.cfg.OnL2Miss != nil {
-				t.cfg.OnL2Miss()
-			}
-		} else if err == nil && entry.Version >= minVersion {
-			recordCacheOperation(ctx, t.name, "hit")
-			t.storeLoaded(key, entry, since)
-			if t.cfg.OnL2Hit != nil {
-				t.cfg.OnL2Hit()
-			}
-			return entry, nil
-		} else if err == nil {
-			recordCacheOperation(ctx, t.name, "stale")
-			if t.cfg.OnL2Miss != nil {
-				t.cfg.OnL2Miss()
-			}
-		} else if errors.Is(err, ErrCacheMiss) {
-			recordCacheOperation(ctx, t.name, "miss")
-			if t.cfg.OnL2Miss != nil {
-				t.cfg.OnL2Miss()
-			}
-		} else {
-			t.failOpen(ctx, "get", err)
-		}
+	cached, minVersion, hit := t.readL2(ctx, key, minVersion, since)
+	if hit {
+		return cached, nil
 	}
 	if loader == nil {
 		return cacheEntry[V]{}, ErrCacheMiss
@@ -210,10 +183,7 @@ func (t *Tier[K, V]) loadVersionedThroughL2(
 		if casErr != nil {
 			t.failOpen(ctx, "cas_fill", casErr)
 		} else if !ok {
-			recordCacheCASReject(ctx, t.name)
-			if t.cfg.OnCASRejected != nil {
-				t.cfg.OnCASRejected()
-			}
+			t.rejectedCAS(ctx)
 			newer, getErr := t.l2.Get(ctx, key)
 			if getErr == nil && newer.Version >= minVersion {
 				t.storeLoaded(key, newer, since)

@@ -257,10 +257,7 @@ func (t *Tier[K, V]) CompareAndSet(ctx context.Context, key K, value V, version 
 		return false, nil
 	}
 	if !ok {
-		recordCacheCASReject(ctx, t.name)
-		if t.cfg.OnCASRejected != nil {
-			t.cfg.OnCASRejected()
-		}
+		t.rejectedCAS(ctx)
 		return false, nil
 	}
 	if t.l1Available() {
@@ -297,10 +294,7 @@ func (t *Tier[K, V]) applyUpdate(ctx context.Context, key K, entry cacheEntry[V]
 	}
 	if t.l1Available() {
 		if current, ok := t.l1.GetIfPresent(key); ok && current.Version > entry.Version {
-			recordCacheCASReject(ctx, t.name)
-			if t.cfg.OnCASRejected != nil {
-				t.cfg.OnCASRejected()
-			}
+			t.rejectedCAS(ctx)
 			return
 		}
 	}
@@ -311,10 +305,7 @@ func (t *Tier[K, V]) applyUpdate(ctx context.Context, key K, entry cacheEntry[V]
 			return
 		}
 		if !ok {
-			recordCacheCASReject(ctx, t.name)
-			if t.cfg.OnCASRejected != nil {
-				t.cfg.OnCASRejected()
-			}
+			t.rejectedCAS(ctx)
 			newer, getErr := t.l2.Get(ctx, key)
 			if getErr != nil {
 				t.failOpen(ctx, "bus_update_get", getErr)
@@ -358,36 +349,9 @@ func (t *Tier[K, V]) loadThroughL2(
 ) (cacheEntry[V], error) {
 	since := t.flushes.Load()
 	minVersion = max(minVersion, t.floors.get(key))
-	if !t.disableL2 && t.l2 != nil {
-		entry, err := t.l2.Get(ctx, key)
-		if err == nil && entry.Barrier {
-			recordCacheOperation(ctx, t.name, "barrier")
-			if minVersion < entry.Version {
-				minVersion = entry.Version
-			}
-			if t.cfg.OnL2Miss != nil {
-				t.cfg.OnL2Miss()
-			}
-		} else if err == nil && entry.Version >= minVersion {
-			recordCacheOperation(ctx, t.name, "hit")
-			t.storeLoaded(key, entry, since)
-			if t.cfg.OnL2Hit != nil {
-				t.cfg.OnL2Hit()
-			}
-			return entry, nil
-		} else if err == nil {
-			recordCacheOperation(ctx, t.name, "stale")
-			if t.cfg.OnL2Miss != nil {
-				t.cfg.OnL2Miss()
-			}
-		} else if errors.Is(err, ErrCacheMiss) {
-			recordCacheOperation(ctx, t.name, "miss")
-			if t.cfg.OnL2Miss != nil {
-				t.cfg.OnL2Miss()
-			}
-		} else {
-			t.failOpen(ctx, "get", err)
-		}
+	cached, minVersion, hit := t.readL2(ctx, key, minVersion, since)
+	if hit {
+		return cached, nil
 	}
 	if loader == nil {
 		return cacheEntry[V]{}, ErrCacheMiss
@@ -405,10 +369,7 @@ func (t *Tier[K, V]) loadThroughL2(
 		if ok, err := t.l2.CompareAndSet(ctx, key, entry, t.ttl); err != nil {
 			t.failOpen(ctx, "cas_fill", err)
 		} else if !ok {
-			recordCacheCASReject(ctx, t.name)
-			if t.cfg.OnCASRejected != nil {
-				t.cfg.OnCASRejected()
-			}
+			t.rejectedCAS(ctx)
 			newer, getErr := t.l2.Get(ctx, key)
 			if getErr == nil {
 				if newer.Barrier {
@@ -469,10 +430,7 @@ func (t *Tier[K, V]) applyBarrier(ctx context.Context, key K, version int64) err
 		return nil
 	}
 	if !ok {
-		recordCacheCASReject(ctx, t.name)
-		if t.cfg.OnCASRejected != nil {
-			t.cfg.OnCASRejected()
-		}
+		t.rejectedCAS(ctx)
 	}
 	return nil
 }
@@ -513,5 +471,46 @@ func (t *Tier[K, V]) failOpen(ctx context.Context, operation string, err error) 
 	}
 	if t != nil && t.cfg.OnFailOpen != nil && err != nil {
 		t.cfg.OnFailOpen(operation, err)
+	}
+}
+
+// readL2 looks key up in L2. A usable entry is kept locally and reported as a
+// hit. Otherwise the returned version is the least a loaded value may carry,
+// which a barrier raises.
+func (t *Tier[K, V]) readL2(ctx context.Context, key K, minVersion int64, since uint64) (cacheEntry[V], int64, bool) {
+	if t.disableL2 || t.l2 == nil {
+		return cacheEntry[V]{}, minVersion, false
+	}
+	entry, err := t.l2.Get(ctx, key)
+	switch {
+	case err == nil && entry.Barrier:
+		recordCacheOperation(ctx, t.name, "barrier")
+		minVersion = max(minVersion, entry.Version)
+	case err == nil && entry.Version >= minVersion:
+		recordCacheOperation(ctx, t.name, "hit")
+		t.storeLoaded(key, entry, since)
+		if t.cfg.OnL2Hit != nil {
+			t.cfg.OnL2Hit()
+		}
+		return entry, minVersion, true
+	case err == nil:
+		recordCacheOperation(ctx, t.name, "stale")
+	case errors.Is(err, ErrCacheMiss):
+		recordCacheOperation(ctx, t.name, "miss")
+	default:
+		t.failOpen(ctx, "get", err)
+		return cacheEntry[V]{}, minVersion, false
+	}
+	if t.cfg.OnL2Miss != nil {
+		t.cfg.OnL2Miss()
+	}
+	return cacheEntry[V]{}, minVersion, false
+}
+
+// rejectedCAS counts a write that lost to a newer entry.
+func (t *Tier[K, V]) rejectedCAS(ctx context.Context) {
+	recordCacheCASReject(ctx, t.name)
+	if t.cfg.OnCASRejected != nil {
+		t.cfg.OnCASRejected()
 	}
 }

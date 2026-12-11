@@ -1060,7 +1060,7 @@ func (s *AnalyticsStore) GetWorkflowStepDurations(ctx context.Context, projectID
 }
 
 // GetWorkflowCompletionRates returns completion counts by time bucket.
-func (s *AnalyticsStore) GetWorkflowCompletionRates(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error) {
+func (s *AnalyticsStore) GetWorkflowCompletionRates(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error) { //nolint:dupl // two reports over different tables; each keeps its columns in view
 	truncFn := "toStartOfDay"
 	if bucket == "hour" {
 		truncFn = "toStartOfHour"
@@ -1242,7 +1242,7 @@ func redactWebhookAnalyticsURL(rawURL string) string {
 // Event Analytics.
 
 // GetEventVolume returns event trigger counts by time bucket.
-func (s *AnalyticsStore) GetEventVolume(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.EventVolumeBucket, error) {
+func (s *AnalyticsStore) GetEventVolume(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.EventVolumeBucket, error) { //nolint:dupl // two reports over different tables; each keeps its columns in view
 	truncFn := "toStartOfDay"
 	if bucket == "hour" {
 		truncFn = "toStartOfHour"
