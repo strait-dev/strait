@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"time"
 
+	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/webhook"
@@ -56,6 +57,11 @@ type CreateEventSourceOutput struct {
 }
 
 func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEventSourceInput) (*CreateEventSourceOutput, error) {
+	// An event source belongs to the whole project, so only a project-wide key
+	// makes, changes or deletes one.
+	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
+		return nil, err
+	}
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
@@ -350,7 +356,11 @@ func (s *Server) handleListEventSourceSubscriptions(ctx context.Context, input *
 		}
 		return nil, internalError("failed to get event source", err)
 	}
-	subs, err := s.store.ListEventSubscriptionsBySource(ctx, scope, input.SourceID)
+	reach, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	subs, err := s.store.ListEventSubscriptionsBySource(ctx, reach, input.SourceID)
 	if err != nil {
 		return nil, internalError("failed to list subscriptions", err)
 	}
@@ -377,7 +387,11 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 		}
 		return nil, internalError("failed to get event source", err)
 	}
-	sub, err := s.store.GetEventSubscription(ctx, scope, input.SubID)
+	reach, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	sub, err := s.store.GetEventSubscription(ctx, reach, input.SubID)
 	if err != nil {
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("event subscription not found")
@@ -387,7 +401,10 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 	if sub.SourceID != input.SourceID {
 		return nil, huma.Error404NotFound("event subscription not found")
 	}
-	if err := s.store.DeleteEventSubscription(ctx, scope, input.SubID); err != nil {
+	if err := s.requireOwnEventSubscription(ctx, sub); err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteEventSubscription(ctx, reach, input.SubID); err != nil {
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("event subscription not found")
 		}
@@ -399,6 +416,25 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 		"target_id":   sub.TargetID,
 	})
 	return nil, nil
+}
+
+// requireOwnEventSubscription refuses an environment-bound key a change to a
+// subscription of the whole project, which it only reads. A project-level
+// pipeline whose every job is in the key's environment counts as its own, as it
+// does when the key subscribes it.
+func (s *Server) requireOwnEventSubscription(ctx context.Context, sub *domain.EventSubscription) error {
+	environmentID := environmentIDFromContext(ctx)
+	if environmentID == "" || sub.EnvironmentID == environmentID {
+		return nil
+	}
+	err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), sub.TargetType, sub.TargetID)
+	if errors.Is(err, access.ErrForbidden) {
+		return huma.Error403Forbidden("a project-level event subscription requires a project-wide key")
+	}
+	if err != nil {
+		return accessError(err)
+	}
+	return nil
 }
 
 func (s *Server) loadDispatchEventSource(ctx context.Context, req DispatchEventRequest) (*domain.EventSource, error) {

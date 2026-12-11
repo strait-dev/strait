@@ -222,20 +222,54 @@ func (q *Queries) CreateEventSubscription(ctx context.Context, sub *domain.Event
 	return nil
 }
 
-func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, scope ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
+// A subscription has no environment column: its environment is that of the job or
+// pipeline it starts, and one with none is the project's. An environment-bound
+// scope reaches the subscriptions of its environment and the project's, and no
+// subscription whose target is gone. subscriptionTarget is that row, selecting
+// its environment, for a statement that names the subscription sub and its
+// source src.
+const subscriptionTarget = `
+	SELECT j.environment_id FROM jobs j
+	WHERE sub.target_type = 'job' AND j.id = sub.target_id AND j.project_id = src.project_id
+	UNION ALL
+	SELECT w.environment_id FROM workflows w
+	WHERE sub.target_type = 'workflow' AND w.id = sub.target_id AND w.project_id = src.project_id`
+
+const eventSubscriptionColumns = `sub.id, sub.source_id, sub.target_type, sub.target_id, sub.filter_expr, sub.enabled, sub.created_by, sub.created_at,
+		COALESCE((SELECT t.environment_id::text FROM (` + subscriptionTarget + `) t), '')`
+
+// subscriptionReach is the clause that holds a statement to what environmentID
+// reaches. A project-wide scope adds none.
+func subscriptionReach(args *sqlArgs, environmentID string) string {
+	if environmentID == "" {
+		return ""
+	}
+	return ` AND EXISTS (SELECT 1 FROM (` + subscriptionTarget + `) t
+		WHERE t.environment_id IS NULL OR t.environment_id = ` + args.add(environmentID) + `)`
+}
+
+func scanEventSubscription(row pgx.Row, sub *domain.EventSubscription) error {
+	return row.Scan(&sub.ID, &sub.SourceID, &sub.TargetType, &sub.TargetID,
+		&sub.FilterExpr, &sub.Enabled, &sub.CreatedBy, &sub.CreatedAt, &sub.EnvironmentID)
+}
+
+func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, scope TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventSubscriptionsBySource")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list event subscriptions: %w", err)
 	}
 
+	args := &sqlArgs{}
+	source, project := args.add(sourceID), args.add(projectID)
 	rows, err := q.db.Query(ctx, `
-		SELECT sub.id, sub.source_id, sub.target_type, sub.target_id, sub.filter_expr, sub.enabled, sub.created_by, sub.created_at
+		SELECT `+eventSubscriptionColumns+`
 		FROM event_subscriptions sub JOIN event_sources src ON src.id = sub.source_id
-		WHERE sub.source_id = $1 AND src.project_id = $2 AND `+liveProject("$2")+`
-		ORDER BY sub.created_at DESC`, sourceID, projectID)
+		WHERE sub.source_id = `+source+` AND src.project_id = `+project+` AND `+liveProject(project)+
+		subscriptionReach(args, environmentID)+`
+		ORDER BY sub.created_at DESC`, *args...)
 	if err != nil {
 		return nil, fmt.Errorf("list event subscriptions: %w", err)
 	}
@@ -244,8 +278,7 @@ func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, scope Proj
 	subs := make([]domain.EventSubscription, 0)
 	for rows.Next() {
 		var sub domain.EventSubscription
-		if err := rows.Scan(&sub.ID, &sub.SourceID, &sub.TargetType, &sub.TargetID,
-			&sub.FilterExpr, &sub.Enabled, &sub.CreatedBy, &sub.CreatedAt); err != nil {
+		if err := scanEventSubscription(rows, &sub); err != nil {
 			return nil, fmt.Errorf("list event subscriptions scan: %w", err)
 		}
 		subs = append(subs, sub)
@@ -253,21 +286,23 @@ func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, scope Proj
 	return subs, rows.Err()
 }
 
-func (q *Queries) GetEventSubscription(ctx context.Context, scope ProjectScope, subID string) (*domain.EventSubscription, error) {
+func (q *Queries) GetEventSubscription(ctx context.Context, scope TenantScope, subID string) (*domain.EventSubscription, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventSubscription")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("get event subscription: %w", err)
 	}
 
+	args := &sqlArgs{}
+	id, project := args.add(subID), args.add(projectID)
 	var sub domain.EventSubscription
-	err = q.db.QueryRow(ctx, `
-		SELECT sub.id, sub.source_id, sub.target_type, sub.target_id, sub.filter_expr, sub.enabled, sub.created_by, sub.created_at
+	err = scanEventSubscription(q.db.QueryRow(ctx, `
+		SELECT `+eventSubscriptionColumns+`
 		FROM event_subscriptions sub JOIN event_sources src ON src.id = sub.source_id
-		WHERE sub.id = $1 AND src.project_id = $2 AND `+liveProject("$2"), subID, projectID).Scan(&sub.ID, &sub.SourceID, &sub.TargetType, &sub.TargetID,
-		&sub.FilterExpr, &sub.Enabled, &sub.CreatedBy, &sub.CreatedAt)
+		WHERE sub.id = `+id+` AND src.project_id = `+project+` AND `+liveProject(project)+
+		subscriptionReach(args, environmentID), *args...), &sub)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrEventSubscriptionNotFound
@@ -277,19 +312,21 @@ func (q *Queries) GetEventSubscription(ctx context.Context, scope ProjectScope, 
 	return &sub, nil
 }
 
-func (q *Queries) DeleteEventSubscription(ctx context.Context, scope ProjectScope, subID string) error {
+func (q *Queries) DeleteEventSubscription(ctx context.Context, scope TenantScope, subID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteEventSubscription")
 	defer span.End()
 
-	q, projectID, _, err := q.forWrite(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("delete event subscription: %w", err)
 	}
 
+	args := &sqlArgs{}
+	id, project := args.add(subID), args.add(projectID)
 	result, err := q.db.Exec(ctx, `
 		DELETE FROM event_subscriptions sub USING event_sources src
-		WHERE sub.id = $1 AND src.id = sub.source_id AND src.project_id = $2
-		  AND `+liveProject("$2"), subID, projectID)
+		WHERE sub.id = `+id+` AND src.id = sub.source_id AND src.project_id = `+project+`
+		  AND `+liveProject(project)+subscriptionReach(args, environmentID), *args...)
 	if err != nil {
 		return fmt.Errorf("delete event subscription: %w", err)
 	}

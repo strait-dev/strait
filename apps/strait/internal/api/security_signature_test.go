@@ -57,7 +57,7 @@ func newSecSigHarness(t *testing.T, src *domain.EventSource, withEncryptor bool)
 	h := &secSigHarness{claimed: map[string]bool{}}
 	h.st = newSecSweepStore()
 	h.st.GetEventSourceByNameFunc = func(context.Context, string, string) (*domain.EventSource, error) { return src, nil }
-	h.st.ListEventSubscriptionsBySourceFunc = func(context.Context, store.ProjectScope, string) ([]domain.EventSubscription, error) {
+	h.st.ListEventSubscriptionsBySourceFunc = func(context.Context, store.TenantScope, string) ([]domain.EventSubscription, error) {
 		h.mu.Lock()
 		h.subsListed++
 		h.mu.Unlock()

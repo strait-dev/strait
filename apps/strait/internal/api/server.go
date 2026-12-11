@@ -288,9 +288,9 @@ type EventSourceStore interface {
 	UpdateEventSource(ctx context.Context, sourceID, projectID string, patch map[string]any) error
 	DeleteEventSource(ctx context.Context, sourceID, projectID string) error
 	CreateEventSubscription(ctx context.Context, sub *domain.EventSubscription) error
-	GetEventSubscription(ctx context.Context, scope store.ProjectScope, subID string) (*domain.EventSubscription, error)
-	ListEventSubscriptionsBySource(ctx context.Context, scope store.ProjectScope, sourceID string) ([]domain.EventSubscription, error)
-	DeleteEventSubscription(ctx context.Context, scope store.ProjectScope, subID string) error
+	GetEventSubscription(ctx context.Context, scope store.TenantScope, subID string) (*domain.EventSubscription, error)
+	ListEventSubscriptionsBySource(ctx context.Context, scope store.TenantScope, sourceID string) ([]domain.EventSubscription, error)
+	DeleteEventSubscription(ctx context.Context, scope store.TenantScope, subID string) error
 	AcceptEvent(ctx context.Context, scope store.ProjectScope, event *domain.InboundEvent, window time.Duration) (bool, error)
 	SetEventOutcomes(ctx context.Context, scope store.ProjectScope, eventID string, outcomes []domain.InboundEventOutcome) error
 }

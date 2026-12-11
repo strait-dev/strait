@@ -112,8 +112,12 @@ nothing, so its statements read as before.
 - Webhook subscriptions, log drains, analytics, the Record, the outbox and cost budgets refuse a
   bound key altogether, reads included. Whoever lets a bound key create a subscription or a drain
   has to filter its fan-out by environment in the same change.
-- An event source and a job group belong to the project. A bound key cannot change or delete an
-  event source, and is refused job groups.
+- An event source and a job group belong to the project. A bound key cannot create, change or
+  delete an event source, and is refused job groups.
+- An event subscription has no column of its own: it is in the environment of the job or pipeline
+  it starts (`subscriptionTarget` in `internal/store/event_sources.go`). A bound key lists and
+  deletes those of its environment, lists the project's, and deletes a project-level one only when
+  everything it starts is in its environment (`requireOwnEventSubscription`).
 - `GET /v1/stats` counts only the runs of the environment for a bound key
   (`GetQueueStatsScoped`).
 

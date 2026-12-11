@@ -46,7 +46,7 @@ func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: "src-1", ProjectID: projectID, Name: name, Enabled: true}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(context.Context, store.ProjectScope, string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(context.Context, store.TenantScope, string) ([]domain.EventSubscription, error) {
 			targets := []struct{ kind, id string }{
 				{"job", "job-staging"},
 				{"job", "job-prod"},

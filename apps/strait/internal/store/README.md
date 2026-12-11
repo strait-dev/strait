@@ -103,7 +103,9 @@ created by Strait v1 is refused.
   insert fills the column from a row the statement already reads, else from `callerEnvironment(ctx)`.
   `environment_isolation_integration_test.go` drives every table with the column from a second environment,
   or names why a bound key never reads it. Which table takes its value from where is in
-  [data and tenancy](../../docs/architecture/data-and-tenancy.md#project-and-environment).
+  [data and tenancy](../../docs/architecture/data-and-tenancy.md#project-and-environment). An event
+  subscription has no column: a bound scope filters it by the job or pipeline it starts
+  (`subscriptionTarget`).
 - **A write that carries its project in a struct** binds it with `q.forRecord(ctx, record.ProjectID)`, which
   compares it with the project the context names and refuses a mismatch with `ErrScopeMismatch` before the
   database sees it.

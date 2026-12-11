@@ -43,7 +43,7 @@ func TestEventSource_DispatchFailsClosedWithoutAlgorithm(t *testing.T) {
 				// SignatureAlgorithm intentionally empty.
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			subsCalled = true
 			return nil, nil
 		},

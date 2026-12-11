@@ -229,13 +229,13 @@ func TestDeleteEventSubscription_WrongSourceBlocked(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, subID string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, subID string) (*domain.EventSubscription, error) {
 			return &domain.EventSubscription{
 				ID:       subID,
 				SourceID: "source-REAL",
 			}, nil
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			require.Fail(t,
 
 				"store.DeleteEventSubscription should not be called when source mismatch")
@@ -260,13 +260,13 @@ func TestDeleteEventSubscription_CorrectSourceAllowed(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, subID string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, subID string) (*domain.EventSubscription, error) {
 			return &domain.EventSubscription{
 				ID:       subID,
 				SourceID: "source-1",
 			}, nil
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 	}
@@ -288,7 +288,7 @@ func TestDeleteEventSubscription_NotFoundReturns404(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.EventSubscription, error) {
 			return nil, store.ErrEventSubscriptionNotFound
 		},
 	}

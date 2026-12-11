@@ -229,7 +229,7 @@ var _ APIStore = &APIStoreMock{}
 //			DeleteEventSourceFunc: func(ctx context.Context, sourceID string, projectID string) error {
 //				panic("mock out the DeleteEventSource method")
 //			},
-//			DeleteEventSubscriptionFunc: func(ctx context.Context, scope store.ProjectScope, subID string) error {
+//			DeleteEventSubscriptionFunc: func(ctx context.Context, scope store.TenantScope, subID string) error {
 //				panic("mock out the DeleteEventSubscription method")
 //			},
 //			DeleteEventTriggersFinishedBeforeForProjectFunc: func(ctx context.Context, scope store.TenantScope, before time.Time, limit int) (int64, error) {
@@ -355,7 +355,7 @@ var _ APIStore = &APIStoreMock{}
 //			GetEventSourceByNameFunc: func(ctx context.Context, projectID string, name string) (*domain.EventSource, error) {
 //				panic("mock out the GetEventSourceByName method")
 //			},
-//			GetEventSubscriptionFunc: func(ctx context.Context, scope store.ProjectScope, subID string) (*domain.EventSubscription, error) {
+//			GetEventSubscriptionFunc: func(ctx context.Context, scope store.TenantScope, subID string) (*domain.EventSubscription, error) {
 //				panic("mock out the GetEventSubscription method")
 //			},
 //			GetEventTriggerByEventKeyFunc: func(ctx context.Context, eventKey string) (*domain.EventTrigger, error) {
@@ -544,7 +544,7 @@ var _ APIStore = &APIStoreMock{}
 //			ListEventSourcesFunc: func(ctx context.Context, projectID string) ([]domain.EventSource, error) {
 //				panic("mock out the ListEventSources method")
 //			},
-//			ListEventSubscriptionsBySourceFunc: func(ctx context.Context, scope store.ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
+//			ListEventSubscriptionsBySourceFunc: func(ctx context.Context, scope store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 //				panic("mock out the ListEventSubscriptionsBySource method")
 //			},
 //			ListEventTriggersByKeyPrefixFunc: func(ctx context.Context, prefix string, projectID string) ([]domain.EventTrigger, error) {
@@ -1135,7 +1135,7 @@ type APIStoreMock struct {
 	DeleteEventSourceFunc func(ctx context.Context, sourceID string, projectID string) error
 
 	// DeleteEventSubscriptionFunc mocks the DeleteEventSubscription method.
-	DeleteEventSubscriptionFunc func(ctx context.Context, scope store.ProjectScope, subID string) error
+	DeleteEventSubscriptionFunc func(ctx context.Context, scope store.TenantScope, subID string) error
 
 	// DeleteEventTriggersFinishedBeforeForProjectFunc mocks the DeleteEventTriggersFinishedBeforeForProject method.
 	DeleteEventTriggersFinishedBeforeForProjectFunc func(ctx context.Context, scope store.TenantScope, before time.Time, limit int) (int64, error)
@@ -1261,7 +1261,7 @@ type APIStoreMock struct {
 	GetEventSourceByNameFunc func(ctx context.Context, projectID string, name string) (*domain.EventSource, error)
 
 	// GetEventSubscriptionFunc mocks the GetEventSubscription method.
-	GetEventSubscriptionFunc func(ctx context.Context, scope store.ProjectScope, subID string) (*domain.EventSubscription, error)
+	GetEventSubscriptionFunc func(ctx context.Context, scope store.TenantScope, subID string) (*domain.EventSubscription, error)
 
 	// GetEventTriggerByEventKeyFunc mocks the GetEventTriggerByEventKey method.
 	GetEventTriggerByEventKeyFunc func(ctx context.Context, eventKey string) (*domain.EventTrigger, error)
@@ -1450,7 +1450,7 @@ type APIStoreMock struct {
 	ListEventSourcesFunc func(ctx context.Context, projectID string) ([]domain.EventSource, error)
 
 	// ListEventSubscriptionsBySourceFunc mocks the ListEventSubscriptionsBySource method.
-	ListEventSubscriptionsBySourceFunc func(ctx context.Context, scope store.ProjectScope, sourceID string) ([]domain.EventSubscription, error)
+	ListEventSubscriptionsBySourceFunc func(ctx context.Context, scope store.TenantScope, sourceID string) ([]domain.EventSubscription, error)
 
 	// ListEventTriggersByKeyPrefixFunc mocks the ListEventTriggersByKeyPrefix method.
 	ListEventTriggersByKeyPrefixFunc func(ctx context.Context, prefix string, projectID string) ([]domain.EventTrigger, error)
@@ -2421,7 +2421,7 @@ type APIStoreMock struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// Scope is the scope argument value.
-			Scope store.ProjectScope
+			Scope store.TenantScope
 			// SubID is the subID argument value.
 			SubID string
 		}
@@ -2801,7 +2801,7 @@ type APIStoreMock struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// Scope is the scope argument value.
-			Scope store.ProjectScope
+			Scope store.TenantScope
 			// SubID is the subID argument value.
 			SubID string
 		}
@@ -3378,7 +3378,7 @@ type APIStoreMock struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// Scope is the scope argument value.
-			Scope store.ProjectScope
+			Scope store.TenantScope
 			// SourceID is the sourceID argument value.
 			SourceID string
 		}
@@ -7902,10 +7902,10 @@ func (mock *APIStoreMock) DeleteEventSourceCalls() []struct {
 }
 
 // DeleteEventSubscription calls DeleteEventSubscriptionFunc.
-func (mock *APIStoreMock) DeleteEventSubscription(ctx context.Context, scope store.ProjectScope, subID string) error {
+func (mock *APIStoreMock) DeleteEventSubscription(ctx context.Context, scope store.TenantScope, subID string) error {
 	callInfo := struct {
 		Ctx   context.Context
-		Scope store.ProjectScope
+		Scope store.TenantScope
 		SubID string
 	}{
 		Ctx:   ctx,
@@ -7930,12 +7930,12 @@ func (mock *APIStoreMock) DeleteEventSubscription(ctx context.Context, scope sto
 //	len(mockedAPIStore.DeleteEventSubscriptionCalls())
 func (mock *APIStoreMock) DeleteEventSubscriptionCalls() []struct {
 	Ctx   context.Context
-	Scope store.ProjectScope
+	Scope store.TenantScope
 	SubID string
 } {
 	var calls []struct {
 		Ctx   context.Context
-		Scope store.ProjectScope
+		Scope store.TenantScope
 		SubID string
 	}
 	mock.lockDeleteEventSubscription.RLock()
@@ -9740,10 +9740,10 @@ func (mock *APIStoreMock) GetEventSourceByNameCalls() []struct {
 }
 
 // GetEventSubscription calls GetEventSubscriptionFunc.
-func (mock *APIStoreMock) GetEventSubscription(ctx context.Context, scope store.ProjectScope, subID string) (*domain.EventSubscription, error) {
+func (mock *APIStoreMock) GetEventSubscription(ctx context.Context, scope store.TenantScope, subID string) (*domain.EventSubscription, error) {
 	callInfo := struct {
 		Ctx   context.Context
-		Scope store.ProjectScope
+		Scope store.TenantScope
 		SubID string
 	}{
 		Ctx:   ctx,
@@ -9769,12 +9769,12 @@ func (mock *APIStoreMock) GetEventSubscription(ctx context.Context, scope store.
 //	len(mockedAPIStore.GetEventSubscriptionCalls())
 func (mock *APIStoreMock) GetEventSubscriptionCalls() []struct {
 	Ctx   context.Context
-	Scope store.ProjectScope
+	Scope store.TenantScope
 	SubID string
 } {
 	var calls []struct {
 		Ctx   context.Context
-		Scope store.ProjectScope
+		Scope store.TenantScope
 		SubID string
 	}
 	mock.lockGetEventSubscription.RLock()
@@ -12534,10 +12534,10 @@ func (mock *APIStoreMock) ListEventSourcesCalls() []struct {
 }
 
 // ListEventSubscriptionsBySource calls ListEventSubscriptionsBySourceFunc.
-func (mock *APIStoreMock) ListEventSubscriptionsBySource(ctx context.Context, scope store.ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
+func (mock *APIStoreMock) ListEventSubscriptionsBySource(ctx context.Context, scope store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 	callInfo := struct {
 		Ctx      context.Context
-		Scope    store.ProjectScope
+		Scope    store.TenantScope
 		SourceID string
 	}{
 		Ctx:      ctx,
@@ -12563,12 +12563,12 @@ func (mock *APIStoreMock) ListEventSubscriptionsBySource(ctx context.Context, sc
 //	len(mockedAPIStore.ListEventSubscriptionsBySourceCalls())
 func (mock *APIStoreMock) ListEventSubscriptionsBySourceCalls() []struct {
 	Ctx      context.Context
-	Scope    store.ProjectScope
+	Scope    store.TenantScope
 	SourceID string
 } {
 	var calls []struct {
 		Ctx      context.Context
-		Scope    store.ProjectScope
+		Scope    store.TenantScope
 		SourceID string
 	}
 	mock.lockListEventSubscriptionsBySource.RLock()

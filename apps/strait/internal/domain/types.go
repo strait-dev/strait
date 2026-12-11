@@ -643,6 +643,9 @@ type EventSubscription struct {
 	// as the project through the subscription itself.
 	CreatedBy string    `json:"created_by,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	// EnvironmentID is the environment of the job or pipeline the subscription
+	// starts, empty for one of the whole project. A read fills it in.
+	EnvironmentID string `json:"-"`
 }
 
 // InboundEvent is an event a source accepted.

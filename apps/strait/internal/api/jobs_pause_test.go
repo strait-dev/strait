@@ -980,7 +980,7 @@ func TestEventDispatch_SkipsPausedJob_TRIG079(t *testing.T) {
 				ID: "src-1", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{
 					ID: "sub-1", SourceID: "src-1", TargetType: "job", TargetID: "job-1",
@@ -1027,7 +1027,7 @@ func TestEventDispatch_EnqueuesWhenNotPaused(t *testing.T) {
 				ID: "src-1", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{
 					ID: "sub-1", SourceID: "src-1", TargetType: "job", TargetID: "job-1",

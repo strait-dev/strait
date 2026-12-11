@@ -76,6 +76,92 @@ func TestBoundKeysAndProjectLevelData(t *testing.T) {
 		assert.Equal(t, http.StatusNoContent, status, message)
 	})
 
+	t.Run("EVT-288 a bound key cannot create an event source", func(t *testing.T) {
+		for _, key := range []string{p.aa, p.bb} {
+			status, message := answer(t, http.MethodPost, "/v1/event-sources", key, `{"project_id":"`+p.id+`","name":"mine"}`)
+			assert.Equal(t, http.StatusForbidden, status)
+			assert.Equal(t, "event sources requires a project-wide key", message)
+		}
+		assert.Zero(t, p.count(t, `SELECT count(*) FROM event_sources WHERE project_id = $1 AND name = 'mine'`, p.id))
+	})
+
+	source := p.send(t, http.MethodPost, "/v1/event-sources", p.project, map[string]any{"project_id": p.id, "name": "subscribed"}, http.StatusCreated)
+	job := func(slug, environmentID string) string {
+		body := map[string]any{"project_id": p.id, "name": slug, "slug": slug, "endpoint_url": "https://example.com/run"}
+		if environmentID != "" {
+			body["environment_id"] = environmentID
+		}
+		return p.send(t, http.MethodPost, "/v1/jobs", p.project, body, http.StatusCreated)
+	}
+	subscribe := func(key, targetType, targetID string) string {
+		return p.send(t, http.MethodPost, "/v1/event-sources/"+source+"/subscribe", key,
+			map[string]any{"target_type": targetType, "target_id": targetID}, http.StatusCreated)
+	}
+	listed := func(t *testing.T, key string) []string {
+		t.Helper()
+		rec := p.bearer(http.MethodGet, "/v1/event-sources/"+source+"/subscriptions", key, "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var subs []domain.EventSubscription
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &subs))
+		ids := make([]string, 0, len(subs))
+		for _, sub := range subs {
+			ids = append(ids, sub.ID)
+		}
+		return ids
+	}
+	remove := func(t *testing.T, key, id string) int {
+		t.Helper()
+		status, _ := answer(t, http.MethodDelete, "/v1/event-sources/"+source+"/subscriptions/"+id, key, "")
+		return status
+	}
+	exists := func(t *testing.T, id string) bool {
+		t.Helper()
+		return p.count(t, `SELECT count(*) FROM event_subscriptions WHERE id = $1`, id) == 1
+	}
+
+	aaJob := job("sub-aa", p.aaID)
+	aaSub := subscribe(p.aa, "job", aaJob)
+	bbSub := subscribe(p.bb, "job", job("sub-bb", p.bbID))
+	sharedSub := subscribe(p.project, "job", job("sub-project", ""))
+
+	t.Run("EVT-289 a bound key lists and deletes no other environment's subscription", func(t *testing.T) {
+		assert.ElementsMatch(t, []string{aaSub, sharedSub}, listed(t, p.aa))
+		assert.ElementsMatch(t, []string{bbSub, sharedSub}, listed(t, p.bb))
+		assert.ElementsMatch(t, []string{aaSub, bbSub, sharedSub}, listed(t, p.project))
+
+		assert.Equal(t, http.StatusNotFound, remove(t, p.aa, bbSub))
+		assert.Equal(t, http.StatusNotFound, remove(t, p.bb, aaSub))
+		assert.True(t, exists(t, aaSub))
+		assert.True(t, exists(t, bbSub))
+	})
+
+	t.Run("EVT-290 a project-level subscription is read-only to a bound key", func(t *testing.T) {
+		for _, key := range []string{p.aa, p.bb} {
+			status, message := answer(t, http.MethodDelete, "/v1/event-sources/"+source+"/subscriptions/"+sharedSub, key, "")
+			assert.Equal(t, http.StatusForbidden, status)
+			assert.Equal(t, "a project-level event subscription requires a project-wide key", message)
+		}
+		assert.True(t, exists(t, sharedSub))
+		assert.Equal(t, http.StatusNoContent, remove(t, p.project, sharedSub))
+		assert.False(t, exists(t, sharedSub))
+	})
+
+	t.Run("EVT-291 a bound key's subscription follows the environment of its target", func(t *testing.T) {
+		pipeline := p.send(t, http.MethodPost, "/v1/workflows", p.project, map[string]any{
+			"project_id": p.id, "name": "unpinned", "slug": "unpinned",
+			"steps": []map[string]any{{"job_id": aaJob, "step_ref": "only"}},
+		}, http.StatusCreated)
+		// The pipeline runs only aa's job, so aa both subscribes and removes it.
+		assert.Equal(t, http.StatusNoContent, remove(t, p.aa, subscribe(p.aa, "workflow", pipeline)))
+
+		p.moveJob(t, aaJob, p.bbID)
+		assert.Empty(t, listed(t, p.aa))
+		assert.Equal(t, http.StatusNotFound, remove(t, p.aa, aaSub))
+		assert.ElementsMatch(t, []string{aaSub, bbSub}, listed(t, p.bb))
+		assert.Equal(t, http.StatusNoContent, remove(t, p.bb, aaSub))
+		assert.Equal(t, http.StatusNoContent, remove(t, p.aa, subscribe(p.project, "job", job("sub-aa-again", p.aaID))))
+	})
+
 	t.Run("ACC-168 stats count only the runs of a bound key's environment", func(t *testing.T) {
 		runs := func(environmentID string, states ...domain.RunStateName) {
 			slug := testutil.ID("stats-" + environmentID)

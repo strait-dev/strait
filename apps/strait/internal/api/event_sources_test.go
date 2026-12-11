@@ -296,7 +296,7 @@ func TestHandleListEventSourceSubscriptions_Success(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{ID: "sub-1", SourceID: sourceID, TargetType: "job", TargetID: "job-1", Enabled: true},
 			}, nil
@@ -323,10 +323,10 @@ func TestHandleDeleteEventSubscription_Success(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, subID string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, subID string) (*domain.EventSubscription, error) {
 			return &domain.EventSubscription{ID: subID, SourceID: "src-1"}, nil
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 	}
@@ -345,7 +345,7 @@ func TestHandleDeleteEventSubscription_NotFound(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.EventSubscription, error) {
 			return nil, store.ErrEventSubscriptionNotFound
 		},
 	}
@@ -368,7 +368,7 @@ func TestHandleDispatchEvent_Success(t *testing.T) {
 				ID: "src-1", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{
 					ID: "sub-1", SourceID: sourceID, TargetType: "job", TargetID: "job-1",
@@ -425,7 +425,7 @@ func TestHandleDispatchEvent_TargetJobUnavailableSkipsDispatch(t *testing.T) {
 						ID: "src-1", ProjectID: projectID, Name: name, Enabled: true,
 					}, nil
 				},
-				ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.ProjectScope, sourceID string) ([]domain.EventSubscription, error) {
+				ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 					return []domain.EventSubscription{
 						{
 							ID: "sub-1", SourceID: sourceID, TargetType: "job", TargetID: "job-1",
