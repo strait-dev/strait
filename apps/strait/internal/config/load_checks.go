@@ -41,15 +41,15 @@ func validateDatabaseURLShape(cfg *Config) error {
 
 func validatePortConfig(cfg *Config) error {
 	if cfg.Port < 1 || cfg.Port > 65535 {
-		return &domain.ConfigError{Field: "PORT", Message: "must be between 1 and 65535"}
+		return &domain.ConfigError{Field: "PORT", Message: mustBePort}
 	}
 	if cfg.GRPCEnabled && (cfg.GRPCPort < 1 || cfg.GRPCPort > 65535) {
-		return &domain.ConfigError{Field: "GRPC_PORT", Message: "must be between 1 and 65535"}
+		return &domain.ConfigError{Field: "GRPC_PORT", Message: mustBePort}
 	}
 	return nil
 }
 
-var clickHouseURLSchemes = map[string]bool{"clickhouse": true, "tcp": true, "http": true, "https": true}
+var clickHouseURLSchemes = map[string]bool{"clickhouse": true, "tcp": true, schemeHTTP: true, schemeHTTPS: true}
 
 // validateClickHouseURLShape checks a ClickHouse URL whenever one is set, even
 // while the exporter is off. The message never carries the URL (userinfo).

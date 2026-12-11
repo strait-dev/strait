@@ -1,5 +1,9 @@
 package cache
 
+const (
+	failOpenToDB = "fail-open to DB"
+)
+
 // StrongNamespacePolicy documents and validates the consistency contract for a
 // cache namespace that must not serve stale authorization or quota decisions.
 type StrongNamespacePolicy struct {
@@ -59,7 +63,7 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 			"tag_policies",
 		},
 		OutboxTopics: []string{"cache.project_role", "cache.member_permission"},
-		FailureMode:  "fail-open to DB",
+		FailureMode:  failOpenToDB,
 		TestMarker:   "TestStrongPermissionCache",
 	},
 	{
@@ -71,7 +75,7 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		BusPath:          "cachebus update/invalidate namespace quota",
 		Tables:           []string{"project_settings"},
 		OutboxTopics:     []string{"cache.project_quota"},
-		FailureMode:      "fail-open to DB",
+		FailureMode:      failOpenToDB,
 		TestMarker:       "TestStrongQuotaCache",
 	},
 	{
@@ -88,7 +92,7 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		BusPath:          "cachebus update/invalidate namespace worker_job",
 		Tables:           []string{"jobs"},
 		OutboxTopics:     []string{"cache.job"},
-		FailureMode:      "fail-open to DB",
+		FailureMode:      failOpenToDB,
 		TestMarker:       "TestStrongWorkerJobCache",
 	},
 	{
@@ -105,7 +109,7 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		BusPath:          "cachebus update/invalidate namespace api_job_dependencies",
 		Tables:           []string{"job_dependencies"},
 		OutboxTopics:     []string{"cache.job_dependency"},
-		FailureMode:      "fail-open to DB",
+		FailureMode:      failOpenToDB,
 		TestMarker:       "TestStrongJobDependencyCache",
 	},
 }

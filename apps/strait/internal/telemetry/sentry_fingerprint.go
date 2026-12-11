@@ -137,7 +137,7 @@ func httpStatusFingerprint(err error) []string {
 	if statusClass == "" || se.GetStatus() < http.StatusInternalServerError {
 		return nil
 	}
-	return []string{"http", statusClass}
+	return []string{schemeHTTP, statusClass}
 }
 
 func pgErrorObject(pgErr *pgconn.PgError) string {

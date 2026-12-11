@@ -26,7 +26,7 @@ type BlobConfig struct {
 func validateBlobConfig(cfg *Config) error {
 	if cfg.BlobS3Bucket == "" {
 		for _, setting := range []struct{ name, value string }{
-			{"BLOB_S3_ENDPOINT", cfg.BlobS3Endpoint},
+			{envBlobS3Endpoint, cfg.BlobS3Endpoint},
 			{"BLOB_S3_REGION", cfg.BlobS3Region},
 			{"BLOB_S3_KMS_KEY_ID", cfg.BlobS3KMSKeyID},
 		} {
@@ -43,12 +43,12 @@ func validateBlobConfig(cfg *Config) error {
 		return nil
 	}
 	u, err := url.Parse(cfg.BlobS3Endpoint)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return &domain.ConfigError{Field: "BLOB_S3_ENDPOINT", Message: "must be an http or https URL"}
+	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
+		return &domain.ConfigError{Field: envBlobS3Endpoint, Message: "must be an http or https URL"}
 	}
 	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return &domain.ConfigError{
-			Field:   "BLOB_S3_ENDPOINT",
+			Field:   envBlobS3Endpoint,
 			Message: "must not carry credentials, a query, or a fragment; set credentials in the AWS variables",
 		}
 	}

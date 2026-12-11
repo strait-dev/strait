@@ -13,6 +13,12 @@ import (
 	"strait/internal/store"
 )
 
+const (
+	truncHour  = "toStartOfHour"
+	truncDay   = "toStartOfDay"
+	bucketHour = "hour"
+)
+
 // PgHealthQuerier provides Postgres data that cannot be served from ClickHouse
 // (current job counts, queue depth, and the cost runs reported).
 type PgHealthQuerier interface {
@@ -218,9 +224,9 @@ func isShortPeriod(from, to time.Time) bool {
 func (s *AnalyticsStore) GetCostTrends(ctx context.Context, projectID string, from, to time.Time) ([]store.CostTrendPoint, error) {
 	var truncFn string
 	if isShortPeriod(from, to) {
-		truncFn = "toStartOfHour"
+		truncFn = truncHour
 	} else {
-		truncFn = "toStartOfDay"
+		truncFn = truncDay
 	}
 
 	query := fmt.Sprintf(`
@@ -433,9 +439,9 @@ func (a *PgHealthAdapter) QueueDepth(ctx context.Context, projectID string) (int
 
 // GetRunTimeline returns run status counts grouped by time bucket.
 func (s *AnalyticsStore) GetRunTimeline(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.RunTimelineBucket, error) {
-	truncFn := "toStartOfDay"
-	if bucket == "hour" {
-		truncFn = "toStartOfHour"
+	truncFn := truncDay
+	if bucket == bucketHour {
+		truncFn = truncHour
 	}
 
 	query := fmt.Sprintf(`
@@ -674,9 +680,9 @@ func (s *AnalyticsStore) GetRunsByTrigger(ctx context.Context, projectID string,
 
 // GetJobHistory returns a timeline of run stats for a specific job.
 func (s *AnalyticsStore) GetJobHistory(ctx context.Context, projectID, jobID string, from, to time.Time, bucket string) ([]store.JobHistoryBucket, error) {
-	truncFn := "toStartOfDay"
-	if bucket == "hour" {
-		truncFn = "toStartOfHour"
+	truncFn := truncDay
+	if bucket == bucketHour {
+		truncFn = truncHour
 	}
 
 	query := fmt.Sprintf(`
@@ -1030,9 +1036,9 @@ func (s *AnalyticsStore) GetWorkflowStepDurations(ctx context.Context, projectID
 
 // GetWorkflowCompletionRates returns completion counts by time bucket.
 func (s *AnalyticsStore) GetWorkflowCompletionRates(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error) { //nolint:dupl // two reports over different tables; each keeps its columns in view
-	truncFn := "toStartOfDay"
-	if bucket == "hour" {
-		truncFn = "toStartOfHour"
+	truncFn := truncDay
+	if bucket == bucketHour {
+		truncFn = truncHour
 	}
 
 	query := fmt.Sprintf(`
@@ -1130,9 +1136,9 @@ func (s *AnalyticsStore) GetWebhookDeliveryStats(ctx context.Context, projectID 
 
 // GetWebhookEndpointHealth returns per-URL health over time.
 func (s *AnalyticsStore) GetWebhookEndpointHealth(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WebhookHealthBucket, error) {
-	truncFn := "toStartOfDay"
-	if bucket == "hour" {
-		truncFn = "toStartOfHour"
+	truncFn := truncDay
+	if bucket == bucketHour {
+		truncFn = truncHour
 	}
 
 	query := fmt.Sprintf(`
@@ -1206,9 +1212,9 @@ func (s *AnalyticsStore) GetTopFailingWebhooks(ctx context.Context, projectID st
 
 // GetEventVolume returns event trigger counts by time bucket.
 func (s *AnalyticsStore) GetEventVolume(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.EventVolumeBucket, error) { //nolint:dupl // two reports over different tables; each keeps its columns in view
-	truncFn := "toStartOfDay"
-	if bucket == "hour" {
-		truncFn = "toStartOfHour"
+	truncFn := truncDay
+	if bucket == bucketHour {
+		truncFn = truncHour
 	}
 
 	query := fmt.Sprintf(`

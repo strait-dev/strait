@@ -21,6 +21,10 @@ import (
 	"strait/internal/store"
 )
 
+const (
+	statusFailed = "failed"
+)
+
 // redeliveryBaseSeconds is the wait after the first failed attempt; each later
 // attempt waits four times longer.
 const redeliveryBaseSeconds = 30
@@ -233,13 +237,13 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 	if err != nil {
 		d.Attempts++
 		d.LastError = fmt.Sprintf("failed to get channel: %v", err)
-		d.Status = "failed"
+		d.Status = statusFailed
 		d.NextRetryAt = nil
 		return w.finishClaim(ctx, d)
 	}
 	if !ch.Enabled {
 		d.LastError = "notification channel disabled"
-		d.Status = "failed"
+		d.Status = statusFailed
 		d.NextRetryAt = nil
 		if w.deliveriesCounter != nil {
 			w.deliveriesCounter.Add(ctx, 1, metric.WithAttributes(attribute.String("status", "disabled")))
@@ -255,7 +259,7 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 		} else {
 			d.LastError = "unsupported channel type: " + ch.ChannelType
 		}
-		d.Status = "failed"
+		d.Status = statusFailed
 		d.NextRetryAt = nil
 		return w.finishClaim(ctx, d)
 	}
@@ -267,7 +271,7 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 	if sendErr != nil {
 		d.LastError = sanitizeDeliveryError(sendErr)
 		if deadletter.Exhausted(d.Attempts, d.MaxAttempts) {
-			d.Status = "failed"
+			d.Status = statusFailed
 			d.NextRetryAt = nil
 		} else {
 			d.Status = "pending"

@@ -9,6 +9,11 @@ import (
 	"strings"
 )
 
+const (
+	resultSuccess    = "success"
+	eventPullRequest = "pull_request"
+)
+
 // planJob is the job of ci.yml that writes the plan.
 const planJob = "plan"
 
@@ -21,7 +26,7 @@ type need struct {
 // planned job that was skipped or cancelled fails the gate, and so does a job
 // the plan and ci-gate do not agree on.
 func verdict(w io.Writer, plan Plan, needs map[string]need) error {
-	if result := needs[planJob].Result; result != "success" {
+	if result := needs[planJob].Result; result != resultSuccess {
 		return fmt.Errorf("the plan job ended %q", result)
 	}
 	if plan.Blocked != "" {
@@ -43,7 +48,7 @@ func verdict(w io.Writer, plan Plan, needs map[string]need) error {
 		case !ok:
 			failed = append(failed, job+" is not a need of ci-gate")
 			continue
-		case got.Result == "success":
+		case got.Result == resultSuccess:
 		case got.Result == "skipped" && !jobs[job]:
 		case jobs[job]:
 			failed = append(failed, fmt.Sprintf("%s ended %q and had to succeed", job, got.Result))
@@ -116,7 +121,7 @@ func releaseHead(pulls []pull, sha, repo string) (headSHA, headRef string, err e
 func releaseVerdict(runs workflowRuns, checks checkRuns, ref string) error {
 	suites := make(map[int64]bool)
 	for _, r := range runs.Runs {
-		if r.Event == "pull_request" && r.HeadBranch == ref {
+		if r.Event == eventPullRequest && r.HeadBranch == ref {
 			suites[r.CheckSuiteID] = true
 		}
 	}
@@ -132,7 +137,7 @@ func releaseVerdict(runs workflowRuns, checks checkRuns, ref string) error {
 			state = c.Conclusion
 		}
 	}
-	if state != "success" {
+	if state != resultSuccess {
 		return fmt.Errorf("the %s of the release pull request is %s, not success", gateCheck, state)
 	}
 	return nil

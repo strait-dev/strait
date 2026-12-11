@@ -97,7 +97,7 @@ const budgetReleaseInterval = 15 * time.Second
 // startBudgetRelease queues runs that cost budgets hold once the budgets have room, until
 // ctx ends. It runs on the nodes that execute runs; several may run it at once.
 func startBudgetRelease(g *pool.ContextPool, mode string, budgets *usage.Budgets) {
-	if budgets == nil || (mode != "worker" && mode != "all") {
+	if budgets == nil || (mode != modeWorker && mode != modeAll) {
 		return
 	}
 	goPlatform(g, usageWork, func(ctx context.Context) error {
@@ -127,7 +127,7 @@ const runCostSweepInterval = 30 * time.Second
 // died before it wrote the cost, until ctx ends. It runs on the nodes that execute runs;
 // several may run it at once.
 func startRunCostSweep(g *pool.ContextPool, mode string, recorder *usage.RunCostRecorder) {
-	if recorder == nil || (mode != "worker" && mode != "all") {
+	if recorder == nil || (mode != modeWorker && mode != modeAll) {
 		return
 	}
 	g.Go(func(ctx context.Context) error {

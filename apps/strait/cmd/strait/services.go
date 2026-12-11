@@ -460,7 +460,7 @@ func forwardWakes(ctx context.Context, wakes <-chan struct{}, wakeWorker func())
 }
 
 func notificationWorkerEnabled(mode string) bool {
-	return mode == "worker" || mode == "all"
+	return mode == modeWorker || mode == modeAll
 }
 
 func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
@@ -634,7 +634,7 @@ func startAPIServer(deps apiServerDeps) {
 	cfg := deps.config
 	queries := deps.queries
 
-	if cfg.Mode != "api" && cfg.Mode != "all" {
+	if cfg.Mode != modeAPI && cfg.Mode != modeAll {
 		return
 	}
 
@@ -842,7 +842,7 @@ func profilingManagementAddr(cfg *config.Config) string {
 // server on SIGTERM so that connected workers can reconnect to other replicas
 // before the HTTP surface disappears.
 func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor grpcserver.SecretDecryptor, extra ...grpcserver.ServerOption) (*grpcserver.Server, error) {
-	if cfg.Mode != "api" && cfg.Mode != "all" {
+	if cfg.Mode != modeAPI && cfg.Mode != modeAll {
 		return nil, nil //nolint:nilnil // no server and no error means this mode runs no worker plane
 	}
 	if !cfg.GRPCEnabled {
@@ -971,7 +971,7 @@ func startWorker(deps workerRuntimeDeps) {
 	healthReg := deps.healthRegistry
 	chExporter := deps.clickHouseExporter
 
-	if cfg.Mode != "worker" && cfg.Mode != "all" {
+	if cfg.Mode != modeWorker && cfg.Mode != modeAll {
 		return
 	}
 
@@ -992,7 +992,7 @@ func startWorker(deps workerRuntimeDeps) {
 // hold a stream to its gRPC server. A worker process has no streams, so without
 // this a split deployment never dispatches them. It claims nothing else.
 func startWorkerPlaneExecutor(deps workerRuntimeDeps) {
-	if deps.config.Mode != "api" || deps.workerPlane == nil {
+	if deps.config.Mode != modeAPI || deps.workerPlane == nil {
 		return
 	}
 	startExecutor(deps, true)

@@ -42,7 +42,7 @@ const draftRelease = "the release pull request is a draft: mark it ready for rev
 // release reports whether the event is the release pull request. A fork cannot
 // open one: its head is another repository.
 func (e Event) release() bool {
-	return e.Name == "pull_request" && e.PullRequest != nil &&
+	return e.Name == eventPullRequest && e.PullRequest != nil &&
 		strings.HasPrefix(e.PullRequest.Head.Ref, releaseBranch) &&
 		e.PullRequest.Head.Repo.FullName == e.Repository.FullName
 }
@@ -104,7 +104,7 @@ const releaseKills = "200"
 func choose(e Event, changed []string, known, changedTests bool) selection {
 	release := e.release()
 	full := release || e.asks("full")
-	pr := e.Name == "pull_request"
+	pr := e.Name == eventPullRequest
 	suite := func(name string) bool { return full || e.asks(name) }
 
 	// A change to CI itself runs every fast check.

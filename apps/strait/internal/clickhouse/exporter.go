@@ -507,8 +507,8 @@ func (b *exportRecordBatch) add(logger *slog.Logger, rec any) {
 
 func (b *exportRecordBatch) insert(ctx context.Context, e *Exporter) error {
 	var errs []error
-	errs = appendBatchInsertError(ctx, errs, "run_events", b.events, e.insertRunEvents)
-	errs = appendBatchInsertError(ctx, errs, "run_analytics", b.analytics, e.insertRunAnalytics)
+	errs = appendBatchInsertError(ctx, errs, tableRunEvents, b.events, e.insertRunEvents)
+	errs = appendBatchInsertError(ctx, errs, tableRunAnalytics, b.analytics, e.insertRunAnalytics)
 	errs = appendBatchInsertError(ctx, errs, "workflow_approval_events", b.approvals, e.insertWorkflowApprovalEvents)
 	errs = appendBatchInsertError(ctx, errs, "job_metadata", b.jobMeta, e.insertJobMetadata)
 	errs = appendBatchInsertError(ctx, errs, "webhook_delivery_events", b.webhookDeliveries, e.insertWebhookDeliveryEvents)

@@ -41,12 +41,12 @@ func normalizeLegacyArgs(args []string) []string {
 	}
 
 	subcommands := map[string]struct{}{
-		"serve":   {},
-		"server":  {},
-		"migrate": {},
-		"version": {},
-		"health":  {},
-		"help":    {},
+		serveCommand: {},
+		"server":     {},
+		"migrate":    {},
+		"version":    {},
+		"health":     {},
+		"help":       {},
 	}
 
 	first := args[0]
@@ -55,7 +55,7 @@ func normalizeLegacyArgs(args []string) []string {
 	}
 
 	if strings.HasPrefix(first, "-") || containsModeFlag(args) {
-		return append([]string{"serve"}, args...)
+		return append([]string{serveCommand}, args...)
 	}
 
 	return args
@@ -75,7 +75,7 @@ func newServeCommand() *cobra.Command {
 	var mode string
 
 	cmd := &cobra.Command{
-		Use:   "serve",
+		Use:   serveCommand,
 		Short: "Start strait server components",
 		Long:  "Starts strait runtime in api, worker, or all mode.",
 		RunE: func(cmd *cobra.Command, _ []string) error {

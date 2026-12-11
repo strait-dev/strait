@@ -33,6 +33,14 @@ import (
 	"strait/internal/workflow"
 )
 
+// The process modes and the command that runs them.
+const (
+	modeAPI      = "api"
+	modeWorker   = "worker"
+	modeAll      = "all"
+	serveCommand = "serve"
+)
+
 var (
 	version = "dev"
 	commit  = "none"
@@ -69,7 +77,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	// Validate mode
 	switch cfg.Mode {
-	case "api", "worker", "all":
+	case modeAPI, modeWorker, modeAll:
 		// Standard modes — fall through to normal service startup.
 	default:
 		return fmt.Errorf("invalid mode %q: must be api, worker, or all", cfg.Mode)

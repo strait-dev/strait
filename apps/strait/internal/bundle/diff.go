@@ -5,6 +5,13 @@ import (
 	"strings"
 )
 
+// The kinds of entry a diff reports.
+const (
+	kindEnvironment = "environment"
+	kindJob         = "job"
+	kindWorkflow    = "workflow"
+)
+
 // ExistingSubscription is a webhook subscription already in the target
 // project, as the diff needs it to decide between CREATE and UPDATE.
 type ExistingSubscription struct {
@@ -37,7 +44,7 @@ func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWork
 	for _, env := range bundle.Resources.Environments {
 		if env.IsStandard {
 			entries = append(entries, DiffEntry{
-				ResourceType: "environment",
+				ResourceType: kindEnvironment,
 				Slug:         env.Slug,
 				Action:       DiffSkip,
 				Details:      "standard environment (auto-created)",
@@ -46,13 +53,13 @@ func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWork
 		}
 		if existingEnvSlugs[env.Slug] {
 			entries = append(entries, DiffEntry{
-				ResourceType: "environment",
+				ResourceType: kindEnvironment,
 				Slug:         env.Slug,
 				Action:       DiffUpdate,
 			})
 		} else {
 			entries = append(entries, DiffEntry{
-				ResourceType: "environment",
+				ResourceType: kindEnvironment,
 				Slug:         env.Slug,
 				Action:       DiffCreate,
 			})
@@ -63,13 +70,13 @@ func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWork
 	for _, job := range bundle.Resources.Jobs {
 		if existingJobSlugs[job.Slug] {
 			entries = append(entries, DiffEntry{
-				ResourceType: "job",
+				ResourceType: kindJob,
 				Slug:         job.Slug,
 				Action:       DiffUpdate,
 			})
 		} else {
 			entries = append(entries, DiffEntry{
-				ResourceType: "job",
+				ResourceType: kindJob,
 				Slug:         job.Slug,
 				Action:       DiffCreate,
 			})
@@ -80,13 +87,13 @@ func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWork
 	for _, wf := range bundle.Resources.Workflows {
 		if existingWorkflowSlugs[wf.Slug] {
 			entries = append(entries, DiffEntry{
-				ResourceType: "workflow",
+				ResourceType: kindWorkflow,
 				Slug:         wf.Slug,
 				Action:       DiffUpdate,
 			})
 		} else {
 			entries = append(entries, DiffEntry{
-				ResourceType: "workflow",
+				ResourceType: kindWorkflow,
 				Slug:         wf.Slug,
 				Action:       DiffCreate,
 			})
@@ -116,7 +123,7 @@ func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWork
 
 // DependencyOrder returns the import order: environments, jobs, workflows, webhooks.
 func DependencyOrder() []string {
-	return []string{"environment", "job", "workflow", "webhook_subscription"}
+	return []string{kindEnvironment, kindJob, kindWorkflow, "webhook_subscription"}
 }
 
 // subscriptionKey is the identity of a webhook subscription: its redacted URL

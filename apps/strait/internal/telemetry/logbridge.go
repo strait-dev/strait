@@ -31,7 +31,7 @@ func InitLogBridge(ctx context.Context, serviceName, endpoint, environment strin
 	opts := []otlploghttp.Option{
 		otlploghttp.WithEndpoint(u.Host),
 	}
-	if u.Scheme == "http" {
+	if u.Scheme == schemeHTTP {
 		opts = append(opts, otlploghttp.WithInsecure())
 	}
 	exporter, err := otlploghttp.New(ctx, opts...)

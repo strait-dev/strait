@@ -17,6 +17,10 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 )
 
+const (
+	schemeHTTP = "http"
+)
+
 // Init sets up OpenTelemetry tracing with an OTLP HTTP exporter.
 // Returns a shutdown function that should be deferred.
 // If endpoint is empty, tracing is disabled (noop).
@@ -47,7 +51,7 @@ func InitWithOptions(ctx context.Context, serviceName, endpoint, environment str
 	exporterOpts := []otlptracehttp.Option{
 		otlptracehttp.WithEndpoint(u.Host),
 	}
-	if u.Scheme == "http" {
+	if u.Scheme == schemeHTTP {
 		exporterOpts = append(exporterOpts, otlptracehttp.WithInsecure())
 	}
 	exporter, err := otlptracehttp.New(ctx, exporterOpts...)

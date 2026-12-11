@@ -56,9 +56,9 @@ func trustedKeySetURL(raw string) bool {
 		return false
 	}
 	switch u.Scheme {
-	case "https":
+	case schemeHTTPS:
 		return true
-	case "http":
+	case schemeHTTP:
 		host := u.Hostname()
 		if ip := net.ParseIP(host); ip != nil {
 			return ip.IsLoopback()

@@ -780,17 +780,17 @@ func validateRouteRateLimitConfig(cfg *Config) error {
 
 func validateAuditConfig(cfg *Config) error {
 	if cfg.AuditRetentionDefaultDays < 0 {
-		return &domain.ConfigError{Field: "AUDIT_RETENTION_DEFAULT_DAYS", Message: "must be >= 0"}
+		return &domain.ConfigError{Field: envAuditRetentionDays, Message: mustBeNonNegative}
 	}
 	if cfg.AuditRetentionDefaultDays > 0 && cfg.AuditRetentionDefaultDays < domain.MinRecordRetentionDays {
 		return &domain.ConfigError{
-			Field:   "AUDIT_RETENTION_DEFAULT_DAYS",
+			Field:   envAuditRetentionDays,
 			Message: fmt.Sprintf("must be 0 (disabled) or >= %d", domain.MinRecordRetentionDays),
 		}
 	}
 	if cfg.AuditRetentionDefaultDays > domain.MaxAuditRetentionDays {
 		return &domain.ConfigError{
-			Field:   "AUDIT_RETENTION_DEFAULT_DAYS",
+			Field:   envAuditRetentionDays,
 			Message: fmt.Sprintf("must be <= %d", domain.MaxAuditRetentionDays),
 		}
 	}
@@ -798,7 +798,7 @@ func validateAuditConfig(cfg *Config) error {
 		return &domain.ConfigError{Field: "AUDIT_ASYNC_BUFFER_SIZE", Message: "must be >= 256"}
 	}
 	if cfg.AuditDLQReclaimBatch <= 0 {
-		return &domain.ConfigError{Field: "AUDIT_DLQ_RECLAIM_BATCH", Message: "must be > 0"}
+		return &domain.ConfigError{Field: "AUDIT_DLQ_RECLAIM_BATCH", Message: mustBePositive}
 	}
 	if cfg.AuditDLQMaxAgeDays < 0 {
 		return &domain.ConfigError{Field: "AUDIT_DLQ_MAX_AGE_DAYS", Message: "must be >= 0 (0 disables retention sweep)"}
@@ -850,9 +850,9 @@ func validateOperatorAlertConfig(cfg *Config) error {
 		return refuse("must be an absolute URL")
 	case u.User != nil:
 		return refuse("must not contain userinfo (user:password@host)")
-	case u.Scheme == "https":
+	case u.Scheme == schemeHTTPS:
 		return nil
-	case u.Scheme == "http" && IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment):
+	case u.Scheme == schemeHTTP && IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment):
 		return nil
 	default:
 		return refuse("must use https")
@@ -913,21 +913,21 @@ func isInvisible(r rune) bool {
 func validateWorkerStreamConfig(cfg *Config) error {
 	if cfg.WorkerDBSyncInterval <= cfg.HeartbeatInterval {
 		return &domain.ConfigError{
-			Field:   "WORKER_DB_SYNC_INTERVAL",
+			Field:   envWorkerDBSyncInterval,
 			Message: fmt.Sprintf("must be > HEARTBEAT_INTERVAL (%v), got %v", cfg.HeartbeatInterval, cfg.WorkerDBSyncInterval),
 		}
 	}
 	if cfg.WorkerDBSyncInterval >= cfg.StaleThreshold {
 		return &domain.ConfigError{
-			Field:   "WORKER_DB_SYNC_INTERVAL",
+			Field:   envWorkerDBSyncInterval,
 			Message: fmt.Sprintf("must be < STALE_THRESHOLD (%v), got %v", cfg.StaleThreshold, cfg.WorkerDBSyncInterval),
 		}
 	}
 	if cfg.WorkerDisconnectAckTimeout <= 0 {
-		return &domain.ConfigError{Field: "WORKER_DISCONNECT_ACK_TIMEOUT", Message: "must be > 0"}
+		return &domain.ConfigError{Field: "WORKER_DISCONNECT_ACK_TIMEOUT", Message: mustBePositive}
 	}
 	if cfg.GRPCPubsubStartupTimeout <= 0 {
-		return &domain.ConfigError{Field: "GRPC_PUBSUB_STARTUP_TIMEOUT", Message: "must be > 0"}
+		return &domain.ConfigError{Field: "GRPC_PUBSUB_STARTUP_TIMEOUT", Message: mustBePositive}
 	}
 
 	return nil
@@ -944,13 +944,13 @@ func validateProfilingConfig(cfg *Config) error {
 		return &domain.ConfigError{Field: "STRAIT_PROFILING_ENABLED", Message: "requires at least one profiling listener"}
 	}
 	if cfg.ProfilingManagementEnabled && (cfg.ProfilingManagementPort <= 0 || cfg.ProfilingManagementPort > 65535) {
-		return &domain.ConfigError{Field: "STRAIT_PROFILING_MANAGEMENT_PORT", Message: "must be between 1 and 65535"}
+		return &domain.ConfigError{Field: "STRAIT_PROFILING_MANAGEMENT_PORT", Message: mustBePort}
 	}
 	if cfg.ProfilingMutexFraction < 0 {
-		return &domain.ConfigError{Field: "STRAIT_PROFILING_MUTEX_FRACTION", Message: "must be >= 0"}
+		return &domain.ConfigError{Field: "STRAIT_PROFILING_MUTEX_FRACTION", Message: mustBeNonNegative}
 	}
 	if cfg.ProfilingBlockRate < 0 {
-		return &domain.ConfigError{Field: "STRAIT_PROFILING_BLOCK_RATE", Message: "must be >= 0"}
+		return &domain.ConfigError{Field: "STRAIT_PROFILING_BLOCK_RATE", Message: mustBeNonNegative}
 	}
 	return nil
 }

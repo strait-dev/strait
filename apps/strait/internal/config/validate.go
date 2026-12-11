@@ -10,6 +10,17 @@ import (
 	"strait/internal/deadletter"
 )
 
+const (
+	envBlobS3Endpoint       = "BLOB_S3_ENDPOINT"
+	envAuditRetentionDays   = "AUDIT_RETENTION_DEFAULT_DAYS"
+	envWorkerDBSyncInterval = "WORKER_DB_SYNC_INTERVAL"
+	schemeHTTP              = "http"
+	schemeHTTPS             = "https"
+	mustBeNonNegative       = "must be >= 0"
+	mustBePositive          = "must be > 0"
+	mustBePort              = "must be between 1 and 65535"
+)
+
 // Config invariants.
 //
 // Load() previously accepted any value from env parsing and let downstream
@@ -65,7 +76,7 @@ func (c Config) Validate() error {
 		"DB_LONG_TXN_ALERT_THRESHOLD":      c.DBLongTxnAlertThreshold,
 		"DB_WATCHDOG_INTERVAL":             c.DBWatchdogInterval,
 		"DB_BACKPRESSURE_SAMPLE_INTERVAL":  c.DBBackpressureSampleInterval,
-		"WORKER_DB_SYNC_INTERVAL":          c.WorkerDBSyncInterval,
+		envWorkerDBSyncInterval:            c.WorkerDBSyncInterval,
 		"WORKER_HEARTBEAT_TIMEOUT":         c.WorkerHeartbeatTimeout,
 		"WORKER_DISCONNECT_SWEEP_INTERVAL": c.WorkerDisconnectSweepInterval,
 		"WORKER_DISCONNECT_ACK_TIMEOUT":    c.WorkerDisconnectAckTimeout,
