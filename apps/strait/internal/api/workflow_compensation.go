@@ -31,15 +31,8 @@ type CompensateWorkflowRunOutput struct {
 }
 
 func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *CompensateWorkflowRunInput) (*CompensateWorkflowRunOutput, error) {
-	wfRun, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
+	wfRun, err := s.ownedWorkflowRunToAct(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
-	}
-
-	if err := requireProjectMatch(ctx, wfRun.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
-	}
-	if err := s.requireRunEnvironment(ctx, wfRun); err != nil {
 		return nil, err
 	}
 
@@ -219,13 +212,9 @@ type GetCompensationPlanOutput struct {
 }
 
 func (s *Server) handleGetCompensationPlan(ctx context.Context, input *GetCompensationPlanInput) (*GetCompensationPlanOutput, error) {
-	wfRun, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
+	wfRun, err := s.ownedWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
-	}
-
-	if err := requireProjectMatch(ctx, wfRun.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, err
 	}
 
 	scope, err := requestProjectScope(wfRun.ProjectID)

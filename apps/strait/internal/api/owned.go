@@ -56,3 +56,44 @@ func (s *Server) ownedWorkflow(ctx context.Context, id string) (*domain.Workflow
 	}
 	return wf, nil
 }
+
+// findWorkflowRun returns the workflow run of the caller's project.
+func (s *Server) findWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
+	return findWorkflowRunWith(ctx, id, s.tenantWorkflowRun)
+}
+
+// findWorkflowRunWith is findWorkflowRun over another read. The status read
+// model reads by id for every caller, so for it the check here is the only one
+// above row level security.
+func findWorkflowRunWith(ctx context.Context, id string, read func(context.Context, string) (*domain.WorkflowRun, error)) (*domain.WorkflowRun, error) {
+	run, err := read(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil || requireProjectMatch(ctx, run.ProjectID) != nil {
+		return nil, store.ErrWorkflowRunNotFound
+	}
+	return run, nil
+}
+
+func (s *Server) ownedWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
+	run, err := s.findWorkflowRun(ctx, id)
+	if err != nil {
+		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
+	}
+	return run, nil
+}
+
+// ownedWorkflowRunToAct is ownedWorkflowRun for a handler that changes the run:
+// an environment-bound key is also refused a run that reaches outside its
+// environment.
+func (s *Server) ownedWorkflowRunToAct(ctx context.Context, id string) (*domain.WorkflowRun, error) {
+	run, err := s.ownedWorkflowRun(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireRunEnvironment(ctx, run); err != nil {
+		return nil, err
+	}
+	return run, nil
+}

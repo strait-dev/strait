@@ -70,15 +70,12 @@ func (s *Server) runsInEnvironment(ctx context.Context, ids []string) ([]string,
 	}
 	kept := make([]string, 0, len(ids))
 	for _, id := range ids {
-		run, err := s.tenantWorkflowRun(ctx, id)
+		run, err := s.findWorkflowRun(ctx, id)
 		if errors.Is(err, store.ErrWorkflowRunNotFound) {
 			continue
 		}
 		if err != nil {
 			return nil, internalError("failed to get workflow run", err)
-		}
-		if requireProjectMatch(ctx, run.ProjectID) != nil {
-			continue
 		}
 		err = s.startTargets().CheckWorkflowRun(ctx, accessActor(ctx), run)
 		if errors.Is(err, access.ErrForbidden) {

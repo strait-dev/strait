@@ -19,13 +19,9 @@ type GetWorkflowRunDebugOutput struct {
 }
 
 func (s *Server) handleGetWorkflowRunDebug(ctx context.Context, input *GetWorkflowRunDebugInput) (*GetWorkflowRunDebugOutput, error) {
-	wfRun, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
+	wfRun, err := s.ownedWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
-	}
-
-	if err := requireProjectMatch(ctx, wfRun.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, err
 	}
 
 	scope, err := requestProjectScope(wfRun.ProjectID)
@@ -60,25 +56,17 @@ type CompareWorkflowRunsOutput struct {
 }
 
 func (s *Server) handleCompareWorkflowRuns(ctx context.Context, input *CompareWorkflowRunsInput) (*CompareWorkflowRunsOutput, error) {
-	runA, err := s.tenantWorkflowRun(ctx, input.WorkflowRunID)
+	runA, err := s.findWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
 		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run A not found", "failed to get workflow run")
-	}
-
-	if err := requireProjectMatch(ctx, runA.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run A not found")
 	}
 	if err := s.requireWorkflowRunReadAccess(ctx, runA.ID); err != nil {
 		return nil, err
 	}
 
-	runB, err := s.tenantWorkflowRun(ctx, input.OtherRunID)
+	runB, err := s.findWorkflowRun(ctx, input.OtherRunID)
 	if err != nil {
 		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run B not found", "failed to get workflow run")
-	}
-
-	if err := requireProjectMatch(ctx, runB.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run B not found")
 	}
 	if err := s.requireWorkflowRunReadAccess(ctx, runB.ID); err != nil {
 		return nil, err

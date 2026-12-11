@@ -21,6 +21,7 @@ type leakyStore struct {
 
 	job      *domain.Job
 	workflow *domain.Workflow
+	run      *domain.WorkflowRun
 	err      error
 }
 
@@ -30,6 +31,10 @@ func (s *leakyStore) GetJobScoped(context.Context, store.TenantScope, string) (*
 
 func (s *leakyStore) GetWorkflowScoped(context.Context, store.ProjectScope, string) (*domain.Workflow, error) {
 	return s.workflow, s.err
+}
+
+func (s *leakyStore) GetWorkflowRunScoped(context.Context, store.ProjectScope, string) (*domain.WorkflowRun, error) {
+	return s.run, s.err
 }
 
 // callerOf is the context of a request of projectID, bound to environmentID when
@@ -130,5 +135,40 @@ func TestOwnedWorkflowRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, theirs, wf)
+	})
+}
+
+func TestOwnedWorkflowRunRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
+	t.Parallel()
+	theirs := &domain.WorkflowRun{ID: "run-1", ProjectID: "proj-b"}
+
+	for name, row := range map[string]*domain.WorkflowRun{
+		"API-OWN-006 a workflow run of another project":         theirs,
+		"API-OWN-006 a read that answered nothing and no error": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, run: row}, &mockQueue{}, nil)
+
+			for _, load := range []func(context.Context, string) (*domain.WorkflowRun, error){srv.ownedWorkflowRun, srv.ownedWorkflowRunToAct} {
+				run, err := load(callerOf("proj-a", ""), "run-1")
+				assert.Nil(t, run)
+				assertRefusal(t, err, http.StatusNotFound, "workflow run not found")
+			}
+			// A read of its own, as the status read model is, is checked the same way.
+			_, err := findWorkflowRunWith(callerOf("proj-a", ""), "run-1",
+				func(context.Context, string) (*domain.WorkflowRun, error) { return row, nil })
+			assert.ErrorIs(t, err, store.ErrWorkflowRunNotFound)
+		})
+	}
+
+	t.Run("API-OWN-006 the caller's own workflow run", func(t *testing.T) {
+		t.Parallel()
+		srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, run: theirs}, &mockQueue{}, nil)
+
+		run, err := srv.ownedWorkflowRunToAct(callerOf("proj-b", ""), "run-1")
+
+		require.NoError(t, err)
+		assert.Equal(t, theirs, run)
 	})
 }
