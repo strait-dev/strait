@@ -23,21 +23,25 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 	projectID := testutil.ID("proj-disconnect-recovery")
 	workerID := "worker-disconnect-recovery"
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
-		OrgID: "org-1", Name: "disconnect-recovery"},
+		OrgID: "org-1", Name: "disconnect-recovery",
+	},
 	))
 
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{
 		ProjectID: &projectID,
 	})
 	require.NoError(t, q.RegisterWorker(ctx, &domain.
-		Worker{ID: workerID,
+		Worker{
+		ID: workerID,
 
 		ProjectID: projectID,
 		QueueName: "default", Hostname: "host", Version: "1.0",
 
-		Status: domain.WorkerStatusActive}))
+		Status: domain.WorkerStatusActive,
+	}))
 
 	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{
@@ -47,10 +51,12 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 	run.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
 		run))
-	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: testutil.ID("task-disconnect-recovery"),
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID:       testutil.ID("task-disconnect-recovery"),
 		WorkerID: workerID, RunID: run.ID, ProjectID: projectID,
 
-		Status: domain.WorkerTaskStatusAssigned}))
+		Status: domain.WorkerTaskStatusAssigned,
+	}))
 
 	attemptBefore := run.Attempt
 
@@ -145,7 +151,8 @@ func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T
 	projectID := testutil.ID("proj-disconnect-result-received")
 	workerID := "worker-disconnect-result-received"
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: "org-1", Name: "disconnect-result-received",
 	}))
@@ -154,12 +161,14 @@ func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T
 		ProjectID: &projectID,
 	})
 	require.NoError(t, q.RegisterWorker(ctx, &domain.
-		Worker{ID: workerID,
+		Worker{
+		ID: workerID,
 
 		ProjectID: projectID,
 		QueueName: "default", Hostname: "host", Version: "1.0",
 
-		Status: domain.WorkerStatusActive}))
+		Status: domain.WorkerStatusActive,
+	}))
 
 	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{
@@ -169,9 +178,11 @@ func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T
 	run.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
 		run))
-	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: testutil.ID("task-disconnect-result-received"),
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID:       testutil.ID("task-disconnect-result-received"),
 		WorkerID: workerID,
-		RunID:    run.ID, ProjectID: projectID, Status: domain.WorkerTaskStatusAssigned}))
+		RunID:    run.ID, ProjectID: projectID, Status: domain.WorkerTaskStatusAssigned,
+	}))
 
 	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, testutil.ID("task-disconnect-result-received"),
 		workerID, projectID, run.ID, 1, "success", "", nil, 0)
@@ -212,20 +223,24 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_RequeuesExecutingRuns(t *tes
 	projectID := testutil.ID("proj-stale-worker-recovery")
 	workerID := "worker-stale-recovery"
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: "org-stale",
-		Name:  "stale recovery"}),
+		Name:  "stale recovery",
+	}),
 	)
 
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 	require.NoError(t, q.RegisterWorker(ctx, &domain.
-		Worker{ID: workerID,
+		Worker{
+		ID: workerID,
 
 		ProjectID: projectID,
 		QueueName: "default", Hostname: "host", Version: "1.0",
 
-		Status: domain.WorkerStatusActive}))
+		Status: domain.WorkerStatusActive,
+	}))
 
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, workerID); err != nil {
 		require.Failf(t, "test failure",
@@ -238,9 +253,11 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_RequeuesExecutingRuns(t *tes
 	run.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
 		run))
-	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: testutil.ID("task-stale-recovery"), WorkerID: workerID, RunID: run.ID, ProjectID: projectID,
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID: testutil.ID("task-stale-recovery"), WorkerID: workerID, RunID: run.ID, ProjectID: projectID,
 
-		Status: domain.WorkerTaskStatusAssigned}))
+		Status: domain.WorkerTaskStatusAssigned,
+	}))
 
 	lost, err := q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
 	require.NoError(t, err)
@@ -340,7 +357,8 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasksExcept_SkipsConnectedWorker(t
 	projectID := testutil.ID("proj-stale-connected-recovery")
 	workerID := "worker-stale-but-connected"
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: "org-stale-connected",
 		Name:  "stale connected recovery",
@@ -348,12 +366,14 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasksExcept_SkipsConnectedWorker(t
 
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
 	require.NoError(t, q.RegisterWorker(ctx, &domain.
-		Worker{ID: workerID,
+		Worker{
+		ID: workerID,
 
 		ProjectID: projectID,
 		QueueName: "default", Hostname: "host", Version: "1.0",
 
-		Status: domain.WorkerStatusActive}))
+		Status: domain.WorkerStatusActive,
+	}))
 
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, workerID); err != nil {
 		require.Failf(t, "test failure",
@@ -366,10 +386,12 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasksExcept_SkipsConnectedWorker(t
 	run.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
 		run))
-	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: testutil.ID("task-stale-connected-recovery"),
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID:       testutil.ID("task-stale-connected-recovery"),
 		WorkerID: workerID,
 		RunID:    run.ID, ProjectID: projectID,
-		Status: domain.WorkerTaskStatusAssigned}))
+		Status: domain.WorkerTaskStatusAssigned,
+	}))
 
 	activeWorkers := []store.ActiveWorkerRef{{WorkerID: workerID, ProjectID: projectID}}
 	lost, err := q.RecoverStaleWorkerTasksExceptRefs(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat", activeWorkers)
@@ -416,18 +438,22 @@ func TestIntegration_RecoverStaleWorkerTasksExceptRefs_DoesNotCrossTenantByWorke
 	projectB := testutil.ID("proj-worker-stale")
 	for _, projectID := range []string{projectA, projectB} {
 		require.NoError(t, q.CreateProject(ctx, &domain.
-			Project{ID: projectID,
+			Project{
+			ID: projectID,
 
 			OrgID: "org-" + projectID,
-			Name:  projectID}),
+			Name:  projectID,
+		}),
 		)
 		require.NoError(t, q.RegisterWorker(ctx, &domain.
-			Worker{ID: workerID,
+			Worker{
+			ID: workerID,
 
 			ProjectID: projectID,
 			QueueName: "default", Hostname: "host", Version: "1.0",
 
-			Status: domain.WorkerStatusActive}))
+			Status: domain.WorkerStatusActive,
+		}))
 	}
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, workerID); err != nil {
 		require.Failf(t, "test failure",
@@ -441,9 +467,11 @@ func TestIntegration_RecoverStaleWorkerTasksExceptRefs_DoesNotCrossTenantByWorke
 	runB.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
 		runB))
-	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: testutil.ID("task-cross-tenant-stale-worker"),
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID:       testutil.ID("task-cross-tenant-stale-worker"),
 		WorkerID: workerID,
-		RunID:    runB.ID, ProjectID: projectB, Status: domain.WorkerTaskStatusAssigned}))
+		RunID:    runB.ID, ProjectID: projectB, Status: domain.WorkerTaskStatusAssigned,
+	}))
 
 	activeProjectA := []store.ActiveWorkerRef{{WorkerID: workerID, ProjectID: projectA}}
 	lost, err := q.RecoverStaleWorkerTasksExceptRefs(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat", activeProjectA)
@@ -486,7 +514,8 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *te
 	projectID := testutil.ID("proj-stale-leased-recovery")
 	workerID := "worker-stale-but-leased"
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: "org-stale-leased",
 		Name:  "stale leased recovery",
@@ -494,12 +523,14 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *te
 
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
 	require.NoError(t, q.RegisterWorker(ctx, &domain.
-		Worker{ID: workerID,
+		Worker{
+		ID: workerID,
 
 		ProjectID: projectID,
 		QueueName: "default", Hostname: "host", Version: "1.0",
 
-		Status: domain.WorkerStatusActive}))
+		Status: domain.WorkerStatusActive,
+	}))
 
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, workerID); err != nil {
 		require.Failf(t, "test failure",
@@ -518,11 +549,13 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *te
 	run.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
 		run))
-	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: testutil.ID("task-stale-leased-recovery"),
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID:       testutil.ID("task-stale-leased-recovery"),
 		WorkerID: workerID,
 		RunID:    run.ID, ProjectID: projectID,
 
-		Status: domain.WorkerTaskStatusAssigned}))
+		Status: domain.WorkerTaskStatusAssigned,
+	}))
 
 	lost, err := q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
 	require.NoError(t, err)

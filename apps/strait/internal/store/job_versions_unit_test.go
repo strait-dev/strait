@@ -14,47 +14,47 @@ import (
 )
 
 func fillJobVersionScanDest(dest []any, v domain.JobVersion) {
-	*(dest[0].(*string)) = v.ID
-	*(dest[1].(*string)) = v.JobID
-	*(dest[2].(*int)) = v.Version
+	*dest[0].(*string) = v.ID
+	*dest[1].(*string) = v.JobID
+	*dest[2].(*int) = v.Version
 	if v.VersionID != "" {
-		*(dest[3].(**string)) = &v.VersionID
+		*dest[3].(**string) = &v.VersionID
 	}
-	*(dest[4].(*bool)) = v.BackwardsCompatible
-	*(dest[5].(*string)) = v.Name
-	*(dest[6].(*string)) = v.Slug
+	*dest[4].(*bool) = v.BackwardsCompatible
+	*dest[5].(*string) = v.Name
+	*dest[6].(*string) = v.Slug
 	if v.Description != "" {
-		*(dest[7].(**string)) = &v.Description
+		*dest[7].(**string) = &v.Description
 	}
 	if v.Cron != "" {
-		*(dest[8].(**string)) = &v.Cron
+		*dest[8].(**string) = &v.Cron
 	}
 	if v.PayloadSchema != nil {
-		*(dest[9].(*[]byte)) = []byte(v.PayloadSchema)
+		*dest[9].(*[]byte) = []byte(v.PayloadSchema)
 	}
 	if v.Tags != nil {
 		tagsJSON, err := json.Marshal(v.Tags)
 		if err != nil {
 			panic(err)
 		}
-		*(dest[10].(*[]byte)) = tagsJSON
+		*dest[10].(*[]byte) = tagsJSON
 	}
-	*(dest[11].(*string)) = v.EndpointURL
+	*dest[11].(*string) = v.EndpointURL
 	if v.FallbackEndpointURL != "" {
-		*(dest[12].(**string)) = &v.FallbackEndpointURL
+		*dest[12].(**string) = &v.FallbackEndpointURL
 	}
-	*(dest[13].(*int)) = v.MaxAttempts
-	*(dest[14].(*int)) = v.TimeoutSecs
+	*dest[13].(*int) = v.MaxAttempts
+	*dest[14].(*int) = v.TimeoutSecs
 	if v.WebhookURL != "" {
-		*(dest[15].(**string)) = &v.WebhookURL
+		*dest[15].(**string) = &v.WebhookURL
 	}
 	if v.WebhookSecret != "" {
-		*(dest[16].(**string)) = &v.WebhookSecret
+		*dest[16].(**string) = &v.WebhookSecret
 	}
 	if v.RunTTLSecs > 0 {
-		*(dest[17].(**int)) = &v.RunTTLSecs
+		*dest[17].(**int) = &v.RunTTLSecs
 	}
-	*(dest[18].(*time.Time)) = v.CreatedAt
+	*dest[18].(*time.Time) = v.CreatedAt
 }
 
 func jobVersionScanFn(v domain.JobVersion) func(dest ...any) error {
@@ -196,7 +196,7 @@ func TestScanJobVersionUnit(t *testing.T) {
 				TimeoutSecs: 30,
 				CreatedAt:   time.Now().UTC(),
 			})
-			*(dest[10].(*[]byte)) = []byte(`{`)
+			*dest[10].(*[]byte) = []byte(`{`)
 			return nil
 		}})
 

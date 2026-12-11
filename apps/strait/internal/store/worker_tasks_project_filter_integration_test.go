@@ -29,13 +29,14 @@ func TestIntegration_ListWorkerTasksByWorker_ProjectFilter(t *testing.T) {
 	q := store.New(env.DB.Pool)
 
 	const workerID = "shared-id"
-	var projectA = testutil.ID("proj-A")
-	var projectB = testutil.ID("proj-B")
+	projectA := testutil.ID("proj-A")
+	projectB := testutil.ID("proj-B")
 	require.NoError(t, q.RegisterWorker(ctx, &domain.
 		Worker{
 		ID: workerID, ProjectID: projectA,
 		QueueName: "q",
-		Hostname:  "host-a", Version: "1.0", Status: domain.WorkerStatusActive}))
+		Hostname:  "host-a", Version: "1.0", Status: domain.WorkerStatusActive,
+	}))
 
 	// Two tasks for project A under this worker.
 	for _, taskID := range []string{testutil.ID("task-a1"), testutil.ID("task-a2")} {

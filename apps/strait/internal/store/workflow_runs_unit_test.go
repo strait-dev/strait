@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 type workflowRunScanFunc func(dest ...any) error
@@ -34,31 +34,31 @@ func fillWorkflowRunDest(dest []any, id string, createdAt time.Time) {
 	snapshotID := "snapshot-1"
 	expectedCompletionAt := createdAt.Add(10 * time.Minute)
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "workflow-1"
-	*(dest[2].(*string)) = "project-1"
-	*(dest[3].(*domain.WorkflowRunStatus)) = domain.WfStatusRunning
-	*(dest[4].(*string)) = domain.TriggerManual
-	*(dest[5].(*[]byte)) = []byte(`{"deploy":true}`)
-	*(dest[6].(*int)) = 3
-	*(dest[7].(*int)) = 4
-	*(dest[8].(**string)) = &runError
-	*(dest[9].(**time.Time)) = &startedAt
-	*(dest[10].(**time.Time)) = &finishedAt
-	*(dest[11].(**time.Time)) = &expiresAt
-	*(dest[12].(**string)) = &retryOfRunID
-	*(dest[13].(**string)) = &parentWorkflowRunID
-	*(dest[14].(**string)) = &parentStepRunID
-	*(dest[15].(*time.Time)) = createdAt
-	*(dest[16].(*[]byte)) = []byte(`{"release":"v2"}`)
-	*(dest[17].(**string)) = &versionID
-	*(dest[18].(**string)) = &createdBy
-	*(dest[19].(*[]byte)) = []byte(`{"trace_id":"abc"}`)
-	*(dest[20].(**string)) = &snapshotID
-	*(dest[21].(**time.Time)) = &expectedCompletionAt
-	*(dest[22].(*string)) = "environment-1"
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "workflow-1"
+	*dest[2].(*string) = "project-1"
+	*dest[3].(*domain.WorkflowRunStatus) = domain.WfStatusRunning
+	*dest[4].(*string) = domain.TriggerManual
+	*dest[5].(*[]byte) = []byte(`{"deploy":true}`)
+	*dest[6].(*int) = 3
+	*dest[7].(*int) = 4
+	*dest[8].(**string) = &runError
+	*dest[9].(**time.Time) = &startedAt
+	*dest[10].(**time.Time) = &finishedAt
+	*dest[11].(**time.Time) = &expiresAt
+	*dest[12].(**string) = &retryOfRunID
+	*dest[13].(**string) = &parentWorkflowRunID
+	*dest[14].(**string) = &parentStepRunID
+	*dest[15].(*time.Time) = createdAt
+	*dest[16].(*[]byte) = []byte(`{"release":"v2"}`)
+	*dest[17].(**string) = &versionID
+	*dest[18].(**string) = &createdBy
+	*dest[19].(*[]byte) = []byte(`{"trace_id":"abc"}`)
+	*dest[20].(**string) = &snapshotID
+	*dest[21].(**time.Time) = &expectedCompletionAt
+	*dest[22].(*string) = "environment-1"
 	if len(dest) > 23 {
-		*(dest[23].(*int64)) = 42
+		*dest[23].(*int64) = 42
 	}
 }
 
@@ -77,14 +77,14 @@ func TestCreateWorkflowRun(t *testing.T) {
 				if strings.Contains(sql, "workflow_snapshots") {
 					require.Equal(t, []any{"snapshot-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*bool)) = true
+						*dest[0].(*bool) = true
 						return nil
 					}}
 				}
 				require.Contains(t, sql, "INSERT INTO workflow_runs")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = createdAt
+					*dest[0].(*time.Time) = createdAt
 					return nil
 				}}
 			},
@@ -120,7 +120,7 @@ func TestCreateWorkflowRun(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				require.Contains(t, sql, "workflow_snapshots")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = false
+					*dest[0].(*bool) = false
 					return nil
 				}}
 			},
@@ -227,16 +227,16 @@ func TestWorkflowRunLookupsAndScan(t *testing.T) {
 
 		createdAt := time.Now().UTC()
 		got, err := scanWorkflowRun(workflowRunScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "run-1"
-			*(dest[1].(*string)) = "workflow-1"
-			*(dest[2].(*string)) = "project-1"
-			*(dest[3].(*domain.WorkflowRunStatus)) = domain.WfStatusPending
-			*(dest[4].(*string)) = domain.TriggerManual
-			*(dest[6].(*int)) = 1
-			*(dest[7].(*int)) = 2
-			*(dest[15].(*time.Time)) = createdAt
-			*(dest[16].(*[]byte)) = []byte(`{}`)
-			*(dest[19].(*[]byte)) = []byte(`{}`)
+			*dest[0].(*string) = "run-1"
+			*dest[1].(*string) = "workflow-1"
+			*dest[2].(*string) = "project-1"
+			*dest[3].(*domain.WorkflowRunStatus) = domain.WfStatusPending
+			*dest[4].(*string) = domain.TriggerManual
+			*dest[6].(*int) = 1
+			*dest[7].(*int) = 2
+			*dest[15].(*time.Time) = createdAt
+			*dest[16].(*[]byte) = []byte(`{}`)
+			*dest[19].(*[]byte) = []byte(`{}`)
 			return nil
 		}))
 
@@ -264,15 +264,15 @@ func TestWorkflowRunLookupsAndScan(t *testing.T) {
 				t.Parallel()
 
 				_, err := scanWorkflowRun(workflowRunScanFunc(func(dest ...any) error {
-					*(dest[0].(*string)) = "run-1"
-					*(dest[1].(*string)) = "workflow-1"
-					*(dest[2].(*string)) = "project-1"
-					*(dest[3].(*domain.WorkflowRunStatus)) = domain.WfStatusPending
-					*(dest[4].(*string)) = domain.TriggerManual
-					*(dest[6].(*int)) = 1
-					*(dest[7].(*int)) = 2
-					*(dest[15].(*time.Time)) = time.Now().UTC()
-					*(dest[tt.destIndex].(*[]byte)) = []byte(`{"broken"`)
+					*dest[0].(*string) = "run-1"
+					*dest[1].(*string) = "workflow-1"
+					*dest[2].(*string) = "project-1"
+					*dest[3].(*domain.WorkflowRunStatus) = domain.WfStatusPending
+					*dest[4].(*string) = domain.TriggerManual
+					*dest[6].(*int) = 1
+					*dest[7].(*int) = 2
+					*dest[15].(*time.Time) = time.Now().UTC()
+					*dest[tt.destIndex].(*[]byte) = []byte(`{"broken"`)
 					return nil
 				}))
 				require.Error(t, err)
@@ -435,7 +435,7 @@ func TestCreateWorkflowRunBootstrapFallback(t *testing.T) {
 				queryRows++
 				require.True(t, strings.Contains(sql, "INSERT INTO workflow_runs") || strings.Contains(sql, "INSERT INTO workflow_step_runs"))
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
+					*dest[0].(*time.Time) = time.Now().UTC()
 					return nil
 				}}
 			},
@@ -482,7 +482,7 @@ func TestCreateWorkflowRunBootstrapFallback(t *testing.T) {
 							if queryRows == tt.failQuery {
 								return errors.New(tt.want)
 							}
-							*(dest[0].(*time.Time)) = time.Now().UTC()
+							*dest[0].(*time.Time) = time.Now().UTC()
 							return nil
 						}}
 					},
@@ -536,7 +536,7 @@ func newWorkflowRunBootstrapTx(failQuery int, failExec bool, failText string) *w
 				if queryRows == failQuery {
 					return errors.New(failText)
 				}
-				*(dest[0].(*time.Time)) = time.Now().UTC()
+				*dest[0].(*time.Time) = time.Now().UTC()
 				return nil
 			}}
 		},
@@ -660,7 +660,7 @@ func TestUpdateWorkflowRunStatusUnit(t *testing.T) {
 					},
 					queryRowFn: func(context.Context, string, ...any) pgx.Row {
 						return &mockRow{scanFn: func(dest ...any) error {
-							*(dest[0].(*domain.WorkflowRunStatus)) = tt.currentStatus
+							*dest[0].(*domain.WorkflowRunStatus) = tt.currentStatus
 							return nil
 						}}
 					},
@@ -704,7 +704,7 @@ func TestWorkflowRunMaintenanceQueries(t *testing.T) {
 				require.Contains(t, sql, "workflow_version_id = $2")
 				require.Equal(t, []any{"workflow-1", "version-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 3
+					*dest[0].(*int) = 3
 					return nil
 				}}
 			},
@@ -724,12 +724,12 @@ func TestWorkflowRunMaintenanceQueries(t *testing.T) {
 				require.Equal(t, []any{"workflow-1"}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "version-2"
-						*(dest[1].(*int)) = 2
-						*(dest[2].(*int)) = 1
-						*(dest[3].(*int)) = 2
-						*(dest[4].(*int)) = 3
-						*(dest[5].(*int)) = 6
+						*dest[0].(*string) = "version-2"
+						*dest[1].(*int) = 2
+						*dest[2].(*int) = 1
+						*dest[3].(*int) = 2
+						*dest[4].(*int) = 3
+						*dest[5].(*int) = 6
 						return nil
 					},
 				}}, nil

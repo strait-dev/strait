@@ -17,14 +17,14 @@ import (
 
 func eventTriggerScanFn(now time.Time, withOptionalFields bool) func(dest ...any) error {
 	return func(dest ...any) error {
-		*(dest[0].(*string)) = "trigger-1"
-		*(dest[1].(*string)) = "event.key"
-		*(dest[2].(*string)) = "project-1"
-		*(dest[4].(*string)) = "job_run"
-		*(dest[8].(*string)) = domain.EventTriggerStatusWaiting
-		*(dest[11].(*int)) = 30
-		*(dest[12].(*time.Time)) = now
-		*(dest[14].(*time.Time)) = now.Add(time.Minute)
+		*dest[0].(*string) = "trigger-1"
+		*dest[1].(*string) = "event.key"
+		*dest[2].(*string) = "project-1"
+		*dest[4].(*string) = "job_run"
+		*dest[8].(*string) = domain.EventTriggerStatusWaiting
+		*dest[11].(*int) = 30
+		*dest[12].(*time.Time) = now
+		*dest[14].(*time.Time) = now.Add(time.Minute)
 
 		if !withOptionalFields {
 			return nil
@@ -41,18 +41,18 @@ func eventTriggerScanFn(now time.Time, withOptionalFields bool) func(dest ...any
 		sentBy := "api-key-1"
 		receivedAt := now.Add(30 * time.Second)
 
-		*(dest[3].(**string)) = &environmentID
-		*(dest[5].(**string)) = &workflowRunID
-		*(dest[6].(**string)) = &workflowStepRunID
-		*(dest[7].(**string)) = &jobRunID
-		*(dest[9].(*[]byte)) = []byte(`{"request":true}`)
-		*(dest[10].(*[]byte)) = []byte(`{"response":true}`)
-		*(dest[13].(**time.Time)) = &receivedAt
-		*(dest[15].(**string)) = &errText
-		*(dest[16].(**string)) = &notifyURL
-		*(dest[17].(**string)) = &notifyStatus
-		*(dest[18].(**string)) = &triggerType
-		*(dest[19].(**string)) = &sentBy
+		*dest[3].(**string) = &environmentID
+		*dest[5].(**string) = &workflowRunID
+		*dest[6].(**string) = &workflowStepRunID
+		*dest[7].(**string) = &jobRunID
+		*dest[9].(*[]byte) = []byte(`{"request":true}`)
+		*dest[10].(*[]byte) = []byte(`{"response":true}`)
+		*dest[13].(**time.Time) = &receivedAt
+		*dest[15].(**string) = &errText
+		*dest[16].(**string) = &notifyURL
+		*dest[17].(**string) = &notifyStatus
+		*dest[18].(**string) = &triggerType
+		*dest[19].(**string) = &sentBy
 
 		return nil
 	}
@@ -120,7 +120,7 @@ func newReceiveEventTx(t *testing.T, payload json.RawMessage, failStep string, f
 				require.Zero(t, execCalls, "the run is locked before its wait is written")
 				require.Equal(t, []any{"run-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*domain.RunStateName)) = domain.RunStateWaiting
+					*dest[0].(*domain.RunStateName) = domain.RunStateWaiting
 					return nil
 				}}
 			}
@@ -131,7 +131,7 @@ func newReceiveEventTx(t *testing.T, payload json.RawMessage, failStep string, f
 						return failErr
 					}
 					if failStep != "run-state-conflict" {
-						*(dest[0].(*int)) = 1
+						*dest[0].(*int) = 1
 					}
 					return nil
 				}}
@@ -155,7 +155,7 @@ func receiveEventCheckpointTx(t *testing.T, failErr error) *eventTriggerTx {
 			case strings.Contains(sql, "FOR UPDATE"):
 				require.Equal(t, []any{"run-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = "run-1"
+					*dest[0].(*string) = "run-1"
 					return nil
 				}}
 			case strings.Contains(sql, "INSERT INTO run_checkpoints"):
@@ -166,8 +166,8 @@ func receiveEventCheckpointTx(t *testing.T, failErr error) *eventTriggerTx {
 					if failErr != nil {
 						return failErr
 					}
-					*(dest[0].(*int)) = 1
-					*(dest[1].(*time.Time)) = time.Now().UTC()
+					*dest[0].(*int) = 1
+					*dest[1].(*time.Time) = time.Now().UTC()
 					return nil
 				}}
 			default:
@@ -404,7 +404,7 @@ func TestEventTriggerUpdateUnit(t *testing.T) {
 				if queryRowErr != nil {
 					return queryRowErr
 				}
-				*(dest[0].(*string)) = domain.EventTriggerStatusReceived
+				*dest[0].(*string) = domain.EventTriggerStatusReceived
 				return nil
 			}}
 		}
@@ -684,7 +684,7 @@ func TestEventTriggerCancelAndRetentionUnit(t *testing.T) {
 				require.Contains(t, sql, "COUNT(*)")
 				require.Equal(t, []any{before}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 42
+					*dest[0].(*int64) = 42
 					return nil
 				}}
 			},
@@ -729,7 +729,7 @@ func TestEventTriggerCancelAndRetentionUnit(t *testing.T) {
 				require.Contains(t, sql, "project_id = $1")
 				require.Equal(t, []any{unitScopeProjectID, unitScopeEnvironmentID, before}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 12
+					*dest[0].(*int64) = 12
 					return nil
 				}}
 			},
@@ -880,7 +880,7 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 				require.Contains(t, sql, "SELECT status")
 				require.Equal(t, []any{"trigger-2", unitScopeProjectID, ""}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = domain.EventTriggerStatusReceived
+					*dest[0].(*string) = domain.EventTriggerStatusReceived
 					return nil
 				}}
 			},
@@ -945,7 +945,7 @@ func TestEventTriggerBatchReceiveAndHelpersUnit(t *testing.T) {
 				require.Contains(t, sql, "status = 'waiting'")
 				require.Equal(t, []any{"project-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 8
+					*dest[0].(*int) = 8
 					return nil
 				}}
 			},

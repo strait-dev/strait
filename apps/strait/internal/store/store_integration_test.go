@@ -934,8 +934,10 @@ func TestCreateRun_IdempotencyConflict_AllowsAfterTerminal(t *testing.T) {
 		domain.
 			RunStateFailed,
 
-		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC(),
-			"error": "done"}))
+		map[string]any{
+			"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC(),
+			"error": "done",
+		}))
 
 	// Transition first to terminal state.
 
@@ -1029,8 +1031,9 @@ func TestIdempotencyIndex_AllTerminalStatusesAllowReuse(t *testing.T) {
 				run.ID, domain.
 					RunStateRunning,
 				tt.status,
-				map[string]any{"finished_at": time.Now().
-					UTC(),
+				map[string]any{
+					"finished_at": time.Now().
+						UTC(),
 					"error":          "test",
 					"failure_reason": testutil.FailureReasonFor(tt.status),
 				}))
@@ -1144,7 +1147,8 @@ func TestListRunsByProject_MetadataFilter(t *testing.T) {
 	))
 	require.NoError(t, q.UpdateRunMetadata(ctx,
 		runProd.ID,
-		map[string]string{"env": "prod",
+		map[string]string{
+			"env":    "prod",
 			"region": "eu",
 		}))
 
@@ -1690,14 +1694,18 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 			Attempt))
 	require.NoError(t, q.UpdateRunMetadataForActiveRun(ctx,
 		scopedProject(job.ProjectID), activeRun.ID,
-		map[string]string{"sdk": "active-v2",
-			"phase": "two"},
+		map[string]string{
+			"sdk":   "active-v2",
+			"phase": "two",
+		},
 		activeRun.
 			Attempt))
 	require.NoError(t, q.UpdateRunMetadataForActiveRun(ctx,
 		scopedProject(job.ProjectID), activeRun.ID,
-		map[string]string{"sdk": "active-v2",
-			"phase": "two"},
+		map[string]string{
+			"sdk":   "active-v2",
+			"phase": "two",
+		},
 		activeRun.
 			Attempt))
 	require.NoError(t, q.UpdateHeartbeatForActiveRun(ctx,
@@ -2281,7 +2289,8 @@ func TestUpdateRunMetadata(t *testing.T) {
 	require.NoError(t, q.UpdateRunMetadata(ctx,
 		run.ID, map[string]string{
 			"env":  "prod",
-			"team": "core"}))
+			"team": "core",
+		}))
 
 	stored, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -2294,7 +2303,8 @@ func TestUpdateRunMetadata(t *testing.T) {
 		run.ID, map[string]string{
 			"team": "infra",
 
-			"region": "eu"}),
+			"region": "eu",
+		}),
 	)
 
 	stored, err = q.GetRun(ctx, run.ID)
@@ -2955,7 +2965,8 @@ func TestJobDependency_CRUD(t *testing.T) {
 		deps[0].
 			ID)
 	require.Error(t, q.CreateJobDependency(ctx,
-		&domain.JobDependency{JobID: job.ID,
+		&domain.JobDependency{
+			JobID:          job.ID,
 			DependsOnJobID: job.ID,
 		}))
 
@@ -3996,8 +4007,9 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 	require.NoError(t, q.UpdateStepRunStatus(ctx,
 		sr.ID,
 		domain.StepRunning,
-		map[string]any{"job_run_id": jobRun.
-			ID, "started_at": startedAt,
+		map[string]any{
+			"job_run_id": jobRun.
+				ID, "started_at": startedAt,
 		}))
 
 	byJobRunID, err := q.GetStepRunByJobRunID(ctx, jobRun.ID)
@@ -5544,7 +5556,8 @@ func TestListRunLineage(t *testing.T) {
 
 		map[string]any{
 			"finished_at": time.
-				Now().UTC().Truncate(time.Microsecond), "result": json.RawMessage(`{"lineage":true}`)}))
+				Now().UTC().Truncate(time.Microsecond), "result": json.RawMessage(`{"lineage":true}`),
+		}))
 
 	// Query lineage from run3 (should walk back to run1 and return all 3)
 	lineage, err := q.ListRunLineageScoped(ctx, scopedProject(projectID), run3.ID, 100, nil)
@@ -8317,8 +8330,9 @@ func TestListWorkflowVersions(t *testing.T) {
 	stepRef := "step-" + newID()
 	require.NoError(t, q.CreateWorkflowStep(ctx,
 		&domain.
-			WorkflowStep{ID: newID(), WorkflowID: wf.
-			ID, JobID: job.ID, StepRef: stepRef,
+			WorkflowStep{
+			ID: newID(), WorkflowID: wf.
+				ID, JobID: job.ID, StepRef: stepRef,
 		}))
 	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
 		wf.ID, wf.Version,

@@ -16,22 +16,22 @@ import (
 )
 
 func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
-	*(dest[0].(*string)) = "job-1"
-	*(dest[1].(*string)) = "project-1"
-	*(dest[3].(*string)) = "Job One"
-	*(dest[4].(*string)) = "job-one"
-	*(dest[9].(*string)) = "https://example.com/run"
-	*(dest[11].(*int)) = 3
-	*(dest[12].(*int)) = 30
-	*(dest[19].(*bool)) = true
-	*(dest[26].(*int)) = 2
-	*(dest[29].(*bool)) = true
-	*(dest[32].(*time.Time)) = now
-	*(dest[33].(*time.Time)) = now.Add(time.Second)
-	*(dest[36].(*int)) = 4
-	*(dest[54].(*bool)) = false
-	*(dest[57].(*string)) = "signing-secret"
-	*(dest[58].(*int64)) = 12
+	*dest[0].(*string) = "job-1"
+	*dest[1].(*string) = "project-1"
+	*dest[3].(*string) = "Job One"
+	*dest[4].(*string) = "job-one"
+	*dest[9].(*string) = "https://example.com/run"
+	*dest[11].(*int) = 3
+	*dest[12].(*int) = 30
+	*dest[19].(*bool) = true
+	*dest[26].(*int) = 2
+	*dest[29].(*bool) = true
+	*dest[32].(*time.Time) = now
+	*dest[33].(*time.Time) = now.Add(time.Second)
+	*dest[36].(*int) = 4
+	*dest[54].(*bool) = false
+	*dest[57].(*string) = "signing-secret"
+	*dest[58].(*int64) = 12
 
 	if !withOptionalFields {
 		return
@@ -70,53 +70,53 @@ func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
 	pausedAt := now.Add(2 * time.Second)
 	pauseReason := "maintenance"
 
-	*(dest[2].(**string)) = &groupID
-	*(dest[5].(**string)) = &description
-	*(dest[6].(**string)) = &cron
-	*(dest[7].(*[]byte)) = []byte(`{"type":"object"}`)
-	*(dest[8].(*[]byte)) = []byte(`{"tier":"gold"}`)
-	*(dest[10].(**string)) = &fallback
-	*(dest[13].(**int)) = &maxConcurrency
-	*(dest[14].(**string)) = &executionWindowCron
-	*(dest[15].(**string)) = &timezone
-	*(dest[16].(**int)) = &rateLimitMax
-	*(dest[17].(**int)) = &rateLimitWindowSecs
-	*(dest[18].(**int)) = &dedupWindowSecs
-	*(dest[20].(**string)) = &webhookURL
-	*(dest[21].(**string)) = &webhookSecret
-	*(dest[22].(**int)) = &runTTL
-	*(dest[23].(**string)) = &retryStrategy
-	*(dest[24].(*[]int)) = []int{1, 2, 3}
-	*(dest[25].(**string)) = &environmentID
-	*(dest[27].(**string)) = &versionID
-	*(dest[28].(**string)) = &versionPolicy
-	*(dest[30].(**string)) = &createdBy
-	*(dest[31].(**string)) = &updatedBy
-	*(dest[34].(**int)) = &maxConcurrencyPerKey
-	*(dest[35].(*[]byte)) = []byte(`{"tenant":"acme"}`)
+	*dest[2].(**string) = &groupID
+	*dest[5].(**string) = &description
+	*dest[6].(**string) = &cron
+	*dest[7].(*[]byte) = []byte(`{"type":"object"}`)
+	*dest[8].(*[]byte) = []byte(`{"tier":"gold"}`)
+	*dest[10].(**string) = &fallback
+	*dest[13].(**int) = &maxConcurrency
+	*dest[14].(**string) = &executionWindowCron
+	*dest[15].(**string) = &timezone
+	*dest[16].(**int) = &rateLimitMax
+	*dest[17].(**int) = &rateLimitWindowSecs
+	*dest[18].(**int) = &dedupWindowSecs
+	*dest[20].(**string) = &webhookURL
+	*dest[21].(**string) = &webhookSecret
+	*dest[22].(**int) = &runTTL
+	*dest[23].(**string) = &retryStrategy
+	*dest[24].(*[]int) = []int{1, 2, 3}
+	*dest[25].(**string) = &environmentID
+	*dest[27].(**string) = &versionID
+	*dest[28].(**string) = &versionPolicy
+	*dest[30].(**string) = &createdBy
+	*dest[31].(**string) = &updatedBy
+	*dest[34].(**int) = &maxConcurrencyPerKey
+	*dest[35].(*[]byte) = []byte(`{"tenant":"acme"}`)
 	dlq := 20
 	queueDepth := 200
 	poison := 3
-	*(dest[37].(**int)) = &dlq
-	*(dest[38].(**int)) = &queueDepth
-	*(dest[39].(**int)) = &poison
-	*(dest[40].(**string)) = &cronOverlapPolicy
-	*(dest[41].(*[]byte)) = []byte(`{"result":true}`)
-	*(dest[42].(**int)) = &debounceWindowSecs
-	*(dest[43].(**int)) = &batchWindowSecs
-	*(dest[44].(**int)) = &batchMaxSize
-	*(dest[45].(**string)) = &executionMode
-	*(dest[46].(*[]string)) = []string{"iad", "sfo"}
-	*(dest[47].(**string)) = &queueName
-	*(dest[48].(**string)) = &onCompleteWorkflow
-	*(dest[49].(**string)) = &onCompleteJob
-	*(dest[50].(*[]byte)) = []byte(`{"complete":true}`)
-	*(dest[51].(**string)) = &onFailureJob
-	*(dest[52].(**string)) = &onFailureWorkflow
-	*(dest[53].(*[]byte)) = []byte(`{"failure":true}`)
-	*(dest[54].(*bool)) = true
-	*(dest[55].(**time.Time)) = &pausedAt
-	*(dest[56].(**string)) = &pauseReason
+	*dest[37].(**int) = &dlq
+	*dest[38].(**int) = &queueDepth
+	*dest[39].(**int) = &poison
+	*dest[40].(**string) = &cronOverlapPolicy
+	*dest[41].(*[]byte) = []byte(`{"result":true}`)
+	*dest[42].(**int) = &debounceWindowSecs
+	*dest[43].(**int) = &batchWindowSecs
+	*dest[44].(**int) = &batchMaxSize
+	*dest[45].(**string) = &executionMode
+	*dest[46].(*[]string) = []string{"iad", "sfo"}
+	*dest[47].(**string) = &queueName
+	*dest[48].(**string) = &onCompleteWorkflow
+	*dest[49].(**string) = &onCompleteJob
+	*dest[50].(*[]byte) = []byte(`{"complete":true}`)
+	*dest[51].(**string) = &onFailureJob
+	*dest[52].(**string) = &onFailureWorkflow
+	*dest[53].(*[]byte) = []byte(`{"failure":true}`)
+	*dest[54].(*bool) = true
+	*dest[55].(**time.Time) = &pausedAt
+	*dest[56].(**string) = &pauseReason
 }
 
 func jobScanFn(now time.Time, withOptionalFields bool) func(dest ...any) error {
@@ -139,10 +139,10 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO jobs")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = now
-					*(dest[1].(*time.Time)) = now
-					*(dest[2].(*int)) = 1
-					*(dest[3].(*int64)) = 8
+					*dest[0].(*time.Time) = now
+					*dest[1].(*time.Time) = now
+					*dest[2].(*int) = 1
+					*dest[3].(*int64) = 8
 					return nil
 				}}
 			},
@@ -267,10 +267,10 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 				require.Contains(t, sql, "UPDATE jobs AS j")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = now
-					*(dest[1].(*int)) = 2
-					*(dest[2].(*string)) = "version-2"
-					*(dest[3].(*int64)) = 9
+					*dest[0].(*time.Time) = now
+					*dest[1].(*int) = 2
+					*dest[2].(*string) = "version-2"
+					*dest[3].(*int64) = 9
 					return nil
 				}}
 			},
@@ -560,17 +560,17 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 						queryRows++
 						return &mockRow{scanFn: func(dest ...any) error {
 							if queryRows == 1 {
-								*(dest[0].(*bool)) = tc.exists
+								*dest[0].(*bool) = tc.exists
 								return nil
 							}
 							if queryRows == 2 {
-								*(dest[0].(*int)) = tc.active
+								*dest[0].(*int) = tc.active
 								return nil
 							}
 							if tc.failRuns {
 								return errors.New("delete failed")
 							}
-							*(dest[0].(*int64)) = 0
+							*dest[0].(*int64) = 0
 							return nil
 						}}
 					},
@@ -637,7 +637,7 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 				require.Contains(t, sql, "SELECT EXISTS")
 				require.NotEmpty(t, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
+					*dest[0].(*bool) = true
 					return nil
 				}}
 			},
@@ -654,7 +654,7 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*bool)) = false
+				*dest[0].(*bool) = false
 				return nil
 			}}
 		}
@@ -709,22 +709,22 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 					memoryPerKey := 1024
 					memoryPerJob := 4096
 					lifetimeDays := 90
-					*(dest[0].(*string)) = "project-1"
-					*(dest[1].(**int)) = &maxQueued
-					*(dest[2].(**int)) = &maxExecuting
-					*(dest[3].(**int)) = &maxJobs
-					*(dest[4].(**string)) = &timezone
-					*(dest[5].(**int64)) = &maxDaily
-					*(dest[6].(**int)) = &requests
-					*(dest[7].(**int)) = &window
-					*(dest[8].(**string)) = &region
-					*(dest[9].(**int)) = &memoryPerKey
-					*(dest[10].(**int)) = &memoryPerJob
-					*(dest[11].(**int)) = &lifetimeDays
-					*(dest[12].(*int)) = 120
-					*(dest[13].(*int)) = 25
-					*(dest[14].(*int)) = 4
-					*(dest[15].(*int64)) = 7
+					*dest[0].(*string) = "project-1"
+					*dest[1].(**int) = &maxQueued
+					*dest[2].(**int) = &maxExecuting
+					*dest[3].(**int) = &maxJobs
+					*dest[4].(**string) = &timezone
+					*dest[5].(**int64) = &maxDaily
+					*dest[6].(**int) = &requests
+					*dest[7].(**int) = &window
+					*dest[8].(**string) = &region
+					*dest[9].(**int) = &memoryPerKey
+					*dest[10].(**int) = &memoryPerJob
+					*dest[11].(**int) = &lifetimeDays
+					*dest[12].(*int) = 120
+					*dest[13].(*int) = 25
+					*dest[14].(*int) = 4
+					*dest[15].(*int64) = 7
 					return nil
 				}}
 			},
@@ -779,7 +779,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 						require.Contains(t, sql, tc.wantSQL)
 						require.Equal(t, []any{tc.wantArg}, args)
 						return &mockRow{scanFn: func(dest ...any) error {
-							*(dest[0].(*int)) = 4
+							*dest[0].(*int) = 4
 							return nil
 						}}
 					},
@@ -812,8 +812,8 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 				require.Equal(t, []any{[]string{"org-1", "org-2"}}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "org-1"
-						*(dest[1].(*int)) = 3
+						*dest[0].(*string) = "org-1"
+						*dest[1].(*int) = 3
 						return nil
 					},
 				}}, nil
@@ -828,7 +828,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 			require.Empty(t, args)
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
-					*(dest[0].(*string)) = "org-1"
+					*dest[0].(*string) = "org-1"
 					return nil
 				},
 			}}, nil
@@ -994,20 +994,20 @@ func createJobResultDB(t *testing.T, update bool) *mockDBTX {
 			if update {
 				require.Contains(t, sql, "UPDATE jobs AS j")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
-					*(dest[1].(*int)) = 2
-					*(dest[2].(*string)) = "version-2"
-					*(dest[3].(*int64)) = 9
+					*dest[0].(*time.Time) = time.Now().UTC()
+					*dest[1].(*int) = 2
+					*dest[2].(*string) = "version-2"
+					*dest[3].(*int64) = 9
 					return nil
 				}}
 			}
 			require.Contains(t, sql, "INSERT INTO jobs")
 			return &mockRow{scanFn: func(dest ...any) error {
 				now := time.Now().UTC()
-				*(dest[0].(*time.Time)) = now
-				*(dest[1].(*time.Time)) = now
-				*(dest[2].(*int)) = 1
-				*(dest[3].(*int64)) = 8
+				*dest[0].(*time.Time) = now
+				*dest[1].(*time.Time) = now
+				*dest[2].(*int) = 1
+				*dest[3].(*int64) = 8
 				return nil
 			}}
 		},
@@ -1025,33 +1025,33 @@ func cronLimitJobDB(t *testing.T, existingCronSchedules int, update bool) *mockD
 			case 1:
 				require.Contains(t, sql, "pg_try_advisory_xact_lock")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
+					*dest[0].(*bool) = true
 					return nil
 				}}
 			case 2:
 				require.Contains(t, sql, "COUNT(*) FROM jobs")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = existingCronSchedules
+					*dest[0].(*int) = existingCronSchedules
 					return nil
 				}}
 			default:
 				if update {
 					require.Contains(t, sql, "UPDATE jobs AS j")
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = time.Now().UTC()
-						*(dest[1].(*int)) = 2
-						*(dest[2].(*string)) = "version-2"
-						*(dest[3].(*int64)) = 9
+						*dest[0].(*time.Time) = time.Now().UTC()
+						*dest[1].(*int) = 2
+						*dest[2].(*string) = "version-2"
+						*dest[3].(*int64) = 9
 						return nil
 					}}
 				}
 				require.Contains(t, sql, "INSERT INTO jobs")
 				return &mockRow{scanFn: func(dest ...any) error {
 					now := time.Now().UTC()
-					*(dest[0].(*time.Time)) = now
-					*(dest[1].(*time.Time)) = now
-					*(dest[2].(*int)) = 1
-					*(dest[3].(*int64)) = 8
+					*dest[0].(*time.Time) = now
+					*dest[1].(*time.Time) = now
+					*dest[2].(*int) = 1
+					*dest[3].(*int64) = 8
 					return nil
 				}}
 			}

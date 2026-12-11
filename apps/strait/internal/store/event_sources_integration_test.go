@@ -149,7 +149,8 @@ func TestUpdateEventSource(t *testing.T) {
 		src.ID, src.ProjectID,
 		map[string]any{
 			"description": "Updated desc",
-			"enabled":     false}))
+			"enabled":     false,
+		}))
 
 	got, err := q.GetEventSourceScoped(ctx, scopedProject(src.ProjectID), src.ID)
 	require.NoError(t, err)

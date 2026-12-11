@@ -111,7 +111,8 @@ func TestStreamJobs_EmptyProject_NoCallback_BUN023(t *testing.T) {
 		scopedProject(testutil.ID("proj-empty-"+
 			newID())), func(
 			_ *domain.
-				Job) error {
+				Job,
+		) error {
 			called = true
 			return nil
 		}))
@@ -155,8 +156,7 @@ func TestStreamRuns_TimeWindowInclusive(t *testing.T) {
 		middle.
 			CreatedAt,
 		func(r *domain.JobRun) error {
-			visited =
-				append(visited, r.ID)
+			visited = append(visited, r.ID)
 			return nil
 		}))
 	require.False(t, len(visited) !=
@@ -171,7 +171,8 @@ func TestStreamRuns_TimeWindowInclusive(t *testing.T) {
 			CreatedAt.
 			Add(-time.
 				Hour), middle.CreatedAt.Add(time.Hour), func(r *domain.
-			JobRun) error {
+			JobRun,
+		) error {
 			visited = append(visited, r.ID)
 			return nil
 		}))
@@ -235,7 +236,8 @@ func TestStreamWorkflows_CallbackPerRow(t *testing.T) {
 	var visited []string
 	require.NoError(t, q.StreamWorkflowsScoped(ctx, scopedProject(projectID),
 		func(w *domain.
-			Workflow) error {
+			Workflow,
+		) error {
 			visited = append(visited, w.ID)
 			return nil
 		}))

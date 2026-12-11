@@ -56,7 +56,9 @@ func TestRunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
 		{"ends a run", []runMoveRow{plain, ends}, nil, runBatchEndings},
 		{"deliveries", []runMoveRow{plain}, runDeliveryRows{{}}, runBatchDeliveries},
 		{
-			"all", []runMoveRow{into, circuit, ends}, runDeliveryRows{{}},
+			"all",
+			[]runMoveRow{into, circuit, ends},
+			runDeliveryRows{{}},
 			runBatchDeliveries | runBatchCircuits | runBatchEndings | runBatchIntoRunning,
 		},
 	} {

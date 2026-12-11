@@ -263,7 +263,8 @@ func TestPurgeQuarantinedOutbox_RejectsNonQuarantinedRow(t *testing.T) {
 
 				ProjectID: job.ProjectID,
 				JobID:     job.ID, Payload: json.
-						RawMessage(`{"ok":true}`), Metadata: map[string]any{"source": "test"}}}))
+						RawMessage(`{"ok":true}`), Metadata: map[string]any{"source": "test"},
+			}}))
 	require.NoError(t, tx.Commit(ctx))
 
 	_, err = q.PurgeQuarantinedOutbox(ctx, job.ProjectID, testutil.ID("outbox-pending"))
@@ -336,7 +337,8 @@ func writeCustomQuarantinedOutboxRow(
 				ID: id, ProjectID: projectID,
 				JobID: jobID, Payload: payload, Metadata: metadata,
 				IdempotencyKey: idempotencyValue, ScheduledAt: scheduledAt,
-				Priority: priority}}))
+				Priority: priority,
+			}}))
 
 	if retryOf != nil {
 		if _, err := tx.Exec(ctx, `UPDATE enqueue_outbox SET retry_of_outbox_id = $2 WHERE id = $1`, id, *retryOf); err != nil {

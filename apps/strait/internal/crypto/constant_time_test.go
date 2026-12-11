@@ -42,7 +42,8 @@ func TestConstantTimeEqual(t *testing.T) {
 	t.Run("CRY-022 inputs of different length are unequal and do not panic", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct{ a, b string }{
-			{"", "a"}, {"a", ""},
+			{"", "a"},
+			{"a", ""},
 			{strings.Repeat("a", 31), strings.Repeat("a", 32)},
 			{strings.Repeat("a", 32), strings.Repeat("a", 31)},
 			{"a", "ab"},

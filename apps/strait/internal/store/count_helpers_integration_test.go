@@ -23,16 +23,19 @@ func TestCountCronJobsByOrg(t *testing.T) {
 	otherOrgID := "org-count-cron-other-" + newID()
 	otherProjectID := testutil.ID("proj-count-cron-other-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID, Name: "P1",
 	}))
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: otherProjectID,
+		Project{
+		ID: otherProjectID,
 
 		OrgID: otherOrgID,
 
-		Name: "P2"}))
+		Name: "P2",
+	}))
 
 	// Create projects in each org.
 
@@ -182,7 +185,8 @@ func TestDeactivateExcessEnvironments(t *testing.T) {
 	orgID := "org-deactivate-envs-" + newID()
 	projectID := testutil.ID("proj-deactivate-envs-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID, Name: "P",
 	}))
@@ -277,7 +281,8 @@ func TestDeactivateExcessCronJobs(t *testing.T) {
 	orgID := "org-deactivate-cron-" + newID()
 	projectID := testutil.ID("proj-deactivate-cron-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID, Name: "P",
 	}))
@@ -312,7 +317,8 @@ func TestDeactivateExcessCronJobs_IncludesWorkflows(t *testing.T) {
 	orgID := "org-deactivate-cron-workflows-" + newID()
 	projectID := testutil.ID("proj-deactivate-cron-workflows-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID, Name: "P",
 	}))
@@ -402,7 +408,8 @@ func TestDeactivateExcessWebhookSubscriptions(t *testing.T) {
 	orgID := "org-deactivate-ws-" + newID()
 	projectID := testutil.ID("proj-deactivate-ws-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID, Name: "P",
 	}))
@@ -440,7 +447,8 @@ func TestDeactivateExcessLogDrains_DisablesOldest(t *testing.T) {
 	orgID := "org-log-drain-trim-" + newID()
 	projectID := testutil.ID("proj-log-drain-trim-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID, Name: "P",
 	}))
@@ -499,7 +507,8 @@ func TestDeactivateExcessNotificationChannelsByProject_DisablesOldest(t *testing
 	orgID := "org-notification-trim-" + newID()
 	projectID := testutil.ID("proj-notification-trim-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID, Name: "P",
 	}))
@@ -557,7 +566,8 @@ func TestDeactivateExcessWebhookSubscriptions_DisablesOldest(t *testing.T) {
 	orgID := "org-webhook-trim-" + newID()
 	projectID := testutil.ID("proj-webhook-trim-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID, Name: "P",
 	}))

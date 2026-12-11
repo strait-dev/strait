@@ -20,39 +20,39 @@ func (f apiKeyScanFunc) Scan(dest ...any) error {
 }
 
 func fillAPIKeyScanDest(dest []any, key domain.APIKey) {
-	*(dest[0].(*string)) = key.ID
-	*(dest[1].(*string)) = key.ProjectID
+	*dest[0].(*string) = key.ID
+	*dest[1].(*string) = key.ProjectID
 	if key.OrgID != "" {
-		*(dest[2].(**string)) = &key.OrgID
+		*dest[2].(**string) = &key.OrgID
 	}
-	*(dest[3].(*string)) = key.Name
-	*(dest[4].(*string)) = key.KeyHash
-	*(dest[5].(*string)) = key.KeyPrefix
-	*(dest[6].(*[]string)) = key.Scopes
-	*(dest[7].(**time.Time)) = key.ExpiresAt
-	*(dest[8].(**time.Time)) = key.LastUsedAt
-	*(dest[9].(*time.Time)) = key.CreatedAt
-	*(dest[10].(**time.Time)) = key.RevokedAt
+	*dest[3].(*string) = key.Name
+	*dest[4].(*string) = key.KeyHash
+	*dest[5].(*string) = key.KeyPrefix
+	*dest[6].(*[]string) = key.Scopes
+	*dest[7].(**time.Time) = key.ExpiresAt
+	*dest[8].(**time.Time) = key.LastUsedAt
+	*dest[9].(*time.Time) = key.CreatedAt
+	*dest[10].(**time.Time) = key.RevokedAt
 	if key.ReplacedByKeyID != "" {
-		*(dest[11].(**string)) = &key.ReplacedByKeyID
+		*dest[11].(**string) = &key.ReplacedByKeyID
 	}
-	*(dest[12].(**time.Time)) = key.GraceExpiresAt
+	*dest[12].(**time.Time) = key.GraceExpiresAt
 	if key.RateLimitRequests > 0 {
-		*(dest[13].(**int)) = &key.RateLimitRequests
+		*dest[13].(**int) = &key.RateLimitRequests
 	}
 	if key.RateLimitWindowSecs > 0 {
-		*(dest[14].(**int)) = &key.RateLimitWindowSecs
+		*dest[14].(**int) = &key.RateLimitWindowSecs
 	}
 	if key.EnvironmentID != "" {
-		*(dest[15].(**string)) = &key.EnvironmentID
+		*dest[15].(**string) = &key.EnvironmentID
 	}
-	*(dest[16].(**int)) = key.RotationIntervalDays
-	*(dest[17].(**time.Time)) = key.NextRotationAt
+	*dest[16].(**int) = key.RotationIntervalDays
+	*dest[17].(**time.Time) = key.NextRotationAt
 	if key.RotationWebhookURL != "" {
-		*(dest[18].(**string)) = &key.RotationWebhookURL
+		*dest[18].(**string) = &key.RotationWebhookURL
 	}
-	*(dest[19].(*[]byte)) = key.RotationWebhookSecret
-	*(dest[20].(*int64)) = key.CacheVersion
+	*dest[19].(*[]byte) = key.RotationWebhookSecret
+	*dest[20].(*int64) = key.CacheVersion
 }
 
 func apiKeyRow(key domain.APIKey) *mockRow {
@@ -130,8 +130,8 @@ func TestCreateAPIKey(t *testing.T) {
 			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = createdAt
-					*(dest[1].(*int64)) = 7
+					*dest[0].(*time.Time) = createdAt
+					*dest[1].(*int64) = 7
 					return nil
 				}}
 			},
@@ -160,8 +160,8 @@ func TestCreateAPIKey(t *testing.T) {
 			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
-					*(dest[1].(*int64)) = 9
+					*dest[0].(*time.Time) = time.Now().UTC()
+					*dest[1].(*int64) = 9
 					return nil
 				}}
 			},
@@ -586,8 +586,8 @@ func TestAPIKeyTouchAndRotationUnit(t *testing.T) {
 			require.Contains(t, sql, "INSERT INTO api_keys")
 			insertArgs = append([]any(nil), args...)
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*time.Time)) = grace
-				*(dest[1].(*int64)) = 7
+				*dest[0].(*time.Time) = grace
+				*dest[1].(*int64) = 7
 				return nil
 			}}
 		}
@@ -622,8 +622,8 @@ func TestAPIKeyTouchAndRotationUnit(t *testing.T) {
 		tx := &apiKeyTx{}
 		tx.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*time.Time)) = grace
-				*(dest[1].(*int64)) = 7
+				*dest[0].(*time.Time) = grace
+				*dest[1].(*int64) = 7
 				return nil
 			}}
 		}
@@ -922,27 +922,27 @@ func TestScanAPIKey(t *testing.T) {
 		rotationWebhookURL := "https://example.com/rotate"
 		rotationIntervalDays := 30
 		key, err := scanAPIKey(apiKeyScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "key-1"
-			*(dest[1].(*string)) = "project-1"
-			*(dest[2].(**string)) = &orgID
-			*(dest[3].(*string)) = "Deploy"
-			*(dest[4].(*string)) = "hash"
-			*(dest[5].(*string)) = "strait_abcde"
-			*(dest[6].(*[]string)) = []string{"runs:read"}
-			*(dest[7].(**time.Time)) = &now
-			*(dest[8].(**time.Time)) = &now
-			*(dest[9].(*time.Time)) = now
-			*(dest[10].(**time.Time)) = &now
-			*(dest[11].(**string)) = &replacedBy
-			*(dest[12].(**time.Time)) = &now
-			*(dest[13].(**int)) = &rateLimitRequests
-			*(dest[14].(**int)) = &rateLimitWindowSecs
-			*(dest[15].(**string)) = &environmentID
-			*(dest[16].(**int)) = &rotationIntervalDays
-			*(dest[17].(**time.Time)) = &now
-			*(dest[18].(**string)) = &rotationWebhookURL
-			*(dest[19].(*[]byte)) = []byte("ciphertext")
-			*(dest[20].(*int64)) = 42
+			*dest[0].(*string) = "key-1"
+			*dest[1].(*string) = "project-1"
+			*dest[2].(**string) = &orgID
+			*dest[3].(*string) = "Deploy"
+			*dest[4].(*string) = "hash"
+			*dest[5].(*string) = "strait_abcde"
+			*dest[6].(*[]string) = []string{"runs:read"}
+			*dest[7].(**time.Time) = &now
+			*dest[8].(**time.Time) = &now
+			*dest[9].(*time.Time) = now
+			*dest[10].(**time.Time) = &now
+			*dest[11].(**string) = &replacedBy
+			*dest[12].(**time.Time) = &now
+			*dest[13].(**int) = &rateLimitRequests
+			*dest[14].(**int) = &rateLimitWindowSecs
+			*dest[15].(**string) = &environmentID
+			*dest[16].(**int) = &rotationIntervalDays
+			*dest[17].(**time.Time) = &now
+			*dest[18].(**string) = &rotationWebhookURL
+			*dest[19].(*[]byte) = []byte("ciphertext")
+			*dest[20].(*int64) = 42
 			return nil
 		}))
 
@@ -963,14 +963,14 @@ func TestScanAPIKey(t *testing.T) {
 
 		now := time.Now().UTC()
 		key, err := scanAPIKey(apiKeyScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "key-1"
-			*(dest[1].(*string)) = "project-1"
-			*(dest[3].(*string)) = "Deploy"
-			*(dest[4].(*string)) = "hash"
-			*(dest[5].(*string)) = "strait_abcde"
-			*(dest[6].(*[]string)) = []string{"runs:read"}
-			*(dest[9].(*time.Time)) = now
-			*(dest[20].(*int64)) = 42
+			*dest[0].(*string) = "key-1"
+			*dest[1].(*string) = "project-1"
+			*dest[3].(*string) = "Deploy"
+			*dest[4].(*string) = "hash"
+			*dest[5].(*string) = "strait_abcde"
+			*dest[6].(*[]string) = []string{"runs:read"}
+			*dest[9].(*time.Time) = now
+			*dest[20].(*int64) = 42
 			return nil
 		}))
 

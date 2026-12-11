@@ -228,8 +228,10 @@ func TestGetJobAtVersion_PreservesExecutionSnapshot(t *testing.T) {
 			Queue)
 	require.True(t, reflect.
 		DeepEqual(got.PreferredRegions,
-			[]string{"iad1",
-				"sfo1"}))
+			[]string{
+				"iad1",
+				"sfo1",
+			}))
 	require.False(t, got.PoisonPillThreshold ==
 		nil || *got.PoisonPillThreshold !=
 		poisonPinned,

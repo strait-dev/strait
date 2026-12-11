@@ -756,8 +756,10 @@ func ScanInsertedRun(row pgx.Row, run *domain.JobRun) error {
 
 func scanInsertedRun(row pgx.Row, run *domain.JobRun, written ...any) error {
 	var queueName string
-	dest := append([]any{&run.CreatedAt, &run.JobVersion, &run.JobVersionID, &run.MaxAttempts, &run.DeadlineAt,
-		&queueName, &run.ExecutionMode, &run.Status}, written...)
+	dest := append([]any{
+		&run.CreatedAt, &run.JobVersion, &run.JobVersionID, &run.MaxAttempts, &run.DeadlineAt,
+		&queueName, &run.ExecutionMode, &run.Status,
+	}, written...)
 	if err := row.Scan(dest...); err != nil {
 		return err
 	}

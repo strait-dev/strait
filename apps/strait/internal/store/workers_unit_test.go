@@ -7,40 +7,40 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func workerScanFn(now time.Time) func(dest ...any) error {
 	return func(dest ...any) error {
-		*(dest[0].(*string)) = "worker-1"
-		*(dest[1].(*string)) = "project-1"
-		*(dest[2].(*string)) = "critical"
-		*(dest[3].(*string)) = "host-1"
-		*(dest[4].(*string)) = "v1"
-		*(dest[5].(*string)) = string(domain.WorkerStatusActive)
-		*(dest[6].(*time.Time)) = now
-		*(dest[7].(*time.Time)) = now.Add(-time.Minute)
+		*dest[0].(*string) = "worker-1"
+		*dest[1].(*string) = "project-1"
+		*dest[2].(*string) = "critical"
+		*dest[3].(*string) = "host-1"
+		*dest[4].(*string) = "v1"
+		*dest[5].(*string) = string(domain.WorkerStatusActive)
+		*dest[6].(*time.Time) = now
+		*dest[7].(*time.Time) = now.Add(-time.Minute)
 		return nil
 	}
 }
 
 func workerTaskScanFn(now time.Time, withResult bool) func(dest ...any) error {
 	return func(dest ...any) error {
-		*(dest[0].(*string)) = "task-1"
-		*(dest[1].(*string)) = "worker-1"
-		*(dest[2].(*string)) = "run-1"
-		*(dest[3].(*string)) = "project-1"
-		*(dest[4].(*int)) = 2
-		*(dest[5].(*string)) = string(domain.WorkerTaskStatusResultReceived)
-		*(dest[6].(*time.Time)) = now.Add(-time.Minute)
+		*dest[0].(*string) = "task-1"
+		*dest[1].(*string) = "worker-1"
+		*dest[2].(*string) = "run-1"
+		*dest[3].(*string) = "project-1"
+		*dest[4].(*int) = 2
+		*dest[5].(*string) = string(domain.WorkerTaskStatusResultReceived)
+		*dest[6].(*time.Time) = now.Add(-time.Minute)
 		acceptedAt := now.Add(-30 * time.Second)
 		finishedAt := now
-		*(dest[7].(**time.Time)) = &acceptedAt
-		*(dest[8].(**time.Time)) = &finishedAt
+		*dest[7].(**time.Time) = &acceptedAt
+		*dest[8].(**time.Time) = &finishedAt
 		if !withResult {
 			return nil
 		}
@@ -48,11 +48,11 @@ func workerTaskScanFn(now time.Time, withResult bool) func(dest ...any) error {
 		errText := "none"
 		duration := int64(42)
 		receivedAt := now.Add(-10 * time.Second)
-		*(dest[9].(**string)) = &status
-		*(dest[10].(*[]byte)) = []byte(`{"ok":true}`)
-		*(dest[11].(**string)) = &errText
-		*(dest[12].(**int64)) = &duration
-		*(dest[13].(**time.Time)) = &receivedAt
+		*dest[9].(**string) = &status
+		*dest[10].(*[]byte) = []byte(`{"ok":true}`)
+		*dest[11].(**string) = &errText
+		*dest[12].(**int64) = &duration
+		*dest[13].(**time.Time) = &receivedAt
 		return nil
 	}
 }
@@ -117,7 +117,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 				case strings.Contains(sql, "SELECT project_id FROM workers"):
 					require.Equal(t, []any{"worker-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "project-1"
+						*dest[0].(*string) = "project-1"
 						return nil
 					}}
 				case strings.Contains(sql, "FROM workers WHERE id = $1 AND project_id = $2"):
@@ -199,8 +199,8 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				statements = append(statements, sql)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 2
-					*(dest[1].(*[]string)) = []string{"run-1"}
+					*dest[0].(*int64) = 2
+					*dest[1].(*[]string) = []string{"run-1"}
 					return nil
 				}}
 			},

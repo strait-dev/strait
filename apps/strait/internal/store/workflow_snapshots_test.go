@@ -16,12 +16,12 @@ import (
 )
 
 func fillWorkflowSnapshotDest(dest []any, id string, createdAt time.Time) {
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "wf-1"
-	*(dest[2].(*string)) = "version-1"
-	*(dest[3].(*int)) = 3
-	*(dest[4].(*[]byte)) = []byte(`{"workflow":{"id":"wf-1"},"steps":[]}`)
-	*(dest[5].(*time.Time)) = createdAt
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "wf-1"
+	*dest[2].(*string) = "version-1"
+	*dest[3].(*int) = 3
+	*dest[4].(*[]byte) = []byte(`{"workflow":{"id":"wf-1"},"steps":[]}`)
+	*dest[5].(*time.Time) = createdAt
 }
 
 func testWorkflowForSnapshot() *domain.Workflow {
@@ -80,8 +80,8 @@ func TestGetOrCreateWorkflowSnapshot(t *testing.T) {
 				if strings.Contains(sql, "INSERT INTO workflow_snapshots") {
 					insertArgs = append([]any(nil), args...)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "snapshot-inserted"
-						*(dest[1].(*time.Time)) = createdAt
+						*dest[0].(*string) = "snapshot-inserted"
+						*dest[1].(*time.Time) = createdAt
 						return nil
 					}}
 				}

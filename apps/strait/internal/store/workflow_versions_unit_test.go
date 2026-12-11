@@ -15,24 +15,24 @@ import (
 )
 
 func fillWorkflowVersionDest(dest []any, id string, createdAt time.Time) {
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "workflow-1"
-	*(dest[2].(*int)) = 2
-	*(dest[3].(*string)) = "project-1"
-	*(dest[4].(*string)) = "Deploy"
-	*(dest[5].(*string)) = "deploy"
-	*(dest[6].(*string)) = "deploy workflow"
-	*(dest[7].(*bool)) = true
-	*(dest[8].(*int)) = 300
-	*(dest[9].(*int)) = 4
-	*(dest[10].(*int)) = 2
-	*(dest[11].(*string)) = "*/5 * * * *"
-	*(dest[12].(*string)) = "UTC"
-	*(dest[13].(*bool)) = true
-	*(dest[14].(*string)) = "version-id-2"
-	*(dest[15].(*string)) = "user-a"
-	*(dest[16].(*string)) = "user-b"
-	*(dest[17].(*time.Time)) = createdAt
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "workflow-1"
+	*dest[2].(*int) = 2
+	*dest[3].(*string) = "project-1"
+	*dest[4].(*string) = "Deploy"
+	*dest[5].(*string) = "deploy"
+	*dest[6].(*string) = "deploy workflow"
+	*dest[7].(*bool) = true
+	*dest[8].(*int) = 300
+	*dest[9].(*int) = 4
+	*dest[10].(*int) = 2
+	*dest[11].(*string) = "*/5 * * * *"
+	*dest[12].(*string) = "UTC"
+	*dest[13].(*bool) = true
+	*dest[14].(*string) = "version-id-2"
+	*dest[15].(*string) = "user-a"
+	*dest[16].(*string) = "user-b"
+	*dest[17].(*time.Time) = createdAt
 }
 
 func requireWorkflowVersion(t *testing.T, got *domain.WorkflowVersion, id string, createdAt time.Time) {
@@ -227,7 +227,7 @@ func TestCountRunningWorkflowRuns(t *testing.T) {
 				require.Contains(t, sql, "status = 'running'")
 				require.Equal(t, []any{"workflow-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 3
+					*dest[0].(*int) = 3
 					return nil
 				}}
 			},

@@ -27,20 +27,20 @@ func fillWorkflowStepRunDest(dest []any, id string, createdAt time.Time) {
 	startedAt := createdAt.Add(time.Second)
 	finishedAt := createdAt.Add(2 * time.Second)
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "workflow-run-1"
-	*(dest[2].(*string)) = "workflow-step-1"
-	*(dest[3].(*string)) = "step-a"
-	*(dest[4].(**string)) = &jobRunID
-	*(dest[5].(*domain.StepRunStatus)) = domain.StepCompleted
-	*(dest[6].(*int)) = 2
-	*(dest[7].(*int)) = 3
-	*(dest[8].(*[]byte)) = []byte(`{"ok":true}`)
-	*(dest[9].(**string)) = &stepRunError
-	*(dest[10].(**time.Time)) = &startedAt
-	*(dest[11].(**time.Time)) = &finishedAt
-	*(dest[12].(*int)) = 4
-	*(dest[13].(*time.Time)) = createdAt
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "workflow-run-1"
+	*dest[2].(*string) = "workflow-step-1"
+	*dest[3].(*string) = "step-a"
+	*dest[4].(**string) = &jobRunID
+	*dest[5].(*domain.StepRunStatus) = domain.StepCompleted
+	*dest[6].(*int) = 2
+	*dest[7].(*int) = 3
+	*dest[8].(*[]byte) = []byte(`{"ok":true}`)
+	*dest[9].(**string) = &stepRunError
+	*dest[10].(**time.Time) = &startedAt
+	*dest[11].(**time.Time) = &finishedAt
+	*dest[12].(*int) = 4
+	*dest[13].(*time.Time) = createdAt
 }
 
 func TestCreateWorkflowStepRun(t *testing.T) {
@@ -56,7 +56,7 @@ func TestCreateWorkflowStepRun(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO workflow_step_runs")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = createdAt
+					*dest[0].(*time.Time) = createdAt
 					return nil
 				}}
 			},
@@ -178,13 +178,13 @@ func TestWorkflowStepRunLookupsAndScan(t *testing.T) {
 
 		createdAt := time.Now().UTC()
 		got, err := scanWorkflowStepRun(workflowStepRunScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "step-run-1"
-			*(dest[1].(*string)) = "workflow-run-1"
-			*(dest[2].(*string)) = "workflow-step-1"
-			*(dest[3].(*string)) = "step-a"
-			*(dest[5].(*domain.StepRunStatus)) = domain.StepPending
-			*(dest[12].(*int)) = 1
-			*(dest[13].(*time.Time)) = createdAt
+			*dest[0].(*string) = "step-run-1"
+			*dest[1].(*string) = "workflow-run-1"
+			*dest[2].(*string) = "workflow-step-1"
+			*dest[3].(*string) = "step-a"
+			*dest[5].(*domain.StepRunStatus) = domain.StepPending
+			*dest[12].(*int) = 1
+			*dest[13].(*time.Time) = createdAt
 			return nil
 		}))
 		require.NoError(t, err)
@@ -325,13 +325,13 @@ func TestWorkflowStepRunLists(t *testing.T) {
 				require.Equal(t, []any{"workflow-run-1"}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-a"
-						*(dest[1].(*string)) = string(domain.StepRunning)
+						*dest[0].(*string) = "step-a"
+						*dest[1].(*string) = string(domain.StepRunning)
 						return nil
 					},
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-b"
-						*(dest[1].(*string)) = string(domain.StepCompleted)
+						*dest[0].(*string) = "step-b"
+						*dest[1].(*string) = string(domain.StepCompleted)
 						return nil
 					},
 				}}, nil
@@ -360,8 +360,8 @@ func TestUpdateStepRunStatus(t *testing.T) {
 				capturedSQL = sql
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
-					*(dest[1].(*bool)) = true
+					*dest[0].(*bool) = true
+					*dest[1].(*bool) = true
 					return nil
 				}}
 			},
@@ -403,8 +403,8 @@ func TestUpdateStepRunStatus(t *testing.T) {
 			{
 				name: "missing",
 				scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = false
-					*(dest[1].(*bool)) = false
+					*dest[0].(*bool) = false
+					*dest[1].(*bool) = false
 					return nil
 				},
 				wantIs: ErrWorkflowStepRunNotFound,
@@ -451,8 +451,8 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 				capturedSQL = sql
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
-					*(dest[1].(*bool)) = true
+					*dest[0].(*bool) = true
+					*dest[1].(*bool) = true
 					return nil
 				}}
 			},
@@ -495,8 +495,8 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 					require.Contains(t, sql, "status = $3")
 					require.Equal(t, []any{tc.to, "step-run-1", tc.from}, args[:3])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*bool)) = tc.found
-						*(dest[1].(*bool)) = tc.updated
+						*dest[0].(*bool) = tc.found
+						*dest[1].(*bool) = tc.updated
 						return nil
 					}}
 				},
@@ -557,12 +557,12 @@ func TestStepDependencyAndOutputQueries(t *testing.T) {
 				require.Equal(t, []any{"workflow-run-1", []string{"step-a", "step-b"}}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-a"
-						*(dest[1].(*[]byte)) = []byte(`{"ok":true}`)
+						*dest[0].(*string) = "step-a"
+						*dest[1].(*[]byte) = []byte(`{"ok":true}`)
 						return nil
 					},
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-b"
+						*dest[0].(*string) = "step-b"
 						return nil
 					},
 				}}, nil
@@ -588,11 +588,11 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 				require.Equal(t, []any{"workflow-run-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					if strings.Contains(sql, "array_agg") {
-						*(dest[0].(*int)) = 2
-						*(dest[1].(*[]string)) = []string{"step-a", "step-c"}
+						*dest[0].(*int) = 2
+						*dest[1].(*[]string) = []string{"step-a", "step-c"}
 						return nil
 					}
-					*(dest[0].(*int)) = 5
+					*dest[0].(*int) = 5
 					return nil
 				}}
 			},
@@ -617,22 +617,22 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 				if strings.Contains(sql, "JOIN runs jr") {
 					return &mockRows{scanFns: []func(dest ...any) error{
 						func(dest ...any) error {
-							*(dest[0].(*string)) = "step-run-1"
-							*(dest[1].(*string)) = "step-a"
-							*(dest[2].(*string)) = "workflow-run-1"
-							*(dest[3].(*string)) = "job-run-1"
-							*(dest[4].(*domain.RunStateName)) = domain.RunStateCompleted
+							*dest[0].(*string) = "step-run-1"
+							*dest[1].(*string) = "step-a"
+							*dest[2].(*string) = "workflow-run-1"
+							*dest[3].(*string) = "job-run-1"
+							*dest[4].(*domain.RunStateName) = domain.RunStateCompleted
 							return nil
 						},
 					}}, nil
 				}
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-a"
+						*dest[0].(*string) = "step-a"
 						return nil
 					},
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "step-b"
+						*dest[0].(*string) = "step-b"
 						return nil
 					},
 				}}, nil
@@ -709,7 +709,7 @@ func TestStepRunMaintenanceAndCostGate(t *testing.T) {
 							if tc.scanErr != nil {
 								return tc.scanErr
 							}
-							*(dest[0].(*string)) = tc.action
+							*dest[0].(*string) = tc.action
 							return nil
 						}}
 					},

@@ -24,7 +24,8 @@ const eventSourceColumns = `id, project_id, name, description, schema, enabled, 
 
 func scanEventSource(scanner interface {
 	Scan(dest ...any) error
-}) (*domain.EventSource, error) {
+},
+) (*domain.EventSource, error) {
 	var src domain.EventSource
 	var sigHeader *string
 	var sigAlgorithm *string

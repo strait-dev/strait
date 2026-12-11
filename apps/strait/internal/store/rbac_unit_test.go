@@ -17,18 +17,18 @@ import (
 func projectRoleScanFn(now time.Time, withParent bool, isSystem bool) func(dest ...any) error {
 	return func(dest ...any) error {
 		description := "role description"
-		*(dest[0].(*string)) = "role-1"
-		*(dest[1].(*string)) = "project-1"
-		*(dest[2].(*string)) = "operator"
-		*(dest[3].(**string)) = &description
-		*(dest[4].(*[]string)) = []string{"jobs:read", "runs:read"}
+		*dest[0].(*string) = "role-1"
+		*dest[1].(*string) = "project-1"
+		*dest[2].(*string) = "operator"
+		*dest[3].(**string) = &description
+		*dest[4].(*[]string) = []string{"jobs:read", "runs:read"}
 		if withParent {
 			parent := "parent-role"
-			*(dest[5].(**string)) = &parent
+			*dest[5].(**string) = &parent
 		}
-		*(dest[6].(*bool)) = isSystem
-		*(dest[7].(*time.Time)) = now
-		*(dest[8].(*time.Time)) = now.Add(time.Second)
+		*dest[6].(*bool) = isSystem
+		*dest[7].(*time.Time) = now
+		*dest[8].(*time.Time) = now.Add(time.Second)
 		return nil
 	}
 }
@@ -36,7 +36,7 @@ func projectRoleScanFn(now time.Time, withParent bool, isSystem bool) func(dest 
 // noProjectAdminRow answers the admin check for a project with no admin.
 func noProjectAdminRow(context.Context, string, ...any) pgx.Row {
 	return &mockRow{scanFn: func(dest ...any) error {
-		*(dest[0].(*bool)) = false
+		*dest[0].(*bool) = false
 		return nil
 	}}
 }
@@ -56,7 +56,7 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 				case strings.Contains(sql, "SELECT EXISTS"):
 					require.Equal(t, []any{"parent-role", "project-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*bool)) = true
+						*dest[0].(*bool) = true
 						return nil
 					}}
 				case strings.Contains(sql, "INSERT INTO project_roles"):
@@ -64,8 +64,8 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 					require.Equal(t, "project-1", args[1])
 					require.Equal(t, "parent-role", args[5])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = now
-						*(dest[1].(*time.Time)) = now
+						*dest[0].(*time.Time) = now
+						*dest[1].(*time.Time) = now
 						return nil
 					}}
 				default:
@@ -85,7 +85,7 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*bool)) = false
+				*dest[0].(*bool) = false
 				return nil
 			}}
 		}
@@ -96,7 +96,7 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 		db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
 			if strings.Contains(sql, "SELECT EXISTS") {
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
+					*dest[0].(*bool) = true
 					return nil
 				}}
 			}
@@ -119,12 +119,12 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 					return &mockRow{scanFn: projectRoleScanFn(now, false, false)}
 				case strings.Contains(sql, "UPDATE project_roles"):
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = now.Add(2 * time.Second)
+						*dest[0].(*time.Time) = now.Add(2 * time.Second)
 						return nil
 					}}
 				default:
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*bool)) = false
+						*dest[0].(*bool) = false
 						return nil
 					}}
 				}
@@ -199,12 +199,12 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 							return &mockRow{scanFn: tc.existing}
 						case strings.Contains(sql, "SELECT EXISTS") && strings.Contains(sql, "WHERE id = $1 AND project_id"):
 							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*bool)) = true
+								*dest[0].(*bool) = true
 								return nil
 							}}
 						default:
 							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*bool)) = tc.cycle
+								*dest[0].(*bool) = tc.cycle
 								return nil
 							}}
 						}
@@ -241,19 +241,19 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 				case strings.Contains(sql, "INSERT INTO project_member_roles"):
 					require.NotEmpty(t, args[0])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = args[0].(string)
-						*(dest[1].(*time.Time)) = now
+						*dest[0].(*string) = args[0].(string)
+						*dest[1].(*time.Time) = now
 						return nil
 					}}
 				default:
 					require.Equal(t, []any{unitScopeProjectID, "user-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "member-1"
-						*(dest[1].(*string)) = "project-1"
-						*(dest[2].(*string)) = "user-1"
-						*(dest[3].(*string)) = "role-1"
-						*(dest[4].(**string)) = &grantedBy
-						*(dest[5].(*time.Time)) = now
+						*dest[0].(*string) = "member-1"
+						*dest[1].(*string) = "project-1"
+						*dest[2].(*string) = "user-1"
+						*dest[3].(*string) = "role-1"
+						*dest[4].(**string) = &grantedBy
+						*dest[5].(*time.Time) = now
 						return nil
 					}}
 				}
@@ -263,12 +263,12 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 				require.Equal(t, []any{unitScopeProjectID, now, 5}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "member-1"
-						*(dest[1].(*string)) = "project-1"
-						*(dest[2].(*string)) = "user-1"
-						*(dest[3].(*string)) = "role-1"
-						*(dest[4].(**string)) = &grantedBy
-						*(dest[5].(*time.Time)) = now
+						*dest[0].(*string) = "member-1"
+						*dest[1].(*string) = "project-1"
+						*dest[2].(*string) = "user-1"
+						*dest[3].(*string) = "role-1"
+						*dest[4].(**string) = &grantedBy
+						*dest[5].(*time.Time) = now
 						return nil
 					},
 				}}, nil
@@ -320,13 +320,13 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 				require.Equal(t, []any{unitScopeProjectID, "user-1"}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*[]string)) = []string{"jobs:read", "jobs:write"}
-						*(dest[1].(*int64)) = 7
+						*dest[0].(*[]string) = []string{"jobs:read", "jobs:write"}
+						*dest[1].(*int64) = 7
 						return nil
 					},
 					func(dest ...any) error {
-						*(dest[0].(*[]string)) = []string{"jobs:read", "runs:read"}
-						*(dest[1].(*int64)) = 9
+						*dest[0].(*[]string) = []string{"jobs:read", "runs:read"}
+						*dest[1].(*int64) = 9
 						return nil
 					},
 				}}, nil
@@ -339,7 +339,7 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 
 		accessDB := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*bool)) = true
+				*dest[0].(*bool) = true
 				return nil
 			}}
 		}}
@@ -370,18 +370,18 @@ func TestRBACPoliciesUnit(t *testing.T) {
 				case strings.Contains(sql, "INSERT INTO resource_policies"):
 					require.NotEmpty(t, args[0])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = now
+						*dest[0].(*time.Time) = now
 						return nil
 					}}
 				case strings.Contains(sql, "SELECT actions"):
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*[]string)) = []string{"read"}
+						*dest[0].(*[]string) = []string{"read"}
 						return nil
 					}}
 				default:
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "project-1"
-						*(dest[1].(*string)) = "user-1"
+						*dest[0].(*string) = "project-1"
+						*dest[1].(*string) = "user-1"
 						return nil
 					}}
 				}
@@ -391,13 +391,13 @@ func TestRBACPoliciesUnit(t *testing.T) {
 				require.Equal(t, []any{unitScopeProjectID, "job", "job-1", now, 10}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "policy-1"
-						*(dest[1].(*string)) = "project-1"
-						*(dest[2].(*string)) = "job"
-						*(dest[3].(*string)) = "job-1"
-						*(dest[4].(*string)) = "user-1"
-						*(dest[5].(*[]string)) = []string{"read"}
-						*(dest[6].(*time.Time)) = now
+						*dest[0].(*string) = "policy-1"
+						*dest[1].(*string) = "project-1"
+						*dest[2].(*string) = "job"
+						*dest[3].(*string) = "job-1"
+						*dest[4].(*string) = "user-1"
+						*dest[5].(*[]string) = []string{"read"}
+						*dest[6].(*time.Time) = now
 						return nil
 					},
 				}}, nil
@@ -441,13 +441,13 @@ func TestRBACPoliciesUnit(t *testing.T) {
 				case strings.Contains(sql, "INSERT INTO tag_policies"):
 					require.Nil(t, args[5])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = now
+						*dest[0].(*time.Time) = now
 						return nil
 					}}
 				default:
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "project-1"
-						*(dest[1].(*string)) = "user-1"
+						*dest[0].(*string) = "project-1"
+						*dest[1].(*string) = "user-1"
 						return nil
 					}}
 				}
@@ -457,20 +457,20 @@ func TestRBACPoliciesUnit(t *testing.T) {
 					require.Equal(t, []any{unitScopeProjectID, "job", "user-1"}, args)
 					return &mockRows{scanFns: []func(dest ...any) error{
 						func(dest ...any) error {
-							*(dest[0].(*string)) = "team"
-							*(dest[1].(**string)) = &tagValue
-							*(dest[2].(*[]string)) = []string{"read", "write"}
+							*dest[0].(*string) = "team"
+							*dest[1].(**string) = &tagValue
+							*dest[2].(*[]string) = []string{"read", "write"}
 							return nil
 						},
 						func(dest ...any) error {
-							*(dest[0].(*string)) = "team"
-							*(dest[1].(**string)) = &tagValue
-							*(dest[2].(*[]string)) = []string{"read"}
+							*dest[0].(*string) = "team"
+							*dest[1].(**string) = &tagValue
+							*dest[2].(*[]string) = []string{"read"}
 							return nil
 						},
 						func(dest ...any) error {
-							*(dest[0].(*string)) = "region"
-							*(dest[2].(*[]string)) = []string{"ignored"}
+							*dest[0].(*string) = "region"
+							*dest[2].(*[]string) = []string{"ignored"}
 							return nil
 						},
 					}}, nil
@@ -481,14 +481,14 @@ func TestRBACPoliciesUnit(t *testing.T) {
 				require.Equal(t, []any{unitScopeProjectID, "job", "user-1", now, 10}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "tag-policy-1"
-						*(dest[1].(*string)) = "project-1"
-						*(dest[2].(*string)) = "job"
-						*(dest[3].(*string)) = "user-1"
-						*(dest[4].(*string)) = "team"
-						*(dest[5].(**string)) = &tagValue
-						*(dest[6].(*[]string)) = []string{"read"}
-						*(dest[7].(*time.Time)) = now
+						*dest[0].(*string) = "tag-policy-1"
+						*dest[1].(*string) = "project-1"
+						*dest[2].(*string) = "job"
+						*dest[3].(*string) = "user-1"
+						*dest[4].(*string) = "team"
+						*dest[5].(**string) = &tagValue
+						*dest[6].(*[]string) = []string{"read"}
+						*dest[7].(*time.Time) = now
 						return nil
 					},
 				}}, nil

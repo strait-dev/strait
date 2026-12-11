@@ -16,19 +16,19 @@ import (
 )
 
 func fillDeploymentVersionDest(dest []any, id string, status domain.DeploymentVersionStatus, now time.Time, includeOptional bool) {
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "project-1"
-	*(dest[2].(*string)) = "production"
-	*(dest[3].(*string)) = "go"
-	*(dest[4].(*string)) = "oci://registry/app:v1"
-	*(dest[5].(*[]byte)) = []byte(`{"image":"app:v1"}`)
-	*(dest[7].(*domain.DeploymentVersionStatus)) = status
-	*(dest[8].(*string)) = string(domain.DeploymentStrategyCanary)
-	*(dest[16].(*time.Time)) = now
-	*(dest[17].(*time.Time)) = now.Add(time.Second)
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "project-1"
+	*dest[2].(*string) = "production"
+	*dest[3].(*string) = "go"
+	*dest[4].(*string) = "oci://registry/app:v1"
+	*dest[5].(*[]byte) = []byte(`{"image":"app:v1"}`)
+	*dest[7].(*domain.DeploymentVersionStatus) = status
+	*dest[8].(*string) = string(domain.DeploymentStrategyCanary)
+	*dest[16].(*time.Time) = now
+	*dest[17].(*time.Time) = now.Add(time.Second)
 
 	percent := 25
-	*(dest[9].(**int)) = &percent
+	*dest[9].(**int) = &percent
 
 	if !includeOptional {
 		return
@@ -42,13 +42,13 @@ func fillDeploymentVersionDest(dest []any, id string, status domain.DeploymentVe
 	createdBy := "creator-1"
 	updatedBy := "operator-1"
 
-	*(dest[6].(**string)) = &checksum
-	*(dest[10].(**float64)) = &durationUs
-	*(dest[11].(**time.Time)) = &finalizedAt
-	*(dest[12].(**time.Time)) = &promotedAt
-	*(dest[13].(**string)) = &rollbackFromID
-	*(dest[14].(**string)) = &createdBy
-	*(dest[15].(**string)) = &updatedBy
+	*dest[6].(**string) = &checksum
+	*dest[10].(**float64) = &durationUs
+	*dest[11].(**time.Time) = &finalizedAt
+	*dest[12].(**time.Time) = &promotedAt
+	*dest[13].(**string) = &rollbackFromID
+	*dest[14].(**string) = &createdBy
+	*dest[15].(**string) = &updatedBy
 }
 
 func TestScanDeploymentVersionUnit(t *testing.T) {
@@ -98,8 +98,8 @@ func TestCreateDeploymentVersionUnit(t *testing.T) {
 			require.Contains(t, sql, "INSERT INTO deployment_versions")
 			args = append([]any(nil), gotArgs...)
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*time.Time)) = now
-				*(dest[1].(*time.Time)) = now.Add(time.Second)
+				*dest[0].(*time.Time) = now
+				*dest[1].(*time.Time) = now.Add(time.Second)
 				return nil
 			}}
 		}}
@@ -302,7 +302,7 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 				require.Equal(t, []any{unitScopeProjectID, "production"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					previousID := "deployment-old"
-					*(dest[0].(**string)) = &previousID
+					*dest[0].(**string) = &previousID
 					return nil
 				}}
 			case strings.Contains(sql, "UPDATE deployment_versions") && strings.Contains(sql, "rollback_from_deployment_id"):
@@ -342,7 +342,7 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 			case strings.Contains(sql, "SELECT id FROM deployment_versions"):
 				return &mockRow{scanFn: func(dest ...any) error {
 					previousID := "deployment-current"
-					*(dest[0].(**string)) = &previousID
+					*dest[0].(**string) = &previousID
 					return nil
 				}}
 			case strings.Contains(sql, "UPDATE deployment_versions") && strings.Contains(sql, "rollback_from_deployment_id"):

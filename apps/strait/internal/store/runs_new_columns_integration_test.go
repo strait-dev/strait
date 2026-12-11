@@ -132,21 +132,27 @@ func TestListRunsByProjectFiltered_ComposesStatusTagAndEnvironment(t *testing.T)
 	q := mustStore(t)
 	projectID := testutil.ID("project-filtered-runs")
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID:    projectID,
 		OrgID: "org-filtered-runs",
-		Name:  "Filtered Runs"}))
+		Name:  "Filtered Runs",
+	}))
 	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(projectID),
-		&domain.Environment{ID: testutil.ID("env-prod"),
+		&domain.Environment{
+			ID: testutil.ID("env-prod"),
 
 			ProjectID: projectID,
 
-			Name: "Production", Slug: "production"}))
+			Name: "Production", Slug: "production",
+		}))
 	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(projectID),
-		&domain.Environment{ID: testutil.ID("env-staging"),
+		&domain.Environment{
+			ID: testutil.ID("env-staging"),
 
 			ProjectID: projectID,
 
-			Name: "Staging", Slug: "staging"}))
+			Name: "Staging", Slug: "staging",
+		}))
 
 	prodJob := baseJob(newID(), projectID)
 	prodJob.EnvironmentID = testutil.ID("env-prod")

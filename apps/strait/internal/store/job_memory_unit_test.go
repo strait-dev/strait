@@ -16,15 +16,15 @@ import (
 )
 
 func fillJobMemoryDest(dest []any, id, key string, size int, now time.Time) {
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "job-1"
-	*(dest[2].(*string)) = "project-1"
-	*(dest[3].(*string)) = key
-	*(dest[4].(*json.RawMessage)) = json.RawMessage(`{"ok":true}`)
-	*(dest[5].(*int)) = size
-	*(dest[6].(**time.Time)) = nil
-	*(dest[7].(*time.Time)) = now
-	*(dest[8].(*time.Time)) = now.Add(time.Second)
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "job-1"
+	*dest[2].(*string) = "project-1"
+	*dest[3].(*string) = key
+	*dest[4].(*json.RawMessage) = json.RawMessage(`{"ok":true}`)
+	*dest[5].(*int) = size
+	*dest[6].(**time.Time) = nil
+	*dest[7].(*time.Time) = now
+	*dest[8].(*time.Time) = now.Add(time.Second)
 }
 
 type jobMemoryTxBeginner struct {
@@ -110,9 +110,9 @@ func TestUpsertJobMemoryUnit(t *testing.T) {
 			require.Contains(t, sql, "ON CONFLICT (project_id, job_id, memory_key) DO NOTHING")
 			args = append([]any(nil), gotArgs...)
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*string)) = "mem-1"
-				*(dest[1].(*time.Time)) = now
-				*(dest[2].(*time.Time)) = now.Add(time.Second)
+				*dest[0].(*string) = "mem-1"
+				*dest[1].(*time.Time) = now
+				*dest[2].(*time.Time) = now.Add(time.Second)
 				return nil
 			}}
 		}}
@@ -201,14 +201,14 @@ func TestUpsertJobMemoryWithQuotaTransactionUnit(t *testing.T) {
 				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			case strings.Contains(sql, "COALESCE(SUM(size_bytes), 0)"):
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 30
+					*dest[0].(*int) = 30
 					return nil
 				}}
 			case strings.Contains(sql, "INSERT INTO job_memory"):
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = "mem-1"
-					*(dest[1].(*time.Time)) = now
-					*(dest[2].(*time.Time)) = now.Add(time.Second)
+					*dest[0].(*string) = "mem-1"
+					*dest[1].(*time.Time) = now
+					*dest[2].(*time.Time) = now.Add(time.Second)
 					return nil
 				}}
 			default:
@@ -241,14 +241,14 @@ func TestUpsertJobMemoryWithQuotaTransactionUnit(t *testing.T) {
 				}}
 			case strings.Contains(sql, "COALESCE(SUM(size_bytes), 0)"):
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 40
+					*dest[0].(*int) = 40
 					return nil
 				}}
 			case strings.Contains(sql, "INSERT INTO job_memory"):
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = "mem-existing"
-					*(dest[1].(*time.Time)) = now
-					*(dest[2].(*time.Time)) = now.Add(time.Second)
+					*dest[0].(*string) = "mem-existing"
+					*dest[1].(*time.Time) = now
+					*dest[2].(*time.Time) = now.Add(time.Second)
 					return nil
 				}}
 			default:
@@ -276,7 +276,7 @@ func TestUpsertJobMemoryWithQuotaTransactionUnit(t *testing.T) {
 				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			case strings.Contains(sql, "COALESCE(SUM(size_bytes), 0)"):
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 40
+					*dest[0].(*int) = 40
 					return nil
 				}}
 			default:
@@ -356,7 +356,7 @@ func TestUpsertJobMemoryWithQuotaTransactionUnit(t *testing.T) {
 							return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 						case strings.Contains(sql, "COALESCE(SUM(size_bytes), 0)"):
 							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*int)) = 1
+								*dest[0].(*int) = 1
 								return nil
 							}}
 						default:
@@ -428,21 +428,21 @@ func TestUpsertJobMemoryWithQuotaForActiveRunTransactionUnit(t *testing.T) {
 			case strings.Contains(sql, "FROM runs"):
 				require.Equal(t, []any{"run-1", "job-1", 2, (*int64)(nil), unitScopeProjectID}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
+					*dest[0].(*bool) = true
 					return nil
 				}}
 			case strings.Contains(sql, "FROM job_memory") && strings.Contains(sql, "memory_key = $2"):
 				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			case strings.Contains(sql, "COALESCE(SUM(size_bytes), 0)"):
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 4
+					*dest[0].(*int) = 4
 					return nil
 				}}
 			case strings.Contains(sql, "INSERT INTO job_memory"):
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = "mem-1"
-					*(dest[1].(*time.Time)) = now
-					*(dest[2].(*time.Time)) = now.Add(time.Second)
+					*dest[0].(*string) = "mem-1"
+					*dest[1].(*time.Time) = now
+					*dest[2].(*time.Time) = now.Add(time.Second)
 					return nil
 				}}
 			default:
@@ -541,7 +541,7 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 
 		db := &mockDBTX{queryFn: unitRunInScope("run-1"), queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*bool)) = false
+				*dest[0].(*bool) = false
 				return nil
 			}}
 		}}
@@ -576,7 +576,7 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 				require.Contains(t, sql, "SELECT EXISTS")
 				require.Equal(t, []any{"run-1", 2, "job-1", (*int64)(nil), unitScopeProjectID}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
+					*dest[0].(*bool) = true
 					return nil
 				}}
 			}
@@ -599,7 +599,7 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 
 		db := &mockDBTX{queryFn: unitRunInScope("run-1"), queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*bool)) = false
+				*dest[0].(*bool) = false
 				return nil
 			}}
 		}}
@@ -616,7 +616,7 @@ func TestJobMemoryActiveRunGuardsUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
+					*dest[0].(*bool) = true
 					return nil
 				}}
 			},
@@ -750,7 +750,7 @@ func TestDeleteJobMemoryForActiveRunUnit(t *testing.T) {
 					require.Contains(t, sql, "DELETE FROM job_memory")
 					require.Equal(t, []any{"run-1", "job-1", "state", 3, (*int64)(nil), unitScopeProjectID}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*bool)) = tt.active
+						*dest[0].(*bool) = tt.active
 						return nil
 					}}
 				}}
@@ -790,7 +790,7 @@ func TestSumJobMemorySizeBytesUnit(t *testing.T) {
 			require.Contains(t, sql, "COALESCE(SUM(size_bytes), 0)")
 			require.Equal(t, []any{"job-1", unitScopeProjectID}, args)
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*int)) = 42
+				*dest[0].(*int) = 42
 				return nil
 			}}
 		}}

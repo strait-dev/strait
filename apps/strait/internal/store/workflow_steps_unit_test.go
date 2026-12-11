@@ -34,41 +34,41 @@ func fillWorkflowStepDest(dest []any, id string, createdAt time.Time) {
 	costGateDefaultAction := "skip"
 	compensationJobID := "compensate-job-1"
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "workflow-1"
-	*(dest[2].(**string)) = &jobID
-	*(dest[3].(*string)) = "step-a"
-	*(dest[4].(*[]string)) = []string{"root"}
-	*(dest[5].(*[]byte)) = []byte(`{"if":true}`)
-	*(dest[6].(*string)) = string(domain.SkipDependents)
-	*(dest[7].(*[]byte)) = []byte(`{"payload":true}`)
-	*(dest[8].(*string)) = string(domain.WorkflowStepTypeWaitForEvent)
-	*(dest[9].(*int)) = 60
-	*(dest[10].(*[]string)) = []string{"user-1"}
-	*(dest[11].(*int)) = 3
-	*(dest[12].(*string)) = string(domain.RetryBackoffFixed)
-	*(dest[13].(*int)) = 5
-	*(dest[14].(*int)) = 120
-	*(dest[15].(*int)) = 300
-	*(dest[16].(*string)) = ".result"
-	*(dest[17].(**string)) = &subWorkflowID
-	*(dest[18].(*int)) = 2
-	*(dest[19].(**string)) = &eventKey
-	*(dest[20].(*int)) = 3600
-	*(dest[21].(**string)) = &eventNotifyURL
-	*(dest[22].(*[]byte)) = []byte(`{"has":["state"]}`)
-	*(dest[23].(*int)) = 90
-	*(dest[24].(**string)) = &eventEmitKey
-	*(dest[25].(**string)) = &concurrencyKey
-	*(dest[26].(**string)) = &resourceClass
-	*(dest[27].(**int64)) = &costGateThreshold
-	*(dest[28].(**int)) = &costGateTimeout
-	*(dest[29].(**string)) = &costGateDefaultAction
-	*(dest[30].(*int)) = 180
-	*(dest[31].(*[]byte)) = []byte(`{"on_complete":true}`)
-	*(dest[32].(**string)) = &compensationJobID
-	*(dest[33].(*int)) = 15
-	*(dest[34].(*time.Time)) = createdAt
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "workflow-1"
+	*dest[2].(**string) = &jobID
+	*dest[3].(*string) = "step-a"
+	*dest[4].(*[]string) = []string{"root"}
+	*dest[5].(*[]byte) = []byte(`{"if":true}`)
+	*dest[6].(*string) = string(domain.SkipDependents)
+	*dest[7].(*[]byte) = []byte(`{"payload":true}`)
+	*dest[8].(*string) = string(domain.WorkflowStepTypeWaitForEvent)
+	*dest[9].(*int) = 60
+	*dest[10].(*[]string) = []string{"user-1"}
+	*dest[11].(*int) = 3
+	*dest[12].(*string) = string(domain.RetryBackoffFixed)
+	*dest[13].(*int) = 5
+	*dest[14].(*int) = 120
+	*dest[15].(*int) = 300
+	*dest[16].(*string) = ".result"
+	*dest[17].(**string) = &subWorkflowID
+	*dest[18].(*int) = 2
+	*dest[19].(**string) = &eventKey
+	*dest[20].(*int) = 3600
+	*dest[21].(**string) = &eventNotifyURL
+	*dest[22].(*[]byte) = []byte(`{"has":["state"]}`)
+	*dest[23].(*int) = 90
+	*dest[24].(**string) = &eventEmitKey
+	*dest[25].(**string) = &concurrencyKey
+	*dest[26].(**string) = &resourceClass
+	*dest[27].(**int64) = &costGateThreshold
+	*dest[28].(**int) = &costGateTimeout
+	*dest[29].(**string) = &costGateDefaultAction
+	*dest[30].(*int) = 180
+	*dest[31].(*[]byte) = []byte(`{"on_complete":true}`)
+	*dest[32].(**string) = &compensationJobID
+	*dest[33].(*int) = 15
+	*dest[34].(*time.Time) = createdAt
 }
 
 func TestCreateWorkflowStep(t *testing.T) {
@@ -84,7 +84,7 @@ func TestCreateWorkflowStep(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO workflow_steps")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = createdAt
+					*dest[0].(*time.Time) = createdAt
 					return nil
 				}}
 			},
@@ -136,7 +136,7 @@ func TestCreateWorkflowStep(t *testing.T) {
 			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
+					*dest[0].(*time.Time) = time.Now().UTC()
 					return nil
 				}}
 			},
@@ -374,15 +374,15 @@ func TestScanWorkflowStep(t *testing.T) {
 
 		createdAt := time.Now().UTC()
 		got, err := scanWorkflowStep(workflowStepScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "step-1"
-			*(dest[1].(*string)) = "workflow-1"
-			*(dest[3].(*string)) = "step-a"
-			*(dest[4].(*[]string)) = []string{}
-			*(dest[6].(*string)) = string(domain.FailWorkflow)
-			*(dest[8].(*string)) = string(domain.WorkflowStepTypeJob)
-			*(dest[10].(*[]string)) = []string{}
-			*(dest[12].(*string)) = string(domain.RetryBackoffExponential)
-			*(dest[34].(*time.Time)) = createdAt
+			*dest[0].(*string) = "step-1"
+			*dest[1].(*string) = "workflow-1"
+			*dest[3].(*string) = "step-a"
+			*dest[4].(*[]string) = []string{}
+			*dest[6].(*string) = string(domain.FailWorkflow)
+			*dest[8].(*string) = string(domain.WorkflowStepTypeJob)
+			*dest[10].(*[]string) = []string{}
+			*dest[12].(*string) = string(domain.RetryBackoffExponential)
+			*dest[34].(*time.Time) = createdAt
 			return nil
 		}))
 		require.NoError(t, err)

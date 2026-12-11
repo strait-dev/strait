@@ -456,4 +456,4 @@ func TestRLS_MultipleQueriesInOneTx_ShareProjectContext(t *testing.T) {
 
 // Sanity: pgx.Tx does satisfy store.DBTX so we can use store.New(tx).
 
-var _ store.DBTX = (pgx.Tx)(nil)
+var _ store.DBTX = pgx.Tx(nil)

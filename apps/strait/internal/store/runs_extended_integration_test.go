@@ -793,8 +793,10 @@ func TestRuns_BatchUpdateHeartbeat_HappyPath(t *testing.T) {
 	mustStartStaleRun(t, ctx, q, r1.ID)
 	mustStartStaleRun(t, ctx, q, r2.ID)
 	require.NoError(t, q.BatchUpdateHeartbeat(ctx,
-		[]string{r1.ID,
-			r2.ID}))
+		[]string{
+			r1.ID,
+			r2.ID,
+		}))
 
 	for _, id := range []string{r1.ID, r2.ID} {
 		got, err := q.GetRun(ctx, id)

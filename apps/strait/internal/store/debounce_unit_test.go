@@ -18,24 +18,24 @@ func fillDebouncePendingDest(dest []any, id string, createdAt time.Time, withOpt
 	fireAt := createdAt.Add(time.Minute)
 	tags := []byte(`{"tags":["a"]}`)
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "job-1"
-	*(dest[2].(*string)) = "project-1"
-	*(dest[3].(*string)) = "debounce-key"
-	*(dest[4].(*json.RawMessage)) = json.RawMessage(`{"payload":true}`)
-	*(dest[5].(*[]byte)) = tags
-	*(dest[6].(*int)) = 7
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "job-1"
+	*dest[2].(*string) = "project-1"
+	*dest[3].(*string) = "debounce-key"
+	*dest[4].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
+	*dest[5].(*[]byte) = tags
+	*dest[6].(*int) = 7
 	if withOptionalFields {
 		concurrencyKey := "concurrency-1"
 		ttlSecs := 60
 		createdBy := "user-1"
-		*(dest[7].(**string)) = &concurrencyKey
-		*(dest[8].(**int)) = &ttlSecs
-		*(dest[10].(**string)) = &createdBy
+		*dest[7].(**string) = &concurrencyKey
+		*dest[8].(**int) = &ttlSecs
+		*dest[10].(**string) = &createdBy
 	}
-	*(dest[9].(*string)) = "api"
-	*(dest[11].(*time.Time)) = fireAt
-	*(dest[12].(*time.Time)) = createdAt
+	*dest[9].(*string) = "api"
+	*dest[11].(*time.Time) = fireAt
+	*dest[12].(*time.Time) = createdAt
 }
 
 func TestDebouncePendingStore(t *testing.T) {
@@ -52,8 +52,8 @@ func TestDebouncePendingStore(t *testing.T) {
 				require.Contains(t, sql, "ON CONFLICT")
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = args[0].(string)
-					*(dest[1].(*time.Time)) = createdAt
+					*dest[0].(*string) = args[0].(string)
+					*dest[1].(*time.Time) = createdAt
 					return nil
 				}}
 			},
@@ -96,8 +96,8 @@ func TestDebouncePendingStore(t *testing.T) {
 				require.Equal(t, &ttlSecs, args[8])
 				require.Equal(t, "user-1", *args[10].(*string))
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = "debounce-1"
-					*(dest[1].(*time.Time)) = time.Now().UTC()
+					*dest[0].(*string) = "debounce-1"
+					*dest[1].(*time.Time) = time.Now().UTC()
 					return nil
 				}}
 			},

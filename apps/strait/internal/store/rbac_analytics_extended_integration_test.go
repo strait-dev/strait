@@ -98,8 +98,9 @@ func TestAnalytics_AggregateHourlyStats_HappyPath(t *testing.T) {
 		ID, domain.RunStateRunning,
 
 		domain.
-			RunStateCompleted, map[string]any{"started_at": time.
-			Now().UTC().Add(-5 * time.Second), "finished_at": finishedAt,
+			RunStateCompleted, map[string]any{
+			"started_at": time.
+				Now().UTC().Add(-5 * time.Second), "finished_at": finishedAt,
 		}))
 
 	hour := time.Now().UTC().Truncate(time.Hour)

@@ -23,14 +23,14 @@ func TestGetEventTriggerStats(t *testing.T) {
 				calls++
 				return &mockRow{scanFn: func(dest ...any) error {
 					if strings.Contains(sql, "COUNT(*)") {
-						*(dest[0].(*int)) = 10
-						*(dest[1].(*int)) = 4
-						*(dest[2].(*int)) = 3
-						*(dest[3].(*int)) = 2
-						*(dest[4].(*int)) = 1
+						*dest[0].(*int) = 10
+						*dest[1].(*int) = 4
+						*dest[2].(*int) = 3
+						*dest[3].(*int) = 2
+						*dest[4].(*int) = 1
 						return nil
 					}
-					*(dest[0].(*float64)) = 12.5
+					*dest[0].(*float64) = 12.5
 					return nil
 				}}
 			},
@@ -74,11 +74,11 @@ func TestGetEventTriggerStats(t *testing.T) {
 				calls++
 				return &mockRow{scanFn: func(dest ...any) error {
 					if calls == 1 {
-						*(dest[0].(*int)) = 1
-						*(dest[1].(*int)) = 0
-						*(dest[2].(*int)) = 1
-						*(dest[3].(*int)) = 0
-						*(dest[4].(*int)) = 0
+						*dest[0].(*int) = 1
+						*dest[1].(*int) = 0
+						*dest[2].(*int) = 1
+						*dest[3].(*int) = 0
+						*dest[4].(*int) = 0
 						return nil
 					}
 					return avgErr

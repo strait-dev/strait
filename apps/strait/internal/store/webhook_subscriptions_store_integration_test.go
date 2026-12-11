@@ -77,7 +77,8 @@ func TestCreateWebhookSubscriptionWithOrgLimit_ConcurrentCreatesCannotExceedLimi
 	orgID := "org-webhook-limit-" + newID()
 	projectID := testutil.ID("proj-webhook-limit-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID,
 		Name:  "Webhook Limit",
@@ -153,10 +154,12 @@ func TestCountWebhookSubscriptionsByOrg_IncludesSiblingProjectsUnderProjectRLS(t
 	projectB := testutil.ID("proj-webhook-rls-count-b-" + newID())
 	for _, projectID := range []string{projectA, projectB} {
 		require.NoError(t, q.CreateProject(ctx, &domain.
-			Project{ID: projectID,
+			Project{
+			ID: projectID,
 
 			OrgID: orgID,
-			Name:  projectID},
+			Name:  projectID,
+		},
 		),
 		)
 	}
@@ -192,10 +195,12 @@ func TestCreateWebhookSubscriptionWithOrgLimit_CountsSiblingProjectsUnderProject
 	projectB := testutil.ID("proj-webhook-rls-limit-b-" + newID())
 	for _, projectID := range []string{projectA, projectB} {
 		require.NoError(t, q.CreateProject(ctx, &domain.
-			Project{ID: projectID,
+			Project{
+			ID: projectID,
 
 			OrgID: orgID,
-			Name:  projectID},
+			Name:  projectID,
+		},
 		),
 		)
 	}

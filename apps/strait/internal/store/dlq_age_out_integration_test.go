@@ -21,7 +21,8 @@ func TestMaskOldDLQRows_MasksOnlyStale_RUNS143(t *testing.T) {
 
 	projectID := testutil.ID("proj-dlq-age-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: "org", Name: "p",
 	}))

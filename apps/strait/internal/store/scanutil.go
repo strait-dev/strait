@@ -17,7 +17,7 @@ type Querier interface {
 // Ensure pool and tx satisfy Querier at compile time.
 var (
 	_ Querier = (*pgxpool.Pool)(nil)
-	_ Querier = (pgx.Tx)(nil)
+	_ Querier = pgx.Tx(nil)
 )
 
 // hashString returns a deterministic int64 hash suitable for advisory lock keys.

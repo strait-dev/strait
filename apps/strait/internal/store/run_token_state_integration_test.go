@@ -18,7 +18,7 @@ func TestIntegration_GetRunTokenState_ReturnsStatusAttemptAndProject(t *testing.
 	env := mustEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	var projectID = testutil.ID("proj-run-token-state")
+	projectID := testutil.ID("proj-run-token-state")
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{
 		ID: projectID, OrgID: "org-1",
@@ -59,7 +59,7 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 	env := mustEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	var projectID = testutil.ID("proj-run-token-state-split")
+	projectID := testutil.ID("proj-run-token-state-split")
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{
 		ID: projectID, OrgID: "org-1",
@@ -91,7 +91,8 @@ func TestIntegration_GetRunTokenState_UsesSplitRunState(t *testing.T) {
 		ID, domain.
 		RunStateQueued, domain.RunStateRunning,
 		map[string]any{
-			"attempt": 2}))
+			"attempt": 2,
+		}))
 
 	got, err := q.GetRunTokenState(ctx, run.ID)
 	require.NoError(t, err)

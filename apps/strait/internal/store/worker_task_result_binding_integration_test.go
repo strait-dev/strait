@@ -253,7 +253,8 @@ func seedWorkerTaskForBinding(t *testing.T, ctx context.Context, q *store.Querie
 	runID = uuid.Must(uuid.NewV7()).String()
 	taskID = uuid.Must(uuid.NewV7()).String()
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID:    projectID,
 		OrgID: "org-worker-binding",
 
 		Name: "worker-binding",
@@ -267,12 +268,15 @@ func seedWorkerTaskForBinding(t *testing.T, ctx context.Context, q *store.Querie
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.RegisterWorker(ctx, &domain.
-		Worker{ID: workerID,
+		Worker{
+		ID:        workerID,
 		ProjectID: projectID, QueueName: "default",
 
 		Hostname: "host", Version: "1.0", Status: domain.
-				WorkerStatusActive}))
-	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: taskID,
+				WorkerStatusActive,
+	}))
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID:       taskID,
 		WorkerID: workerID, RunID: runID,
 
 		ProjectID: projectID, Attempt: attempt, Status: domain.

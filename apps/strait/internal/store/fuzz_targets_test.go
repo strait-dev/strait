@@ -445,5 +445,7 @@ func FuzzDomainIsValid_StatusAndModes_NoPanic(f *testing.F) {
 
 // Compile-time check that sha256 and fmt are referenced to match the
 // rest of the store test harness idioms. Unused otherwise.
-var _ = sha256.New
-var _ = fmt.Sprintf
+var (
+	_ = sha256.New
+	_ = fmt.Sprintf
+)

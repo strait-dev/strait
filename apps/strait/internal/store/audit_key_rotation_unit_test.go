@@ -95,7 +95,7 @@ func (db *auditKeyRotationFakeDB) QueryRow(_ context.Context, sql string, args .
 			if !ok {
 				return pgx.ErrNoRows
 			}
-			*(dest[0].(*[]byte)) = append([]byte(nil), ciphertext...)
+			*dest[0].(*[]byte) = append([]byte(nil), ciphertext...)
 			return nil
 		}}
 	default:

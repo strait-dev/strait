@@ -23,9 +23,11 @@ func TestDLQDepth_CountsVisibleDeadLetters(t *testing.T) {
 
 	projectID := testutil.ID("proj-dlq-trg-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
-		OrgID: "org-x", Name: "P"}))
+		OrgID: "org-x", Name: "P",
+	}))
 
 	job := baseJob(newID(), projectID)
 	require.NoError(t, q.CreateJob(ctx,
@@ -98,9 +100,11 @@ func TestMaskOldestDLQRow_PicksOldest(t *testing.T) {
 
 	projectID := testutil.ID("proj-dlq-oldest-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
-		OrgID: "org-x", Name: "P"}))
+		OrgID: "org-x", Name: "P",
+	}))
 
 	job := baseJob(newID(), projectID)
 	require.NoError(t, q.CreateJob(ctx,

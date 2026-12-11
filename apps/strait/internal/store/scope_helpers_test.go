@@ -40,7 +40,7 @@ func unitOrgScope() OrgScope {
 func unitRunInScope(id string) func(context.Context, string, ...any) (pgx.Rows, error) {
 	return func(context.Context, string, ...any) (pgx.Rows, error) {
 		return &mockRows{scanFns: []func(...any) error{func(dest ...any) error {
-			*(dest[0].(*string)) = id
+			*dest[0].(*string) = id
 			return nil
 		}}}, nil
 	}

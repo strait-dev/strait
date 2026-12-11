@@ -15,16 +15,16 @@ import (
 )
 
 func fillBatchBufferItemDest(dest []any, id string, createdBy *string, createdAt time.Time) {
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "job-1"
-	*(dest[2].(*string)) = "project-1"
-	*(dest[3].(*string)) = "batch-key"
-	*(dest[4].(*json.RawMessage)) = json.RawMessage(`{"payload":true}`)
-	*(dest[5].(*json.RawMessage)) = json.RawMessage(`{"tags":["a"]}`)
-	*(dest[6].(*int)) = 7
-	*(dest[7].(*string)) = "api"
-	*(dest[8].(**string)) = createdBy
-	*(dest[9].(*time.Time)) = createdAt
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "job-1"
+	*dest[2].(*string) = "project-1"
+	*dest[3].(*string) = "batch-key"
+	*dest[4].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
+	*dest[5].(*json.RawMessage) = json.RawMessage(`{"tags":["a"]}`)
+	*dest[6].(*int) = 7
+	*dest[7].(*string) = "api"
+	*dest[8].(**string) = createdBy
+	*dest[9].(*time.Time) = createdAt
 }
 
 func TestBatchBufferStore(t *testing.T) {
@@ -40,7 +40,7 @@ func TestBatchBufferStore(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO batch_buffer")
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = createdAt
+					*dest[0].(*time.Time) = createdAt
 					return nil
 				}}
 			},
@@ -71,7 +71,7 @@ func TestBatchBufferStore(t *testing.T) {
 				require.NotNil(t, args[8])
 				require.Equal(t, "user-1", *args[8].(*string))
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
+					*dest[0].(*time.Time) = time.Now().UTC()
 					return nil
 				}}
 			},
@@ -105,7 +105,7 @@ func TestBatchBufferStore(t *testing.T) {
 				require.Contains(t, sql, "COUNT(*)")
 				require.Equal(t, []any{"job-1", "batch-key"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 3
+					*dest[0].(*int) = 3
 					return nil
 				}}
 			},
@@ -283,11 +283,11 @@ func TestBatchBufferDeleteAndFlushable(t *testing.T) {
 				require.Empty(t, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "job-1"
-						*(dest[1].(*string)) = "project-1"
-						*(dest[2].(*string)) = "batch-key"
-						*(dest[3].(*int)) = 3
-						*(dest[4].(*time.Time)) = oldestAt
+						*dest[0].(*string) = "job-1"
+						*dest[1].(*string) = "project-1"
+						*dest[2].(*string) = "batch-key"
+						*dest[3].(*int) = 3
+						*dest[4].(*time.Time) = oldestAt
 						return nil
 					},
 				}}, nil

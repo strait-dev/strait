@@ -80,7 +80,7 @@ func TestCreateRun_NonIdempotentUsesFastInsert(t *testing.T) {
 		queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			capturedSQL = sql
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*time.Time)) = time.Now()
+				*dest[0].(*time.Time) = time.Now()
 				return nil
 			}}
 		},
@@ -104,7 +104,7 @@ func TestCreateRun_IdempotentUsesConflictCheck(t *testing.T) {
 		queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 			capturedSQL = sql
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*time.Time)) = time.Now()
+				*dest[0].(*time.Time) = time.Now()
 				return nil
 			}}
 		},
@@ -357,7 +357,7 @@ func TestUpdateRunStatus_NormalTransition(t *testing.T) {
 	db := &mockDBTX{
 		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*int)) = 1
+				*dest[0].(*int) = 1
 				return nil
 			}}
 		},
@@ -743,17 +743,17 @@ func scanEndpointCircuitState(endpointURL string, state domain.CircuitState, hal
 			return fmt.Errorf("dest len = %d, want 7", len(dest))
 		}
 		now := time.Now()
-		*(dest[0].(*string)) = endpointURL
-		*(dest[1].(*domain.CircuitState)) = state
-		*(dest[2].(*int)) = 0
-		*(dest[3].(**time.Time)) = nil
+		*dest[0].(*string) = endpointURL
+		*dest[1].(*domain.CircuitState) = state
+		*dest[2].(*int) = 0
+		*dest[3].(**time.Time) = nil
 		if halfOpenUntil.IsZero() {
-			*(dest[4].(**time.Time)) = nil
+			*dest[4].(**time.Time) = nil
 		} else {
-			*(dest[4].(**time.Time)) = &halfOpenUntil
+			*dest[4].(**time.Time) = &halfOpenUntil
 		}
-		*(dest[5].(*time.Time)) = now
-		*(dest[6].(*time.Time)) = now
+		*dest[5].(*time.Time) = now
+		*dest[6].(*time.Time) = now
 		return nil
 	}
 }

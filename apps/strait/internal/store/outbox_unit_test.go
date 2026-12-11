@@ -18,18 +18,18 @@ func fillOutboxRowDest(dest []any, id string, createdAt time.Time) {
 	scheduledAt := createdAt.Add(time.Hour)
 	retryOf := "source-outbox"
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "project-1"
-	*(dest[2].(*string)) = "job-1"
-	*(dest[3].(*json.RawMessage)) = json.RawMessage(`{"payload":true}`)
-	*(dest[4].(*json.RawMessage)) = json.RawMessage(`{"meta":true}`)
-	*(dest[5].(**string)) = &idempotencyKey
-	*(dest[6].(**time.Time)) = &scheduledAt
-	*(dest[7].(*int)) = 7
-	*(dest[8].(*time.Time)) = createdAt
-	*(dest[9].(**string)) = &retryOf
-	*(dest[10].(*string)) = "worker"
-	*(dest[11].(*string)) = "critical"
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "project-1"
+	*dest[2].(*string) = "job-1"
+	*dest[3].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
+	*dest[4].(*json.RawMessage) = json.RawMessage(`{"meta":true}`)
+	*dest[5].(**string) = &idempotencyKey
+	*dest[6].(**time.Time) = &scheduledAt
+	*dest[7].(*int) = 7
+	*dest[8].(*time.Time) = createdAt
+	*dest[9].(**string) = &retryOf
+	*dest[10].(*string) = "worker"
+	*dest[11].(*string) = "critical"
 }
 
 func fillQuarantinedOutboxDest(dest []any, id string, createdAt time.Time) {
@@ -38,18 +38,18 @@ func fillQuarantinedOutboxDest(dest []any, id string, createdAt time.Time) {
 	consumedAt := createdAt.Add(2 * time.Hour)
 	retryOf := "source-outbox"
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "project-1"
-	*(dest[2].(*string)) = "job-1"
-	*(dest[3].(*json.RawMessage)) = json.RawMessage(`{"payload":true}`)
-	*(dest[4].(*json.RawMessage)) = json.RawMessage(`{"meta":true}`)
-	*(dest[5].(**string)) = &idempotencyKey
-	*(dest[6].(**time.Time)) = &scheduledAt
-	*(dest[7].(*int)) = 7
-	*(dest[8].(*time.Time)) = createdAt
-	*(dest[9].(*time.Time)) = consumedAt
-	*(dest[10].(*string)) = "terminal failure"
-	*(dest[11].(**string)) = &retryOf
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "project-1"
+	*dest[2].(*string) = "job-1"
+	*dest[3].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
+	*dest[4].(*json.RawMessage) = json.RawMessage(`{"meta":true}`)
+	*dest[5].(**string) = &idempotencyKey
+	*dest[6].(**time.Time) = &scheduledAt
+	*dest[7].(*int) = 7
+	*dest[8].(*time.Time) = createdAt
+	*dest[9].(*time.Time) = consumedAt
+	*dest[10].(*string) = "terminal failure"
+	*dest[11].(**string) = &retryOf
 }
 
 func fillOutboxRowStateDest(dest []any, id string, createdAt time.Time, quarantined bool) {
@@ -59,20 +59,20 @@ func fillOutboxRowStateDest(dest []any, id string, createdAt time.Time, quaranti
 	errText := "terminal failure"
 	retryOf := "source-outbox"
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "project-1"
-	*(dest[2].(*string)) = "job-1"
-	*(dest[3].(*json.RawMessage)) = json.RawMessage(`{"payload":true}`)
-	*(dest[4].(*json.RawMessage)) = json.RawMessage(`{"meta":true}`)
-	*(dest[5].(**string)) = &idempotencyKey
-	*(dest[6].(**time.Time)) = &scheduledAt
-	*(dest[7].(*int)) = 7
-	*(dest[8].(*time.Time)) = createdAt
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "project-1"
+	*dest[2].(*string) = "job-1"
+	*dest[3].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
+	*dest[4].(*json.RawMessage) = json.RawMessage(`{"meta":true}`)
+	*dest[5].(**string) = &idempotencyKey
+	*dest[6].(**time.Time) = &scheduledAt
+	*dest[7].(*int) = 7
+	*dest[8].(*time.Time) = createdAt
 	if quarantined {
-		*(dest[9].(**time.Time)) = &consumedAt
-		*(dest[10].(**string)) = &errText
+		*dest[9].(**time.Time) = &consumedAt
+		*dest[10].(**string) = &errText
 	}
-	*(dest[11].(**string)) = &retryOf
+	*dest[11].(**string) = &retryOf
 }
 
 func fillRetryCloneDest(dest []any, id string, createdAt time.Time) {
@@ -80,16 +80,16 @@ func fillRetryCloneDest(dest []any, id string, createdAt time.Time) {
 	scheduledAt := createdAt.Add(time.Hour)
 	retryOf := "source-outbox"
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "project-1"
-	*(dest[2].(*string)) = "job-1"
-	*(dest[3].(*json.RawMessage)) = json.RawMessage(`{"payload":true}`)
-	*(dest[4].(*json.RawMessage)) = json.RawMessage(`{"meta":true}`)
-	*(dest[5].(**string)) = &idempotencyKey
-	*(dest[6].(**time.Time)) = &scheduledAt
-	*(dest[7].(*int)) = 7
-	*(dest[8].(*time.Time)) = createdAt
-	*(dest[9].(**string)) = &retryOf
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "project-1"
+	*dest[2].(*string) = "job-1"
+	*dest[3].(*json.RawMessage) = json.RawMessage(`{"payload":true}`)
+	*dest[4].(*json.RawMessage) = json.RawMessage(`{"meta":true}`)
+	*dest[5].(**string) = &idempotencyKey
+	*dest[6].(**time.Time) = &scheduledAt
+	*dest[7].(*int) = 7
+	*dest[8].(*time.Time) = createdAt
+	*dest[9].(**string) = &retryOf
 }
 
 type outboxRetryTx struct {
@@ -202,7 +202,7 @@ func TestOutboxClaimHelpers(t *testing.T) {
 func outboxLeaderRow(leader bool) func(context.Context, string, ...any) pgx.Row {
 	return func(context.Context, string, ...any) pgx.Row {
 		return &mockRow{scanFn: func(dest ...any) error {
-			*(dest[0].(*bool)) = leader
+			*dest[0].(*bool) = leader
 			return nil
 		}}
 	}
@@ -309,10 +309,10 @@ func TestOutboxErrorAndMetrics(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				return &mockRow{scanFn: func(dest ...any) error {
 					if strings.Contains(sql, "COUNT(*)") {
-						*(dest[0].(*int)) = 12
+						*dest[0].(*int) = 12
 						return nil
 					}
-					*(dest[0].(*float64)) = 2.5
+					*dest[0].(*float64) = 2.5
 					return nil
 				}}
 			},
@@ -567,7 +567,7 @@ func TestOutboxRowStateHelpers(t *testing.T) {
 							fillOutboxRowStateDest(dest, "outbox-1", time.Now().UTC(), true)
 							return nil
 						}
-						*(dest[0].(*string)) = "active-clone"
+						*dest[0].(*string) = "active-clone"
 						return nil
 					}}
 				},
@@ -751,8 +751,8 @@ func TestOutboxHistoryMaintenance(t *testing.T) {
 				require.WithinDuration(t, time.Now().Add(-time.Hour), args[0].(time.Time), time.Second)
 				require.Equal(t, 25, args[1])
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 3
-					*(dest[1].(*int64)) = 3
+					*dest[0].(*int64) = 3
+					*dest[1].(*int64) = 3
 					return nil
 				}}
 			},

@@ -25,16 +25,16 @@ func fillWorkflowStepApprovalDest(dest []any, id string, requestedAt time.Time) 
 	expiresAt := requestedAt.Add(time.Hour)
 	errText := "approval rejected"
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "workflow-run-1"
-	*(dest[2].(*string)) = "step-run-1"
-	*(dest[3].(*[]string)) = []string{"user-1", "user-2"}
-	*(dest[4].(*string)) = domain.ApprovalStatusRejected
-	*(dest[5].(**string)) = &approvedBy
-	*(dest[6].(*time.Time)) = requestedAt
-	*(dest[7].(**time.Time)) = &approvedAt
-	*(dest[8].(**time.Time)) = &expiresAt
-	*(dest[9].(**string)) = &errText
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "workflow-run-1"
+	*dest[2].(*string) = "step-run-1"
+	*dest[3].(*[]string) = []string{"user-1", "user-2"}
+	*dest[4].(*string) = domain.ApprovalStatusRejected
+	*dest[5].(**string) = &approvedBy
+	*dest[6].(*time.Time) = requestedAt
+	*dest[7].(**time.Time) = &approvedAt
+	*dest[8].(**time.Time) = &expiresAt
+	*dest[9].(**string) = &errText
 }
 
 func TestCreateWorkflowStepApprovalStore(t *testing.T) {
@@ -189,7 +189,7 @@ func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
 			{
 				name: "conflict",
 				scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = domain.ApprovalStatusApproved
+					*dest[0].(*string) = domain.ApprovalStatusApproved
 					return nil
 				},
 				wantIs: ErrRunConflict,
@@ -296,12 +296,12 @@ func TestWorkflowStepApprovalScanAndStats(t *testing.T) {
 	t.Run("scan keeps missing optional fields empty", func(t *testing.T) {
 		requestedAt := time.Now().UTC()
 		got, err := scanWorkflowStepApproval(workflowStepApprovalScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "approval-1"
-			*(dest[1].(*string)) = "workflow-run-1"
-			*(dest[2].(*string)) = "step-run-1"
-			*(dest[3].(*[]string)) = []string{"user-1"}
-			*(dest[4].(*string)) = domain.ApprovalStatusPending
-			*(dest[6].(*time.Time)) = requestedAt
+			*dest[0].(*string) = "approval-1"
+			*dest[1].(*string) = "workflow-run-1"
+			*dest[2].(*string) = "step-run-1"
+			*dest[3].(*[]string) = []string{"user-1"}
+			*dest[4].(*string) = domain.ApprovalStatusPending
+			*dest[6].(*time.Time) = requestedAt
 			return nil
 		}))
 		require.NoError(t, err)
@@ -327,11 +327,11 @@ func TestWorkflowStepApprovalScanAndStats(t *testing.T) {
 				require.Contains(t, sql, "COUNT(*) AS total_requested")
 				require.Equal(t, []any{unitScopeProjectID, from, to}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 10
-					*(dest[1].(*int)) = 7
-					*(dest[2].(*int)) = 1
-					*(dest[3].(*int)) = 2
-					*(dest[4].(*float64)) = 12.5
+					*dest[0].(*int) = 10
+					*dest[1].(*int) = 7
+					*dest[2].(*int) = 1
+					*dest[3].(*int) = 2
+					*dest[4].(*float64) = 12.5
 					return nil
 				}}
 			},

@@ -21,8 +21,10 @@ var ErrDeviceCodeNotFound = errors.New("device code not found")
 // having already been exchanged), so callers can report the accurate error.
 var ErrDeviceCodeExpired = errors.New("device code expired")
 
-const encryptedDeviceAPIKeyPrefix = "enc:v1:"
-const hashedDeviceCodePrefix = "sha256:"
+const (
+	encryptedDeviceAPIKeyPrefix = "enc:v1:"
+	hashedDeviceCodePrefix      = "sha256:"
+)
 
 // DeviceCodeRow represents a row from the cli_device_codes table.
 type DeviceCodeRow struct {

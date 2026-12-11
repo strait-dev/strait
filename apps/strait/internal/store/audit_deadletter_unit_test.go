@@ -16,27 +16,27 @@ import (
 )
 
 func fillAuditDeadletterDest(dest []any, id string, createdAt time.Time) {
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "project-1"
-	*(dest[2].(*string)) = "actor-1"
-	*(dest[3].(*string)) = "user"
-	*(dest[4].(*string)) = domain.AuditActionJobCreated
-	*(dest[5].(*string)) = "job"
-	*(dest[6].(*string)) = "job-1"
-	*(dest[7].(*json.RawMessage)) = json.RawMessage(`{"ok":true}`)
-	*(dest[8].(*time.Time)) = createdAt
-	*(dest[9].(*string)) = "127.0.0.1"
-	*(dest[10].(*string)) = "agent"
-	*(dest[11].(*string)) = "request-1"
-	*(dest[12].(*string)) = "trace-1"
-	*(dest[13].(*uint16)) = 4
+	*dest[0].(*string) = id
+	*dest[1].(*string) = "project-1"
+	*dest[2].(*string) = "actor-1"
+	*dest[3].(*string) = "user"
+	*dest[4].(*string) = domain.AuditActionJobCreated
+	*dest[5].(*string) = "job"
+	*dest[6].(*string) = "job-1"
+	*dest[7].(*json.RawMessage) = json.RawMessage(`{"ok":true}`)
+	*dest[8].(*time.Time) = createdAt
+	*dest[9].(*string) = "127.0.0.1"
+	*dest[10].(*string) = "agent"
+	*dest[11].(*string) = "request-1"
+	*dest[12].(*string) = "trace-1"
+	*dest[13].(*uint16) = 4
 	if len(dest) == 15 {
-		*(dest[14].(*time.Time)) = createdAt.Add(time.Minute)
+		*dest[14].(*time.Time) = createdAt.Add(time.Minute)
 	}
 	if len(dest) > 15 {
 		reclaimedID := "audit-reclaimed"
-		*(dest[14].(*int)) = 3
-		*(dest[15].(**string)) = &reclaimedID
+		*dest[14].(*int) = 3
+		*dest[15].(**string) = &reclaimedID
 	}
 }
 
@@ -105,12 +105,12 @@ func recordHeadRows(args []any, lastSeq int64, epoch int, keyStored bool) *mockR
 			}
 		}
 		rows.scanFns = append(rows.scanFns, func(dest ...any) error {
-			*(dest[0].(*string)) = project
-			*(dest[1].(*int64)) = lastSeq
-			*(dest[2].(*string)) = ZeroHash
-			*(dest[3].(*int)) = epoch
-			*(dest[4].(*bool)) = keyStored
-			*(dest[5].(*[]string)) = own
+			*dest[0].(*string) = project
+			*dest[1].(*int64) = lastSeq
+			*dest[2].(*string) = ZeroHash
+			*dest[3].(*int) = epoch
+			*dest[4].(*bool) = keyStored
+			*dest[5].(*[]string) = own
 			return nil
 		})
 	}
@@ -158,7 +158,7 @@ func auditDeadletterReplayTx(t *testing.T, markTag, deleteTag pgconn.CommandTag,
 			case strings.Contains(sql, "FROM record_entries WHERE id"):
 				require.Equal(t, []any{"dlq-1", "project-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = written
+					*dest[0].(*bool) = written
 					return nil
 				}}
 			default:
@@ -246,7 +246,7 @@ func TestAuditDeadletterCreateCountAndListUnit(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				require.Contains(t, sql, "COUNT(*)")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 7
+					*dest[0].(*int64) = 7
 					return nil
 				}}
 			},
@@ -536,7 +536,7 @@ func TestAuditDeadletterReplayDropAndDeleteUnit(t *testing.T) {
 				case strings.Contains(sql, "SELECT id") && strings.Contains(sql, "audit_events_deadletter"):
 					require.Equal(t, []any{"dlq-1", "project-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "dlq-1"
+						*dest[0].(*string) = "dlq-1"
 						return nil
 					}}
 				default:
@@ -691,8 +691,8 @@ func TestAuditDeadletterAttemptsAndRetentionUnit(t *testing.T) {
 				require.Equal(t, []any{cutoff, 1000}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "project-1"
-						*(dest[1].(*int64)) = 2
+						*dest[0].(*string) = "project-1"
+						*dest[1].(*int64) = 2
 						return nil
 					},
 				}}, nil

@@ -15,23 +15,23 @@ import (
 )
 
 func fillRunScanDest(dest []any, now time.Time, includeOptional bool) {
-	*(dest[0].(*string)) = "run-1"
-	*(dest[1].(*string)) = "job-1"
-	*(dest[2].(*string)) = "project-1"
-	*(dest[3].(*domain.RunStateName)) = domain.RunStateCompleted
-	*(dest[4].(*int)) = 2
-	*(dest[5].(*[]byte)) = []byte(`{"input":true}`)
-	*(dest[6].(*[]byte)) = []byte(`{"ok":true}`)
-	*(dest[7].(*[]byte)) = []byte(`{"tenant":"acme"}`)
-	*(dest[10].(*string)) = domain.TriggerManual
-	*(dest[18].(*int)) = 9
-	*(dest[20].(*int)) = 3
-	*(dest[21].(*time.Time)) = now
-	*(dest[24].(*bool)) = true
-	*(dest[26].(*int)) = 4
-	*(dest[33].(*bool)) = true
+	*dest[0].(*string) = "run-1"
+	*dest[1].(*string) = "job-1"
+	*dest[2].(*string) = "project-1"
+	*dest[3].(*domain.RunStateName) = domain.RunStateCompleted
+	*dest[4].(*int) = 2
+	*dest[5].(*[]byte) = []byte(`{"input":true}`)
+	*dest[6].(*[]byte) = []byte(`{"ok":true}`)
+	*dest[7].(*[]byte) = []byte(`{"tenant":"acme"}`)
+	*dest[10].(*string) = domain.TriggerManual
+	*dest[18].(*int) = 9
+	*dest[20].(*int) = 3
+	*dest[21].(*time.Time) = now
+	*dest[24].(*bool) = true
+	*dest[26].(*int) = 4
+	*dest[33].(*bool) = true
 	if len(dest) > 38 {
-		*(dest[38].(*int64)) = 42
+		*dest[38].(*int64) = 42
 	}
 
 	if !includeOptional {
@@ -57,26 +57,26 @@ func fillRunScanDest(dest []any, now time.Time, includeOptional bool) {
 	nextRetryAt := now.Add(5 * time.Minute)
 	expiresAt := now.Add(6 * time.Minute)
 
-	*(dest[8].(**string)) = &runErr
-	*(dest[9].(*domain.FailureReason)) = reason
-	*(dest[11].(**time.Time)) = &scheduledAt
-	*(dest[12].(**time.Time)) = &startedAt
-	*(dest[13].(**time.Time)) = &finishedAt
-	*(dest[14].(**time.Time)) = &heartbeatAt
-	*(dest[15].(**time.Time)) = &nextRetryAt
-	*(dest[16].(**time.Time)) = &expiresAt
-	*(dest[17].(**string)) = &parentRunID
-	*(dest[19].(**string)) = &idempotencyKey
-	*(dest[22].(**string)) = &workflowStepRunID
-	*(dest[23].(*[]byte)) = []byte(`{"total_ms":42}`)
-	*(dest[25].(**string)) = &continuationOf
-	*(dest[27].(*[]byte)) = []byte(`{"region":"iad"}`)
-	*(dest[28].(**string)) = &jobVersionID
-	*(dest[29].(**string)) = &createdBy
-	*(dest[30].(**string)) = &batchID
-	*(dest[31].(**string)) = &concurrencyKey
-	*(dest[32].(**string)) = &executionMode
-	*(dest[34].(**string)) = &replayedRunID
+	*dest[8].(**string) = &runErr
+	*dest[9].(*domain.FailureReason) = reason
+	*dest[11].(**time.Time) = &scheduledAt
+	*dest[12].(**time.Time) = &startedAt
+	*dest[13].(**time.Time) = &finishedAt
+	*dest[14].(**time.Time) = &heartbeatAt
+	*dest[15].(**time.Time) = &nextRetryAt
+	*dest[16].(**time.Time) = &expiresAt
+	*dest[17].(**string) = &parentRunID
+	*dest[19].(**string) = &idempotencyKey
+	*dest[22].(**string) = &workflowStepRunID
+	*dest[23].(*[]byte) = []byte(`{"total_ms":42}`)
+	*dest[25].(**string) = &continuationOf
+	*dest[27].(*[]byte) = []byte(`{"region":"iad"}`)
+	*dest[28].(**string) = &jobVersionID
+	*dest[29].(**string) = &createdBy
+	*dest[30].(**string) = &batchID
+	*dest[31].(**string) = &concurrencyKey
+	*dest[32].(**string) = &executionMode
+	*dest[34].(**string) = &replayedRunID
 }
 
 func runScanFn(now time.Time, includeOptional bool) func(dest ...any) error {
@@ -100,9 +100,9 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO runs")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = createdAt
+					*dest[0].(*time.Time) = createdAt
 					// The database decides the state of a run that follows its schedule.
-					*(dest[7].(*domain.RunStateName)) = domain.RunStateScheduled
+					*dest[7].(*domain.RunStateName) = domain.RunStateScheduled
 					return nil
 				}}
 			},
@@ -153,7 +153,7 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 			queryRowFn: func(_ context.Context, _ string, gotArgs ...any) pgx.Row {
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
+					*dest[0].(*time.Time) = time.Now().UTC()
 					return nil
 				}}
 			},
@@ -185,8 +185,8 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 				queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 					if strings.Contains(sql, "count(v.version)") {
 						return &mockRow{scanFn: func(dest ...any) error {
-							*(dest[0].(*bool)) = jobInProject
-							*(dest[1].(*bool)) = versionExists
+							*dest[0].(*bool) = jobInProject
+							*dest[1].(*bool) = versionExists
 							return nil
 						}}
 					}
@@ -241,7 +241,7 @@ func TestRunStatusAndTokenStateFallbacksUnit(t *testing.T) {
 				calls++
 				require.Contains(t, sql, "FROM runs")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*domain.RunStateName)) = domain.RunStateRunning
+					*dest[0].(*domain.RunStateName) = domain.RunStateRunning
 					return nil
 				}}
 			},
@@ -278,10 +278,10 @@ func TestRunStatusAndTokenStateFallbacksUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*domain.RunStateName)) = domain.RunStateWaiting
-					*(dest[1].(*int)) = 4
-					*(dest[2].(*int64)) = 7
-					*(dest[3].(*string)) = "project-1"
+					*dest[0].(*domain.RunStateName) = domain.RunStateWaiting
+					*dest[1].(*int) = 4
+					*dest[2].(*int64) = 7
+					*dest[3].(*string) = "project-1"
 					return nil
 				}}
 			},
@@ -323,7 +323,7 @@ func TestEnsureRunActiveForAttemptUnit(t *testing.T) {
 			queryRowFn: func(_ context.Context, _ string, gotArgs ...any) pgx.Row {
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
+					*dest[0].(*bool) = true
 					return nil
 				}}
 			},
@@ -348,7 +348,7 @@ func TestEnsureRunActiveForAttemptUnit(t *testing.T) {
 			queryFn: unitRunInScope("run-1"),
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = false
+					*dest[0].(*bool) = false
 					return nil
 				}}
 			},
@@ -578,7 +578,7 @@ func TestRunAggregateHelpersUnit(t *testing.T) {
 				require.Contains(t, sql, "SELECT count(*) FROM runs WHERE definition_id = $1")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 12
+					*dest[0].(*int) = 12
 					return nil
 				}}
 			},
@@ -612,7 +612,7 @@ func TestRunAggregateHelpersUnit(t *testing.T) {
 				require.Contains(t, sql, "strait:cost_recorded:")
 				runArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 99
+					*dest[0].(*int64) = 99
 					return nil
 				}}
 			},
@@ -628,7 +628,7 @@ func TestRunAggregateHelpersUnit(t *testing.T) {
 				require.Contains(t, sql, "AT TIME ZONE $2")
 				projectArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 123
+					*dest[0].(*int64) = 123
 					return nil
 				}}
 			},

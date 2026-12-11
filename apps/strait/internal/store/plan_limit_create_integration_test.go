@@ -24,11 +24,13 @@ func TestCreateLogDrainWithOrgLimit_SerializesConcurrentCreates(t *testing.T) {
 	orgID := "org-log-drain-limit-" + newID()
 	projectID := testutil.ID("proj-log-drain-limit-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID,
 
-		Name: "P"}))
+		Name: "P",
+	}))
 
 	errs := make(chan error, 20)
 	var wg sync.WaitGroup
@@ -99,11 +101,13 @@ func TestCreateEnvironmentWithOrgLimit_SerializesConcurrentCreates(t *testing.T)
 	orgID := "org-env-limit-" + newID()
 	projectID := testutil.ID("proj-env-limit-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID,
 
-		Name: "P"}))
+		Name: "P",
+	}))
 
 	errs := make(chan error, 20)
 	var wg sync.WaitGroup
@@ -138,11 +142,13 @@ func TestCreateJobWithCronScheduleLimit_SerializesConcurrentCreates(t *testing.T
 	orgID := "org-job-cron-limit-" + newID()
 	projectID := testutil.ID("proj-job-cron-limit-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID,
 
-		Name: "P"}))
+		Name: "P",
+	}))
 
 	errs := make(chan error, 20)
 	var wg sync.WaitGroup
@@ -174,11 +180,13 @@ func TestEnforceCronScheduleLimit_SerializesJobsAndWorkflows(t *testing.T) {
 	orgID := "org-mixed-cron-limit-" + newID()
 	projectID := testutil.ID("proj-mixed-cron-limit-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID: projectID,
 
 		OrgID: orgID,
 
-		Name: "P"}))
+		Name: "P",
+	}))
 
 	errs := make(chan error, 20)
 	var wg sync.WaitGroup

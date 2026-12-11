@@ -15,12 +15,12 @@ import (
 
 func jobDependencyScanFn(dep domain.JobDependency) func(dest ...any) error {
 	return func(dest ...any) error {
-		*(dest[0].(*string)) = dep.ID
-		*(dest[1].(*string)) = dep.JobID
-		*(dest[2].(*string)) = dep.DependsOnJobID
-		*(dest[3].(*string)) = dep.Condition
-		*(dest[4].(*time.Time)) = dep.CreatedAt
-		*(dest[5].(*int64)) = dep.CacheVersion
+		*dest[0].(*string) = dep.ID
+		*dest[1].(*string) = dep.JobID
+		*dest[2].(*string) = dep.DependsOnJobID
+		*dest[3].(*string) = dep.Condition
+		*dest[4].(*time.Time) = dep.CreatedAt
+		*dest[5].(*int64) = dep.CacheVersion
 		return nil
 	}
 }
@@ -58,8 +58,8 @@ func TestCreateJobDependencyUnit(t *testing.T) {
 				require.Contains(t, sql, "UPDATE jobs")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = now
-					*(dest[1].(*int64)) = 17
+					*dest[0].(*time.Time) = now
+					*dest[1].(*int64) = 17
 					return nil
 				}}
 			},
@@ -260,7 +260,7 @@ func TestJobDependencyListVersionUnit(t *testing.T) {
 				require.Contains(t, sql, "SELECT cache_version FROM jobs")
 				require.Equal(t, []any{"job-1"}, gotArgs)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int64)) = 42
+					*dest[0].(*int64) = 42
 					return nil
 				}}
 			},
@@ -487,8 +487,8 @@ func TestAreJobDependenciesSatisfiedUnit(t *testing.T) {
 					}
 					return &mockRow{scanFn: func(dest ...any) error {
 						fillRunScanDest(dest, now, true)
-						*(dest[1].(*string)) = "job-2"
-						*(dest[3].(*domain.RunStateName)) = tt.runStatus
+						*dest[1].(*string) = "job-2"
+						*dest[3].(*domain.RunStateName) = tt.runStatus
 						return nil
 					}}
 				}
