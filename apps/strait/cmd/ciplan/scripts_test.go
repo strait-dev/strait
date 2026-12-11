@@ -266,11 +266,17 @@ func TestTheLintScriptStillReadsTheCrashFiles(t *testing.T) {
 		dirs := crashDirs(t)
 		require.Contains(t, dirs, "./internal/crash")
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-		require.Len(t, lines, 2)
+		require.Len(t, lines, 3)
 		assert.Equal(t, "run --concurrency 4 ./...", lines[0])
 		crash, found := strings.CutPrefix(lines[1], "run --concurrency 4 --build-tags=crash ")
 		require.True(t, found, lines[1])
 		assert.ElementsMatch(t, dirs, strings.Fields(crash))
+	})
+	t.Run("TOOL-191 the load packages under the loadtest and integration tags", func(t *testing.T) {
+		t.Parallel()
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		require.Len(t, lines, 3)
+		assert.Equal(t, "run --concurrency 4 --build-tags=loadtest,integration ./internal/loadtest/... ./test/loadtest/...", lines[2])
 	})
 }
 

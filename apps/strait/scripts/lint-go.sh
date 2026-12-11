@@ -74,11 +74,14 @@ run_lint_parallel() {
 
   start_lint default "$tmpdir/default.log" "$@"
   start_lint crash "$tmpdir/crash.log" --build-tags=crash "${crash[@]}"
+  if [[ "${#load[@]}" -gt 0 ]]; then
+    start_lint loadtest "$tmpdir/loadtest.log" --build-tags=loadtest,integration "${load[@]}"
+  fi
 
   (
     while true; do
       sleep 30
-      echo "==> golangci-lint: waiting for default and crash checks..."
+      echo "==> golangci-lint: waiting for the default, crash and load checks..."
     done
   ) &
   heartbeat_pid="$!"
@@ -122,11 +125,21 @@ while IFS= read -r pattern; do
   crash+=("$pattern")
 done < <(crash_patterns "$@")
 
+# The load packages hold files that build only with the loadtest and integration
+# tags; a whole module run reads them under those tags too.
+load=()
+if [[ "$*" == ./... ]]; then
+  load=(./internal/loadtest/... ./test/loadtest/...)
+fi
+
 case "${STRAIT_LINT_CONTEXT:-all}" in
   all)
     if [[ "${STRAIT_LINT_PARALLEL:-1}" == "0" ]]; then
       run_lint default "$@"
       run_lint crash --build-tags=crash "${crash[@]}"
+      if [[ "${#load[@]}" -gt 0 ]]; then
+        run_lint loadtest --build-tags=loadtest,integration "${load[@]}"
+      fi
     else
       run_lint_parallel "$@"
     fi
@@ -137,8 +150,11 @@ case "${STRAIT_LINT_CONTEXT:-all}" in
   crash)
     run_lint crash --build-tags=crash "${crash[@]}"
     ;;
+  loadtest)
+    run_lint loadtest --build-tags=loadtest,integration ./internal/loadtest/... ./test/loadtest/...
+    ;;
   *)
-    echo "STRAIT_LINT_CONTEXT must be one of: all, default, crash" >&2
+    echo "STRAIT_LINT_CONTEXT must be one of: all, default, crash, loadtest" >&2
     exit 2
     ;;
 esac
