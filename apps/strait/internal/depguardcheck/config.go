@@ -26,6 +26,8 @@ var ErrNoBlock = errors.New("depguard block markers not found")
 
 // Generate returns the depguard settings block for the units and the allow-list,
 // including both marker lines and a trailing newline.
+//
+//nolint:gocognit // writes one configuration block in file order
 func Generate(units []Unit, edges []Edge) string {
 	var b strings.Builder
 	w := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }

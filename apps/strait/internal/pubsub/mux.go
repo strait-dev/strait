@@ -226,6 +226,8 @@ func (c *patternConn) supervise(ctx context.Context) {
 
 // receive subscribes and routes messages until the connection fails. The first
 // result reports whether Redis ever confirmed the subscription.
+//
+//nolint:cyclop,gocognit,gocyclo // one case per message kind of the connection
 func (c *patternConn) receive(ctx context.Context) (bool, error) {
 	handshake := redisadapter.With(ctx, redisadapter.Subscribe)
 	var sub *redis.PubSub

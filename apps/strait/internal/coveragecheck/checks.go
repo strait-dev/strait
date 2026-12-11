@@ -95,6 +95,7 @@ func (st *state) assignPrefixes() []Problem {
 	return out
 }
 
+//nolint:cyclop,gocognit,gocyclo // one comparison per line of the summary
 func checkSummary(m *Matrix) []Problem {
 	s := &m.Summary
 	if !s.Found {
@@ -258,6 +259,8 @@ func realCites(r Row) []Cite {
 
 // checkProofs checks that every covered row names a real test that carries
 // its ID.
+//
+//nolint:cyclop,gocognit,gocyclo // one problem per way the document can be wrong
 func (st *state) checkProofs(m *Matrix) []Problem {
 	var out []Problem
 	for _, r := range m.Rows {
@@ -325,6 +328,8 @@ func citeList(cites []Cite) string {
 
 // checkTestNames checks every scenario ID found in a Go test name against the
 // rows, and marks rows that say "missing" while a test already names them.
+//
+//nolint:cyclop,gocognit,gocyclo // one problem per way the document can be wrong
 func (st *state) checkTestNames() []Problem {
 	prefixes := make([]string, 0, len(st.prefixes))
 	for p := range st.prefixes {
@@ -431,6 +436,8 @@ func (st *state) citingRow(path string, line int) string {
 // checkNoneClaim checks an Unmapped section that says every Go test in scope
 // is cited: each test function in a file the matrix cites must be cited by a
 // row of some matrix.
+//
+//nolint:cyclop,gocognit,gocyclo // one problem per way the document can be wrong
 func (st *state) checkNoneClaim(m *Matrix, sec *Section) []Problem {
 	claims := false
 	says := false

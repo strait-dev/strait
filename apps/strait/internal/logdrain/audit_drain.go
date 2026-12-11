@@ -208,6 +208,8 @@ func (r *failureRingBuffer) len() int {
 
 // NewAuditSIEMDrain creates a new SIEM drain. Returns nil if endpoint is empty.
 // batchSize and flushInterval fall back to defaults when non-positive.
+//
+//nolint:cyclop,gocognit,gocyclo // defaults and delivery policy wiring of one constructor
 func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval time.Duration) *AuditSIEMDrain {
 	if endpoint == "" {
 		return nil
@@ -607,6 +609,8 @@ done:
 // Per-batch flush ctx is derived from d.parentCtx (the context passed to
 // Start) so a Stop-driven cancellation reaches an in-flight HTTP request
 // instead of running to its 30s deadline.
+//
+//nolint:cyclop,gocognit,gocyclo // the loop and its flush closures share the batch and its lock
 func (d *AuditSIEMDrain) run(ctx context.Context) {
 	defer close(d.done)
 	if d.cancelRun != nil {

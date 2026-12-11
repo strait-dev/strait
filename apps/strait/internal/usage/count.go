@@ -40,6 +40,8 @@ func (c *Count) Done(ctx context.Context) bool {
 // Prepare returns the count that admits amount of meter for the project when it can be
 // decided without reading the database: from a leased slice, or because no limit applies.
 // ok is false when the database has to decide, and the caller then calls Admit.
+//
+//nolint:cyclop,gocognit,gocyclo // admission steps run in order and restructuring them is a rate limit review
 func (s *Service) Prepare(ctx context.Context, projectID string, meter Meter, amount int64) (count *Count, ok bool, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "usage.Prepare")
 	defer span.End()

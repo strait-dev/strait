@@ -111,6 +111,8 @@ func isFuzzTest(fn *ast.FuncDecl) bool {
 }
 
 // tagsOf is the build tag a file needs on a Linux runner.
+//
+//nolint:gocognit // one pass over the header comments of a file
 func tagsOf(file *ast.File) (string, error) {
 	for _, group := range file.Comments {
 		if group.Pos() > file.Package {

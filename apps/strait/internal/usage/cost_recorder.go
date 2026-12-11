@@ -191,6 +191,8 @@ func (r *RunCostRecorder) recordRunCost(ctx context.Context, projectID, runID st
 
 // record writes one run's cost. viaRedis asks the Redis claim first, which spares the database
 // a repeat; the ledger key is what makes the write once-only either way.
+//
+//nolint:gocognit // claim, write and release of one cost record, in order
 func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID string, costMicroUSD int64, executionMode string, viaRedis bool) error { //nolint:unparam // HTTP and worker runs cost the same today
 	if projectID == "" {
 		return nil
@@ -264,6 +266,7 @@ func (r *RunCostRecorder) record(ctx context.Context, orgID, projectID, runID st
 	return nil
 }
 
+//nolint:gocognit // one retry loop with its defaults
 func (r *RunCostRecorder) recordUsageWithRetry(ctx context.Context, rec *CostRecord, idempotencyKey, executionMode string) (bool, error) {
 	attempts := r.maxRecordAttempts
 	if attempts <= 0 {

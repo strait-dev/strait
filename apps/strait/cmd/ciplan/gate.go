@@ -25,6 +25,8 @@ type need struct {
 // blocks the merge, every planned job succeeded and no other job failed. A
 // planned job that was skipped or cancelled fails the gate, and so does a job
 // the plan and ci-gate do not agree on.
+//
+//nolint:cyclop,gocyclo // the gate rules are read together, one case per job outcome
 func verdict(w io.Writer, plan Plan, needs map[string]need) error {
 	if result := needs[planJob].Result; result != resultSuccess {
 		return fmt.Errorf("the plan job ended %q", result)

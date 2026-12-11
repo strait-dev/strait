@@ -80,6 +80,7 @@ func loadConfig() (config, error) {
 	return cfg, nil
 }
 
+//nolint:cyclop,gocognit,gocyclo // the one stream loop of a manual test worker
 func run(ctx context.Context, cfg config) error {
 	conn, err := grpc.NewClient(
 		cfg.GRPCAddr,

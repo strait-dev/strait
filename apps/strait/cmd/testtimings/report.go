@@ -60,6 +60,8 @@ type event struct {
 // failed package and a package with no result are errors: the times of a run
 // that stopped early would plan shards that are too small. Lines that are not
 // events, such as build output on a merged stream, are skipped.
+//
+//nolint:cyclop,gocognit,gocyclo // one pass over the event stream
 func ReadEvents(r io.Reader, packages map[string]Package) error {
 	tests := make(map[string]map[string]float64)
 	seen := make(map[string]bool)

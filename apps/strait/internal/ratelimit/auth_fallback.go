@@ -137,6 +137,8 @@ const (
 // with new addresses cannot lift a lockout. Source addresses are chosen by the client and the same
 // mutex answers every lockout check while Redis is away, so a flood of new addresses must not
 // walk the whole table once each.
+//
+//nolint:cyclop,gocognit,gocyclo // the eviction order that protects lockouts is kept in one place
 func (f *authFallback) makeRoomLocked(now time.Time) {
 	if len(f.entries) < maxAuthFallbackEntries {
 		return

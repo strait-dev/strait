@@ -232,6 +232,7 @@ func (w *Worker) dispatchBatch(ctx context.Context, deliveries []domain.Notifica
 	_ = p.Wait()
 }
 
+//nolint:gocognit,nestif // one status change per delivery outcome
 func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) error {
 	ch, err := w.store.GetNotificationChannel(ctx, d.ChannelID, d.ProjectID)
 	if err != nil {

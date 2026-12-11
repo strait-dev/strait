@@ -33,6 +33,8 @@ func ComputeDiff(bundle *Bundle, existingJobSlugs, existingWorkflowSlugs, existi
 // subscription. URLs are compared after redaction, so an exported URL with
 // redacted query values matches the stored URL it came from. The diff entry
 // names the redacted URL.
+//
+//nolint:gocognit // one block per resource kind, in dependency order
 func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWorkflowSlugs, existingEnvSlugs map[string]bool, existingSubs []ExistingSubscription) []DiffEntry {
 	resourceCount := len(bundle.Resources.Environments) +
 		len(bundle.Resources.Jobs) +

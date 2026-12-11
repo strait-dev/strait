@@ -84,6 +84,7 @@ type webhookConfig struct {
 	Secret string `json:"secret"`
 }
 
+//nolint:cyclop,gocognit,gocyclo // validate, sign, send and classify, in order
 func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationChannel, delivery *domain.NotificationDelivery) error {
 	var cfg webhookConfig
 	if err := json.Unmarshal(channel.Config, &cfg); err != nil {

@@ -54,6 +54,8 @@ func mustParseNets(cidrs ...string) []*net.IPNet {
 // A host name entry allows that exact name (not its subdomains) and whatever
 // it resolves to, except metadata and unlistable addresses. An IP or CIDR entry
 // allows an IP literal in it, and a name whose private answers all fall in it.
+//
+//nolint:cyclop,gocognit,gocyclo // one parser of the operator list, one case per entry kind
 func ParsePrivateAllowlist(entries []string) (*PrivateAllowlist, error) {
 	var list PrivateAllowlist
 	for _, raw := range entries {

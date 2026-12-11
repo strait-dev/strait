@@ -12,6 +12,8 @@ var phaseOrder = []string{"P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", 
 // checkPhaseEnd lists the rows that a closed phase still owes: those marked
 // missing or partial. It runs only when Options.PhaseEnd is set, so unfinished
 // rows never fail an ordinary change.
+//
+//nolint:gocognit // one pass over the rows
 func (st *state) checkPhaseEnd() []Problem {
 	if st.opts.PhaseEnd == "" {
 		return nil

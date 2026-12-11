@@ -13,6 +13,8 @@ func (c Config) SessionsEnabled() bool {
 }
 
 // validateSignInConfig checks how people and machines sign in.
+//
+//nolint:cyclop,gocognit,gocyclo // one check per setting, the first failure is reported
 func validateSignInConfig(cfg *Config) error {
 	if cfg.OIDCEnabled {
 		if cfg.OIDCIssuer == "" {

@@ -275,6 +275,8 @@ func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
 // read loads the claimed batch. When its runs hold more events than a request
 // may carry, the batch is ended earlier, and that end is stored before the send
 // so that a repeat carries the same events.
+//
+//nolint:gocognit,nestif // the batch bound and the end stored for it are decided together
 func (w *Worker) read(ctx context.Context, claim domain.LogDrainClaim) (drainBatch, error) {
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
@@ -323,6 +325,8 @@ func (w *Worker) read(ctx context.Context, claim domain.LogDrainClaim) (drainBat
 }
 
 // settle writes what the endpoint's answer means for the cursor.
+//
+//nolint:cyclop,gocognit,gocyclo // one case per endpoint answer, each deciding the cursor
 func (w *Worker) settle(ctx context.Context, claim domain.LogDrainClaim, batch drainBatch, sendErr error) {
 	if sendErr == nil {
 		w.count(ctx, "success", len(batch.events))

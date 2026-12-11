@@ -125,6 +125,7 @@ func (idx *Index) CheckSymbols(content string) []string {
 	return problems
 }
 
+//nolint:cyclop,gocognit,gocyclo // one case per declaration kind
 func (idx *Index) add(file *ast.File) {
 	pkg := strings.TrimSuffix(file.Name.Name, "_test")
 	if idx.packages[pkg] == nil {

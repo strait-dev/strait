@@ -159,6 +159,8 @@ func Allowing(list *PrivateAllowlist) Guard {
 //
 // dial is the final dial, injected so tests can observe which address the guard
 // hands to the network without opening sockets.
+//
+//nolint:cyclop,gocognit,gocyclo // address guard: every refusal stays on one ordered path, restructuring it is a security review
 func safeDialContext(
 	allow *PrivateAllowlist,
 	dial func(context.Context, string, string) (net.Conn, error),
@@ -311,6 +313,8 @@ func hostIsNonCanonicalIPv4(host string) bool {
 
 // isInetAtonNumber reports whether part is a decimal, octal, or 0x-prefixed hex
 // number as inet_aton reads one.
+//
+//nolint:cyclop,gocognit,gocyclo // address guard: every refusal stays on one ordered path, restructuring it is a security review
 func isInetAtonNumber(part string) bool {
 	if part == "" {
 		return false
@@ -433,6 +437,8 @@ var siitNet = mustParseNets("::ffff:0:0:0/96")[0]
 // an attacker-controlled hostname can resolve to 64:ff9b::a9fe:a9fe — the
 // NAT64 form of 169.254.169.254 — and slip past a guard that only decoded the
 // IPv4-mapped and IPv4-compatible shapes.
+//
+//nolint:cyclop,gocognit,gocyclo // address guard: one branch per IPv6 form that carries an IPv4 address
 func embeddedIPv4(ip net.IP) net.IP {
 	// IPv4-mapped: To4() returns non-nil for ::ffff:x.x.x.x.
 	if v4 := ip.To4(); v4 != nil && !ip.Equal(v4) {
@@ -484,6 +490,8 @@ func embeddedIPv4(ip net.IP) net.IP {
 // notation (octal, hex-per-octet, or decimal-encoded) which Go's net.ParseIP
 // rejects but OS DNS resolvers may interpret as loopback/private addresses.
 // Examples: "0177.0.0.1" (octal for 127.0.0.1), "0x7f.0.0.1".
+//
+//nolint:cyclop,gocognit,gocyclo // address guard: every refusal stays on one ordered path, restructuring it is a security review
 func looksLikeNonStandardIP(host string) bool {
 	// Must look like a dotted-quad (4 parts separated by dots).
 	parts := strings.Split(host, ".")
@@ -571,6 +579,8 @@ func (g Guard) ValidateWritten(rawURL string) error {
 
 // judgeWritten applies the checks that need no lookup. It returns the normalized
 // host, and the address when the host is an IP literal.
+//
+//nolint:cyclop,gocyclo // address guard: every refusal stays on one ordered path, restructuring it is a security review
 func judgeWritten(rawURL string, allow *PrivateAllowlist) (host string, literal net.IP, err error) {
 	if rawURL == "" {
 		return "", nil, errors.New("URL must not be empty")

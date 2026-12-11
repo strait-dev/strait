@@ -208,6 +208,8 @@ func (b *Budgets) SetProjectBudget(ctx context.Context, scope store.ProjectScope
 }
 
 // ListProjectBudgets returns the project's own budgets and what each has used.
+//
+//nolint:gocognit // one pass over the budgets with their usage
 func (b *Budgets) ListProjectBudgets(ctx context.Context, scope store.ProjectScope) ([]BudgetStatus, error) {
 	budgets, err := b.data.ListCostBudgets(ctx, scope)
 	if err != nil {

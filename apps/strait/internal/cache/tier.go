@@ -71,6 +71,7 @@ type Tier[K comparable, V any] struct {
 	floors floorSet[K]
 }
 
+//nolint:gocognit,nestif // option wiring, one condition per option
 func NewTier[K comparable, V any](cfg TierConfig[K, V]) *Tier[K, V] {
 	counter := cfg.OtterStats
 	if counter == nil {
@@ -283,6 +284,7 @@ func (t *Tier[K, V]) Invalidate(ctx context.Context, key K) {
 	}
 }
 
+//nolint:cyclop,gocognit,gocyclo,nestif // the consistency decisions stay in one ordered path
 func (t *Tier[K, V]) applyUpdate(ctx context.Context, key K, entry cacheEntry[V]) {
 	if t == nil {
 		return
@@ -341,6 +343,7 @@ func (t *Tier[K, V]) Stats() stats.Stats {
 	return t.stats.Snapshot()
 }
 
+//nolint:gocognit,nestif // the consistency decisions stay in one ordered path
 func (t *Tier[K, V]) loadThroughL2(
 	ctx context.Context,
 	key K,

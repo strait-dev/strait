@@ -109,6 +109,7 @@ func (d *indexDoc) parsePhases(path string, sec *Section) {
 	}
 }
 
+//nolint:gocognit // line parser of one document format, one case per shape
 func (d *indexDoc) parseMatrices(path string, sec *Section) {
 	if sec == nil {
 		d.Issues = append(d.Issues, Problem{Rule: RuleIndex, File: path, Message: `the index has no "By matrix" section`})
@@ -245,6 +246,7 @@ func compareTotals(path string, d *indexDoc, matrices []*Matrix) []Problem {
 	return problems
 }
 
+//nolint:gocognit // one comparison per column of the phase table
 func comparePhases(path string, d *indexDoc, matrices []*Matrix) []Problem {
 	rows := map[string]int{}
 	covered := map[string]int{}

@@ -617,6 +617,7 @@ func (s *AnalyticsStore) GetRunSummary(ctx context.Context, projectID string, fr
 	return &summary, nil
 }
 
+//nolint:cyclop,gocyclo // one case per failure class
 func safeRunFailureReason(message string) string {
 	normalized := strings.ToLower(strings.TrimSpace(message))
 	if normalized == "" {

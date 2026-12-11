@@ -124,6 +124,7 @@ func redactOTLPEndpoint(u *url.URL) string {
 	return redacted.String()
 }
 
+//nolint:cyclop,gocyclo // one list of credential parameter names
 func isCredentialQueryKey(key string) bool {
 	key = strings.ToLower(key)
 	switch key {

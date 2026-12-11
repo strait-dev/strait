@@ -72,6 +72,7 @@ type Plan struct {
 	Fuzz            []FuzzShard     `json:"fuzz"`
 }
 
+//nolint:cyclop,gocyclo // flag checks and input reads of one command, in order
 func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout io.Writer) error {
 	dir := flags.String("dir", ".", "Go module directory")
 	event := flags.String("event", "", "event name")

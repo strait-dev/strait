@@ -23,6 +23,8 @@ type BlobConfig struct {
 
 // validateBlobConfig fails start on settings that cannot be used. Messages never
 // repeat the endpoint, which an operator may have written a password into.
+//
+//nolint:cyclop,gocyclo // one check per setting, the first failure is reported
 func validateBlobConfig(cfg *Config) error {
 	if cfg.BlobS3Bucket == "" {
 		for _, setting := range []struct{ name, value string }{

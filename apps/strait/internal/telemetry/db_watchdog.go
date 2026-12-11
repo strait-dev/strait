@@ -151,6 +151,8 @@ func (w *DBWatchdog) LastSamples() []LongTxnSample {
 
 // sampleOnce runs a single probe. It is resilient to transient query failures
 // and never panics.
+//
+//nolint:gocognit // one pass over the probe rows
 func (w *DBWatchdog) sampleOnce(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {

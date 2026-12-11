@@ -69,6 +69,8 @@ func (p Problem) String() string {
 
 // Scan reads every SQL file and every string literal of every non-test Go file
 // under root. Comments do not count, in either language.
+//
+//nolint:cyclop,gocognit,gocyclo // one directory walk, one case per file kind
 func Scan(root string) ([]Use, error) {
 	var uses []Use
 	fset := token.NewFileSet()
@@ -128,6 +130,8 @@ func matchLines(sql string) []int {
 
 // stripSQLComments blanks line and block comments and keeps every newline, so
 // line numbers hold. Quoted text stays: dynamic SQL runs it.
+//
+//nolint:cyclop,gocognit,gocyclo // a character scanner, one case per lexical state
 func stripSQLComments(sql string) string {
 	out := []byte(sql)
 	var quote byte
@@ -179,6 +183,8 @@ func stripSQLComments(sql string) string {
 
 // scanGo returns the line of each use in the string literals of a Go file.
 // Literals joined with "+" are read as one string.
+//
+//nolint:cyclop,gocognit,gocyclo // one walk of the syntax tree
 func scanGo(fset *token.FileSet, path string) ([]int, error) {
 	file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 	if err != nil {

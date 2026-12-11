@@ -35,6 +35,7 @@ func ScanQueueClaimedRun(scanner Scanner) (*domain.JobRun, error) {
 	return scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.ClaimGeneration, &run.NoCostBudget} })
 }
 
+//nolint:cyclop,gocognit,gocyclo // one nil check per nullable column
 func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun, error) {
 	var run domain.JobRun
 	var payload []byte

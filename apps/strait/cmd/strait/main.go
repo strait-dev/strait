@@ -63,6 +63,7 @@ func run(ctx context.Context) int {
 	return 0
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // startup order, and the reverse order of its defers is the shutdown order
 func runServe(ctx context.Context, modeOverride string) error {
 	// Load config
 	cfg, err := config.Load()

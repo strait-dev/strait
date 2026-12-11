@@ -101,6 +101,8 @@ const releaseKills = "200"
 // repository root; known is false when there is no such list, and then every
 // fast check runs. changedTests reports whether the changed files reach a
 // package that has unit tests.
+//
+//nolint:cyclop,gocyclo // the rules for what runs are read together
 func choose(e Event, changed []string, known, changedTests bool) selection {
 	release := e.release()
 	full := release || e.asks("full")

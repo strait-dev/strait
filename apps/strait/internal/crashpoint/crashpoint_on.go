@@ -57,6 +57,8 @@ func load() {
 // A later entry overrides an earlier one, so "*=0.01,worker.after_claim=0.5"
 // raises one point above the rest. Unknown names and probabilities outside
 // [0, 1] are errors.
+//
+//nolint:gocognit // one parser of the kill point spec
 func Parse(spec string) (map[Point]float64, error) {
 	out := make(map[Point]float64)
 	known := Names()

@@ -353,6 +353,8 @@ func (s *Service) check(ctx context.Context, tx DBTX, projectID string, meter Me
 // lock. When the amount would fit a limit but not beside the slices nodes hold, it takes
 // those slices back first, so an unused slice never refuses a call. It leaves the others
 // alone: what they hold has room reserved that this call does not need.
+//
+//nolint:cyclop,gocognit,gocyclo // admission steps run in order and restructuring them is a rate limit review
 func (s *Service) countedToDecide(ctx context.Context, tx DBTX, projectID string, meter Meter, amount int64, limits []periodLimit) ([]int64, error) {
 	counts := make([]int64, len(limits))
 	leases, ok := s.store.(leaseStore)

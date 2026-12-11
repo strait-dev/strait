@@ -136,6 +136,7 @@ func parseMatrix(name, path, text string) *Matrix {
 	return m
 }
 
+//nolint:gocognit // line parser of one document format, one case per shape
 func (m *Matrix) splitSections(text string) {
 	scanner := bufio.NewScanner(strings.NewReader(text))
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
@@ -304,6 +305,8 @@ func splitStatus(cell string) (mark, note string) {
 
 // parseCites reads the Test cell: locations separated by semicolons, each
 // `path:line (layer)` or `planned: path (layer)`.
+//
+//nolint:cyclop,gocognit,gocyclo // line parser of one document format, one case per shape
 func parseCites(cell string) []Cite {
 	cell = strings.ReplaceAll(cell, "`", "")
 	var out []Cite
@@ -375,6 +378,7 @@ func (m *Matrix) parseQuestions() {
 	}
 }
 
+//nolint:cyclop,gocognit,gocyclo // line parser of one document format, one case per shape
 func (m *Matrix) parseSummary() {
 	sec := m.section("summary")
 	if sec == nil {

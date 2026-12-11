@@ -94,6 +94,8 @@ func validateStripeV1(secret string, body []byte, headerValue string) error {
 const stripeV1ToleranceSecs = 300
 
 // validateStripeV1At is validateStripeV1 against an explicit verifier clock.
+//
+//nolint:cyclop,gocognit,gocyclo // signature verification stays on one ordered path
 func validateStripeV1At(now time.Time, secret string, body []byte, headerValue string) error {
 	var ts string
 	var firstSignature string

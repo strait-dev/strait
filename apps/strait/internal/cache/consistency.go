@@ -148,7 +148,7 @@ func (t *Tier[K, V]) StrongInvalidate(
 	return t.InvalidateThrough(ctx, key, bus, policy.Namespace, busKey, barrier.Version)
 }
 
-//nolint:gocyclo,cyclop // Keep the consistency decisions in one ordered path.
+//nolint:cyclop,gocognit,gocyclo // the consistency decisions stay in one ordered path
 func (t *Tier[K, V]) loadVersionedThroughL2(
 	ctx context.Context,
 	key K,

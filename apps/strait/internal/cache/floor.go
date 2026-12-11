@@ -22,6 +22,7 @@ type floor struct {
 	until   time.Time
 }
 
+//nolint:gocognit // eviction and the raise happen under one lock
 func (s *floorSet[K]) raise(key K, version int64, ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

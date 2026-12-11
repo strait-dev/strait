@@ -57,6 +57,8 @@ var sqlStatementRe = regexp.MustCompile(`(?is)^\s*(select\s.+\sfrom\s|insert\s+i
 
 // scan parses the Go files under the cmd and internal directories of root,
 // keyed by slash separated path relative to root. Exempt files are skipped.
+//
+//nolint:cyclop,gocognit,gocyclo // one directory walk with its filters
 func scan(root string) (map[string]source, error) {
 	out := map[string]source{}
 	fset := token.NewFileSet()
@@ -134,6 +136,8 @@ func parseSource(fset *token.FileSet, path, rel string) (source, error) {
 // allow-list do not permit, every allow-list entry that no longer matches an
 // import, and every SQL statement in cmd/strait. It does not read the
 // configuration file; see CheckConfig.
+//
+//nolint:cyclop,gocognit,gocyclo // one finding per way an import or the list can be wrong
 func Check(root string, units []Unit, edges []Edge) ([]Finding, error) {
 	sources, err := scan(root)
 	if err != nil {

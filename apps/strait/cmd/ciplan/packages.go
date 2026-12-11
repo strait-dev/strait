@@ -142,6 +142,8 @@ var readers = []struct {
 // affected is the packages with unit tests that a change can break: those the
 // changed files belong to, everything that imports them, everything whose tests
 // import any of those, and the packages whose tests read the changed files.
+//
+//nolint:cyclop,gocognit,gocyclo // one closure computation over the package graph
 func (g graph) affected(changed []string) []string {
 	byDir := make(map[string]string)
 	for _, p := range slices.Concat(g.tagged, g.plain) {

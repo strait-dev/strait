@@ -101,6 +101,8 @@ func (b *Bus) PublishUpdate(ctx context.Context, namespace, key string, version 
 // Run applies the invalidations of other nodes until ctx ends. It subscribes
 // again whenever it has no subscription, and drops the local caches each time
 // messages may have been lost.
+//
+//nolint:gocognit // the subscribe loop and its backoff share one state
 func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 	if !b.canSubscribe(registry) {
 		<-ctx.Done()
@@ -196,6 +198,7 @@ func jsonStringExtraBytes(value string) int {
 	return extra
 }
 
+//nolint:gocognit // one escape per character class
 func appendBusJSONString(out []byte, value string) []byte {
 	const hex = "0123456789abcdef"
 

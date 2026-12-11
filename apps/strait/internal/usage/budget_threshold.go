@@ -133,6 +133,8 @@ func NewThresholdNotifier(rdb redis.Cmdable, sink ThresholdSink, logger *slog.Lo
 // Crossings are evaluated against the current value, and only the highest
 // crossed bucket is reported so a counter racing past 80 to 100 produces the
 // most actionable signal, not three. Limits of zero or below are no-ops.
+//
+//nolint:cyclop,gocyclo // claim, deliver and release of one notification, in order
 func (n *ThresholdNotifier) Emit(ctx context.Context, projectID, metric, period string, current, limit int64) {
 	if n == nil || projectID == "" || metric == "" || period == "" {
 		return
