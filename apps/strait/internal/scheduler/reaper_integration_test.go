@@ -580,7 +580,7 @@ func (m *intMockWorkflowCallback) OnJobRunTerminal(ctx context.Context, run *dom
 }
 
 func (m *intMockWorkflowCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
-	var errs []error
+	errs := make([]error, 0, len(runs))
 	for _, run := range runs {
 		errs = append(errs, m.OnJobRunTerminal(ctx, run))
 	}
