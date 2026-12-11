@@ -75,6 +75,8 @@ func (q *Queries) secretEncryptor() (*crypto.KeyRotator, error) {
 
 // decryptSecretWithFallback tries the HKDF-derived key first, then falls back
 // to old primary keys and legacy SHA-256 derivation for pre-migration secrets.
+//
+//nolint:gocognit // The keys are tried in one fixed order, which has to read as one list.
 func (q *Queries) decryptSecretWithFallback(ciphertext string) (string, error) {
 	var firstErr error
 	for i, candidate := range q.secretEncryptionKeyCandidates() {

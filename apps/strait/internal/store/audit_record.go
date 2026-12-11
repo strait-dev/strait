@@ -421,6 +421,8 @@ var ErrRecordEntryExists = errors.New("record entry already exists")
 // prepareRecordEntry does what an append can do before it locks anything: it
 // checks the ids and makes the data safe to store. DataHash is set here only when
 // the data was truncated.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One check or default per field of an entry, before any lock.
 func (q *Queries) prepareRecordEntry(ev *domain.AuditEvent) (recordEntry, error) {
 	if ev == nil {
 		return recordEntry{}, errors.New("event is nil")
@@ -499,6 +501,8 @@ func (q *Queries) appendRecordEntries(ctx context.Context, events []*domain.Audi
 // appendRecordEntriesAnnounced is appendRecordEntries with a choice of whether the
 // append writes its record.appended events. Only a caller that hands the stored
 // entries to the log drain itself may leave them out.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One transaction whose chain locks, hashes and inserts must stay in this order.
 func (q *Queries) appendRecordEntriesAnnounced(ctx context.Context, events []*domain.AuditEvent, announce bool) error {
 	if len(events) == 0 {
 		return nil

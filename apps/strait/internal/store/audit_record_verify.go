@@ -145,6 +145,8 @@ type recordTail struct {
 // verifyRecordChain checks the chain from its newest retention anchor, or from
 // the start, to the head. A database or key failure is returned as an error; the
 // result says the chain is invalid only when the rows themselves are wrong.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx,nestif // The verifier walks one chain; its checks share the walk state and have to read in order.
 func (q *Queries) verifyRecordChain(ctx context.Context, projectID string) (*domain.AuditChainVerification, recordTail, error) {
 	if q.auditSigningKey == nil {
 		return nil, recordTail{}, errors.New("audit signing key is not configured")

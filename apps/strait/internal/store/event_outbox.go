@@ -591,6 +591,8 @@ const outboxKeeps = `(published_at IS NULL AND failed_at IS NULL)
 // no row that must be kept, and clears the same rows out of the default
 // partition. Events given up on are kept until failedBefore passes them. It
 // returns the number of partitions dropped.
+//
+//nolint:cyclop,gocognit,gocyclo // One partition at a time under its lock: check, then drop.
 func (q *Queries) PruneOutbox(ctx context.Context, system SystemScope, doneBefore, failedBefore time.Time) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PruneOutbox")
 	defer span.End()

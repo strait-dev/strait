@@ -18,6 +18,7 @@ import (
 
 const defaultJobQueueName = "default"
 
+//nolint:maintidx // One insert with a parameter per column.
 func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 	q = q.forRecord(ctx, job.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJob")
@@ -316,6 +317,8 @@ func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cu
 // UpdateJob writes the job of the scope that has the version job was read at.
 // A scope bound to an environment cannot move the job out of it. It returns
 // ErrJobVersionConflict when the scope has no such job at that version.
+//
+//nolint:maintidx // One versioned update with a parameter per column.
 func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.Job) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJob")
 	defer span.End()

@@ -256,6 +256,7 @@ func (q *Queries) UpsertRunOutput(ctx context.Context, output *domain.RunOutput)
 	return nil
 }
 
+//nolint:maintidx // One statement that checks the run and upserts the output.
 func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, scope ProjectScope, output *domain.RunOutput, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertRunOutputForActiveRun")
 	defer span.End()

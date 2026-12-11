@@ -473,6 +473,8 @@ type runMoveJSON struct {
 }
 
 // moveRunRound moves rows that each name another run, and sets the result of the refused ones.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One batched move; the refused rows are answered from the same results.
 func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results []error) error {
 	n := len(rows)
 	input := make([]runMoveJSON, n)
@@ -578,6 +580,8 @@ type runPosition struct {
 }
 
 // answerRefusedMoves tells a repeat of a move that happened from a move that lost its run.
+//
+//nolint:cyclop,gocyclo,maintidx // One read that classifies every refused row of the batch.
 func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, results []error) error {
 	ids := lo.Map(refused, func(row runMoveRow, _ int) string { return row.move.RunID })
 	cursor, err := q.db.Query(ctx,

@@ -102,6 +102,8 @@ const materializedAfterHours = 24
 
 // GetPerformanceAnalyticsScoped reports how the project's runs performed over the period. A
 // soft-deleted project reports none.
+//
+//nolint:maintidx // Three report queries, each with its own scan.
 func (q *Queries) GetPerformanceAnalyticsScoped(ctx context.Context, scope ProjectScope, periodHours int) (*PerformanceAnalytics, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPerformanceAnalyticsScoped")
 	defer span.End()
@@ -233,6 +235,8 @@ func (q *Queries) GetPerformanceAnalyticsScoped(ctx context.Context, scope Proje
 }
 
 // getPerformanceAnalyticsMaterialized uses the pre-aggregated job_stats_hourly table.
+//
+//nolint:maintidx // Three report queries, each with its own scan.
 func (q *Queries) getPerformanceAnalyticsMaterialized(ctx context.Context, projectID string, periodHours int) (*PerformanceAnalytics, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPerformanceAnalyticsMaterialized")
 	defer span.End()

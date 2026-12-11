@@ -15,6 +15,7 @@ func workflowVersionSnapshotID(workflowID string, version int) string {
 	return fmt.Sprintf("%s:v%d", workflowID, version)
 }
 
+//nolint:maintidx // The version row and its steps are written together.
 func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowVersionSnapshot")
 	defer span.End()

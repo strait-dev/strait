@@ -124,6 +124,8 @@ var ErrInvalidAuditDeadletterCursor = errors.New("invalid cursor")
 // queued_at|id cursor so rows sharing the same queued_at timestamp cannot be
 // skipped between pages. For compatibility with older clients, a bare
 // RFC3339Nano cursor is still accepted and behaves as queued_at-only.
+//
+//nolint:maintidx // The filtered statement and one destination per column.
 func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projectID string, limit int, cursor string) (events []domain.AuditEvent, ids, cursors []string, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAuditEventsDeadletterByProject")
 	defer span.End()
@@ -288,6 +290,7 @@ func (q *Queries) ReplayAuditEventDeadletter(ctx context.Context, id, projectID,
 	return ev, true, nil
 }
 
+//nolint:maintidx // Read, append, mark and delete one dead letter in one transaction.
 func (q *Queries) replayAuditEventDeadletterTx(ctx context.Context, tx pgx.Tx, id, projectID, newEventID string) (*domain.AuditEvent, bool, error) {
 	txq := q.withDB(tx)
 	var ev domain.AuditEvent
@@ -642,6 +645,7 @@ func (q *Queries) DeleteAuditDeadletterOlderThanWithAudit(ctx context.Context, c
 	return dropped, nil
 }
 
+//nolint:maintidx // The batch and the Record entries that account for it share one transaction.
 func (q *Queries) deleteAuditDeadletterOlderThanWithAuditTx(ctx context.Context, tx pgx.Tx, cutoff time.Time, maxAgeDays int) (map[string]int64, error) {
 	const batchLimit = 1000
 	// The oldest rows are read without a lock, locked in key order and checked

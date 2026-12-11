@@ -149,6 +149,8 @@ func (q *Queries) DeleteProjectRole(ctx context.Context, scope ProjectScope, id 
 
 // UpdateProjectRole changes a custom role of the scope's project. It is
 // ErrLastAdmin when that would leave the project with no admin.
+//
+//nolint:gocognit // The role checks, then one update that keeps at least one admin.
 func (q *Queries) UpdateProjectRole(ctx context.Context, scope ProjectScope, role *domain.ProjectRole) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateProjectRole")
 	defer span.End()
@@ -616,6 +618,7 @@ func (q *Queries) DeleteTagPolicy(ctx context.Context, projectID, id string) (de
 	return deletedProjectID, userID, nil
 }
 
+//nolint:cyclop,gocognit,gocyclo // One query and the match of its policies against the tags.
 func (q *Queries) GetTagPolicyActionsScoped(ctx context.Context, scope ProjectScope, resourceType, userID string, tags map[string]string) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetTagPolicyActionsScoped")
 	defer span.End()

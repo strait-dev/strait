@@ -106,6 +106,8 @@ func (q *Queries) CreateProject(ctx context.Context, project *domain.Project) er
 // within domain.ProjectReviveWindow is brought back instead, and project then
 // holds its id. admit runs under the organization's creation lock; its error
 // aborts the create.
+//
+//nolint:gocognit // One transaction that creates the project and everything it starts with.
 func (q *Queries) ProvisionProject(ctx context.Context, project *domain.Project, admit func(ctx context.Context) error) (revived bool, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ProvisionProject")
 	defer span.End()

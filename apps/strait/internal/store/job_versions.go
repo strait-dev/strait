@@ -90,6 +90,8 @@ func (q *Queries) GetJobAtVersionScoped(ctx context.Context, scope ProjectScope,
 }
 
 // getJobAtVersion reads a job as it was at a version. A projectID holds the job to that project.
+//
+//nolint:maintidx // One statement that lists every versioned column.
 func (q *Queries) getJobAtVersion(ctx context.Context, jobID string, version int, projectID string) (*domain.Job, error) {
 	args := sqlArgs{jobID, version}
 	query := `

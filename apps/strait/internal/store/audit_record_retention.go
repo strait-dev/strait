@@ -90,6 +90,8 @@ type RecordTrim struct {
 // an audit.retention_trimmed entry, so the surviving chain still verifies and
 // shows that a trim happened. The database refuses to remove an entry younger
 // than one year.
+//
+//nolint:gocognit,maintidx // One transaction: pick the prefix, write its anchor and delete it.
 func (q *Queries) TrimRecordChain(ctx context.Context, chain RecordChain, cutoff time.Time) (RecordTrim, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TrimRecordChain")
 	defer span.End()

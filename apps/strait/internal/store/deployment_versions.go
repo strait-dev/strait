@@ -78,6 +78,7 @@ func scanDeploymentVersion(scanner dbscan.Scanner) (*domain.DeploymentVersion, e
 	return &deployment, nil
 }
 
+//nolint:maintidx // One insert, its parameters and its error mapping.
 func (q *Queries) CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error {
 	q = q.forRecord(ctx, deployment.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateDeploymentVersion")
@@ -275,6 +276,7 @@ func (q *Queries) RollbackDeploymentVersionScoped(ctx context.Context, scope Ten
 	return q.promoteDeploymentVersion(ctx, scope, deploymentID, environment, updatedBy, true)
 }
 
+//nolint:gocognit,maintidx // One transaction that retires the active version and promotes the new one.
 func (q *Queries) promoteDeploymentVersion(ctx context.Context, scope TenantScope, deploymentID, environment, updatedBy string, rollback bool) (*domain.DeploymentVersion, error) {
 	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {

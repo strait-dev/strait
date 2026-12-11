@@ -94,6 +94,8 @@ func (q *Queries) UpsertEndpointHealthScore(ctx context.Context, score *domain.E
 // writes. Parameters: successVal/timeoutVal/errorVal/latencyVal are the raw signal values
 // (0.0 or 1.0), alpha is the EWMA smoothing factor, and the weight parameters
 // control how each component contributes to the composite score.
+//
+//nolint:maintidx // One upsert that computes the scores in SQL.
 func (q *Queries) AtomicRecordHealthResult(
 	ctx context.Context,
 	endpointURL string,

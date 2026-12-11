@@ -50,6 +50,8 @@ const environmentColumns = `id::text, project_id::text, name, slug, parent_envir
 
 // CreateEnvironment adds an environment to the scope's project. A caller bound
 // to one environment cannot make another, so it takes a ProjectScope.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One insert with the checks and defaults of its columns.
 func (q *Queries) CreateEnvironment(ctx context.Context, scope ProjectScope, env *domain.Environment) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateEnvironment")
 	defer span.End()
@@ -341,6 +343,8 @@ func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit
 
 // UpdateEnvironment writes env's name, slug, parent, and key ARN. A non-nil
 // env.Variables replaces the environment's variables; nil leaves them.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One write of the row and, when given, of its variables.
 func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env *domain.Environment) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateEnvironment")
 	defer span.End()

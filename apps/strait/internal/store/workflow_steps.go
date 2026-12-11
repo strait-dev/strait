@@ -14,6 +14,7 @@ import (
 	"strait/internal/domain"
 )
 
+//nolint:maintidx // One insert with a parameter per column.
 func (q *Queries) CreateWorkflowStep(ctx context.Context, step *domain.WorkflowStep) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowStep")
 	defer span.End()
@@ -216,6 +217,7 @@ func (q *Queries) DeleteStepsByWorkflow(ctx context.Context, workflowID string) 
 	return nil
 }
 
+//nolint:maintidx // One variable and one destination per column of the row.
 func scanWorkflowStep(scanner scanTarget) (*domain.WorkflowStep, error) {
 	var step domain.WorkflowStep
 	var jobID *string

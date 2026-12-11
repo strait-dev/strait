@@ -169,6 +169,8 @@ func (q *Queries) takeSchedules(ctx context.Context, query string, args ...any) 
 
 // attachScheduleDefinitions reads the jobs and workflows of the schedules, one
 // statement each.
+//
+//nolint:gocognit // The same read and attach, once for jobs and once for workflows.
 func (q *Queries) attachScheduleDefinitions(ctx context.Context, schedules []Schedule) error {
 	var jobIDs, workflowIDs []string
 	for _, s := range schedules {

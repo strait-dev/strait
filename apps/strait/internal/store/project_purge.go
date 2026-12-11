@@ -52,6 +52,8 @@ func (q *Queries) ListPurgeableProjects(ctx context.Context, system SystemScope,
 // PurgeProjectBatch deletes up to about limit rows of one project soft-deleted at
 // or before deletedBefore, in one transaction. The first batch marks the project
 // so that it can no longer be revived.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One transaction that deletes in foreign key order.
 func (q *Queries) PurgeProjectBatch(ctx context.Context, scope ProjectScope, deletedBefore time.Time, limit int) (PurgeBatch, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PurgeProjectBatch")
 	defer span.End()
@@ -193,6 +195,8 @@ func purgeExec(table, query string) purgeStep {
 
 // purgeUntilEmpty repeats steps whose rows free one another, such as a tree
 // deleted leaf first, until a whole round deletes nothing.
+//
+//nolint:gocognit // Two nested loops: rounds of steps until a round deletes nothing.
 func purgeUntilEmpty(steps ...purgeStep) purgeStep {
 	return func(ctx context.Context, q *Queries, projectID string, limit int64) (int64, bool, error) {
 		var total int64

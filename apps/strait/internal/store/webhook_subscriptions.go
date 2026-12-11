@@ -94,6 +94,7 @@ func (q *Queries) CreateWebhookSubscriptionWithLimits(ctx context.Context, sub *
 	})
 }
 
+//nolint:cyclop,gocognit,gocyclo // Take both limit locks, then check both counts, in this order.
 func (q *Queries) createWebhookSubscriptionWithLimitsLocked(ctx context.Context, sub *domain.WebhookSubscription, orgID string, maxEndpoints, maxProjectSubscriptions int) error {
 	if maxEndpoints < 0 && maxProjectSubscriptions < 0 {
 		return q.CreateWebhookSubscription(ctx, sub)

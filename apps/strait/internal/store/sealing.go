@@ -94,6 +94,8 @@ func (q *Queries) openValue(ctx context.Context, projectID, environmentID string
 // environment at the same position, in one batch per environment. The values
 // come back in order. On failure none do, and failed is the position of the
 // value at fault, or -1 when no single value is.
+//
+//nolint:cyclop,gocognit,gocyclo // Group by environment, open each batch, put the values back in order.
 func (q *Queries) openEnvironmentValues(
 	ctx context.Context, projectID string, environmentIDs []string, sealed []domain.SealedValue,
 ) (values []crypto.Secret, failed int, err error) {

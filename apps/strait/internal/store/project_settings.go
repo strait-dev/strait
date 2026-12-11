@@ -115,6 +115,7 @@ func (q *Queries) UpdateProjectSettings(ctx context.Context, scope ProjectScope,
 	})
 }
 
+//nolint:maintidx // One upsert with a parameter per setting.
 func (q *Queries) writeProjectSettings(ctx context.Context, scope ProjectScope, patch domain.ProjectSettingsPatch) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateProjectSettings")
 	defer span.End()
@@ -206,6 +207,8 @@ func (q *Queries) GetRecordRetention(ctx context.Context, scope ProjectScope) (d
 
 // GetProjectQuota returns the project's limits and schedule settings, or nil
 // when the project has changed none.
+//
+//nolint:cyclop,gocyclo,maintidx // One statement and one field per setting.
 func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetProjectQuota")
 	defer span.End()

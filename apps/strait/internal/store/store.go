@@ -675,6 +675,8 @@ func (q *Queries) ReleaseAdvisoryLock(ctx context.Context, lockID int64) error {
 // its session and cancels fn's context when a ping fails, returning
 // ErrLockSessionLost; and the server ends a session that sent nothing for the
 // lease, which frees the lock.
+//
+//nolint:maintidx // One pinned connection: lock, run, unlock and release must stay together.
 func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func(context.Context) error) (acquired bool, err error) {
 	if q == nil {
 		return false, errors.New("run with advisory lock: queries is nil")

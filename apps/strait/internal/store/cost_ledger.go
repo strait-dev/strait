@@ -198,6 +198,8 @@ func (q *Queries) SettleCost(ctx context.Context, scope ProjectScope, charge dom
 // caller that decides on the budgets would make next, and it is part of the batch so that the
 // meter rows the charge locked are not held across a round trip of their own. A budget without
 // a counter for its window is absent from the map, and nothing is read when windows is empty.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One batched round trip: the charge and the counter read are queued together.
 func (q *Queries) SettleCostCounted(ctx context.Context, scope ProjectScope, charge domain.CostCharge,
 	windows []domain.CostBudgetWindow,
 ) (settled bool, uses map[string]domain.CostUse, err error) {

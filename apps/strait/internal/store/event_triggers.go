@@ -376,6 +376,8 @@ func (q *Queries) SetEventTriggerSentBy(ctx context.Context, scope TenantScope, 
 // ListEventTriggersByProjectScoped returns the event triggers of the project, optionally filtered by
 // status, workflow run ID, and/or source type. A scope of one environment lists the triggers of that
 // environment only, and a soft-deleted project lists none.
+//
+//nolint:maintidx // One filtered list statement and its rows.
 func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByProjectScoped")
 	defer span.End()
@@ -826,6 +828,8 @@ func (e *RunNotWaitingError) Unwrap() error { return ErrRunConflict }
 // ErrEventTriggerConflict when the wait has closed, ErrStepNotWaiting when the step or its workflow
 // run has finished, or ErrStepAwaitsApproval for a step an approval has not let through: approving
 // takes a permission and an identity that sending an event does not.
+//
+//nolint:gocognit // One transaction under the workflow run row lock.
 func (q *Queries) ReceiveEventAndCompleteStep(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReceiveEventAndCompleteStep")
 	defer span.End()
@@ -894,6 +898,8 @@ type EventStepWait struct {
 // not let through is left alone: it is not in the result, and the others are received. The result
 // lists the waits it received, in the order of waits. It runs on one transaction, so the caller
 // that also advances the steps commits or rolls back both.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One transaction under the workflow run row locks, for a whole batch.
 func (q *Queries) ReceiveEventsAndCompleteSteps(
 	ctx context.Context,
 	scope TenantScope,

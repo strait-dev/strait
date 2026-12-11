@@ -18,6 +18,8 @@ import (
 // GetOrCreateWorkflowSnapshot returns an existing snapshot for the given
 // (workflowID, versionID) pair, or creates a new one by serializing the
 // current workflow metadata and steps.
+//
+//nolint:maintidx // Build, dedupe and upsert one snapshot.
 func (q *Queries) GetOrCreateWorkflowSnapshot(
 	ctx context.Context,
 	wf *domain.Workflow,

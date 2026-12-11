@@ -426,6 +426,8 @@ func (q *Queries) UpdateStepRunStatusScoped(ctx context.Context, scope ProjectSc
 
 // updateStepRunStatus moves a step run. A projectID holds it to a workflow run of that live
 // project, in the statement itself; "" is the engine's own call by id.
+//
+//nolint:maintidx // One fenced move built clause by clause.
 func (q *Queries) updateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any, projectID string) error {
 	//nolint:goconst // SEC-066 reads the allowlist keys as literals.
 	allowedColumns := map[string]struct{}{
@@ -509,6 +511,7 @@ func (q *Queries) updateStepRunStatus(ctx context.Context, id string, status dom
 	return nil
 }
 
+//nolint:maintidx // One fenced move built clause by clause.
 func (q *Queries) UpdateStepRunStatusFrom(ctx context.Context, id string, from, to domain.StepRunStatus, fields map[string]any) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateStepRunStatusFrom")
 	defer span.End()

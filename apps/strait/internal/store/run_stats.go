@@ -162,6 +162,8 @@ func jobStatsDeltas(samples []JobRunSample, now time.Time) []jobStatsDelta {
 // FoldJobRunStats adds finished runs to the rollup and removes the expired rows
 // of the jobs it adds to, in one statement. It is not idempotent: the caller
 // commits it with whatever records that these runs were counted.
+//
+//nolint:maintidx // One fold statement and its array parameters.
 func (q *Queries) FoldJobRunStats(ctx context.Context, system SystemScope, samples []JobRunSample) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FoldJobRunStats")
 	defer span.End()

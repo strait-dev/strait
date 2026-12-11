@@ -147,6 +147,8 @@ func (q *Queries) DropPartitionWithTimeout(ctx context.Context, partition string
 // known history partition in one transaction. This avoids the TOCTOU race
 // where a writer inserts into a partition between a separate COUNT(*) and
 // DROP TABLE.
+//
+//nolint:cyclop,gocyclo,maintidx // Lock, verify, count and drop have to share one transaction.
 func (q *Queries) DropPartitionIfEmptyWithTimeout(ctx context.Context, partition string, timeout time.Duration) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DropPartitionIfEmptyWithTimeout")
 	defer span.End()

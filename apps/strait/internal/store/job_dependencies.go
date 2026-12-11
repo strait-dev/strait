@@ -328,6 +328,7 @@ func (q *Queries) listWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, 
 	return runs, nil
 }
 
+//nolint:cyclop,gocognit,gocyclo // One decision per dependency condition, in one place.
 func (q *Queries) AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AreJobDependenciesSatisfied")
 	defer span.End()

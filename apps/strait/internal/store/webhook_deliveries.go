@@ -224,6 +224,8 @@ func (q *Queries) UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 // hosts holding none, one each. A host with a long backlog does not crowd out
 // the others: when the oldest rows cannot fill the claim, it walks a bounded
 // number of hosts from claim.Start and reads the head of each.
+//
+//nolint:maintidx // One claim statement with its per-host limits.
 func (q *Queries) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimDueWebhookDeliveries")
 	defer span.End()

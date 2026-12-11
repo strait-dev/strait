@@ -195,6 +195,8 @@ func runStateSets(args *sqlArgs, to domain.RunStateName, fields map[string]any) 
 
 // moveRun applies one compare-and-set move. It reports false when the run is not in the state,
 // attempt or claim the caller saw.
+//
+//nolint:maintidx // One compare-and-set statement built clause by clause.
 func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt *int, within *runTenant) (bool, error) {
 	var args sqlArgs
 	idArg := args.add(id)

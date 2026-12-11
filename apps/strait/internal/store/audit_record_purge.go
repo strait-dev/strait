@@ -52,6 +52,8 @@ func (q *Queries) ListPurgedRecordChains(ctx context.Context, system SystemScope
 // the seq and hash the chain ended at. The database refuses a project that has
 // not finished its purge, and any role but strait_purge or the tables' owner, so
 // this runs on a Queries of its own.
+//
+//nolint:gocognit,maintidx // One transaction: the last batch also removes the rest of the Record.
 func (q *Queries) PurgeRecordBatch(ctx context.Context, scope ProjectScope, limit int) (PurgeBatch, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PurgeRecordBatch")
 	defer span.End()

@@ -27,6 +27,7 @@ const cronFireRunIndex = "idx_workflow_runs_cron_fire_key"
 // starts.
 const chainSourceRunIndex = "idx_workflow_runs_chain_source"
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // One insert with the defaults and encodings of its columns.
 func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error {
 	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRun")
@@ -346,6 +347,8 @@ func (q *Queries) UpdateWorkflowRunStatusScoped(ctx context.Context, scope Proje
 
 // updateWorkflowRunStatus moves a workflow run. A projectID holds the move to that live project,
 // in the statement itself; "" is the engine's own call by id.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx,nestif // One fenced move and the reasons it can match no row.
 func (q *Queries) updateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any, projectID string) error {
 	if err := domain.ValidateWorkflowTransition(from, to); err != nil {
 		return fmt.Errorf("invalid workflow status transition: %w", err)
@@ -637,6 +640,8 @@ func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 // domain.ErrWorkflowRunLimit when the workflow already has that many running:
 // the count and the insert are made under one lock, so two callers cannot both
 // take the last place.
+//
+//nolint:cyclop,gocognit,gocyclo // One transaction: the run limit, the run and its step runs.
 func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time, maxRunning int) error {
 	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRunBootstrap")

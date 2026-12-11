@@ -325,6 +325,8 @@ func (q *Queries) OldestClaimableOutboxAge(ctx context.Context) (time.Duration, 
 // ListQuarantinedOutbox returns terminal outbox rows ordered by newest
 // consumed_at/id first. Callers pass the previous page's last
 // (consumed_at, id) tuple as the cursor to continue pagination.
+//
+//nolint:maintidx // One keyset list statement and one destination per column.
 func (q *Queries) ListQuarantinedOutbox(
 	ctx context.Context,
 	projectID string,
@@ -448,6 +450,8 @@ type outboxRowState struct {
 
 // RetryQuarantinedOutbox clones a quarantined row into a fresh, claimable
 // outbox row while preserving the original row as immutable audit history.
+//
+//nolint:gocognit,maintidx // One transaction that reads the quarantined row and clones it.
 func (q *Queries) RetryQuarantinedOutbox(ctx context.Context, projectID, id string) (*OutboxRow, error) {
 	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RetryQuarantinedOutbox")

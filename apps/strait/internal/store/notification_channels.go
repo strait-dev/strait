@@ -414,6 +414,7 @@ func scanNotificationDelivery(scanner scanTarget, includeClaimFields bool) (*dom
 	return &d, nil
 }
 
+//nolint:maintidx // One claim statement and its rows.
 func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, limit int, leaseDuration time.Duration) ([]domain.NotificationDelivery, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimPendingNotificationDeliveries")
 	defer span.End()

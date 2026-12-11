@@ -70,6 +70,8 @@ type poolShare struct {
 }
 
 // PlanPools splits DB_MAX_CONNS between the paths the mode of cfg runs.
+//
+//nolint:maintidx // One table of pool sizes by mode.
 func PlanPools(cfg *config.Config) PoolPlan {
 	if cfg.DBMaxConns < config.DBMinConnsForPoolSplit {
 		return PoolPlan{

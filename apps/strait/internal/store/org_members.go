@@ -70,6 +70,8 @@ func (q *Queries) RemoveOrgMember(ctx context.Context, org OrgScope, userID stri
 // one transaction: it adds, changes roles, and removes everyone else as
 // RemoveOrgMember does. It returns the users it removed. Applying the same list
 // again changes nothing.
+//
+//nolint:gocognit // One transaction that makes the member list match.
 func (q *Queries) SyncOrgMembers(ctx context.Context, org OrgScope, members []domain.OrgMember) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SyncOrgMembers")
 	defer span.End()

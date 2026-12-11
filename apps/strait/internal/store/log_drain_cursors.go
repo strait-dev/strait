@@ -75,6 +75,8 @@ func (q *Queries) CreateOutboxLogDrainRuns(ctx context.Context, system SystemSco
 // read is left out and named in the error, beside the claims of the others.
 // A claim waits for a relay pass that holds the drain's cursor row, which lasts
 // one batch.
+//
+//nolint:maintidx // One claim statement and one destination per column.
 func (q *Queries) ClaimLogDrains(
 	ctx context.Context, system SystemScope, limit, batchRuns int, lease time.Duration,
 ) ([]domain.LogDrainClaim, error) {
@@ -340,6 +342,8 @@ func (q *Queries) DeferLogDrain(ctx context.Context, claim domain.LogDrainClaim,
 // SweepLogDrainFeed removes up to limit feed rows every drain of their project
 // has passed, and up to limit rows older than retention. It then takes up to
 // limit drains with nothing left to receive off the claim's list.
+//
+//nolint:maintidx // The deletes and cursor repairs of one sweep, in order.
 func (q *Queries) SweepLogDrainFeed(
 	ctx context.Context, system SystemScope, retention time.Duration, limit int,
 ) (sweep domain.LogDrainSweep, err error) {

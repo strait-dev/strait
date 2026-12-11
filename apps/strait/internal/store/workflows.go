@@ -15,6 +15,7 @@ import (
 	"strait/internal/domain"
 )
 
+//nolint:maintidx // One insert with a parameter per column.
 func (q *Queries) CreateWorkflow(ctx context.Context, w *domain.Workflow) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflow")
 	defer span.End()
@@ -204,6 +205,7 @@ func (q *Queries) UpdateWorkflow(ctx context.Context, w *domain.Workflow) error 
 	return q.updateWorkflowLocked(ctx, w)
 }
 
+//nolint:maintidx // One transaction: lock, snapshot the old version, write the new one.
 func (q *Queries) updateWorkflowLocked(ctx context.Context, w *domain.Workflow) error {
 	var locked bool
 	if err := q.db.QueryRow(ctx, `SELECT TRUE FROM workflows WHERE id = $1 FOR UPDATE`, w.ID).Scan(&locked); err != nil {

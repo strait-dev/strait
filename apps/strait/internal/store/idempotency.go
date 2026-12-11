@@ -223,6 +223,7 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 	return "", 0, nil, nil, fmt.Errorf("idempotency acquire: retries exhausted: %w", lastErr)
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // One transaction under an advisory lock: read the key, then take or refuse it.
 func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeginner, advisoryKey int64, projectID, key, requestHash string, expiresAt time.Time) (outcome string, code int, headers http.Header, body []byte, err error) {
 	tx, err := beginner.Begin(ctx)
 	if err != nil {

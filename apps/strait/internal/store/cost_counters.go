@@ -121,6 +121,8 @@ const admissionStatementsBeforeRead = 3
 // a cost that is being recorded changes what the budget has used only by moving a run's
 // reservation into what it spent, so a claim that decides without it counts the reservation
 // that is about to be settled and is never more generous than the settled state would be.
+//
+//nolint:gocognit,maintidx // One batched round trip: the locks, the check and the insert are queued together.
 func (q *Queries) ReserveCostBudgets(ctx context.Context, scope ProjectScope, admission domain.CostAdmission) (domain.CostAdmissionCheck, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReserveCostBudgets")
 	defer span.End()

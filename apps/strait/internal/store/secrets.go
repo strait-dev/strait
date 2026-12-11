@@ -85,6 +85,8 @@ func (q *Queries) secretEnvironmentID(ctx context.Context, projectID, environmen
 
 // CreateJobSecret seals secret.Value and stores it. On return Value is cleared
 // and Environment holds the environment id.
+//
+//nolint:cyclop,gocyclo,maintidx // Seal and insert one secret, with the checks of its owner.
 func (q *Queries) CreateJobSecret(ctx context.Context, scope TenantScope, secret *domain.JobSecret) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJobSecret")
 	defer span.End()
@@ -294,6 +296,8 @@ func (q *Queries) DeleteJobSecret(ctx context.Context, scope TenantScope, id str
 // the job's environment, else of environment, else of the production one. A
 // value that cannot be opened fails the whole call, and so does a deleted
 // project, so a run never starts with some of its secrets missing.
+//
+//nolint:maintidx // One statement, its scan and the opening of the values.
 func (q *Queries) ListJobSecretsByJob(ctx context.Context, scope ProjectScope, jobID, environment string) ([]domain.JobSecret, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobSecretsByJob")
 	defer span.End()

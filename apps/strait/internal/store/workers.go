@@ -528,6 +528,8 @@ var workerTaskFinalizingLease = 5 * time.Minute
 // only the ones still waiting to finalizing (specs/rowclaim). The update adds
 // no checks of its own: the locks last until it ends, and extra conditions
 // push the planner off the primary key.
+//
+//nolint:maintidx // One claim statement and one destination per column.
 func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff time.Time, limit int) ([]domain.WorkerTask, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimRecoverableWorkerTaskResults")
 	defer span.End()

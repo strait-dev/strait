@@ -181,6 +181,8 @@ func (q *Queries) lockStep(ctx context.Context, column, value string) (*domain.W
 // it locks, in id order, the runs of the steps those job runs execute, and then
 // reads the steps, in one round trip. A job run that executes no step is left
 // out of the result.
+//
+//nolint:maintidx // Lock the runs in id order, then read the steps.
 func (q *Queries) LockWorkflowStepsByJobRunIDs(ctx context.Context, jobRunIDs []string) ([]domain.WorkflowRun, []domain.WorkflowStepRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowStepsByJobRunIDs")
 	defer span.End()
@@ -277,6 +279,8 @@ type StepAdvance struct {
 // ResolveStepRuns records the steps as finished, counts each toward its
 // dependents exactly once, and returns what each run can do next. It is one
 // statement for any number of steps. The caller holds the runs' locks.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One statement resolves a whole batch; its parameters and rows stay with it.
 func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (map[string]*StepAdvance, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResolveStepRuns")
 	defer span.End()

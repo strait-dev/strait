@@ -139,6 +139,8 @@ func (q *Queries) ListUsageDaily(ctx context.Context, scope ProjectScope, from, 
 // checks take, so it must not be called inside a caller's transaction. It returns an empty
 // slice when nothing is left to lease, and ErrUsageLeaseBusy when exact checks held the
 // lock too long.
+//
+//nolint:maintidx // One transaction under the admission locks, from reading the room to writing the lease.
 func (q *Queries) GrantUsageLease(ctx context.Context, scope ProjectScope, grant domain.UsageLeaseGrant) (domain.UsageLeaseSlice, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GrantUsageLease")
 	defer span.End()

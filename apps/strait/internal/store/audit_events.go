@@ -80,6 +80,8 @@ func (q *Queries) AppendAuditEventsUnannounced(ctx context.Context, events ...*d
 // withTxInheritKeys in appendRecordEntries) so the bootstrap INSERT and
 // subsequent re-read are atomic with the chain insert. q.db is the tx
 // handle in that context.
+//
+//nolint:maintidx // The cached, stored and bootstrap cases of one key lookup.
 func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID string, epoch int) ([]byte, error) {
 	q = q.boundTo(projectID)
 	if q.secretEncryptionKey == "" {

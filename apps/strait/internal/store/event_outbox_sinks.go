@@ -168,6 +168,8 @@ func (q *Queries) ListOutboxSinkTargets(ctx context.Context, system SystemScope,
 // one whose dedupe key is taken, and one the transaction that changed the run
 // already wrote. The project of a row is read from its run, job or
 // subscription, and is the nil uuid when none is left, which no tenant matches.
+//
+//nolint:maintidx // One bulk insert with an array parameter per column.
 func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system SystemScope, deliveries []OutboxWebhookDelivery) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateOutboxWebhookDeliveries")
 	defer span.End()

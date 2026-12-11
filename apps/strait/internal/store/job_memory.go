@@ -106,6 +106,8 @@ func (q *Queries) UpsertJobMemory(ctx context.Context, scope ProjectScope, mem *
 
 // UpsertJobMemoryWithQuota is UpsertJobMemory held to the size limits, under a
 // per job advisory lock so that concurrent writers cannot pass them together.
+//
+//nolint:gocognit // The quota checks and the write share one advisory lock.
 func (q *Queries) UpsertJobMemoryWithQuota(ctx context.Context, scope ProjectScope, mem *domain.JobMemory, maxPerKey, maxPerJob int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertJobMemoryWithQuota")
 	defer span.End()
@@ -153,6 +155,7 @@ func (q *Queries) UpsertJobMemoryWithQuota(ctx context.Context, scope ProjectSco
 	})
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // The run check, the quota checks and the write share one transaction.
 func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, scope ProjectScope, runID string, mem *domain.JobMemory, maxPerKey, maxPerJob, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertJobMemoryWithQuotaForActiveRun")
 	defer span.End()
