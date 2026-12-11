@@ -70,7 +70,7 @@ const errorTagField = "_tag"
 // not repeat the input.
 func DecodeError(data []byte) (TaggedError, error) {
 	var head struct {
-		Tag string `json:"_tag"`
+		Tag string `json:"_tag"` //nolint:tagliatelle // The _tag key is the wire contract of tagged errors.
 	}
 	if err := json.Unmarshal(data, &head); err != nil {
 		return nil, &UndecodableError{Problem: UndecodableMalformed}

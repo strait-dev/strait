@@ -41,7 +41,7 @@ func TestSecretRedaction(t *testing.T) {
 	t.Parallel()
 	secret := NewSecretString(redactionCanary)
 	type holder struct {
-		Exported Secret
+		Exported Secret `json:"exported"`
 		hidden   Secret
 	}
 	held := holder{Exported: secret, hidden: secret}
@@ -75,7 +75,7 @@ func TestSecretRedaction(t *testing.T) {
 		t.Parallel()
 		encoded, err := json.Marshal(held)
 		require.NoError(t, err)
-		assert.JSONEq(t, `{"Exported":"[redacted]"}`, string(encoded))
+		assert.JSONEq(t, `{"exported":"[redacted]"}`, string(encoded))
 
 		var logged bytes.Buffer
 		for _, logger := range []*slog.Logger{

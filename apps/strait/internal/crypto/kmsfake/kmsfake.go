@@ -188,9 +188,9 @@ func (s *Server) setState(arn string, state keyState) {
 }
 
 type apiRequest struct {
-	KeyID             string            `json:"KeyId"`
-	CiphertextBlob    []byte            `json:"CiphertextBlob"`
-	EncryptionContext map[string]string `json:"EncryptionContext"`
+	KeyID             string            `json:"KeyId"`             //nolint:tagliatelle // AWS KMS wire format.
+	CiphertextBlob    []byte            `json:"CiphertextBlob"`    //nolint:tagliatelle // AWS KMS wire format.
+	EncryptionContext map[string]string `json:"EncryptionContext"` //nolint:tagliatelle // AWS KMS wire format.
 }
 
 type apiError struct {
