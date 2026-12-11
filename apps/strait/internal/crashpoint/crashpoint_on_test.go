@@ -69,15 +69,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func runHelper(t *testing.T, spec string, point Point) (*exec.ExitError, string) {
+func runHelper(t *testing.T, spec string, point Point) (exitErr *exec.ExitError, stderrText string) {
 	t.Helper()
 	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), helperEnv+"="+string(point), EnvVar+"="+spec)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	err := cmd.Run()
-	var exitErr *exec.ExitError
-	if err != nil {
+	if err := cmd.Run(); err != nil {
 		require.ErrorAs(t, err, &exitErr)
 	}
 	return exitErr, stderr.String()
