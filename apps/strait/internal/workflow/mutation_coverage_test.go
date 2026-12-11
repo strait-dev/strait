@@ -123,79 +123,20 @@ func TestMutationCoverage_ConditionBranches(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid regex")
 }
 
-func TestMutationCoverage_JSONScannerBranches(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, 4, skipJSONSpaces([]byte(" \n\r\tvalue"), 0))
-	assert.Equal(t, 1, trimJSONRightSpaces([]byte("x \n\r\t"), 0, 5))
-
-	end, escaped, ok := scanJSONString([]byte(`"a\"b"`), 0)
-	require.True(t, ok)
-	assert.True(t, escaped)
-	assert.Equal(t, len(`"a\"b"`), end)
-
-	_, _, ok = scanJSONString([]byte(`"unterminated`), 0)
-	assert.False(t, ok)
-
-	end, delimiter, ok := scanJSONObjectValue([]byte(`[1,{"b":"c,d"}],"next":1}`), 0)
-	require.True(t, ok)
-	assert.Equal(t, byte(','), delimiter)
-	assert.Equal(t, len(`[1,{"b":"c,d"}]`), end)
-
-	end, delimiter, ok = scanJSONObjectValue([]byte(`"a,b",`), 0)
-	require.True(t, ok)
-	assert.Equal(t, byte(','), delimiter)
-	assert.Equal(t, len(`"a,b"`), end)
-
-	end, delimiter, ok = scanJSONObjectValue([]byte(`"a\"b",`), 0)
-	require.True(t, ok)
-	assert.Equal(t, byte(','), delimiter)
-	assert.Equal(t, len(`"a\"b"`), end)
-
-	end, delimiter, ok = scanJSONObjectValue([]byte(`{"nested":[1,2]}}`), 0)
-	require.True(t, ok)
-	assert.Equal(t, byte('}'), delimiter)
-	assert.Equal(t, len(`{"nested":[1,2]}`), end)
-
-	_, _, ok = scanJSONObjectValue([]byte(`]`), 0)
-	assert.False(t, ok)
-
-	_, _, ok = scanJSONObjectValue([]byte(`{"unterminated":`), 0)
-	assert.False(t, ok)
-}
-
 func TestMutationCoverage_ObjectPayloadMergeBranches(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, `"step"`, string(mergePayloads(nil, json.RawMessage(`"step"`), nil)))
 	assert.Equal(t, `{"step":true}`, string(mergePayloads(json.RawMessage(`"trigger"`), json.RawMessage(`{"step":true}`), nil)))
 
-	fields, hasDuplicates, ok := splitTopLevelJSONObjectFields(json.RawMessage(`{"a":1,"a":2}`))
-	require.True(t, ok)
-	assert.True(t, hasDuplicates)
-	require.Len(t, fields, 2)
-	assert.Equal(t, "a", fields[0].key)
-	assert.Equal(t, "a", fields[1].key)
-
-	_, _, ok = splitTopLevelJSONObjectFields(json.RawMessage(`{"a":1,}`))
-	assert.False(t, ok)
-
-	out, ok := mergeJSONObjectPayloads(
+	assert.JSONEq(t, `{"a":2,"b":2,"parent_outputs":{"p":true}}`, string(mergePayloads(
 		json.RawMessage(`{"a":1,"a":2,"parent_outputs":"old"}`),
 		json.RawMessage(`{"b":1,"b":2}`),
 		json.RawMessage(`{"p":true}`),
-		true,
-	)
-	require.True(t, ok)
-	assert.JSONEq(t, `{"a":2,"b":2,"parent_outputs":{"p":true}}`, string(out))
-
-	_, ok = mergeJSONObjectPayloads(
-		json.RawMessage(`{"a":1}`),
-		json.RawMessage(`{"b":2}`),
-		json.RawMessage(`{invalid}`),
-		true,
-	)
-	assert.False(t, ok)
+	)))
+	// A payload that is not an object, or outputs that are not JSON, leave the step payload whole.
+	assert.Equal(t, `{"a":1,}`, string(mergePayloads(json.RawMessage(`{"b":1}`), json.RawMessage(`{"a":1,}`), nil)))
+	assert.Equal(t, `{"b":2}`, string(mergePayloads(json.RawMessage(`{"a":1}`), json.RawMessage(`{"b":2}`), json.RawMessage(`{invalid}`))))
 }
 
 func TestMutationCoverage_StepOverrideFilteringBranches(t *testing.T) {

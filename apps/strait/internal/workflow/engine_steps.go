@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strconv"
 	"time"
 
 	"strait/internal/domain"
@@ -658,292 +657,44 @@ func mergePayloads(triggerPayload, stepPayload, parentOutputs json.RawMessage) j
 		}
 	}
 
-	return mergeObjectPayloads(triggerPayload, stepPayload, parentOutputs, triggerKind, stepKind, parentBlank, stepBlank)
+	return mergeObjectPayloads(triggerPayload, stepPayload, parentOutputs)
 }
 
-func mergeObjectPayloads(
-	triggerPayload,
-	stepPayload,
-	parentOutputs json.RawMessage,
-	triggerKind,
-	stepKind byte,
-	parentBlank,
-	stepBlank bool,
-) json.RawMessage {
-	if triggerKind == '{' && stepKind == '{' {
-		if out, ok := mergeJSONObjectPayloads(triggerPayload, stepPayload, parentOutputs, !parentBlank); ok {
-			return out
-		}
-	}
-
-	triggerObj, triggerIsObject := decodeJSONObject(triggerPayload)
-	stepObj, stepIsObject := decodeJSONObject(stepPayload)
-
-	if !triggerIsObject || !stepIsObject {
-		if !stepBlank {
+// mergeObjectPayloads lays the step payload over the trigger payload key by key
+// and adds the parent outputs. A value is never decoded, so a number keeps every
+// digit. The keys of the result are sorted. When a payload is not an object, the
+// step payload wins whole, or the trigger payload without one.
+func mergeObjectPayloads(triggerPayload, stepPayload, parentOutputs json.RawMessage) json.RawMessage {
+	whole := func() json.RawMessage {
+		if !isBlankRaw(stepPayload) {
 			return cloneRaw(stepPayload)
 		}
 		return cloneRaw(triggerPayload)
 	}
 
-	merged := make(map[string]any, len(triggerObj)+len(stepObj)+1)
-	maps.Copy(merged, triggerObj)
-	maps.Copy(merged, stepObj)
-
-	if !parentBlank {
-		var parentValue any
-		if err := decodeKeepingNumbers(parentOutputs, &parentValue); err == nil {
-			merged["parent_outputs"] = parentValue
-		} else {
-			merged["parent_outputs"] = parentOutputs
+	merged := make(map[string]json.RawMessage)
+	for _, payload := range []json.RawMessage{triggerPayload, stepPayload} {
+		if isBlankRaw(payload) {
+			continue
 		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(payload, &fields); err != nil || fields == nil {
+			return whole()
+		}
+		maps.Copy(merged, fields)
+	}
+	if !isBlankRaw(parentOutputs) {
+		merged["parent_outputs"] = parentOutputs
 	}
 
-	out, err := json.Marshal(merged)
-	if err != nil {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(merged); err != nil {
 		slog.Warn("mergePayloads: failed to marshal merged payload, falling back", "error", err)
-		if !stepBlank {
-			return cloneRaw(stepPayload)
-		}
-		return cloneRaw(triggerPayload)
+		return whole()
 	}
-
-	return out
-}
-
-type jsonObjectField struct {
-	key string
-	raw []byte
-}
-
-func mergeJSONObjectPayloads(triggerPayload, stepPayload, parentOutputs json.RawMessage, includeParent bool) (json.RawMessage, bool) {
-	triggerFields, triggerHasDuplicates, ok := splitTopLevelJSONObjectFields(triggerPayload)
-	if !ok {
-		return nil, false
-	}
-	stepFields, stepHasDuplicates, ok := splitTopLevelJSONObjectFields(stepPayload)
-	if !ok {
-		return nil, false
-	}
-
-	var parentValue []byte
-	if includeParent {
-		parentValue = bytes.TrimSpace(parentOutputs)
-		if !json.Valid(parentValue) {
-			return nil, false
-		}
-	}
-
-	var lastTriggerField map[string]int
-	if triggerHasDuplicates {
-		lastTriggerField = lastJSONFieldIndexes(triggerFields)
-	}
-	lastStepField := lastJSONFieldIndexes(stepFields)
-
-	outCap := len(triggerPayload) + len(stepPayload) + len(parentValue) + len(`,"parent_outputs":`)
-	out := make([]byte, 0, outCap)
-	out = append(out, '{')
-	hasField := false
-	appendField := func(raw []byte) {
-		if hasField {
-			out = append(out, ',')
-		}
-		out = append(out, raw...)
-		hasField = true
-	}
-
-	for i, field := range triggerFields {
-		if triggerHasDuplicates && lastTriggerField[field.key] != i {
-			continue
-		}
-		if _, overwritten := lastStepField[field.key]; overwritten {
-			continue
-		}
-		if includeParent && field.key == "parent_outputs" {
-			continue
-		}
-		appendField(field.raw)
-	}
-	for i, field := range stepFields {
-		if stepHasDuplicates && lastStepField[field.key] != i {
-			continue
-		}
-		if includeParent && field.key == "parent_outputs" {
-			continue
-		}
-		appendField(field.raw)
-	}
-	if includeParent {
-		if hasField {
-			out = append(out, ',')
-		}
-		out = append(out, `"parent_outputs":`...)
-		out = append(out, parentValue...)
-	}
-	out = append(out, '}')
-
-	return out, true
-}
-
-func lastJSONFieldIndexes(fields []jsonObjectField) map[string]int {
-	indexes := make(map[string]int, len(fields))
-	for i := range fields {
-		indexes[fields[i].key] = i
-	}
-	return indexes
-}
-
-func splitTopLevelJSONObjectFields(payload json.RawMessage) ([]jsonObjectField, bool, bool) {
-	trimmed := bytes.TrimSpace(payload)
-	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' || !json.Valid(trimmed) {
-		return nil, false, false
-	}
-	if len(trimmed) == 2 {
-		return nil, false, true
-	}
-
-	fields := make([]jsonObjectField, 0, 8)
-	hasDuplicates := false
-	i := 1
-	for {
-		i = skipJSONSpaces(trimmed, i)
-		if i >= len(trimmed)-1 {
-			return fields, hasDuplicates, true
-		}
-
-		fieldStart := i
-		if trimmed[i] != '"' {
-			return nil, false, false
-		}
-		keyStart := i
-		keyEnd, escapedKey, ok := scanJSONString(trimmed, i)
-		if !ok {
-			return nil, false, false
-		}
-		var key string
-		if escapedKey {
-			var err error
-			key, err = strconv.Unquote(string(trimmed[keyStart:keyEnd]))
-			if err != nil {
-				return nil, false, false
-			}
-		} else {
-			key = string(trimmed[keyStart+1 : keyEnd-1])
-		}
-		i = skipJSONSpaces(trimmed, keyEnd)
-		if i >= len(trimmed) || trimmed[i] != ':' {
-			return nil, false, false
-		}
-		i++
-
-		valueEnd, delimiter, ok := scanJSONObjectValue(trimmed, i)
-		if !ok {
-			return nil, false, false
-		}
-		fieldEnd := trimJSONRightSpaces(trimmed, fieldStart, valueEnd)
-		for i := range fields {
-			if fields[i].key == key {
-				hasDuplicates = true
-				break
-			}
-		}
-		fields = append(fields, jsonObjectField{
-			key: key,
-			raw: bytes.TrimSpace(trimmed[fieldStart:fieldEnd]),
-		})
-
-		if delimiter == '}' {
-			return fields, hasDuplicates, true
-		}
-		i = valueEnd + 1
-	}
-}
-
-func skipJSONSpaces(in []byte, i int) int {
-	for i < len(in) {
-		switch in[i] {
-		case ' ', '\n', '\r', '\t':
-			i++
-		default:
-			return i
-		}
-	}
-	return i
-}
-
-func trimJSONRightSpaces(in []byte, start, end int) int {
-	for end > start {
-		switch in[end-1] {
-		case ' ', '\n', '\r', '\t':
-			end--
-		default:
-			return end
-		}
-	}
-	return end
-}
-
-func scanJSONString(in []byte, start int) (int, bool, bool) {
-	escaped := false
-	hasEscapedByte := false
-	for i := start + 1; i < len(in); i++ {
-		if escaped {
-			escaped = false
-			continue
-		}
-		if in[i] == '\\' {
-			hasEscapedByte = true
-			escaped = true
-			continue
-		}
-		if in[i] == '"' {
-			return i + 1, hasEscapedByte, true
-		}
-	}
-	return 0, false, false
-}
-
-func scanJSONObjectValue(in []byte, start int) (end int, delimiter byte, ok bool) {
-	depth := 0
-	inString := false
-	escaped := false
-	for i := start; i < len(in); i++ {
-		c := in[i]
-		if inString {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if c == '\\' {
-				escaped = true
-				continue
-			}
-			if c == '"' {
-				inString = false
-			}
-			continue
-		}
-
-		switch c {
-		case '"':
-			inString = true
-		case '{', '[':
-			depth++
-		case '}', ']':
-			if depth == 0 {
-				if c != '}' {
-					return 0, 0, false
-				}
-				return i, c, true
-			}
-			depth--
-		case ',':
-			if depth == 0 {
-				return i, c, true
-			}
-		}
-	}
-	return 0, 0, false
+	return bytes.TrimSuffix(out.Bytes(), []byte{'\n'})
 }
 
 func isBlankRaw(in json.RawMessage) bool {
@@ -960,22 +711,6 @@ func firstNonSpaceByte(in json.RawMessage) byte {
 		}
 	}
 	return 0
-}
-
-func decodeJSONObject(payload json.RawMessage) (map[string]any, bool) {
-	if isBlankRaw(payload) {
-		return map[string]any{}, true
-	}
-
-	var obj map[string]any
-	if err := decodeKeepingNumbers(payload, &obj); err != nil {
-		return nil, false
-	}
-	if obj == nil {
-		return nil, false
-	}
-
-	return obj, true
 }
 
 func cloneRaw(in json.RawMessage) json.RawMessage {

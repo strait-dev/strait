@@ -1116,24 +1116,18 @@ func TestMergePayloads_PIPE049(t *testing.T) {
 	})
 }
 
-func TestJSONScannerEscapedStrings(t *testing.T) {
+func TestMergedPayloadBytes_PIPE227(t *testing.T) {
 	t.Parallel()
 
-	t.Run("string scanner reports escaped bytes", func(t *testing.T) {
-		t.Parallel()
-		end, escaped, ok := scanJSONString([]byte(`"a\"b"`), 0)
-		require.True(t, ok)
-		assert.True(t, escaped)
-		assert.Equal(t, len(`"a\"b"`), end)
-	})
+	got := mergePayloads(
+		json.RawMessage(`{"z": 1, "big": 9007199254740993, "shared": "trigger"}`),
+		json.RawMessage(`{"shared": "<a&b>", "nested": { "n": 1.50 }}`),
+		json.RawMessage(`{"p": [ 1e2 ]}`),
+	)
 
-	t.Run("object value scanner ignores escaped quote in string", func(t *testing.T) {
-		t.Parallel()
-		end, delimiter, ok := scanJSONObjectValue([]byte(`"a\"b",`), 0)
-		require.True(t, ok)
-		assert.Equal(t, len(`"a\"b"`), end)
-		assert.Equal(t, byte(','), delimiter)
-	})
+	assert.Equal(t,
+		`{"big":9007199254740993,"nested":{"n":1.50},"parent_outputs":{"p":[1e2]},"shared":"<a&b>","z":1}`,
+		string(got))
 }
 
 func BenchmarkMergePayloads(b *testing.B) {
