@@ -27,7 +27,7 @@ func (q *Queries) CreateWorkflowRunLabels(ctx context.Context, workflowRunID str
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		fmt.Fprintf(&sb, "($%d, $%d, $%d)", i*labelColumns+1, i*labelColumns+2, i*labelColumns+3) //nolint:mnd // The third column.
+		fmt.Fprintf(&sb, "($%d, $%d, $%d)", i*labelColumns+1, i*labelColumns+2, i*labelColumns+3)
 		args = append(args, workflowRunID, k, v)
 		i++
 	}

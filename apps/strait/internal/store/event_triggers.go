@@ -543,7 +543,7 @@ func (q *Queries) ListReceivedEventTriggersWithStaleSteps(ctx context.Context) (
 	}
 	defer rows.Close()
 
-	triggers := make([]domain.EventTrigger, 0, 4) //nolint:mnd // A capacity hint.
+	triggers := make([]domain.EventTrigger, 0, 4)
 	for rows.Next() {
 		trigger, scanErr := scanEventTrigger(rows)
 		if scanErr != nil {
@@ -927,7 +927,7 @@ func (q *Queries) ReceiveEventsAndCompleteSteps(
 	for i, wait := range waits {
 		triggerIDs[i], stepRunIDs[i] = wait.TriggerID, wait.StepRunID
 	}
-	finished := make([]string, 0, 6) //nolint:mnd // A capacity hint.
+	finished := make([]string, 0, 6)
 	for _, status := range []domain.WorkflowRunStatus{
 		domain.WfStatusCompleted, domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled,
 		domain.WfStatusCompensated, domain.WfStatusCompensationFailed,

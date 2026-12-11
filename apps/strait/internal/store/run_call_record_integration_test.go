@@ -6,11 +6,11 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // The record of a call is the one write between a dispatch's inputs and its

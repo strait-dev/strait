@@ -751,7 +751,7 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 		return true, errors.Join(fnErr, cause)
 	}
 
-	releaseCtx, releaseCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second) //nolint:mnd // The wait for the unlock.
+	releaseCtx, releaseCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer releaseCancel()
 	return true, errors.Join(fnErr, releaseSessionLock(releaseCtx, conn, lockID))
 }
