@@ -147,14 +147,7 @@ func (c *Chain) TriggerWorkflow(
 		DefinitionID: workflowID,
 		Key:          chainKeyPrefix + source,
 	}
-	// The claim commits before the engine starts the run, so that no connection
-	// is held while the engine takes its own.
-	claim := uuid.Must(uuid.NewV7()).String()
-	var heldBy string
-	err := txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) (err error) {
-		heldBy, err = store.ClaimTriggerKey(txCtx, tx, key, claim)
-		return err
-	})
+	claim, heldBy, err := claimChainKey(ctx, txStore, key)
 	if err != nil {
 		return nil, fmt.Errorf("chain workflow: %w", err)
 	}
@@ -179,6 +172,18 @@ func (c *Chain) TriggerWorkflow(
 			"workflow_run_id", run.ID, "source_run_id", source, "error", err)
 	}
 	return run, nil
+}
+
+// claimChainKey claims key for a new claim id and returns the id, and the holder
+// of the key when another start has it. The claim commits before the engine
+// starts the run, so that no connection is held while the engine takes its own.
+func claimChainKey(ctx context.Context, txStore triggerTxStore, key store.TriggerKey) (claim, heldBy string, err error) {
+	claim = uuid.Must(uuid.NewV7()).String()
+	err = txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) (err error) {
+		heldBy, err = store.ClaimTriggerKey(txCtx, tx, key, claim)
+		return err
+	})
+	return claim, heldBy, err
 }
 
 func (c *Chain) fillRun(run *domain.JobRun, job *domain.Job, now time.Time) {

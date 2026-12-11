@@ -109,13 +109,8 @@ func (t *Triggerer) Trigger(ctx context.Context, req TriggerRequest) (TriggerRes
 	if run == nil {
 		return TriggerResult{}, errors.New("trigger run: run is nil")
 	}
-	if req.Job != nil {
-		if req.Job.ProjectID != run.ProjectID {
-			return TriggerResult{}, ErrJobNotFound
-		}
-		if err := CheckJob(req.Job); err != nil {
-			return TriggerResult{}, err
-		}
+	if err := checkTriggerJob(req.Job, run); err != nil {
+		return TriggerResult{}, err
 	}
 	if !req.Deferred {
 		if err := t.CheckDeadLetterLimit(ctx, run.ProjectID, run.JobID); err != nil {
@@ -127,15 +122,7 @@ func (t *Triggerer) Trigger(ctx context.Context, req TriggerRequest) (TriggerRes
 		}
 	}
 
-	var err error
-	switch {
-	case run.Status == domain.RunStateWaiting:
-		err = t.createWaiting(ctx, req)
-	case req.Tx != nil:
-		err = t.queue.EnqueueInTx(ctx, req.Tx, run)
-	default:
-		err = t.queue.Enqueue(ctx, run)
-	}
+	err := t.create(ctx, req)
 	switch {
 	case err == nil:
 		return TriggerResult{Run: run}, nil
@@ -144,6 +131,18 @@ func (t *Triggerer) Trigger(ctx context.Context, req TriggerRequest) (TriggerRes
 	default:
 		return TriggerResult{}, err
 	}
+}
+
+// checkTriggerJob checks the job of a request that names one: it belongs to the
+// run's project and accepts triggers.
+func checkTriggerJob(job *domain.Job, run *domain.JobRun) error {
+	if job == nil {
+		return nil
+	}
+	if job.ProjectID != run.ProjectID {
+		return ErrJobNotFound
+	}
+	return CheckJob(job)
 }
 
 // Existing returns the run that holds a job's idempotency key, or nil. The key
@@ -177,6 +176,19 @@ func (t *Triggerer) CheckDeadLetterLimit(ctx context.Context, projectID, jobID s
 	return nil
 }
 
+// create stores a waiting run, or enqueues the run in the request's transaction
+// when it has one.
+func (t *Triggerer) create(ctx context.Context, req TriggerRequest) error {
+	switch {
+	case req.Run.Status == domain.RunStateWaiting:
+		return t.createWaiting(ctx, req)
+	case req.Tx != nil:
+		return t.queue.EnqueueInTx(ctx, req.Tx, req.Run)
+	default:
+		return t.queue.Enqueue(ctx, req.Run)
+	}
+}
+
 // existingOr returns the run holding the key of run, or fallback when none does.
 func (t *Triggerer) existingOr(ctx context.Context, run *domain.JobRun, fallback error) (TriggerResult, error) {
 	existing, err := t.Existing(ctx, run.JobID, run.IdempotencyKey)
@@ -197,19 +209,8 @@ func (t *Triggerer) createWaiting(ctx context.Context, req TriggerRequest) error
 	}
 	run := req.Run
 	create := func(ctx context.Context, tx store.DBTX) error {
-		if run.IdempotencyKey != "" && tx != nil {
-			heldBy, err := store.ClaimTriggerKey(ctx, tx, store.TriggerKey{
-				ProjectID:    run.ProjectID,
-				Kind:         store.TriggerKeyJob,
-				DefinitionID: run.JobID,
-				Key:          run.IdempotencyKey,
-			}, run.ID)
-			if err != nil {
-				return fmt.Errorf("claim idempotency key: %w", err)
-			}
-			if heldBy != "" {
-				return domain.ErrIdempotencyConflict
-			}
+		if err := claimRunKey(ctx, tx, run); err != nil {
+			return err
 		}
 		if req.Admit != nil {
 			if err := req.Admit(ctx, tx); err != nil {
@@ -222,4 +223,25 @@ func (t *Triggerer) createWaiting(ctx context.Context, req TriggerRequest) error
 		return txStore.WithTx(ctx, create)
 	}
 	return create(ctx, req.Tx)
+}
+
+// claimRunKey claims the idempotency key of a run in tx. It does nothing for a
+// run without a key or a store without transactions.
+func claimRunKey(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
+	if run.IdempotencyKey == "" || tx == nil {
+		return nil
+	}
+	heldBy, err := store.ClaimTriggerKey(ctx, tx, store.TriggerKey{
+		ProjectID:    run.ProjectID,
+		Kind:         store.TriggerKeyJob,
+		DefinitionID: run.JobID,
+		Key:          run.IdempotencyKey,
+	}, run.ID)
+	if err != nil {
+		return fmt.Errorf("claim idempotency key: %w", err)
+	}
+	if heldBy != "" {
+		return domain.ErrIdempotencyConflict
+	}
+	return nil
 }

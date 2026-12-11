@@ -85,27 +85,7 @@ func (a Admission) Guard(ctx context.Context, job *domain.Job, quota *store.Proj
 		a.observe(ctx, "transaction")
 		_, nested := store.TxFromContext(ctx)
 		return txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
-			if tx != nil {
-				if err := store.SetAdmissionTimeouts(txCtx, tx); err != nil {
-					return err
-				}
-			}
-			if err := lockAdmissionRows(txCtx, tx, job, quota); err != nil {
-				return err
-			}
-			if err := a.checkCounts(txCtx, tx, job, quota); err != nil {
-				return err
-			}
-			if err := fn(txCtx, tx); err != nil {
-				return err
-			}
-			// Inside the caller's transaction the guard is a savepoint, and
-			// the timeouts it set would hold for the rest of that transaction.
-			// A failed guard needs nothing: rolling back restores them.
-			if nested && tx != nil {
-				return store.ResetAdmissionTimeouts(txCtx, tx)
-			}
-			return nil
+			return a.guardInTx(txCtx, tx, nested, job, quota, fn)
 		})
 	}
 	a.observe(ctx, "fallback")
@@ -174,6 +154,32 @@ func (a Admission) CountRunsSince(ctx context.Context, tx store.DBTX, jobID stri
 	return store.New(tx).CountRunsForJobSince(ctx, jobID, since)
 }
 
+// guardInTx locks the counted rows, checks the limits and calls fn in tx. nested
+// says that the guard runs inside the caller's transaction.
+func (a Admission) guardInTx(ctx context.Context, tx store.DBTX, nested bool, job *domain.Job, quota *store.ProjectQuota, fn func(ctx context.Context, tx store.DBTX) error) error {
+	if tx != nil {
+		if err := store.SetAdmissionTimeouts(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if err := lockAdmissionRows(ctx, tx, job, quota); err != nil {
+		return err
+	}
+	if err := a.checkCounts(ctx, tx, job, quota); err != nil {
+		return err
+	}
+	if err := fn(ctx, tx); err != nil {
+		return err
+	}
+	// Inside the caller's transaction the guard is a savepoint, and the
+	// timeouts it set would hold for the rest of that transaction. A failed
+	// guard needs nothing: rolling back restores them.
+	if nested && tx != nil {
+		return store.ResetAdmissionTimeouts(ctx, tx)
+	}
+	return nil
+}
+
 func (a Admission) observe(ctx context.Context, path string) {
 	if a.Observe != nil {
 		a.Observe(ctx, path)
@@ -183,21 +189,29 @@ func (a Admission) observe(ctx context.Context, path string) {
 // checkCounts compares the run counts with the limits. With a transaction it
 // counts there, so that it sees what the lock holder before it wrote.
 func (a Admission) checkCounts(ctx context.Context, tx store.DBTX, job *domain.Job, quota *store.ProjectQuota) error {
+	if err := a.checkRunQuotas(ctx, tx, job, quota); err != nil {
+		return err
+	}
+	if !hasRateLimit(job) {
+		return nil
+	}
+	since := time.Now().Add(-time.Duration(job.RateLimitWindowSecs) * time.Second)
+	recent, err := a.CountRunsSince(ctx, tx, job.ID, since)
+	if err != nil {
+		return fmt.Errorf("evaluate job rate limit: %w", err)
+	}
+	if recent >= job.RateLimitMax {
+		return ErrJobRateLimit
+	}
+	return nil
+}
+
+// checkRunQuotas compares the project's queued and running runs with its quotas.
+func (a Admission) checkRunQuotas(ctx context.Context, tx store.DBTX, job *domain.Job, quota *store.ProjectQuota) error {
 	checkQueued := quota != nil && quota.MaxQueuedRuns > 0
 	checkExecuting := quota != nil && quota.MaxExecutingRuns > 0
 	if tx != nil && checkQueued && checkExecuting {
-		// Both counts in one statement: it is a round trip made under the lock.
-		queued, executing, err := store.New(tx).CountProjectAdmissionRuns(ctx, job.ProjectID)
-		if err != nil {
-			return fmt.Errorf("evaluate project run quotas: %w", err)
-		}
-		if queued >= quota.MaxQueuedRuns {
-			return ErrQueuedQuota
-		}
-		if executing >= quota.MaxExecutingRuns {
-			return ErrExecutingQuota
-		}
-		checkQueued, checkExecuting = false, false
+		return checkBothRunQuotas(ctx, tx, job.ProjectID, quota)
 	}
 	if checkQueued {
 		queued, err := a.CountQueued(ctx, tx, job.ProjectID)
@@ -217,16 +231,21 @@ func (a Admission) checkCounts(ctx context.Context, tx store.DBTX, job *domain.J
 			return ErrExecutingQuota
 		}
 	}
-	if !hasRateLimit(job) {
-		return nil
-	}
-	since := time.Now().Add(-time.Duration(job.RateLimitWindowSecs) * time.Second)
-	recent, err := a.CountRunsSince(ctx, tx, job.ID, since)
+	return nil
+}
+
+// checkBothRunQuotas counts both in one statement: it is a round trip made under
+// the lock.
+func checkBothRunQuotas(ctx context.Context, tx store.DBTX, projectID string, quota *store.ProjectQuota) error {
+	queued, executing, err := store.New(tx).CountProjectAdmissionRuns(ctx, projectID)
 	if err != nil {
-		return fmt.Errorf("evaluate job rate limit: %w", err)
+		return fmt.Errorf("evaluate project run quotas: %w", err)
 	}
-	if recent >= job.RateLimitMax {
-		return ErrJobRateLimit
+	if queued >= quota.MaxQueuedRuns {
+		return ErrQueuedQuota
+	}
+	if executing >= quota.MaxExecutingRuns {
+		return ErrExecutingQuota
 	}
 	return nil
 }
