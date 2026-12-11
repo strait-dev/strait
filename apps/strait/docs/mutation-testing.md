@@ -117,5 +117,4 @@ default bounded settings and reached 100% efficacy and 100% mutant coverage:
 | `./scripts/dump-openapi` | 5 | Added injected command runner coverage for output, random, fetch, and write paths |
 | `./scripts/format-benchmarks` | 40 | Added parser, runner, markdown, aggregate, and formatting coverage |
 | `./test/loadtest/cmd/summary` | 35 | Added parser, renderer, command, and throughput summary coverage |
-| `./scripts/check-openapi-parity` | 39 | Added command, comparison, parser, and path-normalization coverage |
 | `./internal/workflow` | 1255 | Added raw condition, JSON scanner, object payload merge, step override filtering, expected-completion, simulator conditional, workflow run helper, topological helper, progression fallback, bootstrap fallback, root max-parallel, cost-gate, retry transaction, payload scanner, and callback progression coverage; slow full run (~1h31m) |
