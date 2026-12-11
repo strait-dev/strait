@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/rsa"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -87,14 +88,14 @@ func newOIDCVerifier(cfg *config.Config) (*oidcVerifier, error) {
 
 	pem := strings.TrimSpace(cfg.OIDCPublicKeyPEM)
 	if pem == "" {
-		return nil, fmt.Errorf("OIDC_PUBLIC_KEY_PEM is required when OIDC is enabled")
+		return nil, errors.New("OIDC_PUBLIC_KEY_PEM is required when OIDC is enabled")
 	}
 	pk, err := jwt.ParseRSAPublicKeyFromPEM([]byte(pem))
 	if err != nil {
 		return nil, fmt.Errorf("parse oidc public key: %w", err)
 	}
 	if pk.N.BitLen() < 2048 {
-		return nil, fmt.Errorf("oidc public key must be at least 2048 bits")
+		return nil, errors.New("oidc public key must be at least 2048 bits")
 	}
 	v.publicKey = pk
 	return v, nil
@@ -104,14 +105,14 @@ func newOIDCVerifier(cfg *config.Config) (*oidcVerifier, error) {
 // access.ErrUnavailable; every other error is a token to refuse.
 func (v *oidcVerifier) verifyContext(ctx context.Context, token string) (*oidcClaims, error) {
 	if !v.enabled {
-		return nil, fmt.Errorf("oidc verifier disabled")
+		return nil, errors.New("oidc verifier disabled")
 	}
 	claims := &oidcClaims{}
 	_, err := jwt.ParseWithClaims(token, claims, func(t *jwt.Token) (any, error) {
 		if v.keys != nil {
 			kid, ok := t.Header["kid"].(string)
 			if !ok || kid == "" {
-				return nil, fmt.Errorf("token names no key")
+				return nil, errors.New("token names no key")
 			}
 			// The key's type must match the algorithm, so no symmetric
 			// method can use a published key.
@@ -136,7 +137,7 @@ func (v *oidcVerifier) verifyContext(ctx context.Context, token string) (*oidcCl
 		return nil, err
 	}
 	if claims.Subject == "" {
-		return nil, fmt.Errorf("token subject is required")
+		return nil, errors.New("token subject is required")
 	}
 	return claims, nil
 }

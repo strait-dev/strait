@@ -48,11 +48,11 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 	}
 	if req.NotifyURL != "" {
 		if err := s.validateURL(req.NotifyURL); err != nil {
-			return nil, huma.Error400BadRequest(fmt.Sprintf("notify_url rejected: %s", err.Error()))
+			return nil, huma.Error400BadRequest("notify_url rejected: " + err.Error())
 		}
 	}
 	if err := eventfilter.Validate(req.FilterExpr); err != nil {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("filter_expr rejected: %s", err.Error()))
+		return nil, huma.Error400BadRequest("filter_expr rejected: " + err.Error())
 	}
 	timeoutSecs, timeoutErr := normalizeSDKEventTimeoutSecs(req.TimeoutSec)
 	if timeoutErr != nil {

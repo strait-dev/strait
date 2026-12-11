@@ -95,7 +95,7 @@ func validateQueueName(name string) error {
 		return nil
 	}
 	if !queueNameRe.MatchString(name) {
-		return fmt.Errorf("queue_name must match ^[A-Za-z0-9_-]{1,63}$")
+		return errors.New("queue_name must match ^[A-Za-z0-9_-]{1,63}$")
 	}
 	return nil
 }
@@ -109,17 +109,17 @@ func normalizeJobQueueName(name string) string {
 
 func validateTags(tags map[string]string) error {
 	if len(tags) > 20 {
-		return fmt.Errorf("too many tags (max 20)")
+		return errors.New("too many tags (max 20)")
 	}
 	for key, value := range tags {
 		if key == "" {
-			return fmt.Errorf("tag keys must be non-empty")
+			return errors.New("tag keys must be non-empty")
 		}
 		if len(key) > 64 {
-			return fmt.Errorf("tag key too long (max 64 characters)")
+			return errors.New("tag key too long (max 64 characters)")
 		}
 		if len(value) > 256 {
-			return fmt.Errorf("tag value too long (max 256 characters)")
+			return errors.New("tag value too long (max 256 characters)")
 		}
 	}
 	return nil
@@ -142,12 +142,12 @@ func validateRetryConfig(strategy string, delays []int) error {
 		case "exponential", "linear", "fixed", "custom":
 			// valid
 		default:
-			return fmt.Errorf("invalid retry_strategy: must be exponential, linear, fixed, or custom")
+			return errors.New("invalid retry_strategy: must be exponential, linear, fixed, or custom")
 		}
 	}
 	for _, d := range delays {
 		if d <= 0 {
-			return fmt.Errorf("retry_delays_secs values must be positive")
+			return errors.New("retry_delays_secs values must be positive")
 		}
 	}
 	return nil

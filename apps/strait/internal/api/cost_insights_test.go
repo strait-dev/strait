@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http/httptest"
 	"net/url"
 	"testing"
@@ -122,7 +122,7 @@ func TestHandleGetCostInsights_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &AnalyticsStoreMock{
 		GetCostOutliersFunc: func(_ context.Context, _ string, _, _ time.Time, _ float64) ([]store.CostOutlier, error) {
-			return nil, fmt.Errorf("db error")
+			return nil, errors.New("db error")
 		},
 	}
 	srv := newTestServerWithAnalytics(t, &APIStoreMock{}, ms, &mockQueue{})

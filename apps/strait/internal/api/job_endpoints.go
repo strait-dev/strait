@@ -53,7 +53,7 @@ func (s *Server) encryptEndpointSigningSecret(secret string) (string, error) {
 		return secret, nil
 	}
 	if s.encryptor == nil {
-		return "", fmt.Errorf("endpoint signing secret encryption is not configured")
+		return "", errors.New("endpoint signing secret encryption is not configured")
 	}
 	return straitcrypto.EncryptField(s.encryptor, secret)
 }
@@ -233,7 +233,7 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, job.EndpointURL, bytes.NewReader(testPayload))
 	if err != nil {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("failed to build request: %s", err.Error()))
+		return nil, huma.Error400BadRequest("failed to build request: " + err.Error())
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("User-Agent", "Strait-Endpoint-Verify/1.0")
@@ -257,7 +257,7 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 		Transport: httputil.NewExternalTransport(s.outboundGuard()),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
-				return fmt.Errorf("too many redirects")
+				return errors.New("too many redirects")
 			}
 			if err := s.validateURL(req.URL.String()); err != nil {
 				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)

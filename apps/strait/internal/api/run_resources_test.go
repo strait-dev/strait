@@ -2,7 +2,7 @@ package api
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -203,7 +203,7 @@ func TestHandleListRunResources_StoreError(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1"}, nil
 		},
 		ListRunResourceSnapshotsFunc: func(_ context.Context, _ string, _, _ *time.Time, _ int) ([]domain.RunResourceSnapshot, error) {
-			return nil, fmt.Errorf("db error")
+			return nil, errors.New("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

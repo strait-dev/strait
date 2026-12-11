@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -259,7 +260,7 @@ func TestWorkflow_ConcurrentApprovalDecision_PIPE117(t *testing.T) {
 		approveStepFn: func(_ context.Context, _, _, _ string) error {
 			count := approveCount.Add(1)
 			if count > 1 {
-				return fmt.Errorf("step already approved")
+				return errors.New("step already approved")
 			}
 			return nil
 		},

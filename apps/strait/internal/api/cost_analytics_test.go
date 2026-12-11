@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -251,7 +251,7 @@ func TestHandleGetTopCosts_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &AnalyticsStoreMock{
 		GetTopCostsFunc: func(_ context.Context, _ string, _, _ time.Time, _ int) ([]store.TopCostItem, error) {
-			return nil, fmt.Errorf("db error")
+			return nil, errors.New("db error")
 		},
 	}
 	srv := newTestServerWithAnalytics(t, &APIStoreMock{}, ms, &mockQueue{})

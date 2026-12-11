@@ -3,7 +3,6 @@ package grpc
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"regexp"
@@ -276,7 +275,7 @@ func workerAPIKeyExpiresAt(apiKey *domain.APIKey) (time.Time, bool) {
 func ProjectIDFromContext(ctx context.Context) (string, error) {
 	v, ok := ctx.Value(grpcCtxProjectIDKey).(string)
 	if !ok || v == "" {
-		return "", fmt.Errorf("project_id not found in context")
+		return "", errors.New("project_id not found in context")
 	}
 	return v, nil
 }

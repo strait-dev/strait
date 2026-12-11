@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"time"
 
 	"strait/internal/domain"
@@ -67,7 +67,7 @@ func batchFlushPayload(items []domain.BatchBufferItem) (json.RawMessage, error) 
 	}
 	out = append(out, `]}`...)
 	if !json.Valid(out) {
-		return nil, fmt.Errorf("batch flush payload item: invalid JSON")
+		return nil, errors.New("batch flush payload item: invalid JSON")
 	}
 	return json.RawMessage(out), nil
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -63,7 +64,7 @@ func TestRunLifecycle_CancelConcurrent(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			call := updateCalls.Add(1)
 			if call > 1 {
-				return fmt.Errorf("conflict")
+				return errors.New("conflict")
 			}
 			return nil
 		},
@@ -445,7 +446,7 @@ func FuzzRunLifecycleTransitions(f *testing.F) {
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		path := fmt.Sprintf("/v1/runs?status=%s", status)
+		path := "/v1/runs?status=" + status
 		srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, path, "", "proj-1"))
 		// No panic is the success condition.
 		_ = w.Code

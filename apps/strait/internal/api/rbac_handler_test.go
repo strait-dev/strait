@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -567,7 +567,7 @@ func TestHandleCreateRole_StoreError(t *testing.T) {
 
 	ms := &APIStoreMock{}
 	ms.CreateProjectRoleFunc = func(_ context.Context, _ *domain.ProjectRole) error {
-		return fmt.Errorf("database connection lost")
+		return errors.New("database connection lost")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -644,7 +644,7 @@ func TestHandleDeleteRole_StoreError(t *testing.T) {
 		return &domain.ProjectRole{ID: id, ProjectID: "test-project", Name: "admin", Permissions: []string{"*"}}, nil
 	}
 	ms.DeleteProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
-		return fmt.Errorf("db down")
+		return errors.New("db down")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -661,7 +661,7 @@ func TestHandleGetRole_StoreError(t *testing.T) {
 
 	ms := &APIStoreMock{}
 	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
-		return nil, fmt.Errorf("timeout")
+		return nil, errors.New("timeout")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -700,7 +700,7 @@ func TestHandleListRoles_StoreError(t *testing.T) {
 
 	ms := &APIStoreMock{}
 	ms.ListProjectRolesFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectRole, error) {
-		return nil, fmt.Errorf("db error")
+		return nil, errors.New("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -732,7 +732,7 @@ func TestHandleUpdateRole_StoreError(t *testing.T) {
 		return &domain.ProjectRole{ID: "role_1", ProjectID: "proj-1", Name: "x", Permissions: []string{domain.ScopeJobsRead}}, nil
 	}
 	ms.UpdateProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ *domain.ProjectRole) error {
-		return fmt.Errorf("db error")
+		return errors.New("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -791,7 +791,7 @@ func TestHandleAssignMember_StoreError(t *testing.T) {
 		return &domain.ProjectRole{ProjectID: "proj-1", ID: id}, nil
 	}
 	ms.AssignMemberRoleFunc = func(_ context.Context, _ *domain.ProjectMemberRole) error {
-		return fmt.Errorf("db error")
+		return errors.New("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -809,7 +809,7 @@ func TestHandleAssignMember_GetRoleStoreError(t *testing.T) {
 
 	ms := &APIStoreMock{}
 	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
-		return nil, fmt.Errorf("db timeout")
+		return nil, errors.New("db timeout")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -885,7 +885,7 @@ func TestHandleListMembers_StoreError(t *testing.T) {
 
 	ms := &APIStoreMock{}
 	ms.ListProjectMembersFunc = func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
-		return nil, fmt.Errorf("db error")
+		return nil, errors.New("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -919,7 +919,7 @@ func TestHandleRemoveMember_StoreError(t *testing.T) {
 
 	ms := &APIStoreMock{}
 	ms.RemoveMemberRoleFunc = func(_ context.Context, _, _ string) error {
-		return fmt.Errorf("db error")
+		return errors.New("db error")
 	}
 	srv := newTestServer(t, ms, nil, nil)
 

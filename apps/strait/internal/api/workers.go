@@ -2,7 +2,7 @@ package api
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -298,7 +298,7 @@ func parseSimplePagination(limitStr, offsetStr string) (int, int, error) {
 	if limitStr != "" {
 		v, err := strconv.Atoi(limitStr)
 		if err != nil || v <= 0 {
-			return 0, 0, fmt.Errorf("limit must be a positive integer")
+			return 0, 0, errors.New("limit must be a positive integer")
 		}
 		if v > maxPageLimit {
 			v = maxPageLimit
@@ -310,7 +310,7 @@ func parseSimplePagination(limitStr, offsetStr string) (int, int, error) {
 	if offsetStr != "" {
 		v, err := strconv.Atoi(offsetStr)
 		if err != nil || v < 0 {
-			return 0, 0, fmt.Errorf("offset must be a non-negative integer")
+			return 0, 0, errors.New("offset must be a non-negative integer")
 		}
 		offset = v
 	}

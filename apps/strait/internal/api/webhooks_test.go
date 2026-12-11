@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -168,7 +168,7 @@ func TestHandleReplayWebhookDelivery_JobLookupUnavailableDenied(t *testing.T) {
 		jobErr     error
 		wantStatus int
 	}{
-		{name: "lookup error", jobErr: fmt.Errorf("job lookup failed"), wantStatus: http.StatusInternalServerError},
+		{name: "lookup error", jobErr: errors.New("job lookup failed"), wantStatus: http.StatusInternalServerError},
 		{name: "missing job", wantStatus: http.StatusNotFound},
 	}
 

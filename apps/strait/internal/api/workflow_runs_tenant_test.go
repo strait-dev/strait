@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -29,7 +29,7 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 			case "wf-b":
 				return &domain.Workflow{ID: "wf-b", ProjectID: projectB, Name: "Workflow B", Slug: "wf-b", Version: 1, CreatedAt: now, UpdatedAt: now}, nil
 			}
-			return nil, fmt.Errorf("workflow not found")
+			return nil, errors.New("workflow not found")
 		},
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			switch id {
@@ -46,7 +46,7 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 			case "wfr-b-failed":
 				return &domain.WorkflowRun{ID: "wfr-b-failed", ProjectID: projectB, WorkflowID: "wf-b", WorkflowVersion: 1, Status: domain.WfStatusFailed, StartedAt: &startedAt, CreatedAt: now}, nil
 			}
-			return nil, fmt.Errorf("workflow run not found")
+			return nil, errors.New("workflow run not found")
 		},
 		ListWorkflowRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 			return []domain.WorkflowRun{}, nil

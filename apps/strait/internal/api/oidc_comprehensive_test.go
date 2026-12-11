@@ -11,9 +11,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -206,7 +207,7 @@ func TestOIDCVerify_RejectsAlgNoneToken_ACC077(t *testing.T) {
 
 	// Manually craft an alg:none JWT
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"admin","iss":"https://issuer.test","aud":"aud-test","exp":` + fmt.Sprintf("%d", time.Now().Add(time.Hour).Unix()) + `}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"admin","iss":"https://issuer.test","aud":"aud-test","exp":` + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + `}`))
 	noneToken := header + "." + payload + "."
 
 	_, err := v.verify(noneToken)
@@ -539,7 +540,7 @@ func TestOIDCAuth_StraitPrefixRoutesToAPIKey_ACC080(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	ms := &APIStoreMock{}
 	ms.GetAPIKeyByHashFunc = func(_ context.Context, _ string) (*domain.APIKey, error) {
-		return nil, fmt.Errorf("key not found")
+		return nil, errors.New("key not found")
 	}
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 

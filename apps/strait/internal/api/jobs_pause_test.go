@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -170,7 +171,7 @@ func TestHandlePauseJob_StoreError(t *testing.T) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false}, nil
 		},
 		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
-			return fmt.Errorf("db connection lost")
+			return errors.New("db connection lost")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -298,7 +299,7 @@ func TestHandleResumeJob_StoreError(t *testing.T) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Paused: true}, nil
 		},
 		ResumeJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
-			return fmt.Errorf("db error")
+			return errors.New("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -889,7 +890,7 @@ func TestPauseJob_GetJobFailsAfterPause(t *testing.T) {
 			if callCount == 1 {
 				return &domain.Job{ID: id, ProjectID: "proj-1", Paused: false}, nil
 			}
-			return nil, fmt.Errorf("db gone")
+			return nil, errors.New("db gone")
 		},
 		PauseJobFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil

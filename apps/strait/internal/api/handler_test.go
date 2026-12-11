@@ -2363,7 +2363,7 @@ func TestHandleListRunLineage_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		ListRunLineageFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
-			return nil, fmt.Errorf("db error")
+			return nil, errors.New("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

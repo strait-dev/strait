@@ -26,25 +26,25 @@ func TestWriteTypedError_SanitizesRawError_REST083(t *testing.T) {
 	}{
 		{
 			name:     "SQL error not leaked",
-			err:      fmt.Errorf("pq: relation \"users\" does not exist"),
+			err:      errors.New("pq: relation \"users\" does not exist"),
 			leaked:   "pq: relation",
 			wantCode: http.StatusInternalServerError,
 		},
 		{
 			name:     "file path not leaked",
-			err:      fmt.Errorf("open /var/data/secrets.json: no such file or directory"),
+			err:      errors.New("open /var/data/secrets.json: no such file or directory"),
 			leaked:   "/var/data",
 			wantCode: http.StatusInternalServerError,
 		},
 		{
 			name:     "connection string not leaked",
-			err:      fmt.Errorf("dial tcp 10.0.0.5:5432: connection refused"),
+			err:      errors.New("dial tcp 10.0.0.5:5432: connection refused"),
 			leaked:   "10.0.0.5",
 			wantCode: http.StatusInternalServerError,
 		},
 		{
 			name:     "stack trace not leaked",
-			err:      fmt.Errorf("goroutine 42 [running]:\nmain.handler(0xc0001a2000)"),
+			err:      errors.New("goroutine 42 [running]:\nmain.handler(0xc0001a2000)"),
 			leaked:   "goroutine",
 			wantCode: http.StatusInternalServerError,
 		},

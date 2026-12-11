@@ -73,7 +73,7 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 		Transport: httputil.NewExternalTransport(s.outboundGuard()),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
-				return fmt.Errorf("too many redirects")
+				return errors.New("too many redirects")
 			}
 			if err := s.validateURLWithTLS(req.URL.String(), requireTLS); err != nil {
 				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)

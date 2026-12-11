@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +110,7 @@ func TestPagination_NegativeLimit_REST120(t *testing.T) {
 
 func TestPagination_OverflowLimit_REST119(t *testing.T) {
 	t.Parallel()
-	_, _, err := parsePaginationFromStrings(fmt.Sprintf("%d", math.MaxInt64), "")
+	_, _, err := parsePaginationFromStrings(strconv.Itoa(math.MaxInt64), "")
 	require.NoError(t, err)
 }
 

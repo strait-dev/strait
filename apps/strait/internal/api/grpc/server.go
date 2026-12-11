@@ -134,7 +134,7 @@ func WithReadyRunEnqueuer(enqueuer ReadyRunEnqueuer) ServerOption {
 //     silent fallback to plaintext would leak API keys in transit.
 func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, opts ...ServerOption) (*Server, error) {
 	if pub == nil {
-		return nil, fmt.Errorf("grpc server: pubsub publisher is required (set REDIS_URL or disable GRPC_ENABLED)")
+		return nil, errors.New("grpc server: pubsub publisher is required (set REDIS_URL or disable GRPC_ENABLED)")
 	}
 	s := &Server{
 		cfg:            cfg,
@@ -242,7 +242,7 @@ func (s *Server) buildServer(svc *workerService) (*grpc.Server, error) {
 	keyPath := s.cfg.GRPCTLSKeyPath
 	if certPath != "" {
 		if keyPath == "" {
-			return nil, fmt.Errorf("grpc tls: both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH must be set together")
+			return nil, errors.New("grpc tls: both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH must be set together")
 		}
 		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 		if err != nil {
@@ -255,7 +255,7 @@ func (s *Server) buildServer(svc *workerService) (*grpc.Server, error) {
 		opts = append(opts, grpc.Creds(credentials.NewTLS(tlsCfg)))
 		slog.Info("grpc TLS enabled", "cert", certPath)
 	} else if keyPath != "" {
-		return nil, fmt.Errorf("grpc tls: both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH must be set together")
+		return nil, errors.New("grpc tls: both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH must be set together")
 	}
 
 	gs := grpc.NewServer(opts...)
@@ -400,7 +400,7 @@ func grpcBindAddr(cfg *config.Config) string {
 
 func validateGRPCPlaintextExposure(cfg *config.Config) error {
 	if cfg == nil {
-		return fmt.Errorf("grpc config is required")
+		return errors.New("grpc config is required")
 	}
 	if cfg.GRPCTLSCertPath != "" && cfg.GRPCTLSKeyPath != "" {
 		return nil

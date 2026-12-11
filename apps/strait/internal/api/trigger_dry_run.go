@@ -180,7 +180,7 @@ func (s *Server) dryRunValidationWarnings(ctx context.Context, job *domain.Job, 
 		return nil, fmt.Errorf("evaluate payload deduplication: %w", err)
 	}
 	if existingRun != nil {
-		warnings = append(warnings, fmt.Sprintf("payload deduplication: run %s", existingRun.ID))
+		warnings = append(warnings, "payload deduplication: run "+existingRun.ID)
 	}
 	return warnings, nil
 }

@@ -1207,7 +1207,7 @@ func TestIdempotency_EnqueueFailureAfterMiss(t *testing.T) {
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
 	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
-		return fmt.Errorf("queue full")
+		return errors.New("queue full")
 	}}
 
 	srv := newTestServer(t, ms, mq, nil)

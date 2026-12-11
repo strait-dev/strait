@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -445,7 +444,7 @@ func TestHandlerListNotificationDeliveries_WithLimitAndCursor(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	cursorTime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	url := fmt.Sprintf("/v1/notification-deliveries?limit=10&cursor=%s", cursorTime.Format(time.RFC3339Nano))
+	url := "/v1/notification-deliveries?limit=10&cursor=" + cursorTime.Format(time.RFC3339Nano)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, url, "", "proj-1"))
 	require.Equal(t, http.StatusOK,

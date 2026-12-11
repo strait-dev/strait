@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -104,7 +105,7 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 		if err := queue.EnqueueWithRetry(ctx, s.queue, jobRuns[i], queue.DefaultInternalEnqueueRetryConfig()); err != nil {
 			workflow.RecordWorkflowCompensation(ctx, "failure")
 			_ = s.store.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
-				"error": fmt.Sprintf("failed to enqueue compensation job for step %s", compensationRuns[i].StepRef),
+				"error": "failed to enqueue compensation job for step " + compensationRuns[i].StepRef,
 			})
 			return nil, internalError("failed to enqueue compensation job", err)
 		}
@@ -112,7 +113,7 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 			if err := compStore.MarkCompensationRunStarted(ctx, compensationRuns[i].ID, jobRuns[i].ID, time.Now()); err != nil {
 				workflow.RecordWorkflowCompensation(ctx, "failure")
 				_ = s.store.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
-					"error": fmt.Sprintf("failed to persist compensation job for step %s", compensationRuns[i].StepRef),
+					"error": "failed to persist compensation job for step " + compensationRuns[i].StepRef,
 				})
 				return nil, internalError("failed to persist compensation job", err)
 			}
@@ -131,7 +132,7 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 
 func buildManualCompensationRuns(wfRun *domain.WorkflowRun, plan *workflow.CompensationPlan) ([]domain.CompensationRun, []*domain.JobRun, error) {
 	if wfRun == nil || plan == nil || len(plan.Steps) == 0 {
-		return nil, nil, fmt.Errorf("empty compensation plan")
+		return nil, nil, errors.New("empty compensation plan")
 	}
 	compensationRuns := make([]domain.CompensationRun, 0, len(plan.Steps))
 	jobRuns := make([]*domain.JobRun, 0, len(plan.Steps))

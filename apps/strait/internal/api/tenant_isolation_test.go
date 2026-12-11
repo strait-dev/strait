@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -1191,7 +1191,7 @@ func TestTenantIsolation_RetryWebhookDelivery_CrossProject(t *testing.T) {
 		case "del-b":
 			return &domain.WebhookDelivery{ID: "del-b", ProjectID: projectB, JobID: "job-b", WebhookURL: "https://b.example.com", Status: domain.WebhookStatusFailed, CreatedAt: now, UpdatedAt: now}, nil
 		}
-		return nil, fmt.Errorf("webhook delivery not found")
+		return nil, errors.New("webhook delivery not found")
 	}
 	ms.RetryWebhookDeliveryFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.WebhookDelivery, error) {
 		return &domain.WebhookDelivery{ID: id, Status: domain.WebhookStatusPending, CreatedAt: now, UpdatedAt: now}, nil

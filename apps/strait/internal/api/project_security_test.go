@@ -187,7 +187,7 @@ func TestProject_SlugCollision_PROJ003(t *testing.T) {
 
 	ms := &APIStoreMock{
 		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
-			return false, fmt.Errorf("duplicate key value violates unique constraint")
+			return false, errors.New("duplicate key value violates unique constraint")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

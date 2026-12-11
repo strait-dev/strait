@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -43,7 +44,7 @@ func TestHandleCreateEnvironment_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.Environment) error {
-			return fmt.Errorf("duplicate key value violates unique constraint")
+			return errors.New("duplicate key value violates unique constraint")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

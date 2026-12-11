@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -29,7 +30,7 @@ func validateJobSlug(slug string) error {
 
 func validateEndpointNotEmpty(endpointURL string) error {
 	if strings.TrimSpace(endpointURL) == "" {
-		return fmt.Errorf("endpoint_url is required")
+		return errors.New("endpoint_url is required")
 	}
 	if len(endpointURL) > maxEndpointURLLen {
 		return fmt.Errorf("endpoint_url too long (max %d characters)", maxEndpointURLLen)
@@ -46,7 +47,7 @@ func validatePayloadSize(payload json.RawMessage) error {
 
 func validateRunCreationJobID(jobID string) error {
 	if strings.TrimSpace(jobID) == "" {
-		return fmt.Errorf("job_id is required")
+		return errors.New("job_id is required")
 	}
 	return nil
 }
@@ -55,19 +56,19 @@ const maxIDLength = 64
 
 func validateIDFormat(id string) error {
 	if id == "" {
-		return fmt.Errorf("id must not be empty")
+		return errors.New("id must not be empty")
 	}
 	if len(id) > maxIDLength {
 		return fmt.Errorf("id too long (max %d characters)", maxIDLength)
 	}
 	if strings.Contains(id, "/") {
-		return fmt.Errorf("id must not contain '/'")
+		return errors.New("id must not contain '/'")
 	}
 	if strings.Contains(id, "..") {
-		return fmt.Errorf("id must not contain '..'")
+		return errors.New("id must not contain '..'")
 	}
 	if strings.ContainsRune(id, '\x00') {
-		return fmt.Errorf("id must not contain null bytes")
+		return errors.New("id must not contain null bytes")
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -394,7 +395,7 @@ func TestHandleBulkTrigger_EnqueueError(t *testing.T) {
 		enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
 			call++
 			if call == 2 {
-				return fmt.Errorf("enqueue failed")
+				return errors.New("enqueue failed")
 			}
 			return nil
 		},

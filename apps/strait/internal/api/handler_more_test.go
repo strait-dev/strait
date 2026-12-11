@@ -1540,7 +1540,7 @@ func TestHandleListRunEvents_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		ListEventsByRunFilteredFunc: func(ctx context.Context, runID, level, eventType string, _ int, _ *domain.PageCursor) ([]domain.RunEvent, error) {
-			return nil, fmt.Errorf("db error")
+			return nil, errors.New("db error")
 		},
 	}
 
@@ -1797,7 +1797,7 @@ func TestHandleListWebhookDeliveries_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		ListWebhookDeliveriesFunc: func(ctx context.Context, projectID, status string, limit int, _ *domain.PageCursor) ([]domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("db error")
+			return nil, errors.New("db error")
 		},
 	}
 
@@ -2094,7 +2094,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
 			GetWebhookDeliveryFunc: func(_ context.Context, _, _ string) (*domain.WebhookDelivery, error) {
-				return nil, fmt.Errorf("db down")
+				return nil, errors.New("db down")
 			},
 		}
 
@@ -2113,7 +2113,7 @@ func TestHandleRetryWebhookDelivery(t *testing.T) {
 				return &domain.WebhookDelivery{ProjectID: "proj-1", ID: "del-1", Status: "failed"}, nil
 			},
 			RetryWebhookDeliveryFunc: func(_ context.Context, _ store.ProjectScope, _ string) (*domain.WebhookDelivery, error) {
-				return nil, fmt.Errorf("retry failed")
+				return nil, errors.New("retry failed")
 			},
 		}
 

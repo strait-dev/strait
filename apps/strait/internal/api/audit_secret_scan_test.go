@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sync"
 	"testing"
 
@@ -164,7 +163,7 @@ func TestAuditDetails_SecretScannerCatchesInjected(t *testing.T) {
 
 	// Build the strait key case properly (40 hex chars).
 	hex := "abcdef0123456789abcdef0123456789abcdef01"
-	hits := scanForSecrets(fmt.Sprintf("strait_%s", hex))
+	hits := scanForSecrets("strait_" + hex)
 	assert.NotEmpty(t, hits)
 }
 

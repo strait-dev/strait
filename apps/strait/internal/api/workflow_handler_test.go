@@ -731,7 +731,7 @@ func TestHandleUpdateWorkflow_CountActiveRunsError(t *testing.T) {
 			return nil
 		},
 		CountActiveWorkflowRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
-			return 0, fmt.Errorf("db connection lost")
+			return 0, errors.New("db connection lost")
 		},
 	}
 
@@ -825,7 +825,7 @@ func TestHandleGetActiveVersions_StoreError(t *testing.T) {
 			return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
 		},
 		ListActiveWorkflowVersionsFunc: func(_ context.Context, _ string) ([]store.ActiveVersion, error) {
-			return nil, fmt.Errorf("db error")
+			return nil, errors.New("db error")
 		},
 	}
 
@@ -2743,7 +2743,7 @@ func TestHandleRetryWorkflowRun(t *testing.T) {
 		}
 		trigger := &mockWorkflowTrigger{
 			retryWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-				return nil, fmt.Errorf("workflow is disabled: wf-1")
+				return nil, errors.New("workflow is disabled: wf-1")
 			},
 		}
 		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, trigger)

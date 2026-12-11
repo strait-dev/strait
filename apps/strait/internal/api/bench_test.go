@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -321,7 +322,7 @@ func BenchmarkAPIKeyAuth(b *testing.B) {
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, gotHash string) (*domain.APIKey, error) {
 			if gotHash != keyHash {
-				return nil, fmt.Errorf("unexpected hash")
+				return nil, errors.New("unexpected hash")
 			}
 			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
@@ -549,7 +550,7 @@ func TestConcurrentMixedOperations(t *testing.T) {
 			defer mu.Unlock()
 			st, ok := runs[id]
 			if !ok {
-				return nil, fmt.Errorf("run not found")
+				return nil, errors.New("run not found")
 			}
 			return &domain.JobRun{ID: id, Status: st}, nil
 		},
@@ -734,7 +735,7 @@ func TestAPIKeyAuthConcurrent(t *testing.T) {
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, keyHash string) (*domain.APIKey, error) {
 			if keyHash != wantHash {
-				return nil, fmt.Errorf("unexpected hash")
+				return nil, errors.New("unexpected hash")
 			}
 			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},

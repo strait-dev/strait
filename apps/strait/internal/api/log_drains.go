@@ -29,7 +29,7 @@ func validateAuthConfig(authType string, config map[string]string) error {
 		// panic on CRLF in modern Go versions, we block the value at write
 		// time so it never reaches the database in the first place.
 		if hasHeaderInjectionChars(k) || hasHeaderInjectionChars(v) {
-			return fmt.Errorf("auth_config entries must not contain CR, LF, or NUL characters")
+			return errors.New("auth_config entries must not contain CR, LF, or NUL characters")
 		}
 		if !isValidHeaderName(k) {
 			return fmt.Errorf("auth_config key %q is not a valid HTTP header name", k)

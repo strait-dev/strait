@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -136,7 +137,7 @@ func TestHandleCreateProject_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		ProvisionProjectFunc: func(_ context.Context, _ *domain.Project, _ func(context.Context) error) (bool, error) {
-			return false, fmt.Errorf("db error")
+			return false, errors.New("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -196,7 +197,7 @@ func TestHandleGetProject_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetProjectFunc: func(_ context.Context, _ store.ProjectScope) (*domain.Project, error) {
-			return nil, fmt.Errorf("db error")
+			return nil, errors.New("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -317,7 +318,7 @@ func TestHandleDeleteProject_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		DeleteProjectFunc: func(_ context.Context, _ store.ProjectScope) error {
-			return fmt.Errorf("db error")
+			return errors.New("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

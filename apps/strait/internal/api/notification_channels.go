@@ -33,15 +33,15 @@ func (s *Server) validateNotificationChannel(channelType string, config json.Raw
 func validateEmailChannelConfig(parsed map[string]any) error {
 	raw, ok := parsed["to"]
 	if !ok {
-		return fmt.Errorf("to is required in config")
+		return errors.New("to is required in config")
 	}
 	to, ok := raw.(string)
 	if !ok || to == "" {
-		return fmt.Errorf("to must be a non-empty string")
+		return errors.New("to must be a non-empty string")
 	}
 	addr, err := mail.ParseAddress(to)
 	if err != nil || addr.Address != to {
-		return fmt.Errorf("to must be a plain email address")
+		return errors.New("to must be a plain email address")
 	}
 	return nil
 }
