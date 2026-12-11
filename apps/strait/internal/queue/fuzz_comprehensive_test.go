@@ -268,8 +268,10 @@ func FuzzPayloadJSONRoundTrip(f *testing.F) {
 		var orig, result any
 		_ = json.Unmarshal(payload, &orig)
 		_ = json.Unmarshal(decoded, &result)
-		origB, _ := json.Marshal(orig)
-		resultB, _ := json.Marshal(result)
+		origB, err := json.Marshal(orig)
+		require.NoError(t, err)
+		resultB, err := json.Marshal(result)
+		require.NoError(t, err)
 		assert.Equal(t,
 			string(resultB),
 			string(

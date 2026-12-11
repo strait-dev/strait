@@ -104,7 +104,7 @@ func buildDispatchHeaders(run *domain.JobRun, secrets []domain.JobSecret, cp *do
 
 	if run.Attempt > 1 {
 		if cp != nil {
-			data, _ := json.Marshal(cp.State)
+			data, _ := json.Marshal(cp.State) //nolint:errchkjson // read from jsonb; anything else sends an empty header
 			if len(data) <= 65536 {
 				headers["X-Last-Checkpoint"] = string(data)
 				headers["X-Checkpoint-At"] = cp.CreatedAt.Format(time.RFC3339)

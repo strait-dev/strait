@@ -230,7 +230,7 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 }
 
 func projectScopedAnomalyPayload(projectID string, alert insights.AnomalyAlert) json.RawMessage {
-	payload, _ := json.Marshal(map[string]any{
+	payload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // strings, a bool and a time always encode
 		"event":              domain.NotificationEventCostAnomaly,
 		"kind":               alert.Kind,
 		"project_id":         projectID,

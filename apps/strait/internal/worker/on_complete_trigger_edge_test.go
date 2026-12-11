@@ -268,7 +268,8 @@ func TestOnCompleteTrigger_LargePayload(t *testing.T) {
 	for i := range items {
 		items[i] = map[string]string{"id": fmt.Sprintf("item-%d", i)}
 	}
-	result, _ := json.Marshal(map[string]any{"items": items})
+	result, err := json.Marshal(map[string]any{"items": items})
+	require.NoError(t, err)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateCompleted}
 	job := &domain.Job{

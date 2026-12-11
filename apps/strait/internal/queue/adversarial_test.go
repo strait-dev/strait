@@ -287,7 +287,8 @@ func TestEnqueue_TagsMarshalError(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify tags are marshalled correctly by confirming the run was accepted.
-	tagsJSON, _ := json.Marshal(run.Tags)
+	tagsJSON, err := json.Marshal(run.Tags)
+	require.NoError(t, err)
 	assert.JSONEq(t,
 		`{"key":"value"}`,
 		string(tagsJSON))

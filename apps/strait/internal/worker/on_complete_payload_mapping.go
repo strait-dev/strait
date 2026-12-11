@@ -60,7 +60,7 @@ func mappedPayloadFieldRaw(val gjson.Result) []byte {
 	if val.Raw != "" {
 		return []byte(val.Raw)
 	}
-	raw, _ := json.Marshal(val.Value())
+	raw, _ := json.Marshal(val.Value()) //nolint:errchkjson // a value gjson parsed from JSON encodes again
 	return raw
 }
 

@@ -843,7 +843,8 @@ func TestChaining_5MBOutputPayload(t *testing.T) {
 
 	// Build ~5MB payload.
 	largeStr := strings.Repeat("x", 5*1024*1024)
-	result, _ := json.Marshal(map[string]string{"data": largeStr})
+	result, err := json.Marshal(map[string]string{"data": largeStr})
+	require.NoError(t, err)
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: domain.RunStateCompleted}
 	job := &domain.Job{
