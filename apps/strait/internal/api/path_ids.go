@@ -76,7 +76,7 @@ func canonicalUUID(value string) (string, bool) {
 // the whole optionally in braces.
 func postgresUUID(value string) (string, bool) {
 	if inner, braced := strings.CutPrefix(value, "{"); braced {
-		closed := false
+		var closed bool
 		if value, closed = strings.CutSuffix(inner, "}"); !closed {
 			return "", false
 		}
