@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
 )
 
 // Topics of the capture triggers. A cache topic is the prefix and the aggregate

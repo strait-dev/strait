@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/queue"
-	"strait/internal/testutil"
-	"strait/internal/usage"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/testutil"
+	"strait/internal/usage"
 )
 
 // countedQueue is a queue wired as the server wires it, whose round trips are counted.

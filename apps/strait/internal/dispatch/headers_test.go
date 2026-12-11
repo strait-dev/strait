@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	workergrpc "strait/internal/api/grpc"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 const (

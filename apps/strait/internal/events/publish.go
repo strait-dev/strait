@@ -11,10 +11,10 @@ import (
 	"regexp"
 	"strings"
 
-	"strait/internal/store"
-
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/propagation"
+
+	"strait/internal/store"
 )
 
 // MaxPayloadBytes is the largest payload an event may carry. An event is a small

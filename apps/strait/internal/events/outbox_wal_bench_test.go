@@ -10,12 +10,12 @@ import (
 	"os"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/events"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 // BenchmarkOutboxWAL takes 100 runs from created to completed, publishes their

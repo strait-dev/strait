@@ -12,12 +12,11 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/sourcegraph/conc"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/queue"
 	"strait/internal/telemetry"
-
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 )
 
 // exitFunc is called when a scheduler component has spent its panic budget.

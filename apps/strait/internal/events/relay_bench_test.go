@@ -9,13 +9,13 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/events"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/stretchr/testify/require"
 )
 
 // BenchmarkRelayPass publishes one pass of run events, half created and half

@@ -5,10 +5,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
-
-	"github.com/redis/go-redis/v9"
 )
 
 type workflowStepsVersionKey struct {

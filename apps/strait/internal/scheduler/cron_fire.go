@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/robfig/cron/v3"
+
 	"strait/internal/domain"
 	"strait/internal/runs"
 	"strait/internal/store"
-
-	"github.com/robfig/cron/v3"
 )
 
 // A fire is one scheduled time of one schedule. Its key is claimed in Postgres

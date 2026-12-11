@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // The ENDPOINT_URL override is judged by the guard of the deployment, the one

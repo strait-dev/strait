@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // Mock stores for the reaper passes. Each embeds a base that answers nothing and

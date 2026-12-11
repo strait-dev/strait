@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
 )
 
 // TestP0BarPipelineKills puts pipeline runs in the P0 kill mix: a job load and

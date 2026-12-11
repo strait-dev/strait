@@ -9,9 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/dispatch"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -19,6 +16,9 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	otelTrace "go.opentelemetry.io/otel/trace"
+
+	"strait/internal/dispatch"
+	"strait/internal/domain"
 )
 
 // TestTraceChain groups end-to-end trace chain tests that share global OTel state.

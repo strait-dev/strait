@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+
 	"strait/internal/domain"
 	"strait/internal/usage"
-
-	"github.com/stretchr/testify/assert"
 )
 
 // Fuzz tests: no panics and no NaN or Inf results for arbitrary inputs.

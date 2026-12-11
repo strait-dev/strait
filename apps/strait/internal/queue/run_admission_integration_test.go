@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/testutil"
 	"strait/internal/usage"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func usageQueue(t *testing.T, limits string, mode usage.Mode) *queue.PgQueQueue {

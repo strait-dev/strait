@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/deadletter"
-	"strait/internal/domain"
-
 	"github.com/getsentry/sentry-go"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/deadletter"
+	"strait/internal/domain"
 )
 
 func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *domain.Job, policy executionPolicy, err error, execTrace *domain.ExecutionTrace) bool {

@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/events"
 	"strait/internal/pubsub"
 	"strait/internal/redisadapter"
 	"strait/internal/testutil/netfault"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // The relay holds its transaction while it publishes, so an unreachable Redis

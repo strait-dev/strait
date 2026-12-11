@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/deadletter"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/deadletter"
+	"strait/internal/domain"
 )
 
 func serverError() error { return &domain.EndpointError{StatusCode: 500, Body: "boom"} }

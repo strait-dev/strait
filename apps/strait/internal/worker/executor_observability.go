@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/getsentry/sentry-go"
+
 	"strait/internal/domain"
 	"strait/internal/telemetry"
-
-	"github.com/getsentry/sentry-go"
 )
 
 func addWorkerRunBreadcrumb(ctx context.Context, category, message string, run *domain.JobRun, job *domain.Job, data map[string]any) {

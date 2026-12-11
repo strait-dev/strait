@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // waitForLockWaiter blocks until some backend of the test database waits on a lock, so a test can

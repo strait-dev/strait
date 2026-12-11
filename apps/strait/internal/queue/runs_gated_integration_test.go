@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // A gated run is a queued run its endpoint's gate refused. It waits with no

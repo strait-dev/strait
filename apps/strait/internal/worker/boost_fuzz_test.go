@@ -6,10 +6,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestBoostPriority_TableDriven(t *testing.T) {

@@ -8,10 +8,10 @@ import (
 	"math"
 	"time"
 
+	"github.com/google/uuid"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
 )
 
 // SLOEvaluator periodically evaluates all job SLOs and records results.

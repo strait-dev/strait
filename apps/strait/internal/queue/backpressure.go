@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/store"
 )
 
 // Per-project enqueue backpressure.

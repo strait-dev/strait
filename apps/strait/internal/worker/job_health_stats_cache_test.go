@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	orcstore "strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	orcstore "strait/internal/store"
 )
 
 func newExecutorWithHealthStatsCache(t *testing.T, ttl time.Duration, store ExecutorStore) *Executor {

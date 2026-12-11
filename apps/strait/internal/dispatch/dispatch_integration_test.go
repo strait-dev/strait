@@ -13,6 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
@@ -22,11 +27,6 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
-
-	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 type lockedBuffer struct {

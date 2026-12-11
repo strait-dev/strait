@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // A wake must end while commits keep notifying: the relay starts its pass only

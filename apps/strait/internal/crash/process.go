@@ -19,9 +19,9 @@ import (
 	"syscall"
 	"time"
 
-	"strait/internal/crashpoint"
-
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/crashpoint"
 )
 
 // Mode is the strait run mode a process starts in.

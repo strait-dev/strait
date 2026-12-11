@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/httputil"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestNewExecutor_DefaultHTTPClientBlocksPrivateDNSAtDispatch_DISP049(t *testing.T) {

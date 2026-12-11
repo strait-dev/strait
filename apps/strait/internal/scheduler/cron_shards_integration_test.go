@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 // Workers that fire at once never fire the same schedule twice, and the projects

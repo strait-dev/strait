@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc/pool"
+
+	"strait/internal/domain"
 )
 
 // defaultScheduleConcurrency is how many triggers ScheduleRuns keeps in flight.

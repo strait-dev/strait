@@ -5,9 +5,9 @@ package events
 import (
 	"testing"
 
-	"strait/internal/testutil/leakcheck"
-
 	"go.uber.org/goleak"
+
+	"strait/internal/testutil/leakcheck"
 )
 
 // TestMain fails the package when a goroutine it started outlives its tests.

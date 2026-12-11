@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/robfig/cron/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // FuzzCronExpressionReDoS fuzzes cron expression parsing for ReDoS or panics.

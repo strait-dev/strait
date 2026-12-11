@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/deadletter"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // failureRowsMaxAttempts is the attempt limit every row below runs with.

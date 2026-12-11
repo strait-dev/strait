@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"strait/internal/store"
 )
 
 const pgQueReadyEventType = "run.ready"

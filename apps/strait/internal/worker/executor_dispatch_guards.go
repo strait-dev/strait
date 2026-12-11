@@ -4,12 +4,12 @@ import (
 	"context"
 	"time"
 
+	"github.com/sourcegraph/conc"
+
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
-
-	"github.com/sourcegraph/conc"
 )
 
 // dispatchPrefetch groups the endpoint guards that must be evaluated after

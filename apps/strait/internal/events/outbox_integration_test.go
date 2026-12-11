@@ -11,19 +11,18 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/testutil/leakcheck"
-
-	"strait/internal/domain"
-	"strait/internal/events"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/domain"
+	"strait/internal/events"
+	"strait/internal/store"
+	"strait/internal/testutil"
+	"strait/internal/testutil/leakcheck"
 )
 
 var (

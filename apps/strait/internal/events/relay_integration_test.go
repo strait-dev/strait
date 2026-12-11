@@ -15,21 +15,20 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/events"
-	"strait/internal/pubsub"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
-	"go.opentelemetry.io/otel"
+	"strait/internal/domain"
+	"strait/internal/events"
+	"strait/internal/pubsub"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // relaySinks records what the relay broadcasts.

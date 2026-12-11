@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
 )
 
 // defaultCrashSeed is the seed of the scheduled kill loops when STRAIT_CRASH_SEED

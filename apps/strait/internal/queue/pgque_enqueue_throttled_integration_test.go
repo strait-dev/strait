@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/queue"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/testutil"
 )
 
 // A caller that enqueues on its own transaction under DeferRouteSetup must never

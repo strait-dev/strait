@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
 )
 
 // SLOWebhookNotifier sends webhook notifications for SLO budget warnings.

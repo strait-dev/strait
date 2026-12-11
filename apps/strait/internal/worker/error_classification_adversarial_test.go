@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestClassifyError_HTTP399 verifies that the top of the 3xx range is a

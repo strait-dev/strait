@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func (q *PgQueQueue) nextWorkerRouteStart(routeCount int) int {

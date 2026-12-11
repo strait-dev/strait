@@ -10,13 +10,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // fakeMover records the batches it is given. A run id in refused gets that row

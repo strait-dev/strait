@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
 )
 
 // runsReadyState is one run beside what the queue holds for it.

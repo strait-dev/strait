@@ -15,16 +15,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/events"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
-
-	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // Lazy init for testcontainers so we do not conflict with the existing

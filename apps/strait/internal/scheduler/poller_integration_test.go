@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 func intCreateDelayedRun(t *testing.T, ctx context.Context, st *store.Queries, job *domain.Job, scheduledAt time.Time) *domain.JobRun {

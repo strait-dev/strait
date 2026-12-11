@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
 )
 
 // eventFanoutRows is what a send of one event to many waiting pipeline runs leaves behind.

@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
-
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/stretchr/testify/require"
 )
 
 func TestNewOutboxFlusher_DefaultsAndAccessors(t *testing.T) {

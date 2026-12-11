@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
 )
 
 // stubProcess starts a shell script as a worker-mode process. The script logs

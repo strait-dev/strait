@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestCloneJob_Nil(t *testing.T) {

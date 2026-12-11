@@ -3,9 +3,9 @@ package scheduler
 import (
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestDefaultWatchedQueries_PinQueuedStatusClauses(t *testing.T) {

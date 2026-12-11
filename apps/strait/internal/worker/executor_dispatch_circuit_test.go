@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/dispatch"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {

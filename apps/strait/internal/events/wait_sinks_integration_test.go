@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/events"
 	"strait/internal/testutil"
-
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // The writes below are the ones the engine, the API and the reaper make. Nothing

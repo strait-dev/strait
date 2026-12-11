@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/domain"
 )
 
 // An approval reminder reaches the channels that hear of its pipeline run.

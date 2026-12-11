@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sourcegraph/conc"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/sourcegraph/conc"
 )
 
 // Pipeline step refs. Every pipeline the harness creates has the same shape:

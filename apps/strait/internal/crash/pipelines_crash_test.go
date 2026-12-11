@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
 )
 
 // lostTransitionBound is how long a step whose transition a kill undid may stay

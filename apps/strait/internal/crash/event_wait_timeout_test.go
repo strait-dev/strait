@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
 )
 
 // waitingEndpoint answers each dispatch by opening an event wait that expires after

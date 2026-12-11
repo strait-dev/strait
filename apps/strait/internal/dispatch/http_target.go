@@ -10,10 +10,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/getsentry/sentry-go"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
-
-	"github.com/getsentry/sentry-go"
 )
 
 const (

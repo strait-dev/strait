@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
+
+	"strait/internal/domain"
 )
 
 func newDebounceRun(d domain.DebouncePending, job *domain.Job, now time.Time) *domain.JobRun {

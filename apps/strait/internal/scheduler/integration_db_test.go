@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 var schedulerTestDBOnce = newIntegrationDBOnce()

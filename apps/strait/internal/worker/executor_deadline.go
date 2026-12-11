@@ -6,10 +6,10 @@ import (
 	"errors"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"go.opentelemetry.io/otel"
 )
 
 const runTimedOutError = "run timeout exceeded"

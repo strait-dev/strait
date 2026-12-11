@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	straitcrypto "strait/internal/crypto"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
+
+	straitcrypto "strait/internal/crypto"
 )
 
 func TestDispatch_IncludesRunTokenIssuer_DISP070(t *testing.T) {

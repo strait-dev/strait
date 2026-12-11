@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/store"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // outboxUntouchedTx panics on any use, so a test that holds one proves Publish

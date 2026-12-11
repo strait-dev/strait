@@ -10,9 +10,9 @@ import (
 	"os/exec"
 	"strings"
 
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5"
+
+	"strait/internal/testutil"
 )
 
 // The processes of a stack connect as the application role, as a production

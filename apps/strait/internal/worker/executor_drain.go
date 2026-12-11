@@ -4,10 +4,10 @@ import (
 	"context"
 	"sync/atomic"
 
-	"strait/internal/queue"
-
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/queue"
 )
 
 const (

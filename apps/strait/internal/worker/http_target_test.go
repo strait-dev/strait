@@ -21,12 +21,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/dispatch"
-	"strait/internal/domain"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/dispatch"
+	"strait/internal/domain"
 )
 
 const targetTestJWTKey = "target-test-jwt-signing-key-0123456789"

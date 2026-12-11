@@ -4,11 +4,11 @@ import (
 	"context"
 	"sync"
 
-	"strait/internal/store"
-
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/store"
 )
 
 type outboxInstruments struct {

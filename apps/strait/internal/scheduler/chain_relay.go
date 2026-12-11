@@ -7,12 +7,12 @@ import (
 	"log/slog"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/sourcegraph/conc/pool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/store"
 )
 
 // ChainRelay starts the chain of a run that ended and whose process did not start it. The statement

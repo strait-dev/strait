@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // Anomaly monitor lock, cooldown, and lifecycle behavior (INS-070 to INS-083).

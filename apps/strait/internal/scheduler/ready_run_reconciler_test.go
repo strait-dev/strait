@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/queue"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/queue"
 )
 
 type fakeReadyRunRepairer struct {

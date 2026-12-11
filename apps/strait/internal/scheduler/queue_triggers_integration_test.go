@@ -6,11 +6,11 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/scheduler"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/scheduler"
+	"strait/internal/testutil"
 )
 
 // setupQueueTriggers returns a private database because these tests change its

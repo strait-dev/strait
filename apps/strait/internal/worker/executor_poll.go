@@ -7,13 +7,13 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/getsentry/sentry-go"
+
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
-
-	"github.com/getsentry/sentry-go"
 )
 
 // claimShutdownGrace is how long a claim in flight may still take once the poll loop is told to

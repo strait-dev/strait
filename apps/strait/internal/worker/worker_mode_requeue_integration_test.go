@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	workergrpc "strait/internal/api/grpc"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
-
-	"github.com/stretchr/testify/require"
 )
 
 type noWorkerAvailableDispatcher struct{ closesNothing }

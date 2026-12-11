@@ -6,11 +6,11 @@ import (
 	"math"
 	"time"
 
+	"github.com/google/uuid"
+
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
 )
 
 // The capture triggers announce a workflow run or step change in the transaction

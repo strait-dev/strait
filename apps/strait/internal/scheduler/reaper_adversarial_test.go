@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestReaper_ReapStale_TransientDBFailure_ContinuesOnNextTick verifies that

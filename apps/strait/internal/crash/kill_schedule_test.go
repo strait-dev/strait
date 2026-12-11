@@ -5,10 +5,10 @@ package crash
 import (
 	"testing"
 
-	"strait/internal/crashpoint"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
 )
 
 func TestKillSchedule(t *testing.T) {

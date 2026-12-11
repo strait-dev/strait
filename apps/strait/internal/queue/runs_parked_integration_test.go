@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/queue"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc/pool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/testutil"
 )
 
 // A parked run is one whose job had no room for it: its ready event is acked and

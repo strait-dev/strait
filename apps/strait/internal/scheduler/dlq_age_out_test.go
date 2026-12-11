@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/queue"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/queue"
 )
 
 type fakeDLQAgeOutStore struct {

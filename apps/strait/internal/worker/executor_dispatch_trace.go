@@ -8,11 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sourcegraph/conc"
+
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/sourcegraph/conc"
 )
 
 type httpDispatchTraceRecorder struct {

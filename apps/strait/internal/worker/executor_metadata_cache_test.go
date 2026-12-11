@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestDispatchSecretsUsesExecutorCacheAcrossContexts(t *testing.T) {

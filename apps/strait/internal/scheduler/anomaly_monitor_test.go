@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/insights"
-	"strait/internal/usage"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/insights"
+	"strait/internal/usage"
 )
 
 // mockAnomalyMonitorStore implements AnomalyMonitorStore with function callbacks

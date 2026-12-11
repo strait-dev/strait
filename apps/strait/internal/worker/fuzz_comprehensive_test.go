@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/domain"
 )
 
 // Fuzz targets that live in the worker package because they

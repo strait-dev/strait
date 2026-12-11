@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestExecutor_HeartbeatTrackedForShutdown verifies that the heartbeat

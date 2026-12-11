@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/usage"
-
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // leaseRunner is the background half of the usage module. The benchmark runs it when the

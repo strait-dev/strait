@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
+
+	"strait/internal/store"
 )
 
 // routeTxWait is how long a caller that holds a transaction waits for the route

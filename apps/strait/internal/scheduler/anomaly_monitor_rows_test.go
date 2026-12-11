@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/usage"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/usage"
 )
 
 // anomalyRowStore returns a store with one org that spikes by the given ratio

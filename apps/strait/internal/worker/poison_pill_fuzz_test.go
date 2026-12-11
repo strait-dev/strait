@@ -8,10 +8,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // FuzzErrorHash verifies that errorHash never panics on arbitrary input and

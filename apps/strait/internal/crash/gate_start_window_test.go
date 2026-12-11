@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/crashpoint"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // TestRunsHeldByAnOpenCircuitAndTheirStartWindow opens an endpoint's circuit with

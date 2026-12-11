@@ -6,10 +6,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/store"
-
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/store"
 )
 
 // HealthSampler periodically queries pg_stat_user_tables and publishes

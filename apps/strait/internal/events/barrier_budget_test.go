@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // slowBarrier answers every write after a delay, as a Redis that is slow but

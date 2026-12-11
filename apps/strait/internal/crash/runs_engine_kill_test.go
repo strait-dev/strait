@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
 )
 
 // engineProcesses are three engines in all mode: each serves the API and runs a

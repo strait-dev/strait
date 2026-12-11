@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	straitcache "strait/internal/cache"
 	"strait/internal/store"
-
-	"github.com/redis/go-redis/v9"
 )
 
 type workerCacheDeps struct {

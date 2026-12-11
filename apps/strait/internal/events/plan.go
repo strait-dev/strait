@@ -6,11 +6,11 @@ import (
 	"slices"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/google/uuid"
 	"github.com/samber/lo"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // A pass first builds, in memory, every row its events call for, from reads that

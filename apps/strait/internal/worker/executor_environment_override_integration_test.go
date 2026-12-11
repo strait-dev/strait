@@ -6,15 +6,15 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/projects"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // TestExecutorDispatchOpensOnlyTheEndpointOverride pins PROJ-062: a dispatch

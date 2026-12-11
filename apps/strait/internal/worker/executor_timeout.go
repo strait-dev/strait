@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/getsentry/sentry-go"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 const executionTimedOutError = "execution timed out"

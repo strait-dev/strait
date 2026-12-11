@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
+
 	"strait/internal/dbscan"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/samber/lo"
 )
 
 type pgQueCandidate struct {

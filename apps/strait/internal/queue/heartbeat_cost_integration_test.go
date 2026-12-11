@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // heartbeatCostEnv turns on TestHeartbeatFlushCost, a measurement and not a check.

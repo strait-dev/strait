@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	straitcache "strait/internal/cache"
 	"strait/internal/deadletter"
 	"strait/internal/dispatch"
@@ -13,8 +15,6 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
-
-	"github.com/redis/go-redis/v9"
 )
 
 // ExecutorConfig holds configuration for the Executor.

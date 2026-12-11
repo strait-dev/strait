@@ -7,11 +7,11 @@ import (
 	"slices"
 	"strings"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // UnpreparedRoutesError names the routes a caller's runs need that this process

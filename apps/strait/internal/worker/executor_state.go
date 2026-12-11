@@ -7,14 +7,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sourcegraph/conc"
+
 	"strait/internal/deadletter"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/queue"
 	"strait/internal/telemetry"
-
-	"github.com/sourcegraph/conc"
 )
 
 // Executor polls the queue and executes job runs via HTTP dispatch.

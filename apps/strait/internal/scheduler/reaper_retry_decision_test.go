@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	storepkg "strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	storepkg "strait/internal/store"
 )
 
 // TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision pins

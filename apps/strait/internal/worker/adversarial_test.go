@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
 	"strait/internal/telemetry"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // Adversarial snooze tests.

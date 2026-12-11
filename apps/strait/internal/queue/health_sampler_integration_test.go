@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/queue"
-	"strait/internal/testutil"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/queue"
+	"strait/internal/testutil"
 )
 
 // waitFor polls cond until it returns true or timeout elapses, failing the

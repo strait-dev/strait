@@ -10,15 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/wake"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 func TestNewQueueNotifier(t *testing.T) {

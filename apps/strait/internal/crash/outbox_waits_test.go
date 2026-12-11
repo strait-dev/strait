@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // TestApprovalAndEventWaitSurviveACrash kills every process while an approval

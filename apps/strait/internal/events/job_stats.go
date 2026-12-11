@@ -1,9 +1,9 @@
 package events
 
 import (
-	"strait/internal/store"
-
 	"github.com/google/uuid"
+
+	"strait/internal/store"
 )
 
 // jobRunSample is what the job health rollup counts for a run that finished. It

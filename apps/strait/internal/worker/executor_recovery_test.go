@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestExecutor_HandleSystemFailure(t *testing.T) {

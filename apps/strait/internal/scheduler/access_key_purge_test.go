@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/domain"
 )
 
 type accessKeyPurgeFake struct {

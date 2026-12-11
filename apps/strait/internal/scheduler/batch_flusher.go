@@ -8,12 +8,12 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/usage"
-
-	"github.com/google/uuid"
 )
 
 const batchAdvisoryLockID int64 = 900002

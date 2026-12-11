@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestNormalizeExecutionTraceMode(t *testing.T) {

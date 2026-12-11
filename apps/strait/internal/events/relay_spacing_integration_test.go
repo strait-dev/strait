@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/events"
-	"strait/internal/pubsub"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/events"
+	"strait/internal/pubsub"
 )
 
 // arrivals records when each run's event reached the realtime sink, in order.

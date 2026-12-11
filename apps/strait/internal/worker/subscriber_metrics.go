@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/telemetry"
-
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/telemetry"
 )
 
 // MetricsSubscriber records run lifecycle metrics from events.

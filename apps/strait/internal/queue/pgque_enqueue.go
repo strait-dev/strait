@@ -7,12 +7,11 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"go.opentelemetry.io/otel"
 )
 
 // Enqueue creates a run, counts it and, when it is due, sends its ready event, all together.

@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/dispatch"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/dispatch"
+	"strait/internal/domain"
 )
 
 // gatedState is what the database shows of one run and its endpoint gate.

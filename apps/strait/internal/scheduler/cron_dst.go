@@ -3,9 +3,9 @@ package scheduler
 import (
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/robfig/cron/v3"
+
+	"strait/internal/domain"
 )
 
 // trigDSTMaxSearch bounds how many wall-clock candidates one Next call

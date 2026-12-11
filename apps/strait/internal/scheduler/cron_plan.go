@@ -3,9 +3,9 @@ package scheduler
 import (
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/robfig/cron/v3"
+
+	"strait/internal/store"
 )
 
 const (

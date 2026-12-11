@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-	"strait/internal/testutil/netfault"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
+	"strait/internal/testutil/netfault"
 )
 
 // fastLeaderLiveness keeps the proportions of the real settings in a fraction of

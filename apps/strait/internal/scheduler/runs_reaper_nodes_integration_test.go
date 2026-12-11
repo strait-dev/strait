@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/scheduler"
-	"strait/internal/testutil"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/scheduler"
+	"strait/internal/testutil"
 )
 
 func TestIntegration_RunsReaperOnTwoNodes(t *testing.T) {

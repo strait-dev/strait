@@ -5,10 +5,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
-
-	"github.com/samber/lo"
 )
 
 // workerQueueDequeuer claims worker-mode runs for specific queues.

@@ -6,10 +6,10 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // seedJobHealthReadModel fills whatever the health lookup reads beyond runs.

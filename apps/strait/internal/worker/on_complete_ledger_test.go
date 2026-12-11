@@ -8,11 +8,11 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 const ledgerProject = "0197a1b2-0000-7000-8000-000000000001"

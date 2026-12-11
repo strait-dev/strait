@@ -6,11 +6,11 @@ import (
 	"slices"
 	"testing"
 
-	straitcache "strait/internal/cache"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	straitcache "strait/internal/cache"
+	"strait/internal/domain"
 )
 
 // invalidatedNamespaces is the cache namespace each topic invalidates.

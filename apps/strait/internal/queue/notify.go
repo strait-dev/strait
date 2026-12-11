@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/wake"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"strait/internal/wake"
 )
 
 // QueueWakeChannel is notified after a transaction that queued runs commits.

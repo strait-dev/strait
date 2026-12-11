@@ -3,12 +3,12 @@ package worker
 import (
 	"context"
 
-	"strait/internal/domain"
-	"strait/internal/httputil"
-
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
+
+	"strait/internal/domain"
+	"strait/internal/httputil"
 )
 
 // TracingMiddleware creates the top-level executor.Execute span and injects

@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestNewDebounceRun_MapsPendingAndJobFields(t *testing.T) {

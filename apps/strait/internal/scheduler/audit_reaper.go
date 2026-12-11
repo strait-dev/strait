@@ -4,13 +4,13 @@ import (
 	"context"
 	"time"
 
-	"strait/internal/deadletter"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/deadletter"
+	"strait/internal/domain"
 )
 
 // defaultAuditDLQReclaimBatch bounds a single reclaimer tick when no

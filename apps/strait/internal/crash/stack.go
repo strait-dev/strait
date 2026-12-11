@@ -20,12 +20,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc/pool"
+
+	"strait/internal/testutil"
 )
 
 // BinaryEnv names an environment variable that points at a prebuilt strait

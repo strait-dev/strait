@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // timerWakeBound is the P0 timer bar (DUR-007): p99 of wake minus due time.

@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/domain"
 )
 
 func TestRunFailureReason_MatchesWholeWords(t *testing.T) {

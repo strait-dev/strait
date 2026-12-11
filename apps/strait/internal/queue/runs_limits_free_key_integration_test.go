@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"testing"
 
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // A run its key limit holds back takes none of the job's free places, so the

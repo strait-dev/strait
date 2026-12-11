@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"time"
 
+	"go.opentelemetry.io/otel"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"go.opentelemetry.io/otel"
 )
 
 func (e *Executor) handleSuccess(ctx context.Context, run *domain.JobRun, job *domain.Job, result json.RawMessage) bool {

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
 )
 
 // sweepPoints are the kill points of the run path the kill mixes arm. Random

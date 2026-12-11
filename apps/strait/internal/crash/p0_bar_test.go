@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
 )
 
 // defaultPullRequestKills is the kill count when STRAIT_CRASH_KILLS is unset:

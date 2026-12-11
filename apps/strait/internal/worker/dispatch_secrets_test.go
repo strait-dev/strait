@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/dispatch"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/dispatch"
+	"strait/internal/domain"
 )
 
 func TestDISP138_RotatedSecretIsPickedUpWithinTheCacheTTL(t *testing.T) {

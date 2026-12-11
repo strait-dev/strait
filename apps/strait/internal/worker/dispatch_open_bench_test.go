@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/crypto"
 	"strait/internal/crypto/kmsfake"
 	"strait/internal/domain"
@@ -17,8 +19,6 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
-
-	"github.com/stretchr/testify/require"
 )
 
 // meteredKeys counts the calls a key provider gets and delays each one, as a

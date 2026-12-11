@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestProperty_RetryDelay_Bounded verifies that for any attempt number and any

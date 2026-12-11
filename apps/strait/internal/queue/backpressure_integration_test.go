@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/queue"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/queue"
+	"strait/internal/testutil"
 )
 
 func TestBackpressure_FirstConsumeSucceeds(t *testing.T) {

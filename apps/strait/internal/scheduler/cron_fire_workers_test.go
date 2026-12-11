@@ -3,11 +3,11 @@ package scheduler
 import (
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
 )
 
 // TestCronFireWorkersLeaveHalfTheBackgroundPoolToOtherLoops pins the cap on

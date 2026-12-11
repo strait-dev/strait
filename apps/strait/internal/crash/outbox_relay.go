@@ -17,13 +17,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/events"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/domain"
+	"strait/internal/events"
 )
 
 // RelayFailoverBound is how long another relay may take to publish after the

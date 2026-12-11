@@ -9,14 +9,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/deadletter"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/sourcegraph/conc"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/deadletter"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 const (

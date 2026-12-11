@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
+	"strait/internal/domain"
 )
 
 func TestMutationCoverage_AdaptiveConcurrencyQueueDepthBoundaries(t *testing.T) {

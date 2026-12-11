@@ -6,11 +6,11 @@ import (
 	"math"
 	"time"
 
+	"github.com/google/uuid"
+
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
 )
 
 // An event wait and an approval are announced by the capture triggers in the

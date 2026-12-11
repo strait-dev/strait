@@ -7,18 +7,18 @@ import (
 	"log/slog"
 	"time"
 
-	"strait/internal/crashpoint"
-	"strait/internal/domain"
-	"strait/internal/queue"
-	"strait/internal/runs"
-	"strait/internal/store"
-
 	"github.com/google/uuid"
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc/pool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/crashpoint"
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/runs"
+	"strait/internal/store"
 )
 
 // The leader takes due schedules in batches. One transaction moves a batch to

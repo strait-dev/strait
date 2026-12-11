@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	orcstore "strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 type statusUpdateCall struct {
