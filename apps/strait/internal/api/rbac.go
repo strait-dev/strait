@@ -403,15 +403,9 @@ func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRo
 	if err != nil {
 		return nil, err
 	}
-	role, err := s.store.GetProjectRole(ctx, scope, input.RoleID)
+	role, err := s.ownedRole(ctx, scope, input.RoleID)
 	if err != nil {
-		if errors.Is(err, store.ErrRoleNotFound) {
-			return nil, huma.Error404NotFound("role not found")
-		}
-		return nil, internalError("failed to get role", err)
-	}
-	if err := requireProjectMatch(ctx, role.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("role not found")
+		return nil, err
 	}
 	if input.IncludeLineage != "true" {
 		return &GetRoleOutput{Body: role}, nil
@@ -472,15 +466,9 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 	if err != nil {
 		return nil, err
 	}
-	previousRole, err := s.store.GetProjectRole(ctx, scope, roleID)
+	previousRole, err := s.ownedRole(ctx, scope, roleID)
 	if err != nil {
-		if errors.Is(err, store.ErrRoleNotFound) {
-			return nil, huma.Error404NotFound("role not found")
-		}
-		return nil, internalError("failed to get role", err)
-	}
-	if err := requireProjectMatch(ctx, previousRole.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("role not found")
+		return nil, err
 	}
 	effectivePermissions, err := s.rolePermissionsIncludingParents(ctx, previousRole.ProjectID, req.Permissions, req.ParentRoleID)
 	if err != nil {
@@ -538,15 +526,9 @@ func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (
 	if err != nil {
 		return nil, err
 	}
-	role, err := s.store.GetProjectRole(ctx, scope, input.RoleID)
+	role, err := s.findRole(ctx, scope, input.RoleID)
 	if err != nil {
-		if errors.Is(err, store.ErrRoleNotFound) {
-			return nil, huma.Error404NotFound("role not found or is a system role")
-		}
-		return nil, internalError("failed to get role", err)
-	}
-	if err := requireProjectMatch(ctx, role.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("role not found or is a system role")
+		return nil, lookupError(err, store.ErrRoleNotFound, "role not found or is a system role", "failed to get role")
 	}
 
 	affectedUsers, err := s.usersAffectedByRoleMutation(ctx, role.ProjectID, input.RoleID)

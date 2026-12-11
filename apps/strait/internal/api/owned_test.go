@@ -23,6 +23,7 @@ type leakyStore struct {
 	workflow *domain.Workflow
 	run      *domain.WorkflowRun
 	jobRun   *domain.JobRun
+	sub      *domain.WebhookSubscription
 	err      error
 }
 
@@ -40,6 +41,10 @@ func (s *leakyStore) GetWorkflowRunScoped(context.Context, store.ProjectScope, s
 
 func (s *leakyStore) GetRunScoped(context.Context, store.TenantScope, string) (*domain.JobRun, error) {
 	return s.jobRun, s.err
+}
+
+func (s *leakyStore) GetWebhookSubscriptionScoped(context.Context, store.ProjectScope, string) (*domain.WebhookSubscription, error) {
+	return s.sub, s.err
 }
 
 // callerOf is the context of a request of projectID, bound to environmentID when
@@ -243,5 +248,79 @@ func TestOwnedJobGroupAndEnvironmentRefuseWhatTheCallerDoesNotOwn(t *testing.T) 
 		env, err := srv.ownedEnvironment(callerOf("proj-a", "env-staging"), project, "env-staging")
 		require.NoError(t, err)
 		assert.Equal(t, "env-staging", env.ID)
+	})
+}
+
+func TestOwnedRoleKeyAndSubscriptionRefuseWhatTheCallerDoesNotOwn(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &leakyStore{
+		APIStoreMock: &APIStoreMock{
+			GetProjectRoleFunc: func(context.Context, store.ProjectScope, string) (*domain.ProjectRole, error) {
+				return &domain.ProjectRole{ID: "role-1", ProjectID: "proj-b"}, nil
+			},
+			GetAPIKeyByIDFunc: func(context.Context, store.ProjectScope, string) (*domain.APIKey, error) {
+				return &domain.APIKey{ID: "key-1", ProjectID: "proj-a", EnvironmentID: "env-staging"}, nil
+			},
+		},
+		sub: &domain.WebhookSubscription{ID: "sub-1", ProjectID: "proj-b"},
+	}, &mockQueue{}, nil)
+	project := testProjectScope(t, "proj-a")
+
+	t.Run("API-OWN-010 a role of another project", func(t *testing.T) {
+		t.Parallel()
+		role, err := srv.ownedRole(callerOf("proj-a", ""), project, "role-1")
+
+		assert.Nil(t, role)
+		assertRefusal(t, err, http.StatusNotFound, "role not found")
+		_, err = srv.findRole(callerOf("proj-a", ""), project, "role-1")
+		assert.ErrorIs(t, err, store.ErrRoleNotFound)
+	})
+	t.Run("API-OWN-011 an API key of another project or environment", func(t *testing.T) {
+		t.Parallel()
+		for _, caller := range []context.Context{callerOf("proj-b", ""), callerOf("proj-a", "env-production")} {
+			key, err := srv.ownedAPIKey(caller, project, "key-1")
+
+			assert.Nil(t, key)
+			assertRefusal(t, err, http.StatusNotFound, "api key not found")
+		}
+		key, err := srv.ownedAPIKey(callerOf("proj-a", "env-staging"), project, "key-1")
+		require.NoError(t, err)
+		assert.Equal(t, "key-1", key.ID)
+	})
+	t.Run("API-OWN-012 a webhook subscription of another project", func(t *testing.T) {
+		t.Parallel()
+		sub, err := srv.ownedWebhookSubscription(callerOf("proj-a", ""), "sub-1")
+
+		assert.Nil(t, sub)
+		assertRefusal(t, err, http.StatusNotFound, "webhook subscription not found")
+	})
+}
+
+func TestOwnedEventTriggerRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
+	t.Parallel()
+	trigger := &domain.EventTrigger{ID: "evt-1", EventKey: "order", ProjectID: "proj-a", EnvironmentID: "env-staging"}
+	srv := newTestServer(t, &APIStoreMock{
+		GetEventTriggerByEventKeyForProjectFunc: func(context.Context, string, string) (*domain.EventTrigger, error) {
+			return trigger, nil
+		},
+	}, &mockQueue{}, nil)
+
+	t.Run("API-OWN-013 an event trigger of another project or environment", func(t *testing.T) {
+		t.Parallel()
+		for _, caller := range []context.Context{callerOf("proj-b", ""), callerOf("proj-a", "env-production")} {
+			got, err := srv.ownedEventTrigger(caller, "order", "test.project_match", "test")
+
+			assert.Nil(t, got)
+			assertRefusal(t, err, http.StatusNotFound, "event trigger not found")
+		}
+		got, err := srv.ownedEventTrigger(callerOf("proj-a", "env-staging"), "order", "test.project_match", "test")
+		require.NoError(t, err)
+		assert.Equal(t, trigger, got)
+	})
+	t.Run("API-OWN-013 a caller with no project that is not internal", func(t *testing.T) {
+		t.Parallel()
+		_, err := srv.ownedEventTrigger(callerOf("", ""), "order", "test.project_match", "test")
+
+		assertRefusal(t, err, http.StatusBadRequest, "project context is required -- authenticate with an API key")
 	})
 }

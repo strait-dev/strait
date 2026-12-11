@@ -346,24 +346,15 @@ func apiKeyExpiresChannel(apiKeyID string) string {
 	return "apikey:expires:" + apiKeyID
 }
 
-//nolint:gocognit,gocyclo,maintidx,cyclop // Key revocation is auth code; the checks and the revocation stay in one place.
+//nolint:gocyclo,cyclop // Key revocation is auth code; the checks and the revocation stay in one place.
 func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInput) (*RevokeAPIKeyOutput, error) {
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
 		return nil, err
 	}
-	key, err := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
+	key, err := s.ownedAPIKey(ctx, scope, input.KeyID)
 	if err != nil {
-		return nil, lookupError(err, store.ErrAPIKeyNotFound, "api key not found", "failed to get api key")
-	}
-	if key == nil {
-		return nil, huma.Error404NotFound("api key not found")
-	}
-	if err := requireProjectMatch(ctx, key.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("api key not found")
-	}
-	if err := requireEnvironmentMatch(ctx, key.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("api key not found")
+		return nil, err
 	}
 	if s.config != nil && s.config.GRPCEnabled && s.pubsub == nil {
 		return nil, huma.Error503ServiceUnavailable("api key revocation unavailable: pubsub not configured")
@@ -427,18 +418,9 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	if err != nil {
 		return nil, err
 	}
-	oldKey, err := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
+	oldKey, err := s.ownedAPIKey(ctx, scope, input.KeyID)
 	if err != nil {
-		return nil, lookupError(err, store.ErrAPIKeyNotFound, "api key not found", "failed to get api key")
-	}
-	if oldKey == nil {
-		return nil, huma.Error404NotFound("api key not found")
-	}
-	if err := requireProjectMatch(ctx, oldKey.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("api key not found")
-	}
-	if err := requireEnvironmentMatch(ctx, oldKey.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("api key not found")
+		return nil, err
 	}
 	if len(oldKey.Scopes) == 0 {
 		return nil, huma.Error400BadRequest("api key has no scopes; create a new key")

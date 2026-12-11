@@ -148,3 +148,73 @@ func (s *Server) ownedEnvironment(ctx context.Context, scope store.TenantScope, 
 	}
 	return env, nil
 }
+
+// findRole returns the role of the caller's project, read in scope.
+func (s *Server) findRole(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error) {
+	role, err := s.store.GetProjectRole(ctx, scope, id)
+	if err != nil {
+		return nil, err
+	}
+	if role == nil || requireProjectMatch(ctx, role.ProjectID) != nil {
+		return nil, store.ErrRoleNotFound
+	}
+	return role, nil
+}
+
+func (s *Server) ownedRole(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error) {
+	role, err := s.findRole(ctx, scope, id)
+	if err != nil {
+		return nil, lookupError(err, store.ErrRoleNotFound, "role not found", "failed to get role")
+	}
+	return role, nil
+}
+
+// ownedAPIKey returns the API key of the caller's project and environment, read
+// in scope.
+func (s *Server) ownedAPIKey(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error) {
+	key, err := s.store.GetAPIKeyByID(ctx, scope, id)
+	if err != nil {
+		return nil, lookupError(err, store.ErrAPIKeyNotFound, "api key not found", "failed to get api key")
+	}
+	if key == nil || requireProjectMatch(ctx, key.ProjectID) != nil || requireEnvironmentMatch(ctx, key.EnvironmentID) != nil {
+		return nil, huma.Error404NotFound("api key not found")
+	}
+	return key, nil
+}
+
+// ownedWebhookSubscription returns the webhook subscription of the caller's
+// project. A handler asks for a project-wide key itself, before the read.
+func (s *Server) ownedWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error) {
+	sub, err := s.tenantWebhookSubscription(ctx, id)
+	if err != nil {
+		return nil, lookupError(err, store.ErrWebhookSubscriptionNotFound, "webhook subscription not found", "failed to get webhook subscription")
+	}
+	if sub == nil || requireProjectMatch(ctx, sub.ProjectID) != nil {
+		return nil, huma.Error404NotFound("webhook subscription not found")
+	}
+	return sub, nil
+}
+
+// ownedEventTrigger returns the trigger the caller may act on under eventKey. An
+// internal caller that named no project reads by key, and the bypass is recorded
+// for the trigger's project under auditAction and handlerName.
+func (s *Server) ownedEventTrigger(ctx context.Context, eventKey, auditAction, handlerName string) (*domain.EventTrigger, error) {
+	projectID := projectIDFromContext(ctx)
+	if projectID == "" && !isInternalCaller(ctx) {
+		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
+	}
+	trigger, err := s.resolveEventTriggerByKey(ctx, eventKey, projectID)
+	if err != nil {
+		return nil, internalError("failed to get event trigger", err)
+	}
+	if trigger == nil || requireProjectMatch(ctx, trigger.ProjectID) != nil {
+		return nil, huma.Error404NotFound("event trigger not found")
+	}
+	if projectID == "" && isInternalCaller(ctx) {
+		s.emitInternalSecretBypassAuditForProject(ctx, trigger.ProjectID, auditAction, handlerName, "event_trigger", trigger.ID)
+	}
+	if requireEnvironmentMatch(ctx, trigger.EnvironmentID) != nil {
+		return nil, huma.Error404NotFound("event trigger not found")
+	}
+	return trigger, nil
+}

@@ -135,16 +135,9 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 		return nil, err
 	}
 
-	sub, err := s.tenantWebhookSubscription(ctx, input.ID)
+	sub, err := s.ownedWebhookSubscription(ctx, input.ID)
 	if err != nil {
-		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
-			return nil, huma.Error404NotFound("webhook subscription not found")
-		}
-		return nil, internalError("failed to get webhook subscription", err)
-	}
-
-	if err := requireProjectMatch(ctx, sub.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("webhook subscription not found")
+		return nil, err
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, sub.ProjectID, "delete_webhook_subscription.project_match", "handleDeleteWebhookSubscription", "webhook_subscription", input.ID)
 
@@ -241,15 +234,9 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 
 // rotatableWebhookSubscription loads the caller's subscription.
 func (s *Server) rotatableWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error) {
-	sub, err := s.tenantWebhookSubscription(ctx, id)
+	sub, err := s.ownedWebhookSubscription(ctx, id)
 	if err != nil {
-		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
-			return nil, huma.Error404NotFound("webhook subscription not found")
-		}
-		return nil, internalError("failed to get webhook subscription", err)
-	}
-	if err := requireProjectMatch(ctx, sub.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("webhook subscription not found")
+		return nil, err
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, sub.ProjectID, "rotate_webhook_secret.project_match", "handleRotateWebhookSecret", "webhook_subscription", id)
 	return sub, nil

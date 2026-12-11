@@ -99,32 +99,15 @@ func (s *Server) resolveEventTriggerByKey(ctx context.Context, eventKey, project
 	return s.store.GetEventTriggerByEventKey(ctx, eventKey)
 }
 
-//nolint:gocognit,gocyclo,cyclop // Access, idempotent replay and the durable receive stay in order in one place.
 func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*SendEventOutput, error) {
 	eventKey := input.EventKey
 	if errMsg := validateEventKey(eventKey); errMsg != "" {
 		return nil, huma.Error400BadRequest(errMsg)
 	}
 	req := input.Body
-	projectID := projectIDFromContext(ctx)
-	if projectID == "" && !isInternalCaller(ctx) {
-		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
-	}
-	trigger, err := s.resolveEventTriggerByKey(ctx, eventKey, projectID)
+	trigger, err := s.ownedEventTrigger(ctx, eventKey, "send_event.project_match", "handleSendEvent")
 	if err != nil {
-		return nil, internalError("failed to get event trigger", err)
-	}
-	if trigger == nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if err := requireProjectMatch(ctx, trigger.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAuditForProject(ctx, trigger.ProjectID, "send_event.project_match", "handleSendEvent", "event_trigger", trigger.ID)
-	}
-	if err := requireEnvironmentMatch(ctx, trigger.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
+		return nil, err
 	}
 	if err := s.requireEventTriggerMutationPermission(ctx, trigger, eventTriggerMutationSend); err != nil {
 		return nil, err
@@ -311,25 +294,9 @@ func (s *Server) handleGetEventTrigger(ctx context.Context, input *GetEventTrigg
 	if errMsg := validateEventKey(input.EventKey); errMsg != "" {
 		return nil, huma.Error400BadRequest(errMsg)
 	}
-	projectID := projectIDFromContext(ctx)
-	if projectID == "" && !isInternalCaller(ctx) {
-		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
-	}
-	trigger, err := s.resolveEventTriggerByKey(ctx, input.EventKey, projectID)
+	trigger, err := s.ownedEventTrigger(ctx, input.EventKey, "get_event_trigger.project_match", "handleGetEventTrigger")
 	if err != nil {
-		return nil, internalError("failed to get event trigger", err)
-	}
-	if trigger == nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if err := requireProjectMatch(ctx, trigger.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAuditForProject(ctx, trigger.ProjectID, "get_event_trigger.project_match", "handleGetEventTrigger", "event_trigger", trigger.ID)
-	}
-	if err := requireEnvironmentMatch(ctx, trigger.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
+		return nil, err
 	}
 	return &GetEventTriggerOutput{Body: trigger}, nil
 }
@@ -346,25 +313,9 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 	if errMsg := validateEventKey(input.EventKey); errMsg != "" {
 		return nil, huma.Error400BadRequest(errMsg)
 	}
-	projectID := projectIDFromContext(ctx)
-	if projectID == "" && !isInternalCaller(ctx) {
-		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
-	}
-	trigger, err := s.resolveEventTriggerByKey(ctx, input.EventKey, projectID)
+	trigger, err := s.ownedEventTrigger(ctx, input.EventKey, "cancel_event_trigger.project_match", "handleCancelEventTrigger")
 	if err != nil {
-		return nil, internalError("failed to get event trigger", err)
-	}
-	if trigger == nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if err := requireProjectMatch(ctx, trigger.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAuditForProject(ctx, trigger.ProjectID, "cancel_event_trigger.project_match", "handleCancelEventTrigger", "event_trigger", trigger.ID)
-	}
-	if err := requireEnvironmentMatch(ctx, trigger.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
+		return nil, err
 	}
 	if err := s.requireEventTriggerMutationPermission(ctx, trigger, eventTriggerMutationCancel); err != nil {
 		return nil, err
