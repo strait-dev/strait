@@ -25,8 +25,8 @@ type StepCallback struct {
 	stepsCache *DefinitionCache
 	waitFilter WaitFilter
 	snapshots  *snapshotCache
-	// effects and unbound are set on the copy that writes inside a step transition.
-	effects       *effects
+	// transition and unbound are set on the copy that writes inside a transition.
+	transition
 	unbound       *StepCallback
 	jobDependents *jobDependents
 	handoffs      *handoffGroup

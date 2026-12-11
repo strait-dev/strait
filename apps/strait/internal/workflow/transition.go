@@ -138,13 +138,56 @@ func (e *effects) flush(ctx context.Context) {
 	}
 }
 
+// transition is what the engine and the callback share: a copy that writes
+// inside a transaction holds the effects waiting for its commit.
+type transition struct {
+	effects *effects
+}
+
+// after runs fn once the current transition commits, or now outside one. fn must
+// write through the unbound engine or callback, because the transaction is over
+// by then.
+func (t transition) after(ctx context.Context, fn func(context.Context)) {
+	if t.effects == nil {
+		fn(ctx)
+		return
+	}
+	t.effects.run = append(t.effects.run, fn)
+}
+
+// transact runs fn in one transaction. The effects fn collects run once it
+// commits; when it does not, what fn set aside for the commit is given back.
+func transact(
+	ctx context.Context,
+	db transactor,
+	runs EngineQueue,
+	fn func(context.Context, *storepkg.Queries, transition) error,
+) error {
+	var pending *effects
+	err := runTransaction(ctx, db, runs, func(txCtx context.Context, q *storepkg.Queries) error {
+		// This runs again after a serialization failure or an unprepared route.
+		pending = &effects{}
+		return fn(pending.leaseTokens(txCtx), q, transition{effects: pending})
+	})
+	if err != nil {
+		if pending != nil {
+			for _, undo := range pending.rolledBack {
+				undo()
+			}
+		}
+		return err
+	}
+	pending.flush(ctx)
+	return nil
+}
+
 // bind returns the engine writing through the transaction that ctx carries.
-func (e *WorkflowEngine) bind(ctx context.Context, q *storepkg.Queries, pending *effects) (*WorkflowEngine, error) {
+func (e *WorkflowEngine) bind(ctx context.Context, q *storepkg.Queries, in transition) (*WorkflowEngine, error) {
 	if e == nil {
 		return nil, nil
 	}
 	bound := *e
-	bound.store, bound.effects, bound.unbound = q, pending, e
+	bound.store, bound.transition, bound.unbound = q, in, e
 	if runs, ok := e.queue.(txRunQueue); ok {
 		tx, ok := storepkg.TxFromContext(ctx)
 		if !ok {
@@ -162,37 +205,13 @@ func (e *WorkflowEngine) inTransition(ctx context.Context, fn func(context.Conte
 	if !ok || e.effects != nil {
 		return fn(ctx, e)
 	}
-	var pending *effects
-	err := runTransaction(ctx, db, e.queue, func(txCtx context.Context, q *storepkg.Queries) error {
-		// This runs again after a serialization failure or an unprepared route.
-		pending = &effects{}
-		txCtx = pending.leaseTokens(txCtx)
-		bound, err := e.bind(txCtx, q, pending)
+	return transact(ctx, db, e.queue, func(ctx context.Context, q *storepkg.Queries, in transition) error {
+		bound, err := e.bind(ctx, q, in)
 		if err != nil {
 			return err
 		}
-		return fn(txCtx, bound)
+		return fn(ctx, bound)
 	})
-	if err != nil {
-		if pending != nil {
-			for _, fn := range pending.rolledBack {
-				fn()
-			}
-		}
-		return err
-	}
-	pending.flush(ctx)
-	return nil
-}
-
-// after runs fn once the current transition commits, or now outside one. fn must
-// write through the unbound engine, because the transaction is over by then.
-func (e *WorkflowEngine) after(ctx context.Context, fn func(context.Context)) {
-	if e.effects == nil {
-		fn(ctx)
-		return
-	}
-	e.effects.run = append(e.effects.run, fn)
 }
 
 // outside is the engine without the current transition.
@@ -203,15 +222,14 @@ func (e *WorkflowEngine) outside() *WorkflowEngine {
 	return e
 }
 
-// bind returns the callback writing through the transaction that ctx carries,
-// leaving what must wait for the commit in pending.
-func (s *StepCallback) bind(ctx context.Context, q *storepkg.Queries, pending *effects) (*StepCallback, error) {
-	engine, err := s.engine.bind(ctx, q, pending)
+// bind returns the callback writing through the transaction that ctx carries.
+func (s *StepCallback) bind(ctx context.Context, q *storepkg.Queries, in transition) (*StepCallback, error) {
+	engine, err := s.engine.bind(ctx, q, in)
 	if err != nil {
 		return nil, err
 	}
 	bound := *s
-	bound.store, bound.engine, bound.effects, bound.unbound = q, engine, pending, s
+	bound.store, bound.engine, bound.transition, bound.unbound = q, engine, in, s
 	return &bound, nil
 }
 
@@ -222,26 +240,13 @@ func (s *StepCallback) inTransition(ctx context.Context, fn func(context.Context
 	if !ok || s.effects != nil {
 		return fn(ctx, s)
 	}
-	var pending *effects
-	err := runTransaction(ctx, db, s.runQueue(), func(txCtx context.Context, q *storepkg.Queries) error {
-		pending = &effects{}
-		txCtx = pending.leaseTokens(txCtx)
-		bound, err := s.bind(txCtx, q, pending)
+	return transact(ctx, db, s.runQueue(), func(ctx context.Context, q *storepkg.Queries, in transition) error {
+		bound, err := s.bind(ctx, q, in)
 		if err != nil {
 			return err
 		}
-		return fn(txCtx, bound)
+		return fn(ctx, bound)
 	})
-	if err != nil {
-		if pending != nil {
-			for _, fn := range pending.rolledBack {
-				fn()
-			}
-		}
-		return err
-	}
-	pending.flush(ctx)
-	return nil
 }
 
 // runQueue is the queue a transition of this callback enqueues on, if any.
@@ -250,15 +255,6 @@ func (s *StepCallback) runQueue() EngineQueue {
 		return nil
 	}
 	return s.engine.queue
-}
-
-// after is WorkflowEngine.after for the callback.
-func (s *StepCallback) after(ctx context.Context, fn func(context.Context)) {
-	if s.effects == nil {
-		fn(ctx)
-		return
-	}
-	s.effects.run = append(s.effects.run, fn)
 }
 
 // outside is the callback without the current transition.

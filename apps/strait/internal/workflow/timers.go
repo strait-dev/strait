@@ -161,7 +161,7 @@ func (d *TimerDriver) fire(ctx context.Context, take func(context.Context, *stor
 		if err := d.apply(ctx, q, taken, &fired); err != nil {
 			return err
 		}
-		bound, err := d.callback.bind(ctx, q, pending)
+		bound, err := d.callback.bind(ctx, q, transition{effects: pending})
 		if err != nil {
 			return err
 		}
