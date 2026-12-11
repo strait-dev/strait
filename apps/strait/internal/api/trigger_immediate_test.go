@@ -255,7 +255,7 @@ func TestREST388_OnlyAnObjectPayloadCarriesADependencyKey(t *testing.T) {
 
 // The count of runs held for a dependency says nothing about which tenant or job
 // they belong to.
-func TestOBS052_TheDependencyWaitCountHasNoIDLabels(t *testing.T) {
+func TestOBS070_TheDependencyWaitCountHasNoIDLabels(t *testing.T) {
 	t.Parallel()
 
 	reader := sdkmetric.NewManualReader()
