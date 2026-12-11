@@ -289,23 +289,10 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 		patch["auth_type"] = *req.AuthType
 	}
 	if req.AuthConfig != nil {
-		var authType string
-		if req.AuthType != nil {
-			authType = *req.AuthType
-		} else {
-			existing, getErr := s.store.GetLogDrainScoped(ctx, scope, drainID)
-			if getErr != nil {
-				if errors.Is(getErr, store.ErrLogDrainNotFound) {
-					return nil, huma.Error404NotFound("log drain not found")
-				}
-				return nil, internalError("failed to get log drain", getErr)
-			}
-			authType = existing.AuthType
+		authJSON, err := s.logDrainAuthPatch(ctx, scope, drainID, &req)
+		if err != nil {
+			return nil, err
 		}
-		if err := validateAuthConfig(authType, req.AuthConfig); err != nil {
-			return nil, huma.Error400BadRequest(err.Error())
-		}
-		authJSON, _ := json.Marshal(req.AuthConfig) //nolint:errchkjson // A map of strings always marshals.
 		patch["auth_config"] = authJSON
 	}
 	if req.LevelFilter != nil {
@@ -345,6 +332,29 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 		"auth_config_changed": req.AuthConfig != nil,
 	})
 	return &UpdateLogDrainOutput{Body: redactLogDrainAuth(drain)}, nil
+}
+
+// logDrainAuthPatch checks a new auth config against the auth type the drain
+// will have, which is the stored one when the request does not change it.
+func (s *Server) logDrainAuthPatch(ctx context.Context, scope store.ProjectScope, drainID string, req *UpdateLogDrainRequest) ([]byte, error) {
+	var authType string
+	if req.AuthType != nil {
+		authType = *req.AuthType
+	} else {
+		existing, err := s.store.GetLogDrainScoped(ctx, scope, drainID)
+		if err != nil {
+			if errors.Is(err, store.ErrLogDrainNotFound) {
+				return nil, huma.Error404NotFound("log drain not found")
+			}
+			return nil, internalError("failed to get log drain", err)
+		}
+		authType = existing.AuthType
+	}
+	if err := validateAuthConfig(authType, req.AuthConfig); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	authJSON, _ := json.Marshal(req.AuthConfig) //nolint:errchkjson // A map of strings always marshals.
+	return authJSON, nil
 }
 
 type DeleteLogDrainInput struct {

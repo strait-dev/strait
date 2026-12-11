@@ -215,40 +215,59 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	var keys []domain.APIKey
-	if input.OrgID != "" {
-		if err := s.requireOrgAPIKeyListAccess(ctx, input.OrgID); err != nil {
-			return nil, err
-		}
-		if err := s.requireInternalProjectInOrg(ctx, input.OrgID); err != nil {
-			return nil, err
-		}
-		listCtx, restoreRLS, rlsErr := s.useOrgWideAPIKeyListContext(ctx)
-		if rlsErr != nil {
-			return nil, internalError("failed to initialize org api key list context", rlsErr)
-		}
-		defer restoreRLS()
-		keys, err = s.store.ListAPIKeysByOrg(listCtx, input.OrgID, limit+1, cursor)
-	} else {
-		projectID := projectIDFromContext(ctx)
-		if projectID == "" {
-			return nil, huma.Error400BadRequest("project_id is required")
-		}
-		scope, scopeErr := requestProjectScope(projectID)
-		if scopeErr != nil {
-			return nil, scopeErr
-		}
-		keys, err = s.store.ListAPIKeysByProjectScoped(ctx, scope, limit+1, cursor)
-	}
+	keys, restoreRLS, err := s.listAPIKeys(ctx, input.OrgID, limit+1, cursor)
 	if err != nil {
-		return nil, internalError("failed to list api keys", err)
+		return nil, err
 	}
+	defer restoreRLS()
 	keys = filterAPIKeysForEnvironment(ctx, keys)
 	s.emitAuditEvent(ctx, domain.AuditActionAPIKeyListRead, "api_key", "", map[string]any{
 		"count":  len(keys),
 		"org_id": input.OrgID,
 	})
 	return &ListAPIKeysOutput{Body: paginatedResult(keys, limit, func(k domain.APIKey) string { return rowCursor(k.CreatedAt, k.ID) })}, nil
+}
+
+// listAPIKeys reads the keys of the organization, or of the caller's project
+// when none is named. An organization list reads under organization-wide row
+// security; the caller runs the returned restore when its request is done.
+func (s *Server) listAPIKeys(ctx context.Context, orgID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, func(), error) {
+	if orgID == "" {
+		keys, err := s.listProjectAPIKeys(ctx, limit, cursor)
+		return keys, func() {}, err
+	}
+	if err := s.requireOrgAPIKeyListAccess(ctx, orgID); err != nil {
+		return nil, nil, err
+	}
+	if err := s.requireInternalProjectInOrg(ctx, orgID); err != nil {
+		return nil, nil, err
+	}
+	listCtx, restoreRLS, err := s.useOrgWideAPIKeyListContext(ctx)
+	if err != nil {
+		return nil, nil, internalError("failed to initialize org api key list context", err)
+	}
+	keys, err := s.store.ListAPIKeysByOrg(listCtx, orgID, limit, cursor)
+	if err != nil {
+		restoreRLS()
+		return nil, nil, internalError("failed to list api keys", err)
+	}
+	return keys, restoreRLS, nil
+}
+
+func (s *Server) listProjectAPIKeys(ctx context.Context, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
+	projectID := projectIDFromContext(ctx)
+	if projectID == "" {
+		return nil, huma.Error400BadRequest("project_id is required")
+	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := s.store.ListAPIKeysByProjectScoped(ctx, scope, limit, cursor)
+	if err != nil {
+		return nil, internalError("failed to list api keys", err)
+	}
+	return keys, nil
 }
 
 type ExpiringKeyInfo struct {

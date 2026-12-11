@@ -124,25 +124,26 @@ func acceptsDefaultAPIResponseMediaType(accept string) bool {
 // request (POST/PUT/PATCH) has a body but the Content-Type is not application/json.
 func requireJSONContentType(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
-			ct := r.Header.Get("Content-Type")
-			if r.ContentLength > 0 || ct != "" {
-				if ct == "" {
-					respondError(w, r, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
-					return
-				}
-				if ct != "application/json" {
-					mt, _, _ := strings.Cut(ct, ";")
-					mt = strings.TrimSpace(mt)
-					if mt != "application/json" {
-						respondError(w, r, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
-						return
-					}
-				}
-			}
+		if lacksJSONContentType(r) {
+			respondError(w, r, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// lacksJSONContentType reports whether a mutation names another content type, or
+// sends a body and names none.
+func lacksJSONContentType(r *http.Request) bool {
+	if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch {
+		return false
+	}
+	ct := r.Header.Get("Content-Type")
+	if ct == "" {
+		return r.ContentLength > 0
+	}
+	mt, _, _ := strings.Cut(ct, ";")
+	return strings.TrimSpace(mt) != "application/json"
 }
 
 // realIP extracts the client IP for rate-limit / lockout accounting.

@@ -24,26 +24,31 @@ import (
 // own permissions are read from their role.
 func (s *Server) validateCallerCanGrantPermissions(ctx context.Context, requested []string) error {
 	actor := accessActor(ctx)
-	held := actor.Scopes
-	if actor.Kind == access.KindUser {
-		held = nil
-		if actor.ProjectID != "" && actor.ID != "" {
-			scope, err := store.NewProjectScope(actor.ProjectID)
-			var perms []string
-			if err == nil {
-				perms, err = s.store.GetUserPermissionsScoped(ctx, scope, actor.ID)
-			}
-			if err != nil {
-				slog.Warn("failed to load caller permissions for escalation check", "error", err)
-				return huma.Error403Forbidden("unable to verify caller permissions")
-			}
-			held = perms
-		}
+	held, err := s.heldPermissions(ctx, actor)
+	if err != nil {
+		slog.Warn("failed to load caller permissions for escalation check", "error", err)
+		return huma.Error403Forbidden("unable to verify caller permissions")
 	}
 	if err := access.CanGrant(actor, held, requested); err != nil {
 		return huma.Error403Forbidden(access.Reason(err, "cannot grant permission"))
 	}
 	return nil
+}
+
+// heldPermissions is what the caller may pass on: a key's scopes, or what a
+// person's role in the project gives, which is nothing without both.
+func (s *Server) heldPermissions(ctx context.Context, actor access.Actor) ([]string, error) {
+	if actor.Kind != access.KindUser {
+		return actor.Scopes, nil
+	}
+	if actor.ProjectID == "" || actor.ID == "" {
+		return nil, nil
+	}
+	scope, err := store.NewProjectScope(actor.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.GetUserPermissionsScoped(ctx, scope, actor.ID)
 }
 
 const (
@@ -738,25 +743,33 @@ func assignRoleError(err error) error {
 // failed member lookup refuses the assignment instead of skipping the limit.
 // Every error it returns names its status.
 func (s *Server) assignMemberRoleWithLimit(ctx context.Context, m *domain.ProjectMemberRole) error {
-	if s.resourceLimit != nil {
-		scope, err := requestProjectScope(m.ProjectID)
-		if err != nil {
-			return err
-		}
-		existing, err := s.store.GetMemberRoleScoped(ctx, scope, m.UserID)
-		if err != nil {
-			return internalError("limit check failed", fmt.Errorf("read the current member of project %s: %w", m.ProjectID, err))
-		}
-		if existing == nil {
-			if err := s.admitCreate(ctx, m.ProjectID, usage.LimitMembers); err != nil {
-				return err
-			}
-		}
+	if err := s.admitNewMember(ctx, m); err != nil {
+		return err
 	}
 	if err := access.RoleError(s.projectService().AssignRole(ctx, m)); err != nil {
 		return assignRoleError(err)
 	}
 	return nil
+}
+
+// admitNewMember counts a user who holds no role in the project against the
+// member limit.
+func (s *Server) admitNewMember(ctx context.Context, m *domain.ProjectMemberRole) error {
+	if s.resourceLimit == nil {
+		return nil
+	}
+	scope, err := requestProjectScope(m.ProjectID)
+	if err != nil {
+		return err
+	}
+	existing, err := s.store.GetMemberRoleScoped(ctx, scope, m.UserID)
+	if err != nil {
+		return internalError("limit check failed", fmt.Errorf("read the current member of project %s: %w", m.ProjectID, err))
+	}
+	if existing != nil {
+		return nil
+	}
+	return s.admitCreate(ctx, m.ProjectID, usage.LimitMembers)
 }
 
 // roles is the access module's role changes over the server's store.

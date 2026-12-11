@@ -5,6 +5,7 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // ProjectPreferences is the free-form part of project settings.
@@ -118,21 +119,8 @@ func (s *Server) handleUpdateProjectSettings(ctx context.Context, input *UpdateP
 		return nil, err
 	}
 	if patch := input.Body.patch(); !patch.Empty() {
-		if err := s.projectService().RequireWritable(ctx, scope); err != nil {
-			return nil, projectAPIError(err, "change the settings of")
-		}
-		if err := s.checkRetentionLimit(input.ProjectID, patch); err != nil {
+		if err := s.applyProjectSettings(ctx, scope, input.ProjectID, patch); err != nil {
 			return nil, err
-		}
-		if err := s.projectService().UpdateSettings(ctx, scope, patch); err != nil {
-			return nil, projectAPIError(err, "change the settings of")
-		}
-		if s.quotaCache != nil {
-			if quota, err := s.store.GetProjectQuota(ctx, scope); err == nil && quota != nil {
-				s.quotaCache.InvalidateWithVersionContext(ctx, input.ProjectID, projectQuotaCacheVersion(quota))
-			} else {
-				s.quotaCache.InvalidateContext(ctx, input.ProjectID)
-			}
 		}
 	}
 	out, err := s.handleGetProjectSettings(ctx, &GetProjectSettingsInput{ProjectID: input.ProjectID})
@@ -145,4 +133,27 @@ func (s *Server) handleUpdateProjectSettings(ctx context.Context, input *UpdateP
 	})
 
 	return &UpdateProjectSettingsOutput{Body: out.Body}, nil
+}
+
+// applyProjectSettings writes a change of settings and drops the cached quota it
+// changes.
+func (s *Server) applyProjectSettings(ctx context.Context, scope store.ProjectScope, projectID string, patch domain.ProjectSettingsPatch) error {
+	if err := s.projectService().RequireWritable(ctx, scope); err != nil {
+		return projectAPIError(err, "change the settings of")
+	}
+	if err := s.checkRetentionLimit(projectID, patch); err != nil {
+		return err
+	}
+	if err := s.projectService().UpdateSettings(ctx, scope, patch); err != nil {
+		return projectAPIError(err, "change the settings of")
+	}
+	if s.quotaCache == nil {
+		return nil
+	}
+	if quota, err := s.store.GetProjectQuota(ctx, scope); err == nil && quota != nil {
+		s.quotaCache.InvalidateWithVersionContext(ctx, projectID, projectQuotaCacheVersion(quota))
+	} else {
+		s.quotaCache.InvalidateContext(ctx, projectID)
+	}
+	return nil
 }
