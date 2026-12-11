@@ -96,7 +96,7 @@ None.
 
 Unit tests cover the range table, ambiguous spellings, DNS rebinding with an injected resolver,
 deadlines, redirects (adversarial and sweep files), and the metadata set in every form, mode, and step
-(`ssrf_metadata_test.go`). Scenario prefix: `SSRF`.
+(`ssrf_metadata_test.go`). Scenario ID prefixes: `SEC`, `DISP` and `EVT`.
 
 ## Changing it
 

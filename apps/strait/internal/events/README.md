@@ -52,8 +52,8 @@ partitions and their retention, and the shape of the rows the sinks write.
 
 ## Edges
 
-Imports `store`, `domain`, `deadletter`, `pubsub` (the message type) and `clickhouse` (the analytics
-row). Imported by `cmd/strait`.
+Imports `store`, `domain`, `deadletter`, `pubsub` (the message type) and `clickhouse` (the analytics row).
+Imported by `api`, `runs`, `cmd/strait` and the crash harness.
 
 ## Data
 

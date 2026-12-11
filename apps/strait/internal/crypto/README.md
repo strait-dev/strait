@@ -48,8 +48,8 @@ errors.
 
 ## Edges
 
-Imports no other package of this module. `projects`, `api`, `api/grpc`, `store`,
-`scheduler`, `webhook`, `notification`, `worker`, and `cmd/strait` import it.
+Imports only `domain` from this module. `access`, `api`, `api/grpc`, `config`, `dispatch`, `notification`,
+`projects`, `scheduler`, `store`, `webhook`, `worker` and `cmd/strait` import it.
 
 ## Data
 

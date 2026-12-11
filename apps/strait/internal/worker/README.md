@@ -6,8 +6,8 @@ claim alive, the endpoint guards (circuit, health, gate, per-job bulkhead), retr
 the completion group commit, the cost debt of a finished run, and the drain on shutdown. It never runs
 customer code: an HTTP job is a signed POST through `internal/dispatch`, and a worker-mode job is a task
 streamed to a connected gRPC worker. `cmd/strait` builds one `Executor` in `worker` and `all` modes;
-`internal/api` and `internal/api/grpc` call `FinalizeWorkerRunResult` for results that arrive off the call
-path.
+`internal/api/grpc` calls `FinalizeWorkerRunResult`, through its own interface, for results that arrive
+off the call path.
 
 ## Interface
 
@@ -40,7 +40,7 @@ batched, and the lifecycle event fan-out.
 ## Edges
 
 Imports `domain`, `store`, `dispatch`, `queue`, `telemetry`, `cache`, `crypto`, `httputil`, `deadletter`,
-`crashpoint`, `projects` and `api/grpc` (for `ErrWorkerTaskRequeued`). Imported by `cmd/strait` and `api`.
+`crashpoint` and `api/grpc` (for `ErrWorkerTaskRequeued`). Imported by `cmd/strait`.
 
 ## Data
 
@@ -200,5 +200,5 @@ is `running`. Reuse these patterns; do not fork dispatch for a new mode.
 
 What not to do: do not write a run's state without the claim; do not hold a window longer than 5 ms or add a
 goroutine to the coalescer; do not write subscription deliveries here; do not call `usage` or the cost ledger
-from the completion path beyond `CostOwed`; and do not change the shutdown order (stop claiming, finish the
+from the completion path beyond `RunCostRecorder`; and do not change the shutdown order (stop claiming, finish the
 pool, write held completions, then close the pools) without `specs/drain`.

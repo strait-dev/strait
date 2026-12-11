@@ -1,7 +1,7 @@
 # pubsub
 
 Carries live updates, worker control signals and cache invalidations between nodes over Redis
-pub/sub. `api`, `api/grpc`, `cache`, `events` and `worker` publish and subscribe through it, and
+pub/sub. `api`, `api/grpc`, `cache` and `events` publish and subscribe through it, and
 `cmd/strait` builds it.
 
 ## Interface
@@ -26,8 +26,7 @@ How many Redis connections exist, reconnecting, and routing a message to subscri
 
 ## Edges
 
-Imports `redisadapter`. Imported by `api`, `api/grpc`, `cache`, `events`, `worker` and
-`cmd/strait`.
+Imports `redisadapter`. Imported by `api`, `api/grpc`, `cache`, `events` and `cmd/strait`.
 
 ## Data
 

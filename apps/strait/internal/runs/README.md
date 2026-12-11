@@ -7,7 +7,7 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
 ## Interface
 
 - `Triggerer.Trigger(ctx, TriggerRequest)` creates the run or returns the one that already holds its
-  idempotency key (`TriggerResult.Existing`). `Run.Status` decides the path: `waiting` is stored
+  idempotency key (`TriggerResult.Existing`). `TriggerRequest.Run.Status` decides the path: `waiting` is stored
   without the queue, anything else is enqueued.
 - `Triggerer.Existing(ctx, jobID, key)` is the same key lookup, for a caller that must answer a
   repeated trigger before it runs its own admission checks.

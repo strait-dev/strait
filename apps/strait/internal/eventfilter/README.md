@@ -23,7 +23,7 @@ None. It is pure: no clock, no network, no store.
 
 ## Edges
 
-Imports the standard library only. Imported by `internal/api`.
+Imports the standard library only. Imported by `internal/api` and `cmd/strait`.
 
 ## Data
 
@@ -44,7 +44,7 @@ None.
 
 ## Testing
 
-Unit tests, including fuzz and adversarial filters. Scenario prefix: `TRIG`.
+Unit tests, including fuzz and adversarial filters. Scenario ID prefix: `SEC`.
 
 ## Changing it
 

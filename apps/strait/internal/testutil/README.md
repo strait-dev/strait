@@ -38,7 +38,7 @@ The containers are the seam to the real services; the code under test sees only 
 
 ## Edges
 
-Imports `domain`, `store` and `queue`. Imported by test files, the `crash` and `loadtest` harnesses
+Imports `domain`, `store`, `queue` and `wake`. Imported by test files, the `crash` and `loadtest` harnesses
 and `depguardcheck`'s model.
 
 ## Data

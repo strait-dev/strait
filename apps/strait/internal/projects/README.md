@@ -58,7 +58,7 @@ Sealing:
 - `Sealed.MarshalBinary` and `ParseSealed`: the bytes a `_sealed` column holds. Store them
   whole; `Sealed.KeyVersion` may be copied to its own column.
 - Sealing errors also include `ErrSealedInvalid`, `ErrSealedByOtherProvider`, and
-  `ErrKeyVersionUnavailable`, and match the `crypto.ErrKey` sentinel that caused them.
+  `ErrKeyVersionUnavailable`, and match the `crypto.ErrKey*` sentinel that caused them.
 
 `Scope` needs a project id. An empty environment id means the value belongs to the whole
 project and opens only with an empty environment id, so pass the same scope to `Open` that

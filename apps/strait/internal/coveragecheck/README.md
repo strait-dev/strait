@@ -94,8 +94,8 @@ CODEOWNERS file, plus `*_test.go` files under the Go source root.
   `planned:` and a `planned` layer mean the test does not exist yet; a layer of `sdk` or a
   `strait-dev/...` path is another repo and is not read. Several locations are separated by
   semicolons.
-- The proof check accepts the row ID in the test function name (`TestRUNS014_X` or
-  `TestRUNS_014`), in a string literal inside the function (a `t.Run` or table name), or, for a
+- The proof check accepts the row ID in the test function name (`func TestRUNS014_X` or
+  `func TestRUNS_014`), in a string literal inside the function (a `t.Run` or table name), or, for a
   citation to a line of a package-level `var` table, in a literal on that line. The ID must
   not be followed by another digit.
 - A partial row's reason is the text after its mark or a `gap:` note in the Test cell. A

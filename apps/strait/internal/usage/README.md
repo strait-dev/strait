@@ -94,7 +94,7 @@ shape of the tables, the count cache and its barrier, and how config is parsed.
 
 Imports `store`, `domain`, `deadletter`, `pgx`, `go-redis` and OpenTelemetry. `internal/queue` calls it
 through `UsageRunAdmission` and `UsageRunCounter`; `internal/api` through its `UsageReader`,
-`ResourceLimit`, `ProjectCreateLimit`, `MemberAssignLimit` and `DispatchPriorityLimit` seams and the cost
+`ResourceLimit`, `ProjectCreateLimit`, `RetentionLimit` and `DispatchPriorityLimit` seams and the cost
 and budget routes; `internal/api/grpc` calls the `ConnectionLimiter`; `internal/worker` calls the cost
 recorder through its `RunCostRecorder` seam; `internal/insights` reads cost rows through `CostPGStore`;
 `cmd/strait` builds the service (`newUsageRuntime`) and adapts `Budgets.Admit` to the worker's

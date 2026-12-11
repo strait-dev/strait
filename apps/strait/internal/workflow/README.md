@@ -131,10 +131,10 @@ snapshot id (`definition.go`).
   so two parents that finish together are serialised there and their dependent starts once. Anything that
   writes a run's steps, approvals or waits and then advances it locks the run row first, and the timer driver
   locks every run its batch touches before applying an effect.
-- **Writes go through the `Scoped` store methods** with the project of the run (`scoped_writes.go`). A run
+- **Writes go through the `...Scoped` store methods** with the project of the run (`scoped_writes.go`). A run
   without a project fails the write, and a row of another project is never reached, whichever scope the
   calling loop runs under. A read by an id that arrives before the project is known (a callback, a timer, a
-  dependency NOTIFY) stays unscoped and names the project; every later read goes through the `Scoped`
+  dependency NOTIFY) stays unscoped and names the project; every later read goes through the `...Scoped`
   method, so a row of another project is "not found". `store/engine_read_scope_test.go` lists each unscoped
   read still in use and fails on a new one.
 - **A step starts only from `pending` or `waiting` with no `started_at`.** A start that finds the step started

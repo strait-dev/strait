@@ -165,7 +165,8 @@ scanning for readiness and kill point hits.
 ## Edges
 
 Calls `internal/testutil` (shared containers), `internal/crashpoint` (point names and the hit
-marker), `internal/domain` (run states), `internal/events` (publishing and the live update
+marker), `internal/domain` (run states), `internal/store` and `internal/clickhouse`
+(reading what the processes wrote), `internal/events` (publishing and the live update
 channels), and `internal/api/grpc/proto/workerv1` (the gRPC worker plane, for the fake worker),
 and reads Redis for live updates. It talks to the binary through its HTTP API, its gRPC worker plane,
 its environment, signals, and its logs. Nothing imports it.

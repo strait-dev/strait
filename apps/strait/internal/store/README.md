@@ -18,7 +18,7 @@ lives next to the Go that calls it.
   `SystemScope` (the whole database, named for the background job that holds it). A zero or malformed scope
   is refused before a statement is sent (`ErrMissingScope`), a row of another tenant is `ErrScopeMismatch`,
   and an environment-bound scope on a project-wide table is `ErrEnvironmentNotAllowed`
-  (`ProjectOnly` narrows). Methods that take a scope are the `*Scoped` forms; a method that reads or
+  (`ProjectOnly` narrows). Methods that take a scope are the `...Scoped` forms; a method that reads or
   writes by a bare id is on a list (below) with the reason.
 - **Context scopes** (`platform.go`): `ProjectScopedContext(ctx, id)` and `PlatformContext(ctx, reason)` name
   the row level security scope of what runs under `ctx`; `PlatformReason` is a closed list (`executor`,
@@ -66,7 +66,7 @@ created by Strait v1 is refused.
 
 ## How it works
 
-1. A caller builds a scope from the credential it checked and calls a `*Scoped` method (or sets a context
+1. A caller builds a scope from the credential it checked and calls a `...Scoped` method (or sets a context
    scope on the transaction). The method binds the scope's ids as parameters and filters on them, and
    `forWrite` or `forRecord` binds the row level security project around the statement in one batch, so no
    round trip is added and no pooled connection carries a project to its next user.
@@ -143,7 +143,7 @@ created by Strait v1 is refused.
 - **Claimed tables lock in key order.** Every statement that writes several rows of a claimed table locks them
   in id order too, or a claim and a writer can wait on each other. `claimedTableWriters` in
   `writer_lock_order_test.go` lists every such writer.
-- **Session advisory locks live only where the session is kept alive.** `TestTRIG034` fails for a
+- **Session advisory locks live only where the session is kept alive.** `TestTRIG034_*` in `lock_guard_test.go` fails for a
   `pg_advisory_lock` outside `lock_session.go`, the relay and timer listeners, and the files it names.
 - **Sweeps are bounded.** Every background delete is a bounded statement in a short transaction of its own and
   takes no queue-style locks (`sweeps.go`; `specs/retention`).
@@ -204,7 +204,7 @@ statements: `specs/rowclaim`, `specs/runs`, `specs/moves`, `specs/usagelease`, `
 
 ## Changing it
 
-A new tenant table needs `id uuid DEFAULT uuidv7()`, a `project_id` and an RLS policy, a `*Scoped` method, an
+A new tenant table needs `id uuid DEFAULT uuidv7()`, a `project_id` and an RLS policy, a `...Scoped` method, an
 entry in the isolation harness, and a migration pair. An environment-level one also needs `environment_id`,
 indexes that lead with `(project_id, environment_id)`, and an entry in the environment harness. A new scoped write is bound by `forWrite`; a method
 that cannot be goes on the allowlist with its reason. A change to a move, the claim fence or the batch changes

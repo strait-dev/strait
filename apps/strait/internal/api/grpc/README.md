@@ -1,0 +1,41 @@
+# grpc
+
+The gRPC worker plane: the server that holds connected customer workers' streams, sends them
+runs, and records what they answer. The API module's [README](../README.md) says where it sits
+in a request; `internal/worker` reaches it through `internal/dispatch`.
+
+## Interface
+
+- `Server` (`NewServer`, `Serve`, `GracefulStop`): `WorkerService.StreamTasks`, one
+  bidirectional stream per worker. The messages are defined in
+  [worker.proto](../../../proto/worker/v1/worker.proto).
+- `WorkerDispatcher`: picks a worker from the `ConnectionRegistry`, sends the assignment and
+  waits for the result. `ErrNoWorkerForQueue` leaves the run queued.
+- `WorkerRunResultFinalizer`: owns the run's move for a result that arrives with no dispatcher
+  waiting for it.
+- `ConnectionLimit`: the connect-time gate on streams. A nil value admits every worker, and a
+  connected stream is never evicted to make room.
+- `ReadyRunEnqueuer`: emits the ready event for a run that recovery put back in `queued`.
+
+## Invariants and gotchas
+
+- `NewServer` refuses a nil publisher, and refuses to start when TLS is configured and cannot
+  load, so API keys never cross in plain text by accident.
+- A worker authenticates with an API key that has the `workers:connect` scope. Every statement
+  of the session runs under the key's project, and a result for another project's run is
+  refused.
+- A store outage during authentication answers a retryable status and does not count against
+  the caller's failure block.
+- The registry is process memory, so only the executor in the same process dispatches to these
+  streams.
+- A stream's disconnect cleanup waits for the message handler that is running, so a result sent
+  just before a close is not requeued over.
+- A node records liveness for all its streams in one batch per interval. The stored lease counts
+  from the heartbeat, not from the batch ([specs/workerliveness](../../../specs/workerliveness/README.md)).
+- A worker lifecycle audit event is committed before its stream counts as connected
+  ([specs/auditgroup](../../../specs/auditgroup/README.md)).
+
+## Testing
+
+Unit tests over fakes, and integration tests (`-tags integration`) against Postgres and Redis.
+The crash harness drives the stream from a fake worker (`crash.WorkerClient`).

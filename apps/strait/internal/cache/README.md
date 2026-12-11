@@ -7,7 +7,7 @@ each process, an optional shared L2 in Redis, and a bus that tells other nodes w
 ## Interface
 
 - `Tier[K, V]`: one cache. `Get` and `GetConsistent` read through to a loader;
-  `CompareAndSet` and `BarrierConsistent` write by version; `FlushLocal` drops the L1.
+  `Set` and `CompareAndSet` write by version; `FlushLocal` drops the L1.
 - `Tier.QueueGet` and `GetConsistentVersionedPrefetched`: the L2 read of a key queued on a
   pipeline the caller sends with other reads, and the read that serves it. The tier serves the
   answer only when `GetConsistentVersioned` would have served the entry it read (not a barrier, not
