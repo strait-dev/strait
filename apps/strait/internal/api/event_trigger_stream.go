@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"strait/internal/domain"
+	"strait/internal/pubsub"
 )
 
 var eventTriggerStatusFramePrefix = sseDataFramePrefix("status")
@@ -29,34 +30,13 @@ func writeEventTriggerKeepaliveFrame(w io.Writer) error {
 // The outbox relay also publishes every trigger change on the project's feed;
 // the trigger-specific channel is the targeted, low-latency one.
 func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request) {
-	eventKey := chi.URLParam(r, "eventKey")
-	if errMsg := validateEventKey(eventKey); errMsg != "" {
-		respondError(w, r, http.StatusBadRequest, errMsg)
+	eventKey, projectID, ok := eventTriggerStreamRequest(w, r)
+	if !ok {
 		return
 	}
 
-	projectID := projectIDFromContext(r.Context())
-	if projectID == "" && !isInternalCaller(r.Context()) {
-		respondError(w, r, http.StatusBadRequest, "project context is required -- authenticate with an API key")
-		return
-	}
-
-	trigger, err := s.resolveEventTriggerByKey(r.Context(), eventKey, projectID)
-	if err != nil {
-		respondServerError(w, r, "failed to get event trigger", err)
-		return
-	}
-	if trigger == nil {
-		respondError(w, r, http.StatusNotFound, "event trigger not found")
-		return
-	}
-	if err := requireProjectMatch(r.Context(), trigger.ProjectID); err != nil {
-		respondError(w, r, http.StatusNotFound, "event trigger not found")
-		return
-	}
-
-	if err := requireEnvironmentMatch(r.Context(), trigger.EnvironmentID); err != nil {
-		respondError(w, r, http.StatusNotFound, "event trigger not found")
+	trigger, ok := s.readableEventTrigger(w, r, eventKey, projectID)
+	if !ok {
 		return
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(r.Context(), trigger.ProjectID, "event_trigger_stream.project_match", "handleEventTriggerStream", "event_trigger", trigger.ID)
@@ -84,11 +64,7 @@ func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request
 	}
 
 	// Apply max connection duration timeout.
-	maxDuration := s.config.SSEMaxConnDuration
-	if maxDuration <= 0 {
-		maxDuration = defaultStreamMaxDuration
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), maxDuration)
+	ctx, cancel := context.WithTimeout(r.Context(), s.sseMaxDuration())
 	defer cancel()
 
 	// Subscribe to the trigger-specific channel (same pattern as run:{runID}).
@@ -100,21 +76,8 @@ func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request
 	}
 	defer sub.Close()
 
-	trigger, err = s.resolveEventTriggerByKey(r.Context(), eventKey, projectID)
-	if err != nil {
-		respondServerError(w, r, "failed to get event trigger", err)
-		return
-	}
-	if trigger == nil {
-		respondError(w, r, http.StatusNotFound, "event trigger not found")
-		return
-	}
-	if err := requireProjectMatch(r.Context(), trigger.ProjectID); err != nil {
-		respondError(w, r, http.StatusNotFound, "event trigger not found")
-		return
-	}
-	if err := requireEnvironmentMatch(r.Context(), trigger.EnvironmentID); err != nil {
-		respondError(w, r, http.StatusNotFound, "event trigger not found")
+	trigger, ok = s.readableEventTrigger(w, r, eventKey, projectID)
+	if !ok {
 		return
 	}
 	if trigger.Status != domain.EventTriggerStatusWaiting {
@@ -122,31 +85,82 @@ func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	response := s.newSSEResponse(w)
+	s.streamEventTrigger(ctx, w, sub, trigger)
+}
+
+// streamEventTrigger opens the response on a waiting trigger: its state first,
+// then its updates.
+func (s *Server) streamEventTrigger(ctx context.Context, w http.ResponseWriter, sub *pubsub.Subscription, trigger *domain.EventTrigger) {
+	response := s.startSSE(w)
 	defer response.finish()
 	if err := response.send(nil); err != nil {
 		return
 	}
 
-	// Send initial state.
-	if data, err := json.Marshal(trigger); err == nil {
-		if err := response.send(func(w io.Writer) error { return writeEventTriggerStatusFrame(w, data) }); err != nil {
-			return
-		}
+	if err := sendTriggerState(response, trigger); err != nil {
+		return
 	}
 
-	keepalive := s.config.SSEKeepaliveInterval
-	if keepalive <= 0 {
-		keepalive = defaultStreamKeepalive
-	}
-	ticker := time.NewTicker(keepalive)
+	ticker := time.NewTicker(s.sseKeepalive())
 	defer ticker.Stop()
 
+	s.forwardEventTrigger(ctx, sub, ticker.C, response, trigger)
+}
+
+// eventTriggerStreamRequest reads which trigger of which project the request
+// asks for. It answers the request itself when it names none.
+func eventTriggerStreamRequest(w http.ResponseWriter, r *http.Request) (eventKey, projectID string, ok bool) {
+	eventKey = chi.URLParam(r, "eventKey")
+	if errMsg := validateEventKey(eventKey); errMsg != "" {
+		respondError(w, r, http.StatusBadRequest, errMsg)
+		return "", "", false
+	}
+
+	projectID = projectIDFromContext(r.Context())
+	if projectID == "" && !isInternalCaller(r.Context()) {
+		respondError(w, r, http.StatusBadRequest, "project context is required -- authenticate with an API key")
+		return "", "", false
+	}
+	return eventKey, projectID, true
+}
+
+// sendTriggerState sends the state the stream starts from. A trigger that
+// cannot be encoded is left out.
+func sendTriggerState(response sseResponse, trigger *domain.EventTrigger) error {
+	data, err := json.Marshal(trigger)
+	if err != nil {
+		return nil //nolint:nilerr // the stream still carries the updates
+	}
+	return response.send(func(w io.Writer) error { return writeEventTriggerStatusFrame(w, data) })
+}
+
+// readableEventTrigger loads the trigger the caller may see under eventKey. It
+// answers the request itself when there is none.
+func (s *Server) readableEventTrigger(w http.ResponseWriter, r *http.Request, eventKey, projectID string) (*domain.EventTrigger, bool) {
+	trigger, err := s.resolveEventTriggerByKey(r.Context(), eventKey, projectID)
+	if err != nil {
+		respondServerError(w, r, "failed to get event trigger", err)
+		return nil, false
+	}
+	if trigger == nil {
+		respondError(w, r, http.StatusNotFound, "event trigger not found")
+		return nil, false
+	}
+	if err := requireProjectMatch(r.Context(), trigger.ProjectID); err != nil {
+		respondError(w, r, http.StatusNotFound, "event trigger not found")
+		return nil, false
+	}
+
+	if err := requireEnvironmentMatch(r.Context(), trigger.EnvironmentID); err != nil {
+		respondError(w, r, http.StatusNotFound, "event trigger not found")
+		return nil, false
+	}
+	return trigger, true
+}
+
+// forwardEventTrigger sends the trigger's updates until it is terminal or the
+// client, the server or the subscription ends the stream.
+func (s *Server) forwardEventTrigger(ctx context.Context, sub *pubsub.Subscription, keepalive <-chan time.Time, response sseResponse, trigger *domain.EventTrigger) {
 	var gapEnd <-chan time.Time
 	for {
 		select {
@@ -161,28 +175,27 @@ func (s *Server) handleEventTriggerStream(w http.ResponseWriter, r *http.Request
 			// client gets the current state.
 			return
 		case msg, ok := <-sub.Ch:
-			if !ok {
+			if !ok || !forwardTriggerUpdate(ctx, response, trigger, msg) {
 				return
 			}
-			envelope, ok := eventTriggerStreamEnvelopeAllowed(ctx, trigger, msg)
-			if !ok {
-				continue
-			}
-			err := response.send(func(w io.Writer) error { return writeEventTriggerStatusFrame(w, stripSSENewlines(msg)) })
-			if err != nil {
-				return
-			}
-
-			// Close stream when trigger reaches terminal state.
-			if eventTriggerStreamStatusCloses(envelope.Status) {
-				return
-			}
-		case <-ticker.C:
+		case <-keepalive:
 			if err := response.send(writeEventTriggerKeepaliveFrame); err != nil {
 				return
 			}
 		}
 	}
+}
+
+// forwardTriggerUpdate sends one update and reports whether the stream goes on.
+func forwardTriggerUpdate(ctx context.Context, response sseResponse, trigger *domain.EventTrigger, msg []byte) bool {
+	envelope, ok := eventTriggerStreamEnvelopeAllowed(ctx, trigger, msg)
+	if !ok {
+		return true
+	}
+	if err := response.send(func(w io.Writer) error { return writeEventTriggerStatusFrame(w, stripSSENewlines(msg)) }); err != nil {
+		return false
+	}
+	return !eventTriggerStreamStatusCloses(envelope.Status)
 }
 
 // writeTerminalTriggerSSE sends a single SSE message for a terminal trigger and closes.

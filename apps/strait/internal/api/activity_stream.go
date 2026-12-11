@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -130,26 +131,8 @@ const (
 // events. Subscribes to the run, workflow run, and event trigger
 // channels and merges them into a single stream.
 func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectID")
-	if projectID == "" {
-		respondError(w, r, http.StatusBadRequest, "project_id is required")
-		return
-	}
-
-	// Tenant isolation: SSE long-lived handlers cannot rely on RLS, so we
-	// must verify the URL projectID matches the caller's authenticated project.
-	// 404 on mismatch to avoid cross-tenant existence disclosure.
-	if callerProjectID := projectIDFromContext(r.Context()); callerProjectID == "" || projectID != callerProjectID {
-		respondError(w, r, http.StatusNotFound, "project not found")
-		return
-	}
-	if environmentIDFromContext(r.Context()) != "" {
-		respondError(w, r, http.StatusForbidden, "activity stream requires a project-wide key")
-		return
-	}
-
-	if s.pubsub == nil {
-		respondError(w, r, http.StatusServiceUnavailable, "real-time streaming not available")
+	projectID, ok := s.admitActivityStream(w, r)
+	if !ok {
 		return
 	}
 
@@ -165,159 +148,213 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	}
 
 	// SSE headers.
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	response := s.newSSEResponse(w)
+	response := s.startSSE(w)
 	defer response.finish()
 	if err := response.send(nil); err != nil {
 		return
 	}
 
 	// Apply max connection duration timeout.
-	maxDuration := s.config.SSEMaxConnDuration
-	if maxDuration <= 0 {
-		maxDuration = defaultStreamMaxDuration
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), maxDuration)
+	ctx, cancel := context.WithTimeout(r.Context(), s.sseMaxDuration())
 	defer cancel()
 
-	// One select reads the three feeds. A goroutine and a queue for each feed
-	// of each stream cost two wakeups a message and tens of thousands of
-	// goroutines on a node that holds that many streams.
-	var feeds [3]*pubsub.Subscription
-	for i, ch := range activityStreamChannels(projectID) {
-		sub, err := s.pubsub.Subscribe(ctx, ch)
-		if err != nil {
-			// A stream missing a feed would stay silently incomplete after
-			// Redis is back. Ending it makes the client try again.
-			slog.Warn("activity stream: subscribe failed", "channel", ch, "project_id", projectID, "error", err)
-			return
-		}
-		defer sub.Close()
-		feeds[i] = sub
+	feeds, ok := s.subscribeActivityFeeds(ctx, projectID)
+	defer closeActivityFeeds(feeds)
+	if !ok {
+		return
 	}
 
 	// SSE event loop with keepalive.
-	keepalive := s.config.SSEKeepaliveInterval
-	if keepalive <= 0 {
-		keepalive = defaultStreamKeepalive
-	}
-	ticker := time.NewTicker(keepalive)
+	ticker := time.NewTicker(s.sseKeepalive())
 	defer ticker.Stop()
 
-	var (
-		order  activityStreamOrder
-		gapEnd <-chan time.Time
-		batch  = make([]*activityFrame, 0, activityStreamFlushFrames)
-		size   int
-	)
-	// A gap is a reconnect to Redis or messages this stream did not read in
-	// time. Nothing replays what was lost, so the stream ends and the client
-	// reads the state again.
-	gap := func(reason string) {
-		recordActivityStreamResync(ctx, reason)
-		if gapEnd == nil {
-			gapEnd = sseGapDelay()
+	stream := &activityStream{
+		projectID: projectID,
+		feeds:     feeds,
+		response:  response,
+		batch:     make([]*activityFrame, 0, activityStreamFlushFrames),
+	}
+	stream.run(ctx, s.streamsDone, ticker.C)
+}
+
+// admitActivityStream checks that the caller may follow the project in the
+// path. It answers the request itself when not.
+func (s *Server) admitActivityStream(w http.ResponseWriter, r *http.Request) (string, bool) {
+	projectID := chi.URLParam(r, "projectID")
+	if projectID == "" {
+		respondError(w, r, http.StatusBadRequest, "project_id is required")
+		return "", false
+	}
+
+	// Tenant isolation: SSE long-lived handlers cannot rely on RLS, so we
+	// must verify the URL projectID matches the caller's authenticated project.
+	// 404 on mismatch to avoid cross-tenant existence disclosure.
+	if callerProjectID := projectIDFromContext(r.Context()); callerProjectID == "" || projectID != callerProjectID {
+		respondError(w, r, http.StatusNotFound, "project not found")
+		return "", false
+	}
+	if environmentIDFromContext(r.Context()) != "" {
+		respondError(w, r, http.StatusForbidden, "activity stream requires a project-wide key")
+		return "", false
+	}
+
+	if s.pubsub == nil {
+		respondError(w, r, http.StatusServiceUnavailable, "real-time streaming not available")
+		return "", false
+	}
+	return projectID, true
+}
+
+// subscribeActivityFeeds subscribes the project's three feeds. The caller closes
+// what it returns, also on failure.
+//
+// A stream missing a feed would stay silently incomplete after Redis is back, so
+// a failure ends the stream and the client tries again.
+func (s *Server) subscribeActivityFeeds(ctx context.Context, projectID string) (feeds [3]*pubsub.Subscription, ok bool) {
+	for i, ch := range activityStreamChannels(projectID) {
+		sub, err := s.pubsub.Subscribe(ctx, ch)
+		if err != nil {
+			slog.Warn("activity stream: subscribe failed", "channel", ch, "project_id", projectID, "error", err)
+			return feeds, false
+		}
+		feeds[i] = sub
+	}
+	return feeds, true
+}
+
+func closeActivityFeeds(feeds [3]*pubsub.Subscription) {
+	for _, sub := range slices.Backward(feeds[:]) {
+		if sub != nil {
+			sub.Close()
 		}
 	}
-	take := func(msg []byte) {
-		if f := activityFrameFor(msg); order.admitFrame(f) {
-			batch = append(batch, f)
-			size += len(f.bytes)
-		}
-	}
-loop:
+}
+
+// activityStream is one client's view of the three feeds. One select reads them:
+// a goroutine and a queue for each feed of each stream cost two wakeups a message
+// and tens of thousands of goroutines on a node that holds that many streams. The
+// batch is reused from one wakeup to the next.
+type activityStream struct {
+	projectID string
+	feeds     [3]*pubsub.Subscription
+	response  sseResponse
+	order     activityStreamOrder
+	gapEnd    <-chan time.Time
+	batch     []*activityFrame
+	size      int
+}
+
+func (a *activityStream) run(ctx context.Context, done <-chan struct{}, keepalive <-chan time.Time) {
 	for {
-		batch, size = batch[:0], 0
-		feedClosed := false
-		select {
-		case <-ctx.Done():
-			break loop
-		case <-s.streamsDone:
-			break loop
-		case <-feeds[0].Reconnected():
-			gap(resyncReconnect)
-		case <-feeds[1].Reconnected():
-			gap(resyncReconnect)
-		case <-feeds[2].Reconnected():
-			gap(resyncReconnect)
-		case <-feeds[0].Overflowed():
-			gap(resyncOverflow)
-		case <-feeds[1].Overflowed():
-			gap(resyncOverflow)
-		case <-feeds[2].Overflowed():
-			gap(resyncOverflow)
-		case <-gapEnd:
-			break loop
-		case msg, ok := <-feeds[0].Ch:
-			if !ok {
-				break loop
-			}
-			take(msg)
-		case msg, ok := <-feeds[1].Ch:
-			if !ok {
-				break loop
-			}
-			take(msg)
-		case msg, ok := <-feeds[2].Ch:
-			if !ok {
-				break loop
-			}
-			take(msg)
-		case <-ticker.C:
-			if err := response.send(writeActivityStreamKeepalive); err != nil {
-				slog.Debug("activity stream: keepalive write failed", "project_id", projectID, "error", err)
-				break loop
-			}
-			continue
+		a.batch, a.size = a.batch[:0], 0
+		if !a.wait(ctx, done, keepalive) {
+			return
 		}
 		// What queued up while this stream was busy goes out with it: a
 		// flush is a system call, and a relay batch lands on a stream at once.
-	drain:
-		for len(batch) > 0 && len(batch) < activityStreamFlushFrames && size < activityStreamFlushBytes {
-			select {
-			case msg, ok := <-feeds[0].Ch:
-				if !ok {
-					feedClosed = true
-					break drain
-				}
-				take(msg)
-			case msg, ok := <-feeds[1].Ch:
-				if !ok {
-					feedClosed = true
-					break drain
-				}
-				take(msg)
-			case msg, ok := <-feeds[2].Ch:
-				if !ok {
-					feedClosed = true
-					break drain
-				}
-				take(msg)
-			default:
-				break drain
-			}
-		}
-		if len(batch) > 0 {
-			recordActivityStreamFlush(ctx, len(batch))
-			err := response.send(func(w io.Writer) error {
-				for _, f := range batch {
-					if _, err := w.Write(f.bytes); err != nil {
-						return err
-					}
-				}
-				return nil
-			})
-			if err != nil {
-				slog.Debug("activity stream: write failed", "project_id", projectID, "error", err)
-				break loop
-			}
-		}
-		if feedClosed {
-			break loop
+		feedClosed := a.drain()
+		if !a.flush(ctx) || feedClosed {
+			return
 		}
 	}
+}
+
+// wait blocks for the next event and reports whether the stream goes on.
+//
+//nolint:cyclop,gocyclo // a flat select: each of the three feeds has its own cases
+func (a *activityStream) wait(ctx context.Context, done <-chan struct{}, keepalive <-chan time.Time) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-done:
+		return false
+	case <-a.feeds[0].Reconnected():
+		a.gap(ctx, resyncReconnect)
+	case <-a.feeds[1].Reconnected():
+		a.gap(ctx, resyncReconnect)
+	case <-a.feeds[2].Reconnected():
+		a.gap(ctx, resyncReconnect)
+	case <-a.feeds[0].Overflowed():
+		a.gap(ctx, resyncOverflow)
+	case <-a.feeds[1].Overflowed():
+		a.gap(ctx, resyncOverflow)
+	case <-a.feeds[2].Overflowed():
+		a.gap(ctx, resyncOverflow)
+	case <-a.gapEnd:
+		return false
+	case msg, ok := <-a.feeds[0].Ch:
+		return a.take(msg, ok)
+	case msg, ok := <-a.feeds[1].Ch:
+		return a.take(msg, ok)
+	case msg, ok := <-a.feeds[2].Ch:
+		return a.take(msg, ok)
+	case <-keepalive:
+		if err := a.response.send(writeActivityStreamKeepalive); err != nil {
+			slog.Debug("activity stream: keepalive write failed", "project_id", a.projectID, "error", err)
+			return false
+		}
+	}
+	return true
+}
+
+// gap marks a reconnect to Redis or messages this stream did not read in time.
+// Nothing replays what was lost, so the stream ends and the client reads the
+// state again.
+func (a *activityStream) gap(ctx context.Context, reason string) {
+	recordActivityStreamResync(ctx, reason)
+	if a.gapEnd == nil {
+		a.gapEnd = sseGapDelay()
+	}
+}
+
+// take batches one message of a feed; false means the feed is closed.
+func (a *activityStream) take(msg []byte, open bool) bool {
+	if !open {
+		return false
+	}
+	if f := activityFrameFor(msg); a.order.admitFrame(f) {
+		a.batch = append(a.batch, f)
+		a.size += len(f.bytes)
+	}
+	return true
+}
+
+// drain adds the messages already waiting to a batch that has room.
+func (a *activityStream) drain() (feedClosed bool) {
+	for len(a.batch) > 0 && len(a.batch) < activityStreamFlushFrames && a.size < activityStreamFlushBytes {
+		var msg []byte
+		var open bool
+		select {
+		case msg, open = <-a.feeds[0].Ch:
+		case msg, open = <-a.feeds[1].Ch:
+		case msg, open = <-a.feeds[2].Ch:
+		default:
+			return false
+		}
+		if !a.take(msg, open) {
+			return true
+		}
+	}
+	return false
+}
+
+// flush writes the batch and reports whether the stream goes on.
+func (a *activityStream) flush(ctx context.Context) bool {
+	if len(a.batch) == 0 {
+		return true
+	}
+	recordActivityStreamFlush(ctx, len(a.batch))
+	err := a.response.send(func(w io.Writer) error {
+		for _, f := range a.batch {
+			if _, err := w.Write(f.bytes); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		slog.Debug("activity stream: write failed", "project_id", a.projectID, "error", err)
+		return false
+	}
+	return true
 }
