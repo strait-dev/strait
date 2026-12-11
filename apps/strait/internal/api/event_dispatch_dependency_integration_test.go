@@ -6,14 +6,14 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // An event's run passes the dependency gate. Its key names the event, which no

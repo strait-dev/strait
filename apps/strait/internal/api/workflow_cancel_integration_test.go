@@ -8,11 +8,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 // waitingChild triggers a pipeline whose one step is a pipeline that waits for an

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/store"
 )
 
 // The range endpoints share one reading of their parameters. A limit of zero

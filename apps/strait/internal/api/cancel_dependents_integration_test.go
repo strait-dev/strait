@@ -8,11 +8,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 // runOfNewJob creates a run, in state and under parent, of a job of its own.

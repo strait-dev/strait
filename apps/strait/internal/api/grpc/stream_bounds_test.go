@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
 // TestBounds_Constants_PROTO005_PROTO038 pins the worker-plane resource bounds. These caps are

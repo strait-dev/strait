@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/runs"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // A replay never moves the run it is made from. It creates a new run with the

@@ -13,12 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-	"strait/internal/store"
-
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc"
@@ -26,6 +20,12 @@ import (
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/store"
 )
 
 // Message size caps on the worker stream. The receive cap keeps a hostile worker

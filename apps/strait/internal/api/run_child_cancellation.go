@@ -5,11 +5,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/workflow"
-
-	"github.com/samber/lo"
 )
 
 // maxCancelDepth limits recursive child cancellation to prevent runaway traversal.

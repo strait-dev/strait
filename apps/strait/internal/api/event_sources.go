@@ -10,12 +10,12 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/webhook"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 const eventSourceSignatureReplayTTL = 5 * time.Minute

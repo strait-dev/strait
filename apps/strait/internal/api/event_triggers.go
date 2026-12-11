@@ -11,14 +11,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"strait/internal/domain"
 	"strait/internal/eventfilter"
 	"strait/internal/queue"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 )
 
 const maxEventTriggerPurgeDays = 36500

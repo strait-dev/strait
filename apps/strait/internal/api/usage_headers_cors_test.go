@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/usage"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/usage"
 )
 
 // A browser reads only the headers CORS exposes, so every usage header the API
