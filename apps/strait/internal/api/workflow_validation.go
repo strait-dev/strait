@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/robfig/cron/v3"
 
 	"strait/internal/domain"
 	"strait/internal/eventfilter"
@@ -289,13 +287,8 @@ func validateWorkflowConfig(cronExpr, cronTimezone string, maxParallelSteps int)
 	if cronExpr == "" {
 		return nil
 	}
-	if cronTimezone != "" {
-		if _, err := time.LoadLocation(cronTimezone); err != nil {
-			return errors.New("invalid cron_timezone")
-		}
-	}
-	if _, err := cron.ParseStandard(cronExpr); err != nil {
-		return errors.New("invalid cron expression")
+	if err := domain.CheckCron(cronExpr, cronTimezone); err != nil {
+		return err
 	}
 	return checkScheduleInterval(cronExpr)
 }

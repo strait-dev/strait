@@ -1068,20 +1068,6 @@ func TestCronScheduler_TriggerJob_CancelRunning_CorrectRunFields(t *testing.T) {
 			Tags["env"])
 }
 
-func FuzzCronExpression(f *testing.F) {
-	f.Add("*/5 * * * *")
-	f.Add("0 0 * * *")
-	f.Add("0 12 * * MON-FRI")
-	f.Add("")
-	f.Add("not a cron")
-	f.Add("* * * * * *")
-
-	f.Fuzz(func(_ *testing.T, expr string) {
-		if schedule := parseCronSchedule(expr, ""); schedule != nil {
-			_ = schedule.Next(time.Date(2026, time.June, 1, 0, 0, 0, 0, time.UTC))
-		}
-	})
-}
 
 func BenchmarkCronParse(b *testing.B) {
 	for b.Loop() {

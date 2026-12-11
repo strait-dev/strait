@@ -23,7 +23,7 @@ func validateCreateJobCronFields(req *CreateJobRequest) error {
 		if err := validateCronFieldCount(req.Cron); err != nil {
 			return huma.Error400BadRequest(err.Error())
 		}
-		if _, err := parser.Parse(req.Cron); err != nil {
+		if _, err := domain.ParseCron(parser, req.Cron); err != nil {
 			return huma.Error400BadRequest("invalid cron expression")
 		}
 		if err := checkScheduleInterval(req.Cron); err != nil {
@@ -34,7 +34,7 @@ func validateCreateJobCronFields(req *CreateJobRequest) error {
 		if err := validateCronFieldCount(req.ExecutionWindowCron); err != nil {
 			return huma.Error400BadRequest(err.Error())
 		}
-		if _, err := parser.Parse(req.ExecutionWindowCron); err != nil {
+		if _, err := domain.ParseCron(parser, req.ExecutionWindowCron); err != nil {
 			return huma.Error400BadRequest("invalid execution_window_cron expression")
 		}
 	}
@@ -49,7 +49,7 @@ func validateOptionalCron(expr *string, invalidMessage string) error {
 		return huma.Error400BadRequest(err.Error())
 	}
 	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-	if _, err := parser.Parse(*expr); err != nil {
+	if _, err := domain.ParseCron(parser, *expr); err != nil {
 		return huma.Error400BadRequest(invalidMessage)
 	}
 	return nil

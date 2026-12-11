@@ -27,7 +27,7 @@ values. Step and action states, run kind and risk tier have none yet.
 | Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |
 | Secrets | `SealedValue` (an envelope or a value that never prints), `SecretValue` |
 | Project settings | `ProjectSettings`, `ProjectSettingsPatch`, `ProjectPreferences`, `ValidateTimezone`, `ErrInvalidProjectSettings`, `ProjectReviveWindow`, `Connection`, `ConnectionState` |
-| Schedules (used by `api` and `scheduler`) | `CheckScheduleInterval`, `DefaultMinScheduleIntervalSecs`, `ErrScheduleTooFrequent`, `ExecutionWindowOpensAt`, `ErrWindowNeverOpens` |
+| Schedules (used by `api` and `scheduler`) | `CheckCron`, `ParseCron`, `StandardCronParser`, `ErrCronExpression`, `ErrCronTimezone`, `CheckScheduleInterval`, `DefaultMinScheduleIntervalSecs`, `ErrScheduleTooFrequent`, `ExecutionWindowOpensAt`, `ErrWindowNeverOpens` |
 
 Typed errors implement `TaggedError` (a unique tag, an `ErrorKind`, a JSON form that
 `DecodeError` reads back): `InvalidIDError`, `UnknownValueError`, `InvalidTransitionError`,

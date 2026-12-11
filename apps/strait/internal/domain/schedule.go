@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -29,11 +30,56 @@ var scheduleScanStart = time.Date(2028, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 const scheduleScanYears = 4
 
+// ParseCron is parser.Parse for text a tenant wrote. The cron library panics on a
+// time zone prefix that no space follows, such as "TZ=UTC", which is an error
+// here. Every expression is parsed through it.
+func ParseCron(parser cron.ScheduleParser, expr string) (cron.Schedule, error) {
+	if namesZone(expr) && !strings.Contains(expr, " ") {
+		return nil, errors.New("cron time zone has no schedule after it")
+	}
+	return parser.Parse(expr)
+}
+
+func namesZone(expr string) bool {
+	return strings.HasPrefix(expr, "TZ=") || strings.HasPrefix(expr, "CRON_TZ=")
+}
+
+var (
+	// ErrCronTimezone reports a cron time zone that does not exist.
+	ErrCronTimezone = errors.New("invalid cron_timezone")
+	// ErrCronExpression reports a cron expression that cannot be scheduled.
+	ErrCronExpression = errors.New("invalid cron expression")
+)
+
+// CheckCron reports whether the scheduler can fire expr read in timezone. An
+// expression that names its own zone takes no timezone beside it: the two would
+// leave a schedule that never fires.
+func CheckCron(expr, timezone string) error {
+	if timezone != "" {
+		if _, err := time.LoadLocation(timezone); err != nil {
+			return ErrCronTimezone
+		}
+		if namesZone(expr) {
+			return ErrCronExpression
+		}
+	}
+	if _, err := ParseCron(StandardCronParser(), expr); err != nil {
+		return ErrCronExpression
+	}
+	return nil
+}
+
+// StandardCronParser reads what cron.ParseStandard reads: five fields or a
+// descriptor such as "@hourly".
+func StandardCronParser() cron.Parser {
+	return cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+}
+
 // CheckScheduleInterval returns ErrScheduleTooFrequent when two fire times of
 // the cron expression can be closer than minimum. Fire times are compared on
 // the wall clock, so a daylight-saving change does not alter the answer.
 func CheckScheduleInterval(expr string, minimum time.Duration) error {
-	schedule, err := cron.ParseStandard(expr)
+	schedule, err := ParseCron(StandardCronParser(), expr)
 	if err != nil {
 		return fmt.Errorf("parse cron expression: %w", err)
 	}
@@ -136,7 +182,7 @@ func ExecutionWindowOpensAt(expr, timezone string, from time.Time) (time.Time, e
 	if err != nil {
 		return time.Time{}, fmt.Errorf("load execution window timezone: %w", err)
 	}
-	schedule, err := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow).Parse(expr)
+	schedule, err := ParseCron(cron.NewParser(cron.Minute|cron.Hour|cron.Dom|cron.Month|cron.Dow), expr)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("parse execution window: %w", err)
 	}

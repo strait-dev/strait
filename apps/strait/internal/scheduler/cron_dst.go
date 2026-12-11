@@ -41,7 +41,7 @@ func newTrigDSTParser() trigDSTParser {
 
 // Parse implements cron.ScheduleParser.
 func (p trigDSTParser) Parse(spec string) (cron.Schedule, error) {
-	schedule, err := p.inner.Parse(spec)
+	schedule, err := domain.ParseCron(p.inner, spec)
 	if err != nil {
 		return nil, err
 	}

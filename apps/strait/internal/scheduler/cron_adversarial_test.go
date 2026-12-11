@@ -29,7 +29,7 @@ func FuzzCronExpressionReDoS(f *testing.F) {
 	f.Fuzz(func(_ *testing.T, expr string) {
 		parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 		// Must not panic regardless of input.
-		_, _ = parser.Parse(expr)
+		_, _ = domain.ParseCron(parser, expr)
 	})
 }
 
