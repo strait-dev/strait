@@ -195,6 +195,6 @@ func jsonEqual(left, right json.RawMessage) bool {
 }
 
 func jsonString(value any) string {
-	encoded, _ := json.Marshal(value) //nolint:errchkjson // Decoded JSON always marshals again.
+	encoded, _ := json.Marshal(value)
 	return string(encoded)
 }

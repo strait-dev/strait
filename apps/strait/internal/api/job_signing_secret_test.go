@@ -58,7 +58,7 @@ func TestJobsGetAnEndpointSigningSecret(t *testing.T) {
 		t.Parallel()
 		var captured []string
 		enc := &mockEncryptor{}
-		srv := newTestServerWithEncryptor(t, capturingStore(&captured), &mockQueue{}, enc) //nolint:contextcheck // building a server takes no context.
+		srv := newTestServerWithEncryptor(t, capturingStore(&captured), &mockQueue{}, enc)
 
 		for range 2 {
 			_, err := srv.handleCreateJob(ctx, &CreateJobInput{Body: createRequest})
@@ -74,7 +74,7 @@ func TestJobsGetAnEndpointSigningSecret(t *testing.T) {
 		t.Parallel()
 		var captured []string
 		enc := &mockEncryptor{}
-		srv := newTestServerWithEncryptor(t, capturingStore(&captured), &mockQueue{}, enc) //nolint:contextcheck // building a server takes no context.
+		srv := newTestServerWithEncryptor(t, capturingStore(&captured), &mockQueue{}, enc)
 
 		_, err := srv.handleCloneJob(ctx, &CloneJobInput{
 			JobID: "job-source",
@@ -90,7 +90,7 @@ func TestJobsGetAnEndpointSigningSecret(t *testing.T) {
 		t.Parallel()
 		job := &domain.Job{ID: "job-1", ProjectID: "proj-1", EndpointURL: "https://old.example.com/run"}
 		var capture atomic.Pointer[capturedEndpointUpdate]
-		srv := newJobEndpointTestServer(t, job, &capture) //nolint:contextcheck // building a server takes no context.
+		srv := newJobEndpointTestServer(t, job, &capture)
 
 		out, err := srv.handleSetJobEndpoint(ctx, &SetJobEndpointInput{
 			JobID: "job-1",
@@ -107,7 +107,7 @@ func TestJobsGetAnEndpointSigningSecret(t *testing.T) {
 	t.Run("DISP-066 without an encryption key no secret is stored", func(t *testing.T) {
 		t.Parallel()
 		var captured []string
-		srv := newTestServer(t, capturingStore(&captured), &mockQueue{}, nil) //nolint:contextcheck // building a server takes no context.
+		srv := newTestServer(t, capturingStore(&captured), &mockQueue{}, nil)
 
 		_, err := srv.handleCreateJob(ctx, &CreateJobInput{Body: createRequest})
 		require.NoError(t, err)
