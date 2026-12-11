@@ -223,7 +223,7 @@ func TestGRPCPeerIP(t *testing.T) {
 
 	tests := []struct {
 		name string
-		ctx  context.Context
+		ctx  context.Context //nolint:containedctx // Each case carries the caller it runs as.
 		want string
 	}{
 		{

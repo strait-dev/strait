@@ -730,7 +730,7 @@ type Server struct {
 	// auditAsyncLinger is how long the audit drainer waits for more events when its
 	// batch is small; zero waits for nothing.
 	auditAsyncLinger time.Duration
-	drainCtx         context.Context
+	drainCtx         context.Context //nolint:containedctx // The life of the audit drainer goroutine; Close cancels it.
 	drainCancel      context.CancelFunc
 }
 

@@ -1074,7 +1074,7 @@ func TestOrgCostBudgets_Access(t *testing.T) {
 			require.NoError(t, call(newBudgetTestServer(t, &APIStoreMock{}, &mockBudgetService{}), budgetCaller("proj-A", "org-A")))
 		})
 		for caller, want := range map[string]struct {
-			ctx    context.Context
+			ctx    context.Context //nolint:containedctx // Each case carries the caller it runs as.
 			status int
 		}{
 			"a project key or member": {ctx: budgetCaller("proj-A", ""), status: http.StatusForbidden},

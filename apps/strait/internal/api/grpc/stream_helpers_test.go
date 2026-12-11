@@ -23,7 +23,7 @@ import (
 )
 
 type unitWorkerStream struct {
-	ctx     context.Context
+	ctx     context.Context //nolint:containedctx // grpc.ServerStream hands its context out through Context.
 	recvCh  chan *workerv1.WorkerMessage
 	sentCh  chan *workerv1.ServerMessage
 	sendErr error

@@ -315,7 +315,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 
 type workerStreamLoopConfig struct {
 	handlerGate                 *streamHandlerGate
-	ctx                         context.Context
+	ctx                         context.Context //nolint:containedctx // Lives exactly as long as the one stream loop it configures.
 	stream                      workerv1.WorkerService_StreamTasksServer
 	registered                  registeredWorkerStream
 	registration                *workerv1.WorkerRegistration

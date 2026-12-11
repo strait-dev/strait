@@ -75,7 +75,7 @@ func TestUnaryRecoveryInterceptor_ErrorPassthrough(t *testing.T) {
 type mockServerStream struct {
 	grpc.ServerStream
 
-	ctx context.Context
+	ctx context.Context //nolint:containedctx // grpc.ServerStream hands its context out through Context.
 }
 
 func (m *mockServerStream) Context() context.Context { return m.ctx }

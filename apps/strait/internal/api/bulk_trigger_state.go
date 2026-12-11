@@ -18,7 +18,7 @@ import (
 // move together while the trigger limit guard is held.
 type bulkTriggerState struct {
 	server *Server
-	ctx    context.Context
+	ctx    context.Context //nolint:containedctx // Built and dropped within one request.
 	// tx is the admission guard's transaction, or nil when the job needs no
 	// admission locks. writeTx is the transaction the runs are written on.
 	tx                 store.DBTX
