@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/store"
 	"strait/internal/workflow"
 )
@@ -139,11 +141,24 @@ func TestBatchInsertOrder(t *testing.T) {
 	})
 }
 
+// Not parallel: it replaces the resolver of the whole package.
 func TestEndpointValidationEndsWithTheRequest(t *testing.T) {
+	// A name server that has not answered. With one that answers at once, the
+	// answer and the end of the request race each other.
+	answer := make(chan struct{})
+	t.Cleanup(httputil.SetLookupHostForTest(func(string) ([]string, error) {
+		<-answer
+		return []string{"93.184.216.34"}, nil
+	}))
+	t.Cleanup(func() { close(answer) })
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	t.Run("REST-292 a request that is gone does not wait for the name lookup", func(t *testing.T) {
+		start := time.Now()
 		require.Error(t, strictURLServer().validateEndpointURL(ctx, "https://example.com/hook"))
+		// The guard gives up on a silent name server after ten seconds, so an
+		// answer well before that came from the end of the request.
+		assert.Less(t, time.Since(start), 5*time.Second)
 	})
 }
