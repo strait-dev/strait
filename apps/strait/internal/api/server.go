@@ -834,22 +834,6 @@ func NewServer(deps ServerDeps) *Server {
 		maxBody = defaultMaxRequestBodyBytes
 	}
 
-	verifier, err := newOIDCVerifier(deps.Config)
-	if err != nil {
-		slog.Warn("failed to initialize OIDC verifier; disabling OIDC auth", "error", err)
-		verifier = &oidcVerifier{enabled: false}
-	}
-	statusModels := newStatusReadModels(deps.RedisClient, statusReadModelTTL(deps.Config))
-	cacheDeps := apiCacheDeps{
-		Redis:    deps.RedisClient,
-		Bus:      deps.CacheBus,
-		Registry: deps.CacheRegistry,
-	}
-	var apiJobLoader func(context.Context, string) (*domain.Job, error)
-	if deps.Store != nil {
-		apiJobLoader = deps.Store.GetJob
-	}
-
 	srv := &Server{
 		streamsDone:        make(chan struct{}),
 		store:              deps.Store,
@@ -869,120 +853,51 @@ func NewServer(deps ServerDeps) *Server {
 		maxRequestBodySize: maxBody,
 		poolStatter:        deps.PoolStatter,
 		analyticsDB:        deps.AnalyticsDB,
-		permCache:          newPermissionCache(permCacheTTL(deps.Config), cacheDeps),
-		quotaCache: newQuotaCache(quotaCacheTTL(deps.Config), func(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
-			scope, err := store.NewProjectScope(projectID)
-			if err != nil {
-				return nil, err
-			}
-			return deps.Store.GetProjectQuota(ctx, scope)
-		}, cacheDeps),
-		apiKeyCache:                newAPIKeyCache(apiKeyCacheTTL(deps.Config), cacheDeps),
-		apiJobCache:                newAPIJobCache(apiJobCacheTTL(deps.Config), apiJobLoader, cacheDeps),
-		jobDependencyCache:         newJobDependencyCache(jobDepsCacheTTL(deps.Config), cacheDeps),
-		cacheBus:                   deps.CacheBus,
-		workerJobBarrier:           newWorkerJobBarrier(workerJobBarrierTTL(deps.Config), deps.RedisClient),
-		runStatusReadModel:         statusModels.run,
-		workflowRunStatusReadModel: statusModels.workflowRun,
-		oidcVerifier:               verifier,
-		sessions:                   newSessionVerifier(deps.Config),
-		bgPool:                     pond.NewPool(backgroundWorkers),
-		rateLimiter:                ratelimit.NewRedisRateLimiter(deps.RedisClient, deps.RedisClient != nil),
-		authLimiter:                ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
-		encryptor:                  deps.Encryptor,
-		projectLimit:               deps.ProjectLimit,
-		costService:                deps.CostService,
-		budgetService:              deps.BudgetService,
-		usageReader:                deps.UsageReader,
-		runAdmission:               deps.RunAdmission,
-		resourceLimit:              deps.ResourceLimit,
-		retentionLimit:             deps.RetentionLimit,
-		anomalyService:             deps.AnomalyService,
-		priorityLimit:              deps.PriorityLimit,
-		chExporter:                 deps.CHExporter,
-		version:                    deps.Version,
-		startedAt:                  time.Now(),
+		cacheBus:           deps.CacheBus,
+		workerJobBarrier:   newWorkerJobBarrier(workerJobBarrierTTL(deps.Config), deps.RedisClient),
+		oidcVerifier:       oidcVerifierOrDisabled(deps.Config),
+		sessions:           newSessionVerifier(deps.Config),
+		bgPool:             pond.NewPool(backgroundWorkers),
+		rateLimiter:        ratelimit.NewRedisRateLimiter(deps.RedisClient, deps.RedisClient != nil),
+		authLimiter:        ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
+		encryptor:          deps.Encryptor,
+		chExporter:         deps.CHExporter,
+		version:            deps.Version,
+		startedAt:          time.Now(),
 	}
 	srv.actorSyncs.SetWindow(actorSyncCooldown)
 
+	srv.initCaches(deps)
+	srv.setUsageDeps(deps)
+
 	// The instrument is a no-op when it cannot be made.
 	srv.ignoredReadFailures, _ = otel.Meter("strait").Int64Counter("strait_api_ignored_read_failures_total")
-	if preparer, ok := deps.Queue.(leasePreparer); ok {
-		srv.leasePreparer = preparer
-	}
-	if admitter, ok := deps.Queue.(enqueueAdmitter); ok {
-		srv.enqueueAdmitter = admitter
-		srv.enqueueAdmissions, _ = otel.Meter("strait").Int64Counter("strait_api_enqueue_admissions_total")
-	}
+	srv.setQueueHooks(deps.Queue)
 
-	srv.projectStates = newProjectStateCache(func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
-		return srv.store.GetProjectState(ctx, scope)
-	})
-	srv.projectStates.register(deps.CacheRegistry)
+	srv.initProjectStates(deps.CacheRegistry)
 
-	if deps.Config != nil {
-		srv.trustedProxies = parseTrustedProxies(deps.Config.TrustedProxies)
-		if len(deps.Config.TrustedProxies) > 0 && len(srv.trustedProxies) == 0 {
-			slog.Warn("TRUSTED_PROXIES configured but no valid CIDR/IP entries parsed; X-Forwarded-For will be ignored")
-		}
-		srv.profilingAllowedCIDRs = parseTrustedProxies(deps.Config.ProfilingAllowedCIDRs)
-		if len(deps.Config.ProfilingAllowedCIDRs) > 0 && len(srv.profilingAllowedCIDRs) == 0 {
-			slog.Warn("STRAIT_PROFILING_ALLOWED_CIDRS configured but no valid CIDR/IP entries parsed; pprof CIDR allowlist disabled")
-		}
-	}
+	srv.setNetworkAllowlists(deps.Config)
 
-	if deps.TxPool != nil {
-		if configuredStore, ok := deps.Store.(*store.Queries); ok {
-			srv.runInTx = func(ctx context.Context, fn func(s APIStore) error) error {
-				return configuredStore.WithTxQueries(ctx, func(q *store.Queries) error {
-					return fn(q)
-				})
-			}
-		} else {
-			srv.runInTx = func(ctx context.Context, fn func(s APIStore) error) error {
-				return store.WithTx(ctx, deps.TxPool, func(q *store.Queries) error {
-					return fn(q)
-				})
-			}
-		}
-	} else {
-		srv.runInTx = func(_ context.Context, fn func(s APIStore) error) error {
-			return fn(srv.store)
-		}
-	}
+	srv.runInTx = srv.txRunner(deps)
 
-	srv.auditAsyncBufferSize = deps.AuditAsyncBufferSize
-	if srv.auditAsyncBufferSize < minAuditAsyncBufferSize {
-		srv.auditAsyncBufferSize = auditAsyncBufferSize // fallback to constant default
-	}
-	switch {
-	case deps.AuditAsyncLinger > 0:
-		srv.auditAsyncLinger = deps.AuditAsyncLinger
-	case deps.AuditAsyncLinger == 0:
-		srv.auditAsyncLinger = auditAsyncLinger
-	}
+	srv.setAuditAsync(deps)
 
-	if srv.poolStatter != nil && !deps.Config.DBBackpressureDisabled {
-		srv.poolBackpressure = newPoolBackpressureSampler(
-			srv.poolStatter,
-			deps.Config.DBBackpressureSampleInterval,
-			deps.Config.DBBackpressureAcquireWaitThreshold,
-		)
-		srv.poolBackpressure.Start()
-		srv.dbAdmission = newDBAdmissionGate(srv.dbAdmissionConfig())
-	}
-
-	if deps.HealthRegistry != nil {
-		srv.healthSampler = health.NewSampler(deps.HealthRegistry, health.SamplerConfig{
-			Interval: deps.Config.HealthSampleInterval,
-			Timeout:  deps.Config.HealthCheckTimeout,
-		})
-		srv.healthSampler.Start()
-	}
+	srv.startSamplers(deps)
 
 	srv.router = srv.routes()
 	srv.startAuditAsyncDrain()
 	return srv
+}
+
+// oidcVerifierOrDisabled turns OIDC authentication off when it cannot be set
+// up.
+func oidcVerifierOrDisabled(cfg *config.Config) *oidcVerifier {
+	verifier, err := newOIDCVerifier(cfg)
+	if err != nil {
+		slog.Warn("failed to initialize OIDC verifier; disabling OIDC auth", "error", err)
+		return &oidcVerifier{enabled: false}
+	}
+	return verifier
 }
 
 func validOccupancy(value, fallback float64) float64 {
@@ -1097,6 +1012,132 @@ func (s *Server) Close() {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
+}
+
+func (s *Server) initCaches(deps ServerDeps) {
+	statusModels := newStatusReadModels(deps.RedisClient, statusReadModelTTL(deps.Config))
+	cacheDeps := apiCacheDeps{
+		Redis:    deps.RedisClient,
+		Bus:      deps.CacheBus,
+		Registry: deps.CacheRegistry,
+	}
+	var apiJobLoader func(context.Context, string) (*domain.Job, error)
+	if deps.Store != nil {
+		apiJobLoader = deps.Store.GetJob
+	}
+	s.permCache = newPermissionCache(permCacheTTL(deps.Config), cacheDeps)
+	s.quotaCache = newQuotaCache(quotaCacheTTL(deps.Config), func(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
+		scope, err := store.NewProjectScope(projectID)
+		if err != nil {
+			return nil, err
+		}
+		return deps.Store.GetProjectQuota(ctx, scope)
+	}, cacheDeps)
+	s.apiKeyCache = newAPIKeyCache(apiKeyCacheTTL(deps.Config), cacheDeps)
+	s.apiJobCache = newAPIJobCache(apiJobCacheTTL(deps.Config), apiJobLoader, cacheDeps)
+	s.jobDependencyCache = newJobDependencyCache(jobDepsCacheTTL(deps.Config), cacheDeps)
+	s.runStatusReadModel = statusModels.run
+	s.workflowRunStatusReadModel = statusModels.workflowRun
+}
+
+func (s *Server) setUsageDeps(deps ServerDeps) {
+	s.projectLimit = deps.ProjectLimit
+	s.costService = deps.CostService
+	s.budgetService = deps.BudgetService
+	s.usageReader = deps.UsageReader
+	s.runAdmission = deps.RunAdmission
+	s.resourceLimit = deps.ResourceLimit
+	s.retentionLimit = deps.RetentionLimit
+	s.anomalyService = deps.AnomalyService
+	s.priorityLimit = deps.PriorityLimit
+}
+
+// setQueueHooks takes the optional steps a queue offers around an enqueue.
+func (s *Server) setQueueHooks(q any) {
+	if preparer, ok := q.(leasePreparer); ok {
+		s.leasePreparer = preparer
+	}
+	if admitter, ok := q.(enqueueAdmitter); ok {
+		s.enqueueAdmitter = admitter
+		s.enqueueAdmissions, _ = otel.Meter("strait").Int64Counter("strait_api_enqueue_admissions_total")
+	}
+}
+
+func (s *Server) setNetworkAllowlists(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	s.trustedProxies = parseTrustedProxies(cfg.TrustedProxies)
+	if len(cfg.TrustedProxies) > 0 && len(s.trustedProxies) == 0 {
+		slog.Warn("TRUSTED_PROXIES configured but no valid CIDR/IP entries parsed; X-Forwarded-For will be ignored")
+	}
+	s.profilingAllowedCIDRs = parseTrustedProxies(cfg.ProfilingAllowedCIDRs)
+	if len(cfg.ProfilingAllowedCIDRs) > 0 && len(s.profilingAllowedCIDRs) == 0 {
+		slog.Warn("STRAIT_PROFILING_ALLOWED_CIDRS configured but no valid CIDR/IP entries parsed; pprof CIDR allowlist disabled")
+	}
+}
+
+// txRunner runs a function over a store in one transaction, or directly when
+// the server has no pool.
+func (s *Server) txRunner(deps ServerDeps) func(context.Context, func(APIStore) error) error {
+	if deps.TxPool == nil {
+		return func(_ context.Context, fn func(s APIStore) error) error {
+			return fn(s.store)
+		}
+	}
+	if configuredStore, ok := deps.Store.(*store.Queries); ok {
+		return func(ctx context.Context, fn func(s APIStore) error) error {
+			return configuredStore.WithTxQueries(ctx, func(q *store.Queries) error {
+				return fn(q)
+			})
+		}
+	}
+	return func(ctx context.Context, fn func(s APIStore) error) error {
+		return store.WithTx(ctx, deps.TxPool, func(q *store.Queries) error {
+			return fn(q)
+		})
+	}
+}
+
+func (s *Server) setAuditAsync(deps ServerDeps) {
+	s.auditAsyncBufferSize = deps.AuditAsyncBufferSize
+	if s.auditAsyncBufferSize < minAuditAsyncBufferSize {
+		s.auditAsyncBufferSize = auditAsyncBufferSize // fallback to constant default
+	}
+	switch {
+	case deps.AuditAsyncLinger > 0:
+		s.auditAsyncLinger = deps.AuditAsyncLinger
+	case deps.AuditAsyncLinger == 0:
+		s.auditAsyncLinger = auditAsyncLinger
+	}
+}
+
+// startSamplers starts the pool backpressure and health samplers.
+func (s *Server) startSamplers(deps ServerDeps) {
+	if s.poolStatter != nil && !deps.Config.DBBackpressureDisabled {
+		s.poolBackpressure = newPoolBackpressureSampler(
+			s.poolStatter,
+			deps.Config.DBBackpressureSampleInterval,
+			deps.Config.DBBackpressureAcquireWaitThreshold,
+		)
+		s.poolBackpressure.Start()
+		s.dbAdmission = newDBAdmissionGate(s.dbAdmissionConfig())
+	}
+
+	if deps.HealthRegistry != nil {
+		s.healthSampler = health.NewSampler(deps.HealthRegistry, health.SamplerConfig{
+			Interval: deps.Config.HealthSampleInterval,
+			Timeout:  deps.Config.HealthCheckTimeout,
+		})
+		s.healthSampler.Start()
+	}
+}
+
+func (s *Server) initProjectStates(registry *straitcache.Registry) {
+	s.projectStates = newProjectStateCache(func(ctx context.Context, scope store.ProjectScope) (store.ProjectState, error) {
+		return s.store.GetProjectState(ctx, scope)
+	})
+	s.projectStates.register(registry)
 }
 
 // acquireSSEConn attempts to reserve an SSE connection slot for the given project.
@@ -1333,25 +1374,12 @@ func respondError(w http.ResponseWriter, r *http.Request, status int, errInput a
 func normalizeAPIError(status int, errInput any) *APIError {
 	switch v := errInput.(type) {
 	case APIError:
-		if v.Code == "" {
-			v.Code = defaultErrorCode(status)
-		}
-		if v.Message == "" {
-			v.Message = http.StatusText(status)
-		}
-		return &v
+		return withErrorDefaults(status, v)
 	case *APIError:
 		if v == nil {
 			return &APIError{Code: defaultErrorCode(status), Message: http.StatusText(status)}
 		}
-		apiErr := *v
-		if apiErr.Code == "" {
-			apiErr.Code = defaultErrorCode(status)
-		}
-		if apiErr.Message == "" {
-			apiErr.Message = http.StatusText(status)
-		}
-		return &apiErr
+		return withErrorDefaults(status, *v)
 	case error:
 		if v == nil {
 			return &APIError{Code: defaultErrorCode(status), Message: http.StatusText(status)}
@@ -1365,6 +1393,17 @@ func normalizeAPIError(status int, errInput any) *APIError {
 	default:
 		return &APIError{Code: defaultErrorCode(status), Message: http.StatusText(status)}
 	}
+}
+
+// withErrorDefaults fills the code and message an error leaves out.
+func withErrorDefaults(status int, apiErr APIError) *APIError {
+	if apiErr.Code == "" {
+		apiErr.Code = defaultErrorCode(status)
+	}
+	if apiErr.Message == "" {
+		apiErr.Message = http.StatusText(status)
+	}
+	return &apiErr
 }
 
 func defaultErrorCode(status int) string {

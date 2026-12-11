@@ -11,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
+	"strait/internal/pubsub"
 	"strait/internal/store"
 )
 
@@ -157,23 +158,9 @@ func (s *Server) handleDeleteWorker(ctx context.Context, input *DeleteWorkerInpu
 		return nil, err
 	}
 
-	// Publish disconnect signal to the owning replica's subscriber.
-	// Without a publisher, the disconnect cannot be propagated cross-replica;
-	// fail loud rather than silently returning success.
-	if s.pubsub == nil {
-		slog.Error("worker force-disconnect: pubsub publisher not configured",
-			"worker_id", input.WorkerID,
-		)
-		return nil, huma.Error503ServiceUnavailable("worker force-disconnect unavailable: pubsub not configured")
-	}
-	ackChannel := workerDisconnectAckChannel(projectID, input.WorkerID)
-	ackSub, subErr := s.pubsub.Subscribe(ctx, ackChannel)
-	if subErr != nil || ackSub == nil {
-		slog.Error("worker force-disconnect: ack subscription failed",
-			"worker_id", input.WorkerID,
-			"error", subErr,
-		)
-		return nil, huma.Error503ServiceUnavailable("worker force-disconnect unavailable: ack subscription failed")
+	ackSub, err := s.subscribeDisconnectAck(ctx, projectID, input.WorkerID)
+	if err != nil {
+		return nil, err
 	}
 	defer ackSub.Close()
 
@@ -191,48 +178,77 @@ func (s *Server) handleDeleteWorker(ctx context.Context, input *DeleteWorkerInpu
 		"reason":    "operator_requested",
 	})
 
+	if err := s.awaitDisconnectAck(ctx, ackSub, projectID, input.WorkerID); err != nil {
+		return nil, err
+	}
+
+	return &DeleteWorkerOutput{Body: map[string]string{"status": "disconnected"}}, nil
+}
+
+// subscribeDisconnectAck listens for the owning replica's answer before the
+// signal is published. Without a publisher the disconnect cannot reach another
+// replica, so that fails loudly instead of reporting success.
+func (s *Server) subscribeDisconnectAck(ctx context.Context, projectID, workerID string) (*pubsub.Subscription, error) {
+	if s.pubsub == nil {
+		slog.Error("worker force-disconnect: pubsub publisher not configured",
+			"worker_id", workerID,
+		)
+		return nil, huma.Error503ServiceUnavailable("worker force-disconnect unavailable: pubsub not configured")
+	}
+	ackChannel := workerDisconnectAckChannel(projectID, workerID)
+	ackSub, subErr := s.pubsub.Subscribe(ctx, ackChannel)
+	if subErr != nil || ackSub == nil {
+		slog.Error("worker force-disconnect: ack subscription failed",
+			"worker_id", workerID,
+			"error", subErr,
+		)
+		return nil, huma.Error503ServiceUnavailable("worker force-disconnect unavailable: ack subscription failed")
+	}
+	return ackSub, nil
+}
+
+func (s *Server) awaitDisconnectAck(ctx context.Context, ackSub *pubsub.Subscription, projectID, workerID string) error {
 	ackTimeout := s.workerDisconnectAckTimeout()
 	timer := time.NewTimer(ackTimeout)
 	defer timer.Stop()
 	select {
 	case msg, ok := <-ackSub.Ch:
-		if !ok || string(msg) != input.WorkerID {
+		if !ok || string(msg) != workerID {
 			reason := "ack_worker_mismatch"
 			if !ok {
 				reason = "ack_channel_closed"
 			}
-			s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteTimeout, "worker", input.WorkerID, map[string]any{
-				"worker_id":  input.WorkerID,
+			s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteTimeout, "worker", workerID, map[string]any{
+				"worker_id":  workerID,
 				"timeout_ms": ackTimeout.Milliseconds(),
 				"reason":     reason,
 			})
-			err := huma.Error503ServiceUnavailable("worker_disconnect_pending")
-			return nil, huma.ErrorWithHeaders(err, http.Header{
-				headerRetryAfter: []string{retryAfterSeconds(ackTimeout)},
-			})
+			return disconnectPending(ackTimeout)
 		}
-		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteAcked, "worker", input.WorkerID, map[string]any{
-			"worker_id": input.WorkerID,
+		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteAcked, "worker", workerID, map[string]any{
+			"worker_id": workerID,
 		})
 		slog.Info("worker force-disconnect acknowledged",
-			"worker_id", input.WorkerID,
+			"worker_id", workerID,
 			"project_id", projectID,
 			"actor", actorFromContext(ctx),
 		)
 	case <-timer.C:
-		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteTimeout, "worker", input.WorkerID, map[string]any{
-			"worker_id":  input.WorkerID,
+		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteTimeout, "worker", workerID, map[string]any{
+			"worker_id":  workerID,
 			"timeout_ms": ackTimeout.Milliseconds(),
 		})
-		err := huma.Error503ServiceUnavailable("worker_disconnect_pending")
-		return nil, huma.ErrorWithHeaders(err, http.Header{
-			headerRetryAfter: []string{retryAfterSeconds(ackTimeout)},
-		})
+		return disconnectPending(ackTimeout)
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
+	return nil
+}
 
-	return &DeleteWorkerOutput{Body: map[string]string{"status": "disconnected"}}, nil
+func disconnectPending(retryAfter time.Duration) error {
+	return huma.ErrorWithHeaders(huma.Error503ServiceUnavailable("worker_disconnect_pending"), http.Header{
+		headerRetryAfter: []string{retryAfterSeconds(retryAfter)},
+	})
 }
 
 // -- List worker tasks --.

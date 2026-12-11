@@ -73,22 +73,32 @@ func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, scope 
 		if len(batch) == 0 {
 			break
 		}
-		for i := range batch {
-			delivery := batch[i]
-			if accessErr := s.verifyDeliveryProjectAccess(ctx, &delivery); accessErr != nil {
-				if errors.Is(accessErr, errProjectMismatch) || errors.Is(accessErr, errEnvironmentMismatch) {
-					continue
-				}
-				return nil, accessErr
-			}
-			deliveries = append(deliveries, delivery)
-			if len(deliveries) >= limit {
-				break
-			}
+		deliveries, err = s.appendReadableDeliveries(ctx, deliveries, batch, limit)
+		if err != nil {
+			return nil, err
 		}
 		last := batch[len(batch)-1]
 		nextCursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 		if len(batch) < fetchLimit {
+			break
+		}
+	}
+	return deliveries, nil
+}
+
+// appendReadableDeliveries adds the deliveries of batch the caller may read, up
+// to limit in all.
+func (s *Server) appendReadableDeliveries(ctx context.Context, deliveries, batch []domain.WebhookDelivery, limit int) ([]domain.WebhookDelivery, error) {
+	for i := range batch {
+		delivery := batch[i]
+		if accessErr := s.verifyDeliveryProjectAccess(ctx, &delivery); accessErr != nil {
+			if errors.Is(accessErr, errProjectMismatch) || errors.Is(accessErr, errEnvironmentMismatch) {
+				continue
+			}
+			return nil, accessErr
+		}
+		deliveries = append(deliveries, delivery)
+		if len(deliveries) >= limit {
 			break
 		}
 	}

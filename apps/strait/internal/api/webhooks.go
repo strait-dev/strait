@@ -42,45 +42,12 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(req.URL), "error", err)
 		return nil, huma.Error400BadRequest("invalid webhook URL")
 	}
-	testPayload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // A string and a time always marshal.
-		"type":      "webhook.test",
-		"timestamp": time.Now().UTC(),
-	})
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, req.URL, bytes.NewReader(testPayload))
+	httpReq, err := newTestWebhookRequest(ctx, req.URL, req.Secret)
 	if err != nil {
 		return nil, huma.Error400BadRequest("failed to create request: " + err.Error())
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("User-Agent", "Strait-Webhook-Test/1.0")
-	if req.Secret != "" {
-		ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
-		payload := append([]byte(ts+"."), testPayload...)
-		mac := hmac.New(sha256.New, []byte(req.Secret))
-		_, _ = mac.Write(payload)
-		sig := hex.EncodeToString(mac.Sum(nil))
-		httpReq.Header.Set("X-Strait-Timestamp", ts)
-		httpReq.Header.Set("X-Strait-Signature", "v1="+sig)
-	}
 	start := time.Now()
-	// Re-validate the URL on every hop. Without CheckRedirect the bare http
-	// client follows 3xx by default — a public attacker host can return 302
-	// to http://169.254.169.254/ (cloud metadata) and exfiltrate IAM creds.
-	// The SSRF guard at the entry point only covers the first hop; this
-	// hook covers every redirect target.
-	requireTLS := s.config != nil && s.config.WebhookRequireTLS
-	client := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: httputil.NewExternalTransport(s.outboundGuard()),
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxTestCallRedirects {
-				return errors.New("too many redirects")
-			}
-			if err := s.validateURLWithTLS(req.Context(), req.URL.String(), requireTLS); err != nil {
-				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)
-			}
-			return nil
-		},
-	}
+	client := s.testWebhookClient()
 	resp, err := client.Do(httpReq)
 	latencyMs := time.Since(start).Milliseconds()
 	if err != nil {
@@ -113,6 +80,57 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 		"latency_ms":    latencyMs,
 		"response_body": string(body),
 	}}, nil
+}
+
+// newTestWebhookRequest is the test delivery, signed when a secret is given.
+func newTestWebhookRequest(ctx context.Context, url, secret string) (*http.Request, error) {
+	testPayload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // A string and a time always marshal.
+		"type":      "webhook.test",
+		"timestamp": time.Now().UTC(),
+	})
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(testPayload))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("User-Agent", "Strait-Webhook-Test/1.0")
+	if secret != "" {
+		signTestWebhook(httpReq, secret, testPayload)
+	}
+	return httpReq, nil
+}
+
+func signTestWebhook(httpReq *http.Request, secret string, body []byte) {
+	ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	payload := append([]byte(ts+"."), body...)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(payload)
+	sig := hex.EncodeToString(mac.Sum(nil))
+	httpReq.Header.Set("X-Strait-Timestamp", ts)
+	httpReq.Header.Set("X-Strait-Signature", "v1="+sig)
+}
+
+// testWebhookClient calls a webhook URL a caller supplied.
+func (s *Server) testWebhookClient() *http.Client {
+	// Re-validate the URL on every hop. Without CheckRedirect the bare http
+	// client follows 3xx by default — a public attacker host can return 302
+	// to http://169.254.169.254/ (cloud metadata) and exfiltrate IAM creds.
+	// The SSRF guard at the entry point only covers the first hop; this
+	// hook covers every redirect target.
+	requireTLS := s.config != nil && s.config.WebhookRequireTLS
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: httputil.NewExternalTransport(s.outboundGuard()),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxTestCallRedirects {
+				return errors.New("too many redirects")
+			}
+			if err := s.validateURLWithTLS(req.Context(), req.URL.String(), requireTLS); err != nil {
+				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)
+			}
+			return nil
+		},
+	}
 }
 
 // urlHost parses a URL and returns only its host component. Returns empty

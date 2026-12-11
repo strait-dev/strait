@@ -33,20 +33,8 @@ func newListRunsQuery(input *ListRunsInput) (listRunsQuery, error) {
 		return listRunsQuery{}, err
 	}
 
-	if input.TagValue != "" && input.TagKey == "" {
-		return listRunsQuery{}, huma.Error400BadRequest("tag_key is required when tag_value is provided")
-	}
-	if input.TagKey != "" {
-		if err := validateTags(map[string]string{input.TagKey: input.TagValue}); err != nil {
-			return listRunsQuery{}, huma.Error400BadRequest(err.Error())
-		}
-	}
-
-	if input.MetadataValue != "" && input.MetadataKey == "" {
-		return listRunsQuery{}, huma.Error400BadRequest("metadata_key is required when metadata_value is provided")
-	}
-	if input.TagKey != "" && input.MetadataKey != "" {
-		return listRunsQuery{}, huma.Error400BadRequest("tag_key and metadata_key filters are mutually exclusive")
+	if err := checkRunAnnotationFilters(input); err != nil {
+		return listRunsQuery{}, err
 	}
 
 	jobID, err := parseRunJobIDFilter(input.JobID)
@@ -87,6 +75,27 @@ func newListRunsQuery(input *ListRunsInput) (listRunsQuery, error) {
 		limit:           limit,
 		cursor:          cursor,
 	}, nil
+}
+
+// checkRunAnnotationFilters allows a tag filter or a metadata filter, each
+// with its key.
+func checkRunAnnotationFilters(input *ListRunsInput) error {
+	if input.TagValue != "" && input.TagKey == "" {
+		return huma.Error400BadRequest("tag_key is required when tag_value is provided")
+	}
+	if input.TagKey != "" {
+		if err := validateTags(map[string]string{input.TagKey: input.TagValue}); err != nil {
+			return huma.Error400BadRequest(err.Error())
+		}
+	}
+
+	if input.MetadataValue != "" && input.MetadataKey == "" {
+		return huma.Error400BadRequest("metadata_key is required when metadata_value is provided")
+	}
+	if input.TagKey != "" && input.MetadataKey != "" {
+		return huma.Error400BadRequest("tag_key and metadata_key filters are mutually exclusive")
+	}
+	return nil
 }
 
 // storeFilter is the query as the store takes it. The statuses are sorted so the
