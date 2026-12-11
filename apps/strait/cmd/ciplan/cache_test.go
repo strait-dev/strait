@@ -1,0 +1,87 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// A suite job restores a build cache that only the cache job of ci.yml writes,
+// so it compiles from nothing whatever that job did not build.
+
+// cacheArms is the shell the cache job runs for each flavor.
+func cacheArms(t *testing.T) map[string]string {
+	t.Helper()
+	job := jobBlocks(t, repoFile(t, ".github/workflows/ci.yml"))["cache"]
+	_, body, found := strings.Cut(job, `case "$FLAVOR" in`)
+	require.True(t, found, "the cache job picks its build by flavor")
+	body, _, found = strings.Cut(body, "esac")
+	require.True(t, found)
+	arms := make(map[string]string)
+	for _, arm := range strings.Split(body, ";;") {
+		name, commands, found := strings.Cut(strings.TrimSpace(arm), ")")
+		if found {
+			arms[name] = commands
+		}
+	}
+	matrix := regexp.MustCompile(`flavor: \[([^\]]+)\]`).FindStringSubmatch(job)
+	require.NotNil(t, matrix)
+	flavors := strings.Split(matrix[1], ", ")
+	require.Len(t, flavors, cacheFlavors)
+	for _, flavor := range flavors {
+		require.Contains(t, arms, flavor, "a flavor the cache job does not build")
+	}
+	return arms
+}
+
+func TestTheCacheJobBuildsWhatTheJobsBuild(t *testing.T) {
+	t.Parallel()
+	arms := cacheArms(t)
+
+	t.Run("TOOL-143 every cache a job restores is one the cache job writes", func(t *testing.T) {
+		t.Parallel()
+		literal := regexp.MustCompile(`(?m)^\s+cache: (\w+)$`)
+		for name, workflow := range workflows(t) {
+			for _, m := range literal.FindAllStringSubmatch(workflow, -1) {
+				if m[1] != "none" && m[1] != "false" {
+					assert.Contains(t, arms, m[1], name)
+				}
+			}
+		}
+	})
+
+	t.Run("TOOL-143 the fuzz jobs restore the instrumented build", func(t *testing.T) {
+		t.Parallel()
+		assert.Contains(t, repoFile(t, ".github/workflows/fuzz.yml"), "cache: fuzz\n")
+		assert.Contains(t, arms["fuzz"], "FUZZ_BUILD_ONLY=1")
+		assert.Contains(t, arms["fuzz"], ".github/scripts/fuzz.sh")
+	})
+
+	t.Run("TOOL-143 building the fuzz cache compiles every package and fuzzes nothing", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		calls := filepath.Join(dir, "calls")
+		stub(t, dir, "go", `echo "$*" >>"`+calls+`"`)
+		out, err := runScript(t, dir, []string{
+			"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"FUZZ_BUILD_ONLY=1",
+			`TARGETS=[{"package":"./a","name":"FuzzOne","tags":"-"},{"package":"./a","name":"FuzzTwo","tags":"-"},` +
+				`{"package":"./b","name":"FuzzThree","tags":"integration"}]`,
+		}, ".github/scripts/fuzz.sh")
+		require.NoError(t, err, out)
+		data, err := os.ReadFile(calls)
+		require.NoError(t, err)
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		slices.Sort(lines)
+		assert.Equal(t, []string{
+			"test -run ^$ -fuzz ^$ ./a",
+			"test -tags integration -run ^$ -fuzz ^$ ./b",
+		}, lines)
+	})
+}

@@ -16,7 +16,7 @@ const maxJobs = 30
 const (
 	e2eShards    = 2
 	vegetaShards = 4
-	cacheFlavors = 4
+	cacheFlavors = 5
 )
 
 // runners names the jobs a run of this plan starts.

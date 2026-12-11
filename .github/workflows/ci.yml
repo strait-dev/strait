@@ -180,11 +180,11 @@ jobs:
     if: ${{ fromJSON(needs.plan.outputs.plan).run['cache'] }}
     name: cache (${{ matrix.flavor }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        flavor: [default, race, integration, crash]
+        flavor: [default, race, integration, crash, fuzz]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -200,6 +200,7 @@ jobs:
         working-directory: apps/strait
         env:
           FLAVOR: ${{ matrix.flavor }}
+          FUZZ_SHARDS: ${{ toJSON(fromJSON(needs.plan.outputs.plan).fuzz) }}
         run: |
           set -euo pipefail
           case "$FLAVOR" in
@@ -220,6 +221,10 @@ jobs:
             crash)
               go build -tags=crash ./...
               go test -tags=crash -exec true ./internal/crash/...
+              ;;
+            fuzz)
+              TARGETS="$(jq -c '[.[].targets[]]' <<<"$FUZZ_SHARDS")" FUZZ_BUILD_ONLY=1 \
+                ../../.github/scripts/fuzz.sh
               ;;
           esac
 

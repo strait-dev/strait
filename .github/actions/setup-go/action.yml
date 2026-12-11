@@ -6,7 +6,7 @@ description: >-
 
 inputs:
   cache:
-    description: Build cache to restore (default, race, integration or crash), or "none" for the modules alone.
+    description: Build cache to restore (default, race, integration, crash or fuzz), or "none" for the modules alone.
     required: false
     default: default
 

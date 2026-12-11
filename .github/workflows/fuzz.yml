@@ -29,7 +29,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # -fuzz builds every dependency with coverage instrumentation, which no
+      # other cache holds.
       - uses: $/.github/actions/setup-go
+        with:
+          cache: fuzz
 
       - name: Fuzz
         working-directory: apps/strait

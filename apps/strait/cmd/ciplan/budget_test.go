@@ -194,7 +194,7 @@ func TestARunStaysWithinItsJobBudget(t *testing.T) {
 			prPayload("feature", "ci:test", "ci:integration", "ci:e2e", "ci:crash", "ci:load", "ci:full"),
 			26, maxJobs,
 		},
-		"a push":                     {"push", `{}`, 10, maxJobs},
+		"a push":                     {"push", `{}`, 11, maxJobs},
 		"a manual run of everything": {"workflow_dispatch", `{"inputs":{"suite":"full"}}`, 26, maxJobs},
 	}
 	for name, tc := range tests {

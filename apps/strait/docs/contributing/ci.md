@@ -16,7 +16,7 @@ a cache restore. So a run puts more work into each job instead of starting more 
 | Run | Jobs | Limit |
 |---|---|---|
 | A pull request with no label | 7 | 8 |
-| A push to `master` or `v2` | 10 | 30 |
+| A push to `master` or `v2` | 11 | 30 |
 | `ci:test` | 7 | 30 |
 | `ci:integration` | 8 | 30 |
 | `ci:e2e` | 9 | 30 |
@@ -135,7 +135,7 @@ The number of jobs of each suite is fixed; what changes with the code is how lon
 ## Caches and images
 
 The [`setup-go`](../../../../.github/actions/setup-go/action.yml) action restores the module cache
-and one build cache per kind of build (`default`, `race`, `integration`, `crash`). Only pushes to
+and one build cache per kind of build (`default`, `race`, `integration`, `crash`, `fuzz`). Only pushes to
 `master` and `v2` save them, so a pull request restores its base's build output and cannot
 replace it. The linter keeps its own cache, saved by every run and restored from the newest one,
 because a cold lint of the module takes more than the fast checks have.
