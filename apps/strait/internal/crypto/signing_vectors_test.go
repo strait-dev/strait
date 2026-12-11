@@ -74,7 +74,7 @@ func TestSigningGoldenVectors(t *testing.T) {
 	for _, v := range file.Vectors {
 		t.Run("SDK-065 CRY-010 the server signer matches the published vector for "+v.Name, func(t *testing.T) {
 			t.Parallel()
-			req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.com/hook", nil)
 
 			require.NoError(t, SignWebhookRequest(req, []byte(v.Secret), []byte(v.Body), "delivery-1", v.Timestamp))
 
@@ -114,7 +114,7 @@ func TestSigningGoldenVectors(t *testing.T) {
 			if !isASCII(v.Body) {
 				bodies++
 			}
-			req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.com/hook", nil)
 			require.NoError(t, SignWebhookRequest(req, []byte(v.Secret), []byte(v.Body), "delivery-1", v.Timestamp))
 			assert.Equal(t, v.SignatureV1, req.Header.Get("X-Strait-Signature"), v.Name)
 		}

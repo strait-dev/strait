@@ -346,7 +346,7 @@ func TestBindPlan(t *testing.T) {
 	cases := []struct {
 		name    string
 		binding projectBinding
-		ctx     context.Context
+		ctx     context.Context //nolint:containedctx // Each case of the table is a different caller context.
 		before  []string
 		after   []string
 	}{

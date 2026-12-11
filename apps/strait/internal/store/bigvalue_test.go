@@ -341,7 +341,7 @@ func TestBigValueS3Wire(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
-			puts = append(puts, r.Clone(context.Background()))
+			puts = append(puts, r.Clone(context.WithoutCancel(r.Context())))
 			objects[r.URL.Path] = body
 		case strings.HasPrefix(r.URL.Path, "/absent-bucket/"):
 			bigValueS3Error(w, "NoSuchBucket")

@@ -231,10 +231,10 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		now := time.Now().UTC()
 		grantedBy := "admin"
 		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+			queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
 				switch {
 				case strings.Contains(sql, "AS has_admin"):
-					return noProjectAdminRow(context.Background(), sql)
+					return noProjectAdminRow(ctx, sql)
 				case strings.Contains(sql, "FROM org_members"):
 					// The user is not an outsider of the project's organization.
 					return &mockRow{scanFn: func(...any) error { return nil }}

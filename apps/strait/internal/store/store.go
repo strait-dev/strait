@@ -756,7 +756,7 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 	defer cancel(nil)
 	stopWatching := make(chan struct{})
 	var watcher conc.WaitGroup
-	watcher.Go(func() {
+	watcher.Go(func() { //nolint:contextcheck // A ping must not fail because the caller canceled, or join the caller's trace.
 		if lost := watchLockSession(stopWatching, conn, live); lost != nil {
 			cancel(lost)
 		}

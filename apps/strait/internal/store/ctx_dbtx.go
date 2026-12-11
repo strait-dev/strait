@@ -24,7 +24,7 @@ func ContextWithTx(ctx context.Context, tx pgx.Tx) context.Context {
 }
 
 type withoutTxContext struct {
-	context.Context
+	context.Context //nolint:containedctx // The type is itself a context that wraps one.
 }
 
 func (c withoutTxContext) Value(key any) any {

@@ -17,7 +17,7 @@ func TestRunAlreadyMovedByClaimHolder(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		ctx        context.Context
+		ctx        context.Context //nolint:containedctx // Each case of the table is a different caller context.
 		current    domain.RunStateName
 		to         domain.RunStateName
 		fields     map[string]any

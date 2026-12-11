@@ -21,7 +21,7 @@ func TestSignWebhookRequest_GoldenHeaders(t *testing.T) {
 	deliveryID := "01HXYZ0123456789ABCDEFGHJK"
 	timestamp := "2026-05-11T12:00:00Z"
 
-	req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.com/hook", nil)
 	require.NoError(t, SignWebhookRequest(req, secret, body, deliveryID, timestamp))
 
 	// X-Strait-Signature is v1=<hex> over timestamp + "." + body, matching every
@@ -50,7 +50,7 @@ func TestSignWebhookRequest_NoSecretIsTypedError(t *testing.T) {
 	t.Run("CRY-005 an empty secret returns ErrMissingSecret and sets no header", func(t *testing.T) {
 		t.Parallel()
 		for name, secret := range map[string][]byte{"nil": nil, "empty": {}} {
-			req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.com/hook", nil)
 			err := SignWebhookRequest(req, secret, []byte("body"), "id", "ts")
 			require.ErrorIs(t, err, ErrMissingSecret, name)
 			for _, h := range []string{"X-Strait-Timestamp", "X-Strait-Delivery-ID", "X-Strait-Signature", "X-Strait-Signature-256"} {
@@ -68,7 +68,7 @@ func TestSignWebhookRequest_NoSecretIsTypedError(t *testing.T) {
 func TestSignWebhookRequest_SignatureHeaderFormat(t *testing.T) {
 	t.Parallel()
 
-	req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.com/hook", nil)
 	require.NoError(t, SignWebhookRequest(req, []byte("s"), []byte("b"), "deliv", "2026-01-01T00:00:00Z"))
 
 	// Regression guard for signing consistency: X-Strait-Signature is the same
@@ -93,7 +93,7 @@ func TestWebhookSignatureHeaderHelpers_CRY003(t *testing.T) {
 func TestSignWebhookRequest_ReplacesExistingHeaderValues_CRY004_SDK064(t *testing.T) {
 	t.Parallel()
 
-	req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.com/hook", nil)
 	req.Header[headerStraitTimestamp] = []string{"old", "duplicate"}
 	req.Header[headerStraitDeliveryID] = []string{"old", "duplicate"}
 	req.Header[headerStraitSignature] = []string{"old", "duplicate"}
@@ -108,7 +108,7 @@ func TestSignWebhookRequest_ReplacesExistingHeaderValues_CRY004_SDK064(t *testin
 }
 
 func BenchmarkSignWebhookRequest(b *testing.B) {
-	req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
+	req := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "https://example.com/hook", nil)
 	secret := []byte("test-secret")
 	body := []byte(`{"event":"api_key.auto_rotated","id":"01HXYZ0123456789ABCDEFGHJK"}`)
 	deliveryID := "01HXYZ0123456789ABCDEFGHJK"

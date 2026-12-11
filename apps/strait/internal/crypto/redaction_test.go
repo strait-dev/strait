@@ -130,7 +130,7 @@ func TestSignatureErrorsCarryNoSecret(t *testing.T) {
 		secrets := SigningSecrets{Current: NewSecretString(redactionCanary)}
 		good := testV1Header([]byte(redactionCanary), ts, body)
 		forged := testV1Header([]byte("not the secret"), ts, body)
-		req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.com/hook", nil)
 
 		failures := []error{
 			VerifyWebhookSignature(secrets, ts, body, forged, now),

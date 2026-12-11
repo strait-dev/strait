@@ -213,7 +213,7 @@ func TestSignThenVerifyRequest(t *testing.T) {
 		secret := []byte("whsec_roundtrip")
 		body := []byte(`{"a":1}`)
 		ts := testUnix(now)
-		req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.com/hook", nil)
 		require.NoError(t, SignWebhookRequest(req, secret, body, "del-1", ts))
 
 		err := VerifyWebhookSignature(SigningSecrets{Current: NewSecret(secret)},
