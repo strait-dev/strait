@@ -134,8 +134,9 @@ Only a pull request run reports a check named `ci-gate`. A push names it `ci-gat
 manual run `ci-gate-manual`, so neither stands in for the required check.
 
 A label that does not start with `ci:` starts no checks, and neither does a draft change on an
-ordinary pull request. Those runs report `ci-gate-ignored` and cancel nothing, so the commit
-keeps its `ci-gate` result.
+ordinary pull request or an edit of its title or description. Those runs report `ci-gate-ignored`
+and cancel nothing, so the commit keeps its `ci-gate` result. A change of base branch, which GitHub
+sends as an edit too, changes the merge commit, so it runs the checks again.
 
 A new job in `ci.yml` needs a key in `cmd/ciplan` and a line in the `needs` of `ci-gate`. A test
 fails otherwise.

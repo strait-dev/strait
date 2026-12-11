@@ -124,6 +124,23 @@ func TestCIRunsWhatThePlanNamesAndTheGateWaitsForIt(t *testing.T) {
 		assert.Len(t, regexp.MustCompile(`(?m)^ {6}- `).FindAllString(steps, -1), len(conditions), "every step has a condition")
 	})
 
+	t.Run("TOOL-184 a new base branch runs the checks again and any other edit starts nothing", func(t *testing.T) {
+		t.Parallel()
+		var workflow struct {
+			On struct {
+				PullRequest struct {
+					Types []string `yaml:"types"`
+				} `yaml:"pull_request"`
+			} `yaml:"on"`
+		}
+		require.NoError(t, yaml.Unmarshal([]byte(ci), &workflow))
+		// GitHub sends a change of base branch as edited and nothing else.
+		assert.Contains(t, workflow.On.PullRequest.Types, "edited")
+		skip := regexp.MustCompile(`(?m)^ {4}if: \$\{\{ !\((.*)\) \}\}$`).FindStringSubmatch(jobs[planJob])
+		require.NotNil(t, skip)
+		assert.Contains(t, skip[1], " || (github.event.action == 'edited' && !github.event.changes.base)")
+	})
+
 	t.Run("TOOL-149 only a pull request run reports the required check", func(t *testing.T) {
 		t.Parallel()
 		// A push to a branch with an open pull request is at the same commit, and
