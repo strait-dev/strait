@@ -351,6 +351,7 @@ func (q *Queries) SweepLogDrainFeed(
 	}
 	// Each project's rows are read by range, up to its slowest drain, so a long
 	// backlog is not walked on every sweep.
+	//nolint:gosec // G101: SQL text, no credential.
 	const passedQuery = `
 		DELETE FROM log_drain_feed WHERE (project_id, seq) IN (
 			SELECT f.project_id, f.seq

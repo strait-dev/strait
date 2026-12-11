@@ -177,7 +177,7 @@ func (row *runMoveRow) set(key string, value any) error {
 		if !ok {
 			return fmt.Errorf("move field %s: want int, got %T", key, value)
 		}
-		row.attempt = new(int32(attempt))
+		row.attempt = new(int32(attempt)) //nolint:gosec // An attempt number is within the run's attempt budget.
 	case "result":
 		switch typed := value.(type) {
 		case nil:
@@ -417,7 +417,7 @@ func (r *runDeliveryRows) add(ord int32, deliveries []RunDelivery) {
 		}
 		*r = append(*r, runDeliveryRow{
 			Ord: ord, ID: id, JobID: d.JobID, URL: d.WebhookURL, RetryPolicy: d.RetryPolicy,
-			Status: d.Status, MaxAttempts: int32(d.MaxAttempts), NextRetryAt: d.NextRetryAt,
+			Status: d.Status, MaxAttempts: int32(d.MaxAttempts), NextRetryAt: d.NextRetryAt, //nolint:gosec // A delivery retry budget is small.
 			SubscriptionID: d.SubscriptionID, Secret: d.WebhookSecret, Payload: d.Payload,
 			EventType: deliveries[i].EventType,
 		})
@@ -429,7 +429,7 @@ func (r *runDeliveryRows) encode() ([]byte, error) {
 	if *r == nil {
 		return []byte("[]"), nil
 	}
-	out, err := json.Marshal(*r)
+	out, err := json.Marshal(*r) //nolint:gosec // G117: the rows are a database parameter and the secret is one of their columns.
 	if err != nil {
 		return nil, fmt.Errorf("encode deliveries: %w", err)
 	}
@@ -602,7 +602,7 @@ func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, 
 		case !runAlreadyMoved(move.Claim, at.state, move.To, move.Fields, at.attempt, at.generation):
 			results[row.index] = fmt.Errorf("%w: id %s from %s", ErrRunConflict, move.RunID, move.From)
 		case len(move.Deliveries) > 0 || move.ClosedCircuit != "":
-			ord := int32(len(ords))
+			ord := int32(len(ords)) //nolint:gosec // At most one per move of a batch.
 			ords = append(ords, ord)
 			repeated = append(repeated, move.RunID)
 			circuits = append(circuits, move.ClosedCircuit)

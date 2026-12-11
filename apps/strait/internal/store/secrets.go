@@ -29,6 +29,8 @@ const (
 
 // secretColumns never include value_sealed: only a read that opens secrets
 // asks for the envelope.
+//
+//nolint:gosec // G101: a column list, no credential.
 const secretColumns = `id::text, project_id::text, COALESCE(job_id::text, ''), COALESCE(environment_id::text, ''),
 	name, key_version, created_at, updated_at`
 

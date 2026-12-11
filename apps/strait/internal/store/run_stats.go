@@ -127,7 +127,7 @@ func jobStatsDeltas(samples []JobRunSample, now time.Time) []jobStatsDelta {
 				continue
 			}
 			key := jobStatsKey{
-				projectID: s.ProjectID, jobID: s.JobID, spanSecs: int32(width.span / time.Second),
+				projectID: s.ProjectID, jobID: s.JobID, spanSecs: int32(width.span / time.Second), //nolint:gosec // The spans are the constants above.
 				bucket: bucket, outcome: outcome, bin: bin,
 			}
 			row := rows[key]

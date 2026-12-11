@@ -118,7 +118,7 @@ func PlanPools(cfg *config.Config) PoolPlan {
 		plan.Pools = append(plan.Pools, PoolSpec{
 			Class:    shares[i].class,
 			MaxConns: size,
-			MinConns: min(int32(int64(cfg.DBMinConns)*int64(size)/int64(cfg.DBMaxConns)), size),
+			MinConns: int32(min(int64(cfg.DBMinConns)*int64(size)/int64(cfg.DBMaxConns), int64(size))), //nolint:gosec // At most size, an int32.
 		})
 	}
 	if plan.Locks != "" {
@@ -138,7 +138,7 @@ func splitConns(total int32, shares []poolShare) []int32 {
 	sizes := make([]int32, len(shares))
 	left := total
 	for i, share := range shares {
-		sizes[i] = int32(int64(total) * int64(share.percent) / int64(percents))
+		sizes[i] = int32(int64(total) * int64(share.percent) / int64(percents)) //nolint:gosec // A share of total, an int32.
 		left -= sizes[i]
 	}
 	for i := range left {

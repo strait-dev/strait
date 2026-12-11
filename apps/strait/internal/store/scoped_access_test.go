@@ -400,7 +400,7 @@ func TestRequestCodeCannotReachSystemAccess(t *testing.T) {
 			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
-			src, err := os.ReadFile(path) //nolint:gosec // walks this repository's own sources
+			src, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}

@@ -25,7 +25,7 @@ func asUUIDv7(hi, lo uint64) uuid.UUID {
 func TestDOM002_RandomIDsRoundTrip(t *testing.T) {
 	t.Parallel()
 	prefixes := IDPrefixes()
-	source := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // reproducible test input
+	source := rand.New(rand.NewPCG(1, 2))
 
 	for i := range 10_000 {
 		prefix := prefixes[i%len(prefixes)]
