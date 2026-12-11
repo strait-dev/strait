@@ -608,40 +608,7 @@ func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkfl
 	}
 
 	now := time.Now()
-	nodes := make([]workflowRunGraphNode, 0, len(steps))
-	edges := make([]map[string]string, 0)
-	roots := make([]string, 0)
-	runnable := make([]string, 0)
-	for i := range steps {
-		st := &steps[i]
-		sr := runByRef[st.StepRef]
-		node := workflowRunGraphNode{StepRef: st.StepRef, Type: st.StepType, Status: sr.Status, DependsOn: st.DependsOn, Attempt: sr.Attempt}
-		if sr.StartedAt != nil {
-			node.StartedAt = sr.StartedAt
-			if sr.FinishedAt != nil {
-				node.DurationMS = sr.FinishedAt.Sub(*sr.StartedAt).Milliseconds()
-			} else {
-				node.DurationMS = now.Sub(*sr.StartedAt).Milliseconds()
-			}
-		}
-		if sr.FinishedAt != nil {
-			node.FinishedAt = sr.FinishedAt
-		}
-		nodes = append(nodes, node)
-		if len(st.DependsOn) == 0 {
-			roots = append(roots, st.StepRef)
-		}
-		if sr.Status == domain.StepPending || sr.Status == domain.StepWaiting {
-			if sr.DepsRequired == sr.DepsCompleted {
-				runnable = append(runnable, st.StepRef)
-			}
-		}
-		for _, dep := range st.DependsOn {
-			edges = append(edges, map[string]string{"from": dep, "to": st.StepRef})
-		}
-	}
-	sort.Strings(roots)
-	sort.Strings(runnable)
+	nodes, edges, roots, runnable := workflowRunGraph(steps, runByRef, now)
 	criticalPath, estimatedDurationMS, estimatedRemainingMS := estimateWorkflowCriticalPath(steps, runByRef, now)
 
 	return &GetWorkflowRunGraphOutput{Body: map[string]any{
@@ -656,6 +623,41 @@ func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkfl
 		"critical_path_estimate_ms":  estimatedDurationMS,
 		"critical_path_remaining_ms": estimatedRemainingMS,
 	}}, nil
+}
+
+// workflowRunGraph is the run's steps as nodes and edges, with the steps nothing
+// precedes and those ready to run.
+func workflowRunGraph(steps []domain.WorkflowStep, runByRef map[string]domain.WorkflowStepRun, now time.Time) (nodes []workflowRunGraphNode, edges []map[string]string, roots, runnable []string) {
+	nodes = make([]workflowRunGraphNode, 0, len(steps))
+	edges = make([]map[string]string, 0)
+	roots = make([]string, 0)
+	runnable = make([]string, 0)
+	for i := range steps {
+		st := &steps[i]
+		sr := runByRef[st.StepRef]
+		nodes = append(nodes, workflowRunNode(st, sr, now))
+		if len(st.DependsOn) == 0 {
+			roots = append(roots, st.StepRef)
+		}
+		if sr.Status == domain.StepPending || sr.Status == domain.StepWaiting {
+			if sr.DepsRequired == sr.DepsCompleted {
+				runnable = append(runnable, st.StepRef)
+			}
+		}
+		for _, dep := range st.DependsOn {
+			edges = append(edges, map[string]string{"from": dep, "to": st.StepRef})
+		}
+	}
+	sort.Strings(roots)
+	sort.Strings(runnable)
+	return nodes, edges, roots, runnable
+}
+
+func workflowRunNode(st *domain.WorkflowStep, sr domain.WorkflowStepRun, now time.Time) workflowRunGraphNode {
+	node := workflowRunGraphNode{StepRef: st.StepRef, Type: st.StepType, Status: sr.Status, DependsOn: st.DependsOn, Attempt: sr.Attempt}
+	node.StartedAt, node.FinishedAt = sr.StartedAt, sr.FinishedAt
+	node.DurationMS = elapsedMillis(sr.StartedAt, sr.FinishedAt, now)
+	return node
 }
 
 type GetWorkflowRunExplainInput struct {

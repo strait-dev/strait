@@ -151,43 +151,51 @@ func (s *Server) handleWorkflowVersionDiff(ctx context.Context, input *WorkflowV
 	if err != nil {
 		return nil, err
 	}
+	fromSteps, toSteps, err := s.diffedVersionSteps(ctx, scope, input)
+	if err != nil {
+		return nil, err
+	}
+	fromRefs, toRefs := stepRefSet(fromSteps), stepRefSet(toSteps)
+	added, removed := refsMissingFrom(toRefs, fromRefs), refsMissingFrom(fromRefs, toRefs)
+	return &WorkflowVersionDiffOutput{Body: map[string]any{"from_version_id": input.FromVersionID, "to_version_id": input.ToVersionID, "added_steps": added, "removed_steps": removed}}, nil
+}
+
+func (s *Server) diffedVersionSteps(ctx context.Context, scope store.ProjectScope, input *WorkflowVersionDiffInput) (fromSteps, toSteps []domain.WorkflowStep, err error) {
 	fromVersion, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.FromVersionID)
 	if err != nil {
-		return nil, lookupError(err, store.ErrWorkflowVersionNotFound, "from workflow version not found", "failed to get workflow version")
+		return nil, nil, lookupError(err, store.ErrWorkflowVersionNotFound, "from workflow version not found", "failed to get workflow version")
 	}
 	toVersion, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.ToVersionID)
 	if err != nil {
-		return nil, lookupError(err, store.ErrWorkflowVersionNotFound, "to workflow version not found", "failed to get workflow version")
+		return nil, nil, lookupError(err, store.ErrWorkflowVersionNotFound, "to workflow version not found", "failed to get workflow version")
 	}
-	fromSteps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, fromVersion.Version)
+	fromSteps, err = s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, fromVersion.Version)
 	if err != nil {
-		return nil, internalError("failed to list from steps", err)
+		return nil, nil, internalError("failed to list from steps", err)
 	}
-	toSteps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, toVersion.Version)
+	toSteps, err = s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, toVersion.Version)
 	if err != nil {
-		return nil, internalError("failed to list to steps", err)
+		return nil, nil, internalError("failed to list to steps", err)
 	}
-	fromMap := map[string]bool{}
-	for i := range fromSteps {
-		fromMap[fromSteps[i].StepRef] = true
+	return fromSteps, toSteps, nil
+}
+
+func stepRefSet(steps []domain.WorkflowStep) map[string]bool {
+	refs := make(map[string]bool, len(steps))
+	for i := range steps {
+		refs[steps[i].StepRef] = true
 	}
-	toMap := map[string]bool{}
-	for i := range toSteps {
-		toMap[toSteps[i].StepRef] = true
-	}
-	added := []string{}
-	removed := []string{}
-	for ref := range toMap {
-		if !fromMap[ref] {
-			added = append(added, ref)
+	return refs
+}
+
+func refsMissingFrom(refs, other map[string]bool) []string {
+	missing := []string{}
+	for ref := range refs {
+		if !other[ref] {
+			missing = append(missing, ref)
 		}
 	}
-	for ref := range fromMap {
-		if !toMap[ref] {
-			removed = append(removed, ref)
-		}
-	}
-	return &WorkflowVersionDiffOutput{Body: map[string]any{"from_version_id": input.FromVersionID, "to_version_id": input.ToVersionID, "added_steps": added, "removed_steps": removed}}, nil
+	return missing
 }
 
 type WorkflowVersionImpactInput struct {

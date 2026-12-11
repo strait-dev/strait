@@ -15,19 +15,7 @@ import (
 // instead of cutting a new one. Anything it cannot prove equal counts as a
 // change, which keeps the old behavior of writing a new version.
 func workflowDefinitionUnchanged(before, after *domain.Workflow, requestedSteps *[]workflowStepRequest, candidate, existing []domain.WorkflowStep) bool {
-	if before.Name != after.Name ||
-		before.Slug != after.Slug ||
-		before.Description != after.Description ||
-		before.Enabled != after.Enabled ||
-		before.TimeoutSecs != after.TimeoutSecs ||
-		before.MaxConcurrentRuns != after.MaxConcurrentRuns ||
-		before.MaxParallelSteps != after.MaxParallelSteps ||
-		before.Cron != after.Cron ||
-		before.CronTimezone != after.CronTimezone ||
-		before.SkipIfRunning != after.SkipIfRunning ||
-		before.VersionPolicy != after.VersionPolicy ||
-		before.BackwardsCompatible != after.BackwardsCompatible ||
-		!maps.Equal(before.Tags, after.Tags) {
+	if workflowSettings(before) != workflowSettings(after) || !maps.Equal(before.Tags, after.Tags) {
 		return false
 	}
 	if requestedSteps == nil {
@@ -47,6 +35,15 @@ func workflowDefinitionUnchanged(before, after *domain.Workflow, requestedSteps 
 		}
 	}
 	return true
+}
+
+// workflowSettings are the fields of a workflow that a new version records, tags
+// aside, in a form that compares.
+func workflowSettings(wf *domain.Workflow) [12]any {
+	return [12]any{
+		wf.Name, wf.Slug, wf.Description, wf.Enabled, wf.TimeoutSecs, wf.MaxConcurrentRuns, wf.MaxParallelSteps,
+		wf.Cron, wf.CronTimezone, wf.SkipIfRunning, wf.VersionPolicy, wf.BackwardsCompatible,
+	}
 }
 
 // workflowStepDefinitionEqual compares the fields a caller defines. Identity

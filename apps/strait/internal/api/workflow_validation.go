@@ -64,30 +64,44 @@ func (s *Server) validateWorkflowStepProjectReferences(ctx context.Context, proj
 				continue
 			}
 			seenJobs[jobID] = struct{}{}
-			job, err := s.projectJob(ctx, jobID)
-			if errors.Is(err, store.ErrJobNotFound) {
-				return huma.Error400BadRequest(fmt.Sprintf("step %s references unknown job %s", step.StepRef, jobID))
-			}
-			if err != nil {
-				return internalError("failed to check the jobs of the workflow", fmt.Errorf("get job of step %s: %w", step.StepRef, err))
-			}
-			if job != nil && job.ProjectID != projectID {
-				return huma.Error400BadRequest(fmt.Sprintf("step %s references job outside workflow project", step.StepRef))
+			if err := s.checkStepJob(ctx, projectID, step.StepRef, jobID); err != nil {
+				return err
 			}
 		}
-		if step.SubWorkflowID == "" {
-			continue
+		if err := s.checkStepSubWorkflow(ctx, projectID, step); err != nil {
+			return err
 		}
-		wf, err := s.tenantWorkflow(ctx, step.SubWorkflowID)
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return huma.Error400BadRequest(fmt.Sprintf("step %s references unknown sub_workflow %s", step.StepRef, step.SubWorkflowID))
-		}
-		if err != nil {
-			return internalError("failed to check the sub-workflows of the workflow", fmt.Errorf("get sub_workflow of step %s: %w", step.StepRef, err))
-		}
-		if wf != nil && wf.ProjectID != projectID {
-			return huma.Error400BadRequest(fmt.Sprintf("step %s references sub_workflow outside workflow project", step.StepRef))
-		}
+	}
+	return nil
+}
+
+func (s *Server) checkStepJob(ctx context.Context, projectID, stepRef, jobID string) error {
+	job, err := s.projectJob(ctx, jobID)
+	if errors.Is(err, store.ErrJobNotFound) {
+		return huma.Error400BadRequest(fmt.Sprintf("step %s references unknown job %s", stepRef, jobID))
+	}
+	if err != nil {
+		return internalError("failed to check the jobs of the workflow", fmt.Errorf("get job of step %s: %w", stepRef, err))
+	}
+	if job != nil && job.ProjectID != projectID {
+		return huma.Error400BadRequest(fmt.Sprintf("step %s references job outside workflow project", stepRef))
+	}
+	return nil
+}
+
+func (s *Server) checkStepSubWorkflow(ctx context.Context, projectID string, step workflowStepRequest) error {
+	if step.SubWorkflowID == "" {
+		return nil
+	}
+	wf, err := s.tenantWorkflow(ctx, step.SubWorkflowID)
+	if errors.Is(err, store.ErrWorkflowNotFound) {
+		return huma.Error400BadRequest(fmt.Sprintf("step %s references unknown sub_workflow %s", step.StepRef, step.SubWorkflowID))
+	}
+	if err != nil {
+		return internalError("failed to check the sub-workflows of the workflow", fmt.Errorf("get sub_workflow of step %s: %w", step.StepRef, err))
+	}
+	if wf != nil && wf.ProjectID != projectID {
+		return huma.Error400BadRequest(fmt.Sprintf("step %s references sub_workflow outside workflow project", step.StepRef))
 	}
 	return nil
 }
@@ -220,36 +234,56 @@ func validateWorkflowStepTypeFields(step workflowStepRequest, stepType domain.Wo
 			return errors.New("job steps require job_id")
 		}
 	case domain.WorkflowStepTypeApproval:
-		if len(step.ApprovalApprovers) == 0 {
-			return errors.New("approval steps require approval_approvers")
-		}
-		if step.ApprovalTimeoutSecs < 0 {
-			return errors.New("approval_timeout_secs must be >= 0")
-		}
+		return checkApprovalStep(step)
 	case domain.WorkflowStepTypeSubWorkflow:
-		if step.SubWorkflowID == "" {
-			return errors.New("sub_workflow steps require sub_workflow_id")
-		}
-		if step.JobID != "" {
-			return errors.New("sub_workflow steps must not have job_id")
-		}
-		if step.MaxNestingDepth < 0 {
-			return errors.New("max_nesting_depth must be >= 0")
-		}
+		return checkSubWorkflowStep(step)
 	case domain.WorkflowStepTypeWaitForEvent:
-		if step.EventKey == "" {
-			return errors.New("wait_for_event steps require event_key")
-		}
-		if len(step.EventKey) > maxEventKeyLength {
-			return errors.New("event_key must be at most 512 characters")
-		}
+		return checkWaitStep(step)
 	case domain.WorkflowStepTypeSleep:
-		if step.SleepDurationSecs <= 0 {
-			return errors.New("sleep steps require sleep_duration_secs > 0")
-		}
-		if step.SleepDurationSecs > domain.MaxSleepDurationSecs {
-			return fmt.Errorf("sleep_duration_secs must be <= %d", domain.MaxSleepDurationSecs)
-		}
+		return checkSleepStep(step)
+	}
+	return nil
+}
+
+func checkApprovalStep(step workflowStepRequest) error {
+	if len(step.ApprovalApprovers) == 0 {
+		return errors.New("approval steps require approval_approvers")
+	}
+	if step.ApprovalTimeoutSecs < 0 {
+		return errors.New("approval_timeout_secs must be >= 0")
+	}
+	return nil
+}
+
+func checkSubWorkflowStep(step workflowStepRequest) error {
+	if step.SubWorkflowID == "" {
+		return errors.New("sub_workflow steps require sub_workflow_id")
+	}
+	if step.JobID != "" {
+		return errors.New("sub_workflow steps must not have job_id")
+	}
+	if step.MaxNestingDepth < 0 {
+		return errors.New("max_nesting_depth must be >= 0")
+	}
+	return nil
+}
+
+func checkWaitStep(step workflowStepRequest) error {
+	if step.EventKey == "" {
+		return errors.New("wait_for_event steps require event_key")
+	}
+	if len(step.EventKey) > maxEventKeyLength {
+		return errors.New("event_key must be at most 512 characters")
+	}
+	return nil
+}
+
+func checkSleepStep(step workflowStepRequest) error {
+	if step.SleepDurationSecs <= 0 {
+		return errors.New("sleep steps require sleep_duration_secs > 0")
+	}
+	if step.SleepDurationSecs > domain.MaxSleepDurationSecs {
+		return fmt.Errorf("sleep_duration_secs must be <= %d", domain.MaxSleepDurationSecs)
 	}
 	return nil
 }

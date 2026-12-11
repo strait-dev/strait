@@ -14,7 +14,41 @@ type workflowTimelineWindow struct {
 }
 
 func buildWorkflowRunTimeline(run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, now time.Time) domain.TimelineResponse {
-	// Sort by started_at ASC; steps without started_at go to the end.
+	sortStepRunsByStart(stepRuns)
+
+	windows := timelineWindows(stepRuns, now)
+	parallelMap, criticalRefs := buildWorkflowTimelineRelationships(windows)
+	waitTracker := newWorkflowTimelineWaitTracker(stepRuns)
+
+	timelineSteps := make([]domain.TimelineStep, 0, len(stepRuns))
+	for _, sr := range stepRuns {
+		ts := domain.TimelineStep{
+			StepRunID:      sr.ID,
+			StepRef:        sr.StepRef,
+			Status:         string(sr.Status),
+			StartedAt:      sr.StartedAt,
+			FinishedAt:     sr.FinishedAt,
+			DurationMs:     elapsedMillis(sr.StartedAt, sr.FinishedAt, now),
+			ParallelWith:   parallelMap[sr.StepRef],
+			OnCriticalPath: criticalRefs[sr.StepRef],
+			WaitMs:         waitTracker.waitBefore(sr.StartedAt),
+		}
+		timelineSteps = append(timelineSteps, ts)
+	}
+
+	return domain.TimelineResponse{
+		WorkflowRunID: run.ID,
+		Status:        string(run.Status),
+		StartedAt:     run.StartedAt,
+		FinishedAt:    run.FinishedAt,
+		TotalMs:       elapsedMillis(run.StartedAt, run.FinishedAt, now),
+		Steps:         timelineSteps,
+	}
+}
+
+// sortStepRunsByStart orders the steps by when they started; those that have not
+// come last, by ref.
+func sortStepRunsByStart(stepRuns []domain.WorkflowStepRun) {
 	sort.Slice(stepRuns, func(i, j int) bool {
 		if stepRuns[i].StartedAt == nil && stepRuns[j].StartedAt == nil {
 			return stepRuns[i].StepRef < stepRuns[j].StepRef
@@ -27,7 +61,10 @@ func buildWorkflowRunTimeline(run *domain.WorkflowRun, stepRuns []domain.Workflo
 		}
 		return stepRuns[i].StartedAt.Before(*stepRuns[j].StartedAt)
 	})
+}
 
+// timelineWindows is the time each started step ran, up to now if it still does.
+func timelineWindows(stepRuns []domain.WorkflowStepRun, now time.Time) []workflowTimelineWindow {
 	windows := make([]workflowTimelineWindow, 0, len(stepRuns))
 	for _, sr := range stepRuns {
 		if sr.StartedAt == nil {
@@ -39,50 +76,19 @@ func buildWorkflowRunTimeline(run *domain.WorkflowRun, stepRuns []domain.Workflo
 		}
 		windows = append(windows, workflowTimelineWindow{start: *sr.StartedAt, end: end, ref: sr.StepRef})
 	}
-	parallelMap, criticalRefs := buildWorkflowTimelineRelationships(windows)
-	waitTracker := newWorkflowTimelineWaitTracker(stepRuns)
+	return windows
+}
 
-	timelineSteps := make([]domain.TimelineStep, 0, len(stepRuns))
-	for _, sr := range stepRuns {
-		var durationMs int64
-		if sr.StartedAt != nil {
-			if sr.FinishedAt != nil {
-				durationMs = sr.FinishedAt.Sub(*sr.StartedAt).Milliseconds()
-			} else {
-				durationMs = now.Sub(*sr.StartedAt).Milliseconds()
-			}
-		}
-
-		ts := domain.TimelineStep{
-			StepRunID:      sr.ID,
-			StepRef:        sr.StepRef,
-			Status:         string(sr.Status),
-			StartedAt:      sr.StartedAt,
-			FinishedAt:     sr.FinishedAt,
-			DurationMs:     durationMs,
-			ParallelWith:   parallelMap[sr.StepRef],
-			OnCriticalPath: criticalRefs[sr.StepRef],
-			WaitMs:         waitTracker.waitBefore(sr.StartedAt),
-		}
-		timelineSteps = append(timelineSteps, ts)
-	}
-
-	var totalMs int64
-	if run.StartedAt != nil {
-		if run.FinishedAt != nil {
-			totalMs = run.FinishedAt.Sub(*run.StartedAt).Milliseconds()
-		} else {
-			totalMs = now.Sub(*run.StartedAt).Milliseconds()
-		}
-	}
-
-	return domain.TimelineResponse{
-		WorkflowRunID: run.ID,
-		Status:        string(run.Status),
-		StartedAt:     run.StartedAt,
-		FinishedAt:    run.FinishedAt,
-		TotalMs:       totalMs,
-		Steps:         timelineSteps,
+// elapsedMillis is how long something ran: zero before it starts, up to now
+// before it finishes.
+func elapsedMillis(startedAt, finishedAt *time.Time, now time.Time) int64 {
+	switch {
+	case startedAt == nil:
+		return 0
+	case finishedAt != nil:
+		return finishedAt.Sub(*startedAt).Milliseconds()
+	default:
+		return now.Sub(*startedAt).Milliseconds()
 	}
 }
 
@@ -142,28 +148,29 @@ func countWorkflowTimelineRelationships(
 			}
 			kept = append(kept, prior)
 			countOverlap(i)
-			if prior.end.After(a.end) {
-				criticalRefs[a.ref] = false
-			}
-			if a.end.After(prior.end) {
-				criticalRefs[prior.ref] = false
-			}
+			dropShorterWindow(criticalRefs, a, prior)
 		}
 		active = kept
 
 		for j := i + 1; j < len(windows) && windows[j].start.Before(a.end); j++ {
 			next := windows[j]
 			countOverlap(i)
-			if next.end.After(a.end) {
-				criticalRefs[a.ref] = false
-			}
-			if a.end.After(next.end) {
-				criticalRefs[next.ref] = false
-			}
+			dropShorterWindow(criticalRefs, a, next)
 		}
 		active = append(active, a)
 	}
 	return counts, totalParallelRefs
+}
+
+// dropShorterWindow takes off the critical path whichever of two overlapping
+// steps ends first.
+func dropShorterWindow(criticalRefs map[string]bool, a, b workflowTimelineWindow) {
+	if b.end.After(a.end) {
+		criticalRefs[a.ref] = false
+	}
+	if a.end.After(b.end) {
+		criticalRefs[b.ref] = false
+	}
 }
 
 func fillWorkflowTimelineRelationships(windows []workflowTimelineWindow, parallelMap map[string][]string) {
