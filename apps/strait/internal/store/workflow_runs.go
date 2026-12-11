@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/dbscan"
@@ -554,6 +555,7 @@ func scanWorkflowRunWithCacheVersion(scanner scanTarget) (*domain.WorkflowRun, e
 	return scanWorkflowRunFields(scanner, true)
 }
 
+//nolint:maintidx // One variable and one destination per column of the row.
 func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domain.WorkflowRun, error) {
 	var run domain.WorkflowRun
 	var payload []byte
@@ -604,21 +606,11 @@ func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 		return nil, err
 	}
 
-	if payload != nil {
-		run.Payload = json.RawMessage(payload)
-	}
-	if runError != nil {
-		run.Error = *runError
-	}
-	if retryOfRunID != nil {
-		run.RetryOfRunID = *retryOfRunID
-	}
-	if parentWorkflowRunID != nil {
-		run.ParentWorkflowRunID = *parentWorkflowRunID
-	}
-	if parentStepRunID != nil {
-		run.ParentStepRunID = *parentStepRunID
-	}
+	run.Payload = payload
+	run.Error = lo.FromPtr(runError)
+	run.RetryOfRunID = lo.FromPtr(retryOfRunID)
+	run.ParentWorkflowRunID = lo.FromPtr(parentWorkflowRunID)
+	run.ParentStepRunID = lo.FromPtr(parentStepRunID)
 	run.StartedAt = startedAt
 	run.FinishedAt = finishedAt
 	run.ExpiresAt = expiresAt
@@ -627,20 +619,14 @@ func scanWorkflowRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 			return nil, err
 		}
 	}
-	if workflowVersionID != nil {
-		run.WorkflowVersionID = *workflowVersionID
-	}
-	if createdBy != nil {
-		run.CreatedBy = *createdBy
-	}
+	run.WorkflowVersionID = lo.FromPtr(workflowVersionID)
+	run.CreatedBy = lo.FromPtr(createdBy)
 	if len(traceContextJSON) > 0 && string(traceContextJSON) != "{}" {
 		if err := json.Unmarshal(traceContextJSON, &run.TraceContext); err != nil {
 			return nil, err
 		}
 	}
-	if workflowSnapshotID != nil {
-		run.WorkflowSnapshotID = *workflowSnapshotID
-	}
+	run.WorkflowSnapshotID = lo.FromPtr(workflowSnapshotID)
 	run.ExpectedCompletionAt = expectedCompletionAt
 
 	return &run, nil

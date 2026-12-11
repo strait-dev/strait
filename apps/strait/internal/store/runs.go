@@ -293,22 +293,11 @@ type RunListFilter struct {
 
 // conditions returns the WHERE terms of the filter over runs r.
 func (f RunListFilter) conditions(args *sqlArgs) (where []string) {
-	if f.Status != nil {
-		where = append(where, "r.state = "+args.add(string(*f.Status)))
-	} else if len(f.Statuses) > 0 {
-		states := make([]string, 0, len(f.Statuses))
-		for _, s := range f.Statuses {
-			states = append(states, string(s))
-		}
-		where = append(where, "r.state = ANY("+args.add(states)+")")
+	if term := f.stateTerm(args); term != "" {
+		where = append(where, term)
 	}
 	if f.TagKey != "" {
-		if f.TagValue == "" {
-			where = append(where, "r.tags ? "+args.add(f.TagKey))
-		} else {
-			key := args.add(f.TagKey)
-			where = append(where, "r.tags ->> "+key+" = "+args.add(f.TagValue))
-		}
+		where = append(where, jsonKeyTerm(args, "r.tags", f.TagKey, lo.EmptyableToPtr(f.TagValue)))
 	}
 	if f.environmentID != "" {
 		// The run's own environment, not the job's: a run stays where it was created when its
@@ -316,12 +305,7 @@ func (f RunListFilter) conditions(args *sqlArgs) (where []string) {
 		where = append(where, "r.environment_id = "+args.add(f.environmentID))
 	}
 	if f.MetadataKey != nil {
-		if f.MetadataValue == nil {
-			where = append(where, "r.metadata ? "+args.add(*f.MetadataKey))
-		} else {
-			key := args.add(*f.MetadataKey)
-			where = append(where, "r.metadata ->> "+key+" = "+args.add(*f.MetadataValue))
-		}
+		where = append(where, jsonKeyTerm(args, "r.metadata", *f.MetadataKey, f.MetadataValue))
 	}
 	if f.TriggeredBy != nil {
 		where = append(where, "r.triggered_by = "+args.add(*f.TriggeredBy))
@@ -344,6 +328,31 @@ func (f RunListFilter) conditions(args *sqlArgs) (where []string) {
 		where = append(where, "r.failure_reason = "+args.add(*f.FailureReason))
 	}
 	return where
+}
+
+// stateTerm filters on the one state or the several the filter names, if any.
+func (f RunListFilter) stateTerm(args *sqlArgs) string {
+	if f.Status != nil {
+		return "r.state = " + args.add(string(*f.Status))
+	}
+	if len(f.Statuses) == 0 {
+		return ""
+	}
+	states := make([]string, 0, len(f.Statuses))
+	for _, s := range f.Statuses {
+		states = append(states, string(s))
+	}
+	return "r.state = ANY(" + args.add(states) + ")"
+}
+
+// jsonKeyTerm matches the rows whose jsonb column has key, with the given value
+// when there is one. column is a column of the caller's own statement.
+func jsonKeyTerm(args *sqlArgs, column, key string, value *string) string {
+	if value == nil {
+		return column + " ? " + args.add(key)
+	}
+	keyArg := args.add(key)
+	return column + " ->> " + keyArg + " = " + args.add(*value)
 }
 
 // listRuns pages a project's runs as summaries, newest first.

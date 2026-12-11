@@ -117,15 +117,8 @@ func RunMigrations(ctx context.Context, opts MigrationOptions) error {
 		return fmt.Errorf("unknown migration mode: %s", opts.Mode)
 	}
 
-	src := opts.Source
-	if src == nil {
-		src = migrations.FS
-	}
-	files, err := MigrationFiles(src)
+	src, files, err := migrationSet(opts)
 	if err != nil {
-		return err
-	}
-	if err := CheckMigrationDatabaseURL(opts.DatabaseURL); err != nil {
 		return err
 	}
 
@@ -145,51 +138,69 @@ func RunMigrations(ctx context.Context, opts MigrationOptions) error {
 		return err
 	}
 
-	// Set lock_timeout on the same connection golang-migrate's PostgreSQL driver
-	// uses. A pool-level SET can land on a different connection and leave
-	// migration DDL waiting indefinitely on locks.
 	if opts.LockTimeout > 0 {
-		lockTimeoutMs := opts.LockTimeout.Milliseconds()
-		if _, execErr := conn.ExecContext(ctx, fmt.Sprintf("SET lock_timeout = '%dms'", lockTimeoutMs)); execErr != nil {
-			return fmt.Errorf("set lock_timeout: %w", execErr)
+		if err := setMigrationLockTimeout(ctx, conn, opts.LockTimeout); err != nil {
+			return err
 		}
-		slog.Info("migration lock timeout set", "timeout_ms", lockTimeoutMs)
 	}
 
+	m, driver, err := newMigrator(ctx, conn, src)
+	if err != nil {
+		return err
+	}
+
+	version, err := cleanMigrationVersion(m, driver)
+	if err != nil {
+		return err
+	}
+
+	return applyMigrations(m, opts.Mode, src, files, version)
+}
+
+// migrationSet returns the migrations to run, after checking that the URL can run
+// them.
+func migrationSet(opts MigrationOptions) (fs.FS, []MigrationFile, error) {
+	src := opts.Source
+	if src == nil {
+		src = migrations.FS
+	}
+	files, err := MigrationFiles(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := CheckMigrationDatabaseURL(opts.DatabaseURL); err != nil {
+		return nil, nil, err
+	}
+	return src, files, nil
+}
+
+// newMigrator builds the migrator of src over conn.
+func newMigrator(ctx context.Context, conn *sql.Conn, src fs.FS) (*migrate.Migrate, database.Driver, error) {
 	driver, err := pgmigrate.WithConnection(ctx, conn, &pgmigrate.Config{MigrationsTable: MigrationsTable})
 	if err != nil {
-		return fmt.Errorf("create migration driver: %w", err)
+		return nil, nil, fmt.Errorf("create migration driver: %w", err)
 	}
 	source, err := iofs.New(src, ".")
 	if err != nil {
-		return fmt.Errorf("create migration source: %w", err)
+		return nil, nil, fmt.Errorf("create migration source: %w", err)
 	}
 	m, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
 	if err != nil {
-		return fmt.Errorf("create migrator: %w", err)
+		return nil, nil, fmt.Errorf("create migrator: %w", err)
 	}
+	return m, driver, nil
+}
 
-	version, dirty, err := m.Version()
-	if dirty {
-		// A runner marks a version dirty while it applies it. Reading again under
-		// the lock tells another instance's work in progress from a failure.
-		version, dirty, err = versionUnderLock(m, driver)
-	}
-	if err != nil && !errors.Is(err, migrate.ErrNilVersion) {
-		return fmt.Errorf("check migration version: %w", err)
-	}
-	slog.Info("current migration state", "version", version, "dirty", dirty)
-	if dirty {
-		return fmt.Errorf("%w at version %d; resolve manually", ErrMigrationDirty, version)
-	}
-
+// applyMigrations applies what is pending over a clean database at version, or
+// only reports it in validate mode.
+func applyMigrations(m *migrate.Migrate, mode string, src fs.FS, files []MigrationFile, version uint) error {
 	if len(files) > 0 && version > files[len(files)-1].Version {
 		slog.Info("database schema is ahead of this binary, leaving it as is",
 			"database_version", version, "binary_version", files[len(files)-1].Version)
 		return nil
 	}
 
-	if opts.Mode == MigrationModeValidate {
+	if mode == MigrationModeValidate {
 		slog.Info("migration mode is validate, skipping apply")
 		return migrationPendingError(files, version)
 	}
@@ -199,6 +210,37 @@ func RunMigrations(ctx context.Context, opts MigrationOptions) error {
 	}
 	slog.Info("migrations applied")
 	return nil
+}
+
+// setMigrationLockTimeout sets lock_timeout on the connection golang-migrate's
+// PostgreSQL driver uses. A pool-level SET can land on a different connection and
+// leave migration DDL waiting indefinitely on locks.
+func setMigrationLockTimeout(ctx context.Context, conn *sql.Conn, timeout time.Duration) error {
+	lockTimeoutMs := timeout.Milliseconds()
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET lock_timeout = '%dms'", lockTimeoutMs)); err != nil {
+		return fmt.Errorf("set lock_timeout: %w", err)
+	}
+	slog.Info("migration lock timeout set", "timeout_ms", lockTimeoutMs)
+	return nil
+}
+
+// cleanMigrationVersion returns the recorded version, or an error when it is
+// marked dirty. A database with no version is at 0.
+func cleanMigrationVersion(m *migrate.Migrate, driver database.Driver) (uint, error) {
+	version, dirty, err := m.Version()
+	if dirty {
+		// A runner marks a version dirty while it applies it. Reading again under
+		// the lock tells another instance's work in progress from a failure.
+		version, dirty, err = versionUnderLock(m, driver)
+	}
+	if err != nil && !errors.Is(err, migrate.ErrNilVersion) {
+		return 0, fmt.Errorf("check migration version: %w", err)
+	}
+	slog.Info("current migration state", "version", version, "dirty", dirty)
+	if dirty {
+		return 0, fmt.Errorf("%w at version %d; resolve manually", ErrMigrationDirty, version)
+	}
+	return version, nil
 }
 
 // versionUnderLock reads the recorded version while no other runner is applying

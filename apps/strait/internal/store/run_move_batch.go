@@ -179,19 +179,7 @@ func (row *runMoveRow) set(key string, value any) error {
 		}
 		row.attempt = new(int32(attempt)) //nolint:gosec // An attempt number is within the run's attempt budget.
 	case fieldResult:
-		switch typed := value.(type) {
-		case nil:
-		case json.RawMessage:
-			row.result = nilIfEmptyBytes(typed)
-		case []byte:
-			row.result = nilIfEmptyBytes(typed)
-		default:
-			return fmt.Errorf("move field %s: want JSON, got %T", key, value)
-		}
-		// The statement embeds the value in its own JSON, so a bad one is refused here, alone.
-		if row.result != nil && !json.Valid(row.result) {
-			return fmt.Errorf("move field %s: not valid JSON", key)
-		}
+		return row.setResult(key, value)
 	case fieldError:
 		text, ok := value.(string)
 		if !ok {
@@ -208,22 +196,45 @@ func (row *runMoveRow) set(key string, value any) error {
 			row.nextRetryIn = new(dueIn(*due).Seconds())
 		}
 	case fieldDispatchTrace:
-		switch typed := value.(type) {
-		case nil:
-		case *domain.ExecutionTrace:
-			if typed != nil {
-				row.trace, err = json.Marshal(typed)
-			}
-		case domain.ExecutionTrace:
-			row.trace, err = json.Marshal(typed)
-		default:
-			return fmt.Errorf("move field %s: want a trace, got %T", key, value)
-		}
-		if err != nil {
-			return fmt.Errorf("marshal %s: %w", key, err)
-		}
+		return row.setTrace(key, value)
 	}
 	return err
+}
+
+func (row *runMoveRow) setResult(key string, value any) error {
+	switch typed := value.(type) {
+	case nil:
+	case json.RawMessage:
+		row.result = nilIfEmptyBytes(typed)
+	case []byte:
+		row.result = nilIfEmptyBytes(typed)
+	default:
+		return fmt.Errorf("move field %s: want JSON, got %T", key, value)
+	}
+	// The statement embeds the value in its own JSON, so a bad one is refused here, alone.
+	if row.result != nil && !json.Valid(row.result) {
+		return fmt.Errorf("move field %s: not valid JSON", key)
+	}
+	return nil
+}
+
+func (row *runMoveRow) setTrace(key string, value any) error {
+	var err error
+	switch typed := value.(type) {
+	case nil:
+	case *domain.ExecutionTrace:
+		if typed != nil {
+			row.trace, err = json.Marshal(typed)
+		}
+	case domain.ExecutionTrace:
+		row.trace, err = json.Marshal(typed)
+	default:
+		return fmt.Errorf("move field %s: want a trace, got %T", key, value)
+	}
+	if err != nil {
+		return fmt.Errorf("marshal %s: %w", key, err)
+	}
+	return nil
 }
 
 func nilIfEmptyBytes(b []byte) []byte {

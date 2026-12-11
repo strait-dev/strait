@@ -56,24 +56,29 @@ func NewPoolConfig(cfg *config.Config) (*pgxpool.Config, error) {
 	}
 	config.ApplyDBRuntimeParams(poolConfig.ConnConfig.RuntimeParams, cfg)
 
-	// transaction_timeout is Postgres 17+; set it after connecting and ignore
-	// the error so the pool still boots on older servers.
 	if cfg.DBTransactionTimeout > 0 {
-		prevAfterConnect := poolConfig.AfterConnect
-		timeoutMs := cfg.DBTransactionTimeout.Milliseconds()
-		poolConfig.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-			if prevAfterConnect != nil {
-				if err := prevAfterConnect(ctx, conn); err != nil {
-					return err
-				}
-			}
-			if _, err := conn.Exec(ctx, fmt.Sprintf("SET transaction_timeout = %d", timeoutMs)); err != nil {
-				slog.Debug("transaction_timeout unsupported on this postgres version", "error", err)
-			}
-			return nil
-		}
+		setTransactionTimeout(poolConfig, cfg.DBTransactionTimeout)
 	}
 	return poolConfig, nil
+}
+
+// setTransactionTimeout adds the setting to every new connection of the pool.
+// transaction_timeout is Postgres 17+; it is set after connecting and the error
+// ignored, so that the pool still boots on older servers.
+func setTransactionTimeout(poolConfig *pgxpool.Config, timeout time.Duration) {
+	prevAfterConnect := poolConfig.AfterConnect
+	timeoutMs := timeout.Milliseconds()
+	poolConfig.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		if prevAfterConnect != nil {
+			if err := prevAfterConnect(ctx, conn); err != nil {
+				return err
+			}
+		}
+		if _, err := conn.Exec(ctx, fmt.Sprintf("SET transaction_timeout = %d", timeoutMs)); err != nil {
+			slog.Debug("transaction_timeout unsupported on this postgres version", "error", err)
+		}
+		return nil
+	}
 }
 
 // poolTimeoutSettings are the Postgres settings every pool must carry.

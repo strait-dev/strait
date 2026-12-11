@@ -134,51 +134,63 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 			(key == fieldStartedAt && to == domain.RunStateRunning) {
 			continue
 		}
-		if key == fieldNextRetryAt {
-			delay, err := dueDelayOf(fields[key])
-			if err != nil {
-				return nil, fmt.Errorf("move field %s: %w", key, err)
-			}
-			due := "now() + " + args.add(delay) + "::interval"
-			if capped, _ := fields["next_retry_before_expiry"].(bool); capped {
-				// The expiry is a time the database stamped, so the wake time is held to it here:
-				// a process that compared the two would compare two clocks.
-				due = "CASE WHEN r.expires_at > now() THEN LEAST(" + due + ", r.expires_at) ELSE " + due + " END"
-			}
-			sets = append(sets, "next_retry_at = "+due)
-			continue
-		}
-		value, err := runStatusValue(key, fields[key])
+		set, err := runFieldSet(args, column, key, fields)
 		if err != nil {
 			return nil, err
 		}
-		if key == fieldMetadata {
-			if annotations, ok := value.(map[string]string); ok {
-				encoded, err := marshalRunField(key, annotations)
-				if err != nil {
-					return nil, err
-				}
-				sets = append(sets, "metadata = r.metadata || "+args.add(encoded)+"::jsonb")
-				continue
-			}
-		}
-		sets = append(sets, column+" = "+args.add(value))
+		sets = append(sets, set)
 	}
+	return append(sets, runStateSets(args, to, fields)...), nil
+}
 
+// runFieldSet returns the SET term that writes the move field key to column.
+func runFieldSet(args *sqlArgs, column, key string, fields map[string]any) (string, error) {
+	if key == fieldNextRetryAt {
+		delay, err := dueDelayOf(fields[key])
+		if err != nil {
+			return "", fmt.Errorf("move field %s: %w", key, err)
+		}
+		due := "now() + " + args.add(delay) + "::interval"
+		if capped, _ := fields["next_retry_before_expiry"].(bool); capped {
+			// The expiry is a time the database stamped, so the wake time is held to it here:
+			// a process that compared the two would compare two clocks.
+			due = "CASE WHEN r.expires_at > now() THEN LEAST(" + due + ", r.expires_at) ELSE " + due + " END"
+		}
+		return "next_retry_at = " + due, nil
+	}
+	value, err := runStatusValue(key, fields[key])
+	if err != nil {
+		return "", err
+	}
+	if key == fieldMetadata {
+		if annotations, ok := value.(map[string]string); ok {
+			encoded, err := marshalRunField(key, annotations)
+			if err != nil {
+				return "", err
+			}
+			return "metadata = r.metadata || " + args.add(encoded) + "::jsonb", nil
+		}
+	}
+	return column + " = " + args.add(value), nil
+}
+
+// runStateSets returns the SET terms that entering state to adds.
+func runStateSets(args *sqlArgs, to domain.RunStateName, fields map[string]any) []string {
 	switch {
 	case to == domain.RunStateQueued:
-		sets = append(sets, "ready_generation = r.ready_generation + 1", "queued_at = now()")
+		return []string{"ready_generation = r.ready_generation + 1", "queued_at = now()"}
 	case to == domain.RunStateWaiting || to == domain.RunStatePaused:
-		sets = append(sets, runReleaseClaimSet)
+		return []string{runReleaseClaimSet}
 	case to == domain.RunStateRunning:
-		sets = append(sets, "started_at = COALESCE("+args.add(fields[fieldStartedAt])+"::timestamptz, r.started_at, now())")
+		return []string{"started_at = COALESCE(" + args.add(fields[fieldStartedAt]) + "::timestamptz, r.started_at, now())"}
 	case to.IsFinal():
-		sets = append(sets, "finished_at = COALESCE("+args.add(fields[fieldFinishedAt])+"::timestamptz, r.finished_at, now())")
+		sets := []string{"finished_at = COALESCE(" + args.add(fields[fieldFinishedAt]) + "::timestamptz, r.finished_at, now())"}
 		if _, set := fields[fieldNextRetryAt]; !set {
 			sets = append(sets, "next_retry_at = NULL")
 		}
+		return sets
 	}
-	return sets, nil
+	return nil
 }
 
 // moveRun applies one compare-and-set move. It reports false when the run is not in the state,

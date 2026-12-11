@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/dbscan"
@@ -744,42 +745,18 @@ func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 		return nil, err
 	}
 
-	if environmentID != nil {
-		trigger.EnvironmentID = *environmentID
-	}
-	if workflowRunID != nil {
-		trigger.WorkflowRunID = *workflowRunID
-	}
-	if workflowStepRunID != nil {
-		trigger.WorkflowStepRunID = *workflowStepRunID
-	}
-	if jobRunID != nil {
-		trigger.JobRunID = *jobRunID
-	}
-	if requestPayload != nil {
-		trigger.RequestPayload = json.RawMessage(requestPayload)
-	}
-	if responsePayload != nil {
-		trigger.ResponsePayload = json.RawMessage(responsePayload)
-	}
-	if errText != nil {
-		trigger.Error = *errText
-	}
-	if notifyURL != nil {
-		trigger.NotifyURL = *notifyURL
-	}
-	if notifyStatus != nil {
-		trigger.NotifyStatus = *notifyStatus
-	}
-	if triggerType != nil {
-		trigger.TriggerType = *triggerType
-	}
-	if sentBy != nil {
-		trigger.SentBy = *sentBy
-	}
-	if filterExpr != nil {
-		trigger.FilterExpr = json.RawMessage(filterExpr)
-	}
+	trigger.EnvironmentID = lo.FromPtr(environmentID)
+	trigger.WorkflowRunID = lo.FromPtr(workflowRunID)
+	trigger.WorkflowStepRunID = lo.FromPtr(workflowStepRunID)
+	trigger.JobRunID = lo.FromPtr(jobRunID)
+	trigger.RequestPayload = requestPayload
+	trigger.ResponsePayload = responsePayload
+	trigger.Error = lo.FromPtr(errText)
+	trigger.NotifyURL = lo.FromPtr(notifyURL)
+	trigger.NotifyStatus = lo.FromPtr(notifyStatus)
+	trigger.TriggerType = lo.FromPtr(triggerType)
+	trigger.SentBy = lo.FromPtr(sentBy)
+	trigger.FilterExpr = filterExpr
 
 	return &trigger, nil
 }

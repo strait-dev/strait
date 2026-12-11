@@ -644,6 +644,40 @@ var ErrRunWriteMissed = errors.New("run insert: a write made with it did not hap
 // scheduled time is ahead of the database clock; the statement decides, and ScanInsertedRun
 // sets run.Status to the state it gave.
 func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
+	fillRunInsertDefaults(run)
+	// A run with no state, or asked to be queued, follows its schedule: the statement gives it
+	// the state the database clock says and ScanInsertedRun reads it back. Until then the run
+	// reads queued, which is only the guess of a caller that has not seen the row.
+	followsSchedule := run.Status == "" || run.Status == domain.RunStateQueued
+	if followsSchedule {
+		run.Status = domain.RunStateQueued
+	}
+	jsonColumns, err := marshalRunInsertJSON(run)
+	if err != nil {
+		return RunInsert{}, err
+	}
+
+	var canaryBucket *int
+	if !run.VersionNamed {
+		canaryBucket = new(domain.CanaryBucket(cmp.Or(run.IdempotencyKey, run.ID)))
+	}
+
+	running := !followsSchedule && run.Status == domain.RunStateRunning
+	guards := runInsertGuards(run, running)
+	statement := runInsertStatements[guards]
+
+	insert := RunInsert{
+		SQL:  statement.sql,
+		body: statement.body,
+		Args: runInsertArgs(run, jsonColumns, canaryBucket, followsSchedule),
+	}
+	if running {
+		insert.Args = append(insert.Args, run.HeartbeatAt)
+	}
+	return insert, nil
+}
+
+func fillRunInsertDefaults(run *domain.JobRun) {
 	if run.ID == "" {
 		run.ID = uuid.Must(uuid.NewV7()).String()
 	}
@@ -653,34 +687,35 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	if run.TriggeredBy == "" {
 		run.TriggeredBy = domain.TriggerManual
 	}
-	// A run with no state, or asked to be queued, follows its schedule: the statement gives it
-	// the state the database clock says and ScanInsertedRun reads it back. Until then the run
-	// reads queued, which is only the guess of a caller that has not seen the row.
-	followsSchedule := run.Status == "" || run.Status == domain.RunStateQueued
-	if followsSchedule {
-		run.Status = domain.RunStateQueued
-	}
+}
+
+// runInsertJSON holds the encoded jsonb columns of a new run.
+type runInsertJSON struct {
+	tags, metadata, trace []byte
+}
+
+func marshalRunInsertJSON(run *domain.JobRun) (runInsertJSON, error) {
 	tags, err := marshalRunObject("tags", run.Tags)
 	if err != nil {
-		return RunInsert{}, err
+		return runInsertJSON{}, err
 	}
 	metadata, err := marshalRunObject(fieldMetadata, run.Metadata)
 	if err != nil {
-		return RunInsert{}, err
+		return runInsertJSON{}, err
 	}
 	var trace []byte
 	if run.ExecutionTrace != nil {
 		trace, err = json.Marshal(run.ExecutionTrace)
 		if err != nil {
-			return RunInsert{}, fmt.Errorf("marshal execution trace: %w", err)
+			return runInsertJSON{}, fmt.Errorf("marshal execution trace: %w", err)
 		}
 	}
+	return runInsertJSON{tags: tags, metadata: metadata, trace: trace}, nil
+}
 
-	var canaryBucket *int
-	if !run.VersionNamed {
-		canaryBucket = new(domain.CanaryBucket(cmp.Or(run.IdempotencyKey, run.ID)))
-	}
-
+// runInsertGuards picks the statement of a new run: running says the caller
+// creates it already running.
+func runInsertGuards(run *domain.JobRun, running bool) int {
 	guards := 0
 	if run.IdempotencyKey != "" {
 		guards |= runInsertKeyed
@@ -688,64 +723,58 @@ func PrepareRunInsert(run *domain.JobRun) (RunInsert, error) {
 	if isSpawnedChild(run) {
 		guards |= runInsertSpawned
 	}
-	running := !followsSchedule && run.Status == domain.RunStateRunning
 	if running {
 		guards |= runInsertRunning
 	}
 	if run.ParentRunID != "" || run.ContinuationOf != "" {
 		guards |= runInsertLinked
 	}
-	statement := runInsertStatements[guards]
+	return guards
+}
 
-	insert := RunInsert{
-		SQL:  statement.sql,
-		body: statement.body,
-		Args: []any{
-			run.ID,
-			run.ProjectID,
-			run.JobID,
-			dbscan.NilIfEmptyString(run.JobVersionID),
-			run.JobVersion,
-			run.Status,
-			dbscan.NilIfEmptyString(string(run.FailureReason)),
-			run.Attempt,
-			run.MaxAttemptsOverride,
-			dbscan.NilIfEmptyString(run.QueueName),
-			run.Priority,
-			dbscan.NilIfEmptyString(run.ConcurrencyKey),
-			dbscan.NilIfEmptyString(string(run.ExecutionMode)),
-			dbscan.NilIfEmptyRawMessage(run.Payload),
-			dbscan.NilIfEmptyRawMessage(run.Result),
-			dbscan.NilIfEmptyString(run.Error),
-			metadata,
-			tags,
-			run.DebugMode,
-			trace,
-			dbscan.NilIfEmptyString(run.ParentRunID),
-			dbscan.NilIfEmptyString(run.WorkflowStepRunID),
-			dbscan.NilIfEmptyString(run.ReplayOfRunID),
-			dbscan.NilIfEmptyString(run.ContinuationOf),
-			run.LineageDepth,
-			run.TriggeredBy,
-			dbscan.NilIfEmptyString(run.CreatedBy),
-			dbscan.NilIfEmptyString(run.BatchID),
-			run.IsRollback,
-			dbscan.NilIfEmptyString(run.IdempotencyKey),
-			run.ScheduledAt,
-			run.StartedAt,
-			run.FinishedAt,
-			expiryDelay(run.ExpiresAt, run.ScheduledAt),
-			retryDelay(run.NextRetryAt),
-			run.RunTimeoutSecsOverride,
-			canaryBucket,
-			followsSchedule,
-			run.TimeoutSecsOverride,
-		},
+// runInsertArgs are the parameters of a RunInsert statement, in placeholder order.
+func runInsertArgs(run *domain.JobRun, jsonColumns runInsertJSON, canaryBucket *int, followsSchedule bool) []any {
+	return []any{
+		run.ID,
+		run.ProjectID,
+		run.JobID,
+		dbscan.NilIfEmptyString(run.JobVersionID),
+		run.JobVersion,
+		run.Status,
+		dbscan.NilIfEmptyString(string(run.FailureReason)),
+		run.Attempt,
+		run.MaxAttemptsOverride,
+		dbscan.NilIfEmptyString(run.QueueName),
+		run.Priority,
+		dbscan.NilIfEmptyString(run.ConcurrencyKey),
+		dbscan.NilIfEmptyString(string(run.ExecutionMode)),
+		dbscan.NilIfEmptyRawMessage(run.Payload),
+		dbscan.NilIfEmptyRawMessage(run.Result),
+		dbscan.NilIfEmptyString(run.Error),
+		jsonColumns.metadata,
+		jsonColumns.tags,
+		run.DebugMode,
+		jsonColumns.trace,
+		dbscan.NilIfEmptyString(run.ParentRunID),
+		dbscan.NilIfEmptyString(run.WorkflowStepRunID),
+		dbscan.NilIfEmptyString(run.ReplayOfRunID),
+		dbscan.NilIfEmptyString(run.ContinuationOf),
+		run.LineageDepth,
+		run.TriggeredBy,
+		dbscan.NilIfEmptyString(run.CreatedBy),
+		dbscan.NilIfEmptyString(run.BatchID),
+		run.IsRollback,
+		dbscan.NilIfEmptyString(run.IdempotencyKey),
+		run.ScheduledAt,
+		run.StartedAt,
+		run.FinishedAt,
+		expiryDelay(run.ExpiresAt, run.ScheduledAt),
+		retryDelay(run.NextRetryAt),
+		run.RunTimeoutSecsOverride,
+		canaryBucket,
+		followsSchedule,
+		run.TimeoutSecsOverride,
 	}
-	if running {
-		insert.Args = append(insert.Args, run.HeartbeatAt)
-	}
-	return insert, nil
 }
 
 // ScanInsertedRun reads the row of a RunInsert statement into run: the creation time, the state

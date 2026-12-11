@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/dbscan"
@@ -389,15 +390,9 @@ func scanWorkflow(scanner scanTarget) (*domain.Workflow, error) {
 		return nil, err
 	}
 
-	if description != nil {
-		workflow.Description = *description
-	}
-	if cron != nil {
-		workflow.Cron = *cron
-	}
-	if cronTimezone != nil {
-		workflow.CronTimezone = *cronTimezone
-	}
+	workflow.Description = lo.FromPtr(description)
+	workflow.Cron = lo.FromPtr(cron)
+	workflow.CronTimezone = lo.FromPtr(cronTimezone)
 	if len(tagsJSON) > 0 {
 		tags, tagErr := unmarshalTags(tagsJSON)
 		if tagErr != nil {
@@ -405,18 +400,10 @@ func scanWorkflow(scanner scanTarget) (*domain.Workflow, error) {
 		}
 		workflow.Tags = tags
 	}
-	if versionID != nil {
-		workflow.VersionID = *versionID
-	}
-	if versionPolicy != nil {
-		workflow.VersionPolicy = domain.VersionPolicy(*versionPolicy)
-	}
-	if createdBy != nil {
-		workflow.CreatedBy = *createdBy
-	}
-	if updatedBy != nil {
-		workflow.UpdatedBy = *updatedBy
-	}
+	workflow.VersionID = lo.FromPtr(versionID)
+	workflow.VersionPolicy = domain.VersionPolicy(lo.FromPtr(versionPolicy))
+	workflow.CreatedBy = lo.FromPtr(createdBy)
+	workflow.UpdatedBy = lo.FromPtr(updatedBy)
 
 	return &workflow, nil
 }

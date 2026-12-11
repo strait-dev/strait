@@ -43,30 +43,7 @@ func RefusalOf(err error) (status int, publicMsg string, ok bool) {
 		return http.StatusBadRequest, refusedMalformedID, true
 	}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		switch pgErr.Code {
-		case "22P02":
-			if value, found := strings.CutPrefix(pgErr.Message, "invalid input syntax for type uuid: "); found && value != `""` {
-				return http.StatusBadRequest, refusedMalformedID, true
-			}
-			// A JSON document jsonb cannot read, such as one with a lone surrogate.
-			if strings.HasPrefix(pgErr.Message, "invalid input syntax for type json") {
-				return http.StatusBadRequest, refusedUnstorableValue, true
-			}
-		// 22P05 is a JSON value jsonb cannot hold, such as the escape of a NUL.
-		case "22021", "22P05":
-			return http.StatusBadRequest, refusedMalformedText, true
-		case sqlStateUniqueViolation:
-			return http.StatusConflict, refusedDuplicate, true
-		case sqlStateForeignKeyViolation:
-			if namesMissingRow(pgErr) {
-				return http.StatusBadRequest, refusedMissingReference, true
-			}
-			return http.StatusConflict, refusedReferenceInUse, true
-		}
-		if isDataException(pgErr.Code) {
-			return http.StatusBadRequest, refusedUnstorableValue, true
-		}
-		return 0, "", false
+		return pgRefusalOf(pgErr)
 	}
 	// pgx encodes array parameters itself, so a bad element fails before the
 	// server sees it. 2950 is uuid and 2951 is uuid[].
@@ -74,6 +51,34 @@ func RefusalOf(err error) (status int, publicMsg string, ok bool) {
 	if (strings.Contains(msg, "(OID 2950)") || strings.Contains(msg, "(OID 2951)")) &&
 		!strings.HasSuffix(msg, "cannot parse UUID ") {
 		return http.StatusBadRequest, refusedMalformedID, true
+	}
+	return 0, "", false
+}
+
+// pgRefusalOf is RefusalOf for an error the server reported.
+func pgRefusalOf(pgErr *pgconn.PgError) (status int, publicMsg string, ok bool) {
+	switch pgErr.Code {
+	case "22P02":
+		if value, found := strings.CutPrefix(pgErr.Message, "invalid input syntax for type uuid: "); found && value != `""` {
+			return http.StatusBadRequest, refusedMalformedID, true
+		}
+		// A JSON document jsonb cannot read, such as one with a lone surrogate.
+		if strings.HasPrefix(pgErr.Message, "invalid input syntax for type json") {
+			return http.StatusBadRequest, refusedUnstorableValue, true
+		}
+	// 22P05 is a JSON value jsonb cannot hold, such as the escape of a NUL.
+	case "22021", "22P05":
+		return http.StatusBadRequest, refusedMalformedText, true
+	case sqlStateUniqueViolation:
+		return http.StatusConflict, refusedDuplicate, true
+	case sqlStateForeignKeyViolation:
+		if namesMissingRow(pgErr) {
+			return http.StatusBadRequest, refusedMissingReference, true
+		}
+		return http.StatusConflict, refusedReferenceInUse, true
+	}
+	if isDataException(pgErr.Code) {
+		return http.StatusBadRequest, refusedUnstorableValue, true
 	}
 	return 0, "", false
 }

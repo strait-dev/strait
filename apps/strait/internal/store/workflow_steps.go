@@ -2,12 +2,12 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/dbscan"
@@ -281,58 +281,28 @@ func scanWorkflowStep(scanner scanTarget) (*domain.WorkflowStep, error) {
 	}
 
 	step.DependsOn = dependsOn
-	if jobID != nil {
-		step.JobID = *jobID
-	}
+	step.JobID = lo.FromPtr(jobID)
 	step.OnFailure = domain.FailurePolicy(onFailure)
 	step.StepType = domain.WorkflowStepType(stepType)
 	step.ApprovalApprovers = approvalApprovers
 	step.RetryBackoff = domain.RetryBackoffPolicy(retryBackoff)
-	if condition != nil {
-		step.Condition = json.RawMessage(condition)
-	}
-	if payload != nil {
-		step.Payload = json.RawMessage(payload)
-	}
-	if subWorkflowID != nil {
-		step.SubWorkflowID = *subWorkflowID
-	}
-	if eventKey != nil {
-		step.EventKey = *eventKey
-	}
-	if eventNotifyURL != nil {
-		step.EventNotifyURL = *eventNotifyURL
-	}
-	if eventFilterExpr != nil {
-		step.EventFilterExpr = json.RawMessage(eventFilterExpr)
-	}
-	if eventEmitKey != nil {
-		step.EventEmitKey = *eventEmitKey
-	}
-	if concurrencyKey != nil {
-		step.ConcurrencyKey = *concurrencyKey
-	}
-	if resourceClass != nil {
-		step.ResourceClass = *resourceClass
-	}
+	step.Condition = condition
+	step.Payload = payload
+	step.SubWorkflowID = lo.FromPtr(subWorkflowID)
+	step.EventKey = lo.FromPtr(eventKey)
+	step.EventNotifyURL = lo.FromPtr(eventNotifyURL)
+	step.EventFilterExpr = eventFilterExpr
+	step.EventEmitKey = lo.FromPtr(eventEmitKey)
+	step.ConcurrencyKey = lo.FromPtr(concurrencyKey)
+	step.ResourceClass = lo.FromPtr(resourceClass)
 	if step.ResourceClass == "" {
 		step.ResourceClass = "small"
 	}
-	if costGateThreshold != nil {
-		step.CostGateThresholdMicrousd = *costGateThreshold
-	}
-	if costGateTimeout != nil {
-		step.CostGateTimeoutSecs = *costGateTimeout
-	}
-	if costGateDefaultAction != nil {
-		step.CostGateDefaultAction = *costGateDefaultAction
-	}
-	if stageNotifications != nil {
-		step.StageNotifications = json.RawMessage(stageNotifications)
-	}
-	if compensationJobID != nil {
-		step.CompensationJobID = *compensationJobID
-	}
+	step.CostGateThresholdMicrousd = lo.FromPtr(costGateThreshold)
+	step.CostGateTimeoutSecs = lo.FromPtr(costGateTimeout)
+	step.CostGateDefaultAction = lo.FromPtr(costGateDefaultAction)
+	step.StageNotifications = stageNotifications
+	step.CompensationJobID = lo.FromPtr(compensationJobID)
 
 	return &step, nil
 }

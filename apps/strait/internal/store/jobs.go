@@ -869,6 +869,7 @@ func marshalRetryPolicy(policy *domain.RetryPolicy) ([]byte, error) {
 	return encoded, nil
 }
 
+//nolint:maintidx // One variable and one destination per column of the row.
 func scanJob(scanner scanTarget) (*domain.Job, error) {
 	var job domain.Job
 	var description *string
@@ -985,9 +986,7 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 			return nil, fmt.Errorf("unmarshal retry_policy: %w", err)
 		}
 	}
-	if runTimeoutSecs != nil {
-		job.RunTimeoutSecs = *runTimeoutSecs
-	}
+	job.RunTimeoutSecs = lo.FromPtr(runTimeoutSecs)
 
 	return applyScannedJobNullables(&job, scannedJobNullables{
 		pausedAt: pausedAt, pauseReason: pauseReason,
@@ -1059,26 +1058,14 @@ type scannedJobNullables struct {
 	onFailurePayloadMapping   []byte
 }
 
-//nolint:gocyclo,cyclop,funlen // flat nullable-to-field assignments, not meaningfully splittable.
+//nolint:maintidx // One assignment per nullable column of the row.
 func applyScannedJobNullables(job *domain.Job, n scannedJobNullables) (*domain.Job, error) {
-	if n.pausedAt != nil {
-		job.PausedAt = n.pausedAt
-	}
-	if n.pauseReason != nil {
-		job.PauseReason = *n.pauseReason
-	}
-	if n.description != nil {
-		job.Description = *n.description
-	}
-	if n.groupID != nil {
-		job.GroupID = *n.groupID
-	}
-	if n.cron != nil {
-		job.Cron = *n.cron
-	}
-	if n.payloadSchema != nil {
-		job.PayloadSchema = json.RawMessage(n.payloadSchema)
-	}
+	job.PausedAt = n.pausedAt
+	job.PauseReason = lo.FromPtr(n.pauseReason)
+	job.Description = lo.FromPtr(n.description)
+	job.GroupID = lo.FromPtr(n.groupID)
+	job.Cron = lo.FromPtr(n.cron)
+	job.PayloadSchema = n.payloadSchema
 	if len(n.tagsJSON) > 0 {
 		tags, err := unmarshalTags(n.tagsJSON)
 		if err != nil {
@@ -1086,80 +1073,36 @@ func applyScannedJobNullables(job *domain.Job, n scannedJobNullables) (*domain.J
 		}
 		job.Tags = tags
 	}
-	if n.fallbackEndpointURL != nil {
-		job.FallbackEndpointURL = *n.fallbackEndpointURL
-	}
-	if n.webhookURL != nil {
-		job.WebhookURL = *n.webhookURL
-	}
-	if n.webhookSecret != nil {
-		job.WebhookSecret = *n.webhookSecret
-	}
-	if n.runTTLSecs != nil {
-		job.RunTTLSecs = *n.runTTLSecs
-	}
-	if n.maxConcurrency != nil {
-		job.MaxConcurrency = *n.maxConcurrency
-	}
-	if n.executionWindowCron != nil {
-		job.ExecutionWindowCron = *n.executionWindowCron
-	}
-	if n.timezone != nil {
-		job.Timezone = *n.timezone
-	}
-	if n.rateLimitMax != nil {
-		job.RateLimitMax = *n.rateLimitMax
-	}
-	if n.rateLimitWindowSecs != nil {
-		job.RateLimitWindowSecs = *n.rateLimitWindowSecs
-	}
-	if n.dedupWindowSecs != nil {
-		job.DedupWindowSecs = *n.dedupWindowSecs
-	}
-	if n.retryStrategy != nil {
-		job.RetryStrategy = *n.retryStrategy
-	}
+	job.FallbackEndpointURL = lo.FromPtr(n.fallbackEndpointURL)
+	job.WebhookURL = lo.FromPtr(n.webhookURL)
+	job.WebhookSecret = lo.FromPtr(n.webhookSecret)
+	job.RunTTLSecs = lo.FromPtr(n.runTTLSecs)
+	job.MaxConcurrency = lo.FromPtr(n.maxConcurrency)
+	job.ExecutionWindowCron = lo.FromPtr(n.executionWindowCron)
+	job.Timezone = lo.FromPtr(n.timezone)
+	job.RateLimitMax = lo.FromPtr(n.rateLimitMax)
+	job.RateLimitWindowSecs = lo.FromPtr(n.rateLimitWindowSecs)
+	job.DedupWindowSecs = lo.FromPtr(n.dedupWindowSecs)
+	job.RetryStrategy = lo.FromPtr(n.retryStrategy)
 	if len(n.retryDelaysSecs) > 0 {
 		job.RetryDelaysSecs = n.retryDelaysSecs
 	}
-	if n.environmentID != nil {
-		job.EnvironmentID = *n.environmentID
-	}
-	if n.versionID != nil {
-		job.VersionID = *n.versionID
-	}
-	if n.versionPolicy != nil {
-		job.VersionPolicy = domain.VersionPolicy(*n.versionPolicy)
-	}
-	if n.createdBy != nil {
-		job.CreatedBy = *n.createdBy
-	}
-	if n.updatedBy != nil {
-		job.UpdatedBy = *n.updatedBy
-	}
-	if n.maxConcurrencyPerKey != nil {
-		job.MaxConcurrencyPerKey = *n.maxConcurrencyPerKey
-	}
+	job.EnvironmentID = lo.FromPtr(n.environmentID)
+	job.VersionID = lo.FromPtr(n.versionID)
+	job.VersionPolicy = domain.VersionPolicy(lo.FromPtr(n.versionPolicy))
+	job.CreatedBy = lo.FromPtr(n.createdBy)
+	job.UpdatedBy = lo.FromPtr(n.updatedBy)
+	job.MaxConcurrencyPerKey = lo.FromPtr(n.maxConcurrencyPerKey)
 	if hasNonEmptyJSONObject(n.defaultRunMetadataJSON) {
 		if err := json.Unmarshal(n.defaultRunMetadataJSON, &job.DefaultRunMetadata); err != nil {
 			return nil, fmt.Errorf("unmarshal default_run_metadata: %w", err)
 		}
 	}
-	if n.cronOverlapPolicy != nil {
-		job.CronOverlapPolicy = domain.CronOverlapPolicy(*n.cronOverlapPolicy)
-	}
-	if n.resultSchema != nil {
-		job.ResultSchema = json.RawMessage(n.resultSchema)
-	}
-	if n.debounceWindowSecs != nil {
-		job.DebounceWindowSecs = *n.debounceWindowSecs
-	}
-	if n.batchWindowSecs != nil {
-		job.BatchWindowSecs = *n.batchWindowSecs
-	}
-	if n.batchMaxSize != nil {
-		job.BatchMaxSize = *n.batchMaxSize
-	}
+	job.CronOverlapPolicy = domain.CronOverlapPolicy(lo.FromPtr(n.cronOverlapPolicy))
+	job.ResultSchema = n.resultSchema
+	job.DebounceWindowSecs = lo.FromPtr(n.debounceWindowSecs)
+	job.BatchWindowSecs = lo.FromPtr(n.batchWindowSecs)
+	job.BatchMaxSize = lo.FromPtr(n.batchMaxSize)
 	if n.executionMode != nil && *n.executionMode != "" {
 		job.ExecutionMode = domain.ExecutionMode(*n.executionMode)
 	}
@@ -1172,24 +1115,12 @@ func applyScannedJobNullables(job *domain.Job, n scannedJobNullables) (*domain.J
 	if n.queueName != nil && *n.queueName != "" {
 		job.Queue = *n.queueName
 	}
-	if n.onCompleteTriggerWorkflow != nil {
-		job.OnCompleteTriggerWorkflow = *n.onCompleteTriggerWorkflow
-	}
-	if n.onCompleteTriggerJob != nil {
-		job.OnCompleteTriggerJob = *n.onCompleteTriggerJob
-	}
-	if n.onCompletePayloadMapping != nil {
-		job.OnCompletePayloadMapping = json.RawMessage(n.onCompletePayloadMapping)
-	}
-	if n.onFailureTriggerJob != nil {
-		job.OnFailureTriggerJob = *n.onFailureTriggerJob
-	}
-	if n.onFailureTriggerWorkflow != nil {
-		job.OnFailureTriggerWorkflow = *n.onFailureTriggerWorkflow
-	}
-	if n.onFailurePayloadMapping != nil {
-		job.OnFailurePayloadMapping = json.RawMessage(n.onFailurePayloadMapping)
-	}
+	job.OnCompleteTriggerWorkflow = lo.FromPtr(n.onCompleteTriggerWorkflow)
+	job.OnCompleteTriggerJob = lo.FromPtr(n.onCompleteTriggerJob)
+	job.OnCompletePayloadMapping = n.onCompletePayloadMapping
+	job.OnFailureTriggerJob = lo.FromPtr(n.onFailureTriggerJob)
+	job.OnFailureTriggerWorkflow = lo.FromPtr(n.onFailureTriggerWorkflow)
+	job.OnFailurePayloadMapping = n.onFailurePayloadMapping
 
 	return job, nil
 }

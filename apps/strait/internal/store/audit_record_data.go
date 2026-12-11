@@ -133,52 +133,66 @@ func RedactSecretShapes(value any) (redactedValue any, shapes []string) {
 func redactValue(value any, found map[string]struct{}) (any, bool) {
 	switch v := value.(type) {
 	case string:
-		out := v
-		for _, shape := range recordSecretShapes {
-			if !shape.mayMatch(out) {
-				continue
-			}
-			if shape.Pattern.MatchString(out) {
-				found[shape.Name] = struct{}{}
-				out = shape.Pattern.ReplaceAllString(out, "[redacted:"+shape.Name+"]")
-			}
-		}
-		return out, out != v
+		return redactString(v, found)
 	case map[string]any:
-		var out map[string]any
-		for key, child := range v {
-			redacted, changed := redactValue(child, found)
-			if !changed {
-				continue
-			}
-			if out == nil {
-				out = maps.Clone(v)
-			}
-			out[key] = redacted
-		}
-		if out == nil {
-			return v, false
-		}
-		return out, true
+		return redactObject(v, found)
 	case []any:
-		var out []any
-		for i, child := range v {
-			redacted, changed := redactValue(child, found)
-			if !changed {
-				continue
-			}
-			if out == nil {
-				out = slices.Clone(v)
-			}
-			out[i] = redacted
-		}
-		if out == nil {
-			return v, false
-		}
-		return out, true
+		return redactArray(v, found)
 	default:
 		return v, false
 	}
+}
+
+func redactString(v string, found map[string]struct{}) (any, bool) {
+	out := v
+	for _, shape := range recordSecretShapes {
+		if !shape.mayMatch(out) {
+			continue
+		}
+		if shape.Pattern.MatchString(out) {
+			found[shape.Name] = struct{}{}
+			out = shape.Pattern.ReplaceAllString(out, "[redacted:"+shape.Name+"]")
+		}
+	}
+	return out, out != v
+}
+
+// redactObject copies v only when one of its values changes.
+func redactObject(v map[string]any, found map[string]struct{}) (any, bool) {
+	var out map[string]any
+	for key, child := range v {
+		redacted, changed := redactValue(child, found)
+		if !changed {
+			continue
+		}
+		if out == nil {
+			out = maps.Clone(v)
+		}
+		out[key] = redacted
+	}
+	if out == nil {
+		return v, false
+	}
+	return out, true
+}
+
+// redactArray copies v only when one of its items changes.
+func redactArray(v []any, found map[string]struct{}) (any, bool) {
+	var out []any
+	for i, child := range v {
+		redacted, changed := redactValue(child, found)
+		if !changed {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(v)
+		}
+		out[i] = redacted
+	}
+	if out == nil {
+		return v, false
+	}
+	return out, true
 }
 
 // RecordData is entry data ready to be stored.
@@ -203,23 +217,14 @@ func PrepareRecordData(action string, details json.RawMessage, hidden []string, 
 		// after the full pass finds nothing to change.
 		return sizeCappedRecordData(action, details, nil)
 	}
-	decoder := json.NewDecoder(bytes.NewReader(details))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return RecordData{}, fmt.Errorf("record data is not JSON: %w", err)
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return RecordData{}, errors.New("record data is not one JSON value")
+	value, err := decodeRecordData(details)
+	if err != nil {
+		return RecordData{}, err
 	}
 
-	changed := false
-	for _, path := range hidden {
-		hid, err := hideField(value, strings.Split(path, "."), hash)
-		if err != nil {
-			return RecordData{}, fmt.Errorf("hide record field %q: %w", path, err)
-		}
-		changed = changed || hid
+	changed, err := hideRecordFields(value, hidden, hash)
+	if err != nil {
+		return RecordData{}, err
 	}
 	redacted, shapes := RedactSecretShapes(value)
 	if len(shapes) > 0 {
@@ -238,6 +243,34 @@ func PrepareRecordData(action string, details json.RawMessage, hidden []string, 
 		stored = encoded
 	}
 	return sizeCappedRecordData(action, stored, shapes)
+}
+
+// decodeRecordData reads details as exactly one JSON value, keeping its numbers
+// as written.
+func decodeRecordData(details json.RawMessage) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(details))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, fmt.Errorf("record data is not JSON: %w", err)
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("record data is not one JSON value")
+	}
+	return value, nil
+}
+
+// hideRecordFields hides each path in value and reports whether any was there.
+func hideRecordFields(value any, hidden []string, hash func([]byte) string) (bool, error) {
+	changed := false
+	for _, path := range hidden {
+		hid, err := hideField(value, strings.Split(path, "."), hash)
+		if err != nil {
+			return false, fmt.Errorf("hide record field %q: %w", path, err)
+		}
+		changed = changed || hid
+	}
+	return changed, nil
 }
 
 // cannotHoldSecretShape is true when raw JSON text has no escape sequence and
@@ -296,24 +329,28 @@ func hideField(value any, path []string, hash func([]byte) string) (bool, error)
 		}
 		return hid, nil
 	case map[string]any:
-		child, ok := v[path[0]]
-		if !ok {
-			return false, nil
-		}
-		if len(path) > 1 {
-			return hideField(child, path[1:], hash)
-		}
-		if hash == nil {
-			v[path[0]] = recordHiddenOpaque
-			return true, nil
-		}
-		encoded, err := json.Marshal(child)
-		if err != nil {
-			return false, err
-		}
-		v[path[0]] = recordHiddenPrefix + hash(encoded)
-		return true, nil
+		return hideObjectField(v, path, hash)
 	default:
 		return false, nil
 	}
+}
+
+func hideObjectField(v map[string]any, path []string, hash func([]byte) string) (bool, error) {
+	child, ok := v[path[0]]
+	if !ok {
+		return false, nil
+	}
+	if len(path) > 1 {
+		return hideField(child, path[1:], hash)
+	}
+	if hash == nil {
+		v[path[0]] = recordHiddenOpaque
+		return true, nil
+	}
+	encoded, err := json.Marshal(child)
+	if err != nil {
+		return false, err
+	}
+	v[path[0]] = recordHiddenPrefix + hash(encoded)
+	return true, nil
 }
