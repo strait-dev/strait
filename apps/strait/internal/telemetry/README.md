@@ -62,10 +62,13 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
   when one is renamed or deleted.
 - A gauge takes no unit: the exporter adds `_ratio` to a gauge of unit `"1"`, and every alert on
   the declared name goes silent. `metrics_exported_names_test.go` scrapes every instrument and fails
-  on a name that differs from its declaration or that a rule or panel queries and nothing exports.
-- Never put `project_id`, `environment_id`, `org_id`, `job_id`, `run_id` or `workflow_run_id` on a metric
-  label. The view strips them, but the call-site rule is the first defence: one value per tenant is
-  one series per instrument. Tenant and run ids belong on spans and logs.
+  on a name that differs from its declaration or that a rule or panel queries and nothing exports. It
+  also fails on a label a rule or panel filters, groups or prints by that no call site puts on the
+  metric.
+- Never put `project_id`, `environment_id`, `org_id`, `job_id`, `run_id`, `workflow_run_id`,
+  `workflow_id`, `step_ref` or `url_host` on a metric label. The view strips them, but the call-site
+  rule is the first defence: one value per tenant is one series per instrument. Those values belong on
+  spans and logs.
 - The span queue is bounded and drops under pressure rather than blocking a request; drops are
   counted and logged once a minute.
 - Never log or report a secret, token, endpoint with credentials or database URL. OTLP endpoint

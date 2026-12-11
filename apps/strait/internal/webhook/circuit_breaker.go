@@ -275,6 +275,24 @@ func (cb *RedisWebhookCircuitBreaker) OpenFor(url string) time.Duration {
 	return max(endpoint.openUntil.Sub(cb.now()), 0)
 }
 
+// EndpointCounts returns how many endpoints this node holds open and how many
+// it will let one probe through to. Closed endpoints are not counted.
+func (cb *RedisWebhookCircuitBreaker) EndpointCounts() (open, halfOpen int64) {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+
+	now := cb.now()
+	for _, endpoint := range cb.endpoints {
+		switch {
+		case endpoint.state == circuitOpen && now.Before(endpoint.openUntil):
+			open++
+		case endpoint.state != circuitClosed:
+			halfOpen++
+		}
+	}
+	return open, halfOpen
+}
+
 // Sync opens the closed breakers among keys that another node has opened. It
 // reads every key not read recently in one round trip.
 func (cb *RedisWebhookCircuitBreaker) Sync(ctx context.Context, keys []string) {

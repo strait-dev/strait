@@ -385,10 +385,9 @@ func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySte
 		}
 		if running {
 			limits.add(&step)
-			wfRun := wc.run
 			s.after(ctx, func(ctx context.Context) {
-				s.recordStepWaitDuration(ctx, wfRun, step, created)
-				recordStepQueueDuration(ctx, step.StepRef, created.CreatedAt)
+				s.recordStepWaitDuration(ctx, created)
+				recordStepQueueDuration(ctx, created.CreatedAt)
 			})
 		}
 		if ready.statuses != nil {

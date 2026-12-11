@@ -29,7 +29,6 @@ import (
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/httputil"
-	"strait/internal/telemetry"
 
 	"github.com/sourcegraph/conc"
 )
@@ -4297,40 +4296,4 @@ func TestBackoffForRetryPolicy_HugeAttemptsDoNotOverflow(t *testing.T) {
 	approxBackoff(t, linear, maxWebhookBackoff, "huge linear attempt")
 	require.Positive(t,
 		linear)
-}
-
-func TestRecordCircuitBreakerState_AllStates(t *testing.T) {
-	t.Parallel()
-
-	m, _, shutdown, err := telemetry.InitMetrics("test-service", "test")
-	if err != nil {
-		t.Skipf("InitMetrics: %v", err)
-	}
-	defer func() { _ = shutdown(context.Background()) }()
-
-	worker := NewDeliveryWorker(&mockDeliveryStore{}, slog.Default(), WithMetrics(m))
-
-	for _, state := range []string{"closed", "open", "half_open"} {
-		worker.recordCircuitBreakerState(context.Background(), "https://example.com/test", state)
-	}
-}
-
-func TestRecordCircuitBreakerState_NilMetrics_NoOp(t *testing.T) {
-	t.Parallel()
-
-	worker := NewDeliveryWorker(&mockDeliveryStore{}, slog.Default())
-	worker.recordCircuitBreakerState(context.Background(), "https://example.com/test", "closed")
-}
-
-func TestRecordCircuitBreakerState_EmptyURL_NoOp(t *testing.T) {
-	t.Parallel()
-
-	m, _, shutdown, err := telemetry.InitMetrics("test-service", "test")
-	if err != nil {
-		t.Skipf("InitMetrics: %v", err)
-	}
-	defer func() { _ = shutdown(context.Background()) }()
-
-	worker := NewDeliveryWorker(&mockDeliveryStore{}, slog.Default(), WithMetrics(m))
-	worker.recordCircuitBreakerState(context.Background(), "", "closed")
 }

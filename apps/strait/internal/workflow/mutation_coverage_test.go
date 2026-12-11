@@ -317,7 +317,7 @@ func TestMutationCoverage_WorkflowCompletionParentListErrors(t *testing.T) {
 func TestMutationCoverage_RecordStepQueueDurationPositive(t *testing.T) {
 	t.Parallel()
 
-	recordStepQueueDuration(context.Background(), "queued-step", time.Now().Add(-time.Second))
+	recordStepQueueDuration(context.Background(), time.Now().Add(-time.Second))
 }
 
 func TestMutationCoverage_StepStatusInResultBranches(t *testing.T) {

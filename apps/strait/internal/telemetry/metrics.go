@@ -35,7 +35,7 @@ type Metrics struct {
 	WebhookDeliveryDuration metric.Float64Histogram
 	WebhookDeliveryAttempts metric.Int64Counter
 	WebhookRetryAttempts    metric.Int64Counter
-	WebhookCircuitBreaker   metric.Int64Gauge
+	WebhookBreakerEndpoints metric.Int64ObservableGauge
 	EndpointHealthScore     metric.Float64Gauge
 	WebhookPayloadBytes     metric.Int64Histogram
 	AnalyticsQueryDuration  metric.Float64Histogram
@@ -376,12 +376,12 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create webhook retry attempts counter: %w", err)
 	}
 
-	webhookCircuitBreaker, err := meter.Int64Gauge(
-		"strait_webhook_circuit_breaker_state",
-		metric.WithDescription("Webhook circuit breaker state (1=current state, 0=other states)"),
+	webhookBreakerEndpoints, err := meter.Int64ObservableGauge(
+		"strait_webhook_circuit_breaker_endpoints",
+		metric.WithDescription("Webhook endpoints whose breaker on this node is not closed, by state"),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create webhook circuit breaker gauge: %w", err)
+		return nil, fmt.Errorf("create webhook breaker endpoints gauge: %w", err)
 	}
 
 	endpointHealthScore, err := meter.Float64Gauge(
@@ -896,7 +896,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		WebhookDeliveryDuration:      webhookDeliveryDuration,
 		WebhookDeliveryAttempts:      webhookDeliveryAttempts,
 		WebhookRetryAttempts:         webhookRetryAttempts,
-		WebhookCircuitBreaker:        webhookCircuitBreaker,
+		WebhookBreakerEndpoints:      webhookBreakerEndpoints,
 		EndpointHealthScore:          endpointHealthScore,
 		WebhookPayloadBytes:          webhookPayloadBytes,
 		EventTriggersCreated:         eventTriggersCreated,
@@ -1023,6 +1023,33 @@ func (m *Metrics) ObservePool(meter metric.Meter, pool PoolStatsProvider) error 
 		m.PoolSuccessfulTasks,
 		m.PoolFailedTasks,
 		m.PoolDroppedTasks,
+	)
+	return err
+}
+
+// WebhookBreakerCounter counts the endpoints whose webhook circuit breaker is
+// not closed. Implemented by *webhook.RedisWebhookCircuitBreaker.
+type WebhookBreakerCounter interface {
+	EndpointCounts() (open, halfOpen int64)
+}
+
+// ObserveWebhookBreakers reports the breaker counts on every scrape. The
+// endpoints themselves are customer hosts, unbounded in number, so they are
+// named in the delivery logs and never on a label.
+func (m *Metrics) ObserveWebhookBreakers(meter metric.Meter, breakers WebhookBreakerCounter) error {
+	if breakers == nil || m.WebhookBreakerEndpoints == nil {
+		return nil
+	}
+	open := metric.WithAttributes(attribute.String("state", "open"))
+	halfOpen := metric.WithAttributes(attribute.String("state", "half_open"))
+	_, err := meter.RegisterCallback(
+		func(_ context.Context, o metric.Observer) error {
+			openCount, halfOpenCount := breakers.EndpointCounts()
+			o.ObserveInt64(m.WebhookBreakerEndpoints, openCount, open)
+			o.ObserveInt64(m.WebhookBreakerEndpoints, halfOpenCount, halfOpen)
+			return nil
+		},
+		m.WebhookBreakerEndpoints,
 	)
 	return err
 }

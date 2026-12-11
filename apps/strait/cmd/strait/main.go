@@ -28,6 +28,7 @@ import (
 	"github.com/lmittmann/tint"
 	"github.com/redis/go-redis/v9"
 	concpool "github.com/sourcegraph/conc/pool"
+	"go.opentelemetry.io/otel"
 	otelattr "go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
 )
@@ -325,8 +326,12 @@ func runServe(ctx context.Context, modeOverride string) error {
 	startUsageReconcile(g, usageRT)
 	startUsageLeases(g, usageRT)
 
+	webhookBreaker := webhook.NewRedisWebhookCircuitBreaker(rdb, true)
+	if err := metrics.ObserveWebhookBreakers(otel.Meter("strait"), webhookBreaker); err != nil {
+		slog.Warn("failed to register webhook breaker metrics", "error", err)
+	}
 	webhookOptions := []webhook.DeliveryWorkerOption{
-		webhook.WithCircuitBreaker(webhook.NewRedisWebhookCircuitBreaker(rdb, true)),
+		webhook.WithCircuitBreaker(webhookBreaker),
 		webhook.WithMetrics(metrics),
 		webhook.WithMaxPayloadBytes(cfg.WebhookMaxPayloadBytes),
 		webhook.WithConcurrency(cfg.WebhookConcurrency),

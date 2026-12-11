@@ -31,7 +31,7 @@ func TestWorkflowMetricsNameNoTenantOrRun_OBS051(t *testing.T) {
 	ctx := context.Background()
 	run := &domain.WorkflowRun{ID: "wfr-1", WorkflowID: "wf-1", ProjectID: "proj-1"}
 	recordWorkflowActiveRunDelta(ctx, 1)
-	callback.recordStepWaitDuration(ctx, run, domain.WorkflowStep{StepRef: "a"}, domain.WorkflowStepRun{CreatedAt: time.Now()})
+	callback.recordStepWaitDuration(ctx, domain.WorkflowStepRun{CreatedAt: time.Now()})
 	engine.recordEventTriggerCreated(ctx, &domain.EventTrigger{
 		ProjectID: run.ProjectID, WorkflowRunID: run.ID,
 		SourceType: domain.EventSourceWorkflowStep, TriggerType: "event",

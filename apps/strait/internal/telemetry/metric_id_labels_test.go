@@ -47,14 +47,37 @@ func TestMetricIDLabels(t *testing.T) {
 		assert.Equal(t, []attribute.KeyValue{attribute.String("status", "ok")}, sum.DataPoints[0].Attributes.ToSlice())
 	})
 
-	t.Run("OBS-056 no call site passes a run, project or job id to a metric", func(t *testing.T) {
+	t.Run("OBS-060 the meter provider strips workflow, step and host labels", func(t *testing.T) {
+		t.Parallel()
+		reader := sdkmetric.NewManualReader()
+		provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithView(tenantLabelDenyView()))
+		counter, err := provider.Meter("test").Int64Counter("strait_test_total")
+		require.NoError(t, err)
+
+		counter.Add(context.Background(), 1, metric.WithAttributes(
+			attribute.String("workflow_id", "wf-1"),
+			attribute.String("step_ref", "charge"),
+			attribute.String("url_host", "hooks.example.com"),
+			attribute.String("state", "open"),
+		))
+
+		var collected metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(context.Background(), &collected))
+		require.Len(t, collected.ScopeMetrics, 1)
+		sum, ok := collected.ScopeMetrics[0].Metrics[0].Data.(metricdata.Sum[int64])
+		require.True(t, ok)
+		require.Len(t, sum.DataPoints, 1)
+		assert.Equal(t, []attribute.KeyValue{attribute.String("state", "open")}, sum.DataPoints[0].Attributes.ToSlice())
+	})
+
+	t.Run("OBS-060 no call site passes an unbounded name to a metric", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, metricCallsWithDeniedKeys(t))
 	})
 }
 
 // metricCallsWithDeniedKeys returns the positions of metric.WithAttributes
-// calls that spell out a denied id key.
+// calls that spell out a denied key.
 func metricCallsWithDeniedKeys(t *testing.T) []string {
 	t.Helper()
 	root := moduleRoot(t)
@@ -85,7 +108,7 @@ func metricCallsWithDeniedKeys(t *testing.T) []string {
 				}
 				for _, arg := range call.Args {
 					key := literalAttributeKey(arg)
-					if strings.HasSuffix(key, "_id") && slices.Contains(metricDeniedAttributeKeys, attribute.Key(key)) {
+					if slices.Contains(metricDeniedAttributeKeys, attribute.Key(key)) {
 						found = append(found, files.Position(arg.Pos()).String()+" "+key)
 					}
 				}

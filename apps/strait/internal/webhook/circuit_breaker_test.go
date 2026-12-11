@@ -563,3 +563,30 @@ func TestWithWebhookCircuitBreakerOptions(t *testing.T) {
 		assert.Equal(t, 5*time.Minute, cb.openDuration)
 	})
 }
+
+func TestRedisWebhookCircuitBreaker_EndpointCounts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OBS-058 counts open and half-open endpoints, never closed ones", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		cb := newTestBreaker(clock, WithWebhookCircuitBreakerThreshold(2), WithWebhookCircuitBreakerOpenDuration(time.Minute))
+		counts := func() []int64 {
+			open, halfOpen := cb.EndpointCounts()
+			return []int64{open, halfOpen}
+		}
+
+		failTimes(cb, "https://failing-once.example.com", 1)
+		assert.Equal(t, []int64{0, 0}, counts())
+
+		failTimes(cb, "https://a.example.com", 2)
+		failTimes(cb, "https://b.example.com", 2)
+		assert.Equal(t, []int64{2, 0}, counts())
+
+		clock.Advance(2 * time.Minute)
+		assert.Equal(t, []int64{0, 2}, counts())
+
+		cb.RecordSuccess(context.Background(), "https://a.example.com")
+		assert.Equal(t, []int64{0, 1}, counts())
+	})
+}

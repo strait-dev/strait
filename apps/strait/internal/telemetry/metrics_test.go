@@ -48,7 +48,7 @@ func TestInitMetrics_OBS020(t *testing.T) {
 		WebhookDeliveryAttempts,
 	)
 	assert.NotNil(t, metrics.
-		WebhookCircuitBreaker,
+		WebhookBreakerEndpoints,
 	)
 	assert.NotNil(t, metrics.
 		WebhookPayloadBytes,

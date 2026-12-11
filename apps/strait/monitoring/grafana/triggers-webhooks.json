@@ -113,8 +113,8 @@
           },
           {
             "refId": "B",
-            "expr": "max by (url_host) (strait_webhook_circuit_breaker_state{state=\"open\"})",
-            "legendFormat": "breaker open {{url_host}}",
+            "expr": "max by (state) (strait_webhook_circuit_breaker_endpoints)",
+            "legendFormat": "breaker {{state}} endpoints",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

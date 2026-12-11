@@ -573,14 +573,12 @@ func (n *DeliveryWorker) checkBatchCircuitBreaker(
 		return false
 	}
 	if !canDeliver {
-		n.recordCircuitBreakerState(ctx, webhookURL, "open")
 		for i := range deliveries {
 			n.deferCircuitBreakerRetry(ctx, &deliveries[i], now)
 		}
 		span.SetStatus(codes.Error, "circuit breaker is open")
 		return true
 	}
-	n.recordCircuitBreakerState(ctx, webhookURL, "closed")
 	return false
 }
 
@@ -1061,12 +1059,10 @@ func (n *DeliveryWorker) checkDeliveryCircuit(
 		return true
 	}
 	if !canDeliver {
-		n.recordCircuitBreakerState(ctx, d.WebhookURL, "open")
 		n.deferCircuitBreakerRetry(ctx, d, now)
 		span.SetStatus(codes.Error, "circuit breaker is open")
 		return false
 	}
-	n.recordCircuitBreakerState(ctx, d.WebhookURL, "closed")
 	return true
 }
 
@@ -1378,24 +1374,6 @@ func (n *DeliveryWorker) updateWebhookDelivery(ctx context.Context, d *domain.We
 		return false, err
 	}
 	return true, nil
-}
-
-func (n *DeliveryWorker) recordCircuitBreakerState(ctx context.Context, url string, currentState string) {
-	if n.metrics == nil || url == "" {
-		return
-	}
-
-	states := []string{"closed", "open", "half_open"}
-	for _, state := range states {
-		value := int64(0)
-		if state == currentState {
-			value = 1
-		}
-		n.metrics.WebhookCircuitBreaker.Record(ctx, value, metric.WithAttributes(
-			attribute.String("url_host", extractDomain(url)),
-			attribute.String("state", state),
-		))
-	}
 }
 
 func sanitizeHTTPClientError(err error) string {

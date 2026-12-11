@@ -398,10 +398,8 @@ func TestRecordStepWaitDuration_NilMetrics(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	// metrics is nil by default -- must not panic.
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", ProjectID: "proj-1"}
-	step := domain.WorkflowStep{StepRef: "a"}
 	stepRun := domain.WorkflowStepRun{ID: "sr-1", CreatedAt: time.Now()}
-	cb.recordStepWaitDuration(context.Background(), wfRun, step, stepRun)
+	cb.recordStepWaitDuration(context.Background(), stepRun)
 }
 
 func TestRecordStepWaitDuration_ZeroCreatedAt(t *testing.T) {
@@ -409,11 +407,9 @@ func TestRecordStepWaitDuration_ZeroCreatedAt(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	cb.WithMetrics(newTestMetrics(t))
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", ProjectID: "proj-1"}
-	step := domain.WorkflowStep{StepRef: "a"}
 	// Zero value CreatedAt should cause early return.
 	stepRun := domain.WorkflowStepRun{ID: "sr-1", CreatedAt: time.Time{}}
-	cb.recordStepWaitDuration(context.Background(), wfRun, step, stepRun)
+	cb.recordStepWaitDuration(context.Background(), stepRun)
 }
 
 func TestRecordStepWaitDuration_FutureCreatedAt(t *testing.T) {
@@ -421,11 +417,9 @@ func TestRecordStepWaitDuration_FutureCreatedAt(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	cb.WithMetrics(newTestMetrics(t))
-	wfRun := &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", ProjectID: "proj-1"}
-	step := domain.WorkflowStep{StepRef: "a"}
 	// Future time should result in negative duration clamped to 0.
 	stepRun := domain.WorkflowStepRun{ID: "sr-1", CreatedAt: time.Now().Add(1 * time.Hour)}
-	cb.recordStepWaitDuration(context.Background(), wfRun, step, stepRun)
+	cb.recordStepWaitDuration(context.Background(), stepRun)
 }
 
 func TestRecordStepWaitDuration_NormalWait(t *testing.T) {
@@ -433,11 +427,9 @@ func TestRecordStepWaitDuration_NormalWait(t *testing.T) {
 	ms := &mockCallbackStore{}
 	cb := newTestCallback(ms)
 	cb.WithMetrics(newTestMetrics(t))
-	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1"}
-	step := domain.WorkflowStep{StepRef: "a"}
 	stepRun := domain.WorkflowStepRun{ID: "sr-1", CreatedAt: time.Now().Add(-5 * time.Second)}
 	// Should record ~5 seconds of wait without panicking.
-	cb.recordStepWaitDuration(context.Background(), wfRun, step, stepRun)
+	cb.recordStepWaitDuration(context.Background(), stepRun)
 }
 
 // 5. skipDependentSteps edge cases (callback_retry.go, 100% nominal)

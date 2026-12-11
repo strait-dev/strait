@@ -13,7 +13,6 @@ import (
 	storepkg "strait/internal/store"
 
 	"go.opentelemetry.io/otel"
-	otelattr "go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
 )
 
@@ -36,7 +35,7 @@ func workflowProgressionShouldStop(status domain.WorkflowRunStatus) bool {
 	return status == domain.WfStatusPaused || status.IsTerminal()
 }
 
-func (s *StepCallback) recordStepWaitDuration(ctx context.Context, wfRun *domain.WorkflowRun, step domain.WorkflowStep, stepRun domain.WorkflowStepRun) {
+func (s *StepCallback) recordStepWaitDuration(ctx context.Context, stepRun domain.WorkflowStepRun) {
 	if s.metrics == nil {
 		return
 	}
@@ -47,11 +46,7 @@ func (s *StepCallback) recordStepWaitDuration(ctx context.Context, wfRun *domain
 	if wait < 0 {
 		wait = 0
 	}
-	attrs := otelmetric.WithAttributes(
-		otelattr.String("workflow_id", wfRun.WorkflowID),
-		otelattr.String("step_ref", step.StepRef),
-	)
-	s.metrics.WorkflowStepWaitDuration.Record(ctx, wait, attrs)
+	s.metrics.WorkflowStepWaitDuration.Record(ctx, wait)
 }
 
 func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunID string, wc *wfCtx) error {
@@ -683,13 +678,11 @@ func (s *StepCallback) prefetchStepOutputs(
 	return outputs, nil
 }
 
-func recordStepQueueDuration(ctx context.Context, stepRef string, createdAt time.Time) {
+func recordStepQueueDuration(ctx context.Context, createdAt time.Time) {
 	if stepQueueDuration == nil || createdAt.IsZero() {
 		return
 	}
 	if qd := time.Since(createdAt).Seconds(); qd > 0 {
-		stepQueueDuration.Record(ctx, qd, otelmetric.WithAttributes(
-			otelattr.String("step_ref", stepRef),
-		))
+		stepQueueDuration.Record(ctx, qd)
 	}
 }
