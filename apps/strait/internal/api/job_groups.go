@@ -63,15 +63,9 @@ func (s *Server) handleGetJobGroup(ctx context.Context, input *GetJobGroupInput)
 	if err != nil {
 		return nil, err
 	}
-	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
+	group, err := s.ownedJobGroup(ctx, scope, input.GroupID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobGroupNotFound) {
-			return nil, huma.Error404NotFound("job group not found")
-		}
-		return nil, internalError("failed to get job group", err)
-	}
-	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job group not found")
+		return nil, err
 	}
 	return &GetJobGroupOutput{Body: group}, nil
 }
@@ -115,15 +109,9 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 	if err != nil {
 		return nil, err
 	}
-	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
+	group, err := s.ownedJobGroup(ctx, scope, input.GroupID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobGroupNotFound) {
-			return nil, huma.Error404NotFound("job group not found")
-		}
-		return nil, internalError("failed to get job group", err)
-	}
-	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job group not found")
+		return nil, err
 	}
 	req := input.Body
 	if req.Name != nil {
@@ -160,15 +148,9 @@ func (s *Server) handleDeleteJobGroup(ctx context.Context, input *DeleteJobGroup
 	if err != nil {
 		return nil, err
 	}
-	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
+	group, err := s.ownedJobGroup(ctx, scope, input.GroupID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobGroupNotFound) {
-			return nil, huma.Error404NotFound("job group not found")
-		}
-		return nil, internalError("failed to get job group", err)
-	}
-	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job group not found")
+		return nil, err
 	}
 	if err := s.store.DeleteJobGroup(ctx, scope, input.GroupID); err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
@@ -264,15 +246,9 @@ func (s *Server) switchJobGroup(ctx context.Context, groupID string, to jobGroup
 	if err != nil {
 		return err
 	}
-	group, err := s.store.GetJobGroup(ctx, scope, groupID)
+	group, err := s.ownedJobGroup(ctx, scope, groupID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobGroupNotFound) {
-			return huma.Error404NotFound("job group not found")
-		}
-		return internalError("failed to get job group", err)
-	}
-	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
-		return huma.Error404NotFound("job group not found")
+		return err
 	}
 	if err := to.apply(ctx, scope, groupID); err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
@@ -299,15 +275,8 @@ func (s *Server) handleGetJobGroupStats(ctx context.Context, input *GetJobGroupS
 	if err != nil {
 		return nil, err
 	}
-	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
-	if err != nil {
-		if errors.Is(err, store.ErrJobGroupNotFound) {
-			return nil, huma.Error404NotFound("job group not found")
-		}
-		return nil, internalError("failed to get job group", err)
-	}
-	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job group not found")
+	if _, err := s.ownedJobGroup(ctx, scope, input.GroupID); err != nil {
+		return nil, err
 	}
 	stats, err := s.store.GetJobGroupStats(ctx, scope, input.GroupID)
 	if err != nil {

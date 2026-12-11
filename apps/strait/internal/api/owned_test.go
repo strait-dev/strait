@@ -212,3 +212,36 @@ func TestOwnedRunRefusesAnotherProjectsRun(t *testing.T) {
 		assert.Equal(t, theirs.ID, run.ID)
 	})
 }
+
+func TestOwnedJobGroupAndEnvironmentRefuseWhatTheCallerDoesNotOwn(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{
+		GetJobGroupFunc: func(context.Context, store.ProjectScope, string) (*domain.JobGroup, error) {
+			return &domain.JobGroup{ID: "group-1", ProjectID: "proj-b"}, nil
+		},
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
+			return &domain.Environment{ID: id, ProjectID: "proj-a"}, nil
+		},
+	}, &mockQueue{}, nil)
+	project := testProjectScope(t, "proj-a")
+
+	t.Run("API-OWN-008 a job group of another project", func(t *testing.T) {
+		t.Parallel()
+		group, err := srv.ownedJobGroup(callerOf("proj-a", ""), project, "group-1")
+
+		assert.Nil(t, group)
+		assertRefusal(t, err, http.StatusNotFound, "job group not found")
+	})
+	t.Run("API-OWN-009 an environment of another project or another environment", func(t *testing.T) {
+		t.Parallel()
+		for _, caller := range []context.Context{callerOf("proj-b", ""), callerOf("proj-a", "env-production")} {
+			env, err := srv.ownedEnvironment(caller, project, "env-staging")
+
+			assert.Nil(t, env)
+			assertRefusal(t, err, http.StatusNotFound, "environment not found")
+		}
+		env, err := srv.ownedEnvironment(callerOf("proj-a", "env-staging"), project, "env-staging")
+		require.NoError(t, err)
+		assert.Equal(t, "env-staging", env.ID)
+	})
+}

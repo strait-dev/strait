@@ -124,19 +124,9 @@ func (s *Server) handleGetEnvironment(ctx context.Context, input *GetEnvironment
 	if err != nil {
 		return nil, err
 	}
-	env, err := s.store.GetEnvironment(ctx, scope, input.EnvID)
+	env, err := s.ownedEnvironment(ctx, scope, input.EnvID)
 	if err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		return nil, internalError("failed to get environment", err)
-	}
-
-	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-	if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
+		return nil, err
 	}
 
 	names, err := s.projectService().VariableNames(ctx, scope, input.EnvID)
@@ -210,7 +200,7 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 	if err != nil {
 		return nil, err
 	}
-	env, err := s.callerEnvironment(ctx, scope, input.EnvID)
+	env, err := s.ownedEnvironment(ctx, scope, input.EnvID)
 	if err != nil {
 		return nil, err
 	}
@@ -231,24 +221,6 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 	})
 
 	return &UpdateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
-}
-
-// callerEnvironment reads an environment the caller can reach.
-func (s *Server) callerEnvironment(ctx context.Context, scope store.TenantScope, envID string) (*domain.Environment, error) {
-	env, err := s.store.GetEnvironment(ctx, scope, envID)
-	if err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		return nil, internalError("failed to get environment", err)
-	}
-	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-	if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-	return env, nil
 }
 
 // applyEnvironmentUpdate puts the given fields on env, refusing the ones the
@@ -362,19 +334,9 @@ func (s *Server) handleDeleteEnvironment(ctx context.Context, input *DeleteEnvir
 	if err != nil {
 		return nil, err
 	}
-	env, err := s.store.GetEnvironment(ctx, scope, input.EnvID)
+	env, err := s.ownedEnvironment(ctx, scope, input.EnvID)
 	if err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		return nil, internalError("failed to get environment", err)
-	}
-
-	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-	if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
+		return nil, err
 	}
 
 	if err := s.projectService().DeleteEnvironment(ctx, scope, input.EnvID); err != nil {
@@ -404,19 +366,8 @@ func (s *Server) handleGetResolvedVariables(ctx context.Context, input *GetResol
 	if err != nil {
 		return nil, err
 	}
-	env, err := s.store.GetEnvironment(ctx, scope, input.EnvID)
-	if err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		return nil, internalError("failed to get environment", err)
-	}
-
-	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-	if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
+	if _, err := s.ownedEnvironment(ctx, scope, input.EnvID); err != nil {
+		return nil, err
 	}
 
 	names, err := s.projectService().VariableNames(ctx, scope, input.EnvID)

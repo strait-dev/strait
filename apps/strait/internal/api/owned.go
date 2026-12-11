@@ -123,3 +123,28 @@ func (s *Server) ownedRun(ctx context.Context, runID string) (*domain.JobRun, er
 	}
 	return run, nil
 }
+
+// ownedJobGroup returns the job group of the caller's project, read in scope.
+func (s *Server) ownedJobGroup(ctx context.Context, scope store.ProjectScope, id string) (*domain.JobGroup, error) {
+	group, err := s.store.GetJobGroup(ctx, scope, id)
+	if err != nil {
+		return nil, lookupError(err, store.ErrJobGroupNotFound, "job group not found", "failed to get job group")
+	}
+	if group == nil || requireProjectMatch(ctx, group.ProjectID) != nil {
+		return nil, huma.Error404NotFound("job group not found")
+	}
+	return group, nil
+}
+
+// ownedEnvironment returns the environment of the caller's project, which for an
+// environment-bound key is its own.
+func (s *Server) ownedEnvironment(ctx context.Context, scope store.TenantScope, id string) (*domain.Environment, error) {
+	env, err := s.store.GetEnvironment(ctx, scope, id)
+	if err != nil {
+		return nil, lookupError(err, store.ErrEnvironmentNotFound, "environment not found", "failed to get environment")
+	}
+	if env == nil || requireProjectMatch(ctx, env.ProjectID) != nil || requireEnvironmentMatch(ctx, env.ID) != nil {
+		return nil, huma.Error404NotFound("environment not found")
+	}
+	return env, nil
+}
