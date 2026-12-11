@@ -738,7 +738,8 @@ type RedisProxy = PostgresProxy
 // ProxyRedis routes every process of the stack to Redis through a proxy and
 // restarts each so it reconnects through it.
 func (s *Stack) ProxyRedis(ctx context.Context) (*RedisProxy, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	var listener net.ListenConfig
+	l, err := listener.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("listen for redis proxy: %w", err)
 	}

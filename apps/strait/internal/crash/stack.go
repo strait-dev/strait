@@ -86,7 +86,7 @@ func Binary(tb testing.TB) string {
 		}
 		binaryDir = dir
 		binaryPath = filepath.Join(dir, "strait")
-		cmd := exec.Command("go", "build", "-tags", "crash", "-o", binaryPath, "strait/cmd/strait")
+		cmd := exec.CommandContext(context.Background(), "go", "build", "-tags", "crash", "-o", binaryPath, "strait/cmd/strait")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			errBinary = fmt.Errorf("build strait with -tags crash: %w\n%s", err, out)
@@ -441,8 +441,12 @@ func randomHex(n int) string {
 // config validator sets.
 func randomSecret() string { return randomHex(32) }
 
+// freePort asks the kernel for an unused loopback port.
+//
+//nolint:contextcheck // binding a loopback port cannot block, so callers need no context
 func freePort() (int, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	var listener net.ListenConfig
+	l, err := listener.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, fmt.Errorf("pick a free port: %w", err)
 	}
@@ -456,7 +460,7 @@ func freePort() (int, error) {
 
 func migrationsPath(tb testing.TB) string {
 	tb.Helper()
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}").Output()
+	out, err := exec.CommandContext(context.Background(), "go", "list", "-m", "-f", "{{.Dir}}").Output()
 	if err != nil {
 		tb.Fatalf("crash harness: find module root: %v", err)
 	}

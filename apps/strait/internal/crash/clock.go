@@ -203,7 +203,7 @@ func ClockBinary(tb testing.TB) string {
 // buildClockBinary builds target with the clock overlay into a new temporary
 // directory and returns the binary's path.
 func buildClockBinary(target string) (string, error) {
-	out, err := exec.Command("go", "env", "GOROOT").Output()
+	out, err := exec.CommandContext(context.Background(), "go", "env", "GOROOT").Output()
 	if err != nil {
 		return "", fmt.Errorf("find GOROOT: %w", err)
 	}
@@ -242,7 +242,7 @@ func buildClockBinary(target string) (string, error) {
 		return "", fmt.Errorf("write overlay: %w", err)
 	}
 	bin := filepath.Join(dir, "strait")
-	cmd := exec.Command("go", "build", "-tags", "crash", "-overlay", overlayPath, "-o", bin, target)
+	cmd := exec.CommandContext(context.Background(), "go", "build", "-tags", "crash", "-overlay", overlayPath, "-o", bin, target)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("build strait clock binary: %w\n%s", err, out)
 	}

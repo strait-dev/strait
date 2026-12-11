@@ -214,7 +214,8 @@ func (p *Process) Start(ctx context.Context) error {
 	var readyOnce sync.Once
 	markReady := func() { readyOnce.Do(func() { close(ready) }) }
 
-	cmd := exec.Command(p.binary, "serve", "--mode", string(p.spec.Mode)) //nolint:gosec // the harness runs the binary it built
+	// The process outlives the start deadline: Kill and Stop end it.
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), p.binary, "serve", "--mode", string(p.spec.Mode)) //nolint:gosec // the harness runs the binary it built
 	p.mu.Lock()
 	env := maps.Clone(p.baseEnv)
 	maps.Copy(env, p.spec.Env)

@@ -18,7 +18,7 @@ import (
 func TestNoChangeDataCaptureReferenceRemains(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "..", "..", "..")
-	list := exec.Command("git", "ls-files", "-z")
+	list := exec.CommandContext(t.Context(), "git", "ls-files", "-z")
 	list.Dir = root
 	out, err := list.Output()
 	require.NoError(t, err)

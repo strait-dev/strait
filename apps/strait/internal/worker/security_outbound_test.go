@@ -31,7 +31,10 @@ func TestSecurityOutboundWorker(t *testing.T) {
 		}))
 		defer front.Close()
 
-		resp, err := client.Post(front.URL, "application/json", nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, front.URL, nil)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 

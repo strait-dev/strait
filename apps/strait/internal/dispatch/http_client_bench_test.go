@@ -47,7 +47,12 @@ func BenchmarkHTTPClientBurst(b *testing.B) {
 			for range concurrency {
 				wg.Go(func() {
 					for range calls {
-						resp, err := client.Get(server.URL)
+						req, err := http.NewRequestWithContext(b.Context(), http.MethodGet, server.URL, nil)
+						if err != nil {
+							b.Error(err)
+							return
+						}
+						resp, err := client.Do(req)
 						if err != nil {
 							b.Error(err)
 							return
