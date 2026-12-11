@@ -16,7 +16,7 @@ import (
 // noPool stands for the pool a database-backed server has.
 type noPool struct{}
 
-func (noPool) Begin(context.Context) (pgx.Tx, error) { return nil, nil } //nolint:nilnil // never called
+func (noPool) Begin(context.Context) (pgx.Tx, error) { return nil, nil }
 
 // pathIDCall is what the endpoint and its own middleware saw of one request.
 type pathIDCall struct {

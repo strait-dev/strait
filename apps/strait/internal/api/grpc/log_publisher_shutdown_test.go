@@ -40,7 +40,7 @@ func (s *stalledPublisher) PublishBatch(ctx context.Context, _ []pubsub.PubSubMe
 }
 
 func (s *stalledPublisher) Subscribe(context.Context, string) (*pubsub.Subscription, error) {
-	return nil, nil //nolint:nilnil // the log paths never subscribe
+	return nil, nil
 }
 
 func (s *stalledPublisher) Close() error { return nil }

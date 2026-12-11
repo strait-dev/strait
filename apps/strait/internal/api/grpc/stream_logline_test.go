@@ -95,7 +95,7 @@ func (p *batchRecorder) PublishBatch(_ context.Context, messages []pubsub.PubSub
 }
 
 func (p *batchRecorder) Subscribe(context.Context, string) (*pubsub.Subscription, error) {
-	return nil, nil //nolint:nilnil // the log paths never subscribe
+	return nil, nil
 }
 
 func (p *batchRecorder) Close() error { return nil }

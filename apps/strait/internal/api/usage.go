@@ -219,7 +219,7 @@ func (s *Server) handleExportUsage(ctx context.Context, input *ExportUsageInput)
 		w.Header().Set("Content-Type", "text/csv")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=usage_%s.csv", orgID))
 		w.WriteHeader(http.StatusOK)
-		w.Write(csvData) //nolint:errcheck,gosec
+		w.Write(csvData) //nolint:errcheck,gosec // The response is committed; a failed write means the client left.
 	default:
 		return nil, huma.Error400BadRequest("unsupported format, use csv")
 	}
