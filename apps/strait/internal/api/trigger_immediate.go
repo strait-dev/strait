@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"time"
 
 	"strait/internal/domain"
@@ -14,6 +13,7 @@ import (
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/tidwall/gjson"
 	otelattr "go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
 )
@@ -43,11 +43,6 @@ func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobIn
 	s.emitImmediateTriggerAudit(ctx, job, run, run.ScheduledAt, state.idempotencyKey, result.waitingRun)
 	return triggerRunOutput(run, state.payloadHash, false), nil
 }
-
-var (
-	dependencyKeyJSONToken     = []byte(`"dependency_key"`)
-	jsonUnicodeEscapeIndicator = []byte(`\u`)
-)
 
 // newTriggerRun builds the run one trigger asks for. A single trigger is a bulk
 // of one: both build every run here, from the request as the single trigger reads
@@ -217,49 +212,8 @@ func (s *Server) emitImmediateTriggerAudit(
 	idempotencyKey string,
 	waitingRun bool,
 ) {
-	if len(run.Tags) == 0 {
-		detailsJSON := immediateTriggerAuditDetailsJSON(run, scheduledAt, idempotencyKey, waitingRun)
-		if s.emitAuditEventRawAsync(
-			auditContextWithProject(ctx, job.ProjectID),
-			domain.AuditActionJobTriggered,
-			"job",
-			job.ID,
-			detailsJSON,
-		) {
-			return
-		}
-	}
 	details := immediateTriggerAuditDetails(run, scheduledAt, idempotencyKey, waitingRun)
 	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, "job", job.ID, details)
-}
-
-type immediateTriggerAuditRecord struct {
-	RunID              string `json:"run_id"`
-	Priority           int    `json:"priority"`
-	TriggeredBy        string `json:"triggered_by"`
-	ScheduledAt        string `json:"scheduled_at,omitempty"`
-	IdempotencyKeyHash string `json:"idempotency_key_hash,omitempty"`
-	Waiting            bool   `json:"waiting,omitempty"`
-}
-
-func immediateTriggerAuditDetailsJSON(
-	run *domain.JobRun,
-	scheduledAt *time.Time,
-	idempotencyKey string,
-	waitingRun bool,
-) json.RawMessage {
-	record := immediateTriggerAuditRecord{
-		RunID:              run.ID,
-		Priority:           run.Priority,
-		TriggeredBy:        run.TriggeredBy,
-		IdempotencyKeyHash: hashIdempotencyKey(idempotencyKey),
-		Waiting:            waitingRun,
-	}
-	if scheduledAt != nil {
-		record.ScheduledAt = scheduledAt.Format(time.RFC3339Nano)
-	}
-	details, _ := json.Marshal(record) // strings, an int and a bool always marshal
-	return details
 }
 
 func immediateTriggerAuditDetails(
@@ -304,108 +258,17 @@ func triggerRunOutput(run *domain.JobRun, payloadHash string, idempotencyHit boo
 	}}
 }
 
+// extractDependencyKey reads the top-level dependency_key string of a payload,
+// the first one when the key repeats.
 func extractDependencyKey(payload json.RawMessage) string {
-	if len(payload) == 0 {
+	// gjson looks for an object anywhere in the input, so a payload that is not
+	// one itself is turned away here.
+	body := bytes.TrimLeft(payload, " \t\r\n")
+	if len(body) == 0 || body[0] != '{' {
 		return ""
 	}
-	if bytes.Contains(payload, dependencyKeyJSONToken) {
-		if key, ok := extractTopLevelDependencyKey(payload); ok {
-			return key
-		}
-	} else if !bytes.Contains(payload, jsonUnicodeEscapeIndicator) {
-		return ""
-	}
-	var body map[string]any
-	if err := json.Unmarshal(payload, &body); err != nil {
-		return ""
-	}
-	if key, ok := body["dependency_key"].(string); ok {
-		return key
+	if key := gjson.GetBytes(body, dependencyKeyMetadata); key.Type == gjson.String {
+		return key.Str
 	}
 	return ""
-}
-
-func extractTopLevelDependencyKey(payload []byte) (string, bool) {
-	depth := 0
-	inString := false
-	escaped := false
-	for i := range payload {
-		c := payload[i]
-		if inString {
-			if escaped {
-				escaped = false
-				continue
-			}
-			switch c {
-			case '\\':
-				escaped = true
-			case '"':
-				inString = false
-			}
-			continue
-		}
-		switch c {
-		case '"':
-			if depth == 1 && bytes.HasPrefix(payload[i:], dependencyKeyJSONToken) {
-				if key, ok, definitive := parseDependencyKeyStringValue(payload[i+len(dependencyKeyJSONToken):]); definitive {
-					return key, ok
-				}
-			}
-			inString = true
-		case '{', '[':
-			depth++
-		case '}', ']':
-			if depth > 0 {
-				depth--
-			}
-		}
-	}
-	return "", false
-}
-
-func parseDependencyKeyStringValue(payload []byte) (string, bool, bool) {
-	i := skipJSONWhitespace(payload, 0)
-	if i >= len(payload) || payload[i] != ':' {
-		return "", false, false
-	}
-	i = skipJSONWhitespace(payload, i+1)
-	if i >= len(payload) || payload[i] != '"' {
-		return "", true, true
-	}
-	start := i
-	i++
-	escaped := false
-	for ; i < len(payload); i++ {
-		c := payload[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		switch c {
-		case '\\':
-			escaped = true
-		case '"':
-			if !bytes.Contains(payload[start:i+1], []byte(`\`)) {
-				return string(payload[start+1 : i]), true, true
-			}
-			value, err := strconv.Unquote(string(payload[start : i+1]))
-			if err != nil {
-				return "", false, false
-			}
-			return value, true, true
-		}
-	}
-	return "", false, false
-}
-
-func skipJSONWhitespace(payload []byte, i int) int {
-	for i < len(payload) {
-		switch payload[i] {
-		case ' ', '\n', '\r', '\t':
-			i++
-		default:
-			return i
-		}
-	}
-	return i
 }

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,9 +24,6 @@ func TestEveryAuditEmitterCountsAnUnknownActionOnce(t *testing.T) {
 	emitters := map[string]func(*Server, context.Context){
 		"synchronous": func(s *Server, ctx context.Context) { s.emitAuditEvent(ctx, action, "job", "job-1", nil) },
 		"background":  func(s *Server, ctx context.Context) { s.emitAuditEventAsync(ctx, action, "job", "job-1", nil) },
-		"raw": func(s *Server, ctx context.Context) {
-			assert.True(t, s.emitAuditEventRawAsync(ctx, action, "job", "job-1", json.RawMessage(`{}`)), "no fallback writes it")
-		},
 		"required": func(s *Server, ctx context.Context) {
 			assert.Error(t, s.createRequiredAuditEvent(ctx, action, "job", "job-1", nil))
 		},

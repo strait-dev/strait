@@ -608,35 +608,6 @@ func (s *Server) knownAuditAction(ctx context.Context, action, resourceType, res
 	return false
 }
 
-// emitAuditEventRawAsync is a narrow fast path for callers that can prove
-// their details JSON is already valid, bounded, and free of user-supplied
-// secret-bearing values. Generic handlers must use emitAuditEventAsync so
-// marshalAndCapDetails can run redaction and size enforcement.
-func (s *Server) emitAuditEventRawAsync(
-	ctx context.Context,
-	action string,
-	resourceType string,
-	resourceID string,
-	detailsJSON json.RawMessage,
-) bool {
-	if len(detailsJSON) > store.RecordDataCapBytes {
-		return false
-	}
-	if !s.knownAuditAction(ctx, action, resourceType, resourceID) {
-		return true
-	}
-	if !s.auditAsyncStarted() {
-		return false
-	}
-	actorID, actorType, ok := s.validateActorForEmit(ctx, action)
-	if !ok {
-		return true
-	}
-	ev := s.auditEventFromContext(ctx, actorID, actorType, action, resourceType, resourceID, detailsJSON)
-	s.enqueueAuditEventAsync(ctx, ev)
-	return true
-}
-
 // emitAuditEventAsync builds an audit event from the request context and
 // hands it off to the background drainer. The write never joins the request
 // transaction, so it is the call for an entry about a refused request, which

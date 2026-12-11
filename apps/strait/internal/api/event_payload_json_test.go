@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -61,7 +62,9 @@ func TestPublishedPayloads_ValidJSONForAnyText(t *testing.T) {
 
 	t.Run("RUNS-308 trigger audit details", func(t *testing.T) {
 		t.Parallel()
-		raw := immediateTriggerAuditDetailsJSON(&domain.JobRun{ID: goOnlyEscapes, TriggeredBy: goOnlyEscapes}, &at, "", false)
+		details := immediateTriggerAuditDetails(&domain.JobRun{ID: goOnlyEscapes, TriggeredBy: goOnlyEscapes}, &at, "", false)
+		raw, err := (&Server{}).marshalAndCapDetails(context.Background(), domain.AuditActionJobTriggered, details)
+		require.NoError(t, err)
 
 		got := decode(t, raw)
 		assert.Equal(t, goOnlyEscapes, got["run_id"])
