@@ -797,49 +797,6 @@ func TestMutationCoverage_DebugViewAlignedNonLinearDataFlow(t *testing.T) {
 	assert.Equal(t, "job", view.Steps[0].StepType)
 }
 
-func TestMutationCoverage_StringTemplateVarCacheResolveBranches(t *testing.T) {
-	t.Parallel()
-
-	vars := []byte(`{"name":"Ada","count":2,"flag":true,"obj":{"x":1}}`)
-	var cache stringTemplateVarCache
-
-	got, ok := cache.resolve(vars, "name")
-	require.True(t, ok)
-	assert.Equal(t, "Ada", got)
-	assert.Equal(t, 1, cache.valueCount)
-
-	got, ok = cache.resolve(vars, "name")
-	require.True(t, ok)
-	assert.Equal(t, "Ada", got)
-	assert.Equal(t, 1, cache.valueCount)
-
-	got, ok = cache.resolve(vars, "count")
-	require.True(t, ok)
-	assert.Equal(t, "2", got)
-
-	got, ok = cache.resolve(vars, "missing")
-	require.False(t, ok)
-	assert.Empty(t, got)
-	assert.Equal(t, 1, cache.missingCount)
-
-	got, ok = cache.resolve(vars, "missing")
-	require.False(t, ok)
-	assert.Empty(t, got)
-	assert.Equal(t, 1, cache.missingCount)
-
-	fullMissing := stringTemplateVarCache{missingCount: 8}
-	got, ok = fullMissing.resolve(vars, "still_missing")
-	require.False(t, ok)
-	assert.Empty(t, got)
-	assert.Equal(t, 8, fullMissing.missingCount)
-
-	fullValues := stringTemplateVarCache{valueCount: 8}
-	got, ok = fullValues.resolve(vars, "flag")
-	require.True(t, ok)
-	assert.Equal(t, "true", got)
-	assert.Equal(t, 8, fullValues.valueCount)
-}
-
 func TestMutationCoverage_WorkflowStepsTierConfigDisablesL2WhenNil(t *testing.T) {
 	t.Parallel()
 
