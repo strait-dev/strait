@@ -58,7 +58,6 @@ func TestWriteMarkdownReport_CreatesFileWithMetrics(t *testing.T) {
 	} {
 		assert.True(t, strings.Contains(s,
 			want))
-
 	}
 }
 
@@ -78,7 +77,6 @@ func TestWriteMarkdownReport_ZeroValuesRenderNA(t *testing.T) {
 	assert.True(t, strings.Contains(s,
 		"| Error rate | n/a |",
 	))
-
 }
 
 func TestSafeFilename(t *testing.T) {
@@ -105,6 +103,5 @@ func TestNewScenarioRegistry(t *testing.T) {
 		"partition_cycle_matrix",
 	} {
 		assert.True(t, names[want])
-
 	}
 }

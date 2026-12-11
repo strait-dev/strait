@@ -33,9 +33,11 @@ import (
 	otelmetric "go.opentelemetry.io/otel/metric"
 )
 
-var version = "dev"
-var commit = "none"
-var date = "unknown"
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

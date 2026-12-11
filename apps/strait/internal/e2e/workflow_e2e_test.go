@@ -90,8 +90,9 @@ func wfEnsureProject(t *testing.T, projectID string) {
 	t.Helper()
 	require.NoError(t, testStore.
 		CreateProject(context.Background(), &domain.
-			Project{ID: projectID, OrgID: "org-" +
-			projectID,
+			Project{
+			ID: projectID, OrgID: "org-" +
+				projectID,
 			Name: projectID,
 		}))
 }
@@ -196,9 +197,11 @@ func TestE2E_WorkflowRetryFromFailed(t *testing.T) {
 			UpdateStepRunStatus(ctx, stepA.
 				ID, domain.
 				StepCompleted,
-				map[string]any{"finished_at": time.Now().
-					UTC(),
-					"output": json.RawMessage(`{"ok":true}`)}))
+				map[string]any{
+					"finished_at": time.Now().
+						UTC(),
+					"output": json.RawMessage(`{"ok":true}`),
+				}))
 		require.NoError(t, testStore.
 			UpdateStepRunStatus(ctx, stepB.
 				ID, domain.
@@ -415,7 +418,8 @@ func TestE2E_WorkflowRunLabels(t *testing.T) {
 	require.NoError(t, testStore.
 		CreateWorkflowRunLabels(ctx, runID,
 			map[string]string{
-				"env": "test", "owner": "e2e"}))
+				"env": "test", "owner": "e2e",
+			}))
 
 	labelsResp := wfDoReq(t, srv, http.MethodGet, "/v1/workflow-runs/"+runID+"/labels", "")
 	require.Equal(t, http.

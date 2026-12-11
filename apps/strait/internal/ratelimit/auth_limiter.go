@@ -12,8 +12,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const authFailKeyPrefix = "auth:fail:"
-const authBlockKeyPrefix = "auth:block:"
+const (
+	authFailKeyPrefix  = "auth:fail:"
+	authBlockKeyPrefix = "auth:block:"
+)
 
 const (
 	AuthScopeAPIKey         = "api_key"

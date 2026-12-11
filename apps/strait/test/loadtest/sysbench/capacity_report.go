@@ -647,7 +647,8 @@ func latencyFigures(key string, quantiles ...string) []figure {
 					return l.P50, true
 				}
 				return l.P99, true
-			}})
+			},
+		})
 	}
 	return out
 }

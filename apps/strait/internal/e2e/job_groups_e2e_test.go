@@ -520,7 +520,8 @@ func TestE2E_JobHealth_GetStats(t *testing.T) {
 				RunStateCompleted,
 
 			map[string]any{
-				"finished_at": now.Add(2 * time.Second)}))
+				"finished_at": now.Add(2 * time.Second),
+			}))
 
 	run2ID := asString(t, run2, "id")
 	require.NoError(t, testStore.
@@ -538,8 +539,9 @@ func TestE2E_JobHealth_GetStats(t *testing.T) {
 			domain.
 				RunStateFailed,
 
-			map[string]any{"failure_reason": domain.FailureReasonJobError,
-				"finished_at": now.Add(3 * time.Second), "error": "boom",
+			map[string]any{
+				"failure_reason": domain.FailureReasonJobError,
+				"finished_at":    now.Add(3 * time.Second), "error": "boom",
 			}))
 
 	run3ID := asString(t, run3, "id")

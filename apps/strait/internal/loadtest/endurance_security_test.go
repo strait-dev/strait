@@ -84,7 +84,6 @@ func TestRecordLongRunOutcomeCountsOnlyCompletedTerminalStatus(t *testing.T) {
 	require.EqualValues(t, 2,
 
 		failed.Load())
-
 }
 
 func TestRecordLongRunOutcomeDoesNotCountAcceptedSubmissionAsCompleted(t *testing.T) {
@@ -99,7 +98,6 @@ func TestRecordLongRunOutcomeDoesNotCountAcceptedSubmissionAsCompleted(t *testin
 	require.EqualValues(t, 1,
 
 		failed.Load())
-
 }
 
 func TestEnduranceLongRunsUseTriggerAndWait(t *testing.T) {
@@ -118,5 +116,4 @@ func TestEnduranceLongRunsUseTriggerAndWait(t *testing.T) {
 		"h.TriggerJob(ctx, testutil.ID(\"loadtest-project\"), slowProcessJobID",
 	),
 	)
-
 }

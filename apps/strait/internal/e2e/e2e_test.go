@@ -794,9 +794,10 @@ func TestE2E_ReplayRun(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	err = testStore.UpdateRunStatus(context.Background(), originalRunID, domain.RunStateRunning, domain.RunStateFailed, map[string]any{"failure_reason": domain.FailureReasonJobError,
-		"finished_at": time.Now().UTC(),
-		"error":       "forced failure for replay",
+	err = testStore.UpdateRunStatus(context.Background(), originalRunID, domain.RunStateRunning, domain.RunStateFailed, map[string]any{
+		"failure_reason": domain.FailureReasonJobError,
+		"finished_at":    time.Now().UTC(),
+		"error":          "forced failure for replay",
 	})
 	require.NoError(t, err)
 
@@ -1879,10 +1880,12 @@ func TestDebugMode_CapturesTrace(t *testing.T) {
 			RunStateRunning,
 
 			domain.
-				RunStateCompleted, map[string]any{"finished_at": time.Now().
-				UTC(),
+				RunStateCompleted, map[string]any{
+				"finished_at": time.Now().
+					UTC(),
 				"dispatch_trace": &domain.
-					ExecutionTrace{TotalMs: 150, DispatchMs: 100}}))
+					ExecutionTrace{TotalMs: 150, DispatchMs: 100},
+			}))
 
 	gw := doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/", "")
 	require.Equal(t, http.

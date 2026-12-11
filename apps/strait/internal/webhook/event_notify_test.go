@@ -2704,10 +2704,14 @@ func TestAttemptBatchDelivery_MixedAttemptCounts(t *testing.T) {
 	ms := &mockDeliveryStore{}
 	now := time.Now().Add(-time.Second)
 	deliveries := []domain.WebhookDelivery{
-		{ID: "attempt-0", WebhookURL: ts.URL, Status: domain.WebhookStatusPending,
-			Attempts: 0, MaxAttempts: 2, NextRetryAt: &now, LastError: `{"i":0}`},
-		{ID: "attempt-1", WebhookURL: ts.URL, Status: domain.WebhookStatusPending,
-			Attempts: 1, MaxAttempts: 2, NextRetryAt: &now, LastError: `{"i":1}`},
+		{
+			ID: "attempt-0", WebhookURL: ts.URL, Status: domain.WebhookStatusPending,
+			Attempts: 0, MaxAttempts: 2, NextRetryAt: &now, LastError: `{"i":0}`,
+		},
+		{
+			ID: "attempt-1", WebhookURL: ts.URL, Status: domain.WebhookStatusPending,
+			Attempts: 1, MaxAttempts: 2, NextRetryAt: &now, LastError: `{"i":1}`,
+		},
 	}
 	for i := range deliveries {
 		_ = ms.CreateWebhookDelivery(context.Background(), &deliveries[i])
@@ -3549,15 +3553,21 @@ func TestAttemptBatchDelivery_FallbackRetryPolicyPreserved(t *testing.T) {
 	ms := &mockDeliveryStore{}
 	now := time.Now().Add(-time.Second)
 	deliveries := []domain.WebhookDelivery{
-		{ID: "rp-exp", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyExponential,
+		{
+			ID: "rp-exp", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyExponential,
 			Status: domain.WebhookStatusPending, MaxAttempts: 5, NextRetryAt: &now,
-			LastError: `{"i":0}`},
-		{ID: "rp-linear", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyLinear,
+			LastError: `{"i":0}`,
+		},
+		{
+			ID: "rp-linear", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyLinear,
 			Status: domain.WebhookStatusPending, MaxAttempts: 5, NextRetryAt: &now,
-			LastError: `{"i":1}`},
-		{ID: "rp-fixed", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyFixed,
+			LastError: `{"i":1}`,
+		},
+		{
+			ID: "rp-fixed", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyFixed,
 			Status: domain.WebhookStatusPending, MaxAttempts: 5, NextRetryAt: &now,
-			LastError: `{"i":2}`},
+			LastError: `{"i":2}`,
+		},
 	}
 	for i := range deliveries {
 		_ = ms.CreateWebhookDelivery(context.Background(), &deliveries[i])

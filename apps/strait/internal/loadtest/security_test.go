@@ -96,7 +96,6 @@ func TestTestServer_BindsLoopbackAndRequiresSignature(t *testing.T) {
 		signedResp.
 			StatusCode,
 	)
-
 }
 
 func TestGenerateLoadTestSecretPanicsWhenCryptoRandomFails(t *testing.T) {
@@ -122,7 +121,6 @@ func TestGenerateLoadTestSecretUsesCryptoRandomLength(t *testing.T) {
 	require.Len(t, secret,
 
 		len("loadtest_")+64)
-
 }
 
 func TestValidateLoadTestEndpointURLRejectsWildcardHosts(t *testing.T) {
@@ -135,7 +133,6 @@ func TestValidateLoadTestEndpointURLRejectsWildcardHosts(t *testing.T) {
 	for _, endpointURL := range tests {
 		t.Run(endpointURL, func(t *testing.T) {
 			require.Error(t, validateLoadTestEndpointURL(endpointURL))
-
 		})
 	}
 }
@@ -153,7 +150,6 @@ func TestValidateLoadTestEndpointURLAllowsLoopbackAndRemoteHosts(t *testing.T) {
 			require.NoError(t,
 
 				validateLoadTestEndpointURL(endpointURL))
-
 		})
 	}
 }

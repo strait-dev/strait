@@ -20,30 +20,39 @@ type stubNotificationStore struct{}
 func (s *stubNotificationStore) CreateNotificationChannel(_ context.Context, _ *domain.NotificationChannel) error {
 	return nil
 }
+
 func (s *stubNotificationStore) GetNotificationChannel(_ context.Context, _, _ string) (*domain.NotificationChannel, error) {
 	return nil, store.ErrNotificationChannelNotFound
 }
+
 func (s *stubNotificationStore) ListNotificationChannelsScoped(_ context.Context, _ store.TenantScope) ([]domain.NotificationChannel, error) {
 	return nil, nil
 }
+
 func (s *stubNotificationStore) ListEnabledNotificationChannels(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
 	return nil, nil
 }
+
 func (s *stubNotificationStore) UpdateNotificationChannelScoped(_ context.Context, _ store.TenantScope, _ *domain.NotificationChannel) error {
 	return nil
 }
+
 func (s *stubNotificationStore) DeleteNotificationChannelScoped(_ context.Context, _ store.TenantScope, _ string) error {
 	return nil
 }
+
 func (s *stubNotificationStore) CreateNotificationDelivery(_ context.Context, _ *domain.NotificationDelivery) error {
 	return nil
 }
+
 func (s *stubNotificationStore) ClaimPendingNotificationDeliveries(_ context.Context, _ int, _ time.Duration) ([]domain.NotificationDelivery, error) {
 	return nil, nil
 }
+
 func (s *stubNotificationStore) UpdateClaimedNotificationDelivery(_ context.Context, _ *domain.NotificationDelivery) (bool, error) {
 	return false, nil
 }
+
 func (s *stubNotificationStore) ListNotificationDeliveriesScoped(_ context.Context, _ store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 	return nil, nil
 }

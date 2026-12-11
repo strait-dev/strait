@@ -193,7 +193,6 @@ func TestWorkerScenario_SmokeTest(t *testing.T) {
 		result.ThroughputRPS,
 
 		minRPS)
-
 }
 
 // HMAC verifier tests.
@@ -212,7 +211,6 @@ func TestVerifyStraitDispatchSignature_Valid(t *testing.T) {
 		VerifyStraitDispatchSignature(secret,
 			body, req),
 	)
-
 }
 
 // TestVerifyStraitDispatchSignature_WrongSecret checks that a mismatched secret fails.
@@ -227,7 +225,6 @@ func TestVerifyStraitDispatchSignature_WrongSecret(t *testing.T) {
 		VerifyStraitDispatchSignature("wrong-secret",
 			body,
 			req))
-
 }
 
 // TestVerifyStraitDispatchSignature_Replay checks that an old timestamp is rejected.
@@ -250,7 +247,6 @@ func TestVerifyStraitDispatchSignature_Replay(t *testing.T) {
 	assert.True(t, strings.Contains(err.
 		Error(),
 		"too old"))
-
 }
 
 // TestVerifyStraitDispatchSignature_MissingHeader checks that a missing header is rejected.
@@ -260,7 +256,6 @@ func TestVerifyStraitDispatchSignature_MissingHeader(t *testing.T) {
 
 	err := loadtest.VerifyStraitDispatchSignature("secret", body, req)
 	require.Error(t, err)
-
 }
 
 // TestVerifyStraitDispatchSignature_IntegrationReceiver_SDK063 verifies end-to-end signing
@@ -326,7 +321,6 @@ func TestVerifyStraitDispatchSignature_IntegrationReceiver_SDK063(t *testing.T) 
 
 		resp2.
 			StatusCode)
-
 }
 
 // gRPC client connectivity tests.
@@ -366,5 +360,4 @@ func TestGRPCClientConnect_Insecure(t *testing.T) {
 	msg, err := stream.Recv()
 	require.NoError(t, err)
 	assert.NotNil(t, msg.GetAck())
-
 }

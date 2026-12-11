@@ -3,9 +3,6 @@
 package notification_test
 
 import (
-	"strait/internal/httputil"
-	"strait/internal/testutil/leakcheck"
-
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +12,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"strait/internal/httputil"
+	"strait/internal/testutil/leakcheck"
 
 	"strait/internal/domain"
 	"strait/internal/notification"

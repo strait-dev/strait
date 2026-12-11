@@ -88,7 +88,8 @@ func statementLogDir() string {
 // startInfra (re)creates both containers and waits until they answer.
 func startInfra(ctx context.Context) (*infra, error) {
 	_, _ = docker(ctx, "rm", "-f", "-v", postgresName, redisName)
-	args := []string{"run", "-d", "--name", postgresName,
+	args := []string{
+		"run", "-d", "--name", postgresName,
 		"-p", fmt.Sprintf("127.0.0.1:%d:5432", postgresPort),
 		"-e", "POSTGRES_USER=bench", "-e", "POSTGRES_PASSWORD=bench", "-e", "POSTGRES_DB=postgres",
 		postgresImage, "postgres",

@@ -5,13 +5,12 @@ package clickhouse
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
-
-	"os"
 
 	"strait/internal/store"
 

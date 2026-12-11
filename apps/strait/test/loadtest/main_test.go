@@ -218,7 +218,6 @@ func assertLatencySLA(t *testing.T, m vegeta.Metrics) {
 		t, m.Latencies.
 			P99,
 		cfg.MaxP99)
-
 }
 
 // assertSuccessRate checks that the success ratio meets the minimum.
@@ -227,7 +226,6 @@ func assertSuccessRate(t *testing.T, m vegeta.Metrics, minRate float64) {
 	assert.GreaterOrEqual(t, m.Success,
 		minRate,
 	)
-
 }
 
 // assertStatusCodes checks that only the specified status codes appear.
@@ -239,7 +237,6 @@ func assertStatusCodes(t *testing.T, m vegeta.Metrics, allowed ...string) {
 	}
 	for code := range m.StatusCodes {
 		assert.True(t, allowedSet[code])
-
 	}
 }
 
@@ -249,7 +246,6 @@ func assertNoServerErrors(t *testing.T, m vegeta.Metrics) {
 	for code := range m.StatusCodes {
 		assert.False(t, len(code) >
 			0 && code[0] == '5')
-
 	}
 }
 
@@ -459,9 +455,10 @@ func seedRunTerminal(t *testing.T, jobID string, status domain.RunStateName) str
 			"finished_at": time.Now().UTC(),
 		})
 	case domain.RunStateFailed:
-		err = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateFailed, map[string]any{"failure_reason": domain.FailureReasonJobError,
-			"finished_at": time.Now().UTC(),
-			"error":       "load test failure",
+		err = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateFailed, map[string]any{
+			"failure_reason": domain.FailureReasonJobError,
+			"finished_at":    time.Now().UTC(),
+			"error":          "load test failure",
 		})
 	default:
 		require.Failf(t, "test failure", "seedRunTerminal: unsupported terminal status %s", status)
@@ -666,7 +663,6 @@ func mustClean(t *testing.T) {
 		testEnv.DB.
 			CleanTables(context.Background()),
 	)
-
 }
 
 func envInt(key string, fallback int) int {

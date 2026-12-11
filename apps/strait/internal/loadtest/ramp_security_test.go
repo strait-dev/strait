@@ -46,5 +46,4 @@ func TestRampEngine_MarksBreakingStep(t *testing.T) {
 		step.
 			StopReason,
 	)
-
 }

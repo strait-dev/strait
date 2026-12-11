@@ -14,8 +14,10 @@ import (
 
 const maxBreadcrumbMessageBytes = 512
 
-type sentryBreadcrumbStartKey struct{}
-type sentryBreadcrumbSQLKey struct{}
+type (
+	sentryBreadcrumbStartKey struct{}
+	sentryBreadcrumbSQLKey   struct{}
+)
 
 // AddSentryBreadcrumb records a breadcrumb on the request hub when present.
 func AddSentryBreadcrumb(ctx context.Context, category, message string, data map[string]any) {

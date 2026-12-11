@@ -461,7 +461,8 @@ func startWritesWorker(t *testing.T, addr, apiKey, queue string) {
 				return
 			case <-beat.C:
 				send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Heartbeat{
-					Heartbeat: &workerv1.Heartbeat{SlotsAvailable: 64, TimestampUnix: time.Now().Unix()}}})
+					Heartbeat: &workerv1.Heartbeat{SlotsAvailable: 64, TimestampUnix: time.Now().Unix()},
+				}})
 			}
 		}
 	}()

@@ -3,8 +3,6 @@
 package logdrain_test
 
 import (
-	"strait/internal/testutil/leakcheck"
-
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"strait/internal/testutil/leakcheck"
 
 	"strait/internal/domain"
 	"strait/internal/logdrain"

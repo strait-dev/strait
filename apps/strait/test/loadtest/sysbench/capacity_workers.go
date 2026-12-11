@@ -170,7 +170,8 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 				return
 			case <-beat.C:
 				send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Heartbeat{
-					Heartbeat: &workerv1.Heartbeat{SlotsAvailable: slots, TimestampUnix: time.Now().Unix()}}})
+					Heartbeat: &workerv1.Heartbeat{SlotsAvailable: slots, TimestampUnix: time.Now().Unix()},
+				}})
 			}
 		}
 	}()

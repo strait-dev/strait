@@ -200,9 +200,10 @@ func TestRuns_ListDLQ(t *testing.T) {
 		_ = testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 			"started_at": time.Now().UTC(),
 		})
-		_ = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{"failure_reason": domain.FailureReasonJobError,
-			"finished_at": time.Now().UTC(),
-			"error":       "max attempts exceeded",
+		_ = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{
+			"failure_reason": domain.FailureReasonJobError,
+			"finished_at":    time.Now().UTC(),
+			"error":          "max attempts exceeded",
 		})
 	}
 

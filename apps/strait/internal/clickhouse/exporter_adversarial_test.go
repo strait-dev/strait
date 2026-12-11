@@ -183,9 +183,11 @@ func TestExporter_EnqueueDropsOldestByByteCap(t *testing.T) {
 	}, slog.Default())
 
 	for _, id := range []string{"old", "middle", "new"} {
-		require.True(t, e.Enqueue(RunEventRecord{EventID: id, RunID: "run-1",
+		require.True(t, e.Enqueue(RunEventRecord{
+			EventID: id, RunID: "run-1",
 			ProjectID: "proj-1",
-			Message:   strings.Repeat("x", 180), CreatedAt: time.Now()}))
+			Message:   strings.Repeat("x", 180), CreatedAt: time.Now(),
+		}))
 	}
 	require.LessOrEqual(t, e.queue.bytes, e.config.MaxBufferBytes)
 

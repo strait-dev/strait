@@ -294,12 +294,14 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 	resultChannels := grpcpkg.NewResultChannelRegistry()
 	require.NoError(t, registry.
 		Register(&grpcpkg.
-			ConnectedWorker{WorkerID: workerID,
+			ConnectedWorker{
+			WorkerID:  workerID,
 			ProjectID: projectID,
 			APIKeyID:  testutil.ID("str526-api-key"),
 
 			Queues: []string{queueName}, SlotsTotal: 1, SlotsAvailable: 1, Status: "active",
-			SendCh: sendCh}))
+			SendCh: sendCh,
+		}))
 
 	if _, err := testEnv.DB.Pool.Exec(ctx,
 		`INSERT INTO workers (id, project_id, queue_name, hostname, version, status, last_seen_at, registered_at)

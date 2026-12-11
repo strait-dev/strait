@@ -61,7 +61,6 @@ func TestReportGenerator_EmptyInput(t *testing.T) {
 	)
 
 	// Empty input should produce PASS verdict (no failures)
-
 }
 
 func TestReportGenerator_WithThroughputData(t *testing.T) {
@@ -130,7 +129,6 @@ func TestReportGenerator_WithThroughputData(t *testing.T) {
 		Throughput.
 		Steps,
 		3)
-
 }
 
 func TestReportGenerator_BuildSummary(t *testing.T) {
@@ -209,7 +207,6 @@ func TestReportGenerator_BuildSummary(t *testing.T) {
 				summary.ChaosPassed !=
 					tt.wantChaosPassed,
 			)
-
 		})
 	}
 }
@@ -274,7 +271,6 @@ func TestReportGenerator_DiffReport(t *testing.T) {
 	assert.True(t, strings.Contains(string(
 		diffHTML), "Load Test Comparison",
 	))
-
 }
 
 func TestMetricsCollector_StartStop(t *testing.T) {
@@ -295,7 +291,6 @@ func TestMetricsCollector_StartStop(t *testing.T) {
 
 		mc.Stop(),
 	)
-
 }
 
 func TestMetricsCollector_CollectsGoMetrics(t *testing.T) {
@@ -384,7 +379,6 @@ func TestMetricsCollector_FileRotation(t *testing.T) {
 	}
 	assert.GreaterOrEqual(t, jsonlCount,
 		2)
-
 }
 
 func TestMetricsCollector_Snapshots(t *testing.T) {
@@ -430,7 +424,6 @@ func TestMetricsCollector_Snapshots(t *testing.T) {
 
 		originalLen,
 	)
-
 }
 
 func TestLatencyTracker_ReservoirSampling(t *testing.T) {
@@ -469,7 +462,6 @@ func TestLatencyTracker_ReservoirSampling(t *testing.T) {
 			4)
 	assert.False(t, p99 <=
 		p50)
-
 }
 
 func TestLatencyTracker_Empty(t *testing.T) {

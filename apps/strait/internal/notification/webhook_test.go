@@ -223,13 +223,15 @@ func TestWebhookSender_DeliveryIDHeaderIsPerDelivery(t *testing.T) {
 	defer cancel()
 	require.NoError(t, sender.
 		Send(ctx, ch,
-			&domain.NotificationDelivery{ID: "del-1", EventType: "run.completed",
+			&domain.NotificationDelivery{
+				ID: "del-1", EventType: "run.completed",
 
 				Payload: payload,
 			}))
 	require.NoError(t, sender.
 		Send(ctx, ch,
-			&domain.NotificationDelivery{ID: "del-2", EventType: "run.completed",
+			&domain.NotificationDelivery{
+				ID: "del-2", EventType: "run.completed",
 
 				Payload: payload,
 			}))

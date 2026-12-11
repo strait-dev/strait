@@ -235,9 +235,11 @@ func (g *fakeGuard) IsBlockedScoped(context.Context, string, string) (bool, time
 	g.calls = append(g.calls, "blocked")
 	return false, 0
 }
+
 func (g *fakeGuard) RecordFailureScoped(context.Context, string, string) {
 	g.calls = append(g.calls, "record")
 }
+
 func (g *fakeGuard) ResetScoped(context.Context, string, string) { g.calls = append(g.calls, "reset") }
 
 func TestCheckSucceed_GuardWithoutCheck(t *testing.T) {

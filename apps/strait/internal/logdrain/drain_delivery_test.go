@@ -404,8 +404,10 @@ func TestEVT190_BodyFieldsAreTheDocumentedOnes(t *testing.T) {
 	at := time.Date(2026, 3, 15, 10, 5, 23, 456_000_000, time.UTC)
 
 	require.NoError(t, newTestService().DrainRunEvents(context.Background(), drain, []domain.RunEvent{
-		{ID: "evt-1", RunID: "run-1", Type: domain.EventLog, Level: "error", Message: "boom",
-			Data: json.RawMessage(`{"attempt":2}`), CreatedAt: at},
+		{
+			ID: "evt-1", RunID: "run-1", Type: domain.EventLog, Level: "error", Message: "boom",
+			Data: json.RawMessage(`{"attempt":2}`), CreatedAt: at,
+		},
 		{ID: "evt-2", RunID: "run-1", Type: domain.EventLog, Message: "quiet", CreatedAt: at},
 	}))
 

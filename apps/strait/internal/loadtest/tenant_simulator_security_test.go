@@ -35,7 +35,6 @@ func TestTenantSimulator_TimeOfDayMultiplierUsesConfiguredTrough(t *testing.T) {
 		Abs(peak-
 			1.0), 0.0001,
 	)
-
 }
 
 func TestTenantSimulator_RunWaitsForInFlightTriggers(t *testing.T) {

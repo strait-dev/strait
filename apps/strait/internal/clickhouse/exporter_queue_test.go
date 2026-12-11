@@ -105,9 +105,15 @@ func TestRecordSizeCountsEveryStringField(t *testing.T) {
 
 	const fieldLen = 1000
 	for _, zero := range []any{
-		RunEventRecord{}, RunAnalyticsRecord{}, WorkflowApprovalEventRecord{}, JobMetadataRecord{},
-		EventTriggerEventRecord{}, WorkflowRunAnalyticsRecord{}, WorkflowStepAnalyticsRecord{},
-		WebhookDeliveryEventRecord{}, BillingEventRecord{},
+		RunEventRecord{},
+		RunAnalyticsRecord{},
+		WorkflowApprovalEventRecord{},
+		JobMetadataRecord{},
+		EventTriggerEventRecord{},
+		WorkflowRunAnalyticsRecord{},
+		WorkflowStepAnalyticsRecord{},
+		WebhookDeliveryEventRecord{},
+		BillingEventRecord{},
 	} {
 		t.Run(reflect.TypeOf(zero).Name(), func(t *testing.T) {
 			t.Parallel()

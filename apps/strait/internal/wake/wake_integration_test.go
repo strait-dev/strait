@@ -3,8 +3,6 @@
 package wake_test
 
 import (
-	"strait/internal/testutil/leakcheck"
-
 	"context"
 	"errors"
 	"log"
@@ -14,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"strait/internal/testutil/leakcheck"
 
 	"strait/internal/domain"
 	"strait/internal/store"

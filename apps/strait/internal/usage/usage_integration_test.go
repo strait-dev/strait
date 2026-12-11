@@ -3,8 +3,6 @@
 package usage_test
 
 import (
-	"strait/internal/testutil/leakcheck"
-
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"strait/internal/testutil/leakcheck"
 
 	"strait/internal/domain"
 	"strait/internal/store"

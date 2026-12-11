@@ -149,7 +149,6 @@ func TestWorkflowRuns_PauseResume(t *testing.T) {
 						domain.WfStatusRunning,
 
 						nil))
-
 		}
 	}
 

@@ -220,9 +220,10 @@ func TestLoadPipeline_FailureRecovery(t *testing.T) {
 		})
 
 		if i%3 == 0 {
-			err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateFailed, map[string]any{"failure_reason": domain.FailureReasonJobError,
-				"finished_at": time.Now().UTC(),
-				"error":       "simulated failure",
+			err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateFailed, map[string]any{
+				"failure_reason": domain.FailureReasonJobError,
+				"finished_at":    time.Now().UTC(),
+				"error":          "simulated failure",
 			})
 			if err == nil {
 				failed++

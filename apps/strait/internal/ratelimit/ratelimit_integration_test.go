@@ -3,14 +3,14 @@
 package ratelimit_test
 
 import (
-	"strait/internal/testutil/leakcheck"
-
 	"context"
 	"fmt"
 	"os"
 	"sync"
 	"testing"
 	"time"
+
+	"strait/internal/testutil/leakcheck"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"

@@ -84,8 +84,10 @@ var webhookRand = func() *rand.Rand {
 	return rand.New(rand.NewPCG(s1, s2)) //nolint:gosec // jitter only; seeded from crypto/rand
 }()
 
-var webhookRandMu sync.Mutex
-var newDefaultDeliveryTransport = httputil.NewExternalTransport
+var (
+	webhookRandMu               sync.Mutex
+	newDefaultDeliveryTransport = httputil.NewExternalTransport
+)
 
 type DeliveryWorker struct {
 	client *http.Client

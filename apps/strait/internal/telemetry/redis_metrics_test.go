@@ -38,7 +38,8 @@ func TestRedisMetricsHookRecordsCommandOutcomesAndPool(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t,
 		hook.ProcessHook(func(
-			context.Context, redis.Cmder) error {
+			context.Context, redis.Cmder,
+		) error {
 			return nil
 		})(ctx, redis.NewStringCmd(ctx, "GET", "cache-key")))
 

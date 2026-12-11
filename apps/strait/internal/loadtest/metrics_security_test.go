@@ -35,5 +35,4 @@ func TestMetricsCollectorRecordsWriteErrors(t *testing.T) {
 	err = mc.collectionError()
 	require.Error(t, err)
 	require.True(t, strings.Contains(err.Error(), "rotating metrics file"))
-
 }

@@ -32,45 +32,73 @@ func TestStepOutJudge(t *testing.T) {
 		held    bool
 		reasons []string
 	}{
-		{name: "a clean rate step holds", area: rate, held: true,
-			step: stepOut{Latencies: map[string]latency{"start": lat(20, 400)}}},
-		{name: "start p99 over a second breaks a rate step", area: rate,
+		{
+			name: "a clean rate step holds", area: rate, held: true,
+			step: stepOut{Latencies: map[string]latency{"start": lat(20, 400)}},
+		},
+		{
+			name: "start p99 over a second breaks a rate step", area: rate,
 			step:    stepOut{Latencies: map[string]latency{"start": lat(200, 1500)}},
-			reasons: []string{"start p99 1500 ms"}},
-		{name: "handoff p99 over a second breaks a rate step", area: rate,
+			reasons: []string{"start p99 1500 ms"},
+		},
+		{
+			name: "handoff p99 over a second breaks a rate step", area: rate,
 			step:    stepOut{Latencies: map[string]latency{"start": lat(20, 100), "handoff": lat(300, 2000)}},
-			reasons: []string{"handoff p99 2000 ms"}},
-		{name: "delivery p99 over a second breaks a rate step", area: rate,
+			reasons: []string{"handoff p99 2000 ms"},
+		},
+		{
+			name: "delivery p99 over a second breaks a rate step", area: rate,
 			step:    stepOut{Latencies: map[string]latency{"start": lat(20, 100), "delivery": lat(300, 1200)}},
-			reasons: []string{"delivery p99 1200 ms"}},
-		{name: "read p99 over a second breaks a rate step", area: rate,
+			reasons: []string{"delivery p99 1200 ms"},
+		},
+		{
+			name: "read p99 over a second breaks a rate step", area: rate,
 			step:    stepOut{Latencies: map[string]latency{"read": lat(20, 1100)}},
-			reasons: []string{"read p99 1100 ms"}},
-		{name: "any error breaks the step", area: rate,
+			reasons: []string{"read p99 1100 ms"},
+		},
+		{
+			name: "any error breaks the step", area: rate,
 			step:    stepOut{ErrorRate: 0.0005},
-			reasons: []string{"errors 0.05%"}},
-		{name: "shed over one percent breaks the step", area: rate,
+			reasons: []string{"errors 0.05%"},
+		},
+		{
+			name: "shed over one percent breaks the step", area: rate,
 			step:    stepOut{ShedRate: 0.02},
-			reasons: []string{"shed 2.0%"}},
-		{name: "shed at one percent holds", area: rate, held: true,
-			step: stepOut{ShedRate: 0.01}},
-		{name: "an accepted unit that never finished breaks the step", area: rate,
+			reasons: []string{"shed 2.0%"},
+		},
+		{
+			name: "shed at one percent holds", area: rate, held: true,
+			step: stepOut{ShedRate: 0.01},
+		},
+		{
+			name: "an accepted unit that never finished breaks the step", area: rate,
 			step:    stepOut{Units: 100, Unfinished: 3},
-			reasons: []string{"3 of 100 units unfinished"}},
-		{name: "a burst inside its budget holds even with a long start", area: burst, held: true,
-			step: stepOut{DrainSecs: 19, Latencies: map[string]latency{"start": lat(8000, 15000)}}},
-		{name: "a burst over its budget breaks", area: burst,
+			reasons: []string{"3 of 100 units unfinished"},
+		},
+		{
+			name: "a burst inside its budget holds even with a long start", area: burst, held: true,
+			step: stepOut{DrainSecs: 19, Latencies: map[string]latency{"start": lat(8000, 15000)}},
+		},
+		{
+			name: "a burst over its budget breaks", area: burst,
 			step:    stepOut{DrainSecs: 21},
-			reasons: []string{"took 21 s of a 20 s budget"}},
-		{name: "a burst uses the default budget when the area names none", area: area{Kind: kindBurst},
+			reasons: []string{"took 21 s of a 20 s budget"},
+		},
+		{
+			name: "a burst uses the default budget when the area names none", area: area{Kind: kindBurst},
 			step:    stepOut{DrainSecs: 31},
-			reasons: []string{"took 31 s of a 30 s budget"}},
-		{name: "a stream event p99 over a second breaks a burst", area: burst,
+			reasons: []string{"took 31 s of a 30 s budget"},
+		},
+		{
+			name: "a stream event p99 over a second breaks a burst", area: burst,
 			step:    stepOut{Latencies: map[string]latency{"stream": lat(100, 1300)}},
-			reasons: []string{"stream p99 1300 ms"}},
-		{name: "every missed objective is named", area: rate,
+			reasons: []string{"stream p99 1300 ms"},
+		},
+		{
+			name: "every missed objective is named", area: rate,
 			step:    stepOut{ErrorRate: 0.1, ShedRate: 0.5, Latencies: map[string]latency{"start": lat(1, 5000)}},
-			reasons: []string{"errors 10.00%", "shed 50.0%", "start p99 5000 ms"}},
+			reasons: []string{"errors 10.00%", "shed 50.0%", "start p99 5000 ms"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run("LOAD-033 "+tt.name, func(t *testing.T) {

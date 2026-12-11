@@ -57,7 +57,6 @@ func setupHarness(t *testing.T) *loadtest.Harness {
 
 	t.Cleanup(func() {
 		assert.NoError(t, h.Teardown())
-
 	})
 
 	// Create load test jobs once across all test functions
@@ -120,7 +119,6 @@ func TestQuickValidation(t *testing.T) {
 	)
 
 	// Basic assertions
-
 }
 
 // TestThroughputCeiling finds the maximum sustained throughput.
@@ -165,7 +163,6 @@ func TestThroughputCeiling(t *testing.T) {
 	assert.NoError(t, h.WriteResult("throughput_ceiling.json",
 
 		result))
-
 }
 
 // TestConcurrencyCeiling finds the maximum concurrent connections for HTTP-mode dispatch.
@@ -204,7 +201,6 @@ func TestConcurrencyCeiling(t *testing.T) {
 
 			result,
 		))
-
 	})
 }
 
@@ -271,7 +267,6 @@ func TestProductionSimulation(t *testing.T) {
 	assert.NoError(t, h.WriteResult("production_simulation.json",
 
 		result))
-
 }
 
 // TestBreakingPoint adds tenants until the system degrades.
@@ -445,7 +440,6 @@ func TestEndurance(t *testing.T) {
 	assert.NoError(t, h.WriteResult("endurance_alerts.json",
 
 		alerts))
-
 }
 
 // TestErrorScenarios runs all error scenarios during production load.
@@ -502,7 +496,6 @@ func TestErrorScenarios(t *testing.T) {
 	assert.NoError(t, h.WriteResult("error_scenarios.json",
 
 		results))
-
 }
 
 // TestTestServerEndpoints validates the test HTTP server works correctly.
@@ -559,7 +552,6 @@ func TestTestServerEndpoints(t *testing.T) {
 			)
 
 			// Flaky endpoint may return 500 - that's expected
-
 		})
 	}
 
@@ -719,7 +711,6 @@ func TestEnduranceWeekend(t *testing.T) {
 	assert.NoError(t, h.WriteResult("endurance_weekend.json",
 
 		result))
-
 }
 
 // TestProductionValidation runs load tests against a deployed Strait instance.
@@ -769,5 +760,4 @@ func TestProductionValidation(t *testing.T) {
 	assert.NoError(t, h.WriteResult("production_validation.json",
 
 		result))
-
 }
