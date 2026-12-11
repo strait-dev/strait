@@ -55,7 +55,9 @@ The webhook sender signs each request with the channel's secret (`crypto.SignWeb
 ## Invariants and gotchas
 
 - Delivery is at least once. A kill between the send and the outcome write sends again when the
-  lease ends (`NotificationAfterSend`); receivers that care dedupe on the delivery id.
+  lease ends (`NotificationAfterSend`), so receivers must drop repeats by the delivery id: a webhook
+  channel with a secret sends it as `X-Strait-Delivery-ID`, and email passes it to Resend as the
+  idempotency key. Slack and Discord take no key.
 - A shutdown lets a send in flight finish and record its result for ten seconds, because a result
   lost to a canceled context sends twice.
 - A panic in one pass is recovered and logged; the loop continues.

@@ -96,7 +96,7 @@ curl -X POST https://your-strait-instance/v1/notification-channels \
   }'
 ```
 
-Each delivery includes an `X-Strait-Signature` header containing the HMAC-SHA256 digest of the request body, computed with the channel's `secret`.
+With a `secret`, each request includes an `X-Strait-Signature` header (`v1=<hex>`): the HMAC-SHA256, computed with the channel's `secret`, of the `X-Strait-Timestamp` value, a period, and the request body. It also includes `X-Strait-Delivery-ID`, the id of the delivery.
 
 ## Environments
 
@@ -128,6 +128,16 @@ Failed deliveries are retried up to 5 times with exponential backoff:
 | 5 | ~32 minutes |
 
 The notification worker polls every 30 seconds. After 5 failed attempts, the delivery is marked as permanently failed and visible in the deliveries API.
+
+## Delivery Is At Least Once
+
+Strait can send one notification more than once, for example when a server stops after your endpoint answered and before the answer was recorded. A receiver must drop repeats by the idempotency key:
+
+| Channel | Idempotency key |
+| :--- | :--- |
+| `webhook` | The `X-Strait-Delivery-ID` header, the same on every retry of one delivery. It is sent when the channel has a `secret`, so set one. |
+| `email` | Strait passes a key to Resend, which drops the repeat. |
+| `slack`, `discord` | Neither service takes a key, so a message can appear twice. |
 
 ## Configuration
 

@@ -15,7 +15,7 @@ Webhooks notify your services when something happens in Strait: a job completes,
 
 Strait has two webhook models with different delivery guarantees:
 
-**Job webhooks** are configured on the job itself (`webhook_url`). When a run reaches a terminal state (`completed`, `failed`, `dead_letter`), Strait sends a signed POST to that URL. Delivery is retried in-memory up to 3 times.
+**Job webhooks** are configured on the job itself (`webhook_url`). When a run reaches a terminal state (`completed`, `failed`, `dead_letter`), Strait sends a signed POST to that URL. The delivery is recorded in the transaction that ends the run, so a process that stops cannot lose it.
 
 **Event trigger webhooks** announce a wait for an event. Set `event_notify_url` on a wait-for-event step, or `notify_url` when a running job waits for an event. These use durable delivery: the announcement is recorded in the transaction that creates the wait, so a process that stops cannot lose it, and Strait persists the delivery to the database before dispatch. The body names the `event_key`, the `trigger_id`, the `expires_at` time and the `callback_url` to send the event to.
 
@@ -80,11 +80,19 @@ func verifySignature(payload []byte, timestamp string, signatureHeader string, s
 
 ## Retry Behavior
 
-**Job webhooks** retry up to 3 times with short backoff (immediate, 1s, 5s). Retries are in-memory: if the process restarts, in-flight retries are lost.
+Retries of both types are durable and survive process restarts. They back off exponentially (about 5s, 25s, 125s and 625s, capped at 30 minutes).
 
-**Event trigger webhooks** retry up to 5 times with exponential backoff (5s, 25s, 125s, 625s, capped at 30 minutes). Retries are durable and survive process restarts.
+**Job webhooks** get `WEBHOOK_MAX_ATTEMPTS` attempts (default 3).
 
-For both types, 4xx responses are treated as permanent failures (no retries). 5xx responses and timeouts are retried.
+**Event trigger webhooks** get 5 attempts.
+
+For both types, `429`, `5xx` responses and timeouts are retried. Redirects and other `4xx` responses are permanent failures.
+
+## Delivery Is At Least Once
+
+Strait can send one delivery more than once, for example when a server stops after your endpoint answered and before the answer was recorded. Your receiver must drop repeats: use the `X-Strait-Dedupe-Key` header as its idempotency key, record the key when you handle a delivery, and answer a repeat with a `2xx` status without doing the work again.
+
+`X-Strait-Idempotency-Key` names one attempt and changes on a retry, so it does not catch every repeat. [Dropping duplicate deliveries](/concepts/webhook-subscriptions#dropping-duplicate-deliveries) lists which requests share a key.
 
 ## Failed Deliveries
 

@@ -96,7 +96,7 @@ A workflow delivery carries the change of state. A workflow that fails and is th
 
 ## Dropping Duplicate Deliveries
 
-Strait delivers at least once, so your endpoint can receive the same news twice. Every delivery carries an `X-Strait-Dedupe-Key` header. Record the key when you handle a delivery, and answer a repeat with a `2xx` status without doing the work again.
+Strait delivers at least once, so your endpoint can receive the same news twice and must drop the repeat. Every delivery carries an `X-Strait-Dedupe-Key` header: use it as the idempotency key. Record the key when you handle a delivery, and answer a repeat with a `2xx` status without doing the work again. Do not use `X-Strait-Idempotency-Key` for this: it names one attempt and changes on a retry.
 
 | Delivery | Requests that share one key |
 | :--- | :--- |

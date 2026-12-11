@@ -70,7 +70,8 @@ trigger's notify status when a delivery of a wait ends. It owns no table of the 
 
 - A row is `delivered` only after the endpoint accepted it, and a late outcome from a lost claim
   changes nothing. Delivery is at least once: a kill after the send and before the outcome write
-  sends again, so receivers dedupe on `X-Strait-Dedupe-Key` or `X-Strait-Idempotency-Key`.
+  sends again, so receivers must drop repeats by `X-Strait-Dedupe-Key`. `X-Strait-Idempotency-Key`
+  changes with the attempt and does not catch a retry.
 - The dedupe key is a plain hash, not keyed by the secret, so rotating the secret between two
   requests does not change it. Do not mix the secret into it.
 - The breaker keeps counts per node and shares only an expiring open flag per endpoint through
