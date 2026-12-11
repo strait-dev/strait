@@ -118,7 +118,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `Snooze` | `snoozeRun`, `waitRun`, `moveToWaiting`, `internal/worker/executor_snooze.go`; `SnoozeRunWithLock`, `internal/store/run_moves.go` |
 | `WakeSnoozed` | `WakeSnoozedRuns`, `internal/store/run_promotion.go` |
 | `DepRelease` | `tryReleaseDependencyRuns`, `internal/workflow/callback.go`; `ListWaitingRunsByJobIDs`, `internal/store/job_dependencies.go` |
-| Starts in `waiting` | `enqueueImmediateTriggerRun`, `internal/api/trigger_immediate.go`; `createWaiting`, `internal/runs/trigger.go` |
+| Starts in `waiting` | `holdForDependencies`, `internal/api/trigger_immediate.go`, for single and bulk triggers; `createWaiting`, `internal/runs/trigger.go` |
 | `BulkCancel` | `BulkCancelRuns`, `internal/store/run_moves.go` |
 | `Purge` | `DeleteRetainedRuns`, `internal/store/sweeps.go` |
 
