@@ -11,7 +11,7 @@
 //   6. Anchor links resolve to a heading in the target page
 //   7. No de-normalized example hosts
 //   8. No orphan pages (every .mdx is referenced in docs.json)
-//   9. Documented HTTP methods resolve against Huma route registration sources
+//   9. Documented HTTP methods resolve against api-reference/openapi.json
 //  10. Documented env vars, run states, and webhook events match Go sources
 //  11. First-party Markdown links and README commands resolve
 //  12. Request example fixtures are valid JSON, referenced, and match expected fields
@@ -83,13 +83,10 @@ const CONFIG_GO = readFileSync(
   join(REPO, "apps", "strait", "internal", "config", "config.go"),
   "utf8"
 );
-const HUMA_REGISTRY_GO = readFileSync(
-  join(REPO, "apps", "strait", "internal", "api", "huma_registry.go"),
-  "utf8"
-);
-const HUMA_OPERATIONS_GO = readFileSync(
-  join(REPO, "apps", "strait", "internal", "api", "huma_operations.go"),
-  "utf8"
+// The generated OpenAPI document lists every registered route. A test in
+// apps/strait/scripts/dump-openapi fails when it differs from the server.
+const OPENAPI = JSON.parse(
+  readFileSync(join(DOCS, "api-reference", "openapi.json"), "utf8")
 );
 const DOMAIN_TYPES_GO = readFileSync(
   join(REPO, "apps", "strait", "internal", "domain", "types.go"),
@@ -810,19 +807,10 @@ function pathPattern(path) {
   return new RegExp(`^${escaped}$`);
 }
 
-const humaRouteRe =
-  /Method:\s*http\.Method(Get|Post|Put|Patch|Delete),\s*Path:\s*"([^"]+)"/g;
-const openApiRoutes = [...HUMA_REGISTRY_GO.matchAll(humaRouteRe)].map(
-  ([, method, path]) => ({
+const OPENAPI_METHODS = ["get", "post", "put", "patch", "delete"];
+const openApiRoutes = Object.entries(OPENAPI.paths).flatMap(([path, item]) =>
+  OPENAPI_METHODS.filter((method) => method in item).map((method) => ({
     method: method.toUpperCase(),
-    path,
-    pattern: pathPattern(path),
-  })
-);
-openApiRoutes.push(
-  ...[...HUMA_OPERATIONS_GO.matchAll(humaRouteRe)].map(([, method, path]) => ({
-    method: method.toUpperCase(),
-    path,
     pattern: pathPattern(path),
   }))
 );
