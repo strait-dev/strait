@@ -90,7 +90,7 @@ func containsFoldBytes(b []byte, lower string) bool {
 }
 
 func equalFoldAt(window, lower string) bool {
-	for i := 0; i < len(lower); i++ {
+	for i := range len(lower) {
 		c := window[i]
 		if 'A' <= c && c <= 'Z' {
 			c += 'a' - 'A'

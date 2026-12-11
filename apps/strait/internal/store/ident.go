@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 )
@@ -21,7 +22,7 @@ var identRE = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 // identifier, or an error describing the violation.
 func ValidateIdent(s string) error {
 	if s == "" {
-		return fmt.Errorf("empty identifier")
+		return errors.New("empty identifier")
 	}
 	if len(s) > 128 {
 		return fmt.Errorf("identifier too long (%d chars)", len(s))

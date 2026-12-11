@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
@@ -21,7 +22,7 @@ func ApplyAPIKeyLifetimePolicy(now time.Time, requested *time.Time, maxKeyLifeti
 		}
 	}
 	if expiresAt == nil {
-		return nil, fmt.Errorf("expires_in_days is required when project max_key_lifetime_days is not configured")
+		return nil, errors.New("expires_in_days is required when project max_key_lifetime_days is not configured")
 	}
 	return expiresAt, nil
 }

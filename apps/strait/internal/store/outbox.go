@@ -459,7 +459,7 @@ func (q *Queries) RetryQuarantinedOutbox(ctx context.Context, projectID, id stri
 
 	_, ok := q.db.(TxBeginner)
 	if !ok {
-		return nil, fmt.Errorf("retry quarantined outbox: db does not support transactions")
+		return nil, errors.New("retry quarantined outbox: db does not support transactions")
 	}
 
 	var cloned OutboxRow

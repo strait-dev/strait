@@ -2,6 +2,7 @@ package domain
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -46,7 +47,7 @@ func (p RetryPolicy) Validate() error {
 	switch p.Backoff {
 	case "", RetryBackoffExponential, RetryBackoffFixed, RetryBackoffLinear, RetryBackoffCustom:
 	default:
-		return fmt.Errorf("backoff must be exponential, fixed, linear, or custom")
+		return errors.New("backoff must be exponential, fixed, linear, or custom")
 	}
 	if p.InitialDelaySecs < 0 || p.InitialDelaySecs > MaxRetryDelaySecs {
 		return fmt.Errorf("initial_delay_secs must be between 0 and %d", MaxRetryDelaySecs)
@@ -63,11 +64,11 @@ func (p RetryPolicy) Validate() error {
 		}
 	}
 	if p.JitterPct != nil && (*p.JitterPct < 0 || *p.JitterPct > 100) {
-		return fmt.Errorf("jitter_pct must be between 0 and 100")
+		return errors.New("jitter_pct must be between 0 and 100")
 	}
 	for _, reason := range p.RetryOn {
 		if !reason.Valid() || reason.NeverRetry() {
-			return fmt.Errorf("retry_on holds job_error, unreachable, crash, or system_error")
+			return errors.New("retry_on holds job_error, unreachable, crash, or system_error")
 		}
 	}
 	return nil

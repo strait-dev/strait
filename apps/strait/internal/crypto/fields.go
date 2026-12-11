@@ -2,7 +2,7 @@ package crypto
 
 import (
 	"encoding/base64"
-	"fmt"
+	"errors"
 	"strings"
 )
 
@@ -25,7 +25,7 @@ func EncryptField(enc fieldEncryptor, plaintext string) (string, error) {
 		return plaintext, nil
 	}
 	if enc == nil {
-		return "", fmt.Errorf("encrypt field: encryptor is not configured")
+		return "", errors.New("encrypt field: encryptor is not configured")
 	}
 	ciphertext, err := enc.Encrypt([]byte(plaintext))
 	if err != nil {
@@ -46,7 +46,7 @@ func DecryptField(dec fieldDecryptor, value string) (string, error) {
 		return value, nil
 	}
 	if dec == nil {
-		return "", fmt.Errorf("decrypt field: decryptor is not configured")
+		return "", errors.New("decrypt field: decryptor is not configured")
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(value, encryptedFieldPrefix))
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,7 +25,7 @@ func (q *Queries) secretKey() ([]byte, error) {
 
 func deriveSecretKey(secretEncryptionKey string) ([]byte, error) {
 	if secretEncryptionKey == "" {
-		return nil, fmt.Errorf("secret encryption key is not configured")
+		return nil, errors.New("secret encryption key is not configured")
 	}
 
 	hkdfReader := hkdf.New(sha256.New, []byte(secretEncryptionKey), []byte("secret-store-encryption"), nil)
@@ -39,7 +40,7 @@ func deriveSecretKey(secretEncryptionKey string) ([]byte, error) {
 // decryption of secrets encrypted before the HKDF migration.
 func deriveSecretKeyLegacy(secretEncryptionKey string) ([]byte, error) {
 	if secretEncryptionKey == "" {
-		return nil, fmt.Errorf("secret encryption key is not configured")
+		return nil, errors.New("secret encryption key is not configured")
 	}
 
 	sum := sha256.Sum256([]byte(secretEncryptionKey))
@@ -67,7 +68,7 @@ func (q *Queries) secretEncryptionKeyCandidates() []string {
 
 func (q *Queries) secretEncryptor() (*crypto.KeyRotator, error) {
 	if q.secretEncryptionKey == "" {
-		return nil, fmt.Errorf("secret encryption key is not configured")
+		return nil, errors.New("secret encryption key is not configured")
 	}
 	return crypto.NewKeyRotatorFromStrings(q.secretEncryptionKey, q.oldSecretEncryptionKeys...)
 }
@@ -111,7 +112,7 @@ func (q *Queries) decryptSecretWithFallback(ciphertext string) (string, error) {
 	if firstErr != nil {
 		return "", firstErr
 	}
-	return "", fmt.Errorf("secret encryption key is not configured")
+	return "", errors.New("secret encryption key is not configured")
 }
 
 func encryptSecret(plaintext string, key []byte) (string, error) {
@@ -156,7 +157,7 @@ func decryptSecret(ciphertext string, key []byte) (string, error) {
 
 	nonceSize := gcm.NonceSize()
 	if len(raw) < nonceSize {
-		return "", fmt.Errorf("decrypt secret: ciphertext too short")
+		return "", errors.New("decrypt secret: ciphertext too short")
 	}
 
 	nonce := raw[:nonceSize]

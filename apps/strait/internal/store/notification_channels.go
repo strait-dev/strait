@@ -420,7 +420,7 @@ func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, limit 
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return nil, fmt.Errorf("claim pending notification deliveries: db does not support transactions")
+		return nil, errors.New("claim pending notification deliveries: db does not support transactions")
 	}
 
 	tx, err := beginner.Begin(ctx)

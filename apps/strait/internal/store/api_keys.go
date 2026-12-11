@@ -586,10 +586,10 @@ func (q *Queries) CreateRotatedAPIKeyScoped(ctx context.Context, scope ProjectSc
 // refused link leaves no new key behind.
 func (q *Queries) createRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, markRotated func(*Queries) error) error {
 	if oldKeyID == "" {
-		return fmt.Errorf("create rotated api key: old key id is required")
+		return errors.New("create rotated api key: old key id is required")
 	}
 	if newKey == nil {
-		return fmt.Errorf("create rotated api key: new key is required")
+		return errors.New("create rotated api key: new key is required")
 	}
 	if newKey.ID == "" {
 		newKey.ID = uuid.Must(uuid.NewV7()).String()

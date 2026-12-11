@@ -2,7 +2,7 @@ package store
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -136,7 +136,7 @@ func (c *ctxAwareDBTX) Begin(ctx context.Context) (pgx.Tx, error) {
 func (c *ctxAwareDBTX) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
 	if tx, ok := TxFromContext(ctx); ok {
 		if opts != (pgx.TxOptions{}) {
-			return nil, fmt.Errorf("nested transactions do not support custom transaction options")
+			return nil, errors.New("nested transactions do not support custom transaction options")
 		}
 		return tx.Begin(ctx)
 	}

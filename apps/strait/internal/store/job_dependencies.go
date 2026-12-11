@@ -18,7 +18,7 @@ func (q *Queries) CreateJobDependency(ctx context.Context, dep *domain.JobDepend
 	defer span.End()
 
 	if dep.JobID == dep.DependsOnJobID {
-		return fmt.Errorf("create job dependency: job cannot depend on itself")
+		return errors.New("create job dependency: job cannot depend on itself")
 	}
 
 	if dep.ID == "" {

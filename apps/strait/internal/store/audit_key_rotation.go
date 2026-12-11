@@ -33,7 +33,7 @@ import (
 // not apply at runtime.
 func DeriveAuditSigningKeyForEpoch(secret, projectID string, epoch int) ([]byte, error) {
 	if secret == "" {
-		return nil, fmt.Errorf("audit signing key: secret is empty")
+		return nil, errors.New("audit signing key: secret is empty")
 	}
 	root, err := DeriveAuditSigningKey(secret)
 	if err != nil {
@@ -44,7 +44,7 @@ func DeriveAuditSigningKeyForEpoch(secret, projectID string, epoch int) ([]byte,
 
 func DeriveAuditSigningKeyForEpochFromRoot(root []byte, projectID string, epoch int) ([]byte, error) {
 	if len(root) == 0 {
-		return nil, fmt.Errorf("audit signing key: root key is empty")
+		return nil, errors.New("audit signing key: root key is empty")
 	}
 	info := fmt.Appendf(nil, "audit-event-signing:epoch:%d:project:%s", epoch, projectID)
 	reader := hkdf.New(sha256.New, root, info, nil)
@@ -102,7 +102,7 @@ func (q *Queries) openAuditSigningKey(ciphertext []byte, projectID string, epoch
 	if firstErr != nil {
 		return nil, fmt.Errorf("get audit signing key: decrypt: %w", firstErr)
 	}
-	return nil, fmt.Errorf("get audit signing key: envelope key: secret encryption key is not configured")
+	return nil, errors.New("get audit signing key: envelope key: secret encryption key is not configured")
 }
 
 // storeAuditSigningKey encrypts and inserts the per-epoch HMAC signing
@@ -166,7 +166,7 @@ func decryptAuditKey(ciphertext, envelopeKey []byte) ([]byte, error) {
 	}
 	nonceSize := gcm.NonceSize()
 	if len(ciphertext) < nonceSize {
-		return nil, fmt.Errorf("decrypt audit key: ciphertext too short")
+		return nil, errors.New("decrypt audit key: ciphertext too short")
 	}
 	nonce := ciphertext[:nonceSize]
 	encrypted := ciphertext[nonceSize:]
@@ -187,10 +187,10 @@ func (q *Queries) RotateAuditSigningKey(ctx context.Context, projectID, actorID 
 	defer span.End()
 
 	if projectID == "" {
-		return 0, fmt.Errorf("rotate audit signing key: project id is empty")
+		return 0, errors.New("rotate audit signing key: project id is empty")
 	}
 	if q.secretEncryptionKey == "" {
-		return 0, fmt.Errorf("rotate audit signing key: secret encryption key is not configured")
+		return 0, errors.New("rotate audit signing key: secret encryption key is not configured")
 	}
 
 	var newEpoch int

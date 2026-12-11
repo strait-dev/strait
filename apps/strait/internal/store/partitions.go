@@ -97,7 +97,7 @@ func (q *Queries) DropPartitionWithTimeout(ctx context.Context, partition string
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return fmt.Errorf("drop partition: db does not support transactions")
+		return errors.New("drop partition: db does not support transactions")
 	}
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
@@ -153,7 +153,7 @@ func (q *Queries) DropPartitionIfEmptyWithTimeout(ctx context.Context, partition
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return false, fmt.Errorf("drop empty partition: db does not support transactions")
+		return false, errors.New("drop empty partition: db does not support transactions")
 	}
 	tx, err := beginner.Begin(ctx)
 	if err != nil {

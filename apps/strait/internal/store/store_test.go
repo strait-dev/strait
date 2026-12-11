@@ -501,7 +501,7 @@ func TestListCronJobs_QueryDoesNotSilentlyCapCronSchedules(t *testing.T) {
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			capturedSQL = sql
-			return nil, fmt.Errorf("mock: stop early")
+			return nil, errors.New("mock: stop early")
 		},
 	}
 	q := New(db)
@@ -517,7 +517,7 @@ func TestListRunState_QueryContainsLimit(t *testing.T) {
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			capturedSQL = sql
-			return nil, fmt.Errorf("mock: stop early")
+			return nil, errors.New("mock: stop early")
 		},
 	}
 	q := New(db)
@@ -532,7 +532,7 @@ func TestGetWorkflowRunsByParent_QueryContainsLimit(t *testing.T) {
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			capturedSQL = sql
-			return nil, fmt.Errorf("mock: stop early")
+			return nil, errors.New("mock: stop early")
 		},
 	}
 	q := New(db)
@@ -547,7 +547,7 @@ func TestListJobMemory_QueryContainsLimit(t *testing.T) {
 	db := &mockDBTX{
 		queryFn: func(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 			capturedSQL = sql
-			return nil, fmt.Errorf("mock: stop early")
+			return nil, errors.New("mock: stop early")
 		},
 	}
 	q := New(db)

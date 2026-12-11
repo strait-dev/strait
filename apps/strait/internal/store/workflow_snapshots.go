@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,7 +95,7 @@ func (q *Queries) GetOrCreateWorkflowSnapshot(
 
 func workflowSnapshotDefinitionHash(definition []byte) string {
 	sum := sha256.Sum256(definition)
-	return fmt.Sprintf("%x", sum[:])
+	return hex.EncodeToString(sum[:])
 }
 
 // GetWorkflowSnapshotScoped is GetWorkflowSnapshot for a snapshot of the project.
@@ -163,7 +164,7 @@ func (q *Queries) getWorkflowSnapshotByVersionAndHash(ctx context.Context, proje
 // and validates that the result is well-formed.
 func ParseSnapshotDefinition(definition json.RawMessage) (*domain.WorkflowSnapshotDefinition, error) {
 	if len(definition) == 0 {
-		return nil, fmt.Errorf("snapshot definition is empty")
+		return nil, errors.New("snapshot definition is empty")
 	}
 	var def domain.WorkflowSnapshotDefinition
 	if err := json.Unmarshal(definition, &def); err != nil {

@@ -281,7 +281,7 @@ func (q *Queries) promoteDeploymentVersion(ctx context.Context, scope TenantScop
 		return nil, fmt.Errorf("promote deployment version: %w", err)
 	}
 	if _, ok := q.db.(TxBeginner); !ok {
-		return nil, fmt.Errorf("promote deployment version: transactional database required")
+		return nil, errors.New("promote deployment version: transactional database required")
 	}
 
 	var promoted *domain.DeploymentVersion

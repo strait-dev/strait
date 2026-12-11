@@ -1,7 +1,7 @@
 package domain
 
 import (
-	"fmt"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +14,7 @@ func TestNewVersionID_PanicsOnGenerateError(t *testing.T) {
 	t.Cleanup(func() { nanoidGenerate = orig })
 
 	nanoidGenerate = func(alphabet string, size int) (string, error) {
-		return "", fmt.Errorf("injected failure")
+		return "", errors.New("injected failure")
 	}
 
 	defer func() {

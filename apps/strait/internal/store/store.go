@@ -532,10 +532,10 @@ func WithTx(ctx context.Context, db TxBeginner, fn func(q *Queries) error) error
 
 func (q *Queries) withTx(ctx context.Context, fn func(q *Queries) error) error {
 	if q == nil {
-		return fmt.Errorf("with transaction: queries is nil")
+		return errors.New("with transaction: queries is nil")
 	}
 	if fn == nil {
-		return fmt.Errorf("with transaction: fn is nil")
+		return errors.New("with transaction: fn is nil")
 	}
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
@@ -552,7 +552,7 @@ func (q *Queries) WithTxQueries(ctx context.Context, fn func(q *Queries) error) 
 
 func withTx(ctx context.Context, db TxBeginner, parent *Queries, fn func(q *Queries) error) error {
 	if fn == nil {
-		return fmt.Errorf("with transaction: fn is nil")
+		return errors.New("with transaction: fn is nil")
 	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -593,10 +593,10 @@ func rollbackTx(ctx context.Context, tx pgx.Tx) {
 
 func (q *Queries) WithTx(ctx context.Context, fn func(context.Context, DBTX) error) error {
 	if q == nil {
-		return fmt.Errorf("with transaction: queries is nil")
+		return errors.New("with transaction: queries is nil")
 	}
 	if fn == nil {
-		return fmt.Errorf("with transaction: fn is nil")
+		return errors.New("with transaction: fn is nil")
 	}
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
@@ -639,10 +639,10 @@ func WithTxOptions(ctx context.Context, db TxBeginnerOptions, opts pgx.TxOptions
 
 func (q *Queries) withTxOptions(ctx context.Context, opts pgx.TxOptions, fn func(q *Queries) error) error {
 	if q == nil {
-		return fmt.Errorf("with transaction options: queries is nil")
+		return errors.New("with transaction options: queries is nil")
 	}
 	if fn == nil {
-		return fmt.Errorf("with transaction options: fn is nil")
+		return errors.New("with transaction options: fn is nil")
 	}
 	beginner, ok := q.db.(TxBeginnerOptions)
 	if !ok {
@@ -653,7 +653,7 @@ func (q *Queries) withTxOptions(ctx context.Context, opts pgx.TxOptions, fn func
 
 func withTxOptions(ctx context.Context, db TxBeginnerOptions, opts pgx.TxOptions, parent *Queries, fn func(q *Queries) error) error {
 	if fn == nil {
-		return fmt.Errorf("with transaction options: fn is nil")
+		return errors.New("with transaction options: fn is nil")
 	}
 	tx, err := db.BeginTx(ctx, opts)
 	if err != nil {
@@ -719,10 +719,10 @@ func (q *Queries) ReleaseAdvisoryLock(ctx context.Context, lockID int64) error {
 // lease, which frees the lock.
 func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func(context.Context) error) (acquired bool, err error) {
 	if q == nil {
-		return false, fmt.Errorf("run with advisory lock: queries is nil")
+		return false, errors.New("run with advisory lock: queries is nil")
 	}
 	if fn == nil {
-		return false, fmt.Errorf("run with advisory lock: fn is nil")
+		return false, errors.New("run with advisory lock: fn is nil")
 	}
 	// Before anything is acquired, so a refused pass waits for nothing.
 	pass, end, err := EnterLeaderPass(ctx, lockID)
@@ -735,7 +735,7 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 	if acquirer == nil {
 		pinned, ok := advisoryConnAcquirer(q.db)
 		if !ok {
-			return false, fmt.Errorf("run with advisory lock: underlying db does not support pinned connections")
+			return false, errors.New("run with advisory lock: underlying db does not support pinned connections")
 		}
 		acquirer = pinned
 	}

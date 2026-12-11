@@ -120,7 +120,7 @@ func (q *Queries) UpsertJobMemoryWithQuota(ctx context.Context, scope ProjectSco
 	}
 	_, ok := q.db.(TxBeginner)
 	if !ok {
-		return fmt.Errorf("upsert job memory with quota: db does not support transactions")
+		return errors.New("upsert job memory with quota: db does not support transactions")
 	}
 
 	return q.withTx(ctx, func(txQ *Queries) error {
@@ -170,7 +170,7 @@ func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, scop
 
 	_, ok := q.db.(TxBeginner)
 	if !ok {
-		return fmt.Errorf("upsert active job memory with quota: db does not support transactions")
+		return errors.New("upsert active job memory with quota: db does not support transactions")
 	}
 
 	return q.withTx(ctx, func(txQ *Queries) error {

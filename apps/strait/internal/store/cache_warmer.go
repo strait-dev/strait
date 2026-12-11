@@ -21,7 +21,7 @@ type CacheWarmer struct {
 
 func NewCacheWarmer(db queryRower, logger *slog.Logger) (*CacheWarmer, error) {
 	if db == nil {
-		return nil, fmt.Errorf("new cache warmer: db is required")
+		return nil, errors.New("new cache warmer: db is required")
 	}
 	if logger == nil {
 		logger = slog.Default()

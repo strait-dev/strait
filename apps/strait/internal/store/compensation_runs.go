@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -18,7 +19,7 @@ func (q *Queries) CreateCompensationRun(ctx context.Context, run *domain.Compens
 	defer span.End()
 
 	if run == nil {
-		return fmt.Errorf("compensation run is nil")
+		return errors.New("compensation run is nil")
 	}
 	if run.Status == "" {
 		run.Status = domain.CompensationPending

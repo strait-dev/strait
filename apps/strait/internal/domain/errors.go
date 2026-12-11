@@ -74,7 +74,7 @@ type FieldError struct {
 }
 
 func (e *FieldError) Error() string {
-	return fmt.Sprintf("unsupported update field: %s", e.Field)
+	return "unsupported update field: " + e.Field
 }
 
 // ConfigError is returned when configuration validation fails.

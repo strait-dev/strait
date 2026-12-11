@@ -201,7 +201,7 @@ func (q *Queries) decryptDeviceAPIKey(storedAPIKey string) (string, error) {
 		return "", nil
 	}
 	if !strings.HasPrefix(storedAPIKey, encryptedDeviceAPIKeyPrefix) {
-		return "", fmt.Errorf("stored device api key is not encrypted")
+		return "", errors.New("stored device api key is not encrypted")
 	}
 	ciphertext := strings.TrimPrefix(storedAPIKey, encryptedDeviceAPIKeyPrefix)
 	plaintext, err := q.decryptSecretWithFallback(ciphertext)

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -57,7 +58,7 @@ type PoolTuner struct {
 
 func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns int32) (*PoolTuner, error) {
 	if pool == nil {
-		return nil, fmt.Errorf("new pool tuner: pool is required")
+		return nil, errors.New("new pool tuner: pool is required")
 	}
 	if logger == nil {
 		logger = slog.Default()

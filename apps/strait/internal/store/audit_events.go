@@ -25,7 +25,7 @@ const ZeroHash = "00000000000000000000000000000000000000000000000000000000000000
 // internal secret using HKDF-SHA256.
 func DeriveAuditSigningKey(secret string) ([]byte, error) {
 	if secret == "" {
-		return nil, fmt.Errorf("audit signing key: secret is empty")
+		return nil, errors.New("audit signing key: secret is empty")
 	}
 	hkdfReader := hkdf.New(sha256.New, []byte(secret), []byte("audit-event-signing"), nil)
 	key := make([]byte, 32)

@@ -129,7 +129,7 @@ func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projec
 	defer span.End()
 
 	if projectID == "" {
-		return nil, nil, nil, fmt.Errorf("project_id is required")
+		return nil, nil, nil, errors.New("project_id is required")
 	}
 	if limit <= 0 {
 		limit = 50
@@ -226,7 +226,7 @@ func (q *Queries) GetAuditEventDeadletter(ctx context.Context, id, projectID str
 	defer span.End()
 
 	if !auditDeadletterScopedIDValid(id, projectID) {
-		return nil, fmt.Errorf("id and project_id are required")
+		return nil, errors.New("id and project_id are required")
 	}
 
 	var ev domain.AuditEvent
@@ -264,7 +264,7 @@ func (q *Queries) ReplayAuditEventDeadletter(ctx context.Context, id, projectID,
 	defer span.End()
 
 	if !auditDeadletterReplayIDsValid(id, projectID, newEventID) {
-		return nil, false, fmt.Errorf("id, project_id, and new_event_id are required")
+		return nil, false, errors.New("id, project_id, and new_event_id are required")
 	}
 
 	if tx, ok := TxFromContext(ctx); ok {
@@ -273,7 +273,7 @@ func (q *Queries) ReplayAuditEventDeadletter(ctx context.Context, id, projectID,
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return nil, false, fmt.Errorf("replay audit deadletter: db does not support transactions")
+		return nil, false, errors.New("replay audit deadletter: db does not support transactions")
 	}
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
@@ -341,13 +341,13 @@ func (q *Queries) replayAuditEventDeadletterTx(ctx context.Context, tx pgx.Tx, i
 	`, id, projectID, newEventID); err != nil {
 		return nil, false, fmt.Errorf("replay audit deadletter: mark reclaimed: %w", err)
 	} else if tag.RowsAffected() == 0 {
-		return nil, false, fmt.Errorf("replay audit deadletter: lost deadletter row after lock")
+		return nil, false, errors.New("replay audit deadletter: lost deadletter row after lock")
 	}
 
 	if tag, err := tx.Exec(ctx, `DELETE FROM audit_events_deadletter WHERE id = $1 AND project_id = $2`, id, projectID); err != nil {
 		return nil, false, fmt.Errorf("replay audit deadletter: delete dlq row: %w", err)
 	} else if tag.RowsAffected() == 0 {
-		return nil, false, fmt.Errorf("replay audit deadletter: delete matched no row")
+		return nil, false, errors.New("replay audit deadletter: delete matched no row")
 	}
 
 	return &ev, true, nil
@@ -364,7 +364,7 @@ func (q *Queries) DeleteAuditEventDeadletter(ctx context.Context, id, projectID 
 	defer span.End()
 
 	if !auditDeadletterScopedIDValid(id, projectID) {
-		return fmt.Errorf("id and project_id are required")
+		return errors.New("id and project_id are required")
 	}
 
 	tag, err := q.db.Exec(ctx, `DELETE FROM audit_events_deadletter WHERE id = $1 AND project_id = $2`, id, projectID)
@@ -395,10 +395,10 @@ func (q *Queries) DropAuditEventDeadletterWithAudit(ctx context.Context, id, pro
 	defer span.End()
 
 	if !auditDeadletterScopedIDValid(id, projectID) {
-		return false, fmt.Errorf("id and project_id are required")
+		return false, errors.New("id and project_id are required")
 	}
 	if auditEvent == nil {
-		return false, fmt.Errorf("audit event is required")
+		return false, errors.New("audit event is required")
 	}
 	if auditEvent.ProjectID != "" && auditEvent.ProjectID != projectID {
 		return false, fmt.Errorf("audit event project_id %q does not match deadletter project_id %q", auditEvent.ProjectID, projectID)
@@ -411,7 +411,7 @@ func (q *Queries) DropAuditEventDeadletterWithAudit(ctx context.Context, id, pro
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return false, fmt.Errorf("drop audit deadletter with audit: db does not support transactions")
+		return false, errors.New("drop audit deadletter with audit: db does not support transactions")
 	}
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
@@ -453,7 +453,7 @@ func (q *Queries) dropAuditEventDeadletterWithAuditTx(ctx context.Context, tx pg
 	`, id, projectID); err != nil {
 		return false, fmt.Errorf("drop audit deadletter with audit: delete dlq row: %w", err)
 	} else if tag.RowsAffected() == 0 {
-		return false, fmt.Errorf("drop audit deadletter with audit: delete matched no row")
+		return false, errors.New("drop audit deadletter with audit: delete matched no row")
 	}
 	return true, nil
 }
@@ -628,7 +628,7 @@ func (q *Queries) DeleteAuditDeadletterOlderThanWithAudit(ctx context.Context, c
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return nil, fmt.Errorf("delete audit deadletter older than with audit: db does not support transactions")
+		return nil, errors.New("delete audit deadletter older than with audit: db does not support transactions")
 	}
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
