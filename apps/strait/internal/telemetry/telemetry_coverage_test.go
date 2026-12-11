@@ -503,21 +503,6 @@ func TestInitMetrics_AllPoolMetricsInitialized(t *testing.T) {
 	)
 }
 
-func TestInitMetrics_NotificationMetricsInitialized(t *testing.T) {
-	t.Parallel()
-	m, _, shutdown, err := InitMetrics("test-notification-init", "test")
-	if err != nil {
-		if strings.Contains(err.Error(), "conflicting Schema URL") {
-			t.Skipf("OTel schema URL conflict: %v", err)
-		}
-		require.NoError(t, err)
-	}
-	defer func() { _ = shutdown(context.Background()) }()
-	assert.NotNil(t, m.
-		NotificationDeliveryFailures,
-	)
-}
-
 func TestInitMetrics_OperationalMetricsInitialized(t *testing.T) {
 	t.Parallel()
 	m, _, shutdown, err := InitMetrics("test-ops-init", "test")

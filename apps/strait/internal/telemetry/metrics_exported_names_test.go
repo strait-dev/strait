@@ -75,8 +75,17 @@ func TestExportedMetricNames(t *testing.T) {
 		}
 	})
 
+	// The families that have a record or observe call are the keys of the label map.
+	emitted := emittedMetricLabels(t, declared)
+
+	t.Run("OBS-096 every declared instrument is recorded", func(t *testing.T) {
+		for _, instrument := range declared {
+			assert.Contains(t, emitted, instrument.exportedName(),
+				"%s declares %s, which nothing records", instrument.position, instrument.name)
+		}
+	})
+
 	t.Run("OBS-057 every label a rule or dashboard uses is on the metric", func(t *testing.T) {
-		emitted := emittedMetricLabels(t, declared)
 		for _, use := range monitoringLabelUses(t) {
 			assert.True(t, hasLabel(emitted, use.metric, use.label),
 				"%s uses label %q of %s, which carries %v", use.source, use.label, use.metric,

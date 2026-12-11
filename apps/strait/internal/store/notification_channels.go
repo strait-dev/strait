@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/domain"
 )
@@ -379,6 +380,7 @@ func (q *Queries) CreateNotificationDelivery(ctx context.Context, d *domain.Noti
 		if errors.Is(err, pgx.ErrNoRows) && d.DedupeKey != "" {
 			return nil
 		}
+		countNotificationDeliveryFailure(ctx)
 		return fmt.Errorf("create notification delivery: %w", err)
 	}
 
@@ -580,4 +582,20 @@ func (q *Queries) decryptNotificationConfig(channelID string, config []byte) []b
 		return append([]byte(nil), config...)
 	}
 	return decrypted
+}
+
+// countNotificationDeliveryFailure counts a delivery row that could not be queued. The insert
+// counts it because every module that queues a notification goes through it, and a row that was
+// never written has no delivery status to show.
+func countNotificationDeliveryFailure(ctx context.Context) {
+	counter, err := otel.Meter("strait").Int64Counter(
+		"strait_notification_delivery_failures_total",
+		metric.WithDescription("Total notification delivery creation failures"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		slog.Warn("create notification delivery failures counter", "error", err)
+		return
+	}
+	counter.Add(ctx, 1)
 }

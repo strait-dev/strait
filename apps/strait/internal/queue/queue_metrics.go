@@ -16,7 +16,6 @@ import (
 // struct. All instruments are lazily initialised and safe for concurrent use.
 type QueueMetrics struct {
 	OldestQueuedAge               metric.Float64Histogram
-	DequeueScanRows               metric.Float64Histogram
 	DeadTupleRatio                metric.Float64Gauge
 	LiveTuples                    metric.Int64Gauge
 	HotUpdateRatio                metric.Float64Gauge
@@ -27,7 +26,6 @@ type QueueMetrics struct {
 	NotifyWakeDelivered           metric.Int64Counter
 	HeartbeatReclaims             metric.Int64Counter
 	RetryScheduleLag              metric.Float64Histogram
-	MaskedRowsPending             metric.Int64Gauge
 	PartitionDequeueLag           metric.Float64Histogram
 	ClaimToStart                  metric.Float64Histogram
 	CircuitStateTransitions       metric.Int64Counter
@@ -100,15 +98,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oldest queued age histogram: %w", err)
 	}
-	scanRows, err := meter.Float64Histogram(
-		"strait_queue_dequeue_scan_rows",
-		metric.WithDescription("Approximate rows examined per dequeue claim (from pg_stat_statements where available)"),
-		metric.WithUnit("1"),
-		metric.WithExplicitBucketBoundaries(1, 10, 100, 1000, 10000, 100000),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("dequeue scan rows histogram: %w", err)
-	}
 	deadRatio, err := meter.Float64Gauge(
 		"strait_queue_dead_tuple_ratio",
 		metric.WithDescription("Ratio of dead tuples to live tuples per run table"),
@@ -180,13 +169,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("retry schedule lag histogram: %w", err)
-	}
-	masked, err := meter.Int64Gauge(
-		"strait_queue_masked_rows_pending",
-		metric.WithDescription("Number of rows marked visible_until but not yet physically dropped"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("masked rows pending gauge: %w", err)
 	}
 
 	partitionDequeueLag, err := meter.Float64Histogram(
@@ -375,7 +357,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	}
 	m := &QueueMetrics{
 		OldestQueuedAge:             oldestAge,
-		DequeueScanRows:             scanRows,
 		DeadTupleRatio:              deadRatio,
 		LiveTuples:                  liveTuples,
 		HotUpdateRatio:              hotRatio,
@@ -386,7 +367,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 		NotifyWakeDelivered:         notifyWakeDelivered,
 		HeartbeatReclaims:           heartbeatReclaims,
 		RetryScheduleLag:            retryLag,
-		MaskedRowsPending:           masked,
 		PartitionDequeueLag:         partitionDequeueLag,
 		ClaimToStart:                claimToStart,
 		CircuitStateTransitions:     circuitTransitions,

@@ -36,9 +36,6 @@ type Metrics struct {
 	WebhookRetryAttempts    metric.Int64Counter
 	WebhookBreakerEndpoints metric.Int64ObservableGauge
 	WebhookPayloadBytes     metric.Int64Histogram
-	AnalyticsQueryDuration  metric.Float64Histogram
-	BulkOperationsTotal     metric.Int64Counter
-	BulkItemsProcessed      metric.Int64Counter
 	ChildCancellationsTotal metric.Int64Counter
 	LatencyAnomalies        metric.Int64Counter
 	SnoozeTotal             metric.Int64Counter
@@ -73,8 +70,6 @@ type Metrics struct {
 	ShutdownTotal       metric.Int64Counter
 	DLQDepth            metric.Int64Gauge
 	QueueDepthPerJob    metric.Int64Gauge
-
-	NotificationDeliveryFailures metric.Int64Counter
 
 	// DB admission control metrics. PoolSampler records the pool gauges.
 	DBBackpressureShed metric.Int64Counter
@@ -417,34 +412,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create event trigger wait duration histogram: %w", err)
 	}
 
-	analyticsQueryDuration, err := meter.Float64Histogram(
-		"strait_analytics_query_duration_seconds",
-		metric.WithDescription("Duration of analytics query operations"),
-		metric.WithUnit("s"),
-		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create analytics query duration histogram: %w", err)
-	}
-
-	bulkOperationsTotal, err := meter.Int64Counter(
-		"strait_bulk_operations_total",
-		metric.WithDescription("Total bulk operations"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create bulk operations total counter: %w", err)
-	}
-
-	bulkItemsProcessed, err := meter.Int64Counter(
-		"strait_bulk_items_processed_total",
-		metric.WithDescription("Total items processed in bulk operations"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create bulk items processed counter: %w", err)
-	}
-
 	childCancellationsTotal, err := meter.Int64Counter(
 		"strait_bulk_child_cancellations_total",
 		metric.WithDescription("Total cascading child run cancellations"),
@@ -626,15 +593,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 
 	queueDepthPerJob, _ := meter.Int64Gauge("strait_queue_depth_per_job",
 		metric.WithDescription("Queued runs held by jobs at or past their queue depth alert threshold"))
-
-	notifDeliveryFailures, err := meter.Int64Counter(
-		"strait_notification_delivery_failures_total",
-		metric.WithDescription("Total notification delivery creation failures"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("create notification delivery failures counter: %w", err)
-	}
 
 	dbBackpressureShed, err := meter.Int64Counter(
 		"strait_db_backpressure_shed_total",
@@ -860,93 +818,89 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	)
 
 	m := &Metrics{
-		RunTransitions:               runTransitions,
-		DequeueDuration:              dequeueDuration,
-		DispatchErrors:               dispatchErrors,
-		ReaperOperations:             reaperOperations,
-		ReaperRecordsDeleted:         reaperRecordsDeleted,
-		CronTriggers:                 cronTriggers,
-		PollerRunsQueued:             pollerRunsQueued,
-		WorkflowTriggers:             workflowTriggers,
-		QueueDepth:                   queueDepth,
-		ExecutionTraceDispatch:       executionTraceDispatch,
-		ExecutionTraceQueueWait:      executionTraceQueueWait,
-		WebhookDeliveriesTotal:       webhookDeliveriesTotal,
-		WebhookDeliveryDuration:      webhookDeliveryDuration,
-		WebhookDeliveryAttempts:      webhookDeliveryAttempts,
-		WebhookRetryAttempts:         webhookRetryAttempts,
-		WebhookBreakerEndpoints:      webhookBreakerEndpoints,
-		WebhookPayloadBytes:          webhookPayloadBytes,
-		EventTriggersCreated:         eventTriggersCreated,
-		EventTriggersReceived:        eventTriggersReceived,
-		EventTriggersTimedOut:        eventTriggersTimedOut,
-		EventTriggerWaitDuration:     eventTriggerWaitDuration,
-		AnalyticsQueryDuration:       analyticsQueryDuration,
-		BulkOperationsTotal:          bulkOperationsTotal,
-		BulkItemsProcessed:           bulkItemsProcessed,
-		ChildCancellationsTotal:      childCancellationsTotal,
-		LatencyAnomalies:             latencyAnomalies,
-		SnoozeTotal:                  snoozeTotal,
-		CompletionBatchItems:         completionBatchItems,
-		CompletionFlushDuration:      completionFlushDuration,
-		CompletionBatchSplits:        completionBatchSplits,
-		TriggerAdmissionGuard:        triggerAdmissionGuard,
-		TriggerDependencyGate:        triggerDependencyGate,
-		WorkflowDependencyWaits:      workflowDependencyWaits,
-		WorkflowStepWaitDuration:     workflowStepWaitDuration,
-		WorkflowStalledRuns:          workflowStalledRuns,
-		PoolRunningWorkers:           poolRunning,
-		PoolWaitingTasks:             poolWaiting,
-		PoolSubmittedTasks:           poolSubmitted,
-		PoolCompletedTasks:           poolCompleted,
-		PoolSuccessfulTasks:          poolSuccessful,
-		PoolFailedTasks:              poolFailed,
-		PoolDroppedTasks:             poolDropped,
-		ShutdownTotal:                shutdownTotal,
-		DLQDepth:                     dlqDepth,
-		QueueDepthPerJob:             queueDepthPerJob,
-		NotificationDeliveryFailures: notifDeliveryFailures,
-		DBBackpressureShed:           dbBackpressureShed,
-		DBAdmissionWait:              dbAdmissionWait,
-		DBAdmissionQueueDepth:        dbAdmissionQueueDepth,
-		HTTPRequestDuration:          httpRequestDuration,
-		HTTPInflightRequests:         httpInflightRequests,
-		PprofRequests:                pprofRequests,
-		WebhookBacklogDepth:          webhookBacklogDepth,
-		ClickHouseExporterPending:    clickhouseExporterPending,
-		RunDuration:                  runDuration,
-		RunEndToEnd:                  runEndToEnd,
-		JobDuration:                  jobDuration,
-		QueueLag:                     queueLag,
-		CronDrift:                    cronDrift,
-		ClickHouseDroppedRecords:     clickhouseDroppedRecords,
-		ClickHouseFlushFailures:      clickhouseFlushFailures,
-		NotificationDeliveriesTotal:  notificationDeliveriesTotal,
-		LogDrainEventsTotal:          logDrainEventsTotal,
-		AuditEventsEmitted:           auditEventsEmitted,
-		AuditEventsDropped:           auditEventsDropped,
-		AuditEventsTruncated:         auditEventsTruncated,
-		AuditDetailsRedacted:         auditDetailsRedacted,
-		AuditEventsDeadlettered:      auditEventsDeadlettered,
-		AuditReclaimerSuccess:        auditReclaimerSuccess,
-		AuditReclaimerFailed:         auditReclaimerFailed,
-		AuditReclaimerAbandoned:      auditReclaimerAbandoned,
-		AuditDeadletterAged:          auditDeadletterAged,
-		AuditRetentionDeleted:        auditRetentionDeleted,
-		AuditSIEMDropped:             auditSIEMDropped,
-		AuditSIEMForwarded:           auditSIEMForwarded,
-		AuditSIEMFailed:              auditSIEMFailed,
-		AuditSIEMCircuitOpen:         auditSIEMCircuitOpen,
-		AuditSIEMBatchSize:           auditSIEMBatchSize,
-		AuditSIEMBreakerState:        auditSIEMBreakerState,
-		AuditEventsBackpressure:      auditEventsBackpressure,
-		AuditDrainerQueueDepth:       auditDrainerQueueDepth,
-		AuditDrainerQueueCapacity:    auditDrainerQueueCapacity,
-		AuditEventsExportCapped:      auditEventsExportCapped,
-		AuditChainVerifyTotal:        auditChainVerifyTotal,
-		AuditChainVerifyFailed:       auditChainVerifyFailed,
-		AuditRetryAttempts:           auditRetryAttempts,
-		AuditDMLRestrictionStatus:    auditDMLRestrictionStatus,
+		RunTransitions:              runTransitions,
+		DequeueDuration:             dequeueDuration,
+		DispatchErrors:              dispatchErrors,
+		ReaperOperations:            reaperOperations,
+		ReaperRecordsDeleted:        reaperRecordsDeleted,
+		CronTriggers:                cronTriggers,
+		PollerRunsQueued:            pollerRunsQueued,
+		WorkflowTriggers:            workflowTriggers,
+		QueueDepth:                  queueDepth,
+		ExecutionTraceDispatch:      executionTraceDispatch,
+		ExecutionTraceQueueWait:     executionTraceQueueWait,
+		WebhookDeliveriesTotal:      webhookDeliveriesTotal,
+		WebhookDeliveryDuration:     webhookDeliveryDuration,
+		WebhookDeliveryAttempts:     webhookDeliveryAttempts,
+		WebhookRetryAttempts:        webhookRetryAttempts,
+		WebhookBreakerEndpoints:     webhookBreakerEndpoints,
+		WebhookPayloadBytes:         webhookPayloadBytes,
+		EventTriggersCreated:        eventTriggersCreated,
+		EventTriggersReceived:       eventTriggersReceived,
+		EventTriggersTimedOut:       eventTriggersTimedOut,
+		EventTriggerWaitDuration:    eventTriggerWaitDuration,
+		ChildCancellationsTotal:     childCancellationsTotal,
+		LatencyAnomalies:            latencyAnomalies,
+		SnoozeTotal:                 snoozeTotal,
+		CompletionBatchItems:        completionBatchItems,
+		CompletionFlushDuration:     completionFlushDuration,
+		CompletionBatchSplits:       completionBatchSplits,
+		TriggerAdmissionGuard:       triggerAdmissionGuard,
+		TriggerDependencyGate:       triggerDependencyGate,
+		WorkflowDependencyWaits:     workflowDependencyWaits,
+		WorkflowStepWaitDuration:    workflowStepWaitDuration,
+		WorkflowStalledRuns:         workflowStalledRuns,
+		PoolRunningWorkers:          poolRunning,
+		PoolWaitingTasks:            poolWaiting,
+		PoolSubmittedTasks:          poolSubmitted,
+		PoolCompletedTasks:          poolCompleted,
+		PoolSuccessfulTasks:         poolSuccessful,
+		PoolFailedTasks:             poolFailed,
+		PoolDroppedTasks:            poolDropped,
+		ShutdownTotal:               shutdownTotal,
+		DLQDepth:                    dlqDepth,
+		QueueDepthPerJob:            queueDepthPerJob,
+		DBBackpressureShed:          dbBackpressureShed,
+		DBAdmissionWait:             dbAdmissionWait,
+		DBAdmissionQueueDepth:       dbAdmissionQueueDepth,
+		HTTPRequestDuration:         httpRequestDuration,
+		HTTPInflightRequests:        httpInflightRequests,
+		PprofRequests:               pprofRequests,
+		WebhookBacklogDepth:         webhookBacklogDepth,
+		ClickHouseExporterPending:   clickhouseExporterPending,
+		RunDuration:                 runDuration,
+		RunEndToEnd:                 runEndToEnd,
+		JobDuration:                 jobDuration,
+		QueueLag:                    queueLag,
+		CronDrift:                   cronDrift,
+		ClickHouseDroppedRecords:    clickhouseDroppedRecords,
+		ClickHouseFlushFailures:     clickhouseFlushFailures,
+		NotificationDeliveriesTotal: notificationDeliveriesTotal,
+		LogDrainEventsTotal:         logDrainEventsTotal,
+		AuditEventsEmitted:          auditEventsEmitted,
+		AuditEventsDropped:          auditEventsDropped,
+		AuditEventsTruncated:        auditEventsTruncated,
+		AuditDetailsRedacted:        auditDetailsRedacted,
+		AuditEventsDeadlettered:     auditEventsDeadlettered,
+		AuditReclaimerSuccess:       auditReclaimerSuccess,
+		AuditReclaimerFailed:        auditReclaimerFailed,
+		AuditReclaimerAbandoned:     auditReclaimerAbandoned,
+		AuditDeadletterAged:         auditDeadletterAged,
+		AuditRetentionDeleted:       auditRetentionDeleted,
+		AuditSIEMDropped:            auditSIEMDropped,
+		AuditSIEMForwarded:          auditSIEMForwarded,
+		AuditSIEMFailed:             auditSIEMFailed,
+		AuditSIEMCircuitOpen:        auditSIEMCircuitOpen,
+		AuditSIEMBatchSize:          auditSIEMBatchSize,
+		AuditSIEMBreakerState:       auditSIEMBreakerState,
+		AuditEventsBackpressure:     auditEventsBackpressure,
+		AuditDrainerQueueDepth:      auditDrainerQueueDepth,
+		AuditDrainerQueueCapacity:   auditDrainerQueueCapacity,
+		AuditEventsExportCapped:     auditEventsExportCapped,
+		AuditChainVerifyTotal:       auditChainVerifyTotal,
+		AuditChainVerifyFailed:      auditChainVerifyFailed,
+		AuditRetryAttempts:          auditRetryAttempts,
+		AuditDMLRestrictionStatus:   auditDMLRestrictionStatus,
 	}
 	return m, nil
 }

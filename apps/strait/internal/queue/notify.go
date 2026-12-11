@@ -64,6 +64,8 @@ type QueueNotifier struct {
 	// disconnected longer than the configured threshold, this channel is
 	// closed; workers that select on it can shorten their poll interval.
 	degradedCh chan struct{}
+	// degradedAt is when the open degraded episode began. degradedMu guards it.
+	degradedAt time.Time
 	// Degraded reset guard so we don't re-create the channel after every
 	// transient hiccup.
 	degradedOnce atomic.Bool
@@ -157,12 +159,17 @@ func (n *QueueNotifier) MarkDegradedForTest() { n.markDegraded() }
 
 // DegradedReset replaces the degraded channel with a fresh one after a
 // successful reconnect. Safe to call concurrently; reuses the same field.
+//
+//nolint:contextcheck,nolintlint // the episode histogram belongs to no request
 func (n *QueueNotifier) DegradedReset() {
 	n.degradedMu.Lock()
 	defer n.degradedMu.Unlock()
 	if n.degradedOnce.Load() {
 		n.degradedCh = make(chan struct{})
 		n.degradedOnce.Store(false)
+		if n.metrics != nil {
+			n.metrics.NotifyDegradedDurationSeconds.Record(context.Background(), time.Since(n.degradedAt).Seconds())
+		}
 	}
 }
 
@@ -253,6 +260,7 @@ func (n *QueueNotifier) markDegraded() {
 	n.degradedMu.Lock()
 	defer n.degradedMu.Unlock()
 	if n.degradedOnce.CompareAndSwap(false, true) {
+		n.degradedAt = time.Now()
 		close(n.degradedCh)
 	}
 }
