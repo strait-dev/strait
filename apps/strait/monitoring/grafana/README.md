@@ -9,7 +9,7 @@ Dashboard JSON files in this directory are the checked-in source. Provisioning f
 Dashboards:
 
 - `service-overview.json` - top-level health, latency, queue, API, and dependency posture
-- `api-ingress.json` - HTTP ingress latency, route rate, inflight load, and error-class volume
+- `api-ingress.json` - HTTP ingress latency, request rate by status, inflight load, and error volume
 - `queue-health.json` - queue depth, lag, claim latency, lost runs, backpressure, and DLQ age
 - `worker-execution.json` - worker pool, dispatch, retry, payload, response, and gRPC worker-plane health
 - `scheduler-workflows.json` - scheduler loops, cron drift, workflow progress, durable waits, and compensation

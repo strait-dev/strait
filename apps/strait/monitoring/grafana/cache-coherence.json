@@ -94,8 +94,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(strait_redis_command_duration_seconds_bucket[$interval])))",
-            "legendFormat": "{{operation}}",
+            "expr": "histogram_quantile(0.95, sum by (le, command) (rate(strait_redis_command_duration_seconds_bucket[$interval])))",
+            "legendFormat": "{{command}}",
             "datasource": { "type": "prometheus", "uid": "${datasource}" }
           }
         ],

@@ -113,8 +113,8 @@
           },
           {
             "refId": "B",
-            "expr": "sum by (queue) (strait_queue_concurrency_utilization)",
-            "legendFormat": "{{queue}} utilization",
+            "expr": "max(strait_queue_concurrency_utilization)",
+            "legendFormat": "utilization",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -144,8 +144,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "histogram_quantile(0.95, sum by (le, route) (rate(strait_http_request_duration_seconds_bucket[$interval])))",
-            "legendFormat": "p95 {{route}}",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(strait_http_request_duration_seconds_bucket[$interval])))",
+            "legendFormat": "p95",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

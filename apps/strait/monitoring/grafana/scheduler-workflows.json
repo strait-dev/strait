@@ -104,8 +104,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "histogram_quantile(0.95, sum by (le, job) (rate(strait_scheduler_cron_drift_seconds_bucket[$interval])))",
-            "legendFormat": "drift {{job}}",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(strait_scheduler_cron_drift_seconds_bucket[$interval])))",
+            "legendFormat": "drift p95",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -113,8 +113,8 @@
           },
           {
             "refId": "B",
-            "expr": "sum by (outcome) (rate(strait_scheduler_cron_triggers_total[$interval]))",
-            "legendFormat": "cron {{outcome}}",
+            "expr": "sum by (status) (rate(strait_scheduler_cron_triggers_total[$interval]))",
+            "legendFormat": "cron {{status}}",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -122,8 +122,8 @@
           },
           {
             "refId": "C",
-            "expr": "sum by (source) (rate(strait_scheduler_poller_runs_queued_total[$interval]))",
-            "legendFormat": "queued {{source}}",
+            "expr": "sum(rate(strait_scheduler_poller_runs_queued_total[$interval]))",
+            "legendFormat": "queued",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -229,8 +229,8 @@
           },
           {
             "refId": "D",
-            "expr": "sum by (reason) (rate(strait_workflow_stalled_runs_total[$interval]))",
-            "legendFormat": "stalled {{reason}}",
+            "expr": "sum(rate(strait_workflow_stalled_runs_total[$interval]))",
+            "legendFormat": "stalled",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

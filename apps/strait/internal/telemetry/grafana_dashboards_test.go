@@ -243,9 +243,10 @@ type grafanaDashboardDoc struct {
 			Title      string            `json:"title"`
 			Datasource grafanaDatasource `json:"datasource"`
 			Targets    []struct {
-				RefID      string            `json:"refId"`
-				Expr       string            `json:"expr"`
-				Datasource grafanaDatasource `json:"datasource"`
+				RefID        string            `json:"refId"`
+				Expr         string            `json:"expr"`
+				LegendFormat string            `json:"legendFormat"`
+				Datasource   grafanaDatasource `json:"datasource"`
 			} `json:"targets"`
 		} `json:"panels"`
 	} `json:"dashboard"`

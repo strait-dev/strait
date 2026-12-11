@@ -6,9 +6,11 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -68,6 +70,15 @@ func TestExportedMetricNames(t *testing.T) {
 			for _, name := range queriedMetricRE.FindAllString(query.expr, -1) {
 				assert.True(t, scraped(exported, name), "%s queries %s, which no instrument exports", query.source, name)
 			}
+		}
+	})
+
+	t.Run("OBS-057 every label a rule or dashboard uses is on the metric", func(t *testing.T) {
+		emitted := emittedMetricLabels(t, declared)
+		for _, use := range monitoringLabelUses(t) {
+			assert.True(t, hasLabel(emitted, use.metric, use.label),
+				"%s uses label %q of %s, which carries %v", use.source, use.label, use.metric,
+				slices.Sorted(maps.Keys(emitted[familyOf(emitted, use.metric)])))
 		}
 	})
 }

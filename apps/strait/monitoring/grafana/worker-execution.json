@@ -42,8 +42,8 @@
           },
           {
             "refId": "C",
-            "expr": "sum by (mode) (strait_worker_pool_running)",
-            "legendFormat": "running {{mode}}",
+            "expr": "sum(strait_worker_pool_running)",
+            "legendFormat": "running",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -82,8 +82,8 @@
           },
           {
             "refId": "B",
-            "expr": "histogram_quantile(0.95, sum by (le, mode) (rate(strait_dispatch_duration_seconds_bucket[$interval])))",
-            "legendFormat": "legacy p95 {{mode}}",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(strait_dispatch_duration_seconds_bucket[$interval])))",
+            "legendFormat": "legacy p95",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -153,8 +153,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (queue) (strait_grpc_worker_streams_open)",
-            "legendFormat": "open {{queue}}",
+            "expr": "sum by (queue_kind) (strait_grpc_worker_streams_open)",
+            "legendFormat": "open {{queue_kind}}",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
