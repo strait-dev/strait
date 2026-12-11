@@ -52,6 +52,8 @@ func (r readScopeStore) ListActiveWorkflowVersionsScoped(ctx context.Context, sc
 // TestDB004_WorkflowChildReadsCarryTheParentsProject covers DB-004 for the reads under a workflow or
 // a workflow run: an internal caller that names no project still reads steps, versions and step runs
 // inside the project of the parent row it checked.
+//
+//nolint:tparallel // the cases share one recorder of scopes.
 func TestDB004_WorkflowChildReadsCarryTheParentsProject(t *testing.T) {
 	t.Parallel()
 
@@ -118,10 +120,9 @@ func TestDB004_WorkflowChildReadsCarryTheParentsProject(t *testing.T) {
 			return err
 		}},
 	}
+	//nolint:paralleltest // the cases share one recorder of scopes.
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
 			before := len(recorded.all())
 			require.NoError(t, tc.call())
 			got := recorded.all()[before:]

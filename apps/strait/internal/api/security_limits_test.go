@@ -23,6 +23,8 @@ import (
 
 // TestSecurityOversizeBodies sends a body one byte over the limit to every
 // route that takes one.
+//
+//nolint:tparallel // counts the writes on the store the server shares.
 func TestSecurityOversizeBodies(t *testing.T) {
 	t.Parallel()
 
@@ -30,9 +32,8 @@ func TestSecurityOversizeBodies(t *testing.T) {
 	limit := int(srv.maxRequestBodySize)
 	require.Positive(t, limit)
 
+	//nolint:paralleltest // counts the writes on the store the server shares.
 	t.Run("SEC-076 a body over the limit is refused with 413 on every write route and writes nothing", func(t *testing.T) {
-		t.Parallel()
-
 		bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
 		pad := `{"padding":"` + strings.Repeat("a", limit) + `"}`
 		require.Greater(t, len(pad), limit)
@@ -56,9 +57,8 @@ func TestSecurityOversizeBodies(t *testing.T) {
 		assert.Greater(t, checked, 50, "the sweep must reach the write routes")
 	})
 
+	//nolint:paralleltest // counts the writes on the store the server shares.
 	t.Run("SEC-076 a body at the limit is read in full, and a chunked body is cut at the limit", func(t *testing.T) {
-		t.Parallel()
-
 		const chunk = 64 * 1024
 		var sent atomic.Int64
 		body := readerFunc(func(p []byte) (int, error) {
@@ -383,14 +383,15 @@ var secListUnconfigured = map[string]string{
 
 // TestSecurityListLimits asks every list route for far more rows than the
 // cap allows.
+//
+//nolint:tparallel // the cases read the calls of the store the server shares.
 func TestSecurityListLimits(t *testing.T) {
 	t.Parallel()
 
 	srv, st := newSecSweepServer(t)
 
+	//nolint:paralleltest // the cases read the calls of the store the server shares.
 	t.Run("SEC-079 limit=1e9 is clamped to the page cap on every list route", func(t *testing.T) {
-		t.Parallel()
-
 		var listRoutes []secSweepRoute
 		for _, rt := range secSweepRoutes(t, srv) {
 			if rt.Method == http.MethodGet && secSweepHasQuery(srv, rt, "limit") && !secSecretsStream(rt.Route) {
@@ -422,9 +423,8 @@ func TestSecurityListLimits(t *testing.T) {
 		}
 	})
 
+	//nolint:paralleltest // the cases read the calls of the store the server shares.
 	t.Run("SEC-079 a zero, negative, fractional, or non-numeric limit is refused", func(t *testing.T) {
-		t.Parallel()
-
 		for _, limit := range []string{"0", "-1", "-1000000000", "1.5", "1e9", "NaN", "abc", "9999999999999999999999", "%00"} {
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, secSweepRequest(http.MethodGet, "/v1/jobs?limit="+limit, secSweepOwner, ""))
@@ -433,9 +433,8 @@ func TestSecurityListLimits(t *testing.T) {
 		}
 	})
 
+	//nolint:paralleltest // the cases read the calls of the store the server shares.
 	t.Run("SEC-079 the page limit parser clamps and refuses", func(t *testing.T) {
-		t.Parallel()
-
 		limit, _, err := parsePaginationFromStrings("1000000000", "")
 		require.NoError(t, err)
 		assert.Equal(t, maxPageLimit, limit)

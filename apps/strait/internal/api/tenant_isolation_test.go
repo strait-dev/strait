@@ -809,6 +809,8 @@ func TestTenantIsolation_DeleteEnvironment_CrossProject(t *testing.T) {
 
 // TestTenantIsolation_GetResolvedVariables_CrossProject verifies that getting
 // resolved variables for an environment belonging to another project returns 404.
+//
+//nolint:tparallel // the cases share the project the store was asked for.
 func TestTenantIsolation_GetResolvedVariables_CrossProject(t *testing.T) {
 	t.Parallel()
 
@@ -831,10 +833,9 @@ func TestTenantIsolation_GetResolvedVariables_CrossProject(t *testing.T) {
 		{"cross project env", "env-a", projectB, http.StatusNotFound},
 		{"no project context (internal)", "env-a", "", http.StatusBadRequest},
 	}
+	//nolint:paralleltest // the cases share the project the store was asked for.
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
 			gotProjectID = ""
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/environments/"+tt.envID+"/variables", "", tt.projectID))

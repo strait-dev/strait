@@ -17,6 +17,8 @@ import (
 // TestBUN018_ExportReadsOnlyTheCallerProject proves the export routes pass the
 // authenticated project, never one named in the query string or a header, to
 // the store.
+//
+//nolint:tparallel // the cases share the list of projects the store was asked for.
 func TestBUN018_ExportReadsOnlyTheCallerProject(t *testing.T) {
 	t.Parallel()
 
@@ -54,14 +56,13 @@ func TestBUN018_ExportReadsOnlyTheCallerProject(t *testing.T) {
 
 	from := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	to := time.Now().UTC().Format(time.RFC3339)
+	//nolint:paralleltest // the cases share the list of projects the store was asked for.
 	for _, path := range []string{
 		"/v1/export/jobs?project_id=proj-b",
 		"/v1/export/workflows?project_id=proj-b",
 		"/v1/export/runs?project_id=proj-b&from=" + from + "&to=" + to,
 	} {
 		t.Run("BUN-018 "+path[:20], func(t *testing.T) {
-			t.Parallel()
-
 			mu.Lock()
 			seen = nil
 			mu.Unlock()

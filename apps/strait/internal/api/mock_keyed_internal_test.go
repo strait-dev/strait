@@ -11,6 +11,8 @@ import (
 
 // A table of per-mock state must not keep a finished test's mock, and with it
 // the servers and requests the mock recorded, alive until the binary exits.
+//
+//nolint:tparallel // the second step drops the mock the first one reads.
 func TestMockKeyedReleasesTheMock(t *testing.T) {
 	t.Parallel()
 
@@ -18,18 +20,16 @@ func TestMockKeyedReleasesTheMock(t *testing.T) {
 	mock := &APIStoreMock{}
 	table.set(mock, func() int { return 7 })
 
+	//nolint:paralleltest // the second step drops the mock the first one reads.
 	t.Run("MEM-001 an entry is found while its mock is alive", func(t *testing.T) {
-		t.Parallel()
-
 		fn, ok := table.get(mock)
 
 		require.True(t, ok)
 		assert.Equal(t, 7, fn())
 	})
 
+	//nolint:paralleltest // the second step drops the mock the first one reads.
 	t.Run("MEM-001 an entry goes with its mock", func(t *testing.T) {
-		t.Parallel()
-
 		mock = nil
 		require.Eventually(t, func() bool {
 			runtime.GC()

@@ -129,22 +129,6 @@ type gridServices struct {
 	orgs map[string]string
 }
 
-func (g gridServices) record(method string, names ...string) {
-	g.st.mu.Lock()
-	defer g.st.mu.Unlock()
-	g.st.calls = append(g.st.calls, secSweepCall{Method: method, Args: names})
-}
-
-func (g gridServices) ofOrg(method, orgID string) {
-	names := []string{orgID}
-	for projectID, org := range g.orgs {
-		if org == orgID {
-			names = append(names, projectID)
-		}
-	}
-	g.record(method, names...)
-}
-
 func (g gridServices) SetProjectBudget(_ context.Context, scope store.ProjectScope, b domain.CostBudget) (domain.CostBudget, error) {
 	g.record("SetProjectBudget", scope.ProjectID())
 	return b, nil
@@ -233,6 +217,22 @@ func (g gridServices) GetAnomalyConfig(_ context.Context, orgID string) (*insigh
 func (g gridServices) SetAnomalyConfig(_ context.Context, orgID string, _, _ float64, _ *int64) error {
 	g.ofOrg("SetAnomalyConfig", orgID)
 	return nil
+}
+
+func (g gridServices) record(method string, names ...string) {
+	g.st.mu.Lock()
+	defer g.st.mu.Unlock()
+	g.st.calls = append(g.st.calls, secSweepCall{Method: method, Args: names})
+}
+
+func (g gridServices) ofOrg(method, orgID string) {
+	names := []string{orgID}
+	for projectID, org := range g.orgs {
+		if org == orgID {
+			names = append(names, projectID)
+		}
+	}
+	g.record(method, names...)
 }
 
 // newGridServer answers the reads that decide who the caller is from the
@@ -460,6 +460,8 @@ func TestTenantRouteGrid(t *testing.T) {
 
 // TestTenantRouteGridRunToken holds a run token to its own run: no route of the
 // management API takes one, and no run plane route takes one for another run.
+//
+//nolint:tparallel // counts the writes on the store the server shares.
 func TestTenantRouteGridRunToken(t *testing.T) {
 	t.Parallel()
 
@@ -480,9 +482,8 @@ func TestTenantRouteGridRunToken(t *testing.T) {
 		return w.Code, len(st.mutationsSince(start))
 	}
 
+	//nolint:paralleltest // counts the writes on the store the server shares.
 	t.Run("ACC-139 a run token is refused on every management route", func(t *testing.T) {
-		t.Parallel()
-
 		routes := slices.DeleteFunc(secSweepRoutes(t, srv), func(rt secSweepRoute) bool {
 			return !strings.HasPrefix(rt.Route, "/v1/")
 		})
@@ -494,9 +495,8 @@ func TestTenantRouteGridRunToken(t *testing.T) {
 		}
 	})
 
+	//nolint:paralleltest // counts the writes on the store the server shares.
 	t.Run("ACC-139 a run token is refused on another run's routes", func(t *testing.T) {
-		t.Parallel()
-
 		routes := secRunTokenRoutes(t, srv)
 		require.Greater(t, len(routes), 15, "the grid must see the run plane")
 		for _, rt := range routes {

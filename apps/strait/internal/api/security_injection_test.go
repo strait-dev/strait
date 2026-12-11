@@ -84,6 +84,8 @@ func secInjectionPath(route, value string) string {
 // route reads text from: the path, the query string, and the body. A route
 // may refuse the input, but it must not fail with a server error the plain
 // request did not have, and no response may carry database error text.
+//
+//nolint:tparallel // the cases read the calls of the store the server shares.
 func TestSecurityInjectionPayloads(t *testing.T) {
 	t.Parallel()
 
@@ -130,9 +132,8 @@ func TestSecurityInjectionPayloads(t *testing.T) {
 		assert.Greater(t, sent, 100, "the %s sweep must reach routes", surface)
 	}
 
+	//nolint:paralleltest // the cases read the calls of the store the server shares.
 	t.Run("SEC-066 injection strings in a path value", func(t *testing.T) {
-		t.Parallel()
-
 		check(t, "path", func(rt secSweepRoute, payload string) (string, string, bool) {
 			if !strings.Contains(rt.Route, "{") {
 				return "", "", false
@@ -141,9 +142,8 @@ func TestSecurityInjectionPayloads(t *testing.T) {
 		})
 	})
 
+	//nolint:paralleltest // the cases read the calls of the store the server shares.
 	t.Run("SEC-066 injection strings in query parameters, sort, and filters", func(t *testing.T) {
-		t.Parallel()
-
 		keys := []string{"q", "search", "name", "status", "sort", "sort_by", "order", "order_by", "filter", "cursor", "limit", "cron", "tag", "type", "environment", "from", "to"}
 		check(t, "query", func(rt secSweepRoute, payload string) (string, string, bool) {
 			if rt.Method != http.MethodGet {
@@ -158,9 +158,8 @@ func TestSecurityInjectionPayloads(t *testing.T) {
 		})
 	})
 
+	//nolint:paralleltest // the cases read the calls of the store the server shares.
 	t.Run("SEC-066 injection strings in every body field", func(t *testing.T) {
-		t.Parallel()
-
 		check(t, "body", func(rt secSweepRoute, payload string) (string, string, bool) {
 			if rt.Method != http.MethodPost && rt.Method != http.MethodPut && rt.Method != http.MethodPatch {
 				return "", "", false
@@ -182,9 +181,8 @@ func TestSecurityInjectionPayloads(t *testing.T) {
 		})
 	})
 
+	//nolint:paralleltest // the cases read the calls of the store the server shares.
 	t.Run("SEC-066 a payload never becomes part of a statement name or a call the plain request did not make", func(t *testing.T) {
-		t.Parallel()
-
 		rt := secSweepRoute{Method: http.MethodGet, Route: "/v1/jobs"}
 		start := st.callCount()
 		send(rt, "/v1/jobs?sort="+url.QueryEscape(secInjectionPayloads[6]), "")
@@ -249,48 +247,42 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 		assert.Zero(t, st.callCount()-start, "a refused request must not reach the store")
 	}
 
+	//nolint:paralleltest // counts the calls on the store the server shares.
 	t.Run("SEC-067 an oversize header block is refused with 431", func(t *testing.T) {
-		t.Parallel()
-
 		raw := "GET /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth +
 			"X-Big: " + strings.Repeat("A", 2<<20) + "\r\n\r\n"
 		refused(t, raw, http.StatusRequestHeaderFieldsTooLarge)
 	})
 
+	//nolint:paralleltest // counts the calls on the store the server shares.
 	t.Run("SEC-067 a request line over the limit is refused", func(t *testing.T) {
-		t.Parallel()
-
 		raw := "GET /v1/jobs?" + strings.Repeat("a=b&", 400000) + " HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth + "\r\n"
 		refused(t, raw, http.StatusRequestHeaderFieldsTooLarge, http.StatusRequestURITooLong)
 	})
 
+	//nolint:paralleltest // counts the calls on the store the server shares.
 	t.Run("SEC-067 two different Content-Length values are refused", func(t *testing.T) {
-		t.Parallel()
-
 		raw := "POST /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth +
 			"Content-Type: application/json\r\nContent-Length: 2\r\nContent-Length: 40\r\n\r\n{}"
 		refused(t, raw, http.StatusBadRequest)
 	})
 
+	//nolint:paralleltest // counts the calls on the store the server shares.
 	t.Run("SEC-067 a non-numeric Content-Length is refused", func(t *testing.T) {
-		t.Parallel()
-
 		raw := "POST /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth +
 			"Content-Type: application/json\r\nContent-Length: 0x10\r\n\r\n{}"
 		refused(t, raw, http.StatusBadRequest)
 	})
 
+	//nolint:paralleltest // counts the calls on the store the server shares.
 	t.Run("SEC-067 an unknown transfer encoding is refused", func(t *testing.T) {
-		t.Parallel()
-
 		raw := "POST /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth +
 			"Content-Type: application/json\r\nTransfer-Encoding: xchunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n"
 		refused(t, raw, http.StatusBadRequest, http.StatusNotImplemented)
 	})
 
+	//nolint:paralleltest // counts the calls on the store the server shares.
 	t.Run("SEC-067 Content-Length with Transfer-Encoding is framed by the chunks, as RFC 9112 requires", func(t *testing.T) {
-		t.Parallel()
-
 		// A front end that frames by Content-Length would read the trailing
 		// bytes as the body of the POST. The server must frame by the chunks,
 		// so the POST ends at the zero chunk and its body is empty: the
@@ -306,25 +298,22 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 		assert.Empty(t, st.mutationsSince(start))
 	})
 
+	//nolint:paralleltest // counts the calls on the store the server shares.
 	t.Run("SEC-067 a NUL byte or a bare CR in a header value is refused", func(t *testing.T) {
-		t.Parallel()
-
 		for _, value := range []string{"a\x00b", "a\rb"} {
 			raw := "GET /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth + "X-Custom: " + value + "\r\n\r\n"
 			refused(t, raw, http.StatusBadRequest)
 		}
 	})
 
+	//nolint:paralleltest // counts the calls on the store the server shares.
 	t.Run("SEC-067 a space before the colon in a header name is refused", func(t *testing.T) {
-		t.Parallel()
-
 		raw := "GET /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth + "X-Custom : a\r\n\r\n"
 		refused(t, raw, http.StatusBadRequest)
 	})
 
+	//nolint:paralleltest // counts the calls on the store the server shares.
 	t.Run("SEC-067 a missing Host header on HTTP/1.1 is refused", func(t *testing.T) {
-		t.Parallel()
-
 		raw := "GET /v1/jobs HTTP/1.1\r\n" + secProtocolAuth + "\r\n"
 		refused(t, raw, http.StatusBadRequest)
 	})

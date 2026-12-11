@@ -378,6 +378,7 @@ func TestTRIG068_EventsDuringAnOutageAreRetryable(t *testing.T) {
 	})
 }
 
+//nolint:tparallel // each step changes the subscriptions the next one reads.
 func TestTRIG078_SubscriptionToggleTakesEffectOnTheNextEvent(t *testing.T) {
 	t.Parallel()
 
@@ -391,37 +392,32 @@ func TestTRIG078_SubscriptionToggleTakesEffectOnTheNextEvent(t *testing.T) {
 		return trigDispatched(t, w)
 	}
 
+	//nolint:paralleltest // each step changes the subscriptions the next one reads.
 	t.Run("TRIG-078 an enabled subscription starts a run", func(t *testing.T) {
-		t.Parallel()
-
 		es.setSubs(trigJobSub("sub-1", "job-1", true, ""))
 		assert.Equal(t, 1, send(1))
 	})
 
+	//nolint:paralleltest // each step changes the subscriptions the next one reads.
 	t.Run("TRIG-078 a disabled subscription does not fire", func(t *testing.T) {
-		t.Parallel()
-
 		es.setSubs(trigJobSub("sub-1", "job-1", false, ""))
 		assert.Zero(t, send(2))
 	})
 
+	//nolint:paralleltest // each step changes the subscriptions the next one reads.
 	t.Run("TRIG-078 re-enabling it fires again", func(t *testing.T) {
-		t.Parallel()
-
 		es.setSubs(trigJobSub("sub-1", "job-1", true, ""))
 		assert.Equal(t, 1, send(3))
 	})
 
+	//nolint:paralleltest // each step changes the subscriptions the next one reads.
 	t.Run("TRIG-078 a deleted subscription does not fire", func(t *testing.T) {
-		t.Parallel()
-
 		es.setSubs()
 		assert.Zero(t, send(4))
 	})
 
+	//nolint:paralleltest // each step changes the subscriptions the next one reads.
 	t.Run("TRIG-078 only the enabled subscription fires when one of two is disabled", func(t *testing.T) {
-		t.Parallel()
-
 		es.mu.Lock()
 		es.jobs["job-2"] = &domain.Job{ID: "job-2", ProjectID: "proj-1", Enabled: true, Version: 1, VersionID: "jv-1"}
 		es.mu.Unlock()
