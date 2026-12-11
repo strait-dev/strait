@@ -313,16 +313,54 @@ func (q *Queries) getCostTrendsMaterialized(ctx context.Context, projectID strin
 	return points, rows.Err()
 }
 
-// GetTopCosts returns top-cost entities. The cost events do not carry
-// per-job cost attribution, so this returns an empty list until that is wired.
-func (q *Queries) GetTopCostsScoped(ctx context.Context, scope ProjectScope, _, _ time.Time, _ int) ([]TopCostItem, error) {
-	_, span := otel.Tracer("strait").Start(ctx, "store.GetTopCostsScoped")
+// GetTopCostsScoped ranks the project's jobs by what their runs were charged in
+// [from, to). Cost a run reported about itself is not part of it, and a
+// soft-deleted project reports none.
+func (q *Queries) GetTopCostsScoped(ctx context.Context, scope ProjectScope, from, to time.Time, limit int) ([]TopCostItem, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetTopCostsScoped")
 	defer span.End()
 
-	if _, _, err := bindScope(scope); err != nil {
+	projectID, _, err := bindScope(scope)
+	if err != nil {
 		return nil, fmt.Errorf("get top costs: %w", err)
 	}
-	return []TopCostItem{}, nil
+	items := make([]TopCostItem, 0)
+	live, err := q.getProjectIsLive(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("get top costs: %w", err)
+	}
+	if !live {
+		return items, nil
+	}
+
+	query := `
+		SELECT e.job_id,
+		       COALESCE(j.slug, e.job_id::text),
+		       SUM(e.compute_cost_microusd)::bigint AS cost,
+		       COUNT(DISTINCT e.run_id) AS run_count
+		FROM billing_cost_events e
+		LEFT JOIN jobs j ON j.id = e.job_id AND j.project_id = e.project_id
+		WHERE e.project_id = $1 AND e.created_at >= $2 AND e.created_at < $3
+		  AND e.dispatch_mode <> $4 AND e.job_id IS NOT NULL
+		GROUP BY e.job_id, j.slug
+		ORDER BY cost DESC, run_count DESC, e.job_id
+		LIMIT $5`
+	rows, err := q.db.Query(ctx, query, projectID, from, to, domain.CostExecutionModeReported, limit)
+	if err != nil {
+		return nil, fmt.Errorf("get top costs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		item := TopCostItem{ItemType: "job"}
+		if err := rows.Scan(&item.ID, &item.Name, &item.CostMicrousd, &item.RunCount); err != nil {
+			return nil, fmt.Errorf("get top costs scan: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("get top costs rows: %w", err)
+	}
+	return items, nil
 }
 
 // AggregateCostStatsHourly materializes cost data for a given hour into cost_stats_hourly.
@@ -371,14 +409,64 @@ type CostOutlier struct {
 	DeviationsAbove float64 `json:"deviations_above_avg"`
 }
 
-// GetCostOutliers finds runs whose total cost exceeds the per-job average by
-// more than threshold standard deviations within the given time range.
-func (q *Queries) GetCostOutliersScoped(ctx context.Context, scope ProjectScope, _, _ time.Time, _ float64) ([]CostOutlier, error) {
-	_, span := otel.Tracer("strait").Start(ctx, "store.GetCostOutliersScoped")
+// maxCostOutliers bounds one outlier report.
+const maxCostOutliers = 100
+
+// GetCostOutliersScoped finds the project's runs charged more than threshold
+// standard deviations above the average of their job's runs in [from, to). A job
+// whose runs all cost the same has no outlier. Cost a run reported about itself
+// is not part of it, and a soft-deleted project reports none.
+func (q *Queries) GetCostOutliersScoped(ctx context.Context, scope ProjectScope, from, to time.Time, threshold float64) ([]CostOutlier, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostOutliersScoped")
 	defer span.End()
 
-	if _, _, err := bindScope(scope); err != nil {
+	projectID, _, err := bindScope(scope)
+	if err != nil {
 		return nil, fmt.Errorf("get cost outliers: %w", err)
 	}
-	return []CostOutlier{}, nil
+	outliers := make([]CostOutlier, 0)
+	live, err := q.getProjectIsLive(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("get cost outliers: %w", err)
+	}
+	if !live {
+		return outliers, nil
+	}
+
+	query := `
+		WITH run_costs AS (
+			SELECT run_id, job_id, SUM(compute_cost_microusd)::bigint AS cost
+			FROM billing_cost_events
+			WHERE project_id = $1 AND created_at >= $2 AND created_at < $3
+			  AND dispatch_mode <> $4 AND run_id IS NOT NULL AND job_id IS NOT NULL
+			GROUP BY run_id, job_id
+		), job_costs AS (
+			SELECT job_id, AVG(cost)::float8 AS avg_cost, STDDEV_POP(cost)::float8 AS stddev_cost
+			FROM run_costs
+			GROUP BY job_id
+			HAVING STDDEV_POP(cost) > 0
+		)
+		SELECT r.run_id, r.job_id, r.cost, s.avg_cost, s.stddev_cost,
+		       (r.cost - s.avg_cost) / s.stddev_cost AS deviations
+		FROM run_costs r
+		JOIN job_costs s ON s.job_id = r.job_id
+		WHERE r.cost > s.avg_cost + $5::float8 * s.stddev_cost
+		ORDER BY deviations DESC, r.run_id
+		LIMIT $6`
+	rows, err := q.db.Query(ctx, query, projectID, from, to, domain.CostExecutionModeReported, threshold, maxCostOutliers)
+	if err != nil {
+		return nil, fmt.Errorf("get cost outliers: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var o CostOutlier
+		if err := rows.Scan(&o.RunID, &o.JobID, &o.CostMicrousd, &o.AvgCostMicrousd, &o.StddevMicrousd, &o.DeviationsAbove); err != nil {
+			return nil, fmt.Errorf("get cost outliers scan: %w", err)
+		}
+		outliers = append(outliers, o)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("get cost outliers rows: %w", err)
+	}
+	return outliers, nil
 }
