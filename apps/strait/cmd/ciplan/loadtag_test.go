@@ -2,10 +2,13 @@ package main
 
 import (
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,5 +69,32 @@ func TestTheLoadFrameworkTestsRunInCI(t *testing.T) {
 		t.Parallel()
 		affected := moduleGraph(t).affected([]string{"apps/strait/internal/loadtest/chaos_verdict_test.go"})
 		assert.Contains(t, affected, ciplanPkg)
+	})
+}
+
+// The Vegeta suite reaches its database through testutil, which builds only with
+// the integration tag, so each of its files asks for both tags: vet and lint with
+// loadtest alone then skip the suite instead of failing to build it.
+func TestTheVegetaSuiteBuildsOnlyWithBothTags(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("../../test/loadtest/*_test.go")
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+
+	t.Run("TOOL-190 every Vegeta suite file needs the loadtest and integration tags", func(t *testing.T) {
+		t.Parallel()
+		with := func(tags ...string) func(string) bool {
+			return func(tag string) bool { return slices.Contains(tags, tag) }
+		}
+		for _, path := range files {
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			line, _, _ := strings.Cut(string(data), "\n")
+			expr, err := constraint.Parse(line)
+			require.NoError(t, err, path)
+			assert.True(t, expr.Eval(with("loadtest", "integration")), path)
+			assert.False(t, expr.Eval(with("loadtest")), path)
+			assert.False(t, expr.Eval(with("integration")), path)
+		}
 	})
 }
