@@ -26,7 +26,7 @@ func TestSanitizeIdempotencyHeaders_StripsUnsafe(t *testing.T) {
 
 	// Safe headers preserved.
 	require.Equal(t, "application/json", out.Get("Content-Type"))
-	require.Equal(t, "abc", out.Get("X-Request-Id"))
+	require.Equal(t, "abc", out.Get("X-Request-ID"))
 
 	// Unsafe headers stripped.
 	for _, k := range []string{

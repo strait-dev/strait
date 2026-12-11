@@ -38,7 +38,7 @@ func TestSignWebhookRequest_GoldenHeaders(t *testing.T) {
 	wantBodySig := hex.EncodeToString(bodyMac.Sum(nil))
 
 	assert.Equal(t, timestamp, req.Header.Get("X-Strait-Timestamp"))
-	assert.Equal(t, deliveryID, req.Header.Get("X-Strait-Delivery-ID"))
+	assert.Equal(t, deliveryID, req.Header.Get("X-Strait-Delivery-Id"))
 	assert.Equal(t, "v1="+wantSig, req.Header.Get("X-Strait-Signature"))
 	assert.Equal(t, "sha256="+wantBodySig, req.Header.Get("X-Strait-Signature-256"))
 	assert.NotEqual(t, wantSig, wantBodySig, "timestamped and body-only signatures must differ")
