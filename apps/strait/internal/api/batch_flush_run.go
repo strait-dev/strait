@@ -7,8 +7,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
-
-	"github.com/google/uuid"
+	"strait/internal/runs"
 )
 
 const triggerJobRoute = "POST /v1/jobs/{jobID}/trigger"
@@ -21,37 +20,24 @@ type batchFlushRunRequest struct {
 	now   time.Time
 }
 
-func newBatchFlushRun(ctx context.Context, request batchFlushRunRequest) *domain.JobRun {
+func (s *Server) newBatchFlushRun(ctx context.Context, request batchFlushRunRequest) *domain.JobRun {
 	batchPayload, _ := batchFlushPayload(request.items)
-	expiresAt := request.now.Add(time.Duration(request.job.TimeoutSecs)*time.Second + 60*time.Second)
-	metadata := sentryRunMetadata(ctx, triggerJobRoute, nil)
-	metadata = applyRunTraceHeaderMetadata(
-		metadata,
-		request.input.Traceparent,
-		request.input.Tracestate,
-		request.input.SentryTrace,
-		request.input.Baggage,
-	)
+	input := request.input
+	metadata := applyRunTraceHeaderMetadata(sentryRunMetadata(ctx, triggerJobRoute, nil),
+		input.Traceparent, input.Tracestate, input.SentryTrace, input.Baggage)
 
-	run := &domain.JobRun{
-		ID:            uuid.Must(uuid.NewV7()).String(),
-		JobID:         request.job.ID,
-		ProjectID:     request.job.ProjectID,
-		Status:        domain.RunStateQueued,
-		Attempt:       1,
-		Payload:       batchPayload,
-		TriggeredBy:   "batch",
-		Priority:      request.req.Priority,
-		JobVersion:    request.job.Version,
-		JobVersionID:  request.job.VersionID,
-		ExpiresAt:     &expiresAt,
-		CreatedBy:     actorFromContext(ctx),
-		ExecutionMode: request.job.ExecutionMode,
-		QueueName:     request.job.Queue,
-		IsRollback:    false,
-		Metadata:      metadata,
-	}
-	return run
+	return runs.NewRun(request.job, runs.Spec{
+		Run: domain.JobRun{
+			Payload:     batchPayload,
+			TriggeredBy: "batch",
+			Priority:    request.req.Priority,
+			CreatedBy:   actorFromContext(ctx),
+			Metadata:    metadata,
+		},
+		JobDefaults: true,
+		DefaultTTL:  s.defaultRunTTL(),
+		Now:         request.now,
+	})
 }
 
 func batchFlushPayload(items []domain.BatchBufferItem) (json.RawMessage, error) {

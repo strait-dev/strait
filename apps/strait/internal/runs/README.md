@@ -6,6 +6,12 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
 
 ## Interface
 
+- `NewRun(job, Spec)` builds a run: identity, version, queue and execution mode from the job, and
+  `scheduled` or `queued` by the run's time. `Spec.JobDefaults` adds the job's tags and default run
+  metadata under the run's own and a start deadline (`StartDeadline`: the caller's TTL, the job's,
+  `DEFAULT_RUN_TTL_SECS`, then the attempt timeout plus a minute). Trigger, bulk trigger, event
+  dispatch, replay, batch flush in the API and `Chain` set it. A spawned or continued run and a
+  manual compensation run do not, so they never expire in the queue.
 - `Triggerer.Trigger(ctx, TriggerRequest)` creates the run or returns the one that already holds its
   idempotency key (`TriggerResult.Existing`). `TriggerRequest.Run.Status` decides the path: `waiting` is stored
   without the queue, anything else is enqueued.
@@ -50,6 +56,8 @@ A caller must know:
   which makes two projects wait for each other and changes nothing else.
 - `Trigger` checks no counted limit. A caller that creates a run when asked wraps it in
   `Admission.Guard` and passes the guard's transaction on as `TriggerRequest.Tx`.
+- An event's run (`domain.TriggerEvent`) pairs with its job's upstream runs by
+  `dependency_key` alone: its idempotency key names the event, which no upstream run shares.
 - `Chain` does not wait for job dependencies and applies no payload schema or buffering window.
 - `Chain` claims a chained workflow's key before the engine starts it. A start that fails leaves a
   claim that names no run, and the next start of the same end takes it over. The chain relay

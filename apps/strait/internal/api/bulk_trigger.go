@@ -14,6 +14,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const bulkTriggerJobRoute = "POST /v1/jobs/{jobID}/trigger/bulk"
+
 type BulkTriggerRequest struct {
 	Items []BulkTriggerItem `json:"items" validate:"required,min=1"`
 }

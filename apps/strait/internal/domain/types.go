@@ -8,6 +8,7 @@ import (
 const (
 	TriggerManual        = "manual"
 	TriggerCron          = "cron"
+	TriggerEvent         = "event"
 	TriggerSpawn         = "spawn"
 	TriggerWorkflow      = "workflow"
 	TriggerRetry         = "retry"

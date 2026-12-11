@@ -443,17 +443,7 @@ func (s *Server) dispatchEventToJob(ctx context.Context, d *eventDispatch, outco
 		return eventDispatchError(d, outcome, "lookup_failed", err)
 	}
 
-	run := &domain.JobRun{
-		JobID:          job.ID,
-		ProjectID:      d.source.ProjectID,
-		Attempt:        1,
-		Payload:        d.event.Payload,
-		TriggeredBy:    "event",
-		CreatedBy:      "event_subscription:" + outcome.SubscriptionID,
-		JobVersion:     job.Version,
-		JobVersionID:   job.VersionID,
-		IdempotencyKey: eventDispatchKey(d.event.ID, outcome.SubscriptionID),
-	}
+	run := s.newEventRun(d, job, outcome.SubscriptionID)
 	var result runs.TriggerResult
 	err = s.inSavepoint(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
 		return s.withTriggerLimitGuard(txCtx, job, projectQuota, func(guardCtx context.Context, guardTx store.DBTX) error {
@@ -461,8 +451,15 @@ func (s *Server) dispatchEventToJob(ctx context.Context, d *eventDispatch, outco
 			if guardTx == nil {
 				guardTx = tx
 			}
+			if _, err := s.holdForDependencies(guardCtx, run); err != nil {
+				return err
+			}
 			var err error
-			result, err = s.runTriggerer().Trigger(guardCtx, runs.TriggerRequest{Run: run, Tx: guardTx})
+			result, err = s.runTriggerer().Trigger(guardCtx, runs.TriggerRequest{
+				Run:   run,
+				Tx:    guardTx,
+				Admit: s.admitWaitingRun(run),
+			})
 			return err
 		})
 	})
@@ -477,6 +474,25 @@ func (s *Server) dispatchEventToJob(ctx context.Context, d *eventDispatch, outco
 		d.started++
 	}
 	return outcome
+}
+
+// newEventRun builds the run a subscription's job gets for the event.
+func (s *Server) newEventRun(d *eventDispatch, job *domain.Job, subscriptionID string) *domain.JobRun {
+	var metadata map[string]string
+	if dependencyKey := extractDependencyKey(d.event.Payload); dependencyKey != "" {
+		metadata = map[string]string{dependencyKeyMetadata: dependencyKey}
+	}
+	return runs.NewRun(job, runs.Spec{
+		Run: domain.JobRun{
+			Payload:        d.event.Payload,
+			Metadata:       metadata,
+			TriggeredBy:    domain.TriggerEvent,
+			CreatedBy:      "event_subscription:" + subscriptionID,
+			IdempotencyKey: eventDispatchKey(d.event.ID, subscriptionID),
+		},
+		JobDefaults: true,
+		DefaultTTL:  s.defaultRunTTL(),
+	})
 }
 
 func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, outcome domain.InboundEventOutcome) domain.InboundEventOutcome {

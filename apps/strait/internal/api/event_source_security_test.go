@@ -442,6 +442,7 @@ func TestEventSource_ConcurrentDispatch(t *testing.T) {
 	var enqueued atomic.Int32
 
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			return &domain.EventSource{
 				ID: "src-conc", ProjectID: projectID, Name: name, Enabled: true,

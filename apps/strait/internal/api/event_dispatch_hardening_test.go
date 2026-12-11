@@ -38,6 +38,7 @@ type trigEventStore struct {
 
 func (e *trigEventStore) mock() *APIStoreMock {
 	return &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			e.mu.Lock()
 			defer e.mu.Unlock()

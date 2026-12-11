@@ -80,7 +80,7 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 		if drainErr != nil || len(items) == 0 {
 			return drainErr
 		}
-		batchRun := newBatchFlushRun(ctx, batchFlushRunRequest{
+		batchRun := s.newBatchFlushRun(ctx, batchFlushRunRequest{
 			input: input,
 			job:   job,
 			req:   req,

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -22,59 +21,9 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func mergedRunTags(base, overlay map[string]string) map[string]string {
-	if len(base) == 0 && len(overlay) == 0 {
-		return nil
-	}
-	if len(base) == 0 {
-		return maps.Clone(overlay)
-	}
-	if len(overlay) == 0 {
-		return maps.Clone(base)
-	}
-	runTags := make(map[string]string, len(base)+len(overlay))
-	maps.Copy(runTags, base)
-	maps.Copy(runTags, overlay)
-	return runTags
-}
-
-func mergeRunMetadata(metadata, defaults map[string]string) map[string]string {
-	if len(metadata) == 0 && len(defaults) == 0 {
-		return nil
-	}
-	if len(metadata) == 0 {
-		return maps.Clone(defaults)
-	}
-	if len(defaults) == 0 {
-		return maps.Clone(metadata)
-	}
-	merged := make(map[string]string, len(defaults)+len(metadata))
-	maps.Copy(merged, metadata)
-	for key, value := range defaults {
-		if _, exists := merged[key]; !exists {
-			merged[key] = value
-		}
-	}
-	return merged
-}
-
-func applyDefaultRunMetadata(metadata, defaults map[string]string) map[string]string {
-	if len(defaults) == 0 {
-		if len(metadata) == 0 {
-			return nil
-		}
-		return metadata
-	}
-	if len(metadata) == 0 {
-		return maps.Clone(defaults)
-	}
-	for key, value := range defaults {
-		if _, exists := metadata[key]; !exists {
-			metadata[key] = value
-		}
-	}
-	return metadata
-}
+// dependencyKeyMetadata is the run metadata that pairs a run with the upstream
+// runs its job depends on.
+const dependencyKeyMetadata = "dependency_key"
 
 func ensureJobTriggerable(job *domain.Job) error {
 	return triggerRunsAPIError(runs.CheckJob(job))

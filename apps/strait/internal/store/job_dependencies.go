@@ -345,8 +345,15 @@ func (q *Queries) AreJobDependenciesSatisfied(ctx context.Context, run *domain.J
 		dependencyKey = run.Metadata["dependency_key"]
 	}
 
+	// The key of an event's run names the event and the subscription, which no
+	// upstream run shares, so it pairs nothing.
+	idempotencyKey := run.IdempotencyKey
+	if run.TriggeredBy == domain.TriggerEvent {
+		idempotencyKey = ""
+	}
+
 	for _, dep := range deps {
-		matchedRun, matchErr := q.findLatestTerminalDependencyRun(ctx, dep.DependsOnJobID, run.IdempotencyKey, dependencyKey)
+		matchedRun, matchErr := q.findLatestTerminalDependencyRun(ctx, dep.DependsOnJobID, idempotencyKey, dependencyKey)
 		if matchErr != nil {
 			return false, fmt.Errorf("find latest terminal dependency run for %s: %w", dep.DependsOnJobID, matchErr)
 		}

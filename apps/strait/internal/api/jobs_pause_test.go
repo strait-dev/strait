@@ -1021,6 +1021,7 @@ func TestEventDispatch_EnqueuesWhenNotPaused(t *testing.T) {
 	t.Parallel()
 	var enqueueCalled bool
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			return &domain.EventSource{
 				ID: "src-1", ProjectID: projectID, Name: name, Enabled: true,

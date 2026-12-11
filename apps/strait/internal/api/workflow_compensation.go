@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -12,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/runs"
 	"strait/internal/store"
 	"strait/internal/workflow"
 )
@@ -152,21 +152,23 @@ func buildManualCompensationRuns(wfRun *domain.WorkflowRun, plan *workflow.Compe
 			Status:            domain.CompensationPending,
 			Input:             input,
 		})
-		jobRuns = append(jobRuns, &domain.JobRun{
-			ID:                  jobRunID,
-			JobID:               step.CompensationJobID,
-			ProjectID:           wfRun.ProjectID,
-			Tags:                maps.Clone(wfRun.Tags),
-			Payload:             input,
-			TriggeredBy:         domain.TriggerWorkflow,
-			TimeoutSecsOverride: step.TimeoutSecs,
-			CreatedBy:           "system:workflow-compensation",
-			Metadata: map[string]string{
-				domain.RunMetadataCompensationRunID:         compensationRunID,
-				domain.RunMetadataCompensationWorkflowRunID: wfRun.ID,
-				domain.RunMetadataCompensationStepRef:       step.StepRef,
+		// The job is not read here: the insert pins its version, queue and mode.
+		job := &domain.Job{ID: step.CompensationJobID, ProjectID: wfRun.ProjectID}
+		jobRuns = append(jobRuns, runs.NewRun(job, runs.Spec{
+			Run: domain.JobRun{
+				ID:                  jobRunID,
+				Tags:                wfRun.Tags,
+				Payload:             input,
+				TriggeredBy:         domain.TriggerWorkflow,
+				TimeoutSecsOverride: step.TimeoutSecs,
+				CreatedBy:           "system:workflow-compensation",
+				Metadata: map[string]string{
+					domain.RunMetadataCompensationRunID:         compensationRunID,
+					domain.RunMetadataCompensationWorkflowRunID: wfRun.ID,
+					domain.RunMetadataCompensationStepRef:       step.StepRef,
+				},
 			},
-		})
+		}))
 	}
 	return compensationRuns, jobRuns, nil
 }

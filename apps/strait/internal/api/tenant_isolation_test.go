@@ -977,6 +977,7 @@ func TestTenantIsolation_DispatchEvent_OwnProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := newIsolationStore()
+	ms.AreJobDependenciesSatisfiedFunc = dependenciesMet
 	ms.GetEventSourceByNameFunc = func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 		require.Equal(t, projectB, projectID)
 		require.Equal(t, "source-b", name)

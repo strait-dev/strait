@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"time"
 
 	"github.com/google/uuid"
@@ -101,7 +100,8 @@ func (c *Chain) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	if err := c.admission.CheckCostBudget(ctx, job.ProjectID, quota); err != nil {
 		return fmt.Errorf("chain run: %w", err)
 	}
-	c.fillRun(run, job, time.Now())
+	run.IdempotencyKey = chainKeyPrefix + run.ParentRunID
+	*run = *NewRun(job, Spec{Run: *run, JobDefaults: true, DefaultTTL: c.defaultTTL})
 
 	err = c.admission.Guard(ctx, job, quota, func(guardCtx context.Context, tx store.DBTX) error {
 		result, err := c.triggerer.Trigger(guardCtx, TriggerRequest{Run: run, Job: job, Tx: tx})
@@ -184,40 +184,6 @@ func claimChainKey(ctx context.Context, txStore triggerTxStore, key store.Trigge
 		return err
 	})
 	return claim, heldBy, err
-}
-
-func (c *Chain) fillRun(run *domain.JobRun, job *domain.Job, now time.Time) {
-	if run.ID == "" {
-		run.ID = uuid.Must(uuid.NewV7()).String()
-	}
-	run.Attempt = 1
-	run.Status = domain.RunStateQueued
-	run.IdempotencyKey = chainKeyPrefix + run.ParentRunID
-	run.JobVersion = job.Version
-	run.JobVersionID = job.VersionID
-	run.ExecutionMode = job.ExecutionMode
-	run.QueueName = job.Queue
-
-	if len(job.Tags) > 0 {
-		tags := maps.Clone(job.Tags)
-		maps.Copy(tags, run.Tags)
-		run.Tags = tags
-	}
-	if len(job.DefaultRunMetadata) > 0 {
-		metadata := maps.Clone(job.DefaultRunMetadata)
-		maps.Copy(metadata, run.Metadata)
-		run.Metadata = metadata
-	}
-
-	ttl := time.Duration(job.TimeoutSecs)*time.Second + time.Minute
-	switch {
-	case job.RunTTLSecs > 0:
-		ttl = time.Duration(job.RunTTLSecs) * time.Second
-	case c.defaultTTL > 0:
-		ttl = c.defaultTTL
-	}
-	expiresAt := now.Add(ttl)
-	run.ExpiresAt = &expiresAt
 }
 
 // checkWorkflowPolicy applies the project's workflow policy to the steps of the

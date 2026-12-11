@@ -6,13 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"time"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 )
 
 // A replay never moves the run it is made from. It creates a new run with the
@@ -83,32 +82,21 @@ func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, requ
 		return nil, err
 	}
 
-	ttl := time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second
-	if job.RunTTLSecs > 0 {
-		ttl = time.Duration(job.RunTTLSecs) * time.Second
-	}
-	expiresAt := time.Now().Add(ttl)
-
-	return &domain.JobRun{
-		ID:             uuid.Must(uuid.NewV7()).String(),
-		JobID:          original.JobID,
-		ProjectID:      original.ProjectID,
-		ReplayOfRunID:  original.ID,
-		Attempt:        1,
-		Payload:        original.Payload,
-		TriggeredBy:    domain.TriggerReplay,
-		Priority:       original.Priority,
-		ConcurrencyKey: original.ConcurrencyKey,
-		Tags:           original.Tags,
-		JobVersion:     job.Version,
-		VersionNamed:   true,
-		JobVersionID:   job.VersionID,
-		ExecutionMode:  job.ExecutionMode,
-		QueueName:      job.Queue,
-		CreatedBy:      actorFromContext(ctx),
-		ExpiresAt:      &expiresAt,
-		Metadata:       applyDefaultRunMetadata(sentryRunMetadata(ctx, request.route, nil), job.DefaultRunMetadata),
-	}, nil
+	return runs.NewRun(job, runs.Spec{
+		Run: domain.JobRun{
+			ReplayOfRunID:  original.ID,
+			Payload:        original.Payload,
+			TriggeredBy:    domain.TriggerReplay,
+			Priority:       original.Priority,
+			ConcurrencyKey: original.ConcurrencyKey,
+			Tags:           original.Tags,
+			VersionNamed:   true,
+			CreatedBy:      actorFromContext(ctx),
+			Metadata:       sentryRunMetadata(ctx, request.route, nil),
+		},
+		JobDefaults: true,
+		DefaultTTL:  s.defaultRunTTL(),
+	}), nil
 }
 
 // queueRoutePreparer is a queue that sets up the route of a job before its first run.

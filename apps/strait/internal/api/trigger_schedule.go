@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 	"strait/internal/store"
 )
 
@@ -51,30 +52,24 @@ func triggerScheduledAt(
 	return scheduledAt, nil
 }
 
+// triggerTTL is the start deadline a trigger asks for, or zero.
+func triggerTTL(req TriggerRequest) time.Duration {
+	if req.TTLSecs == nil {
+		return 0
+	}
+	return time.Duration(*req.TTLSecs) * time.Second
+}
+
+func (s *Server) defaultRunTTL() time.Duration {
+	return time.Duration(s.config.DefaultRunTTLSecs) * time.Second
+}
+
+// triggerExpiresAt is the start deadline of the run a trigger would create, for
+// the dry run that creates none.
 func (s *Server) triggerExpiresAt(job *domain.Job, req TriggerRequest, scheduledAt *time.Time, now time.Time) time.Time {
-	expiresBase := triggerExpiryBase(now, scheduledAt)
-	if req.TTLSecs != nil && *req.TTLSecs > 0 {
-		return expiresBase.Add(time.Duration(*req.TTLSecs) * time.Second)
-	}
-	if job.RunTTLSecs > 0 {
-		return expiresBase.Add(time.Duration(job.RunTTLSecs) * time.Second)
-	}
-	if s.config.DefaultRunTTLSecs > 0 {
-		return expiresBase.Add(time.Duration(s.config.DefaultRunTTLSecs) * time.Second)
-	}
-	return expiresBase.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-}
-
-func triggerInitialStatus(scheduledAt *time.Time, now time.Time) domain.RunStateName {
+	due := now
 	if scheduledAt != nil && scheduledAt.After(now) {
-		return domain.RunStateScheduled
+		due = *scheduledAt
 	}
-	return domain.RunStateQueued
-}
-
-func triggerExpiryBase(now time.Time, scheduledAt *time.Time) time.Time {
-	if scheduledAt != nil && scheduledAt.After(now) {
-		return *scheduledAt
-	}
-	return now
+	return runs.StartDeadline(job, triggerTTL(req), s.defaultRunTTL(), due)
 }

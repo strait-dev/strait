@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,24 +14,16 @@ import (
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 	otelattr "go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
 )
 
 func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobInput, state *triggerRequestState) (*TriggerJobOutput, error) {
 	job := state.job
-	req := state.req
-	now := time.Now()
-	scheduledAt, err := triggerScheduledAt(job, state.projectQuota, req.ScheduledAt, now)
+	run, err := s.newTriggerRun(ctx, input, state, triggerJobRoute, time.Now())
 	if err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, err
 	}
-	run := s.newImmediateTriggerRun(ctx, input, state, immediateTriggerRunConfig{
-		scheduledAt: scheduledAt,
-		expiresAt:   s.triggerExpiresAt(job, req, scheduledAt, now),
-		status:      triggerInitialStatus(scheduledAt, now),
-	})
 
 	result, err := s.enqueueImmediateTriggerRun(ctx, state, run)
 	if err != nil {
@@ -49,16 +40,8 @@ func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobIn
 		return triggerRunOutput(result.deduplicatedRun, state.payloadHash, false), nil
 	}
 
-	s.emitImmediateTriggerAudit(ctx, job, run, scheduledAt, state.idempotencyKey, result.waitingRun)
+	s.emitImmediateTriggerAudit(ctx, job, run, run.ScheduledAt, state.idempotencyKey, result.waitingRun)
 	return triggerRunOutput(run, state.payloadHash, false), nil
-}
-
-type immediateTriggerRunConfig struct {
-	// route names the endpoint in the run's metadata; empty is the single trigger.
-	route       string
-	scheduledAt *time.Time
-	expiresAt   time.Time
-	status      domain.RunStateName
 }
 
 var (
@@ -66,58 +49,51 @@ var (
 	jsonUnicodeEscapeIndicator = []byte(`\u`)
 )
 
-func (s *Server) newImmediateTriggerRun(
+// newTriggerRun builds the run one trigger asks for. A single trigger is a bulk
+// of one: both build every run here, from the request as the single trigger reads
+// it. route names the endpoint in the run's metadata.
+func (s *Server) newTriggerRun(
 	ctx context.Context,
 	input *TriggerJobInput,
 	state *triggerRequestState,
-	cfg immediateTriggerRunConfig,
-) *domain.JobRun {
+	route string,
+	now time.Time,
+) (*domain.JobRun, error) {
 	job := state.job
 	req := state.req
-	metadata := sentryRunMetadata(ctx, cmp.Or(cfg.route, triggerJobRoute), nil)
+	scheduledAt, err := triggerScheduledAt(job, state.projectQuota, req.ScheduledAt, now)
+	if err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	metadata := sentryRunMetadata(ctx, route, nil)
 	if dependencyKey := extractDependencyKey(state.payload); dependencyKey != "" {
-		metadata["dependency_key"] = dependencyKey
+		metadata[dependencyKeyMetadata] = dependencyKey
 	}
+	metadata = applyRunTraceHeaderMetadata(metadata, input.Traceparent, input.Tracestate, input.SentryTrace, input.Baggage)
 
-	runTags := mergedRunTags(job.Tags, req.Tags)
-	run := &domain.JobRun{
-		ID:             uuid.Must(uuid.NewV7()).String(),
-		JobID:          job.ID,
-		ProjectID:      job.ProjectID,
-		Tags:           runTags,
-		Status:         cfg.status,
-		Attempt:        1,
-		Payload:        state.payload,
-		TriggeredBy:    domain.TriggerManual,
-		ScheduledAt:    cfg.scheduledAt,
-		Priority:       req.Priority,
-		IdempotencyKey: state.idempotencyKey,
-		JobVersion:     job.Version,
-		VersionNamed:   req.Version != 0,
-		JobVersionID:   job.VersionID,
-		CreatedBy:      actorFromContext(ctx),
-		ExpiresAt:      &cfg.expiresAt,
-		ExecutionMode:  job.ExecutionMode,
-		QueueName:      job.Queue,
-		IsRollback:     false,
-		DebugMode:      req.DebugMode,
-		Metadata:       metadata,
+	return runs.NewRun(job, runs.Spec{
+		Run: domain.JobRun{
+			Tags:           req.Tags,
+			Payload:        state.payload,
+			TriggeredBy:    domain.TriggerManual,
+			ScheduledAt:    scheduledAt,
+			Priority:       req.Priority,
+			ConcurrencyKey: req.ConcurrencyKey,
+			IdempotencyKey: state.idempotencyKey,
+			VersionNamed:   req.Version != 0,
+			CreatedBy:      actorFromContext(ctx),
+			DebugMode:      req.DebugMode,
+			Metadata:       metadata,
 
-		MaxAttemptsOverride: req.MaxAttempts,
-
-		RunTimeoutSecsOverride: req.RunTimeoutSecs,
-		TimeoutSecsOverride:    req.TimeoutSecs,
-	}
-	run.Metadata = applyDefaultRunMetadata(run.Metadata, job.DefaultRunMetadata)
-	run.ConcurrencyKey = req.ConcurrencyKey
-	run.Metadata = applyRunTraceHeaderMetadata(
-		run.Metadata,
-		input.Traceparent,
-		input.Tracestate,
-		input.SentryTrace,
-		input.Baggage,
-	)
-	return run
+			MaxAttemptsOverride:    req.MaxAttempts,
+			RunTimeoutSecsOverride: req.RunTimeoutSecs,
+			TimeoutSecsOverride:    req.TimeoutSecs,
+		},
+		JobDefaults: true,
+		TTL:         triggerTTL(req),
+		DefaultTTL:  s.defaultRunTTL(),
+		Now:         now,
+	}), nil
 }
 
 type immediateTriggerResult struct {

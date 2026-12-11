@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNewBulkTriggerRun_BuildsDelayedRun(t *testing.T) {
+func TestNewTriggerRun_BuildsDelayedRun(t *testing.T) {
 	t.Parallel()
 
 	ttlSecs := 120
@@ -41,14 +41,13 @@ func TestNewBulkTriggerRun_BuildsDelayedRun(t *testing.T) {
 		ConcurrencyKey: "customer-1",
 	}
 
-	run := (&Server{config: &config.Config{}}).newBulkTriggerRun(ctx, bulkTriggerRunRequest{
-		job:         job,
-		item:        item,
-		payload:     json.RawMessage(`{"n":1}`),
-		batchID:     "batch-1",
-		now:         now,
-		scheduledAt: &scheduledAt,
-	})
+	run, err := (&Server{config: &config.Config{}}).newTriggerRun(ctx, &TriggerJobInput{}, &triggerRequestState{
+		job:            job,
+		req:            item.triggerRequest(),
+		payload:        json.RawMessage(`{"n":1}`),
+		idempotencyKey: item.IdempotencyKey,
+	}, bulkTriggerJobRoute, now)
+	require.NoError(t, err)
 	require.NotEmpty(t, run.ID)
 	require.False(t, run.JobID !=
 		job.ID ||
@@ -90,9 +89,6 @@ func TestNewBulkTriggerRun_BuildsDelayedRun(t *testing.T) {
 	require.Equal(t, "user-bulk",
 		run.CreatedBy,
 	)
-	require.Equal(t, "batch-1", run.
-		BatchID,
-	)
 	require.False(t, run.ExpiresAt ==
 		nil ||
 		!run.ExpiresAt.
@@ -111,21 +107,19 @@ func TestNewBulkTriggerRun_BuildsDelayedRun(t *testing.T) {
 	require.Equal(t, bulkTriggerJobRoute, run.Metadata[domain.RunMetadataSentryRoute])
 }
 
-func TestNewBulkTriggerRun_BuildsQueuedRun(t *testing.T) {
+func TestNewTriggerRun_BuildsQueuedRun(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
-	run := (&Server{config: &config.Config{}}).newBulkTriggerRun(context.Background(), bulkTriggerRunRequest{
+	run, err := (&Server{config: &config.Config{}}).newTriggerRun(context.Background(), &TriggerJobInput{}, &triggerRequestState{
 		job: &domain.Job{
 			ID:          "job-bulk",
 			ProjectID:   "project-1",
 			TimeoutSecs: 30,
 		},
-		item:    BulkTriggerItem{},
 		payload: json.RawMessage(`{}`),
-		batchID: "batch-1",
-		now:     now,
-	})
+	}, bulkTriggerJobRoute, now)
+	require.NoError(t, err)
 	require.Equal(t, domain.RunStateQueued,
 
 		run.Status)

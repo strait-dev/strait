@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -226,7 +227,9 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 			return nil, huma.Error400BadRequest("await_" + timeoutErr.Error())
 		}
 	}
-	run := &domain.JobRun{JobID: job.ID, ProjectID: job.ProjectID, Payload: req.Payload, TriggeredBy: domain.TriggerSpawn, ParentRunID: parentRunID}
+	run := runs.NewRun(job, runs.Spec{
+		Run: domain.JobRun{Payload: req.Payload, TriggeredBy: domain.TriggerSpawn, ParentRunID: parentRunID},
+	})
 	var wait *domain.EventTrigger
 	if req.AwaitCompletion {
 		waitEnvironment, envErr := s.runWaitEnvironment(ctx, parentRun)
@@ -323,14 +326,14 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 	if len(payload) == 0 {
 		payload = parentRun.Payload
 	}
-	continuationRun := &domain.JobRun{
-		JobID:          job.ID,
-		ProjectID:      job.ProjectID,
-		Payload:        payload,
-		TriggeredBy:    domain.TriggerManual,
-		ContinuationOf: parentRunID,
-		Priority:       parentRun.Priority,
-	}
+	continuationRun := runs.NewRun(job, runs.Spec{
+		Run: domain.JobRun{
+			Payload:        payload,
+			TriggeredBy:    domain.TriggerManual,
+			ContinuationOf: parentRunID,
+			Priority:       parentRun.Priority,
+		},
+	})
 	err = s.createChildRun(ctx, childRun{
 		parent:  parentRun,
 		job:     job,

@@ -193,7 +193,9 @@ func TestBulkTriggerAttemptTimeout(t *testing.T) {
 		t.Parallel()
 		item := BulkTriggerItem{TimeoutSecs: 15}
 		require.NoError(t, srv.validateBulkTriggerItem(job, item, 0))
-		run := srv.newBulkTriggerRun(context.Background(), bulkTriggerRunRequest{job: job, item: item, now: time.Now()})
+		run, err := srv.newTriggerRun(context.Background(), &TriggerJobInput{},
+			&triggerRequestState{job: job, req: item.triggerRequest()}, bulkTriggerJobRoute, time.Now())
+		require.NoError(t, err)
 		assert.Equal(t, 15, run.TimeoutSecsOverride)
 	})
 }

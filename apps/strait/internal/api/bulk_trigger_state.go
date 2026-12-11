@@ -113,19 +113,17 @@ func (b *bulkTriggerState) processItem(item BulkTriggerItem) error {
 		return err
 	}
 
-	scheduledAt, err := triggerScheduledAt(b.job, b.projectQuota, item.ScheduledAt, b.now)
+	run, err := b.server.newTriggerRun(b.ctx, &b.trace, &triggerRequestState{
+		job:            b.job,
+		req:            item.triggerRequest(),
+		payload:        payload,
+		idempotencyKey: item.IdempotencyKey,
+		projectQuota:   b.projectQuota,
+	}, bulkTriggerJobRoute, b.now)
 	if err != nil {
-		return huma.Error400BadRequest(err.Error())
+		return err
 	}
-	run := b.server.newBulkTriggerRun(b.ctx, bulkTriggerRunRequest{
-		job:         b.job,
-		item:        item,
-		trace:       b.trace,
-		payload:     payload,
-		batchID:     b.batchID,
-		now:         b.now,
-		scheduledAt: scheduledAt,
-	})
+	run.BatchID = b.batchID
 	if run.Status == domain.RunStateQueued {
 		if _, err := b.server.holdForDependencies(b.ctx, run); err != nil {
 			return internalError(fmt.Sprintf("failed to enqueue item %d", itemIdx), err)

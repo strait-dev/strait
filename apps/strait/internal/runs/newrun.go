@@ -1,0 +1,94 @@
+package runs
+
+import (
+	"maps"
+	"time"
+
+	"strait/internal/domain"
+
+	"github.com/google/uuid"
+)
+
+// startGrace is the time past its attempt timeout that a run of a job with no
+// TTL may wait for its first start.
+const startGrace = time.Minute
+
+// Spec is what one source of runs chooses about a run. The job decides the rest.
+type Spec struct {
+	// Run holds the choices of the source: what triggered the run, its payload,
+	// priority, key, links and overrides, and the tags and metadata that go over
+	// the job's.
+	Run domain.JobRun
+	// JobDefaults gives the run what a job gives a run asked of it: the job's tags
+	// and default run metadata under the run's own, and a start deadline. A run
+	// that a run spawns or continues, and one that undoes a pipeline step, carries
+	// only what its source gives it.
+	JobDefaults bool
+	// TTL is the start deadline the caller asked for. Zero takes the job's, then
+	// DefaultTTL, then the job's attempt timeout plus a minute.
+	TTL, DefaultTTL time.Duration
+	// Now is when the run was asked for. Zero is the time of the call.
+	Now time.Time
+}
+
+// NewRun builds a run of job. The run is scheduled when its time is ahead of
+// Spec.Now and queued otherwise. A source that has not read the job passes its id
+// and project alone, and the insert pins the version, queue and execution mode.
+func NewRun(job *domain.Job, spec Spec) *domain.JobRun {
+	run := spec.Run
+	if run.ID == "" {
+		run.ID = uuid.Must(uuid.NewV7()).String()
+	}
+	run.JobID, run.ProjectID = job.ID, job.ProjectID
+	run.Attempt = 1
+	run.JobVersion, run.JobVersionID = job.Version, job.VersionID
+	run.ExecutionMode, run.QueueName = job.ExecutionMode, job.Queue
+
+	now := spec.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	due := now
+	run.Status = domain.RunStateQueued
+	if run.ScheduledAt != nil && run.ScheduledAt.After(now) {
+		due = *run.ScheduledAt
+		run.Status = domain.RunStateScheduled
+	}
+
+	if !spec.JobDefaults {
+		run.Tags, run.Metadata = maps.Clone(run.Tags), maps.Clone(run.Metadata)
+		return &run
+	}
+	run.Tags = over(job.Tags, run.Tags)
+	run.Metadata = over(job.DefaultRunMetadata, run.Metadata)
+	expiresAt := StartDeadline(job, spec.TTL, spec.DefaultTTL, due)
+	run.ExpiresAt = &expiresAt
+	return &run
+}
+
+// StartDeadline is when a run of job that is due at due ends expired if it has
+// not started. ttl is what the caller asked for and defaultTTL the server's.
+func StartDeadline(job *domain.Job, ttl, defaultTTL time.Duration, due time.Time) time.Time {
+	switch {
+	case ttl > 0:
+		return due.Add(ttl)
+	case job.RunTTLSecs > 0:
+		return due.Add(time.Duration(job.RunTTLSecs) * time.Second)
+	case defaultTTL > 0:
+		return due.Add(defaultTTL)
+	default:
+		return due.Add(time.Duration(job.TimeoutSecs)*time.Second + startGrace)
+	}
+}
+
+// over returns a new map of base with the entries of top over it, or nil when
+// both are empty.
+func over(base, top map[string]string) map[string]string {
+	if len(base)+len(top) == 0 {
+		return nil
+	}
+	merged := make(map[string]string, len(base)+len(top))
+	maps.Copy(merged, base)
+	maps.Copy(merged, top)
+	return merged
+}

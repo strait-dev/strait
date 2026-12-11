@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/telemetry"
 
@@ -20,7 +21,7 @@ func TestNewImmediateTriggerRunBuildsRunEnvelope(t *testing.T) {
 	scheduledAt := time.Date(2026, 6, 4, 13, 0, 0, 0, time.UTC)
 	expiresAt := scheduledAt.Add(5 * time.Minute)
 	ctx := context.WithValue(context.Background(), ctxActorIDKey, "apikey:trigger")
-	srv := &Server{}
+	srv := &Server{config: &config.Config{}}
 	state := &triggerRequestState{
 		job: &domain.Job{
 			ID:                 "job-1",
@@ -47,11 +48,10 @@ func TestNewImmediateTriggerRunBuildsRunEnvelope(t *testing.T) {
 		Baggage:     "tenant=project-1",
 	}
 
-	run := srv.newImmediateTriggerRun(ctx, input, state, immediateTriggerRunConfig{
-		scheduledAt: &scheduledAt,
-		expiresAt:   expiresAt,
-		status:      domain.RunStateScheduled,
-	})
+	state.req.ScheduledAt = &scheduledAt
+	state.req.TTLSecs = new(300)
+	run, err := srv.newTriggerRun(ctx, input, state, triggerJobRoute, scheduledAt.Add(-time.Hour))
+	require.NoError(t, err)
 	require.NotEmpty(t, run.ID)
 	require.False(t, run.JobID !=
 		"job-1" ||

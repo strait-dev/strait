@@ -1430,7 +1430,7 @@ func TestHandleReplayRun_Success(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			require.Equal(t, "job-1", id)
 
-			return &domain.Job{ID: id, TimeoutSecs: 60, RunTTLSecs: 0, Enabled: true, Version: 5}, nil
+			return &domain.Job{ID: id, ProjectID: "proj-1", TimeoutSecs: 60, RunTTLSecs: 0, Enabled: true, Version: 5}, nil
 		},
 	}
 

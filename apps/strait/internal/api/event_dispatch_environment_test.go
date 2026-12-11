@@ -41,7 +41,8 @@ func newEventEnvFixture(key *domain.APIKey) *eventEnvFixture {
 	jobEnvironments := map[string]string{"job-staging": "env-staging", "job-prod": "env-prod"}
 	workflowJobs := map[string]string{"wf-staging": "job-staging", "wf-prod": "job-prod"}
 	f.store = &APIStoreMock{
-		GetAPIKeyByHashFunc: func(context.Context, string) (*domain.APIKey, error) { return key, nil },
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetAPIKeyByHashFunc:             func(context.Context, string) (*domain.APIKey, error) { return key, nil },
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: "src-1", ProjectID: projectID, Name: name, Enabled: true}, nil
 		},
