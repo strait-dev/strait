@@ -226,7 +226,7 @@ func secProtocolExchange(t *testing.T, addr, raw string) []*http.Response {
 		}
 		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
-		responses = append(responses, resp)
+		responses = append(responses, resp) //nolint:bodyclose // secProtocolExchange drains and closes every body.
 	}
 	return responses
 }
@@ -243,7 +243,7 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 	refused := func(t *testing.T, raw string, want ...int) {
 		t.Helper()
 		start := st.callCount()
-		responses := secProtocolExchange(t, addr, raw)
+		responses := secProtocolExchange(t, addr, raw) //nolint:bodyclose // secProtocolExchange drains and closes every body.
 		require.NotEmpty(t, responses, "the server must answer, not hang")
 		assert.Contains(t, want, responses[0].StatusCode)
 		assert.Zero(t, st.callCount()-start, "a refused request must not reach the store")
@@ -300,7 +300,7 @@ func TestSecurityProtocolAbuse(t *testing.T) {
 		raw := "POST /v1/jobs HTTP/1.1\r\nHost: x\r\n" + secProtocolAuth +
 			"Content-Type: application/json\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n" +
 			"0\r\n\r\n" + trailing
-		responses := secProtocolExchange(t, addr, raw)
+		responses := secProtocolExchange(t, addr, raw) //nolint:bodyclose // secProtocolExchange drains and closes every body.
 		require.Len(t, responses, 2, "one answer for the POST and one for the pipelined GET")
 		assert.GreaterOrEqual(t, responses[0].StatusCode, 400, "the POST has an empty body")
 		assert.Empty(t, st.mutationsSince(start))

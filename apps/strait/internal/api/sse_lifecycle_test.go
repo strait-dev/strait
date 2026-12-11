@@ -101,7 +101,7 @@ func TestEVT259_ShutdownEndsOpenStreams(t *testing.T) {
 		t.Run("EVT-259 "+name, func(t *testing.T) {
 			t.Parallel()
 			f := newSSEFixture(t, time.Second)
-			response := f.open(t, path)
+			response := f.open(t, path) //nolint:bodyclose // open closes the body when the test ends.
 
 			f.server.Close()
 
@@ -118,7 +118,7 @@ func TestEVT265_AGapEndsTheStream(t *testing.T) {
 		t.Run("EVT-265 "+name, func(t *testing.T) {
 			t.Parallel()
 			f := newSSEFixture(t, time.Second)
-			response := f.open(t, path)
+			response := f.open(t, path) //nolint:bodyclose // open closes the body when the test ends.
 
 			f.reconnected <- struct{}{}
 
@@ -133,7 +133,7 @@ func TestEVT265_AGapEndsTheStream(t *testing.T) {
 func TestEVT265_AnOverflowEndsTheActivityStream(t *testing.T) {
 	t.Parallel()
 	f := newSSEFixture(t, time.Second)
-	response := f.open(t, sseRoutes["activity"])
+	response := f.open(t, sseRoutes["activity"]) //nolint:bodyclose // open closes the body when the test ends.
 
 	f.overflowed <- struct{}{}
 
@@ -146,7 +146,7 @@ func TestEVT266_AClientThatStopsReadingIsCutOff(t *testing.T) {
 		t.Run("EVT-266 "+name, func(t *testing.T) {
 			t.Parallel()
 			f := newSSEFixture(t, 200*time.Millisecond)
-			f.open(t, path)
+			f.open(t, path) //nolint:bodyclose // open closes the body when the test ends.
 			message := []byte(`{"id":"evt-1","project_id":"proj-1","status":"waiting","pad":"` +
 				strings.Repeat("x", 1<<20) + `"}`)
 
