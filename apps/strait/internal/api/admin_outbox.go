@@ -169,29 +169,9 @@ func (s *Server) handleAdminRetryOutbox(ctx context.Context, input *AdminOutboxM
 	}
 
 	var cloned *store.OutboxRow
-	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		txOutboxStore := resolveOutboxAdminStore(txStore)
-		if txOutboxStore == nil {
-			return errOutboxAdminStoreUnavailable
-		}
-
-		source, err := txOutboxStore.GetQuarantinedOutbox(ctx, projectID, input.OutboxID)
-		if err != nil {
-			return err
-		}
-
-		cloned, err = txOutboxStore.RetryQuarantinedOutbox(ctx, projectID, input.OutboxID)
-		if err != nil {
-			return err
-		}
-
-		audit, err := s.newOutboxAuditEvent(ctx, projectID, "outbox.retry", input.OutboxID, outboxAuditSnapshot(*source), map[string]any{
-			"retry_outbox_id": cloned.ID,
-		})
-		if err != nil {
-			return err
-		}
-		return record.Append(ctx, txStore, audit)
+	if err := s.runInTx(ctx, func(txStore APIStore) (err error) {
+		cloned, err = s.retryOutboxRow(ctx, txStore, projectID, input.OutboxID)
+		return err
 	}); err != nil {
 		switch {
 		case errors.Is(err, store.ErrOutboxRowNotFound):
@@ -208,6 +188,30 @@ func (s *Server) handleAdminRetryOutbox(ctx context.Context, input *AdminOutboxM
 	out.Body.RetryOutboxID = cloned.ID //nolint:nilaway // cloned is set whenever the transaction returned nil
 	out.Body.OK = true
 	return out, nil
+}
+
+// retryOutboxRow clones a quarantined row and records the retry on the same
+// transaction.
+func (s *Server) retryOutboxRow(ctx context.Context, txStore APIStore, projectID, outboxID string) (*store.OutboxRow, error) {
+	txOutboxStore := resolveOutboxAdminStore(txStore)
+	if txOutboxStore == nil {
+		return nil, errOutboxAdminStoreUnavailable
+	}
+	source, err := txOutboxStore.GetQuarantinedOutbox(ctx, projectID, outboxID)
+	if err != nil {
+		return nil, err
+	}
+	cloned, err := txOutboxStore.RetryQuarantinedOutbox(ctx, projectID, outboxID)
+	if err != nil {
+		return nil, err
+	}
+	audit, err := s.newOutboxAuditEvent(ctx, projectID, "outbox.retry", outboxID, outboxAuditSnapshot(*source), map[string]any{
+		"retry_outbox_id": cloned.ID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return cloned, record.Append(ctx, txStore, audit)
 }
 
 func (s *Server) handleAdminPurgeOutbox(ctx context.Context, input *AdminOutboxMutationInput) (*AdminOutboxAckOutput, error) {
