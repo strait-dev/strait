@@ -78,7 +78,7 @@ type sdkClient struct {
 
 func (s *sdkClient) post(path string, body any) (int, []byte, error) {
 	b, _ := json.Marshal(body)
-	req, err := http.NewRequest("POST", straitBase+"/sdk/v1/runs/"+s.runID+path, bytes.NewReader(b))
+	req, err := http.NewRequest(http.MethodPost, straitBase+"/sdk/v1/runs/"+s.runID+path, bytes.NewReader(b))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -94,7 +94,7 @@ func (s *sdkClient) post(path string, body any) (int, []byte, error) {
 }
 
 func (s *sdkClient) get(path string) (int, []byte, error) {
-	req, err := http.NewRequest("GET", straitBase+"/sdk/v1/runs/"+s.runID+path, nil)
+	req, err := http.NewRequest(http.MethodGet, straitBase+"/sdk/v1/runs/"+s.runID+path, nil)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -432,7 +432,7 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 		"timeout_secs": 30,
 		"max_attempts": 1,
 	})
-	require.False(t, err != nil || resp.StatusCode != 201)
+	require.False(t, err != nil || resp.StatusCode != http.StatusCreated)
 
 	var job struct {
 		ID string `json:"id"`
@@ -449,7 +449,7 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 			{"step_ref": "step2", "step_type": "job", "job_id": job.ID, "depends_on": []string{"step1"}},
 		},
 	})
-	require.False(t, err != nil || resp.StatusCode != 201)
+	require.False(t, err != nil || resp.StatusCode != http.StatusCreated)
 
 	var wf struct {
 		ID string `json:"id"`
@@ -460,7 +460,7 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 	resp, body, err = client.do("POST", fmt.Sprintf("/v1/workflows/%s/trigger", wf.ID), map[string]any{
 		"payload": map[string]any{"workflow_test": true},
 	})
-	require.False(t, err != nil || resp.StatusCode != 201)
+	require.False(t, err != nil || resp.StatusCode != http.StatusCreated)
 
 	var wfRun struct {
 		ID string `json:"id"`
@@ -562,7 +562,7 @@ func TestEndToEndStressLoop(t *testing.T) {
 				resp, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
 					"payload": map[string]any{"iter": iter},
 				})
-				if err != nil || resp.StatusCode != 201 {
+				if err != nil || resp.StatusCode != http.StatusCreated {
 					totalFailed.Add(1)
 					t.Logf("trigger %d failed: %s", iter, string(body))
 					return

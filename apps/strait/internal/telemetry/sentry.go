@@ -316,7 +316,7 @@ var secretPatterns = []secretPattern{
 // of the case-insensitive sentry.io/ pattern. Its characters have no other
 // case-fold partners, so no match is missed.
 func containsSentryHost(s string) bool {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] != '/' {
 			continue
 		}

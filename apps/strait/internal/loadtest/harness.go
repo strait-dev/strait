@@ -266,7 +266,7 @@ func (h *Harness) TriggerJobRun(ctx context.Context, projectID, jobID string, pa
 	}
 
 	url := fmt.Sprintf("%s/v1/jobs/%s/trigger", h.Config.StraitURL, jobID)
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("creating trigger request: %w", err)
 	}
@@ -356,7 +356,7 @@ func (h *Harness) CreateJob(ctx context.Context, projectID string, job JobConfig
 // before sending it again, and negative when it did not.
 func (h *Harness) postJob(ctx context.Context, projectID string, body []byte) (id string, retryAfter time.Duration, err error) {
 	url := fmt.Sprintf("%s/v1/jobs", h.Config.StraitURL)
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return "", -1, fmt.Errorf("creating job request: %w", err)
 	}
@@ -421,7 +421,7 @@ func validateLoadTestEndpointURL(rawURL string) error {
 // GetQueueStats fetches current queue statistics from the Strait API.
 func (h *Harness) GetQueueStats(ctx context.Context, projectID string) (*QueueStats, error) {
 	url := fmt.Sprintf("%s/v1/stats", h.Config.StraitURL)
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("creating stats request: %w", err)
 	}
@@ -617,7 +617,7 @@ func (h *Harness) TriggerAndWait(ctx context.Context, projectID, jobID string, p
 	}
 
 	url := fmt.Sprintf("%s/v1/jobs/%s/trigger", h.Config.StraitURL, jobID)
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return "", "", 0, fmt.Errorf("creating trigger request: %w", err)
 	}
@@ -676,7 +676,7 @@ func (h *Harness) TriggerAndWait(ctx context.Context, projectID, jobID string, p
 // GetRun fetches the current status of a single run.
 func (h *Harness) GetRun(ctx context.Context, runID string) (status string, err error) {
 	url := fmt.Sprintf("%s/v1/runs/%s", h.Config.StraitURL, runID)
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", fmt.Errorf("creating run request: %w", err)
 	}
@@ -707,7 +707,7 @@ func (h *Harness) GetRun(ctx context.Context, runID string) (status string, err 
 // FindJobBySlug finds a job by slug and returns its UUID.
 func (h *Harness) FindJobBySlug(ctx context.Context, projectID, slug string) (string, error) {
 	url := fmt.Sprintf("%s/v1/jobs?slug=%s", h.Config.StraitURL, url.QueryEscape(slug))
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
 	}

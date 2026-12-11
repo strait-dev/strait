@@ -266,7 +266,7 @@ func TestSealCorruption(t *testing.T) {
 			})
 
 			t.Run("PROJ-059 truncating or emptying fails with a typed error", func(t *testing.T) {
-				for n := range len(encoded) {
+				for n := range encoded {
 					got, err := openEncoded(t.Context(), sealer, sealScope, encoded[:n])
 					require.Error(t, err, "length %d", n)
 					require.True(t, isTypedSealError(err), "length %d: %v", n, err)

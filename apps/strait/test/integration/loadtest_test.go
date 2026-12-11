@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net"
+	"net/http"
 	"os"
 	"runtime"
 	"slices"
@@ -56,7 +57,7 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 		require.False(t, err != nil ||
 			resp.
 				StatusCode !=
-				201)
+				http.StatusCreated)
 
 		var job struct {
 			ID string `json:"id"`
@@ -97,7 +98,7 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 				resp, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", jobID), map[string]any{
 					"payload": payload,
 				})
-				if err != nil || resp.StatusCode != 201 {
+				if err != nil || resp.StatusCode != http.StatusCreated {
 					triggerFailed.Add(1)
 					return
 				}
@@ -258,7 +259,7 @@ func TestLoadTestRapidFireSameJob(t *testing.T) {
 			resp, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
 				"payload": map[string]any{"i": idx},
 			})
-			if err != nil || resp.StatusCode != 201 {
+			if err != nil || resp.StatusCode != http.StatusCreated {
 				failed.Add(1)
 				return
 			}
@@ -393,7 +394,7 @@ func TestLoadTestWorkflowFanOut(t *testing.T) {
 			resp, body, _ := client.do("POST", fmt.Sprintf("/v1/workflows/%s/trigger", wf.ID), map[string]any{
 				"payload": map[string]any{"wf_idx": idx},
 			})
-			if resp.StatusCode != 201 {
+			if resp.StatusCode != http.StatusCreated {
 				return
 			}
 			var run struct {

@@ -533,10 +533,10 @@ func TestTestServerEndpoints(t *testing.T) {
 			var err error
 
 			if ep.method == "POST" {
-				req, err = http.NewRequest("POST", url, bytes.NewBufferString(ep.body))
+				req, err = http.NewRequest(http.MethodPost, url, bytes.NewBufferString(ep.body))
 				req.Header.Set("Content-Type", "application/json")
 			} else {
-				req, err = http.NewRequest("GET", url, nil)
+				req, err = http.NewRequest(http.MethodGet, url, nil)
 			}
 			require.NoError(t, err)
 
