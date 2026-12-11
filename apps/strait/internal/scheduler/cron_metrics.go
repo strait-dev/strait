@@ -22,7 +22,6 @@ func newCronMetrics() cronRuntimeMetrics {
 	leader, _ := meter.Int64Gauge(
 		"strait_cron_leader",
 		metric.WithDescription("1 while this process fires schedules, 0 otherwise"),
-		metric.WithUnit("1"),
 	)
 	batchSize, _ := meter.Int64Histogram(
 		"strait_cron_batch_items",

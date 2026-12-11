@@ -236,7 +236,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	backpressureTokens, err := meter.Int64Gauge(
 		"strait_queue_backpressure_tokens_available",
 		metric.WithDescription("Available backpressure tokens per project (sampled)"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("backpressure tokens gauge: %w", err)
@@ -285,7 +284,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	eventChannelSaturation, err := meter.Float64Gauge(
 		"strait_worker_event_channel_saturation_ratio",
 		metric.WithDescription("Fraction of the executor event channel buffer in use (0.0-1.0)"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("event channel saturation gauge: %w", err)
@@ -325,7 +323,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	parkedRuns, err := meter.Int64Gauge(
 		"strait_queue_parked_runs",
 		metric.WithDescription("Queued runs parked now, grouped by what they wait for: a job limit or an endpoint gate"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("parked runs gauge: %w", err)
@@ -341,7 +338,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	pgqueConsumerLag, err := meter.Int64Gauge(
 		"strait_queue_pgque_consumer_lag_ticks",
 		metric.WithDescription("PgQue tick lag between the latest queue tick and this consumer's last acknowledged tick"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("pgque consumer lag gauge: %w", err)
@@ -443,7 +439,6 @@ func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	m.IndexDeadItems, err = meter.Int64Gauge(
 		"strait_queue_index_dead_items",
 		metric.WithDescription("Dead index entries in the dequeue covering index (from pgstatindex)"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return fmt.Errorf("index dead items gauge: %w", err)
@@ -468,7 +463,6 @@ func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	m.ConcurrencyUtilization, err = meter.Float64Gauge(
 		"strait_queue_concurrency_utilization",
 		metric.WithDescription("Queue concurrency utilization ratio in [0,1]"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return fmt.Errorf("concurrency utilization gauge: %w", err)
@@ -476,7 +470,6 @@ func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	m.OutboxClaimDepth, err = meter.Int64Gauge(
 		"strait_outbox_claim_depth",
 		metric.WithDescription("Outbox claim-log depth grouped by claim status"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return fmt.Errorf("outbox claim depth gauge: %w", err)
@@ -492,7 +485,6 @@ func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	m.OutboxExpiredLeases, err = meter.Int64Gauge(
 		"strait_outbox_expired_leases",
 		metric.WithDescription("Outbox claim-log leases past lease_expires_at"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return fmt.Errorf("outbox expired leases gauge: %w", err)

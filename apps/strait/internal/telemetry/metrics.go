@@ -78,12 +78,8 @@ type Metrics struct {
 
 	NotificationDeliveryFailures metric.Int64Counter
 
-	// DB connection pool metrics.
-	DBPoolTotalConns    metric.Int64ObservableGauge
-	DBPoolIdleConns     metric.Int64ObservableGauge
-	DBPoolAcquiredConns metric.Int64ObservableGauge
-	DBPoolMaxConns      metric.Int64ObservableGauge
-	DBBackpressureShed  metric.Int64Counter
+	// DB admission control metrics. PoolSampler records the pool gauges.
+	DBBackpressureShed metric.Int64Counter
 	// DBAdmissionWait is the time a request spent in line for a database slot,
 	// labeled by class (read|write) and outcome (admitted|shed).
 	DBAdmissionWait metric.Float64Histogram
@@ -318,9 +314,9 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create workflow triggers counter: %w", err)
 	}
 
-	// The queue depth and DLQ gauges have no unit: the Prometheus exporter adds
-	// _ratio to the name of a gauge of unit "1", and the alert rules and
-	// dashboards query the names without it.
+	// Gauges have no unit: the Prometheus exporter adds _ratio to the name of a
+	// gauge of unit "1", and the alert rules and dashboards query the names
+	// without it.
 	queueDepth, err := meter.Int64ObservableGauge(
 		"strait_queue_depth",
 		metric.WithDescription("Current queue depth by status"),
@@ -332,8 +328,8 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	executionTraceDispatch, err := meter.Float64Histogram(
 		"strait_execution_trace_dispatch_duration_seconds",
 		metric.WithDescription("HTTP dispatch roundtrip duration from execution trace"),
-		metric.WithUnit("ms"),
-		metric.WithExplicitBucketBoundaries(10, 50, 100, 250, 500, 1000, 2500, 5000, 10000),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create execution trace dispatch histogram: %w", err)
@@ -342,8 +338,8 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	executionTraceQueueWait, err := meter.Float64Histogram(
 		"strait_execution_trace_queue_wait_duration_seconds",
 		metric.WithDescription("Queue wait duration from execution trace"),
-		metric.WithUnit("ms"),
-		metric.WithExplicitBucketBoundaries(10, 50, 100, 250, 500, 1000, 2500, 5000, 10000),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create execution trace queue wait histogram: %w", err)
@@ -389,7 +385,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	webhookCircuitBreaker, err := meter.Int64Gauge(
 		"strait_webhook_circuit_breaker_state",
 		metric.WithDescription("Webhook circuit breaker state (1=current state, 0=other states)"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create webhook circuit breaker gauge: %w", err)
@@ -398,7 +393,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	endpointHealthScore, err := meter.Float64Gauge(
 		"strait_endpoint_health_score",
 		metric.WithDescription("Endpoint health score (0-100, lower is worse)"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create endpoint health score gauge: %w", err)
@@ -581,7 +575,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	poolRunning, err := meter.Int64ObservableGauge(
 		"strait_worker_pool_running",
 		metric.WithDescription("Number of goroutines currently executing tasks"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create pool running workers gauge: %w", err)
@@ -590,7 +583,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	poolWaiting, err := meter.Int64ObservableGauge(
 		"strait_worker_pool_waiting",
 		metric.WithDescription("Number of tasks waiting in the pool queue"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create pool waiting tasks gauge: %w", err)
@@ -670,10 +662,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create notification delivery failures counter: %w", err)
 	}
 
-	dbPoolTotal, _ := meter.Int64ObservableGauge("strait_db_pool_total_conns", metric.WithDescription("Total DB pool connections"))
-	dbPoolIdle, _ := meter.Int64ObservableGauge("strait_db_pool_idle_conns", metric.WithDescription("Idle DB pool connections"))
-	dbPoolAcquired, _ := meter.Int64ObservableGauge("strait_db_pool_acquired_conns", metric.WithDescription("Acquired DB pool connections"))
-	dbPoolMax, _ := meter.Int64ObservableGauge("strait_db_pool_max_conns", metric.WithDescription("Max DB pool connections"))
 	dbBackpressureShed, err := meter.Int64Counter(
 		"strait_db_backpressure_shed_total",
 		metric.WithDescription("Total requests shed by DB admission control, labeled by reason"),
@@ -720,12 +708,10 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	webhookBacklogDepth, _ := meter.Int64Gauge(
 		"strait_webhook_backlog_depth",
 		metric.WithDescription("Number of pending webhook deliveries"),
-		metric.WithUnit("1"),
 	)
 	clickhouseExporterPending, _ := meter.Int64Gauge(
 		"strait_clickhouse_exporter_pending",
 		metric.WithDescription("Number of records buffered in ClickHouse exporter"),
-		metric.WithUnit("1"),
 	)
 	runDuration, _ := meter.Float64Histogram(
 		"strait_run_duration_seconds",
@@ -859,7 +845,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	auditSIEMBreakerState, _ := meter.Int64ObservableGauge(
 		"strait_audit_siem_breaker_state",
 		metric.WithDescription("Current audit SIEM circuit-breaker state (0=closed, 1=half_open, 2=open)"),
-		metric.WithUnit("1"),
 	)
 	auditEventsSyncFallback, _ := meter.Int64Counter(
 		"strait_audit_events_sync_fallback_total",
@@ -869,12 +854,10 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	auditDrainerQueueDepth, _ := meter.Int64ObservableGauge(
 		"strait_audit_drainer_queue_depth",
 		metric.WithDescription("Current depth of the async audit-emit drain channel"),
-		metric.WithUnit("1"),
 	)
 	auditDrainerQueueCapacity, _ := meter.Int64ObservableGauge(
 		"strait_audit_drainer_queue_capacity",
 		metric.WithDescription("Buffer capacity of the async audit-emit drain channel"),
-		metric.WithUnit("1"),
 	)
 	auditEventsExportCapped, _ := meter.Int64Counter(
 		"strait_audit_events_export_capped_total",
@@ -951,10 +934,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		DLQDepth:                     dlqDepth,
 		QueueDepthPerJob:             queueDepthPerJob,
 		NotificationDeliveryFailures: notifDeliveryFailures,
-		DBPoolTotalConns:             dbPoolTotal,
-		DBPoolIdleConns:              dbPoolIdle,
-		DBPoolAcquiredConns:          dbPoolAcquired,
-		DBPoolMaxConns:               dbPoolMax,
 		DBBackpressureShed:           dbBackpressureShed,
 		DBAdmissionWait:              dbAdmissionWait,
 		DBAdmissionQueueDepth:        dbAdmissionQueueDepth,

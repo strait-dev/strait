@@ -547,9 +547,6 @@ func TestInitMetrics_OperationalMetricsInitialized(t *testing.T) {
 		ClickHouseFlushFailures,
 	)
 	assert.NotNil(t, m.
-		DBPoolTotalConns,
-	)
-	assert.NotNil(t, m.
 		HTTPRequestDuration,
 	)
 }

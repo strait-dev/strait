@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"time"
 
 	"strait/internal/domain"
 	"strait/internal/telemetry"
@@ -19,8 +20,8 @@ func MetricsSubscriber(m *telemetry.Metrics) RunEventSubscriber {
 		))
 
 		if event.ExecTrace != nil {
-			m.ExecutionTraceDispatch.Record(ctx, float64(event.ExecTrace.DispatchMs))
-			m.ExecutionTraceQueueWait.Record(ctx, float64(event.ExecTrace.QueueWaitMs))
+			m.ExecutionTraceDispatch.Record(ctx, millisecondsToSeconds(event.ExecTrace.DispatchMs))
+			m.ExecutionTraceQueueWait.Record(ctx, millisecondsToSeconds(event.ExecTrace.QueueWaitMs))
 		}
 
 		if event.Type == EventSnoozed {
@@ -34,6 +35,10 @@ func MetricsSubscriber(m *telemetry.Metrics) RunEventSubscriber {
 		// Latency anomaly detection stays in handleSuccess — it requires a
 		// DB call (GetJobHealthStats) that events intentionally don't carry.
 	}
+}
+
+func millisecondsToSeconds(ms int64) float64 {
+	return (time.Duration(ms) * time.Millisecond).Seconds()
 }
 
 // recordTerminalMetrics emits duration and queue-lag metrics for a run that has

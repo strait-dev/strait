@@ -67,7 +67,6 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 	acquiredGauge, err := meter.Int64Gauge(
 		"strait_db_pool_acquired",
 		metric.WithDescription("Current number of acquired database connections"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("new pool tuner: create acquired gauge: %w", err)
@@ -75,7 +74,6 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 	idleGauge, err := meter.Int64Gauge(
 		"strait_db_pool_idle",
 		metric.WithDescription("Current number of idle database connections"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("new pool tuner: create idle gauge: %w", err)
@@ -83,7 +81,6 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 	totalGauge, err := meter.Int64Gauge(
 		"strait_db_pool_total",
 		metric.WithDescription("Current total number of database connections"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("new pool tuner: create total gauge: %w", err)
@@ -91,7 +88,6 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 	waitCountGauge, err := meter.Int64Gauge(
 		"strait_db_pool_wait_count",
 		metric.WithDescription("Cumulative count of waits for an available DB connection"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("new pool tuner: create wait count gauge: %w", err)

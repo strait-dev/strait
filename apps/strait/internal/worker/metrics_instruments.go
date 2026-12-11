@@ -50,12 +50,10 @@ func newWorkerMetrics() workerRuntimeMetrics {
 	poolActive, _ := meter.Int64Gauge(
 		"strait_worker_pool_active",
 		metric.WithDescription("Active worker pool slots by execution mode"),
-		metric.WithUnit("1"),
 	)
 	poolIdle, _ := meter.Int64Gauge(
 		"strait_worker_pool_idle",
 		metric.WithDescription("Idle worker pool slots by execution mode"),
-		metric.WithUnit("1"),
 	)
 	heartbeatLag, _ := meter.Float64Histogram(
 		"strait_worker_heartbeat_lag_seconds",

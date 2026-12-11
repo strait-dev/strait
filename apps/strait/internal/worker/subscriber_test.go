@@ -10,7 +10,10 @@ import (
 	"strait/internal/telemetry"
 
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 // emit() tests.
@@ -223,15 +226,43 @@ func TestMetricsSubscriber_NonSnooze_NoSnoozeTotal(t *testing.T) {
 
 func TestMetricsSubscriber_ExecTrace_RecordsHistograms(t *testing.T) {
 	t.Parallel()
-	m, _, _, _ := telemetry.InitMetrics("test-sub-trace", "test")
-	sub := MetricsSubscriber(m)
 
-	sub(context.Background(), RunLifecycleEvent{
-		Type:       EventCompleted,
-		FromStatus: domain.RunStateRunning,
-		ToStatus:   domain.RunStateCompleted,
-		Run:        &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
-		ExecTrace:  &domain.ExecutionTrace{DispatchMs: 42, QueueWaitMs: 100},
+	t.Run("OBS-054 records the execution trace histograms in seconds", func(t *testing.T) {
+		t.Parallel()
+		reader := sdkmetric.NewManualReader()
+		meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
+		transitions, err := meter.Int64Counter("strait_run_transitions_total")
+		require.NoError(t, err)
+		dispatch, err := meter.Float64Histogram("strait_execution_trace_dispatch_duration_seconds")
+		require.NoError(t, err)
+		queueWait, err := meter.Float64Histogram("strait_execution_trace_queue_wait_duration_seconds")
+		require.NoError(t, err)
+
+		sub := MetricsSubscriber(&telemetry.Metrics{
+			RunTransitions: transitions, ExecutionTraceDispatch: dispatch, ExecutionTraceQueueWait: queueWait,
+		})
+		sub(context.Background(), RunLifecycleEvent{
+			Type:       EventCompleted,
+			FromStatus: domain.RunStateRunning,
+			ToStatus:   domain.RunStateCompleted,
+			Run:        &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
+			ExecTrace:  &domain.ExecutionTrace{DispatchMs: 42, QueueWaitMs: 1500},
+		})
+
+		var collected metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(context.Background(), &collected))
+		sums := map[string]float64{}
+		for _, scope := range collected.ScopeMetrics {
+			for _, m := range scope.Metrics {
+				if histogram, ok := m.Data.(metricdata.Histogram[float64]); ok {
+					for _, point := range histogram.DataPoints {
+						sums[m.Name] += point.Sum
+					}
+				}
+			}
+		}
+		assert.InDelta(t, 0.042, sums["strait_execution_trace_dispatch_duration_seconds"], 1e-9)
+		assert.InDelta(t, 1.5, sums["strait_execution_trace_queue_wait_duration_seconds"], 1e-9)
 	})
 }
 

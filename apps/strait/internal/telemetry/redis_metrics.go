@@ -92,7 +92,6 @@ func newRedisRuntimeMetrics(meter metric.Meter) redisRuntimeMetrics {
 	poolActive, _ := meter.Int64Gauge(
 		"strait_redis_pool_active",
 		metric.WithDescription("Redis active connections in the client pool"),
-		metric.WithUnit("1"),
 	)
 	poolWaits, _ := meter.Int64Counter(
 		"strait_redis_pool_waits_total",

@@ -77,7 +77,6 @@ func NewDBWatchdog(pool DBPool, interval, alertThreshold time.Duration, logger *
 	idleInTxn, err := meter.Int64Gauge(
 		"strait_db_idle_in_txn_count",
 		metric.WithDescription("Number of connections idle in transaction"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create idle in txn gauge: %w", err)
@@ -85,7 +84,6 @@ func NewDBWatchdog(pool DBPool, interval, alertThreshold time.Duration, logger *
 	oldestXmin, err := meter.Int64Gauge(
 		"strait_db_oldest_xmin_age_txids",
 		metric.WithDescription("Age of the oldest backend xmin in transaction ids"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create oldest xmin gauge: %w", err)
@@ -93,7 +91,6 @@ func NewDBWatchdog(pool DBPool, interval, alertThreshold time.Duration, logger *
 	staleSlots, err := meter.Int64Gauge(
 		"strait_db_stale_replication_slots",
 		metric.WithDescription("Number of inactive replication slots that may pin the xmin horizon"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create stale slots gauge: %w", err)
