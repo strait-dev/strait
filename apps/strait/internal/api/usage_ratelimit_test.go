@@ -96,7 +96,7 @@ func TestConfigRateLimit(t *testing.T) {
 		ts.handler.ServeHTTP(rr, projectRequest("p1", "k1", &domain.APIKey{}))
 
 		assert.Equal(t, []int{ok, ok, ok, ok, ok}, got)
-		assert.Empty(t, rr.Header().Get("X-RateLimit-Limit"), "no limit means no limit headers")
+		assert.Empty(t, rr.Header().Get("X-Ratelimit-Limit"), "no limit means no limit headers")
 	})
 
 	t.Run("REST-107 a project with no configured limit is not throttled by a built-in default", func(t *testing.T) {
@@ -152,8 +152,8 @@ func TestConfigRateLimit(t *testing.T) {
 		rr := serve()
 
 		require.Equal(t, http.StatusTooManyRequests, rr.Code)
-		assert.Equal(t, "1", rr.Header().Get("X-RateLimit-Limit"))
-		assert.Equal(t, "0", rr.Header().Get("X-RateLimit-Remaining"))
+		assert.Equal(t, "1", rr.Header().Get("X-Ratelimit-Limit"))
+		assert.Equal(t, "0", rr.Header().Get("X-Ratelimit-Remaining"))
 		assert.Equal(t, "60", rr.Header().Get("Retry-After"))
 	})
 }

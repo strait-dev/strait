@@ -167,7 +167,7 @@ func TestVerifyAuditChain_RateLimited(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w1.Code)
 	assert.Equal(
-		t, "1", w1.Header().Get("X-RateLimit-Limit"))
+		t, "1", w1.Header().Get("X-Ratelimit-Limit"))
 
 	// Second call within window: 429 with Retry-After.
 	w2 := makeRequest("proj-rl-1")

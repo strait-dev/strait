@@ -1399,7 +1399,7 @@ func (w *bufferedResponseWriter) FlushTo(dst http.ResponseWriter) {
 // apiVersionHeader injects X-API-Version into every response.
 func apiVersionHeader(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-API-Version", apiVersion)
+		w.Header().Set("X-Api-Version", apiVersion)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -1495,8 +1495,8 @@ func (s *Server) auditVerifyRateLimit(next http.Handler) http.Handler {
 			respondError(w, r, http.StatusServiceUnavailable, "rate limit service unavailable")
 			return
 		}
-		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(auditVerifyRateLimitRequests))
-		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(result.Remaining))
+		w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(auditVerifyRateLimitRequests))
+		w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(result.Remaining))
 		if !result.Allowed {
 			w.Header().Set("Retry-After", strconv.Itoa(auditVerifyRateLimitWindowSecs))
 			respondError(w, r, http.StatusTooManyRequests, "audit verify rate limit exceeded")
@@ -1539,16 +1539,16 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 				tightest, tightestLimit = &res, rl.limit
 			}
 			if !result.Allowed {
-				w.Header().Set("X-RateLimit-Limit", strconv.Itoa(rl.limit))
-				w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(result.Remaining))
+				w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(rl.limit))
+				w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(result.Remaining))
 				w.Header().Set("Retry-After", strconv.Itoa(rl.windowSecs))
 				respondError(w, r, http.StatusTooManyRequests, "rate limit exceeded")
 				return
 			}
 		}
 		if tightest != nil {
-			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(tightestLimit))
-			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(tightest.Remaining))
+			w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(tightestLimit))
+			w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(tightest.Remaining))
 		}
 
 		next.ServeHTTP(w, r)

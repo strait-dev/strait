@@ -187,8 +187,8 @@ func applySDKResponseHeaders(ctx context.Context, w http.ResponseWriter) {
 	if version == "" {
 		version = "legacy"
 	}
-	w.Header().Set("X-SDK-Version-Accepted", version)
-	w.Header().Set("X-SDK-Capabilities", sdkCapabilitiesHeader(sdkCapabilitiesFromContext(ctx)))
+	w.Header().Set("X-Sdk-Version-Accepted", version)
+	w.Header().Set("X-Sdk-Capabilities", sdkCapabilitiesHeader(sdkCapabilitiesFromContext(ctx)))
 }
 
 func (s *Server) sdkResponseHeaders(next http.Handler) http.Handler {
@@ -294,7 +294,7 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 		if claims.IssuedAt != nil {
 			recordAuthTokenAge(r.Context(), "jwt", claims.IssuedAt.Time)
 		}
-		sdkVersion := strings.TrimSpace(r.Header.Get("X-SDK-Version"))
+		sdkVersion := strings.TrimSpace(r.Header.Get("X-Sdk-Version"))
 		sdkCaps := resolveSDKCapabilities(sdkVersion)
 		ctx := context.WithValue(r.Context(), ctxRunIDKey, subject)
 		ctx = context.WithValue(ctx, ctxRunAttemptKey, claims.Attempt)

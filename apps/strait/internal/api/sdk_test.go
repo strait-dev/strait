@@ -943,15 +943,15 @@ func TestSDKAuth_SDKVersionHeaders_Modern(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-123/heartbeat", "run-123", "")
-	r.Header.Set("X-SDK-Version", "2.1.0")
+	r.Header.Set("X-Sdk-Version", "2.1.0")
 
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.Equal(t, "2.1.0", w.Header().Get("X-SDK-Version-Accepted"))
+	require.Equal(t, "2.1.0", w.Header().Get("X-Sdk-Version-Accepted"))
 	require.Equal(t, "progress,checkpoint",
 
-		w.Header().Get("X-SDK-Capabilities"))
+		w.Header().Get("X-Sdk-Capabilities"))
 }
 
 func TestSDKAuth_SDKVersionHeaders_Legacy(t *testing.T) {
@@ -969,9 +969,9 @@ func TestSDKAuth_SDKVersionHeaders_Legacy(t *testing.T) {
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.Equal(t, "legacy", w.Header().Get("X-SDK-Version-Accepted"))
+	require.Equal(t, "legacy", w.Header().Get("X-Sdk-Version-Accepted"))
 	require.Equal(t, "none", w.Header().Get(
-		"X-SDK-Capabilities",
+		"X-Sdk-Capabilities",
 	))
 }
 

@@ -246,7 +246,7 @@ func quotaEntry(project string) string { return "get strait:cache:quota:" + proj
 
 func limitOf(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
-	return rec.Header().Get("X-RateLimit-Limit")
+	return rec.Header().Get("X-Ratelimit-Limit")
 }
 
 // One request that Redis answers costs one round trip once the process knows

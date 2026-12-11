@@ -102,7 +102,7 @@ func (t *timeoutResponseWriter) writeTimeout() {
 	t.timedOut = true
 	h := t.ResponseWriter.Header()
 	h.Del("Content-Length")
-	h.Del("Etag")
+	h.Del("ETag")
 	respondError(t.ResponseWriter, t.r, http.StatusGatewayTimeout, APIError{
 		Code:    ErrorCodeGatewayTimeout,
 		Message: "request timed out",

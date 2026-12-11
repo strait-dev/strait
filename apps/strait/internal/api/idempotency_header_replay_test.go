@@ -176,7 +176,7 @@ func TestReplayWritesCachedHeadersVerbatim(t *testing.T) {
 	require.Equal(t, "/v1/runs/xyz",
 		w.Header().Get("Location"))
 	require.Equal(t, `"v1"`,
-		w.Header().Get("Etag"))
+		w.Header().Get("ETag"))
 	require.Equal(t, "hello",
 		w.Header().Get("X-Custom-Header"))
 

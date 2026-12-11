@@ -114,7 +114,7 @@ func TestEventTriggerStreamRateLimited(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w1.Code)
 	require.Equal(t, "1", w1.
-		Header().Get("X-RateLimit-Limit"))
+		Header().Get("X-Ratelimit-Limit"))
 
 	// Second call within the same window: projectRateLimit must reject with 429.
 	w2 := httptest.NewRecorder()

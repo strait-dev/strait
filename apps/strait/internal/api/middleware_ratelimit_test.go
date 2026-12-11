@@ -180,7 +180,7 @@ func TestProjectRateLimit_InternalSecret_NoRateLimit_REST110(t *testing.T) {
 			rr.
 				Code)
 		require.Empty(t, rr.
-			Header().Get("X-RateLimit-Limit"))
+			Header().Get("X-Ratelimit-Limit"))
 
 		// No API key ID and no project ID means limit stays 0 -> pass through.
 
@@ -318,7 +318,7 @@ func TestProjectRateLimit_ZeroDefaultConfig_SkipsRateLimit_REST109(t *testing.T)
 		rr.
 			Code)
 	require.Empty(t, rr.
-		Header().Get("X-RateLimit-Limit"))
+		Header().Get("X-Ratelimit-Limit"))
 
 	// No headers when rate limiting is completely disabled.
 }

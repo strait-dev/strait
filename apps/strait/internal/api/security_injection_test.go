@@ -362,7 +362,7 @@ func TestSecurityLogInjection(t *testing.T) {
 		} {
 			r := httptest.NewRequest(http.MethodGet, target, nil)
 			r.Header.Set("User-Agent", forged)
-			r.Header.Set("X-Request-Id", forged)
+			r.Header.Set("X-Request-ID", forged)
 			r.Header.Set("X-Forwarded-For", forged)
 			r.Header.Set("Referer", forged)
 			w := httptest.NewRecorder()
