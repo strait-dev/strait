@@ -139,10 +139,10 @@ func TestTransportErrorKinds(t *testing.T) {
 			<-r.Context().Done()
 		}))
 		t.Cleanup(srv.Close)
-		opts := testOptions()
-		opts.Timeout = 50 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
 
-		result, err := Call(context.Background(), testHTTPTarget(srv.Client(), srv.URL), []byte(`{}`), opts)
+		result, err := Call(ctx, testHTTPTarget(srv.Client(), srv.URL), []byte(`{}`), testOptions())
 
 		require.ErrorIs(t, err, ErrCallTimedOut)
 		assert.True(t, result.AttemptExpired)

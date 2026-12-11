@@ -50,14 +50,15 @@ func TestFakeTarget(t *testing.T) {
 		deadline := time.Now().Add(time.Hour)
 		payload := []byte(`{"order":1}`)
 		opts := testOptions()
-		opts.Deadline = deadline
 		opts.Metadata = map[string]string{domain.RunMetadataTraceParent: "00-trace-span-01"}
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		defer cancel()
 
-		_, err := Call(context.Background(), fake, payload, opts)
+		_, err := Call(ctx, fake, payload, opts)
 		require.NoError(t, err)
 		payload[0] = 'X'
 		opts.Attempt = 2
-		_, err = Call(context.Background(), fake, []byte(`{"order":2}`), opts)
+		_, err = Call(ctx, fake, []byte(`{"order":2}`), opts)
 		require.NoError(t, err)
 
 		calls := fake.Calls()
@@ -76,10 +77,10 @@ func TestFakeTargetFailureKinds(t *testing.T) {
 
 	t.Run("DISP-116 a target that never answers times out", func(t *testing.T) {
 		t.Parallel()
-		opts := testOptions()
-		opts.Timeout = 20 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
 
-		result, err := Call(context.Background(), NewFakeTarget(FakeAnswer{Block: true}), nil, opts)
+		result, err := Call(ctx, NewFakeTarget(FakeAnswer{Block: true}), nil, testOptions())
 
 		require.ErrorIs(t, err, ErrCallTimedOut)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -122,19 +123,24 @@ func TestFakeTargetFailureKinds(t *testing.T) {
 	})
 }
 
-func TestCallRunDeadline(t *testing.T) {
+func TestCallBounds(t *testing.T) {
 	t.Parallel()
 
-	t.Run("DISP-136 the run deadline caps a longer attempt timeout", func(t *testing.T) {
+	t.Run("DISP-165 a call has the caller's bound and none of its own", func(t *testing.T) {
 		t.Parallel()
-		fake := NewFakeTarget(FakeAnswer{Block: true})
-		opts := testOptions()
-		opts.Timeout = time.Hour
-		opts.Deadline = time.Now().Add(20 * time.Millisecond)
+		fake := NewFakeTarget()
+		deadline := time.Now().Add(time.Hour)
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		defer cancel()
 
-		_, err := Call(context.Background(), fake, nil, opts)
+		_, err := Call(ctx, fake, nil, testOptions())
+		require.NoError(t, err)
+		_, err = Fallback(context.Background(), fake, nil, testOptions(), ErrTargetUnreachable)
+		require.NoError(t, err)
 
-		require.ErrorIs(t, err, ErrCallTimedOut)
-		assert.True(t, opts.Deadline.Equal(fake.Calls()[0].Deadline))
+		calls := fake.Calls()
+		require.Len(t, calls, 2)
+		assert.True(t, deadline.Equal(calls[0].Deadline), "deadline = %v, want %v", calls[0].Deadline, deadline)
+		assert.Zero(t, calls[1].Deadline, "no bound without one on ctx")
 	})
 }

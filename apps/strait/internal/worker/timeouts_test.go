@@ -156,6 +156,63 @@ func TestRunAttemptTimeout(t *testing.T) {
 	})
 }
 
+func TestFallbackAttemptTime(t *testing.T) {
+	t.Parallel()
+
+	// run calls a job whose primary endpoint answers with primary and whose
+	// fallback answers with fallback.
+	run := func(t *testing.T, jobTimeoutSecs int, runTimeoutIn time.Duration, primary, fallback http.HandlerFunc) *mockExecutorStore {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The server notices a dropped client only once the body is read.
+			_, _ = io.Copy(io.Discard, r.Body)
+			if r.URL.Path == "/fallback" {
+				fallback(w, r)
+				return
+			}
+			primary(w, r)
+		}))
+		t.Cleanup(server.Close)
+		job := testJob(server.URL, 3, jobTimeoutSecs)
+		job.FallbackEndpointURL = server.URL + "/fallback"
+		store := &deadlineExecutorStore{mockExecutorStore: &mockExecutorStore{
+			getJobFn: func(context.Context, string) (*domain.Job, error) { return job, nil },
+		}}
+		claimed := testRun(1)
+		if runTimeoutIn > 0 {
+			claimed.DeadlineAt = new(time.Now().Add(runTimeoutIn))
+		}
+		newDeadlineExecutor(t, store, server.Client()).execute(context.Background(), claimed)
+		return store.mockExecutorStore
+	}
+	hang := func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}
+
+	t.Run("DISP-136 DISP-165 a primary that spent its whole attempt leaves the fallback its own", func(t *testing.T) {
+		t.Parallel()
+		store := run(t, 1, 0, hang, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+
+		requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateCompleted)
+	})
+
+	t.Run("DISP-136 DISP-165 the run timeout caps the fallback too", func(t *testing.T) {
+		t.Parallel()
+		started := time.Now()
+
+		store := run(t, 30, time.Second, func(w http.ResponseWriter, _ *http.Request) {
+			// A 429 is an answer the fallback endpoint is tried after.
+			w.WriteHeader(http.StatusTooManyRequests)
+		}, hang)
+
+		assert.Less(t, time.Since(started), 8*time.Second)
+		requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateTimedOut)
+	})
+}
+
 func TestAttemptContextStaysInsideTheRunTimeout(t *testing.T) {
 	t.Parallel()
 

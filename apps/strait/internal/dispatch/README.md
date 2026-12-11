@@ -8,7 +8,7 @@ state.
 ## Interface
 
 - `Call(ctx, target, payload, opts) (Result, error)` makes one attempt. `Options.Key` is
-  required. `Options.Timeout` and `Options.Deadline` bound the call, and the deadline wins.
+  required. `ctx` is the only bound on the attempt.
 - `Fallback(ctx, target, payload, opts, primaryErr)` makes the second call of an attempt. Pass
   a context the primary call has not spent.
 - `Target` has one method, `Send`. `HTTPTarget` and `WorkerTarget` implement it.
@@ -53,7 +53,8 @@ None. Circuit and health rows are written by `worker` through `store`, keyed by 
 ## How it works
 
 1. The caller builds a `Target` from the job and `Options` from the run.
-2. `Call` refuses a missing key and bounds the context.
+2. `Call` refuses a missing key. The attempt time is the caller's: `worker` puts the attempt
+   timeout, cut short by the run timeout, on the context.
 3. `HTTPTarget` refuses a call with no signing secret or run token key, writes the job headers,
    then the headers Strait owns, signs the bytes it sends, and POSTs once. The run token carries
    `Options.Attempt` and `Options.Claim`, so the caller takes both from the claimed run.

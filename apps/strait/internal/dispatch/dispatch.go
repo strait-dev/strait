@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"strait/internal/domain"
 )
@@ -23,10 +22,6 @@ type Options struct {
 	Attempt int
 	// Claim is the claim generation of the run, written into the run token.
 	Claim int64
-	// Timeout is the attempt timeout. Zero leaves ctx as the only bound.
-	Timeout time.Duration
-	// Deadline is the run deadline. It caps Timeout. Zero means none.
-	Deadline time.Time
 	// Metadata is the run metadata; targets forward its trace context only.
 	Metadata map[string]string
 	// ResultSchema, when set, rejects an output that does not match it.
@@ -62,18 +57,15 @@ type Target interface {
 }
 
 // Call makes one attempt at target. It refuses a call without an idempotency
-// key, bounds it by the attempt timeout and the run deadline, and rejects an
-// output the result schema does not accept.
+// key and rejects an output the result schema does not accept. The caller bounds
+// the attempt with ctx: Call adds no timeout of its own.
 func Call(ctx context.Context, target Target, payload []byte, opts Options) (Result, error) {
 	if opts.Key == "" {
 		return Result{NotSent: true}, &SetupError{Permanent: true, Err: ErrMissingKey}
 	}
 
-	attemptCtx, cancel := attemptContext(ctx, opts)
-	defer cancel()
-
-	result, err := target.Send(attemptCtx, payload, opts)
-	result.AttemptExpired = errors.Is(attemptCtx.Err(), context.DeadlineExceeded)
+	result, err := target.Send(ctx, payload, opts)
+	result.AttemptExpired = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	result.NotSent = refusedBeforeSend(err)
 	if err != nil {
 		result.Output = nil
@@ -93,9 +85,9 @@ func Call(ctx context.Context, target Target, payload []byte, opts Options) (Res
 }
 
 // Fallback makes the second call of an attempt after the primary target failed
-// with primaryErr. It carries the same payload and options, so the same key,
-// and gets its own attempt time under the run deadline. ctx must not be the
-// context the primary call already spent.
+// with primaryErr. It carries the same payload and options, so the same key.
+// ctx must not be the context the primary call already spent: the fallback has
+// an attempt time of its own.
 func Fallback(ctx context.Context, target Target, payload []byte, opts Options, primaryErr error) (Result, error) {
 	result, err := Call(ctx, target, payload, opts)
 	if err == nil {
@@ -111,17 +103,4 @@ func Fallback(ctx context.Context, target Target, payload []byte, opts Options, 
 func refusedBeforeSend(err error) bool {
 	var setupErr *SetupError
 	return errors.As(err, &setupErr) || errors.Is(err, ErrTargetBlocked) || errors.Is(err, ErrNoWorkerAvailable)
-}
-
-func attemptContext(ctx context.Context, opts Options) (context.Context, context.CancelFunc) {
-	deadline := opts.Deadline
-	if opts.Timeout > 0 {
-		if attemptEnd := time.Now().Add(opts.Timeout); deadline.IsZero() || attemptEnd.Before(deadline) {
-			deadline = attemptEnd
-		}
-	}
-	if deadline.IsZero() {
-		return context.WithCancel(ctx)
-	}
-	return context.WithDeadline(ctx, deadline)
 }
