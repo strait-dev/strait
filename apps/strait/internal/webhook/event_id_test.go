@@ -35,7 +35,7 @@ func TestDeliveryEventID(t *testing.T) {
 				w.WriteHeader(http.StatusBadGateway)
 				return
 			}
-			requests <- request{header: r.Header.Values("X-Strait-Event-ID"), body: body}
+			requests <- request{header: r.Header.Values("X-Strait-Event-Id"), body: body}
 		}))
 		t.Cleanup(server.Close)
 		return server.URL, requests

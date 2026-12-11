@@ -183,7 +183,7 @@ func (ts *TestServer) recordDispatch(r *http.Request) {
 	if l == nil {
 		return
 	}
-	runID := r.Header.Get("X-Run-ID")
+	runID := r.Header.Get("X-Run-Id")
 	if runID == "" {
 		return
 	}

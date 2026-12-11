@@ -118,7 +118,7 @@ func startLoadEndpoints(b *testing.B, seen *arrivals, slowDown bool) loadEndpoin
 	b.Helper()
 	handler := func(latency time.Duration) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			seen.record(r.Header.Get("X-Strait-Delivery-ID"))
+			seen.record(r.Header.Get("X-Strait-Delivery-Id"))
 			_, _ = io.Copy(io.Discard, r.Body)
 			select {
 			case <-time.After(latency):

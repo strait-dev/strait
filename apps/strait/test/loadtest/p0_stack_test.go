@@ -518,7 +518,7 @@ func (r *startRecorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	now := time.Now()
 	_, _ = io.Copy(io.Discard, req.Body)
 	r.calls.Add(1)
-	if id := req.Header.Get("X-Run-ID"); id != "" {
+	if id := req.Header.Get("X-Run-Id"); id != "" {
 		r.mu.Lock()
 		if _, seen := r.first[id]; seen {
 			r.duplicates.Add(1)

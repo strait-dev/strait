@@ -69,7 +69,7 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	delay, tag := parsePath(r.URL.Path)
-	runID := r.Header.Get("X-Run-ID")
+	runID := r.Header.Get("X-Run-Id")
 	var seen *call
 	if runID != "" {
 		e.mu.Lock()

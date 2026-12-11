@@ -43,7 +43,7 @@ func TestEndpointRecordsFirstCallPerRun(t *testing.T) {
 		post := func(runID, body string) {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ep.url(0, "tag"), strings.NewReader(body))
 			require.NoError(t, err)
-			req.Header.Set("X-Run-ID", runID)
+			req.Header.Set("X-Run-Id", runID)
 			resp, err := http.DefaultClient.Do(req)
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())
@@ -72,7 +72,7 @@ func TestEndpointRecordsFirstCallPerRun(t *testing.T) {
 
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ep.url(120*time.Millisecond, "slow"), nil)
 		require.NoError(t, err)
-		req.Header.Set("X-Run-ID", "slow-1")
+		req.Header.Set("X-Run-Id", "slow-1")
 		began := time.Now()
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)

@@ -159,7 +159,7 @@ func startJobEndpoint(t *testing.T) *jobEndpoint {
 func (ep *jobEndpoint) handleRun(w http.ResponseWriter, r *http.Request) {
 	ep.received.Add(1)
 
-	runID := r.Header.Get("X-Run-ID")
+	runID := r.Header.Get("X-Run-Id")
 	runToken := r.Header.Get("X-Run-Token")
 	if runID == "" {
 		ep.addError("missing X-Run-ID header")

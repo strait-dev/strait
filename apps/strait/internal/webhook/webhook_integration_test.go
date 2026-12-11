@@ -265,7 +265,7 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 		receivedHeaders.
 			Get("Content-Type"))
 	require.Equal(t, d.ID, receivedHeaders.
-		Get("X-Strait-Delivery-ID"))
+		Get("X-Strait-Delivery-Id"))
 
 	var bodyMap map[string]any
 	require.NoError(t, json.Unmarshal(receivedBody,
@@ -502,7 +502,7 @@ func TestConcurrentWebhookDeliveries(t *testing.T) {
 	var totalRequests atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		deliveryID := r.Header.Get("X-Strait-Delivery-ID")
+		deliveryID := r.Header.Get("X-Strait-Delivery-Id")
 		if _, loaded := deliveredIDs.LoadOrStore(deliveryID, true); loaded {
 			assert.Failf(t, "test failure", "duplicate delivery for ID %s", deliveryID)
 		}

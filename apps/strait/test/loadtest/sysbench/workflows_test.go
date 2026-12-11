@@ -24,7 +24,7 @@ func TestStepCalls(t *testing.T) {
 		} {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ep.url(0, "step"), strings.NewReader(body))
 			require.NoError(t, err)
-			req.Header.Set("X-Run-ID", runID)
+			req.Header.Set("X-Run-Id", runID)
 			resp, err := http.DefaultClient.Do(req)
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())

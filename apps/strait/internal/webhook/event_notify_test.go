@@ -955,10 +955,10 @@ func TestApplyDeliveryMetadataHeaders(t *testing.T) {
 	})
 
 	assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
-	assert.Equal(t, "trigger-1", req.Header.Get("X-Strait-Trigger-ID"))
-	assert.Equal(t, "run-1", req.Header.Get("X-Run-ID"))
-	assert.Equal(t, "job-1", req.Header.Get("X-Job-ID"))
-	assert.Equal(t, "delivery-1", req.Header.Get("X-Strait-Delivery-ID"))
+	assert.Equal(t, "trigger-1", req.Header.Get("X-Strait-Trigger-Id"))
+	assert.Equal(t, "run-1", req.Header.Get("X-Run-Id"))
+	assert.Equal(t, "job-1", req.Header.Get("X-Job-Id"))
+	assert.Equal(t, "delivery-1", req.Header.Get("X-Strait-Delivery-Id"))
 	assert.Equal(t, "12/30", req.Header.Get("X-Strait-Attempt"))
 }
 
@@ -2495,7 +2495,7 @@ func TestAttemptBatchDelivery_PayloadTooLarge_PreservesOriginalPayload(t *testin
 	receivedPayloads := make(map[string]string)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		deliveryID := r.Header.Get("X-Strait-Delivery-ID")
+		deliveryID := r.Header.Get("X-Strait-Delivery-Id")
 		mu.Lock()
 		receivedPayloads[deliveryID] = string(body)
 		mu.Unlock()
@@ -4175,13 +4175,13 @@ func TestAttemptDelivery_EmptyFields_NoConditionalHeaders(t *testing.T) {
 		t, headers)
 	require.Empty(t,
 		headers.
-			Get("X-Strait-Trigger-ID"))
+			Get("X-Strait-Trigger-Id"))
 	require.Empty(t,
 		headers.
-			Get("X-Run-ID"))
+			Get("X-Run-Id"))
 	require.Empty(t,
 		headers.
-			Get("X-Job-ID"))
+			Get("X-Job-Id"))
 }
 
 func TestAttemptDelivery_PopulatedFields_ConditionalHeadersPresent_EVT120(t *testing.T) {
@@ -4215,13 +4215,13 @@ func TestAttemptDelivery_PopulatedFields_ConditionalHeadersPresent_EVT120(t *tes
 		t, headers)
 	require.Equal(t,
 		"evt-42",
-		headers.Get("X-Strait-Trigger-ID"))
+		headers.Get("X-Strait-Trigger-Id"))
 	require.Equal(t,
 		"run-42",
-		headers.Get("X-Run-ID"))
+		headers.Get("X-Run-Id"))
 	require.Equal(t,
 		"job-42",
-		headers.Get("X-Job-ID"))
+		headers.Get("X-Job-Id"))
 }
 
 func TestAttemptDelivery_RetryExhausted_DeadLetters(t *testing.T) {

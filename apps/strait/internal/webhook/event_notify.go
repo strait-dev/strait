@@ -845,19 +845,19 @@ func webhookDeliveryTimeout(attempts int) time.Duration {
 func applyDeliveryMetadataHeaders(req *http.Request, d *domain.WebhookDelivery) {
 	req.Header.Set("Content-Type", "application/json")
 	if d.EventTriggerID != "" {
-		req.Header.Set("X-Strait-Trigger-ID", d.EventTriggerID)
+		req.Header.Set("X-Strait-Trigger-Id", d.EventTriggerID)
 	}
 	if d.RunID != "" {
-		req.Header.Set("X-Run-ID", d.RunID)
+		req.Header.Set("X-Run-Id", d.RunID)
 	}
 	if d.JobID != "" {
-		req.Header.Set("X-Job-ID", d.JobID)
+		req.Header.Set("X-Job-Id", d.JobID)
 	}
-	req.Header.Set("X-Strait-Delivery-ID", d.ID)
+	req.Header.Set("X-Strait-Delivery-Id", d.ID)
 	req.Header.Set("X-Strait-Attempt", deliveryAttemptHeader(d.Attempts, d.MaxAttempts))
 	req.Header.Set(dedupeKeyHeader, dedupeKey(d))
 	if id := publicEventID(d); id != "" {
-		req.Header.Set(eventIDHeader, id)
+		req.Header.Set(eventIDHeader, id) //nolint:canonicalheader // keeps the documented spelling; Set canonicalizes it on the wire
 	}
 }
 

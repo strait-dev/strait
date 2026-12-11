@@ -162,7 +162,7 @@ func TestWebhookSender_HMACSignature_EVT159(t *testing.T) {
 			capturedSig = req.Header.Get("X-Strait-Signature-256")
 			capturedStraitSig = req.Header.Get("X-Strait-Signature")
 			capturedTimestamp = req.Header.Get("X-Strait-Timestamp")
-			capturedDeliveryID = req.Header.Get("X-Strait-Delivery-ID")
+			capturedDeliveryID = req.Header.Get("X-Strait-Delivery-Id")
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
@@ -212,7 +212,7 @@ func TestWebhookSender_DeliveryIDHeaderIsPerDelivery(t *testing.T) {
 	var deliveryIDs []string
 	transport.RegisterResponder("POST", "https://example.com/hook",
 		func(req *http.Request) (*http.Response, error) {
-			deliveryIDs = append(deliveryIDs, req.Header.Get("X-Strait-Delivery-ID"))
+			deliveryIDs = append(deliveryIDs, req.Header.Get("X-Strait-Delivery-Id"))
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 

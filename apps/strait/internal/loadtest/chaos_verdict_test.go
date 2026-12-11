@@ -403,7 +403,7 @@ func TestDUR098_DispatchLedgerCountsDeliveriesPerRun(t *testing.T) {
 	handler := ts.srv.Handler
 	deliver := func(runID string) {
 		req := httptest.NewRequest(http.MethodPost, "/fast-echo", strings.NewReader(`{}`))
-		req.Header.Set("X-Run-ID", runID)
+		req.Header.Set("X-Run-Id", runID)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code)

@@ -147,7 +147,7 @@ func countWorkerTasksByStatus(t *testing.T, ctx context.Context, workerID string
 func verifyHMACSignature(secret string, r *http.Request) bool {
 	sig := r.Header.Get("X-Strait-Signature")
 	ts := r.Header.Get("X-Strait-Timestamp")
-	runID := r.Header.Get("X-Run-ID")
+	runID := r.Header.Get("X-Run-Id")
 	if sig == "" || ts == "" || runID == "" {
 		return false
 	}
@@ -262,7 +262,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for msg := range sendCh {
-			ta, ok := msg.Payload.(*workerv1.ServerMessage_TaskAssignment)
+			ta, ok := msg.GetPayload().(*workerv1.ServerMessage_TaskAssignment)
 			if !ok {
 				continue
 			}
@@ -271,35 +271,35 @@ func TestEndToEndWorkerMode(t *testing.T) {
 
 			// Simulate run executing -> complete: update DB status.
 			runStore := store.New(testEnv.DB.Pool)
-			if err := runStore.UpdateRunStatus(ctx, assignment.RunId, domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now()}); err != nil {
+			if err := runStore.UpdateRunStatus(ctx, assignment.GetRunId(), domain.RunStateQueued, domain.RunStateRunning, map[string]any{"started_at": time.Now()}); err != nil {
 				assert.Failf(t, "test failure",
 
-					"set run %s executing: %v", assignment.RunId, err)
+					"set run %s executing: %v", assignment.GetRunId(), err)
 				continue
 			}
 
 			// Send TaskResult back via result channel.
 			result := &workerv1.TaskResult{
-				RunId:        assignment.RunId,
+				RunId:        assignment.GetRunId(),
 				Status:       "success",
-				AssignmentId: assignment.AssignmentId,
-				Attempt:      assignment.Attempt,
+				AssignmentId: assignment.GetAssignmentId(),
+				Attempt:      assignment.GetAttempt(),
 			}
 			if _, err := resultChannels.SendAfterHandoff(assignment.RunId, projectID, workerID, result, deliverWithoutHandoff); err != nil {
 				t.Logf("deliver result for run %s: %v", assignment.RunId, err)
 			}
 
 			// Update run to completed.
-			if err := runStore.UpdateRunStatus(ctx, assignment.RunId, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()}); err != nil {
+			if err := runStore.UpdateRunStatus(ctx, assignment.GetRunId(), domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()}); err != nil {
 				assert.Failf(t, "test failure",
 
-					"complete run %s: %v", assignment.RunId, err)
+					"complete run %s: %v", assignment.GetRunId(), err)
 				continue
 			}
 
 			// Record cost.
-			if costErr := costRecorder.RecordWorkerRunCost(ctx, orgID, projectID, assignment.RunId); costErr != nil {
-				t.Logf("cost recording error for run %s: %v", assignment.RunId, costErr)
+			if costErr := costRecorder.RecordWorkerRunCost(ctx, orgID, projectID, assignment.GetRunId()); costErr != nil {
+				t.Logf("cost recording error for run %s: %v", assignment.GetRunId(), costErr)
 			}
 		}
 	})
@@ -464,7 +464,7 @@ func TestEndToEndHTTPMode(t *testing.T) {
 		require.NoError(t, err)
 
 		req.Header.Set("X-Strait-Signature", sig)
-		req.Header.Set("X-Run-ID", runID)
+		req.Header.Set("X-Run-Id", runID)
 		req.Header.Set("X-Strait-Timestamp", ts)
 		req.Header.Set("Content-Type", "application/json")
 
