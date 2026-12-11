@@ -9,6 +9,10 @@ inputs:
     description: Build cache to restore (default, race, integration, crash or fuzz), or "none" for the modules alone.
     required: false
     default: default
+  modules:
+    description: When "false", restore no module cache, for a job that builds only standard library imports.
+    required: false
+    default: "true"
 
 outputs:
   mod-path:
@@ -50,7 +54,8 @@ runs:
           echo "build-same=go-build-$RUNNER_OS-$FLAVOR-$BUILD_HASH-"
         } >> "$GITHUB_OUTPUT"
 
-    - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+    - if: ${{ inputs.modules == 'true' }}
+      uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
       with:
         path: ${{ steps.env.outputs.mod }}
         key: ${{ steps.env.outputs.mod-key }}

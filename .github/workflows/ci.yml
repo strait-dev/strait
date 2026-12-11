@@ -277,10 +277,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # ciplan imports the standard library only, so the gate needs no caches.
       - if: ${{ needs.plan.result != 'skipped' }}
         uses: $/.github/actions/setup-go
         with:
           cache: none
+          modules: "false"
 
       - if: ${{ needs.plan.result != 'skipped' }}
         name: Check every planned job

@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -126,5 +127,23 @@ func TestTheCacheJobBuildsWhatTheJobsBuild(t *testing.T) {
 		main := repoFile(t, "apps/strait/internal/crash/main_test.go")
 		assert.Contains(t, main, `"`+hook+`"`)
 		assert.Contains(t, main, "buildClockBinary(")
+	})
+}
+
+func TestTheGateNeedsNoCache(t *testing.T) {
+	t.Parallel()
+
+	t.Run("TOOL-144 ci-gate restores no module or build cache", func(t *testing.T) {
+		t.Parallel()
+		gate := jobBlocks(t, repoFile(t, ".github/workflows/ci.yml"))[gateCheck]
+		assert.Contains(t, gate, "cache: none\n          modules: \"false\"\n")
+		assert.Contains(t, repoFile(t, ".github/actions/setup-go/action.yml"), "if: ${{ inputs.modules == 'true' }}")
+	})
+
+	t.Run("TOOL-144 ciplan imports nothing the module cache would hold", func(t *testing.T) {
+		t.Parallel()
+		out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", ".").Output()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"strait/cmd/ciplan"}, strings.Fields(string(out)))
 	})
 }
