@@ -74,7 +74,7 @@ type (
 )
 
 func (s *Server) handleDeviceCode(ctx context.Context, _ *DeviceCodeInput) (*DeviceCodeOutput, error) {
-	if _, err := s.store.CleanupExpiredDeviceCodes(ctx); err != nil {
+	if _, err := s.deviceCodeStore().CleanupExpiredDeviceCodes(ctx); err != nil {
 		return nil, internalError("failed to cleanup expired device codes", err)
 	}
 	dc, err := generateDeviceCode()
@@ -86,7 +86,7 @@ func (s *Server) handleDeviceCode(ctx context.Context, _ *DeviceCodeInput) (*Dev
 		return nil, internalError("failed to generate user code", err)
 	}
 	expiresAt := time.Now().Add(deviceCodeExpiresIn * time.Second)
-	if err := s.store.CreateDeviceCode(ctx, dc, uc, "", []string{}, expiresAt); err != nil {
+	if err := s.deviceCodeStore().CreateDeviceCode(ctx, dc, uc, "", []string{}, expiresAt); err != nil {
 		return nil, internalError("failed to create device code", err)
 	}
 	return &DeviceCodeOutput{Body: deviceCodeResponse{DeviceCode: dc, UserCode: uc, VerificationURL: "/cli/authorize", ExpiresIn: deviceCodeExpiresIn, Interval: deviceCodePollInterval}}, nil
@@ -106,10 +106,10 @@ func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput)
 	if req.GrantType != "device_code" {
 		return nil, huma.Error400BadRequest("grant_type must be device_code")
 	}
-	if _, err := s.store.CleanupExpiredDeviceCodes(ctx); err != nil {
+	if _, err := s.deviceCodeStore().CleanupExpiredDeviceCodes(ctx); err != nil {
 		return nil, internalError("failed to cleanup expired device codes", err)
 	}
-	row, err := s.store.GetDeviceCodeByDeviceCode(ctx, req.DeviceCode)
+	row, err := s.deviceCodeStore().GetDeviceCodeByDeviceCode(ctx, req.DeviceCode)
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceCodeNotFound) {
 			return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: wordExpiredToken}}
@@ -125,7 +125,7 @@ func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput)
 	case fieldApproved:
 		rawKey := row.RawAPIKey
 		projectID := row.ProjectID
-		_, exchangeErr := s.store.ExchangeDeviceCode(ctx, req.DeviceCode)
+		_, exchangeErr := s.deviceCodeStore().ExchangeDeviceCode(ctx, req.DeviceCode)
 		if exchangeErr != nil {
 			// A code that expired in the window between the check above and the
 			// atomic exchange must report expired_token, not the misleading
@@ -154,7 +154,7 @@ type (
 //nolint:gocognit,gocyclo,maintidx,cyclop // Device code approval is auth code and stays whole.
 func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDeviceCodeInput) (*ApproveDeviceCodeOutput, error) {
 	req := input.Body
-	row, err := s.store.GetDeviceCodeByUserCode(ctx, req.UserCode)
+	row, err := s.deviceCodeStore().GetDeviceCodeByUserCode(ctx, req.UserCode)
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceCodeNotFound) {
 			return nil, huma.Error404NotFound("device code not found")

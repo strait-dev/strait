@@ -152,7 +152,7 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 		}
 		key.RotationWebhookSecret = ciphertext
 	}
-	if err := s.store.CreateAPIKey(ctx, key); err != nil {
+	if err := s.apiKeyStore().CreateAPIKey(ctx, key); err != nil {
 		return nil, internalError("failed to create api key", err)
 	}
 	s.apiKeyCache.Set(ctx, key)
@@ -247,7 +247,7 @@ func (s *Server) listAPIKeys(ctx context.Context, orgID string, limit int, curso
 	if err != nil {
 		return nil, nil, internalError("failed to initialize org api key list context", err)
 	}
-	keys, err := s.store.ListAPIKeysByOrg(listCtx, orgID, limit, cursor)
+	keys, err := s.apiKeyStore().ListAPIKeysByOrg(listCtx, orgID, limit, cursor)
 	if err != nil {
 		restoreRLS()
 		return nil, nil, internalError("failed to list api keys", err)
@@ -264,7 +264,7 @@ func (s *Server) listProjectAPIKeys(ctx context.Context, limit int, cursor *doma
 	if err != nil {
 		return nil, err
 	}
-	keys, err := s.store.ListAPIKeysByProjectScoped(ctx, scope, limit, cursor)
+	keys, err := s.apiKeyStore().ListAPIKeysByProjectScoped(ctx, scope, limit, cursor)
 	if err != nil {
 		return nil, internalError("failed to list api keys", err)
 	}
@@ -305,7 +305,7 @@ func (s *Server) handleListExpiringKeys(ctx context.Context, input *ListExpiring
 		withinDays = 365
 	}
 
-	keys, err := s.store.ListAPIKeysExpiringSoon(ctx, projectID, withinDays)
+	keys, err := s.apiKeyStore().ListAPIKeysExpiringSoon(ctx, projectID, withinDays)
 	if err != nil {
 		return nil, internalError("failed to list expiring keys", err)
 	}
@@ -352,7 +352,7 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 	if err != nil {
 		return nil, err
 	}
-	key, err := s.ownedAPIKey(ctx, scope, input.KeyID)
+	key, err := ownedAPIKey(ctx, s.apiKeyStore(), scope, input.KeyID)
 	if err != nil {
 		return nil, err
 	}
@@ -362,10 +362,10 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 	alreadyRevoked := key.RevokedAt != nil
 	cacheVersion := key.CacheVersion
 	if !alreadyRevoked {
-		if err := s.store.RevokeAPIKey(ctx, scope, input.KeyID); err != nil {
+		if err := s.apiKeyStore().RevokeAPIKey(ctx, scope, input.KeyID); err != nil {
 			return nil, lookupError(err, store.ErrAPIKeyNotFound, "api key not found or already revoked", "failed to revoke api key")
 		}
-		revoked, getErr := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
+		revoked, getErr := s.apiKeyStore().GetAPIKeyByID(ctx, scope, input.KeyID)
 		cacheVersion = apiKeyCacheVersionAfterMutation(key.CacheVersion, revoked, getErr)
 		slog.Info("api key revoked", "key_id", input.KeyID, "actor", actorFromContext(ctx), fieldProjectID, projectIDFromContext(ctx))
 		s.emitAuditEvent(ctx, domain.AuditActionAPIKeyRevoked, fieldAPIKey, input.KeyID, nil)
@@ -418,7 +418,7 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	if err != nil {
 		return nil, err
 	}
-	oldKey, err := s.ownedAPIKey(ctx, scope, input.KeyID)
+	oldKey, err := ownedAPIKey(ctx, s.apiKeyStore(), scope, input.KeyID)
 	if err != nil {
 		return nil, err
 	}
@@ -472,7 +472,7 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	// Create the replacement key and mark the old key rotated atomically. A
 	// single transaction means a failure rolls back the new key instead of
 	// leaving an orphaned, active, non-revoked key row behind.
-	if err := s.store.CreateRotatedAPIKeyScoped(ctx, scope, oldKey.ID, newKey, graceExpiresAt); err != nil {
+	if err := s.apiKeyStore().CreateRotatedAPIKeyScoped(ctx, scope, oldKey.ID, newKey, graceExpiresAt); err != nil {
 		if errors.Is(err, store.ErrAPIKeyNotFound) {
 			return nil, huma.Error404NotFound("api key not found")
 		}
@@ -482,7 +482,7 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 		return nil, internalError("failed to rotate api key", err)
 	}
 	s.apiKeyCache.Set(ctx, newKey)
-	rotatedOldKey, getErr := s.store.GetAPIKeyByID(ctx, scope, oldKey.ID)
+	rotatedOldKey, getErr := s.apiKeyStore().GetAPIKeyByID(ctx, scope, oldKey.ID)
 	oldKeyVersion := apiKeyCacheVersionAfterMutation(oldKey.CacheVersion, rotatedOldKey, getErr)
 	if err := s.apiKeyCache.InvalidateWithVersion(ctx, oldKey.KeyHash, oldKeyVersion); err != nil {
 		// The old key stays valid for its grace period regardless, and the new raw

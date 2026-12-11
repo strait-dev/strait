@@ -59,7 +59,6 @@ type APIStore interface {
 	activeRunMutationStore
 	RunAnalyticsStore
 	DeploymentStore
-	AuthStore
 	RBACStore
 	ProjectStore
 	WorkerStore
@@ -83,6 +82,15 @@ type APIStore interface {
 	WebhookSubscriptionStore
 	NotificationChannelStore
 	LogDrainStore
+	APIKeyStore
+	DeviceCodeStore
+	OIDCMappingStore
+	SessionStore
+	MembershipStore
+	RoleStore
+	PolicyStore
+	OrgReadStore
+	ResourceCountStore
 }
 
 // WorkerStore handles worker read operations needed by the API.
@@ -136,66 +144,8 @@ type DeploymentStore interface {
 	RollbackDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 }
 
-// AuthStore handles API keys and authentication.
-type AuthStore interface {
-	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
-	ListAPIKeysByProjectScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
-	ListAPIKeysByOrg(ctx context.Context, orgID string, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error)
-	RevokeAPIKey(ctx context.Context, scope store.ProjectScope, id string) error
-	GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
-	GetAPIKeyByID(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error)
-	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
-	CreateRotatedAPIKeyScoped(ctx context.Context, scope store.ProjectScope, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
-	TouchAPIKeyLastUsed(ctx context.Context, id string) error
-	CreateOIDCClaimMapping(ctx context.Context, scope store.ProjectScope, mapping *domain.OIDCClaimMapping) error
-	ListOIDCClaimMappings(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error)
-	DeleteOIDCClaimMapping(ctx context.Context, scope store.ProjectScope, id string) error
-	HasOrgMembershipRecord(ctx context.Context, scope store.ProjectScope, userID string) (bool, error)
-	GetOrgRole(ctx context.Context, org store.OrgScope, userID string) (domain.OrgRole, error)
-	IsSessionRevoked(ctx context.Context, sessionID string) (bool, error)
-	RevokeSessions(ctx context.Context, sessionIDs []string, until time.Time) error
-	ListRunsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
-	ListJobsByOrg(ctx context.Context, org store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
-	CountCronJobsByOrg(ctx context.Context, orgID string) (int, error)
-	CountEnvironmentsByProject(ctx context.Context, projectID string) (int, error)
-	CountEnvironmentsByOrg(ctx context.Context, orgID string) (int, error)
-	CountWebhookSubscriptionsByProject(ctx context.Context, projectID string) (int, error)
-	CountWebhookSubscriptionsByOrg(ctx context.Context, orgID string) (int, error)
-	CountLogDrainsByOrg(ctx context.Context, orgID string) (int, error)
-	CountNotificationChannelsByProject(ctx context.Context, projectID string) (int, error)
-	CreateDeviceCode(ctx context.Context, deviceCode, userCode, projectID string, scopes []string, expiresAt time.Time) error
-	GetDeviceCodeByDeviceCode(ctx context.Context, deviceCode string) (*store.DeviceCodeRow, error)
-	GetDeviceCodeByUserCode(ctx context.Context, userCode string) (*store.DeviceCodeRow, error)
-	ApproveDeviceCode(ctx context.Context, deviceCode, apiKeyID, rawAPIKey, projectID string, scopes []string) error
-	ApproveDeviceCodeByUserCode(ctx context.Context, userCode, apiKeyID, rawAPIKey, projectID string, scopes []string) error
-	ExchangeDeviceCode(ctx context.Context, deviceCode string) (string, error)
-	CleanupExpiredDeviceCodes(ctx context.Context) (int64, error)
-	ListAPIKeysExpiringSoon(ctx context.Context, projectID string, withinDays int) ([]domain.APIKey, error)
-}
-
 // RBACStore handles role-based access control.
 type RBACStore interface {
-	GetUserPermissionsScoped(ctx context.Context, scope store.ProjectScope, userID string) ([]string, error)
-	UserHasProjectAccess(ctx context.Context, userID, projectID string) (bool, error)
-	CreateProjectRole(ctx context.Context, role *domain.ProjectRole) error
-	GetProjectRole(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error)
-	UpdateProjectRole(ctx context.Context, scope store.ProjectScope, role *domain.ProjectRole) error
-	ListProjectRolesScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error)
-	DeleteProjectRole(ctx context.Context, scope store.ProjectScope, id string) error
-	AssignMemberRole(ctx context.Context, m *domain.ProjectMemberRole) error
-	GetMemberRoleScoped(ctx context.Context, scope store.ProjectScope, userID string) (*domain.ProjectMemberRole, error)
-	RemoveMemberRole(ctx context.Context, projectID, userID string) error
-	ListProjectMembersScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error)
-	ListMemberUserIDsByRolesScoped(ctx context.Context, scope store.ProjectScope, roleIDs []string) ([]string, error)
-	SeedProjectSystemRoles(ctx context.Context, projectID string) error
-	CreateResourcePolicy(ctx context.Context, p *domain.ResourcePolicy) error
-	GetResourcePoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, resourceID, userID string) ([]string, error)
-	DeleteResourcePolicy(ctx context.Context, projectID, id string) (deletedProjectID, userID string, err error)
-	ListResourcePoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error)
-	CreateTagPolicy(ctx context.Context, p *domain.TagPolicy) error
-	ListTagPoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error)
-	DeleteTagPolicy(ctx context.Context, projectID, id string) (deletedProjectID, userID string, err error)
-	GetTagPolicyActionsScoped(ctx context.Context, scope store.ProjectScope, resourceType, userID string, tags map[string]string) ([]string, error)
 	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
 	CreateAuditEventDeadletter(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error
 	CountAuditEventsDeadletter(ctx context.Context) (int64, error)

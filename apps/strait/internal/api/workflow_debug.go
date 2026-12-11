@@ -106,7 +106,7 @@ func (s *Server) requireWorkflowRunReadAccess(ctx context.Context, workflowRunID
 	if err != nil {
 		return err
 	}
-	actions, err := s.store.GetResourcePoliciesScoped(ctx, scope, "workflow_run", workflowRunID, actorID)
+	actions, err := s.policyStore().GetResourcePoliciesScoped(ctx, scope, "workflow_run", workflowRunID, actorID)
 	if err != nil || !domain.HasScope(actions, domain.ScopeRunsRead) {
 		return huma.Error403Forbidden("insufficient permissions: requires " + domain.ScopeRunsRead)
 	}

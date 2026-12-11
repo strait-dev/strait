@@ -33,7 +33,7 @@ func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCM
 	if err := checkMachineGrant(req.ClaimName, req.Scopes); err != nil {
 		return nil, err
 	}
-	role, err := s.store.GetProjectRole(ctx, scope, req.RoleID)
+	role, err := s.roleStore().GetProjectRole(ctx, scope, req.RoleID)
 	if errors.Is(err, store.ErrRoleNotFound) {
 		return nil, huma.Error404NotFound("role not found")
 	}
@@ -89,7 +89,7 @@ func (s *Server) storeOIDCMapping(ctx context.Context, scope store.ProjectScope,
 	if err := s.validateCallerCanGrantPermissions(ctx, granted); err != nil {
 		return nil, err
 	}
-	if err := s.store.CreateOIDCClaimMapping(ctx, scope, mapping); err != nil {
+	if err := s.oidcMappingStore().CreateOIDCClaimMapping(ctx, scope, mapping); err != nil {
 		switch {
 		case errors.Is(err, store.ErrOIDCMappingExists):
 			return nil, huma.Error409Conflict(store.ErrOIDCMappingExists.Error())
@@ -115,7 +115,7 @@ func (s *Server) handleListOIDCMappings(ctx context.Context, _ *ListOIDCMappings
 	if err != nil {
 		return nil, err
 	}
-	mappings, err := s.store.ListOIDCClaimMappings(ctx, scope)
+	mappings, err := s.oidcMappingStore().ListOIDCClaimMappings(ctx, scope)
 	if err != nil {
 		return nil, internalError("failed to list claim mappings", err)
 	}
@@ -133,7 +133,7 @@ func (s *Server) handleDeleteOIDCMapping(ctx context.Context, input *DeleteOIDCM
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.DeleteOIDCClaimMapping(ctx, scope, input.MappingID); err != nil {
+	if err := s.oidcMappingStore().DeleteOIDCClaimMapping(ctx, scope, input.MappingID); err != nil {
 		if errors.Is(err, store.ErrOIDCMappingNotFound) {
 			return nil, huma.Error404NotFound("claim mapping not found")
 		}

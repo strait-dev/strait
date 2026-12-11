@@ -159,9 +159,13 @@ func ownedEnvironment(ctx context.Context, environments environmentReader, scope
 	return env, nil
 }
 
+type roleReader interface {
+	GetProjectRole(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error)
+}
+
 // findRole returns the role of the caller's project, read in scope.
-func (s *Server) findRole(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error) {
-	role, err := s.store.GetProjectRole(ctx, scope, id)
+func findRole(ctx context.Context, roles roleReader, scope store.ProjectScope, id string) (*domain.ProjectRole, error) {
+	role, err := roles.GetProjectRole(ctx, scope, id)
 	if err != nil {
 		return nil, err
 	}
@@ -171,18 +175,22 @@ func (s *Server) findRole(ctx context.Context, scope store.ProjectScope, id stri
 	return role, nil
 }
 
-func (s *Server) ownedRole(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error) {
-	role, err := s.findRole(ctx, scope, id)
+func ownedRole(ctx context.Context, roles roleReader, scope store.ProjectScope, id string) (*domain.ProjectRole, error) {
+	role, err := findRole(ctx, roles, scope, id)
 	if err != nil {
 		return nil, lookupError(err, store.ErrRoleNotFound, "role not found", "failed to get role")
 	}
 	return role, nil
 }
 
+type apiKeyReader interface {
+	GetAPIKeyByID(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error)
+}
+
 // ownedAPIKey returns the API key of the caller's project and environment, read
 // in scope.
-func (s *Server) ownedAPIKey(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error) {
-	key, err := s.store.GetAPIKeyByID(ctx, scope, id)
+func ownedAPIKey(ctx context.Context, keys apiKeyReader, scope store.ProjectScope, id string) (*domain.APIKey, error) {
+	key, err := keys.GetAPIKeyByID(ctx, scope, id)
 	if err != nil {
 		return nil, lookupError(err, store.ErrAPIKeyNotFound, "api key not found", "failed to get api key")
 	}

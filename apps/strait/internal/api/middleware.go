@@ -502,7 +502,7 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		s.bgPool.Submit(func() {
 			ctx, cancel := context.WithTimeout(touchCtx, 2*time.Second)
 			defer cancel()
-			if err := s.store.TouchAPIKeyLastUsed(ctx, apiKey.ID); err != nil {
+			if err := s.apiKeyStore().TouchAPIKeyLastUsed(ctx, apiKey.ID); err != nil {
 				slog.Error("failed to touch api key last used", "key_id", apiKey.ID, fieldError, err)
 			}
 		})
@@ -541,7 +541,7 @@ func (s *Server) authNow() time.Time {
 func (s *Server) lookupAPIKeyForAuth(ctx context.Context, keyHash string) (*domain.APIKey, error) {
 	// The key names the project, so it is found before there is one.
 	loader := func(loadCtx context.Context, hash string) (*domain.APIKey, error) {
-		return s.store.GetAPIKeyByHash(store.PlatformContext(loadCtx, store.PlatformCredential), hash)
+		return s.apiKeyStore().GetAPIKeyByHash(store.PlatformContext(loadCtx, store.PlatformCredential), hash)
 	}
 	if s.apiKeyCache == nil {
 		return loader(ctx, keyHash)
@@ -632,7 +632,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 				respondError(w, r, http.StatusServiceUnavailable, "service unavailable")
 				return
 			}
-			hasAccess, accessErr := s.store.UserHasProjectAccess(ctx, claims.Subject, projectID)
+			hasAccess, accessErr := s.roleStore().UserHasProjectAccess(ctx, claims.Subject, projectID)
 			if accessErr != nil {
 				slog.Warn("failed to check project access", "user", claims.Subject, "project", projectID, fieldError, accessErr)
 				respondError(w, r, http.StatusForbidden, "unable to verify project access")
@@ -938,7 +938,7 @@ func (s *Server) loadUserPermissionsForCache(ctx context.Context, projectID, act
 	if versioned, ok := s.store.(versionedUserPermissionStore); ok {
 		return versioned.GetUserPermissionsWithVersionScoped(ctx, scope, actorID)
 	}
-	perms, err := s.store.GetUserPermissionsScoped(ctx, scope, actorID)
+	perms, err := s.roleStore().GetUserPermissionsScoped(ctx, scope, actorID)
 	if err != nil {
 		return nil, 0, err
 	}

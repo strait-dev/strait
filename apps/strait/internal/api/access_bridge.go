@@ -91,7 +91,7 @@ func (p requestPermissions) RolePermissions(ctx context.Context, projectID, user
 		if err != nil {
 			return nil, err
 		}
-		return p.s.store.GetUserPermissionsScoped(ctx, scope, userID)
+		return p.s.roleStore().GetUserPermissionsScoped(ctx, scope, userID)
 	}
 	if perms, cached := p.s.permCache.GetContext(ctx, projectID, userID); cached {
 		return perms, nil
@@ -111,7 +111,7 @@ func (p requestPermissions) PolicyAllows(ctx context.Context, projectID, userID,
 	if err != nil {
 		return false
 	}
-	actions, err := p.s.store.GetResourcePoliciesScoped(ctx, scope, resource.Type, resource.ID, userID)
+	actions, err := p.s.policyStore().GetResourcePoliciesScoped(ctx, scope, resource.Type, resource.ID, userID)
 	if err == nil && domain.HasScope(actions, permission) {
 		return true
 	}
@@ -119,7 +119,7 @@ func (p requestPermissions) PolicyAllows(ctx context.Context, projectID, userID,
 	if !ok {
 		return false
 	}
-	tagActions, err := p.s.store.GetTagPolicyActionsScoped(ctx, scope, resource.Type, userID, tags)
+	tagActions, err := p.s.policyStore().GetTagPolicyActionsScoped(ctx, scope, resource.Type, userID, tags)
 	return err == nil && domain.HasScope(tagActions, permission)
 }
 

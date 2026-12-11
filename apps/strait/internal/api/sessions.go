@@ -157,7 +157,7 @@ func (s *Server) handleRevokeSessions(ctx context.Context, input *RevokeSessions
 	if !isInternalCaller(ctx) {
 		return nil, huma.Error403Forbidden("revoking sessions requires the internal secret")
 	}
-	if err := s.store.RevokeSessions(ctx, input.Body.SessionIDs, time.Now().Add(access.SessionRevocationTTL)); err != nil {
+	if err := s.sessionStore().RevokeSessions(ctx, input.Body.SessionIDs, time.Now().Add(access.SessionRevocationTTL)); err != nil {
 		return nil, internalError("failed to revoke sessions", fmt.Errorf("%d sessions: %w", len(input.Body.SessionIDs), err))
 	}
 	return noBody[struct{}]()

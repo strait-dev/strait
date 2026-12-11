@@ -264,37 +264,43 @@ func TestOwnedJobGroupAndEnvironmentRefuseWhatTheCallerDoesNotOwn(t *testing.T) 
 	})
 }
 
+type oneRole struct{ role *domain.ProjectRole }
+
+func (f oneRole) GetProjectRole(context.Context, store.ProjectScope, string) (*domain.ProjectRole, error) {
+	return f.role, nil
+}
+
+type oneAPIKey struct{ key *domain.APIKey }
+
+func (f oneAPIKey) GetAPIKeyByID(context.Context, store.ProjectScope, string) (*domain.APIKey, error) {
+	return f.key, nil
+}
+
 func TestOwnedRoleKeyAndSubscriptionRefuseWhatTheCallerDoesNotOwn(t *testing.T) {
 	t.Parallel()
-	srv := newTestServer(t, &APIStoreMock{
-		GetProjectRoleFunc: func(context.Context, store.ProjectScope, string) (*domain.ProjectRole, error) {
-			return &domain.ProjectRole{ID: "role-1", ProjectID: "proj-b"}, nil
-		},
-		GetAPIKeyByIDFunc: func(context.Context, store.ProjectScope, string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-a", EnvironmentID: "env-staging"}, nil
-		},
-	}, &mockQueue{}, nil)
+	roles := oneRole{&domain.ProjectRole{ID: "role-1", ProjectID: "proj-b"}}
+	keys := oneAPIKey{&domain.APIKey{ID: "key-1", ProjectID: "proj-a", EnvironmentID: "env-staging"}}
 	subscriptions := oneSubscription{&domain.WebhookSubscription{ID: "sub-1", ProjectID: "proj-b"}}
 	project := testProjectScope(t, "proj-a")
 
 	t.Run("ACC-193 a role of another project", func(t *testing.T) {
 		t.Parallel()
-		role, err := srv.ownedRole(callerOf("proj-a", ""), project, "role-1")
+		role, err := ownedRole(callerOf("proj-a", ""), roles, project, "role-1")
 
 		assert.Nil(t, role)
 		assertRefusal(t, err, http.StatusNotFound, "role not found")
-		_, err = srv.findRole(callerOf("proj-a", ""), project, "role-1")
+		_, err = findRole(callerOf("proj-a", ""), roles, project, "role-1")
 		assert.ErrorIs(t, err, store.ErrRoleNotFound)
 	})
 	t.Run("ACC-194 an API key of another project or environment", func(t *testing.T) {
 		t.Parallel()
 		for _, caller := range []context.Context{callerOf("proj-b", ""), callerOf("proj-a", "env-production")} {
-			key, err := srv.ownedAPIKey(caller, project, "key-1")
+			key, err := ownedAPIKey(caller, keys, project, "key-1")
 
 			assert.Nil(t, key)
 			assertRefusal(t, err, http.StatusNotFound, "api key not found")
 		}
-		key, err := srv.ownedAPIKey(callerOf("proj-a", "env-staging"), project, "key-1")
+		key, err := ownedAPIKey(callerOf("proj-a", "env-staging"), keys, project, "key-1")
 		require.NoError(t, err)
 		assert.Equal(t, "key-1", key.ID)
 	})

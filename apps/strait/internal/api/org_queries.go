@@ -75,7 +75,7 @@ func (s *Server) handleListOrgRuns(ctx context.Context, input *ListOrgRunsInput)
 			return nil, err
 		}
 	}
-	runs, err := s.store.ListRunsByOrg(ctx, org, limit+1, cursor)
+	runs, err := s.orgReadStore().ListRunsByOrg(ctx, org, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list runs", err)
 	}
@@ -108,7 +108,7 @@ func (s *Server) handleListOrgJobs(ctx context.Context, input *ListOrgJobsInput)
 			return nil, err
 		}
 	}
-	jobs, err := s.store.ListJobsByOrg(ctx, org, limit+1, cursor)
+	jobs, err := s.orgReadStore().ListJobsByOrg(ctx, org, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list jobs", err)
 	}

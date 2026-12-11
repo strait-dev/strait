@@ -50,7 +50,7 @@ func (s *Server) heldPermissions(ctx context.Context, actor access.Actor) ([]str
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetUserPermissionsScoped(ctx, scope, actor.ID)
+	return s.roleStore().GetUserPermissionsScoped(ctx, scope, actor.ID)
 }
 
 const (
@@ -78,7 +78,7 @@ func (s *Server) rolePermissionsIncludingParents(ctx context.Context, projectID 
 			return nil, huma.Error400BadRequest("parent role chain contains a cycle")
 		}
 		seen[currentParent] = struct{}{}
-		parent, err := s.store.GetProjectRole(ctx, scope, currentParent)
+		parent, err := s.roleStore().GetProjectRole(ctx, scope, currentParent)
 		if err != nil {
 			if errors.Is(err, store.ErrRoleNotFound) {
 				return nil, huma.Error400BadRequest("parent role not found")
@@ -170,11 +170,11 @@ func usersWithAffectedRoles(ctx context.Context, s *Server, projectID string, af
 	if err != nil {
 		return nil, err
 	}
-	return s.store.ListMemberUserIDsByRolesScoped(ctx, scope, slices.Collect(maps.Keys(affectedRoles)))
+	return s.roleStore().ListMemberUserIDsByRolesScoped(ctx, scope, slices.Collect(maps.Keys(affectedRoles)))
 }
 
 func (s *Server) listAllProjectRolesForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectRole, error) {
-	return listAllPages(ctx, projectID, s.store.ListProjectRolesScoped, func(r *domain.ProjectRole) domain.PageCursor {
+	return listAllPages(ctx, projectID, s.roleStore().ListProjectRolesScoped, func(r *domain.ProjectRole) domain.PageCursor {
 		return domain.NewPageCursor(r.CreatedAt, r.ID)
 	})
 }
@@ -359,7 +359,7 @@ func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (
 		return nil, err
 	}
 	role := &domain.ProjectRole{ProjectID: projectID, Name: req.Name, Description: req.Description, Permissions: req.Permissions, ParentRoleID: req.ParentRoleID}
-	if err := s.store.CreateProjectRole(ctx, role); err != nil {
+	if err := s.roleStore().CreateProjectRole(ctx, role); err != nil {
 		if errors.Is(err, store.ErrRoleParentCycle) {
 			return nil, huma.Error400BadRequest("parent role would create a cycle")
 		}
@@ -385,7 +385,7 @@ func (s *Server) handleListRoles(ctx context.Context, input *ListRolesInput) (*L
 	if err != nil {
 		return nil, err
 	}
-	roles, err := s.store.ListProjectRolesScoped(ctx, scope, limit+1, cursor)
+	roles, err := s.roleStore().ListProjectRolesScoped(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list roles", err)
 	}
@@ -403,7 +403,7 @@ func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRo
 	if err != nil {
 		return nil, err
 	}
-	role, err := s.ownedRole(ctx, scope, input.RoleID)
+	role, err := ownedRole(ctx, s.roleStore(), scope, input.RoleID)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +422,7 @@ func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRo
 func (s *Server) roleLineage(ctx context.Context, scope store.ProjectScope, currentParent string) ([]domain.ProjectRole, error) {
 	lineage := make([]domain.ProjectRole, 0, 4)
 	for depth := 0; depth < 20 && currentParent != ""; depth++ {
-		parent, parentErr := s.store.GetProjectRole(ctx, scope, currentParent)
+		parent, parentErr := s.roleStore().GetProjectRole(ctx, scope, currentParent)
 		if parentErr != nil {
 			if errors.Is(parentErr, store.ErrRoleNotFound) {
 				break
@@ -466,7 +466,7 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 	if err != nil {
 		return nil, err
 	}
-	previousRole, err := s.ownedRole(ctx, scope, roleID)
+	previousRole, err := ownedRole(ctx, s.roleStore(), scope, roleID)
 	if err != nil {
 		return nil, err
 	}
@@ -504,7 +504,7 @@ func (s *Server) updateRole(ctx context.Context, scope store.ProjectScope, role 
 		}
 		return nil, internalError("failed to update role", err)
 	}
-	updated, err := s.store.GetProjectRole(ctx, scope, role.ID)
+	updated, err := s.roleStore().GetProjectRole(ctx, scope, role.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error404NotFound("role not found")
@@ -526,7 +526,7 @@ func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (
 	if err != nil {
 		return nil, err
 	}
-	role, err := s.findRole(ctx, scope, input.RoleID)
+	role, err := findRole(ctx, s.roleStore(), scope, input.RoleID)
 	if err != nil {
 		return nil, lookupError(err, store.ErrRoleNotFound, "role not found or is a system role", "failed to get role")
 	}
@@ -581,7 +581,7 @@ func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInpu
 	if err != nil {
 		return nil, err
 	}
-	targetRole, err := s.store.GetProjectRole(ctx, scope, req.RoleID)
+	targetRole, err := s.roleStore().GetProjectRole(ctx, scope, req.RoleID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error400BadRequest("role not found")
@@ -626,7 +626,7 @@ func (s *Server) handleSelfGrantRole(ctx context.Context, input *SelfGrantRoleIn
 		return nil, accessError(err)
 	}
 	roleID := input.Body.RoleID
-	if _, err := s.store.GetProjectRole(ctx, scope, roleID); err != nil {
+	if _, err := s.roleStore().GetProjectRole(ctx, scope, roleID); err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return nil, huma.Error400BadRequest("role not found")
 		}
@@ -693,7 +693,7 @@ func (s *Server) assignBulkMember(ctx context.Context, scope store.ProjectScope,
 	if actor != "" && actor == item.UserID {
 		return "cannot assign a role to yourself", nil
 	}
-	targetRole, err := s.store.GetProjectRole(ctx, scope, item.RoleID)
+	targetRole, err := s.roleStore().GetProjectRole(ctx, scope, item.RoleID)
 	if err != nil {
 		if errors.Is(err, store.ErrRoleNotFound) {
 			return "role not found", nil
@@ -762,7 +762,7 @@ func (s *Server) admitNewMember(ctx context.Context, m *domain.ProjectMemberRole
 	if err != nil {
 		return err
 	}
-	existing, err := s.store.GetMemberRoleScoped(ctx, scope, m.UserID)
+	existing, err := s.roleStore().GetMemberRoleScoped(ctx, scope, m.UserID)
 	if err != nil {
 		return internalError("limit check failed", fmt.Errorf("read the current member of project %s: %w", m.ProjectID, err))
 	}
@@ -795,7 +795,7 @@ func (s *Server) handleListMembers(ctx context.Context, input *ListMembersInput)
 	if err != nil {
 		return nil, err
 	}
-	members, err := s.store.ListProjectMembersScoped(ctx, scope, limit+1, cursor)
+	members, err := s.roleStore().ListProjectMembersScoped(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list members", err)
 	}
@@ -815,7 +815,7 @@ func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInpu
 	}
 	// A failed read aborts the request transaction, so its error is the answer:
 	// the removal after it could only report the abort.
-	memberRole, err := s.store.GetMemberRoleScoped(ctx, scope, userID)
+	memberRole, err := s.roleStore().GetMemberRoleScoped(ctx, scope, userID)
 	if err != nil {
 		return nil, internalError("failed to get member", err)
 	}
@@ -851,14 +851,14 @@ func (s *Server) handleSeedSystemRoles(ctx context.Context, _ *SeedSystemRolesIn
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := s.store.SeedProjectSystemRoles(ctx, projectID); err != nil {
+	if err := s.roleStore().SeedProjectSystemRoles(ctx, projectID); err != nil {
 		return nil, internalError("failed to seed system roles", err)
 	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
 		return nil, err
 	}
-	roles, err := s.store.ListProjectRolesScoped(ctx, scope, 100, nil)
+	roles, err := s.roleStore().ListProjectRolesScoped(ctx, scope, 100, nil)
 	if err != nil {
 		return nil, internalError("failed to list roles after seeding", err)
 	}
@@ -904,7 +904,7 @@ func (s *Server) handleCreateResourcePolicy(ctx context.Context, input *CreateRe
 		return nil, err
 	}
 	policy := &domain.ResourcePolicy{ProjectID: req.ProjectID, ResourceType: req.ResourceType, ResourceID: req.ResourceID, UserID: req.UserID, Actions: req.Actions}
-	if err := s.store.CreateResourcePolicy(ctx, policy); err != nil {
+	if err := s.policyStore().CreateResourcePolicy(ctx, policy); err != nil {
 		return nil, internalError("failed to create resource policy", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, req.ProjectID, req.UserID)
@@ -932,7 +932,7 @@ func (s *Server) handleListResourcePolicies(ctx context.Context, input *ListReso
 	if err != nil {
 		return nil, err
 	}
-	policies, err := s.store.ListResourcePoliciesScoped(ctx, scope, input.ResourceType, input.ResourceID, limit+1, cursor)
+	policies, err := s.policyStore().ListResourcePoliciesScoped(ctx, scope, input.ResourceType, input.ResourceID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list resource policies", err)
 	}
@@ -944,7 +944,7 @@ type DeleteResourcePolicyInput struct {
 }
 
 func (s *Server) handleDeleteResourcePolicy(ctx context.Context, input *DeleteResourcePolicyInput) (*struct{}, error) {
-	projectID, userID, err := s.store.DeleteResourcePolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
+	projectID, userID, err := s.policyStore().DeleteResourcePolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
 	if err != nil {
 		if errors.Is(err, store.ErrResourcePolicyNotFound) {
 			return nil, huma.Error404NotFound("resource policy not found")
@@ -989,7 +989,7 @@ func (s *Server) handleCreateTagPolicy(ctx context.Context, input *CreateTagPoli
 		return nil, err
 	}
 	policy := &domain.TagPolicy{ProjectID: req.ProjectID, ResourceType: req.ResourceType, UserID: req.UserID, TagKey: req.TagKey, TagValue: req.TagValue, Actions: req.Actions}
-	if err := s.store.CreateTagPolicy(ctx, policy); err != nil {
+	if err := s.policyStore().CreateTagPolicy(ctx, policy); err != nil {
 		return nil, internalError("failed to create tag policy", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, req.ProjectID, req.UserID)
@@ -1018,7 +1018,7 @@ func (s *Server) handleListTagPolicies(ctx context.Context, input *ListTagPolici
 	if err != nil {
 		return nil, err
 	}
-	policies, err := s.store.ListTagPoliciesScoped(ctx, scope, input.ResourceType, input.UserID, limit+1, cursor)
+	policies, err := s.policyStore().ListTagPoliciesScoped(ctx, scope, input.ResourceType, input.UserID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list tag policies", err)
 	}
@@ -1030,7 +1030,7 @@ type DeleteTagPolicyInput struct {
 }
 
 func (s *Server) handleDeleteTagPolicy(ctx context.Context, input *DeleteTagPolicyInput) (*struct{}, error) {
-	projectID, userID, err := s.store.DeleteTagPolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
+	projectID, userID, err := s.policyStore().DeleteTagPolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
 	if err != nil {
 		if errors.Is(err, store.ErrTagPolicyNotFound) {
 			return nil, huma.Error404NotFound("tag policy not found")

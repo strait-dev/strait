@@ -69,7 +69,7 @@ func (p *authPrefetch) lookup(s *Server) access.KeyLookup {
 			return s.lookupAPIKeyForAuth(ctx, keyHash)
 		}
 		loader := func(loadCtx context.Context, hash string) (*domain.APIKey, error) {
-			return s.store.GetAPIKeyByHash(store.PlatformContext(loadCtx, store.PlatformCredential), hash)
+			return s.apiKeyStore().GetAPIKeyByHash(store.PlatformContext(loadCtx, store.PlatformCredential), hash)
 		}
 		return s.apiKeyCache.GetPrefetched(ctx, keyHash, loader, p.key)
 	}
