@@ -73,24 +73,20 @@ func TestConfig_String_NoLeadingSpace(t *testing.T) {
 	require.NotEmpty(t, str)
 }
 
+// A secret never shapes the rendered config: whatever the secret fields hold,
+// it reads exactly like the config that holds none. Looking for the value in the
+// text instead would fail on any secret as short as "0".
 func FuzzConfig_String(f *testing.F) {
 	f.Add("secret1", "secret2", "secret3")
+	f.Add("0", "0", "0")
 
+	blank := (&Config{}).String()
 	f.Fuzz(func(t *testing.T, s1, s2, s3 string) {
 		cfg := &Config{
 			InternalSecret: s1,
 			JWTSigningKey:  s2,
 			ResendAPIKey:   s3,
 		}
-		str := cfg.String()
-		if s1 != "" {
-			assert.NotContains(t, str, s1)
-		}
-		if s2 != "" {
-			assert.NotContains(t, str, s2)
-		}
-		if s3 != "" {
-			assert.NotContains(t, str, s3)
-		}
+		assert.Equal(t, blank, cfg.String())
 	})
 }
