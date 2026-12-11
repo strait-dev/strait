@@ -45,7 +45,7 @@ var (
 
 // matrixLegs is how many jobs a matrix starts. A matrix written from an input is
 // followed to the field of the plan the caller passes.
-func matrixLegs(t *testing.T, matrix, with map[string]any, plan map[string]any) int {
+func matrixLegs(t *testing.T, matrix, with, plan map[string]any) int {
 	t.Helper()
 	if len(matrix) == 0 {
 		return 1
@@ -93,7 +93,8 @@ func startedJobs(t *testing.T, plan map[string]any) int {
 	ci := loadWorkflow(t, "ci.yml")
 	total := 0
 	for name, job := range ci.Jobs {
-		if name != planJob && name != gateCheck && runs[name] != true {
+		planned, _ := runs[name].(bool)
+		if name != planJob && name != gateCheck && !planned {
 			continue
 		}
 		if job.Uses == "" {
@@ -140,7 +141,7 @@ func integrationShards(t *testing.T, name string) string {
 }
 
 // planFor runs the plan command as ci.yml does.
-func planFor(t *testing.T, name, payload string, changed ...string) (Plan, map[string]any) {
+func planFor(t *testing.T, name, payload string, changed ...string) (plan Plan, raw map[string]any) {
 	t.Helper()
 	dir := t.TempDir()
 	event := filepath.Join(dir, "event.json")
@@ -157,8 +158,6 @@ func planFor(t *testing.T, name, payload string, changed ...string) (Plan, map[s
 	}
 	var out bytes.Buffer
 	require.NoError(t, run(t.Context(), args, &out))
-	var plan Plan
-	var raw map[string]any
 	require.NoError(t, json.Unmarshal(out.Bytes(), &plan))
 	require.NoError(t, json.Unmarshal(out.Bytes(), &raw))
 	return plan, raw

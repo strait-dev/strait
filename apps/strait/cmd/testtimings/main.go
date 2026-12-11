@@ -78,7 +78,7 @@ func record(args []string) error {
 		return fmt.Errorf("encode report: %w", err)
 	}
 	// #nosec G306 -- the report is a checked-in repository file
-	if err := os.WriteFile(*out, append(data, '\n'), 0o644); err != nil { //nolint:gosec // the report is a checked-in repository file
+	if err := os.WriteFile(*out, append(data, '\n'), 0o644); err != nil {
 		return fmt.Errorf("write report: %w", err)
 	}
 	return nil

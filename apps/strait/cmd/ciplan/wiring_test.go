@@ -162,7 +162,7 @@ func TestTheCrashSuiteFitsItsRuns(t *testing.T) {
 
 	t.Run("TOOL-086 no job of a 200 kill run plans more than 12 minutes of tests", func(t *testing.T) {
 		t.Parallel()
-		lanes := regexp.MustCompile(`(?s)\n  workflow_call:.*?\n      lanes:.*?default: (\d+)\n`).FindStringSubmatch(crash)
+		lanes := regexp.MustCompile(`(?s)\n {2}workflow_call:.*?\n {6}lanes:.*?default: (\d+)\n`).FindStringSubmatch(crash)
 		require.NotNil(t, lanes)
 		count, err := strconv.Atoi(lanes[1])
 		require.NoError(t, err)

@@ -22,7 +22,6 @@ import (
 
 func stub(t *testing.T, dir, name, script string) {
 	t.Helper()
-	//nolint:gosec // an executable stub in a directory the test owns
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/usr/bin/env bash\n"+script), 0o700))
 }
 

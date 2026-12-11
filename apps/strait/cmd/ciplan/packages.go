@@ -91,7 +91,8 @@ func loadGraph(ctx context.Context, dir string) (graph, error) {
 // tested is the packages that have tests in the default build.
 func (g graph) tested() []string {
 	var names []string
-	for _, p := range g.plain {
+	for i := range g.plain {
+		p := &g.plain[i]
 		if len(p.testFiles()) > 0 {
 			names = append(names, p.ImportPath)
 		}
@@ -104,13 +105,15 @@ func (g graph) tested() []string {
 // integration build holds.
 func integrationPackages(plain, integration []goPackage) []string {
 	inPlain := make(map[string]bool)
-	for _, p := range plain {
+	for i := range plain {
+		p := &plain[i]
 		for _, f := range p.testFiles() {
 			inPlain[p.ImportPath+"/"+f] = true
 		}
 	}
 	var names []string
-	for _, p := range integration {
+	for i := range integration {
+		p := &integration[i]
 		if slices.ContainsFunc(p.testFiles(), func(f string) bool { return !inPlain[p.ImportPath+"/"+f] }) {
 			names = append(names, p.ImportPath)
 		}
@@ -176,7 +179,9 @@ var readers = []struct {
 //nolint:cyclop,gocognit,gocyclo,maintidx // one closure computation over the package graph
 func (g graph) affected(changed []string) []string {
 	byDir := make(map[string]string)
-	for _, p := range slices.Concat(g.tagged, g.plain) {
+	byOrder := slices.Concat(g.tagged, g.plain)
+	for i := range byOrder {
+		p := &byOrder[i]
 		byDir[p.Dir] = p.ImportPath
 	}
 
@@ -218,7 +223,8 @@ func (g graph) affected(changed []string) []string {
 	all := slices.Concat(g.plain, g.tagged)
 	for grew := true; grew; {
 		grew = false
-		for _, p := range all {
+		for i := range all {
+			p := &all[i]
 			if !hit[p.ImportPath] && slices.ContainsFunc(p.Imports, func(i string) bool { return hit[i] }) {
 				hit[p.ImportPath], grew = true, true
 			}
@@ -226,7 +232,8 @@ func (g graph) affected(changed []string) []string {
 	}
 	// A test import breaks that package's tests, not the packages that import it.
 	direct := maps.Clone(hit)
-	for _, p := range all {
+	for i := range all {
+		p := &all[i]
 		imports := slices.Concat(p.TestImports, p.XTestImports)
 		if slices.ContainsFunc(imports, func(i string) bool { return direct[i] }) {
 			hit[p.ImportPath] = true

@@ -20,7 +20,7 @@ type lintConfig struct {
 		Settings struct {
 			NoLintLint struct {
 				RequireExplanation bool `yaml:"require-explanation"` //nolint:tagliatelle // golangci-lint names this key with a dash.
-				RequireSpecific    bool `yaml:"require-specific"` //nolint:tagliatelle // golangci-lint names this key with a dash.
+				RequireSpecific    bool `yaml:"require-specific"`    //nolint:tagliatelle // golangci-lint names this key with a dash.
 			} `yaml:"nolintlint"`
 		} `yaml:"settings"`
 	} `yaml:"linters"`

@@ -364,12 +364,14 @@ func TestEveryFuzzTargetIsFuzzed(t *testing.T) {
 		}
 	}
 	t.Run("TOOL-085 every target of the repository is fuzzed for up to 30 s in one shard", func(t *testing.T) {
+		t.Parallel()
 		all, err := fuzzTargets("../..")
 		require.NoError(t, err)
 		require.NotEmpty(t, all)
 		once(t, all, fuzzSeconds)
 	})
 	t.Run("TOOL-085 more targets get less time instead of longer jobs", func(t *testing.T) {
+		t.Parallel()
 		many := make([]Target, 600)
 		for i := range many {
 			many[i] = Target{Package: "./p", Name: fmt.Sprintf("Fuzz%d", i), Tags: "-"}

@@ -126,7 +126,7 @@ func tagsOf(file *ast.File) (string, error) {
 			if err != nil {
 				return "", fmt.Errorf("build constraint: %w", err)
 			}
-			for _, tags := range []string{"-", "integration"} {
+			for _, tags := range []string{"-", integrationSuite} {
 				if expr.Eval(func(tag string) bool { return tag == tags || tag == "linux" || tag == "unix" }) {
 					return tags, nil
 				}

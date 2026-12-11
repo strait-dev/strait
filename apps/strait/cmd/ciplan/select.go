@@ -130,7 +130,7 @@ func choose(e Event, changed []string, known, changedTests bool) selection {
 		"go-security":      goCode,
 		"go-changed":       pr && !suite("test") && changedTests,
 		"unit":             suite("test"),
-		"integration":      suite("integration"),
+		integrationSuite:   suite(integrationSuite),
 		"integration-race": full,
 		"e2e":              suite("e2e"),
 		"crash":            suite("crash"),
@@ -142,7 +142,7 @@ func choose(e Event, changed []string, known, changedTests bool) selection {
 		Run:    run,
 		Checks: checks,
 		Crash:  Crash{Kills: releaseKills, Strict: release, Nightly: full},
-		Load:   Load{E2E: !run["integration"]},
+		Load:   Load{E2E: !run[integrationSuite]},
 	}
 	if release && e.PullRequest.Draft {
 		s.Blocked = draftRelease
