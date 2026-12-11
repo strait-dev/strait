@@ -30,8 +30,9 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   after them.
 - `EndRuns` ends pipeline runs from outside their steps (a cancel, a recovery policy) as a
   `domain.WorkflowRunEnd` says, and the timer of a run timeout ends one the same way (`end_run.go`): the run
-  takes the status, its open steps, job runs and event waits are canceled, and the pipeline run waiting for
-  it as a step hears of it, all in one transaction.
+  takes the status, its open steps, job runs and event waits are canceled, the child runs below it are
+  canceled the same way, and the pipeline run waiting for it as a step hears of it, all in one transaction.
+  A child run that is compensating is left alone.
 - `OnJobRunsTerminal` is the reaper's batched hand-off: it calls `OnJobRunTerminal` for each run and joins
   the failures instead of stopping at the first.
 - `TimerDriver.Run` fires the `timers` table until its context ends, and retries failed step transitions.
@@ -147,9 +148,9 @@ snapshot id (`definition.go`).
   writes a run's steps, approvals or waits and then advances it locks the run row first, and the timer driver
   locks every run its batch touches before applying an effect.
 - **A child run is locked before its parent.** A finishing child holds its own run when it takes its
-  parent's, so `EndRuns` locks the runs it ends and every run above them in that order
-  (`store.LockWorkflowRunLineagesScoped`) before it writes. Event and timer batches lock in id order and
-  rely on the transaction running again after a deadlock.
+  parent's, so `EndRuns` and a run timeout lock the runs they end, the child runs below them and every run
+  above them in that order (`store.LockWorkflowRunTreesScoped`) before they write. Event batches and the
+  other timers of a batch lock in id order and rely on the transaction running again after a deadlock.
 - **Writes go through the `...Scoped` store methods** with the project of the run (`scoped_writes.go`). A run
   without a project fails the write, and a row of another project is never reached, whichever scope the
   calling loop runs under. A read by an id that arrives before the project is known (a callback, a timer, a

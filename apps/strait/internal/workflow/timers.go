@@ -423,11 +423,15 @@ func (d *TimerDriver) timeOutWorkflow(ctx context.Context, q *store.Queries, wor
 	if !end.Applies(run.Status) {
 		return nil
 	}
-	closed, err := closeRun(ctx, q, *run, end)
+	scope, err := projectScopeOf(run.ProjectID)
 	if err != nil {
 		return err
 	}
-	fired.workflows = append(fired.workflows, closed)
+	closed, err := closeRunTrees(ctx, q, scope, []string{run.ID}, end)
+	if err != nil {
+		return err
+	}
+	fired.workflows = append(fired.workflows, closed...)
 	return nil
 }
 

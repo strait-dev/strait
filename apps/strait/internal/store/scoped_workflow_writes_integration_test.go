@@ -132,11 +132,11 @@ func TestScopedWorkflowWritesHoldTheProject(t *testing.T) {
 
 	t.Run("DB-008 locking workflow runs for another project takes none", func(t *testing.T) {
 		wfRun, _, _ := fixture(t)
-		locked, err := q.LockWorkflowRunLineagesScoped(ctx, other, []string{wfRun.ID})
+		locked, err := q.LockWorkflowRunTreesScoped(ctx, other, []string{wfRun.ID})
 		require.NoError(t, err)
 		assert.Empty(t, locked)
 
-		locked, err = q.LockWorkflowRunLineagesScoped(ctx, owner, []string{wfRun.ID})
+		locked, err = q.LockWorkflowRunTreesScoped(ctx, owner, []string{wfRun.ID})
 		require.NoError(t, err)
 		require.Len(t, locked, 1)
 		assert.Equal(t, wfRun.ID, locked[0].ID)

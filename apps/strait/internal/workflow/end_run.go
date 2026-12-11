@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -15,11 +16,12 @@ import (
 
 // A pipeline run that is ended from outside its steps (a cancel, its timeout or
 // a recovery policy) is closed the same way every time: the run takes its status,
-// its open steps, job runs and waits are canceled, and the pipeline run waiting
-// for it as a step hears of it.
+// its open steps, job runs and waits are canceled, the child runs below it are
+// canceled with it, and the pipeline run waiting for it as a step hears of it.
 
 // runCloser is what closing a pipeline run writes.
 type runCloser interface {
+	LockWorkflowRunTreesScoped(ctx context.Context, scope storepkg.ProjectScope, ids []string) ([]domain.WorkflowRun, error)
 	UpdateWorkflowRunStatusScoped(ctx context.Context, scope storepkg.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	CancelNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope storepkg.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
@@ -30,6 +32,8 @@ type runCloser interface {
 type closedRun struct {
 	run  domain.WorkflowRun
 	from domain.WorkflowRunStatus
+	// requested is a run the caller named, not one ended with its parent.
+	requested bool
 }
 
 // closeRun writes the end of run in the transaction of w, which holds the run.
@@ -62,6 +66,49 @@ func closeRun(ctx context.Context, w runCloser, run domain.WorkflowRun, end doma
 	return closedRun{run: run, from: from}, nil
 }
 
+// closeRunTrees ends, in the transaction of w, the runs among ids that belong to
+// the project and that end applies to, and cancels the child runs below them. A
+// child run that is compensating is left to finish undoing its work.
+func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]closedRun, error) {
+	runs, err := w.LockWorkflowRunTreesScoped(ctx, scope, ids)
+	if err != nil {
+		return nil, fmt.Errorf("lock pipeline runs to end: %w", err)
+	}
+	requested := lo.SliceToMap(ids, func(id string) (string, bool) { return canonicalID(id), true })
+	childEnd := domain.WorkflowRunEnd{
+		Status: domain.WfStatusCanceled,
+		Error:  cmp.Or(end.Reason, end.Error),
+		From:   []domain.WorkflowRunStatus{domain.WfStatusPending, domain.WfStatusRunning, domain.WfStatusPaused},
+	}
+
+	var closed []closedRun
+	ending := make(map[string]bool, len(runs))
+	// A child is locked before its parent, so parents come first from the end.
+	for _, run := range slices.Backward(runs) {
+		var apply domain.WorkflowRunEnd
+		switch {
+		case requested[run.ID] && end.Applies(run.Status):
+			apply = end
+		case ending[run.ParentWorkflowRunID]:
+			apply = childEnd
+		default:
+			continue
+		}
+		// A child run that has finished may still have a child that has not.
+		ending[run.ID] = true
+		if !apply.Applies(run.Status) {
+			continue
+		}
+		one, err := closeRun(ctx, w, run, apply)
+		if err != nil {
+			return nil, err
+		}
+		one.requested = requested[run.ID]
+		closed = append(closed, one)
+	}
+	return closed, nil
+}
+
 // reportClosedRun tells the rest of the engine about a run closeRun closed, in
 // the same transaction.
 func (s *StepCallback) reportClosedRun(ctx context.Context, closed *closedRun) error {
@@ -77,39 +124,28 @@ func (s *StepCallback) reportClosedRun(ctx context.Context, closed *closedRun) e
 }
 
 // EndRuns ends the pipeline runs among ids that belong to the project and that
-// end applies to, in one transaction, and returns the ids of those it ended.
+// end applies to, with the child runs below them, in one transaction. It returns
+// the ids of those among ids that it ended.
 func (s *StepCallback) EndRuns(ctx context.Context, scope storepkg.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	requested := lo.SliceToMap(ids, func(id string) (string, struct{}) { return canonicalID(id), struct{}{} })
 	var ended []string
 	err := s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
 		ended = nil
-		runs, err := s.store.LockWorkflowRunLineagesScoped(ctx, scope, ids)
-		if err != nil {
-			return fmt.Errorf("lock pipeline runs to end: %w", err)
-		}
 		// Every run is closed before any parent hears of it, so a parent that is
 		// ended here too is not failed by its child first.
-		closed := make([]closedRun, 0, len(requested))
-		for i := range runs {
-			// The lock covers the runs waiting for these ones too, which are not
-			// ended here.
-			if _, ok := requested[runs[i].ID]; !ok || !end.Applies(runs[i].Status) {
-				continue
-			}
-			one, err := closeRun(ctx, s.store, runs[i], end)
-			if err != nil {
-				return err
-			}
-			closed = append(closed, one)
+		closed, err := closeRunTrees(ctx, s.store, scope, ids, end)
+		if err != nil {
+			return err
 		}
 		for i := range closed {
 			if err := s.reportClosedRun(ctx, &closed[i]); err != nil {
 				return err
 			}
-			ended = append(ended, closed[i].run.ID)
+			if closed[i].requested {
+				ended = append(ended, closed[i].run.ID)
+			}
 		}
 		return nil
 	})

@@ -48,13 +48,13 @@ func (s *timerStack) cancelRuns(ctx context.Context, ids ...string) ([]string, e
 	})
 }
 
-func (s *timerStack) waitForLockWaiter(t *testing.T) {
+func (s *timerStack) waitForLockWaiters(t *testing.T, n int) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		var waiting bool
-		err := s.db.Pool.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting)
-		return err == nil && waiting
+		var waiting int
+		err := s.db.Pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+		return err == nil && waiting >= n
 	}, 5*time.Second, 5*time.Millisecond)
 }
 
@@ -84,7 +84,7 @@ func TestEndRunsLockOrder(t *testing.T) {
 				assert.NoError(t, err)
 				canceled = ids
 			})
-			s.waitForLockWaiter(t)
+			s.waitForLockWaiters(t, 1)
 
 			// The child's own end takes the parent next. A cancel that held it
 			// already would deadlock with the end.
@@ -117,5 +117,107 @@ func TestEndRunsLockOrder(t *testing.T) {
 			assert.True(t, childStatus.IsTerminal(), childStatus)
 			assert.True(t, s.step(t, parent.ID, "sub").Status.IsTerminal())
 		}
+	})
+}
+
+// assertCanceled checks that a pipeline run ended canceled with everything it
+// had open: its step "work", that step's job run and its sleep "wait".
+func (s *timerStack) assertCanceled(t *testing.T, workflowRunID string) {
+	t.Helper()
+	assert.Equal(t, domain.WfStatusCanceled, s.status(t, workflowRunID))
+	work := s.step(t, workflowRunID, "work")
+	assert.Equal(t, domain.StepCanceled, work.Status)
+	assert.Equal(t, domain.RunStateCanceled, s.runState(t, work.JobRunID))
+	assert.Equal(t, domain.StepCanceled, s.step(t, workflowRunID, "wait").Status)
+	var waiting int
+	require.NoError(t, s.db.Pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM event_triggers WHERE workflow_run_id = $1 AND status = 'waiting'`, workflowRunID).Scan(&waiting))
+	assert.Zero(t, waiting)
+}
+
+// family is a pipeline run, the child run its step "sub" waits for and the
+// grandchild the child's step "sub" waits for. The two below it have a running
+// job step and a sleep.
+func (s *timerStack) family(t *testing.T) (parent, child, grandchild string) {
+	t.Helper()
+	sub := func(of *domain.WorkflowRun) domain.WorkflowStep {
+		return domain.WorkflowStep{StepRef: "sub", StepType: domain.WorkflowStepTypeSubWorkflow, SubWorkflowID: of.WorkflowID}
+	}
+	wait := domain.WorkflowStep{StepRef: "wait", StepType: domain.WorkflowStepTypeSleep, SleepDurationSecs: 3600}
+	inner := s.run(t, jobStep("work"), wait)
+	middle := s.run(t, jobStep("work"), wait, sub(inner))
+	parent = s.run(t, sub(middle)).ID
+	child = s.childOf(t, parent).ID
+	return parent, child, s.childOf(t, child).ID
+}
+
+func TestEndRunsEndsChildPipelineRuns(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("PIPE-231 a cancel of a parent run cancels the child runs below it", func(t *testing.T) {
+		s := newTimerStack(t)
+		parent, child, grandchild := s.family(t)
+
+		canceled, err := s.cancelRuns(ctx, parent)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{parent}, canceled, "the answer names the runs asked for")
+		assert.Equal(t, domain.WfStatusCanceled, s.status(t, parent))
+		assert.Equal(t, domain.StepCanceled, s.step(t, parent, "sub").Status)
+		s.assertCanceled(t, child)
+		s.assertCanceled(t, grandchild)
+	})
+
+	t.Run("PIPE-231 a cancel of a child run leaves the runs above it to their failure policy", func(t *testing.T) {
+		s := newTimerStack(t)
+		parent, child, grandchild := s.family(t)
+
+		_, err := s.cancelRuns(ctx, child)
+
+		require.NoError(t, err)
+		s.assertCanceled(t, child)
+		s.assertCanceled(t, grandchild)
+		assert.Equal(t, domain.WfStatusFailed, s.status(t, parent))
+		assert.Equal(t, domain.StepFailed, s.step(t, parent, "sub").Status)
+	})
+
+	t.Run("PIPE-232 a run past its timeout cancels the child runs below it", func(t *testing.T) {
+		s := newTimerStack(t)
+		parent, child, grandchild := s.family(t)
+		_, err := s.db.Pool.Exec(ctx, `INSERT INTO timers (kind, subject_id, project_id, fire_at)
+			VALUES ('workflow_timeout', $1, $2, now() - interval '1 second')`, parent, s.project)
+		require.NoError(t, err)
+
+		s.fire(t, store.TimerWorkflowTimeout)
+
+		assert.Equal(t, domain.WfStatusTimedOut, s.status(t, parent))
+		s.assertCanceled(t, child)
+		s.assertCanceled(t, grandchild)
+	})
+
+	t.Run("PIPE-233 a child run started while the cancel waits for its parent is canceled too", func(t *testing.T) {
+		s := newTimerStack(t)
+		inner := s.run(t, jobStep("work"))
+		parent := s.run(t, jobStep("first"), domain.WorkflowStep{
+			StepRef: "sub", StepType: domain.WorkflowStepTypeSubWorkflow, SubWorkflowID: inner.WorkflowID,
+			DependsOn: []string{"first"},
+		})
+		// The end of "first" queues on the parent, ahead of the cancel, and starts
+		// the child while the cancel waits.
+		first := s.step(t, parent.ID, "first")
+		release := s.holdRun(t, parent.ID)
+		var wg conc.WaitGroup
+		wg.Go(func() { assert.NoError(t, s.endStep(ctx, first, domain.RunStateCompleted, nil)) })
+		s.waitForLockWaiters(t, 1)
+		wg.Go(func() {
+			_, err := s.cancelRuns(ctx, parent.ID)
+			assert.NoError(t, err)
+		})
+		s.waitForLockWaiters(t, 2)
+		release()
+		wg.Wait()
+
+		assert.Equal(t, domain.WfStatusCanceled, s.status(t, parent.ID))
+		assert.Equal(t, domain.WfStatusCanceled, s.status(t, s.childOf(t, parent.ID).ID))
 	})
 }

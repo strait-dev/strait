@@ -33,7 +33,7 @@ each is fixed and has a configuration that passes, and a mutation that shows the
 | `Reconcile_` | `ReconcileWorkflowRun`, `ListStalledWorkflowRuns`, `internal/workflow/callback_progression.go`, `internal/store/workflow_runs.go`: the stalled-run pass closes a running run whose steps are all final |
 | `Pause` | `handlePauseWorkflowRun`, `internal/api/workflow_runs.go` |
 | `Resume` | `handleResumeWorkflowRun`, `ResumeWorkflowRun`: paused to running, then the runnable steps start; it does not check completion |
-| `Cancel` | `handleCancelWorkflowRun`, `handleBulkCancelWorkflowRuns`, `StepCallback.EndRuns`, `internal/workflow/end_run.go`: any run that is not over, and the steps still open |
+| `Cancel` | `handleCancelWorkflowRun`, `handleBulkCancelWorkflowRuns`, `StepCallback.EndRuns`, `internal/workflow/end_run.go`: any run that is not over, and the steps still open. The child runs below it end canceled the same way; the model has one run |
 | `Expire` | `TimerDriver.timeOutWorkflow`, `internal/workflow/timers.go`: a running or paused run past its timeout |
 | `BeginCompensation`, `EndCompensation` | `UpdateWorkflowRunStatus`, `ValidateWorkflowTransition`, `handleCompensationJobTerminal`: a failed or timed out run compensates and ends compensated or compensation_failed |
 | `Retry` | `handleRetryWorkflowStep`, `handleReplayWorkflowSubtree`, `ReopenSteps`, `internal/workflow/callback_reopen.go`: reopen a failed or timed out run and reset an ended step to pending |

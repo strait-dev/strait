@@ -63,40 +63,63 @@ func (q *Queries) queryLockedWorkflowRuns(ctx context.Context, query string, arg
 	return runs, nil
 }
 
-// LockWorkflowRunLineagesScoped locks the runs of ids that belong to the project,
-// so an id a caller was given never locks the run of another, and every run that
-// waits for one of them as a step, however far up. A child is locked before its
-// parent: a finishing child holds its own run when it takes its parent's, so a
-// transaction that ends several runs takes them in that order and cannot deadlock
-// with it. Runs at one depth are locked in id order.
-func (q *Queries) LockWorkflowRunLineagesScoped(ctx context.Context, scope ProjectScope, ids []string) ([]domain.WorkflowRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRunLineagesScoped")
+// LockWorkflowRunTreesScoped locks the runs of ids that belong to the project, so
+// an id a caller was given never locks the run of another, with every child run
+// below them and every run that waits for one of them as a step, however far up.
+// A child is locked before its parent, and the runs are returned in that order: a
+// finishing child holds its own run when it takes its parent's, so a transaction
+// that ends several runs takes them the same way and cannot deadlock with it.
+// Runs at one depth are locked in id order.
+func (q *Queries) LockWorkflowRunTreesScoped(ctx context.Context, scope ProjectScope, ids []string) ([]domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWorkflowRunTreesScoped")
 	defer span.End()
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, fmt.Errorf("lock workflow runs: %w", err)
 	}
-	return q.queryLockedWorkflowRuns(ctx, `
-		WITH RECURSIVE lineage AS (
-			SELECT id AS run_id, parent_workflow_run_id AS parent_id FROM workflow_runs
-			WHERE id = ANY($1::uuid[]) AND project_id = $2 AND `+liveProject("$2")+`
+	return q.lockWorkflowRunTrees(ctx, `id = ANY($1::uuid[]) AND project_id = $2 AND `+liveProject("$2"), ids, projectID)
+}
+
+// lockWorkflowRunTrees locks the trees of the runs where selects. A run that is
+// being advanced may start a child after the statement has read the tree, so the
+// statement runs until it finds no new run: a run it holds starts none.
+func (q *Queries) lockWorkflowRunTrees(ctx context.Context, where string, args ...any) ([]domain.WorkflowRun, error) {
+	query := `
+		WITH RECURSIVE below AS (
+			SELECT id AS run_id, parent_workflow_run_id AS parent_id, project_id AS owner_id
+			FROM workflow_runs WHERE ` + where + `
 			UNION
-			SELECT p.id, p.parent_workflow_run_id FROM lineage l
-			JOIN workflow_runs p ON p.id = l.parent_id AND p.project_id = $2
+			SELECT c.id, c.parent_workflow_run_id, c.project_id FROM below b
+			JOIN workflow_runs c ON c.parent_workflow_run_id = b.run_id AND c.project_id = b.owner_id
+		),
+		tree AS (
+			SELECT run_id, parent_id, owner_id FROM below
+			UNION
+			SELECT p.id, p.parent_workflow_run_id, p.project_id FROM tree t
+			JOIN workflow_runs p ON p.id = t.parent_id AND p.project_id = t.owner_id
 		),
 		ancestry AS (
-			SELECT run_id, parent_id AS above, 0 AS depth FROM lineage
+			SELECT run_id, parent_id AS above, 0 AS depth FROM tree
 			UNION ALL
-			SELECT a.run_id, l.parent_id, a.depth + 1 FROM ancestry a
-			JOIN lineage l ON l.run_id = a.above
+			SELECT a.run_id, t.parent_id, a.depth + 1 FROM ancestry a
+			JOIN tree t ON t.run_id = a.above
 			WHERE a.depth < 1000
 		),
 		depths AS (SELECT run_id, max(depth) AS depth FROM ancestry GROUP BY run_id)
-		SELECT `+lockedWorkflowRunColumns+`
+		SELECT ` + lockedWorkflowRunColumns + `
 		FROM workflow_runs JOIN depths ON depths.run_id = workflow_runs.id
 		ORDER BY depths.depth DESC, workflow_runs.id
-		FOR NO KEY UPDATE OF workflow_runs`, ids, projectID)
+		FOR NO KEY UPDATE OF workflow_runs`
+
+	held := 0
+	for {
+		runs, err := q.queryLockedWorkflowRuns(ctx, query, args...)
+		if err != nil || len(runs) == held {
+			return runs, err
+		}
+		held = len(runs)
+	}
 }
 
 // LockWorkflowRunsOfTimers locks, in id order, the pipeline runs whose waits,
@@ -120,6 +143,13 @@ func (q *Queries) LockWorkflowRunsOfTimers(ctx context.Context, timers []Timer) 
 			jobRuns = append(jobRuns, id)
 		case TimerWorkflowTimeout:
 			workflowRuns = append(workflowRuns, id)
+		}
+	}
+	// A run past its timeout ends the child runs below it, so its tree is taken
+	// first, a child before its parent.
+	if len(workflowRuns) > 0 {
+		if _, err := q.lockWorkflowRunTrees(ctx, `id = ANY($1::uuid[])`, workflowRuns); err != nil {
+			return fmt.Errorf("lock workflow runs of timers: %w", err)
 		}
 	}
 	_, err := q.db.Exec(ctx, `

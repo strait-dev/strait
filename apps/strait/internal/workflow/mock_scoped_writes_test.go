@@ -38,7 +38,7 @@ func (m *mockEngineStore) ListWorkflowEnvironmentIDs(ctx context.Context, scope 
 	return nil, nil
 }
 
-func (m *mockCallbackStore) LockWorkflowRunLineagesScoped(ctx context.Context, _ storepkg.ProjectScope, ids []string) ([]domain.WorkflowRun, error) {
+func (m *mockCallbackStore) LockWorkflowRunTreesScoped(ctx context.Context, _ storepkg.ProjectScope, ids []string) ([]domain.WorkflowRun, error) {
 	return m.LockWorkflowRuns(ctx, ids)
 }
 
