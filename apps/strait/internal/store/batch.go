@@ -150,13 +150,15 @@ func (q *Queries) ListFlushableBatches(ctx context.Context) ([]FlushableBatch, e
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListFlushableBatches")
 	defer span.End()
 
+	// A job with no batch window no longer collects triggers, so what it
+	// collected before is due at once.
 	query := `
 		SELECT bb.job_id, bb.project_id, bb.batch_key, COUNT(*) AS item_count, MIN(bb.created_at) AS oldest_at
 		FROM batch_buffer bb
 		JOIN jobs j ON j.id = bb.job_id
-		WHERE j.batch_window_secs > 0 OR j.batch_max_size > 0
 		GROUP BY bb.job_id, bb.project_id, bb.batch_key, j.batch_window_secs, j.batch_max_size
-		HAVING (j.batch_max_size > 0 AND COUNT(*) >= j.batch_max_size)
+		HAVING j.batch_window_secs <= 0
+		   OR (j.batch_max_size > 0 AND COUNT(*) >= j.batch_max_size)
 		   OR (j.batch_window_secs > 0 AND MIN(bb.created_at) + (j.batch_window_secs || ' seconds')::interval <= NOW())
 		LIMIT 100`
 

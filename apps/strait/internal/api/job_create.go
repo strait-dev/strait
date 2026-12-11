@@ -288,8 +288,8 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 			return huma.Error400BadRequest(err.Error())
 		}
 	}
-	if req.DebounceWindowSecs > 0 && req.BatchWindowSecs > 0 {
-		return huma.Error400BadRequest("debounce_window_secs and batch_window_secs are mutually exclusive")
+	if err := checkTriggerWindowsExclusive(req.DebounceWindowSecs, req.BatchWindowSecs); err != nil {
+		return huma.Error400BadRequest(err.Error())
 	}
 	if err := domain.ValidateTriggerWindows(req.DebounceWindowSecs, req.BatchWindowSecs); err != nil {
 		return huma.Error400BadRequest(err.Error())

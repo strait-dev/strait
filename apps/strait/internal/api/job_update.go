@@ -221,6 +221,15 @@ func (s *Server) applyJobExecutionUpdate(ctx context.Context, job *domain.Job, r
 	if req.DedupWindowSecs != nil {
 		job.DedupWindowSecs = *req.DedupWindowSecs
 	}
+	if req.DebounceWindowSecs != nil {
+		job.DebounceWindowSecs = *req.DebounceWindowSecs
+	}
+	if req.BatchWindowSecs != nil {
+		job.BatchWindowSecs = *req.BatchWindowSecs
+	}
+	if req.BatchMaxSize != nil {
+		job.BatchMaxSize = *req.BatchMaxSize
+	}
 	if req.RunTTLSecs != nil {
 		job.RunTTLSecs = *req.RunTTLSecs
 	}
@@ -384,6 +393,16 @@ func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.
 	}
 	if err := domain.ValidateTriggerWindows(lo.FromPtr(req.DebounceWindowSecs), lo.FromPtr(req.BatchWindowSecs)); err != nil {
 		return huma.Error400BadRequest(err.Error())
+	}
+	// Only a change to a window is checked against the other, so a job can still
+	// be edited whatever its stored windows are.
+	if req.DebounceWindowSecs != nil || req.BatchWindowSecs != nil {
+		if err := checkTriggerWindowsExclusive(
+			lo.FromPtrOr(req.DebounceWindowSecs, current.DebounceWindowSecs),
+			lo.FromPtrOr(req.BatchWindowSecs, current.BatchWindowSecs),
+		); err != nil {
+			return huma.Error400BadRequest(err.Error())
+		}
 	}
 	rateLimitWindowSecs := current.RateLimitWindowSecs
 	if req.RateLimitWindowSecs != nil {

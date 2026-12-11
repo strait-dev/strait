@@ -171,6 +171,8 @@ Use `dedup_window_secs` or `debounce_window_secs` when duplicate triggers come f
 
 `debounce_window_secs` and `batch_window_secs` are at most 86400 (24 hours); a longer window is a `400`. A buffered trigger that has still not started 24 hours after its window ended, for example because its job stayed disabled, is dropped and never starts. A debounced trigger that is dropped, this way or because its job is paused or disabled or a usage limit refuses it, is recorded as a `trigger.rejected` event with the reason.
 
+A job uses one of the two: creating or updating a job so that both windows are above zero is a `400`. To switch, set the old window to `0` in the same `PATCH /v1/jobs/{jobID}`. Setting `batch_window_secs` to `0` turns batching off, and triggers already collected start a batch run shortly after. A trigger already waiting out a debounce window still fires when that window ends.
+
 ## Environments
 
 Bind a job to an environment when the same job should call different endpoints in development, staging, and production.

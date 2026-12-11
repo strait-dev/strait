@@ -658,8 +658,9 @@ func TestBatch_ListFlushableBatches_EmptyWhenNotReady(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	// Create a job with batch_max_size = 10 but only insert 1 item.
+	// One item of ten, well inside the window.
 	job := baseJob(newID(), testutil.ID("project-flushable-not-ready"))
+	job.BatchWindowSecs = 3600
 	job.BatchMaxSize = 10
 	require.NoError(t, q.CreateJob(ctx,
 		job))
@@ -683,6 +684,40 @@ func TestBatch_ListFlushableBatches_EmptyWhenNotReady(t *testing.T) {
 			ID, b.JobID,
 		)
 	}
+}
+
+// A job with no batch window no longer collects triggers, so what it collected
+// before is due at once, whatever its batch_max_size still says.
+func TestTRIG105_BufferedTriggersFlushWhenBatchingIsTurnedOff(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	off := baseJob(newID(), testutil.ID("project-flushable-off"))
+	require.NoError(t, q.CreateJob(ctx, off))
+	sized := baseJob(newID(), off.ProjectID)
+	sized.BatchMaxSize = 10
+	require.NoError(t, q.CreateJob(ctx, sized))
+
+	for _, job := range []*domain.Job{off, sized} {
+		require.NoError(t, q.InsertBatchBufferItem(ctx, &domain.BatchBufferItem{
+			JobID:       job.ID,
+			ProjectID:   job.ProjectID,
+			BatchKey:    "left-over",
+			Payload:     json.RawMessage(`{}`),
+			Tags:        json.RawMessage(`{}`),
+			TriggeredBy: "manual",
+		}))
+	}
+
+	batches, err := q.ListFlushableBatches(ctx)
+	require.NoError(t, err)
+
+	flushable := make([]string, 0, len(batches))
+	for _, b := range batches {
+		flushable = append(flushable, b.JobID)
+	}
+	require.ElementsMatch(t, []string{off.ID, sized.ID}, flushable)
 }
 
 // ListEventsAsc.

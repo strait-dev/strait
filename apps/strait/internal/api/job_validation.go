@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -176,6 +177,15 @@ func validateCronFieldCount(expr string) error {
 	fields := strings.Fields(expr)
 	if len(fields) != 5 {
 		return fmt.Errorf("cron expression must have exactly 5 fields (minute hour day-of-month month day-of-week), got %d", len(fields))
+	}
+	return nil
+}
+
+// checkTriggerWindowsExclusive refuses a job that would both debounce and batch
+// its triggers.
+func checkTriggerWindowsExclusive(debounceSecs, batchSecs int) error {
+	if debounceSecs > 0 && batchSecs > 0 {
+		return errors.New("debounce_window_secs and batch_window_secs are mutually exclusive")
 	}
 	return nil
 }
