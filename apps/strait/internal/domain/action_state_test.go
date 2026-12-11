@@ -85,7 +85,7 @@ func TestDOM073_ActionMoveTable(t *testing.T) {
 	t.Run("DOM-073 no sequence of draft moves runs an action", func(t *testing.T) {
 		t.Parallel()
 		reached := map[ActionState]bool{ActionStateProposed: true}
-		for range len(glossaryActionStates) {
+		for range glossaryActionStates {
 			for _, from := range glossaryActionStates {
 				for _, to := range glossaryActionStates {
 					if _, err := TransitionAction(ActionModeDraft, from, to); err == nil && reached[from] {
