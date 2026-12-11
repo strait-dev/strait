@@ -94,41 +94,39 @@ func (read exportReads) wait(projectID, id string) (store.OutboxEventWait, bool)
 // and the export builds the row of every other. A row can still come to nothing
 // once the export has read what it needs, so those events are left to it.
 func (e *batchEvent) exportRow() (exportRow, bool) {
-	event := e.event
+	// The builders capture e and not copies of its parts: the publishing pass
+	// asks only whether there is a row.
 	switch {
 	case e.finished():
-		run := *e.run
-		return exportRow{finishedRunID: run.RunID, jobID: run.JobID, record: func(read exportReads) (any, bool) {
-			return analyticsRecord(event, run, runDetail(read.details, event.ProjectID, run.RunID)), true
+		return exportRow{finishedRunID: e.run.RunID, jobID: e.run.JobID, record: func(read exportReads) (any, bool) {
+			return analyticsRecord(e.event, *e.run, runDetail(read.details, e.event.ProjectID, e.run.RunID)), true
 		}}, true
 	case e.workflow != nil && e.workflow.firstOutcome():
-		run := *e.workflow
-		return exportRow{record: func(exportReads) (any, bool) { return workflowRunRecord(event, run), true }}, true
+		return exportRow{record: func(exportReads) (any, bool) { return workflowRunRecord(e.event, *e.workflow), true }}, true
 	case e.waitID != "":
-		id := e.waitID
-		return exportRow{waitID: id, record: func(read exportReads) (any, bool) {
-			wait, ok := read.wait(event.ProjectID, id)
+		return exportRow{waitID: e.waitID, record: func(read exportReads) (any, bool) {
+			wait, ok := read.wait(e.event.ProjectID, e.waitID)
 			if !ok {
 				return nil, false
 			}
-			return waitRecord(id, wait), true
+			return waitRecord(e.waitID, wait), true
 		}}, true
 	}
-	if approval, ok := decodeApproval(event); ok {
-		return exportRow{record: func(exportReads) (any, bool) { return approvalRecord(event, approval), true }}, true
+	if approval, ok := decodeApproval(e.event); ok {
+		return exportRow{record: func(exportReads) (any, bool) { return approvalRecord(e.event, approval), true }}, true
 	}
-	if closed, ok := decodeClosedWait(event); ok {
+	if closed, ok := decodeClosedWait(e.event); ok {
 		return exportRow{waitID: closed.TriggerID, record: func(read exportReads) (any, bool) {
-			wait, ok := read.wait(event.ProjectID, closed.TriggerID)
+			wait, ok := read.wait(e.event.ProjectID, closed.TriggerID)
 			if !ok {
 				return nil, false
 			}
-			return closedWaitRecord(event, closed, wait)
+			return closedWaitRecord(e.event, closed, wait)
 		}}, true
 	}
-	if step, ok := decodeRanStep(event); ok {
+	if step, ok := decodeRanStep(e.event); ok {
 		row := exportRow{record: func(read exportReads) (any, bool) {
-			return stepRecord(event, step, read.stepErrors[step.StepRunID]), true
+			return stepRecord(e.event, step, read.stepErrors[step.StepRunID]), true
 		}}
 		if step.State != domain.StepCompleted {
 			row.stepRunID = step.StepRunID
