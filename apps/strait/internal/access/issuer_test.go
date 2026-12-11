@@ -87,7 +87,7 @@ func (i *testIssuer) serve(w http.ResponseWriter, _ *http.Request) {
 			"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(public.E)).Bytes()),
 		})
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys})
+	_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys}) //nolint:errchkjson // A failed write fails the fetch the test asserts on.
 }
 
 func (i *testIssuer) sign(tb testing.TB, kid string, claims jwt.MapClaims) string {

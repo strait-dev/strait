@@ -71,7 +71,7 @@ func TestLogDrain_AuthConfigProtectedHeaderCase(t *testing.T) {
 	for _, header := range variants {
 		t.Run(header, func(t *testing.T) {
 			t.Parallel()
-			bodyBytes, _ := json.Marshal(map[string]any{
+			bodyBytes := mustJSONBytes(t, map[string]any{
 				"project_id":   "proj-1",
 				"name":         "case-test",
 				"drain_type":   "http",
@@ -308,7 +308,7 @@ func TestLogDrain_EndpointSSRF_EVT186(t *testing.T) {
 	for _, u := range ssrfURLs {
 		t.Run(u, func(t *testing.T) {
 			t.Parallel()
-			bodyBytes, _ := json.Marshal(map[string]any{
+			bodyBytes := mustJSONBytes(t, map[string]any{
 				"project_id":   "proj-1",
 				"name":         "ssrf-test",
 				"drain_type":   "http",
@@ -469,7 +469,7 @@ func TestDeployment_ManifestArbitraryJSON_BUN066(t *testing.T) {
 	// Build a ~10MB manifest by repeating a key-value pair.
 	bigValue := strings.Repeat("x", 10*1024*1024)
 	manifest := map[string]string{"data": bigValue}
-	manifestBytes, _ := json.Marshal(manifest)
+	manifestBytes := mustJSONBytes(t, manifest)
 
 	bodyMap := map[string]any{
 		"project_id":   "proj-1",
@@ -478,7 +478,7 @@ func TestDeployment_ManifestArbitraryJSON_BUN066(t *testing.T) {
 		"artifact_uri": "https://example.com/artifacts/dep.tgz",
 		"manifest":     json.RawMessage(manifestBytes),
 	}
-	bodyBytes, _ := json.Marshal(bodyMap)
+	bodyBytes := mustJSONBytes(t, bodyMap)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/deployments", string(bodyBytes)))

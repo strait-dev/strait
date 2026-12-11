@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -116,7 +115,7 @@ func TestLimitSeam_BulkTrigger_PriorityRejectsSmuggledItem(t *testing.T) {
 		items = append(items, map[string]any{"priority": 1, "idempotency_key": fmt.Sprintf("k-%d", i)})
 	}
 	items[50]["priority"] = 9
-	bodyBytes, _ := json.Marshal(map[string]any{"items": items})
+	bodyBytes := mustJSONBytes(t, map[string]any{"items": items})
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", string(bodyBytes)))
@@ -150,7 +149,7 @@ func TestLimitSeam_BulkTrigger_LargeBatchGateCalledPerItem(t *testing.T) {
 	for i := range itemCount {
 		items = append(items, map[string]any{"priority": 5, "idempotency_key": fmt.Sprintf("k-%d", i)})
 	}
-	bodyBytes, _ := json.Marshal(map[string]any{"items": items})
+	bodyBytes := mustJSONBytes(t, map[string]any{"items": items})
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", string(bodyBytes)))
@@ -169,7 +168,7 @@ func TestLimitSeam_BulkTrigger_FailureAtItemNStopsAtFirstFailure(t *testing.T) {
 	for i := range 10 {
 		items = append(items, map[string]any{"priority": 1, "idempotency_key": fmt.Sprintf("k-%d", i)})
 	}
-	bodyBytes, _ := json.Marshal(map[string]any{"items": items})
+	bodyBytes := mustJSONBytes(t, map[string]any{"items": items})
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", string(bodyBytes)))

@@ -144,7 +144,7 @@ type debouncePendingRequest struct {
 }
 
 func newDebouncePending(ctx context.Context, request debouncePendingRequest) *domain.DebouncePending {
-	tagsJSON, _ := json.Marshal(request.req.Tags)
+	tagsJSON, _ := json.Marshal(request.req.Tags) //nolint:errchkjson // A map of strings always marshals.
 	return &domain.DebouncePending{
 		JobID:          request.job.ID,
 		ProjectID:      request.job.ProjectID,
@@ -167,7 +167,7 @@ type batchBufferItemRequest struct {
 }
 
 func newBatchBufferItem(ctx context.Context, request batchBufferItemRequest) *domain.BatchBufferItem {
-	tagsJSON, _ := json.Marshal(request.req.Tags)
+	tagsJSON, _ := json.Marshal(request.req.Tags) //nolint:errchkjson // A map of strings always marshals.
 	return &domain.BatchBufferItem{
 		JobID:       request.job.ID,
 		ProjectID:   request.job.ProjectID,

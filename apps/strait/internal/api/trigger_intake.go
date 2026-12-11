@@ -234,7 +234,7 @@ func appendCanonicalJSONString(dst []byte, s string) []byte {
 	for i := range len(s) {
 		c := s[i]
 		if c < 0x20 || c == '\\' || c == '"' || c == '<' || c == '>' || c == '&' || c >= utf8.RuneSelf {
-			quoted, _ := json.Marshal(s)
+			quoted, _ := json.Marshal(s) //nolint:errchkjson // A string always marshals.
 			return append(dst, quoted...)
 		}
 	}

@@ -56,8 +56,8 @@ func TestAuditSchemaGeneratedIsFresh(t *testing.T) {
 		committed,
 		&c))
 
-	gBytes, _ := json.Marshal(g)
-	cBytes, _ := json.Marshal(c)
+	gBytes := mustJSONBytes(t, g)
+	cBytes := mustJSONBytes(t, c)
 	assert.True(t, bytes.Equal(gBytes,
 
 		cBytes))

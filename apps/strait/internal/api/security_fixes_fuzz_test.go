@@ -370,7 +370,7 @@ func FuzzTriggerScheduledAt(f *testing.F) {
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-		body, _ := json.Marshal(map[string]any{
+		body := mustJSONBytes(t, map[string]any{
 			"payload":      map[string]string{"key": "val"},
 			"scheduled_at": parsed.Format(time.RFC3339Nano),
 		})

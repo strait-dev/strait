@@ -247,7 +247,7 @@ func FuzzDependencyIDs(f *testing.F) {
 		}
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
-		bodyJSON, _ := json.Marshal(map[string]string{
+		bodyJSON := mustJSONBytes(t, map[string]string{
 			"depends_on_job_id": depJobID,
 			"condition":         "completed",
 		})

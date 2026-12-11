@@ -1795,7 +1795,7 @@ func TestHandleBatchCreateJobs_TooManyJobs(t *testing.T) {
 			"endpoint_url": "https://example.com/hook",
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"jobs": jobs})
+	body := mustJSONBytes(t, map[string]any{"jobs": jobs})
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/batch", string(body)))
 	require.Equal(t, http.StatusBadRequest,
@@ -1886,7 +1886,7 @@ func TestHandleBatchDisableJobs_TooManyIDs(t *testing.T) {
 	for i := range ids {
 		ids[i] = fmt.Sprintf("job-%d", i)
 	}
-	body, _ := json.Marshal(map[string]any{"ids": ids})
+	body := mustJSONBytes(t, map[string]any{"ids": ids})
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/batch-disable", string(body)))
 	require.Equal(t, http.StatusBadRequest,

@@ -42,7 +42,7 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(req.URL), "error", err)
 		return nil, huma.Error400BadRequest("invalid webhook URL")
 	}
-	testPayload, _ := json.Marshal(map[string]any{
+	testPayload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // A string and a time always marshal.
 		"type":      "webhook.test",
 		"timestamp": time.Now().UTC(),
 	})

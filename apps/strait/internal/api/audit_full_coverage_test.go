@@ -164,7 +164,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 	// already did the marshal; this guards against a future refactor that
 	// silently drops details.
 	probe := map[string]any{"k": "v"}
-	b, _ := json.Marshal(probe)
+	b := mustJSONBytes(t, probe)
 	var roundTripped map[string]any
 	_ = json.Unmarshal(b, &roundTripped)
 	require.Equal(t, "v", roundTripped["k"])

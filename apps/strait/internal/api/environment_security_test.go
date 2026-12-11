@@ -49,7 +49,7 @@ func TestEnvironment_VariableKeyInjection(t *testing.T) {
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 			vars := map[string]string{key: "safe_value"}
-			varsJSON, _ := json.Marshal(vars)
+			varsJSON := mustJSONBytes(t, vars)
 			body := fmt.Sprintf(`{"project_id":"proj-1","name":"test-env","slug":"test-%d","variables":%s}`, i, varsJSON)
 
 			w := httptest.NewRecorder()
@@ -95,7 +95,7 @@ func TestEnvironment_VariableValueInjection(t *testing.T) {
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 			vars := map[string]string{"SAFE_KEY": val}
-			varsJSON, _ := json.Marshal(vars)
+			varsJSON := mustJSONBytes(t, vars)
 			body := fmt.Sprintf(`{"project_id":"proj-1","name":"val-env","slug":"val-%d","variables":%s}`, i, varsJSON)
 
 			w := httptest.NewRecorder()
@@ -599,7 +599,7 @@ func TestSecret_CreateWithSQLInjectionKey(t *testing.T) {
 				"secret_key": key,
 				"value":      "safe_value",
 			}
-			bodyJSON, _ := json.Marshal(reqBody)
+			bodyJSON := mustJSONBytes(t, reqBody)
 
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/secrets", string(bodyJSON)))

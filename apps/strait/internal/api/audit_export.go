@@ -362,7 +362,7 @@ func (s *Server) streamAuditNDJSON(ctx context.Context, w io.Writer, flusher htt
 		return written, err
 	}
 	if written.Next != "" {
-		_ = enc.Encode(exportCapMarker{Capped: true, Exported: written.Count, Next: written.Next})
+		_ = enc.Encode(exportCapMarker{Capped: true, Exported: written.Count, Next: written.Next}) //nolint:errchkjson // The page is already streaming; a write error means the client left.
 	}
 	if canFlush {
 		flusher.Flush() //nolint:nilaway // flusher is used only under canFlush

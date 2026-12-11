@@ -305,7 +305,7 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 		if err := validateAuthConfig(authType, req.AuthConfig); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
-		authJSON, _ := json.Marshal(req.AuthConfig)
+		authJSON, _ := json.Marshal(req.AuthConfig) //nolint:errchkjson // A map of strings always marshals.
 		patch["auth_config"] = authJSON
 	}
 	if req.LevelFilter != nil {

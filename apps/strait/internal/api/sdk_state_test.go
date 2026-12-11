@@ -47,7 +47,7 @@ func TestHandleSDKSetState_KeyTooLong(t *testing.T) {
 	for i := range longKey {
 		longKey[i] = 'a'
 	}
-	body, _ := json.Marshal(map[string]any{"key": string(longKey), "value": "x"})
+	body := mustJSONBytes(t, map[string]any{"key": string(longKey), "value": "x"})
 
 	w := httptest.NewRecorder()
 	r := sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-1/state", "run-1", string(body))
@@ -65,7 +65,7 @@ func TestHandleSDKSetState_ValueTooLarge(t *testing.T) {
 	for i := range largeValue {
 		largeValue[i] = 'x'
 	}
-	body, _ := json.Marshal(map[string]any{"key": "k", "value": json.RawMessage(`"` + string(largeValue) + `"`)})
+	body := mustJSONBytes(t, map[string]any{"key": "k", "value": json.RawMessage(`"` + string(largeValue) + `"`)})
 
 	w := httptest.NewRecorder()
 	r := sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-1/state", "run-1", string(body))

@@ -160,7 +160,7 @@ func TestProject_NameInjection(t *testing.T) {
 			}
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-			bodyBytes, _ := json.Marshal(map[string]string{
+			bodyBytes := mustJSONBytes(t, map[string]string{
 				"org_id": "org-inj",
 				"name":   name,
 			})

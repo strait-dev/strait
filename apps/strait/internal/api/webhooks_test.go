@@ -24,7 +24,7 @@ func TestHandleTestWebhook_TargetUnreachable_EVT147(t *testing.T) {
 
 	// Nothing listens on port 1, so the connection is refused at once. An
 	// address that never answers would hold the test for the client timeout.
-	body, _ := json.Marshal(map[string]string{"url": "https://127.0.0.1:1/webhook"})
+	body := mustJSONBytes(t, map[string]string{"url": "https://127.0.0.1:1/webhook"})
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -44,7 +44,7 @@ func TestHandleTestWebhook_InvalidURL(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	body, _ := json.Marshal(map[string]string{"url": "not-a-url"})
+	body := mustJSONBytes(t, map[string]string{"url": "not-a-url"})
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -59,7 +59,7 @@ func TestHandleTestWebhook_URLValidationErrorIsGeneric(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	body, _ := json.Marshal(map[string]string{"url": "https://127.0.0.1:8443/hook?token=secret"})
+	body := mustJSONBytes(t, map[string]string{"url": "https://127.0.0.1:8443/hook?token=secret"})
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

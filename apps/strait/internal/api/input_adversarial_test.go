@@ -272,7 +272,7 @@ func TestPayloadSchema_LargeArray(t *testing.T) {
 	for i := range 10000 {
 		items = append(items, i)
 	}
-	payload, _ := json.Marshal(items)
+	payload := mustJSONBytes(t, items)
 	schema := json.RawMessage(`{"type":"array","items":{"type":"number"}}`)
 	err := validatePayloadAgainstSchema(payload, schema)
 	require.NoError(t, err)
