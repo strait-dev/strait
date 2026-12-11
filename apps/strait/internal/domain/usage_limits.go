@@ -177,25 +177,33 @@ func ParseUsageLimits(raw string) (*UsageLimits, error) {
 			}
 			out.defaults = set
 		case usageLimitsProjectsKey:
-			var projects map[string]json.RawMessage
-			if err := decodeUsageJSON(body, &projects); err != nil {
-				return nil, &ConfigError{Field: usageLimitsProjectsKey, Message: "must be an object keyed by project id"}
-			}
-			for projectID, projectBody := range projects {
-				if projectID == "" {
-					return nil, &ConfigError{Field: usageLimitsProjectsKey, Message: "project id must not be empty"}
-				}
-				set, err := parseUsageLimitSet("projects."+projectID, projectBody)
-				if err != nil {
-					return nil, err
-				}
-				out.projects[projectID] = set
+			if err := out.parseProjects(body); err != nil {
+				return nil, err
 			}
 		default:
 			return nil, &ConfigError{Field: key, Message: `unknown top-level key (want "default" or "projects")`}
 		}
 	}
 	return out, nil
+}
+
+// parseProjects reads the per-project limits.
+func (l *UsageLimits) parseProjects(body json.RawMessage) error {
+	var projects map[string]json.RawMessage
+	if err := decodeUsageJSON(body, &projects); err != nil {
+		return &ConfigError{Field: usageLimitsProjectsKey, Message: "must be an object keyed by project id"}
+	}
+	for projectID, projectBody := range projects {
+		if projectID == "" {
+			return &ConfigError{Field: usageLimitsProjectsKey, Message: "project id must not be empty"}
+		}
+		set, err := parseUsageLimitSet("projects."+projectID, projectBody)
+		if err != nil {
+			return err
+		}
+		l.projects[projectID] = set
+	}
+	return nil
 }
 
 func parseUsageLimitSet(scope string, body json.RawMessage) (UsageLimitSet, error) {

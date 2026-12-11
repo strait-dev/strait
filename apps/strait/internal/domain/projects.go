@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"time"
@@ -144,37 +145,29 @@ func (p ProjectSettingsPatch) Validate() error {
 			return err
 		}
 	}
-	if err := checkSettingRange("retention_runs_days", p.RetentionRunsDays, 1, maxProjectRetentionDays); err != nil {
-		return err
-	}
-	if err := checkSettingRange("retention_dead_letter_days", p.RetentionDeadLetterDays, 0, maxProjectRetentionDays); err != nil {
-		return err
-	}
-	if err := checkSettingRange("retention_events_days", p.RetentionEventsDays, minEventRetentionDays, maxEventRetentionDays); err != nil {
-		return err
-	}
-	if err := checkSettingRange("retention_record_days", p.RetentionRecordDays, MinRecordRetentionDays, maxProjectRetentionDays); err != nil {
-		return err
-	}
-	if err := checkSettingRange("min_schedule_interval_secs", p.MinScheduleIntervalSecs, DefaultMinScheduleIntervalSecs, maxMinScheduleIntervalSecs); err != nil {
-		return err
-	}
-	if err := checkSettingRange("max_key_lifetime_days", p.MaxKeyLifetimeDays, 0, maxProjectRetentionDays); err != nil {
-		return err
-	}
-	if err := checkSettingRange("max_reported_cost_per_run_microusd", p.MaxReportedCostPerRunMicroUSD, 1, maxReportedCostPerRunMicroUSD); err != nil {
-		return err
-	}
-	if err := checkSettingRange("max_child_runs", p.MaxChildRuns, 1, maxChildRunsSetting); err != nil {
-		return err
-	}
-	if err := checkSettingRange("max_lineage_depth", p.MaxLineageDepth, 1, maxLineageDepthSetting); err != nil {
+	if err := p.validateRanges(); err != nil {
 		return err
 	}
 	if p.Preferences != nil {
 		return p.Preferences.Validate()
 	}
 	return nil
+}
+
+// validateRanges checks each numeric setting the patch carries, in the order the
+// first refusal is reported.
+func (p ProjectSettingsPatch) validateRanges() error {
+	return cmp.Or(
+		checkSettingRange("retention_runs_days", p.RetentionRunsDays, 1, maxProjectRetentionDays),
+		checkSettingRange("retention_dead_letter_days", p.RetentionDeadLetterDays, 0, maxProjectRetentionDays),
+		checkSettingRange("retention_events_days", p.RetentionEventsDays, minEventRetentionDays, maxEventRetentionDays),
+		checkSettingRange("retention_record_days", p.RetentionRecordDays, MinRecordRetentionDays, maxProjectRetentionDays),
+		checkSettingRange("min_schedule_interval_secs", p.MinScheduleIntervalSecs, DefaultMinScheduleIntervalSecs, maxMinScheduleIntervalSecs),
+		checkSettingRange("max_key_lifetime_days", p.MaxKeyLifetimeDays, 0, maxProjectRetentionDays),
+		checkSettingRange("max_reported_cost_per_run_microusd", p.MaxReportedCostPerRunMicroUSD, 1, maxReportedCostPerRunMicroUSD),
+		checkSettingRange("max_child_runs", p.MaxChildRuns, 1, maxChildRunsSetting),
+		checkSettingRange("max_lineage_depth", p.MaxLineageDepth, 1, maxLineageDepthSetting),
+	)
 }
 
 func checkSettingRange[T int | int64](name string, value *T, low, high T) error {

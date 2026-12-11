@@ -49,19 +49,8 @@ func (p RetryPolicy) Validate() error {
 	default:
 		return errors.New("backoff must be exponential, fixed, linear, or custom")
 	}
-	if p.InitialDelaySecs < 0 || p.InitialDelaySecs > MaxRetryDelaySecs {
-		return fmt.Errorf("initial_delay_secs must be between 0 and %d", MaxRetryDelaySecs)
-	}
-	if p.MaxDelaySecs < 0 || p.MaxDelaySecs > MaxRetryDelaySecs {
-		return fmt.Errorf("max_delay_secs must be between 0 and %d", MaxRetryDelaySecs)
-	}
-	if len(p.DelaysSecs) > maxRetryDelayEntries {
-		return fmt.Errorf("delays_secs holds at most %d entries", maxRetryDelayEntries)
-	}
-	for _, delay := range p.DelaysSecs {
-		if delay <= 0 || delay > MaxRetryDelaySecs {
-			return fmt.Errorf("delays_secs entries must be between 1 and %d", MaxRetryDelaySecs)
-		}
+	if err := p.validateDelays(); err != nil {
+		return err
 	}
 	if p.JitterPct != nil && (*p.JitterPct < 0 || *p.JitterPct > 100) {
 		return errors.New("jitter_pct must be between 0 and 100")
@@ -125,6 +114,24 @@ func (p RetryPolicy) Delay(attempt int, random float64) time.Duration {
 	}
 	spread := float64(delay) * float64(jitter) / 100
 	return delay + time.Duration((random*2-1)*spread)
+}
+
+func (p RetryPolicy) validateDelays() error {
+	if p.InitialDelaySecs < 0 || p.InitialDelaySecs > MaxRetryDelaySecs {
+		return fmt.Errorf("initial_delay_secs must be between 0 and %d", MaxRetryDelaySecs)
+	}
+	if p.MaxDelaySecs < 0 || p.MaxDelaySecs > MaxRetryDelaySecs {
+		return fmt.Errorf("max_delay_secs must be between 0 and %d", MaxRetryDelaySecs)
+	}
+	if len(p.DelaysSecs) > maxRetryDelayEntries {
+		return fmt.Errorf("delays_secs holds at most %d entries", maxRetryDelayEntries)
+	}
+	for _, delay := range p.DelaysSecs {
+		if delay <= 0 || delay > MaxRetryDelaySecs {
+			return fmt.Errorf("delays_secs entries must be between 1 and %d", MaxRetryDelaySecs)
+		}
+	}
+	return nil
 }
 
 // RetryRules is the retry policy in force for runs of the job: retry_policy, with
