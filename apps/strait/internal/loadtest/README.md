@@ -143,7 +143,7 @@ LOADTEST_UNSIGNED_DISPATCH=true make loadtest-chaos
 make loadtest-chaos-stack-down
 ```
 
-`.github/workflows/chaos.yml` runs the same three steps weekly and on demand, with a smaller
+`.github/workflows/chaos.yml` runs the same three steps by hand, with a smaller
 `LOADTEST_RUN_EVENT_FLOOD_EVENTS` (2,000,000) so the runner's disk stays free.
 
 ## Invariants and gotchas

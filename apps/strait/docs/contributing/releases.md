@@ -7,11 +7,25 @@ by hand.
 ## How a release happens
 
 1. Conventional commits land on `master`. The `Release Please` workflow runs on every push and
-   keeps one open release pull request up to date with the next version, the rendered
-   `CHANGELOG.md`, and an updated `.release-please-manifest.json`.
-2. Merging that pull request creates the `vX.Y.Z` tag and a GitHub Release.
-3. The tag push triggers `Publish Docker Images`, which builds, scans (Trivy), signs (cosign
-   keyless), and publishes the API image and the strait-app image to GHCR.
+   keeps one open release pull request, as a draft, up to date with the next version, the
+   rendered `CHANGELOG.md`, and an updated `.release-please-manifest.json`.
+2. Mark the pull request ready for review. [CI](ci.md) runs the full suite on it: the fast
+   checks, unit and integration (plain and race), E2E, the crash suite at 200 kills with known
+   failures strict, load, and fuzzing. A draft fails `ci-gate`, so it cannot merge.
+3. Merging it creates the `vX.Y.Z` tag and a GitHub Release.
+4. The tag push triggers `Publish Docker Images`. It first checks that the tagged commit is the
+   merge of a release pull request whose `ci-gate` passed, then builds, scans (Trivy), signs
+   (cosign keyless), and publishes the API image and the strait-app image to GHCR.
+
+A push to the release pull request puts it back in draft, because what would ship has changed:
+mark it ready again. release-please pushes only when the release notes change, so a commit of a
+hidden type (`refactor:`, `build:`, `chore:`) can reach `master` after the suite ran. Update the
+branch of the release pull request when that happens.
+
+`draft-pull-request` in `release-please-config.json` drafts the pull request. Its `draft` option
+is another thing, which drafts the GitHub Release and creates no tag; it stays `false`.
+
+Running `Publish Docker Images` by hand skips the CI check.
 
 The version source of truth is `.release-please-manifest.json`. release-please writes it;
 leave it to release-please.
@@ -20,6 +34,8 @@ leave it to release-please.
 
 Check these on the release pull request before merging it.
 
+- **The expired `.trivyignore` entries are dealt with.** The `trivyignore` job of the run lists
+  them in its summary. Remove each one or review it and move its date.
 - **The self-host stack builds from the checkout.** `docker-compose.selfhost.yml` pins no release:
   it builds `apps/strait` and `apps/app`. Before merging, start it from the release commit on an empty
   database (`make selfhost`), check `/health/ready`, and run one job to completion.

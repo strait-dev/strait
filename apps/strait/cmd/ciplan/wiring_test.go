@@ -1,0 +1,207 @@
+package main
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The tests here hold the workflows to what the planner and the gate assume.
+// They read the files as text: the repository indents job names by two spaces.
+
+func repoFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", path))
+	require.NoError(t, err)
+	return string(data)
+}
+
+func workflows(t *testing.T) map[string]string {
+	t.Helper()
+	paths, err := filepath.Glob("../../../../.github/workflows/*.yml")
+	require.NoError(t, err)
+	require.NotEmpty(t, paths)
+	files := make(map[string]string, len(paths))
+	for _, path := range paths {
+		name := filepath.Base(path)
+		files[name] = repoFile(t, ".github/workflows/"+name)
+	}
+	return files
+}
+
+var jobLine = regexp.MustCompile(`(?m)^ {2}([\w-]+):\n`)
+
+// jobBlocks returns the jobs of a workflow by name, each with its own text.
+func jobBlocks(t *testing.T, workflow string) map[string]string {
+	t.Helper()
+	_, body, found := strings.Cut(workflow, "\njobs:\n")
+	require.True(t, found, "no jobs")
+	names := jobLine.FindAllStringSubmatchIndex(body, -1)
+	jobs := make(map[string]string, len(names))
+	for i, m := range names {
+		end := len(body)
+		if i+1 < len(names) {
+			end = names[i+1][0]
+		}
+		jobs[body[m[2]:m[3]]] = body[m[0]:end]
+	}
+	return jobs
+}
+
+func TestCIRunsWhatThePlanNamesAndTheGateWaitsForIt(t *testing.T) {
+	t.Parallel()
+	ci := repoFile(t, ".github/workflows/ci.yml")
+	jobs := jobBlocks(t, ci)
+	require.Contains(t, jobs, planJob)
+	require.Contains(t, jobs, gateCheck)
+
+	t.Run("TOOL-084 the jobs of ci.yml are the jobs of the plan, each run by its own key", func(t *testing.T) {
+		t.Parallel()
+		planned := choose(event(t, "push", `{}`), nil, false, false).Run
+		work := slices.DeleteFunc(slices.Collect(maps.Keys(jobs)), func(job string) bool {
+			return job == planJob || job == gateCheck
+		})
+		assert.ElementsMatch(t, slices.Collect(maps.Keys(planned)), work)
+		for _, job := range work {
+			assert.Contains(t, jobs[job], "    needs: plan\n", job)
+			assert.Contains(t, jobs[job], "    if: ${{ fromJSON(needs.plan.outputs.plan).run['"+job+"'] }}\n", job)
+			assert.NotContains(t, jobs[job], "continue-on-error", job)
+		}
+	})
+
+	t.Run("TOOL-084 ci-gate runs always and needs every other job", func(t *testing.T) {
+		t.Parallel()
+		gate := jobs[gateCheck]
+		assert.Contains(t, gate, "    if: ${{ always() }}\n")
+		list := regexp.MustCompile(`(?m)^ {6}- ([\w-]+)$`).FindAllStringSubmatch(gate, -1)
+		needs := make([]string, len(list))
+		for i, m := range list {
+			needs[i] = m[1]
+		}
+		want := slices.DeleteFunc(slices.Collect(maps.Keys(jobs)), func(job string) bool { return job == gateCheck })
+		assert.ElementsMatch(t, want, needs)
+	})
+
+	t.Run("TOOL-084 an event that starts nothing neither cancels a run nor reports ci-gate", func(t *testing.T) {
+		t.Parallel()
+		skip := regexp.MustCompile(`(?m)^ {4}if: \$\{\{ !\((.*)\) \}\}$`).FindStringSubmatch(jobs[planJob])
+		require.NotNil(t, skip, "the plan job must name the events that start nothing")
+		ignored := "(" + skip[1] + ")"
+		assert.Contains(t, ci, "-${{ "+ignored+" && github.run_id || 'checks' }}\n", "concurrency group")
+		assert.Contains(t, jobs[gateCheck],
+			"    name: ${{ "+ignored+" && 'ci-gate-ignored' || github.event_name == 'workflow_dispatch' && 'ci-gate-manual' || '"+gateCheck+"' }}\n")
+		assert.Equal(t, 3, strings.Count(ci, skip[1]))
+	})
+
+	t.Run("TOOL-084 every workflow ci.yml calls can be called", func(t *testing.T) {
+		t.Parallel()
+		all := workflows(t)
+		calls := regexp.MustCompile(`uses: \$/\.github/workflows/([\w-]+\.yml)`).FindAllStringSubmatch(ci, -1)
+		require.NotEmpty(t, calls)
+		for _, call := range calls {
+			require.Contains(t, all, call[1])
+			assert.Contains(t, all[call[1]], "\n  workflow_call:", call[1])
+			// A called workflow sees the caller's name, so its own group would
+			// cancel the other calls of the same run.
+			assert.NotContains(t, all[call[1]], "\nconcurrency:", call[1])
+		}
+	})
+}
+
+func TestTheCrashSuiteFitsItsRuns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("TOOL-086 no shard of a 200 kill run plans more than 12 minutes of tests", func(t *testing.T) {
+		t.Parallel()
+		var shards []struct {
+			Name    string `json:"name"`
+			Seconds int    `json:"seconds"`
+			Nightly bool   `json:"nightly"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(repoFile(t, ".github/crash-shards.json")), &shards))
+		require.NotEmpty(t, shards)
+		for _, shard := range shards {
+			assert.Positive(t, shard.Seconds, "%s needs its measured seconds", shard.Name)
+			// The rest of the 15 minutes is the checkout, the caches and the build.
+			assert.LessOrEqual(t, shard.Seconds, 12*60, "%s: split it", shard.Name)
+		}
+	})
+
+	t.Run("TOOL-086 a run by hand defaults to 1,000 strict kills", func(t *testing.T) {
+		t.Parallel()
+		crash := repoFile(t, ".github/workflows/crash.yml")
+		_, manual, found := strings.Cut(crash, "\n  workflow_dispatch:\n")
+		require.True(t, found)
+		assert.Regexp(t, `(?s)\A\s+inputs:\s+kills:.*?default: "1000"\s+strict:.*?default: true\s+nightly:.*?default: true`, manual)
+	})
+}
+
+func TestTheReleaseFlow(t *testing.T) {
+	t.Parallel()
+
+	t.Run("TOOL-088 release-please opens a draft pull request and a published release", func(t *testing.T) {
+		t.Parallel()
+		var config map[string]any
+		require.NoError(t, json.Unmarshal([]byte(repoFile(t, "release-please-config.json")), &config))
+		assert.Equal(t, true, config["draft-pull-request"])
+		// A draft release creates no tag, so no image would publish.
+		assert.Equal(t, false, config["draft"])
+	})
+
+	t.Run("TOOL-088 a release-please push returns the pull request to draft", func(t *testing.T) {
+		t.Parallel()
+		workflow := repoFile(t, ".github/workflows/release-please.yml")
+		assert.Contains(t, workflow, "steps.release.outputs.prs_created == 'true'")
+		assert.Contains(t, workflow, `gh pr ready "$number" --repo "$REPO" --undo`)
+	})
+
+	t.Run("TOOL-088 the images wait for the gate of the release pull request", func(t *testing.T) {
+		t.Parallel()
+		jobs := jobBlocks(t, repoFile(t, ".github/workflows/publish-images.yml"))
+		assert.Contains(t, jobs["check-ci"], "go run ./cmd/ciplan release-head")
+		assert.Contains(t, jobs["check-ci"], "go run ./cmd/ciplan release-gate")
+		for _, image := range []string{"api", "strait-app"} {
+			assert.Contains(t, jobs[image], "needs: check-ci", image)
+		}
+	})
+}
+
+func TestNothingRunsOnItsOwn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("TOOL-089 no workflow runs on a schedule", func(t *testing.T) {
+		t.Parallel()
+		for name, workflow := range workflows(t) {
+			assert.NotRegexp(t, `(?m)^\s*(schedule|- cron):`, workflow, name)
+		}
+	})
+
+	t.Run("TOOL-089 Renovate is gone", func(t *testing.T) {
+		t.Parallel()
+		_, err := os.Stat("../../../../renovate.json")
+		require.ErrorIs(t, err, os.ErrNotExist)
+		for name, workflow := range workflows(t) {
+			assert.NotContains(t, strings.ToLower(workflow), "renovate", name)
+		}
+	})
+
+	t.Run("TOOL-090 only the service-images action names the Postgres and Redis releases", func(t *testing.T) {
+		t.Parallel()
+		// A release follows the colon; a port, as in redis:6379, has four digits.
+		image := regexp.MustCompile(`(?:^|[^\w./@:-])(?:postgres|redis):(?:\d{1,3}(?:[.-]|\b)|latest)`)
+		action := repoFile(t, ".github/actions/service-images/action.yml")
+		assert.Regexp(t, `POSTGRES: postgres:\d+\.\d+-alpine\n`, action)
+		assert.Regexp(t, `REDIS: redis:\d+\.\d+\.\d+-alpine\n`, action)
+		for name, workflow := range workflows(t) {
+			assert.Empty(t, image.FindAllString(workflow, -1), name)
+		}
+	})
+}

@@ -1,26 +1,15 @@
 name: TypeScript
 
+# Called by ci.yml. e2e.yml builds and smoke tests the dashboard image.
+
 on:
-  push:
-    paths:
-      - "apps/app/**"
-      - "apps/docs/**"
-      - "packages/**"
-      - "biome.json"
-      - "turbo.json"
-      - "package.json"
-      - "bun.lock"
-      - "tsconfig*.json"
-      - ".github/workflows/typescript.yml"
-      - ".github/actions/setup-js/**"
-  workflow_dispatch:
+  workflow_call:
+    secrets:
+      TURBO_TOKEN:
+        required: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: typescript-${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
 
 # Turbo remote cache. Turbo auto-detects Turbo Cloud when TURBO_TOKEN and
 # TURBO_TEAM are set; TURBO_API lets you point at a self-hosted cache
@@ -80,7 +69,7 @@ jobs:
         run: bun run --cwd apps/app knip
 
   app-build:
-    name: App build targets
+    name: App build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -94,88 +83,3 @@ jobs:
       - name: Build dashboard
         working-directory: apps/app
         run: bun run build
-
-      - name: Build and smoke Docker image
-        run: |
-          docker build -f apps/app/Dockerfile -t strait-app:ci .
-          docker network rm strait-app-ci-smoke >/dev/null 2>&1 || true
-          docker network create strait-app-ci-smoke
-          docker rm -f strait-app-ci-postgres strait-app-ci-smoke >/dev/null 2>&1 || true
-          trap 'docker rm -f strait-app-ci-postgres strait-app-ci-smoke >/dev/null 2>&1 || true; docker network rm strait-app-ci-smoke >/dev/null 2>&1 || true' EXIT
-
-          docker run -d --name strait-app-ci-postgres --network strait-app-ci-smoke \
-            -e POSTGRES_USER=strait \
-            -e POSTGRES_PASSWORD=strait \
-            -e POSTGRES_DB=strait \
-            postgres:19.0-alpine
-
-          for i in $(seq 1 30); do
-            if docker exec strait-app-ci-postgres pg_isready -U strait -d strait >/dev/null 2>&1; then
-              break
-            fi
-            if [ "$i" = "30" ]; then
-              docker logs strait-app-ci-postgres || true
-              exit 1
-            fi
-            sleep 1
-          done
-
-          docker run --rm --network strait-app-ci-smoke \
-            -e 'AUTH_DATABASE_URL=postgres://strait:strait@strait-app-ci-postgres:5432/strait?sslmode=disable' \
-            -e 'BETTER_AUTH_URL=http://127.0.0.1:3017' \
-            -e 'BETTER_AUTH_SECRET=ci-better-auth-secret-at-least-32-chars' \
-            strait-app:ci .output/migrate.mjs
-
-          docker rm -f strait-app-ci-smoke >/dev/null 2>&1 || true
-          docker run -d --name strait-app-ci-smoke --network strait-app-ci-smoke -p 3017:3000 \
-            -e 'AUTH_DATABASE_URL=postgres://strait:strait@strait-app-ci-postgres:5432/strait?sslmode=disable' \
-            -e 'BETTER_AUTH_URL=http://127.0.0.1:3017' \
-            -e 'BETTER_AUTH_SECRET=ci-better-auth-secret-at-least-32-chars' \
-            -e 'STRAIT_API_URL=http://127.0.0.1:8080' \
-            strait-app:ci
-
-          for i in $(seq 1 30); do
-            code=$(curl -s -o /tmp/strait-app-login.html -w '%{http_code}' http://127.0.0.1:3017/login || true)
-            if [ "$code" = "200" ]; then
-              break
-            fi
-            if [ "$i" = "30" ]; then
-              docker logs strait-app-ci-smoke || true
-              exit 1
-            fi
-            sleep 1
-          done
-
-          asset=$(
-            sed -nE \
-              -e 's/.*href="([^"]*\/assets\/[^"]+\.css)".*/\1/p' \
-              -e 's/.*src="([^"]*\/assets\/[^"]+\.js)".*/\1/p' \
-              /tmp/strait-app-login.html | head -1
-          )
-          if [ -z "$asset" ]; then
-            echo "No built CSS or JS asset found in /login response"
-            sed -n '1,80p' /tmp/strait-app-login.html
-            docker logs strait-app-ci-smoke || true
-            exit 1
-          fi
-          asset_code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3017${asset}")
-          if [ "$asset_code" != "200" ]; then
-            echo "Asset smoke check failed for ${asset}: HTTP ${asset_code}"
-            docker logs strait-app-ci-smoke || true
-            exit 1
-          fi
-
-          for i in $(seq 1 30); do
-            health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' strait-app-ci-smoke)
-            if [ "$health" = "healthy" ]; then
-              exit 0
-            fi
-            if [ "$health" = "unhealthy" ]; then
-              docker logs strait-app-ci-smoke || true
-              exit 1
-            fi
-            sleep 1
-          done
-
-          docker logs strait-app-ci-smoke || true
-          exit 1

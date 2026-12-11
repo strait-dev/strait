@@ -7,7 +7,6 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: read
   contents: read
 
 concurrency:
@@ -18,81 +17,48 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # The tag comes from merging the release pull request, whose ci-gate ran the
+  # full suite. A commit that reached the tag any other way publishes nothing.
   check-ci:
-    name: Wait for CI
+    name: Check the release passed CI
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
     steps:
-      - name: Wait for Test, Lint, Security to pass
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: echo "Manual dispatch, so the CI check is skipped."
+
+      - if: ${{ github.event_name != 'workflow_dispatch' }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          script: |
-            if (context.eventName === 'workflow_dispatch') {
-              core.info('Manual dispatch -- skipping CI check.');
-              return;
-            }
-            const required = ['Test', 'Lint', 'Security'];
-            const maxWait = 15 * 60 * 1000; // 15 minutes
-            const poll = 30 * 1000; // 30 seconds
-            const missingGrace = 3 * 60 * 1000; // 3 minutes to wait for a required run to appear
-            const start = Date.now();
+          persist-credentials: false
 
-            // For each required workflow name, pick the best run on this commit:
-            //   1. A completed SUCCESS run (preferred — proves CI passed)
-            //   2. Otherwise any in-progress or queued run (still waiting)
-            //   3. Otherwise the most recent completed non-success run (the real failure)
-            // This intentionally ignores stale cancelled runs when a later run on
-            // the same commit succeeds — which happens when a tag push re-triggers
-            // workflows whose concurrency rules cancel the old runs. The runs API
-            // returns results newest-first, so we scan in that order.
-            function pickRun(runs, name) {
-              const matches = runs.filter(r => r.name === name);
-              const success = matches.find(r => r.status === 'completed' && r.conclusion === 'success');
-              if (success) return success;
-              const pending = matches.find(r => r.status !== 'completed');
-              if (pending) return pending;
-              return matches[0]; // newest completed non-success, or undefined
-            }
+      # No cache: a release decision must not run on restored build output.
+      - if: ${{ github.event_name != 'workflow_dispatch' }}
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: apps/strait/go.mod
+          cache: false
 
-            while (Date.now() - start < maxWait) {
-              const { data: runs } = await github.rest.actions.listWorkflowRunsForRepo({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                head_sha: context.sha,
-                per_page: 100,
-              });
-
-              const results = required.map(name => {
-                const run = pickRun(runs.workflow_runs, name);
-                return { name, run };
-              });
-
-              // Fail fast if a required workflow has no run on this commit at
-              // all after a short grace period — usually caused by path-filtered
-              // triggers that didn't match. Never silently wait the full 15min.
-              const missing = results.filter(r => !r.run).map(r => r.name);
-              if (missing.length > 0 && Date.now() - start > missingGrace) {
-                core.setFailed(`Required workflows have no runs on ${context.sha}: ${missing.join(', ')}. Check trigger path filters.`);
-                return;
-              }
-
-              const resolved = results.map(r => ({ name: r.name, status: r.run?.status, conclusion: r.run?.conclusion }));
-              const allDone = resolved.every(r => r.status === 'completed');
-              if (allDone) {
-                const failed = resolved.filter(r => r.conclusion !== 'success');
-                if (failed.length > 0) {
-                  core.setFailed(`CI failed: ${failed.map(f => `${f.name}=${f.conclusion}`).join(', ')}`);
-                  return;
-                }
-                core.info('All required workflows passed.');
-                return;
-              }
-
-              const pending = resolved.filter(r => r.status !== 'completed').map(r => r.name);
-              core.info(`Waiting for: ${pending.join(', ')} (${Math.round((Date.now() - start) / 1000)}s elapsed)`);
-              await new Promise(r => setTimeout(r, poll));
-            }
-            core.setFailed('Timed out waiting for CI workflows to complete.');
+      - if: ${{ github.event_name != 'workflow_dispatch' }}
+        name: Check the release pull request passed ci-gate
+        working-directory: apps/strait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/commits/$SHA/pulls" >"$RUNNER_TEMP/pulls.json"
+          head="$(go run ./cmd/ciplan release-head -pulls "$RUNNER_TEMP/pulls.json" -sha "$SHA" -repo "$REPO")"
+          read -r head_sha head_ref <<<"$head"
+          gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$head_sha&per_page=100" >"$RUNNER_TEMP/runs.json"
+          gh api "repos/$REPO/commits/$head_sha/check-runs?check_name=ci-gate&per_page=100" >"$RUNNER_TEMP/checks.json"
+          go run ./cmd/ciplan release-gate -runs "$RUNNER_TEMP/runs.json" -checks "$RUNNER_TEMP/checks.json" -ref "$head_ref"
 
   api:
     needs: check-ci

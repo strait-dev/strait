@@ -1,59 +1,62 @@
 [
   {
     "name": "core",
-    "run": "^(TestHarness|TestKillVictimCounting|TestExitsWhileTheLoopIsNotWaiting|TestTryKillReportsTheSignal|TestClockOverlayAppliesOffset|TestP0BarJobKills|TestAllEngineProcessesKilled|TestKillSchedule|TestSeedFromEnv|TestP3CrashBarsHaveTests|TestServerStatementsAllHaveAScope)$"
+    "run": "^(TestHarness|TestKillVictimCounting|TestExitsWhileTheLoopIsNotWaiting|TestTryKillReportsTheSignal|TestClockOverlayAppliesOffset|TestP0BarJobKills|TestAllEngineProcessesKilled|TestKillSchedule|TestSeedFromEnv|TestP3CrashBarsHaveTests|TestServerStatementsAllHaveAScope)$",
+    "seconds": 462
   },
   {
     "name": "jobs-slow",
-    "run": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills)$"
+    "run": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills|RunsAndReadyEventsUnderRandomKills)$",
+    "seconds": 644
   },
   {
-    "name": "jobs",
-    "run": "^TestJob",
-    "skip": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills)$"
+    "name": "jobs-waits",
+    "run": "^(TestJob.*|TestRunDeadlinesAcrossCrash|TestRunsLongRetryDelay|TestRunsScheduledSurviveEngineRestart|TestWakeLatency|TestEventWaitTimeoutAcrossCrash|TestApprovalAndEventWaitSurviveACrash|TestWorkflowStatusSurvivesACrash)$",
+    "skip": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills|RunsAndReadyEventsUnderRandomKills)$",
+    "seconds": 494
   },
   {
     "name": "pipelines",
-    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBeforeDependentsStart|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency)$"
+    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBeforeDependentsStart|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency)$",
+    "seconds": 591
   },
   {
     "name": "timers",
-    "run": "^(TestP0Bar(TimerWake|SimulatedThreeDayWait|Failover|StalledEngineProcess)|TestTimer.*|TestEngineProcessClocks|TestEngineClockDayAhead|TestScheduleMissedDuringOutage)$"
+    "run": "^(TestP0Bar(TimerWake|SimulatedThreeDayWait|Failover|StalledEngineProcess)|TestTimer.*)$",
+    "seconds": 624
+  },
+  {
+    "name": "clocks",
+    "run": "^(TestEngineProcessClocks|TestEngineClockDayAhead|TestScheduleMissedDuringOutage)$",
+    "seconds": 581
   },
   {
     "name": "outbox",
     "run": "^TestOutbox",
-    "kills": "100"
+    "kills": "100",
+    "seconds": 429
   },
   {
     "name": "p3-bar",
-    "run": "^(TestP3BarJobKills|TestRunsEngineKilledAtRandomPoints)$"
+    "run": "^(TestP3BarJobKills|TestRunsEngineKilledAtRandomPoints)$",
+    "seconds": 421
   },
   {
-    "name": "dispatch",
-    "run": "^(TestDispatchKilledBeforeResultSaved|TestGatewayLostWorkerKeepsKey|TestRunLosingEveryAttemptEndsDeadLetterCrash|TestRunsHeldByAnOpenCircuitAndTheirStartWindow|TestWorkerDrainKeepsConcurrencyLimit)$"
-  },
-  {
-    "name": "waits",
-    "run": "^(TestRunDeadlinesAcrossCrash|TestRunsLongRetryDelay|TestRunsScheduledSurviveEngineRestart|TestWakeLatency|TestEventWaitTimeoutAcrossCrash|TestApprovalAndEventWaitSurviveACrash|TestWorkflowStatusSurvivesACrash)$"
-  },
-  {
-    "name": "batches",
-    "run": "^(TestKillMidCompletionBatch|TestKillMidStaleBatch|TestKillMidDeadLetterTrim|TestScheduleLeaderKilledMidBatch|TestTriggersFanoutKilledBetweenTargets|TestEventPrefixSendKilledMidBatch)$"
-  },
-  {
-    "name": "keys-usage",
-    "run": "^(TestPostgresKeyOutlivesRetention|TestPostgresStartKeyAcrossDeploy|TestBudgetCountersKilledBetweenReserveAndSettle|TestUsageLeaseKilledBetweenCountAndFlush|TestRunCostKilledAfterResult)$"
+    "name": "dispatch-batches-keys",
+    "run": "^(TestDispatchKilledBeforeResultSaved|TestGatewayLostWorkerKeepsKey|TestRunLosingEveryAttemptEndsDeadLetterCrash|TestRunsHeldByAnOpenCircuitAndTheirStartWindow|TestWorkerDrainKeepsConcurrencyLimit|TestKillMidCompletionBatch|TestKillMidStaleBatch|TestKillMidDeadLetterTrim|TestScheduleLeaderKilledMidBatch|TestTriggersFanoutKilledBetweenTargets|TestEventPrefixSendKilledMidBatch|TestPostgresKeyOutlivesRetention|TestPostgresStartKeyAcrossDeploy|TestBudgetCountersKilledBetweenReserveAndSettle|TestUsageLeaseKilledBetweenCountAndFlush|TestRunCostKilledAfterResult)$",
+    "seconds": 629
   },
   {
     "name": "delivery",
     "run": "^TestDeliveryKills$",
-    "kills": "24"
+    "kills": "24",
+    "seconds": 182
   },
   {
     "name": "log-drain",
     "run": "^TestLogDrainKills$",
-    "kills": "8"
+    "kills": "8",
+    "seconds": 532
   },
   {
     "name": "production-lease",
@@ -62,6 +65,7 @@
     "lease": "production",
     "kills": "20",
     "timeout_minutes": 240,
-    "go_test_timeout": "230m"
+    "go_test_timeout": "230m",
+    "seconds": 146
   }
 ]

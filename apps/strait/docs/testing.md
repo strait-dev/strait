@@ -11,12 +11,12 @@ moving parts, and the higher layers run less often in CI.
 
 | Layer | Proves | Build tag and command (from `apps/strait`) | CI |
 |---|---|---|---|
-| unit | logic with no Postgres or Redis | none: `go test ./...` | Test, every push |
-| fuzz | parsers and validators under hostile input | none: `Fuzz*` targets | seeds only, with unit |
-| integration | SQL, locks, the queue, pub/sub on real Postgres 19 and Redis 8 | `integration`: `go test -tags integration ./...` | Test, every push; race nightly |
-| crash | no run lost, stuck, or repeated when a process dies | `crash`: `go test -tags crash ./internal/crash/...` | Crash, see below |
-| e2e | a flow across the API server, queue, and worker in one process | `integration`: `./internal/e2e/...` | Test, `e2e` shard |
-| load | throughput, latency, timer wake, and soak limits | `loadtest`, see [Load tests](#load-tests) | P0 Baseline (engine paths, nightly); Load Tests and Chaos (manual, chaos weekly) |
+| unit | logic with no Postgres or Redis | none: `go test ./...` | changed packages on every pull request, all of them with `ci:test` |
+| fuzz | parsers and validators under hostile input | none: `Fuzz*` targets | seeds with unit; 30 s each with `ci:full` |
+| integration | SQL, locks, the queue, pub/sub on real Postgres 19 and Redis 8 | `integration`: `go test -tags integration ./...` | `ci:integration`; with the race detector too under `ci:full` |
+| crash | no run lost, stuck, or repeated when a process dies | `crash`: `go test -tags crash ./internal/crash/...` | `ci:crash`, see below |
+| e2e | a flow across the API server, queue, and worker in one process | `integration`: `./internal/e2e/...` | with integration |
+| load | throughput, latency, timer wake, and soak limits | `loadtest`, see [Load tests](#load-tests) | `ci:load`; Chaos by hand |
 | bench | the cost of one hot function | none: `go test -bench . -run '^$'` | Benchmarks, manual |
 
 How to choose between neighbors:
@@ -69,8 +69,7 @@ Environment the helpers read:
 
 Gotchas:
 
-- CI runs integration in shards (`.github/workflows/test.yml`) with `-p 2` and
-  `GOMAXPROCS=2`. A test that passes alone and fails there usually shares a project,
+- CI runs integration in shards (`.github/workflows/test.yml`) with `-p 1`. A test that passes alone and fails there usually shares a project,
   job slug, or Redis key with another test: give each test its own names.
 - PostgreSQL 19 is the minimum and the only release the suites run on. Migrations refuse an
   older server.
@@ -191,62 +190,38 @@ STRAIT_CRASH_KILLS=1000 STRAIT_CRASH_STRICT=1 go test -tags crash -run TestP0Bar
 **Known failures.** A bar the engine misses because of a filed bug is listed in `knownMisses`
 or guarded by `knownMiss(t, "<issue>")` (`internal/crash/known_failures_test.go`). Outside
 `STRAIT_CRASH_STRICT=1` the miss is logged and the rest of the test still runs, so an unrelated
-change is not red on a pull request; CI runs strict on every other trigger, so `v2` stays red
-until the bug is fixed. The pull request that fixes the bug removes the entry. Never fix an
+change is not red on a pull request; the release pull request and runs by hand are strict, so a
+release stays red until the bug is fixed. The pull request that fixes the bug removes the entry. Never fix an
 engine bug inside a test change.
 
 ### In CI
 
 `.github/workflows/crash.yml` runs `internal/crash` in parallel shards, one job each, picked
-by test name (`-run` and `-skip`). The shards are listed in `.github/crash-shards.json`: `core`,
-`jobs-slow`, `jobs`, `pipelines`, `timers`, and `outbox`. Every top-level crash test belongs to
-exactly one shard. The `plan` job runs `apps/strait/scripts/crash-shards.sh check` and fails when a
-test is in no shard or in two, or a shard selects nothing, so a new test needs a line in the
-JSON file (give it a shard of its own when it is slow). Each shard also fails first when its
-`-run` pattern selects no test, since an empty selection would pass green. A second job runs
-`go test -tags crash ./internal/crashpoint/...`, the only place the kill points' own tests run.
+by test name (`-run` and `-skip`). The shards are listed in `.github/crash-shards.json` with the
+seconds each took. Every top-level crash test belongs to exactly one shard. The `plan` job runs
+`apps/strait/scripts/crash-shards.sh check` and fails when a test is in no shard or in two, or a
+shard selects nothing, so a new test needs a line in the JSON file (split a shard that passes 12
+minutes). Each shard also fails first when its `-run` pattern selects no test, since an empty
+selection would pass green. A second job runs `go test -tags crash ./internal/crashpoint/...`, the
+only place the kill points' own tests run.
 
-The path filter is, under `apps/strait`: `cmd/strait`, `migrations`, and `internal/` `api`,
-`config`, `domain`, `events`, `queue`, `worker`, `workflow`, `scheduler`, `store`, `crash`, and
-`crashpoint`; plus `.github/workflows/crash.yml`, `.github/crash-shards.json`,
-`apps/strait/scripts/crash-shards.sh`, and `.github/actions/setup-go`.
+| Run | Kills | Strict | Production-lease shard | Job timeout |
+|---|---|---|---|---|
+| `ci:crash` label | 200 | no | no | 30 min per shard |
+| `ci:full` label | 200 | no | yes | 30 min per shard |
+| Release pull request | 200 | yes | yes | 30 min per shard |
+| The `Crash` workflow by hand | 1,000 | yes | yes | 120 min per shard |
 
-| Trigger | Kills | Job timeout |
-|---|---|---|
-| Pull request into `master` touching those paths | 100 | 45 min per shard |
-| Push to `v2` touching those paths | 1,000 | 120 min per shard |
-| Nightly at 05:00 UTC, and manual runs | 1,000, plus the production-lease shard | 120 min per shard |
+A phase exit needs the run by hand. See [ci.md](contributing/ci.md).
 
-Pull requests into `v2` do not run crash CI. Before one merges, the full crash package runs
-in a Boat sandbox twice: once on 16 vCPU and once on 4 vCPU, the GitHub runner size, where
-timing bugs show first (`cd apps/strait && go test -tags crash -count=1 -timeout 70m
-./internal/crash/...`). The push that merges it then runs the 1,000 kill suite in CI.
+The `outbox` shard kills the leading event relay 100 times in every run, whatever the run's kill
+count.
 
-The `outbox` shard kills the leading event relay 100 times on every trigger, whatever the
-trigger's kill count.
-
-The `production-lease` shard runs only nightly and on manual dispatch. It runs
-`TestP0BarJobKills` and the job kill rows (`TestJobKillMidCall`, `TestJobKillClaimHolder`,
-`TestJobWorkerKilled`, `TestJobGatewayKilled`) with `STRAIT_CRASH_LEASE=production`, 20 kills,
-and a 240 minute job timeout, because each takeover waits up to a 60 s lease plus a 30 s reaper
-cycle. Every other crash run uses a 4 s lease and a 1 s reaper, so it cannot show a takeover
+The `production-lease` shard runs `TestP0BarJobKills` and the job kill rows
+(`TestJobKillMidCall`, `TestJobKillClaimHolder`, `TestJobWorkerKilled`, `TestJobGatewayKilled`)
+with `STRAIT_CRASH_LEASE=production`, 20 kills, and a 240 minute job timeout, because each
+takeover waits up to a 60 s lease plus a 30 s reaper cycle. Every other crash run uses a 4 s lease and a 1 s reaper, so it cannot show a takeover
 that only fails with the shipped timings.
-
-Each push to `v2` runs in its own concurrency group, so every merge gets its 1,000 kill result;
-a pull request's short run is replaced by its next push. Scheduled and manual runs only fire
-from the default branch, which is why pushes to `v2` carry the 1,000 kill run until this
-workflow reaches it.
-
-Gotchas:
-
-- The tests in one shard run in one test binary, one after another. A pull request shard
-  has a 40 minute `go test` timeout on a 4 vCPU runner: a slow new test gets its own shard,
-  or sits behind `KillsFromEnv` with a lower count.
-- A failed test prints the last 200 log lines of every process; the job also uploads the
-  full log as `crash-test-log-<shard>`. Rerun locally with the same `STRAIT_CRASH_KILLS` first:
-  kills are random, so a failure at 1,000 may need several runs at 100 to show.
-- Recovery after a long kill loop can take minutes because each killed attempt backs off;
-  the tests allow 3 minutes after the last kill.
 
 ## Load tests
 
@@ -322,9 +297,9 @@ In CI:
 
 | Workflow | Runs | Trigger |
 |---|---|---|
-| `p0-baseline.yml` | `TestP0*`: the quick tier on a push to any branch that touches the engine paths (`cmd`, `api`, `queue`, `scheduler`, `store`, `worker`, `migrations`, `test/loadtest`), the full tier nightly at 03:17 UTC and on manual dispatch | push, schedule, manual |
-| `loadtest.yml` | the Vegeta tests, the quick validation, and the `internal/e2e` load tests | manual |
-| `chaos.yml` | `make loadtest-chaos` against the chaos stack | weekly (Sunday 04:23 UTC), manual |
+| `p0-baseline.yml` | `TestP0*`: the quick tier in CI, the full tier by hand | `ci:load`, manual |
+| `loadtest.yml` | the Vegeta tests, the quick validation, and the `internal/e2e` load tests | `ci:load`, manual |
+| `chaos.yml` | `make loadtest-chaos` against the chaos stack | manual |
 
 The numbers describe the machine they ran on: compare a change against a run on the same
 runner type, never against a number in a doc.

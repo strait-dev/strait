@@ -2,81 +2,61 @@ name: Crash
 
 # The crash harness (apps/strait/internal/crash) kills real strait processes
 # with SIGKILL under load and checks from the database that no run is lost,
-# stuck, or repeated. Pull requests into master that touch the engine run a
-# short kill loop; the nightly schedule, pushes to v2, and manual runs use
-# 1,000 kills. Pull requests into v2 do not run it: a v2 pull request is gated
-# on full crash runs in a Boat sandbox (16 vCPU and 4 vCPU) before it merges,
-# and the push that merges it runs the 1,000 kill suite here.
-# The schedule and workflow_dispatch only fire from the default branch, so
-# while this file lives on v2 alone the push trigger carries the long run.
+# stuck, or repeated. ci.yml calls it for the ci:crash label and the release
+# pull request at 200 kills. A phase exit runs it by hand from the Actions tab,
+# where the defaults are 1,000 kills, strict, with the nightly shards.
 #
 # The shards live in .github/crash-shards.json. The plan job fails when a
 # crash test belongs to no shard or to two, or a shard selects nothing, so a
-# new test never silently skips CI. Nightly and manual runs add the
-# production-lease shard, which runs the job kill matrix with the shipped
-# 60 s stale threshold and 30 s reaper (STRAIT_CRASH_LEASE=production); every
-# other run uses a 4 s lease and a 1 s reaper.
+# new test never silently skips CI. The production-lease shard runs the job
+# kill matrix with the shipped 60 s stale threshold and 30 s reaper
+# (STRAIT_CRASH_LEASE=production); every other shard uses a 4 s lease and a 1 s
+# reaper.
 
 on:
-  pull_request:
-    branches:
-      - master
-    paths:
-      - "apps/strait/cmd/strait/**"
-      - "apps/strait/internal/api/**"
-      - "apps/strait/internal/config/**"
-      - "apps/strait/internal/domain/**"
-      - "apps/strait/internal/events/**"
-      - "apps/strait/internal/queue/**"
-      - "apps/strait/internal/runs/**"
-      - "apps/strait/internal/worker/**"
-      - "apps/strait/internal/workflow/**"
-      - "apps/strait/internal/scheduler/**"
-      - "apps/strait/internal/store/**"
-      - "apps/strait/internal/crash/**"
-      - "apps/strait/internal/crashpoint/**"
-      - "apps/strait/migrations/**"
-      - ".github/workflows/crash.yml"
-      - ".github/crash-shards.json"
-      - ".github/actions/setup-go/**"
-      - "apps/strait/scripts/crash-shards.sh"
-  push:
-    branches:
-      - v2
-    paths:
-      - "apps/strait/cmd/strait/**"
-      - "apps/strait/internal/api/**"
-      - "apps/strait/internal/config/**"
-      - "apps/strait/internal/domain/**"
-      - "apps/strait/internal/events/**"
-      - "apps/strait/internal/queue/**"
-      - "apps/strait/internal/runs/**"
-      - "apps/strait/internal/worker/**"
-      - "apps/strait/internal/workflow/**"
-      - "apps/strait/internal/scheduler/**"
-      - "apps/strait/internal/store/**"
-      - "apps/strait/internal/crash/**"
-      - "apps/strait/internal/crashpoint/**"
-      - "apps/strait/migrations/**"
-      - ".github/workflows/crash.yml"
-      - ".github/crash-shards.json"
-      - ".github/actions/setup-go/**"
-      - "apps/strait/scripts/crash-shards.sh"
-  schedule:
-    # 05:00 UTC daily, before the nightly race run at 07:00.
-    - cron: "0 5 * * *"
+  workflow_call:
+    inputs:
+      kills:
+        description: Kills per kill-loop test, unless a shard sets its own
+        type: string
+        default: "200"
+      strict:
+        description: Run the known failures instead of skipping them
+        type: boolean
+        default: false
+      nightly:
+        description: Add the shards marked nightly
+        type: boolean
+        default: false
+      job_timeout_minutes:
+        type: number
+        default: 30
+      go_test_timeout:
+        type: string
+        default: 25m
   workflow_dispatch:
+    inputs:
+      kills:
+        description: Kills per kill-loop test, unless a shard sets its own
+        type: string
+        default: "1000"
+      strict:
+        description: Run the known failures instead of skipping them
+        type: boolean
+        default: true
+      nightly:
+        description: Add the shards marked nightly
+        type: boolean
+        default: true
+      job_timeout_minutes:
+        type: number
+        default: 120
+      go_test_timeout:
+        type: string
+        default: 110m
 
 permissions:
   contents: read
-
-concurrency:
-  # Every push to v2 gets its own group so each merge runs to its result (a
-  # shared group keeps one running and one pending run and drops the rest).
-  # A pull request shares one group per branch and a new push replaces its
-  # short run; the schedule and manual runs share the default-branch group.
-  group: crash-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.head_ref || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   plan:
@@ -86,23 +66,25 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     env:
-      EVENT_NAME: ${{ github.event_name }}
+      NIGHTLY: ${{ inputs.nightly }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
       - uses: $/.github/actions/setup-go
+        with:
+          cache: crash
 
       - name: Check every crash test is in exactly one shard
         run: apps/strait/scripts/crash-shards.sh check .github/crash-shards.json
 
-      - name: Select shards for this trigger
+      - name: Select the shards
         id: matrix
         run: |
           set -euo pipefail
-          matrix="$(jq -c --arg event "$EVENT_NAME" \
-            '[.[] | select((.nightly // false | not) or $event == "schedule" or $event == "workflow_dispatch")]' \
+          matrix="$(jq -c --argjson nightly "$NIGHTLY" \
+            '[.[] | select((.nightly // false | not) or $nightly)]' \
             .github/crash-shards.json)"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
@@ -116,6 +98,8 @@ jobs:
           persist-credentials: false
 
       - uses: $/.github/actions/setup-go
+        with:
+          cache: crash
 
       # The kill points compile to no-ops without the tag, so their own tests
       # only run here.
@@ -127,7 +111,7 @@ jobs:
     name: crash (${{ matrix.shard.name }})
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.shard.timeout_minutes || (github.event_name == 'pull_request' && 45 || 120) }}
+    timeout-minutes: ${{ matrix.shard.timeout_minutes || inputs.job_timeout_minutes }}
     strategy:
       fail-fast: false
       # One job per shard, picked by test name (-run and -skip). The shard
@@ -135,14 +119,11 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      # The kill count for TestP0BarJobKills (KillsFromEnv). Pull requests
-      # use the harness default; every other trigger runs the nightly bar. A
-      # shard can set its own count.
-      STRAIT_CRASH_KILLS: ${{ matrix.shard.kills || (github.event_name == 'pull_request' && '100' || '1000') }}
-      # Known failures (knownFailure in internal/crash) skip on pull requests
-      # and run strict everywhere else, so their misses stay visible on v2.
-      STRAIT_CRASH_STRICT: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-      GO_TEST_TIMEOUT: ${{ matrix.shard.go_test_timeout || (github.event_name == 'pull_request' && '40m' || '110m') }}
+      # The kill count of the kill loops (KillsFromEnv).
+      STRAIT_CRASH_KILLS: ${{ matrix.shard.kills || inputs.kills }}
+      # Known failures (knownFailure in internal/crash) skip unless strict.
+      STRAIT_CRASH_STRICT: ${{ inputs.strict && '1' || '0' }}
+      GO_TEST_TIMEOUT: ${{ matrix.shard.go_test_timeout || inputs.go_test_timeout }}
       SHARD_NAME: ${{ matrix.shard.name }}
       SHARD_RUN: ${{ matrix.shard.run }}
       SHARD_SKIP: ${{ matrix.shard.skip }}
@@ -153,26 +134,10 @@ jobs:
           persist-credentials: false
 
       - uses: $/.github/actions/setup-go
-
-      - name: Cache Docker images
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ~/.cache/docker-images
-          key: docker-test-images-postgres-19-redis-8-v1
+          cache: crash
 
-      - name: Load or pull Docker images
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.cache/docker-images"
-          for image in postgres:19.0-alpine redis:8.12.2-alpine; do
-            tarball="$HOME/.cache/docker-images/${image//[:\/]/-}.tar"
-            if [ -f "$tarball" ]; then
-              docker load -i "$tarball"
-            else
-              docker pull "$image"
-              docker save "$image" -o "$tarball"
-            fi
-          done
+      - uses: $/.github/actions/service-images
 
       # A -run pattern that matches nothing passes green, so fail first.
       - name: Check the shard selects tests

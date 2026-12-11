@@ -15,7 +15,7 @@ import (
 )
 
 // defaultPullRequestKills is the kill count when STRAIT_CRASH_KILLS is unset:
-// the pull request count of DUR-Q4. The nightly run sets 1,000.
+// the pull request count of DUR-Q4. A phase exit sets 1,000.
 const defaultPullRequestKills = 100
 
 // mixWorkerSpec arms every kill point in the worker processes of the kill mixes

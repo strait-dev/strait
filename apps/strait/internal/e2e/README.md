@@ -9,7 +9,7 @@ the worker all run together. The package has no product code: every file is a te
 ## Interface
 
 None. Run it with `cd apps/strait && go test -tags integration ./internal/e2e/...`. CI runs it in the integration
-jobs of `test.yml` and `test-race.yml`; `e2e.yml` is the dashboard's browser suite, not this package. `TestMain` in `e2e_test.go` builds the shared environment; the test files group scenarios:
+jobs of `test.yml`; `e2e.yml` is the dashboard's browser suite, not this package. `TestMain` in `e2e_test.go` builds the shared environment; the test files group scenarios:
 orchestration and pipelines, event triggers, job groups, race conditions, crash recovery in process,
 resource exhaustion, SDK tokens, webhook secrets, workflow dead letters, and load-shaped tests.
 

@@ -1,28 +1,35 @@
-name: Zizmor
+name: Workflow lint
 
-# Static analysis for GitHub Actions workflows and composite actions.
+# Called by ci.yml when a workflow or a composite action changes: actionlint
+# checks that they are valid, zizmor that they are safe.
 # https://docs.zizmor.sh
 
 on:
-  push:
-    branches:
-      - master
-    paths:
-      - ".github/workflows/**"
-      - ".github/actions/**"
-  pull_request:
-    paths:
-      - ".github/workflows/**"
-      - ".github/actions/**"
-  workflow_dispatch:
+  workflow_call:
 
 permissions: {}
 
-concurrency:
-  group: zizmor-${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
-
 jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-go
+        with:
+          cache: none
+
+      - name: Run actionlint
+        run: |
+          set -euo pipefail
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          .github/scripts/actionlint.sh
+
   zizmor:
     name: GitHub Actions static analysis
     runs-on: ubuntu-latest
@@ -39,8 +46,8 @@ jobs:
         with:
           # Fail the job directly on findings instead of uploading SARIF.
           # SARIF upload to the Security tab requires GitHub Advanced Security,
-          # which is not enabled on this private repository. If GHAS is enabled
-          # later, set this to true to surface findings in the Security tab.
+          # which is not enabled on this repository. If GHAS is enabled later,
+          # set this to true to surface findings in the Security tab.
           advanced-security: false
           # The workflows use the $/ self-repository form for in-repo actions, which
           # zizmor reads from 1.30 on; the action's default image is older.

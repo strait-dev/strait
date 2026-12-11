@@ -1,0 +1,172 @@
+package main
+
+import (
+	"slices"
+	"strings"
+)
+
+// Event is the part of a GitHub event payload the plan reads.
+type Event struct {
+	// Name is the event name, such as pull_request. The payload does not hold it.
+	Name string `json:"-"`
+
+	PullRequest *struct {
+		Draft  bool `json:"draft"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+		Head struct {
+			Ref  string     `json:"ref"`
+			Repo repository `json:"repo"`
+		} `json:"head"`
+	} `json:"pull_request"`
+	Repository repository `json:"repository"`
+	// Inputs are the inputs of a manual run.
+	Inputs struct {
+		Suite string `json:"suite"`
+	} `json:"inputs"`
+}
+
+type repository struct {
+	FullName string `json:"full_name"`
+}
+
+// releaseBranch starts the head branch of every release-please pull request.
+const releaseBranch = "release-please--"
+
+// draftRelease is why a draft release pull request runs nothing and fails the
+// gate: its result must never let it merge.
+const draftRelease = "the release pull request is a draft: mark it ready for review to run the full suite"
+
+// release reports whether the event is the release pull request. A fork cannot
+// open one: its head is another repository.
+func (e Event) release() bool {
+	return e.Name == "pull_request" && e.PullRequest != nil &&
+		strings.HasPrefix(e.PullRequest.Head.Ref, releaseBranch) &&
+		e.PullRequest.Head.Repo.FullName == e.Repository.FullName
+}
+
+// asks reports whether the event asks for a suite by label or by manual input.
+func (e Event) asks(suite string) bool {
+	if e.Inputs.Suite == suite {
+		return true
+	}
+	if e.PullRequest == nil {
+		return false
+	}
+	for _, label := range e.PullRequest.Labels {
+		if label.Name == "ci:"+suite {
+			return true
+		}
+	}
+	return false
+}
+
+// selection is which jobs of ci.yml run and how the crash suite runs.
+type selection struct {
+	Blocked string
+	// Run holds every job of ci.yml but plan and ci-gate. A job that is true
+	// must succeed for the gate to pass.
+	Run   map[string]bool
+	Crash Crash
+}
+
+// Crash is how the crash workflow runs when ci.yml calls it.
+type Crash struct {
+	Kills string `json:"kills"`
+	// Strict runs the known failures instead of skipping them.
+	Strict bool `json:"strict"`
+	// Nightly adds the shards marked nightly in .github/crash-shards.json.
+	Nightly bool `json:"nightly"`
+}
+
+// releaseKills is the kill count per test on a pull request, release included.
+// Phase exits run 1,000 with a manual run of the crash workflow.
+const releaseKills = "200"
+
+// choose decides what runs. changed lists the files of the pull request from the
+// repository root; known is false when there is no such list, and then every
+// fast check runs. changedTests reports whether the changed files reach a
+// package that has unit tests.
+func choose(e Event, changed []string, known, changedTests bool) selection {
+	release := e.release()
+	full := release || e.asks("full")
+	pr := e.Name == "pull_request"
+	suite := func(name string) bool { return full || e.asks(name) }
+
+	// A change to CI itself runs every fast check.
+	everything := !pr || !known || full || anyOf(changed, under(".github/"))
+	touches := func(match func(string) bool) bool { return everything || anyOf(changed, match) }
+
+	goCode := touches(isGoInput)
+	run := map[string]bool{
+		"secrets":          pr,
+		"commits":          pr,
+		"workflows":        everything,
+		"compose":          touches(isComposeInput),
+		"go-lint":          goCode,
+		"go-security":      goCode,
+		"go-changed":       pr && !suite("test") && changedTests,
+		"coverage":         goCode,
+		"typescript":       touches(isTypeScriptInput),
+		"docs":             goCode || touches(isDocsInput),
+		"unit":             suite("test"),
+		"integration":      suite("integration"),
+		"integration-race": full,
+		"e2e":              suite("e2e"),
+		"crash":            suite("crash"),
+		"load":             suite("load"),
+		"baseline":         suite("load"),
+		"fuzz":             full,
+		"trivyignore":      full,
+		"cache":            e.Name == "push",
+	}
+	s := selection{
+		Run:   run,
+		Crash: Crash{Kills: releaseKills, Strict: release, Nightly: full},
+	}
+	if release && e.PullRequest.Draft {
+		s.Blocked = draftRelease
+		for job := range run {
+			run[job] = false
+		}
+	}
+	return s
+}
+
+func anyOf(paths []string, match func(string) bool) bool { return slices.ContainsFunc(paths, match) }
+
+func under(prefixes ...string) func(string) bool {
+	return func(path string) bool {
+		return slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(path, prefix) })
+	}
+}
+
+func oneOf(path string, names ...string) bool { return slices.Contains(names, path) }
+
+// isGoInput reports whether a file can change what the Go jobs find. Markdown is
+// left to the docs checks.
+func isGoInput(path string) bool {
+	if strings.HasSuffix(path, ".md") {
+		return false
+	}
+	return under("apps/strait/", "packages/configs/")(path) || isComposeInput(path) ||
+		oneOf(path, "Makefile", ".env.example", ".env.selfhost.example", "packages/scripts/selfhost-init.sh")
+}
+
+func isComposeInput(path string) bool {
+	return strings.HasPrefix(base(path), "docker-compose") || under("packages/configs/")(path) ||
+		oneOf(path, ".env.selfhost.example")
+}
+
+func isTypeScriptInput(path string) bool {
+	return under("apps/app/", "apps/docs/", "packages/")(path) || strings.HasPrefix(path, "tsconfig") ||
+		oneOf(path, "biome.json", "turbo.json", "package.json", "bun.lock", "bunfig.toml", "knip.json", "doctor.config.ts")
+}
+
+func isDocsInput(path string) bool {
+	return under("apps/docs/", "apps/strait/docs/")(path) || base(path) == "README.md" ||
+		oneOf(path, "AGENTS.md", "CLAUDE.md", "ARCHITECTURE.md", "GLOSSARY.md")
+}
+
+func base(path string) string { return path[strings.LastIndex(path, "/")+1:] }

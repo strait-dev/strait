@@ -140,7 +140,7 @@ Do not add AI attribution or "Co-Authored-By" lines. Do not skip git hooks (`--n
 
 ## Pull requests
 
-Branch from `master`, make your changes, run `lefthook run pre-commit`, and open a PR with a clear description. CI runs the test, lint, and security suites for you.
+Branch from `master`, make your changes, run `lefthook run pre-commit`, and open a PR with a clear description. CI runs the fast checks; add a `ci:` label for a slower suite ([CI](apps/strait/docs/contributing/ci.md)).
 
 If the change is large or touches multiple subsystems, open an issue first so we can agree on the approach before you write the code.
 

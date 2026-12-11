@@ -264,8 +264,8 @@ database.
 ## Testing
 
 How to run, kill counts, strict mode, and known misses are in
-[testing.md](../../docs/testing.md#crash-tests). Default runs use the short lease; the nightly
-shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefixes: `DUR`, `RUNS` for runs, `PIPE` for
+[testing.md](../../docs/testing.md#crash-tests). Default runs use the short lease; the
+production-lease shard sets `STRAIT_CRASH_LEASE=production`. Scenario prefixes: `DUR`, `RUNS` for runs, `PIPE` for
 pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 
 - `harness_test.go`, `kills_test.go`, `clock_overlay_test.go`: the harness itself and its unit tests.

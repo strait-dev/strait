@@ -110,9 +110,8 @@ The `TestP0*` tests in `test/loadtest` are the engine's latency and throughput
 baseline: they start the real binary in `all` mode against test containers and
 measure trigger to start, timer wake, the throughput ceiling, and queue rates.
 `LOADTEST_TIER=quick` (default) is the short tier that
-`.github/workflows/p0-baseline.yml` runs on a push to any branch that touches the
-engine paths; the same workflow runs `LOADTEST_TIER=full`, the recorded baseline,
-nightly at 03:17 UTC and on manual dispatch (it has no pull request trigger):
+`.github/workflows/p0-baseline.yml` runs for the `ci:load` label; the same
+workflow run by hand takes `LOADTEST_TIER=full`, the recorded baseline:
 
 ```bash
 LOADTEST_TIER=full STRAIT_TEST_FRESH_CONTAINER=1 \

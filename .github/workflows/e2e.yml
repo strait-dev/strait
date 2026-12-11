@@ -1,50 +1,23 @@
 name: E2E
 
-# E2E runs on demand only. Trigger it manually from the Actions tab (or run it
-# locally) rather than on every push or PR.
+# Called by ci.yml for the ci:e2e label and the release pull request, and run by
+# hand from the Actions tab.
 on:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: e2e-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  e2e:
+  playwright:
+    name: playwright (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-
-    services:
-      postgres:
-        image: postgres:19.0-alpine
-        env:
-          POSTGRES_USER: strait
-          POSTGRES_PASSWORD: strait
-          POSTGRES_DB: strait
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U strait"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 5
-
-      redis:
-        image: redis:8.12.2-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 5
 
     env:
       DATABASE_URL: postgres://strait:strait@localhost:5432/strait_e2e_${{ github.run_id }}_${{ matrix.shard }}?sslmode=disable
@@ -80,6 +53,10 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - uses: $/.github/actions/service-images
+        with:
+          start: "true"
 
       - uses: $/.github/actions/setup-go
 
@@ -129,7 +106,7 @@ jobs:
               echo "Backend ready after ${i}s"
               break
             fi
-            if [ $i -eq 60 ]; then
+            if [ "$i" -eq 60 ]; then
               echo "Backend failed to start. Logs:"
               cat /tmp/strait-backend.log || true
               exit 1
@@ -144,7 +121,7 @@ jobs:
               echo "App ready after ${i}s (HTTP $HTTP_CODE)"
               break
             fi
-            if [ $i -eq 30 ]; then
+            if [ "$i" -eq 30 ]; then
               echo "App failed to start. Logs:"
               tail -50 /tmp/strait-app.log || true
               exit 1
@@ -183,3 +160,102 @@ jobs:
         run: |
           PGPASSWORD=strait psql -h localhost -U strait -d strait -c \
             "DROP DATABASE IF EXISTS \"strait_e2e_${{ github.run_id }}_${{ matrix.shard }}\";" || true
+
+  app-image:
+    name: dashboard image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - id: images
+        uses: $/.github/actions/service-images
+
+      - name: Build and smoke Docker image
+        env:
+          POSTGRES: ${{ steps.images.outputs.postgres }}
+        run: |
+          docker build -f apps/app/Dockerfile -t strait-app:ci .
+          docker network rm strait-app-ci-smoke >/dev/null 2>&1 || true
+          docker network create strait-app-ci-smoke
+          docker rm -f strait-app-ci-postgres strait-app-ci-smoke >/dev/null 2>&1 || true
+          trap 'docker rm -f strait-app-ci-postgres strait-app-ci-smoke >/dev/null 2>&1 || true; docker network rm strait-app-ci-smoke >/dev/null 2>&1 || true' EXIT
+
+          docker run -d --name strait-app-ci-postgres --network strait-app-ci-smoke \
+            -e POSTGRES_USER=strait \
+            -e POSTGRES_PASSWORD=strait \
+            -e POSTGRES_DB=strait \
+            "$POSTGRES"
+
+          for i in $(seq 1 30); do
+            if docker exec strait-app-ci-postgres pg_isready -U strait -d strait >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$i" = "30" ]; then
+              docker logs strait-app-ci-postgres || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          docker run --rm --network strait-app-ci-smoke \
+            -e 'AUTH_DATABASE_URL=postgres://strait:strait@strait-app-ci-postgres:5432/strait?sslmode=disable' \
+            -e 'BETTER_AUTH_URL=http://127.0.0.1:3017' \
+            -e 'BETTER_AUTH_SECRET=ci-better-auth-secret-at-least-32-chars' \
+            strait-app:ci .output/migrate.mjs
+
+          docker rm -f strait-app-ci-smoke >/dev/null 2>&1 || true
+          docker run -d --name strait-app-ci-smoke --network strait-app-ci-smoke -p 3017:3000 \
+            -e 'AUTH_DATABASE_URL=postgres://strait:strait@strait-app-ci-postgres:5432/strait?sslmode=disable' \
+            -e 'BETTER_AUTH_URL=http://127.0.0.1:3017' \
+            -e 'BETTER_AUTH_SECRET=ci-better-auth-secret-at-least-32-chars' \
+            -e 'STRAIT_API_URL=http://127.0.0.1:8080' \
+            strait-app:ci
+
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /tmp/strait-app-login.html -w '%{http_code}' http://127.0.0.1:3017/login || true)
+            if [ "$code" = "200" ]; then
+              break
+            fi
+            if [ "$i" = "30" ]; then
+              docker logs strait-app-ci-smoke || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          asset=$(
+            sed -nE \
+              -e 's/.*href="([^"]*\/assets\/[^"]+\.css)".*/\1/p' \
+              -e 's/.*src="([^"]*\/assets\/[^"]+\.js)".*/\1/p' \
+              /tmp/strait-app-login.html | head -1
+          )
+          if [ -z "$asset" ]; then
+            echo "No built CSS or JS asset found in /login response"
+            sed -n '1,80p' /tmp/strait-app-login.html
+            docker logs strait-app-ci-smoke || true
+            exit 1
+          fi
+          asset_code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3017${asset}")
+          if [ "$asset_code" != "200" ]; then
+            echo "Asset smoke check failed for ${asset}: HTTP ${asset_code}"
+            docker logs strait-app-ci-smoke || true
+            exit 1
+          fi
+
+          for i in $(seq 1 30); do
+            health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' strait-app-ci-smoke)
+            if [ "$health" = "healthy" ]; then
+              exit 0
+            fi
+            if [ "$health" = "unhealthy" ]; then
+              docker logs strait-app-ci-smoke || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          docker logs strait-app-ci-smoke || true
+          exit 1

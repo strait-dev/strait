@@ -16,7 +16,7 @@ import (
 )
 
 // KillsEnv names the environment variable that sets how many kills a kill
-// loop runs. The nightly run sets 1,000, the P0 pass bar.
+// loop runs. A phase exit sets 1,000, the P0 pass bar.
 const KillsEnv = "STRAIT_CRASH_KILLS"
 
 // KillsFromEnv returns the kill count from STRAIT_CRASH_KILLS, or def when it

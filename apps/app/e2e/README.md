@@ -222,9 +222,10 @@ real gRPC worker, and both an owner and a limited-member browser session.
 The `E2E` workflow (`.github/workflows/e2e.yml`) already exists and runs the
 full suite: it provisions Postgres and Redis, builds and starts the Go
 backend and the app, installs Playwright, and runs the entire test suite
-sharded across 4 runners (`playwright test --shard=N/4`). It is
-`workflow_dispatch`-only, so it does not run automatically on pull requests.
-The open item is wiring it into required PR checks.
+sharded across 4 runners (`playwright test --shard=N/4`). It also builds and
+smoke tests the dashboard image. CI calls it for the `ci:e2e` label and on the
+release pull request, and it can be run by hand
+([ci.md](../../strait/docs/contributing/ci.md)).
 
 ## Validation
 

@@ -1,0 +1,77 @@
+name: Service images
+description: >-
+  The Postgres and Redis releases CI runs, in this one file. Fetches them from the
+  cache or the registry, and starts them on localhost when asked. Requires
+  actions/checkout to run first.
+
+inputs:
+  start:
+    description: When "true", run Postgres on 5432 and Redis on 6379 (user, password and database "strait").
+    required: false
+    default: "false"
+
+outputs:
+  postgres:
+    description: Postgres image.
+    value: ${{ steps.images.outputs.postgres }}
+  redis:
+    description: Redis image.
+    value: ${{ steps.images.outputs.redis }}
+
+runs:
+  using: composite
+  steps:
+    - id: images
+      shell: bash
+      env:
+        POSTGRES: postgres:19.0-alpine
+        REDIS: redis:8.12.2-alpine
+      run: |
+        {
+          echo "postgres=$POSTGRES"
+          echo "redis=$REDIS"
+        } >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+      with:
+        path: ~/.cache/docker-images
+        key: docker-test-images-${{ hashFiles('.github/actions/service-images/action.yml') }}
+
+    - shell: bash
+      env:
+        POSTGRES: ${{ steps.images.outputs.postgres }}
+        REDIS: ${{ steps.images.outputs.redis }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$HOME/.cache/docker-images"
+        for image in "$POSTGRES" "$REDIS"; do
+          tarball="$HOME/.cache/docker-images/${image//[:\/]/-}.tar"
+          if [ -f "$tarball" ]; then
+            docker load -i "$tarball"
+          else
+            docker pull "$image"
+            docker save "$image" -o "$tarball"
+          fi
+        done
+
+    - if: ${{ inputs.start == 'true' }}
+      shell: bash
+      env:
+        POSTGRES: ${{ steps.images.outputs.postgres }}
+        REDIS: ${{ steps.images.outputs.redis }}
+      run: |
+        set -euo pipefail
+        docker run -d --name ci-postgres -p 5432:5432 \
+          -e POSTGRES_USER=strait -e POSTGRES_PASSWORD=strait -e POSTGRES_DB=strait "$POSTGRES"
+        docker run -d --name ci-redis -p 6379:6379 "$REDIS"
+        for _ in $(seq 1 60); do
+          # Over TCP: the server that runs the init scripts listens on the socket only.
+          if docker exec ci-postgres pg_isready -U strait -h 127.0.0.1 >/dev/null 2>&1 &&
+            docker exec ci-redis redis-cli ping >/dev/null 2>&1; then
+            exit 0
+          fi
+          sleep 1
+        done
+        docker logs ci-postgres
+        docker logs ci-redis
+        exit 1

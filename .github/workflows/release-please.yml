@@ -37,7 +37,28 @@ jobs:
           permission-pull-requests: write
 
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      # release-please opens the release pull request as a draft and leaves one
+      # that was marked ready as it is. A push changes what would ship, so the
+      # pull request goes back to draft, and the full suite of ci.yml runs again
+      # when someone marks it ready.
+      - name: Return the release pull request to draft
+        if: ${{ steps.release.outputs.prs_created == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PRS: ${{ steps.release.outputs.prs }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          numbers="$(jq -r '.[].number' <<<"$PRS")"
+          for number in $numbers; do
+            draft="$(gh pr view "$number" --repo "$REPO" --json isDraft --jq .isDraft)"
+            if [[ "$draft" == "false" ]]; then
+              gh pr ready "$number" --repo "$REPO" --undo
+            fi
+          done

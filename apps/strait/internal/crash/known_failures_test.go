@@ -18,7 +18,7 @@ func strictMode() bool { return os.Getenv(strictEnv) == "1" }
 // strict mode it logs the miss with its issue and returns false, so the caller
 // skips that one assertion and every assertion after it still runs. It never
 // skips the test: a met bar passes, and a missed known bar passes with the
-// finding in the log. Pushes to v2 and the nightly run are strict, so every
+// finding in the log. The release pull request and runs by hand are strict, so every
 // known miss stays visible; remove the call in the pull request that fixes it.
 func knownMiss(t *testing.T, bug string) bool {
 	t.Helper()

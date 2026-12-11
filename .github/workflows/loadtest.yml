@@ -1,6 +1,15 @@
 name: Load Tests
 
+# Called by ci.yml for the ci:load label and the release pull request, and run by
+# hand from the Actions tab.
 on:
+  workflow_call:
+    inputs:
+      volume_tier:
+        description: "Volume tier for integration load tests"
+        required: false
+        default: "default"
+        type: string
   workflow_dispatch:
     inputs:
       volume_tier:
@@ -20,10 +29,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: loadtest-${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -99,33 +104,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     name: "capacity / Quick Validation"
-    services:
-      postgres:
-        image: postgres:19.0-alpine
-        env:
-          POSTGRES_USER: strait
-          POSTGRES_PASSWORD: strait
-          POSTGRES_DB: strait
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U strait"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 5
-      redis:
-        image: redis:8.12.2-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 5
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - uses: $/.github/actions/service-images
+        with:
+          start: "true"
 
       - uses: $/.github/actions/setup-go
 

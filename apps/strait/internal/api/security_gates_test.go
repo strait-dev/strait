@@ -210,6 +210,7 @@ func TestSecurityCIGates(t *testing.T) {
 		Jobs map[string]struct {
 			ContinueOnError any `yaml:"continue-on-error"`
 			If              string
+			Uses            string
 			Steps           []struct {
 				Name            string `yaml:"name"`
 				Run             string `yaml:"run"`
@@ -242,6 +243,27 @@ func TestSecurityCIGates(t *testing.T) {
 		}
 	}
 
+	// runsOnPullRequests checks that ci.yml, which no path or branch filter
+	// narrows, runs the workflow as one of its jobs.
+	runsOnPullRequests := func(t *testing.T, name string) {
+		t.Helper()
+		ci, _ := load(t, "ci.yml")
+		require.Contains(t, ci.On, "pull_request")
+		trigger, ok := ci.On["pull_request"].(map[string]any)
+		require.True(t, ok)
+		for _, filter := range []string{"paths", "paths-ignore", "branches", "branches-ignore"} {
+			assert.NotContains(t, trigger, filter, "ci.yml must see every pull request")
+		}
+		noSoftFail(t, ci, "ci.yml")
+		var callers []string
+		for job, j := range ci.Jobs {
+			if j.Uses == "$/.github/workflows/"+name {
+				callers = append(callers, job)
+			}
+		}
+		assert.NotEmpty(t, callers, "ci.yml must run %s", name)
+	}
+
 	t.Run("SEC-085 the secret scan runs on every push and fails on a finding", func(t *testing.T) {
 		wf, raw := load(t, "secret-scan.yml")
 		assert.True(t, runsOnChange(wf))
@@ -256,14 +278,14 @@ func TestSecurityCIGates(t *testing.T) {
 
 	t.Run("SEC-085 the dependency audit runs govulncheck over every package", func(t *testing.T) {
 		wf, raw := load(t, "security.yml")
-		assert.True(t, runsOnChange(wf))
+		runsOnPullRequests(t, "security.yml")
 		assert.Contains(t, raw, "govulncheck ./...")
 		noSoftFail(t, wf, "security.yml")
 	})
 
 	t.Run("SEC-085 the linter runs golangci-lint with no soft failure", func(t *testing.T) {
 		wf, raw := load(t, "lint.yml")
-		assert.True(t, runsOnChange(wf))
+		runsOnPullRequests(t, "lint.yml")
 		assert.Contains(t, raw, "golangci/golangci-lint-action")
 		noSoftFail(t, wf, "lint.yml")
 		_, err := os.Stat(filepath.Join(root, "apps", "strait", ".golangci.yml"))
@@ -272,8 +294,7 @@ func TestSecurityCIGates(t *testing.T) {
 
 	t.Run("SEC-085 the workflow linter runs zizmor on pull requests", func(t *testing.T) {
 		wf, raw := load(t, "zizmor.yml")
-		_, pr := wf.On["pull_request"]
-		assert.True(t, pr, "zizmor must run on pull requests")
+		runsOnPullRequests(t, "zizmor.yml")
 		assert.Contains(t, raw, "zizmorcore/zizmor-action")
 		noSoftFail(t, wf, "zizmor.yml")
 	})

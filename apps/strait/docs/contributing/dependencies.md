@@ -11,7 +11,8 @@ must carry a permissive license. Upgrades are made by hand: no bot opens them.
 - Prefer the standard library and the packages already in `go.mod`. A pull request that adds a
   package says what it replaces and why our own code is worse.
 - A package before 1.0 is pinned, and each upgrade of it is reviewed in its own pull request.
-- A major upgrade runs the full load and crash suites before it merges.
+- A major upgrade runs the load and crash suites before it merges: put the `ci:load` and
+  `ci:crash` labels on its pull request ([ci.md](ci.md)).
 - Nothing new may hold state outside Postgres.
 
 ## The license check

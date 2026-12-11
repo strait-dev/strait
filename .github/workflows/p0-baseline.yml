@@ -1,25 +1,18 @@
 name: P0 Baseline
 
 # Latency and throughput baseline of the engine (LOAD-001, LOAD-002,
-# LOAD-009, LOAD-010, LOAD-025, DUR-008). The quick tier runs on a push to any
-# branch that touches the engine paths below (there is no pull_request
-# trigger); the full tier runs nightly at 03:17 UTC and on demand. Recorded
-# numbers and hardware live in the v2 plan (research/10-baseline.md).
+# LOAD-009, LOAD-010, LOAD-025, DUR-008). ci.yml runs the quick tier for the
+# ci:load label and the release pull request; the full tier runs by hand.
+# Recorded numbers and hardware live in the v2 plan (research/10-baseline.md).
 
 on:
-  push:
-    paths:
-      - "apps/strait/cmd/**"
-      - "apps/strait/internal/api/**"
-      - "apps/strait/internal/queue/**"
-      - "apps/strait/internal/scheduler/**"
-      - "apps/strait/internal/store/**"
-      - "apps/strait/internal/worker/**"
-      - "apps/strait/migrations/**"
-      - "apps/strait/test/loadtest/**"
-      - ".github/workflows/p0-baseline.yml"
-  schedule:
-    - cron: "17 3 * * *"
+  workflow_call:
+    inputs:
+      tier:
+        description: "Baseline tier"
+        required: false
+        default: "quick"
+        type: string
   workflow_dispatch:
     inputs:
       tier:
@@ -33,12 +26,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  # The event is in the group so a push to the branch never cancels the
-  # nightly full-tier run; only a newer push replaces an older push run.
-  group: p0-baseline-${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   baseline:
@@ -55,7 +42,7 @@ jobs:
       - name: Run P0 baseline tests
         working-directory: apps/strait
         env:
-          LOADTEST_TIER: ${{ github.event_name == 'schedule' && 'full' || inputs.tier || 'quick' }}
+          LOADTEST_TIER: ${{ inputs.tier }}
           LOADTEST_RESULTS_DIR: ${{ github.workspace }}/apps/strait/p0-results
           STRAIT_TEST_FRESH_CONTAINER: "1"
         run: |

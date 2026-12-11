@@ -1,25 +1,28 @@
 name: Lint
 
+# Called by ci.yml: golangci-lint split by package set, the static checks, and a
+# build and vet of every tag set.
+
 on:
-  push:
-    paths:
-      - "apps/strait/**"
-      - ".github/workflows/lint.yml"
-      - ".github/actions/setup-go/**"
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      shards:
+        description: JSON matrix of package patterns for golangci-lint
+        type: string
+        required: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: lint-${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  lint:
+  golangci:
+    name: golangci-lint (${{ matrix.shard.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    name: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -31,9 +34,9 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: apps/strait/.cache/golangci-lint
-          key: golangci-lint-v2.16.0-${{ runner.os }}-${{ hashFiles('apps/strait/.golangci.yml', 'apps/strait/go.sum') }}
+          key: golangci-lint-v2.16.0-${{ runner.os }}-${{ matrix.shard.name }}-${{ hashFiles('apps/strait/.golangci.yml', 'apps/strait/go.sum') }}
           restore-keys: |
-            golangci-lint-v2.16.0-${{ runner.os }}-
+            golangci-lint-v2.16.0-${{ runner.os }}-${{ matrix.shard.name }}-
 
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@1e7e51e771db61008b38414a730f564565cf7c20 # v9.2.0
@@ -41,13 +44,52 @@ jobs:
           version: v2.16.0
           install-only: true
 
+      - name: Run lint
+        working-directory: apps/strait
+        env:
+          PACKAGES: ${{ matrix.shard.packages }}
+        run: |
+          read -ra patterns <<<"$PACKAGES"
+          ./scripts/lint-go.sh "${patterns[@]}"
+
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-go
+
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@1e7e51e771db61008b38414a730f564565cf7c20 # v9.2.0
+        with:
+          version: v2.16.0
+          install-only: true
+
+      - name: Check formatting with gofumpt
+        working-directory: apps/strait
+        run: |
+          set -euo pipefail
+          unformatted="$(go run mvdan.cc/gofumpt@v0.12.0 -l .)"
+          if [[ -n "$unformatted" ]]; then
+            echo "gofumpt would change these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Check go.mod and go.sum are tidy
+        working-directory: apps/strait
+        run: go mod tidy -diff
+
       - name: Lint migrations
         working-directory: apps/strait
         run: go run ./cmd/migrationlint -dir migrations
 
-      - name: Run lint
+      - name: Check the import rules
         working-directory: apps/strait
-        run: ./scripts/lint-go.sh
+        run: go run ./cmd/depguardcheck
 
       # These tests run golangci-lint on fixture modules to prove the import and
       # forbidden-call rules fire. The Test workflow has no golangci-lint, so
@@ -56,20 +98,43 @@ jobs:
         working-directory: apps/strait
         run: go test -count=1 -timeout=10m ./internal/depguardcheck/ ./internal/httputil/
 
+      - name: Check OpenAPI parity
+        working-directory: apps/strait
+        run: |
+          set -euo pipefail
+          go run ./scripts/check-openapi-parity
+          go test -count=1 -timeout=10m -run 'OpenAPI' ./internal/api/
+
       - name: Run buf lint
         working-directory: apps/strait
         run: go run github.com/bufbuild/buf/cmd/buf@v1.76.0 lint
 
-      - name: Publish lint summary
-        if: always()
+  build:
+    name: build and vet (${{ matrix.tags.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tags:
+          - { name: default, value: "", cache: default }
+          - { name: integration, value: "integration,longtest", cache: integration }
+          - { name: crash, value: crash, cache: crash }
+          - { name: loadtest, value: "loadtest,integration", cache: default }
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-go
+        with:
+          cache: ${{ matrix.tags.cache }}
+
+      - name: Build and vet
         working-directory: apps/strait
+        env:
+          TAGS: ${{ matrix.tags.value }}
         run: |
-          pkg_count=$(go list ./... | wc -l | tr -d ' ')
-          {
-            echo "## Lint Metrics"
-            echo ""
-            echo "- Packages linted: **${pkg_count}**"
-            echo "- Build contexts: **default, crash**"
-            echo "- Tests executed in this action: the lint rule fixtures"
-            echo "- Notes: test counts and per-package coverage are published by the Test workflow."
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          go build -tags="$TAGS" ./...
+          go vet -tags="$TAGS" ./...

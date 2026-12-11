@@ -1,27 +1,12 @@
 name: Docs
 
+# Called by ci.yml: the docs lint and the check of READMEs against the code.
+
 on:
-  push:
-    paths:
-      - "apps/docs/**"
-      - "apps/strait/docs/**"
-      - "apps/strait/internal/**/README.md"
-      - "AGENTS.md"
-      - "CLAUDE.md"
-      - "README.md"
-      - "ARCHITECTURE.md"
-      - "GLOSSARY.md"
-      - ".github/actions/setup-go/**"
-      - ".github/workflows/docs.yml"
-      - ".github/actions/setup-js/**"
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: docs-${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
 
 jobs:
   lint:
