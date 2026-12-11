@@ -95,4 +95,27 @@ func TestTheCacheJobBuildsWhatTheJobsBuild(t *testing.T) {
 		assert.Contains(t, arms["race"], "go test -race -cover -exec true ./...\n")
 		assert.Contains(t, arms["race"], "go test -race -tags=integration -exec true ./...\n")
 	})
+
+	t.Run("TOOL-143 the default cache builds and vets every tag set of the build and vet job", func(t *testing.T) {
+		t.Parallel()
+		sets := regexp.MustCompile(`for tags in (.+); do`).FindStringSubmatch(repoFile(t, ".github/workflows/lint.yml"))
+		require.NotNil(t, sets)
+		tags := strings.Fields(sets[1])
+		require.Len(t, tags, 4)
+		for _, set := range tags {
+			flag := ""
+			if set = strings.Trim(set, `"`); set != "" {
+				flag = " -tags=" + set
+			}
+			assert.Contains(t, arms["default"], "go build"+flag+" ./...\n")
+		}
+		for _, set := range tags {
+			// go vet reads the same files under the same tags in either order.
+			if set = strings.Trim(set, `"`); set != "" {
+				names := strings.Split(set, ",")
+				slices.Reverse(names)
+				assert.Regexp(t, `go vet -tags=(`+regexp.QuoteMeta(set)+`|`+regexp.QuoteMeta(strings.Join(names, ","))+`) \./\.\.\.`, arms["default"])
+			}
+		}
+	})
 }
