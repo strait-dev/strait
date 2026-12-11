@@ -188,7 +188,7 @@ func TestProtocolMessages(t *testing.T) {
 		hb = protowire.AppendVarint(hb, 7)
 		var parsed workerv1.Heartbeat
 		require.NoError(t, proto.Unmarshal(hb, &parsed))
-		assert.EqualValues(t, 3, parsed.SlotsAvailable)
+		assert.EqualValues(t, 3, parsed.GetSlotsAvailable())
 		assert.NotEmpty(t, parsed.ProtoReflect().GetUnknown(), "the unknown field is kept for forward compatibility")
 
 		// An unknown oneof case (field 99) decodes to an unset payload.
@@ -196,7 +196,7 @@ func TestProtocolMessages(t *testing.T) {
 		raw = protowire.AppendBytes(raw, []byte("future message"))
 		var msg workerv1.WorkerMessage
 		require.NoError(t, proto.Unmarshal(raw, &msg))
-		assert.Nil(t, msg.Payload)
+		assert.Nil(t, msg.GetPayload())
 		assert.Equal(t, workerMessageUnknown, workerMessageKindOf(&msg))
 
 		err = validateWorkerMessage(&msg, time.Now())
@@ -479,7 +479,7 @@ func TestWorkerMessageRoundTrip(t *testing.T) {
 		wrongType := protowire.AppendTag(nil, 1, protowire.VarintType)
 		wrongType = protowire.AppendVarint(wrongType, 5)
 		require.NoError(t, proto.Unmarshal(wrongType, &tr))
-		require.Empty(t, tr.RunId)
+		require.Empty(t, tr.GetRunId())
 		require.Error(t, validateWorkerMessage(resultMessage(&tr), time.Now()))
 		require.Error(t, protojson.Unmarshal([]byte(`{"runId": 5}`), &workerv1.TaskResult{}))
 

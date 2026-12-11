@@ -58,7 +58,7 @@ func TestResultChannelRegistryAbortWorker(t *testing.T) {
 
 		got, open := <-ch
 		require.True(t, open)
-		assert.Equal(t, "success", got.Status)
+		assert.Equal(t, "success", got.GetStatus())
 	})
 
 	t.Run("DUR-045 an aborted dispatcher does not remove the channel of the dispatch that replaced it", func(t *testing.T) {

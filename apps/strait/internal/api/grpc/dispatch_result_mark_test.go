@@ -40,13 +40,13 @@ func dispatchOneRun(t *testing.T, deliver func(rc *ResultChannelRegistry, result
 	var assignment *workerv1.TaskAssignment
 	select {
 	case msg := <-sendCh:
-		assignment = msg.Payload.(*workerv1.ServerMessage_TaskAssignment).TaskAssignment
+		assignment = msg.GetPayload().(*workerv1.ServerMessage_TaskAssignment).TaskAssignment
 	case <-ctx.Done():
 		require.Fail(t, "timed out waiting for the task assignment")
 	}
 	deliver(resultChannels, &workerv1.TaskResult{
 		RunId: "run-1", Status: "success", OutputJson: []byte(`{"ok":true}`),
-		AssignmentId: assignment.AssignmentId, Attempt: assignment.Attempt,
+		AssignmentId: assignment.GetAssignmentId(), Attempt: assignment.GetAttempt(),
 	})
 
 	select {
@@ -79,7 +79,7 @@ func TestWorkerDispatch_AResultHandedOffDurablyIsNotMarkedAgain(t *testing.T) {
 	})
 	assert.Equal(t, 1, handedOff)
 	assert.Equal(t, 0, marks, "the dispatcher repeated a write the handoff made")
-	assert.Equal(t, "success", wrapped.Result.Status)
+	assert.Equal(t, "success", wrapped.Result.GetStatus())
 }
 
 // A result that reached the channel without the durable handoff is still marked by the dispatcher,
@@ -90,7 +90,7 @@ func TestWorkerDispatch_AResultWithoutAHandoffIsMarkedByTheDispatcher(t *testing
 		require.True(t, rc.Send("run-1", "proj-a", "w1", result))
 	})
 	assert.Equal(t, 1, marks)
-	assert.Equal(t, "success", wrapped.Result.Status)
+	assert.Equal(t, "success", wrapped.Result.GetStatus())
 }
 
 // A handoff that did not store the result delivers nothing, so nothing is skipped.

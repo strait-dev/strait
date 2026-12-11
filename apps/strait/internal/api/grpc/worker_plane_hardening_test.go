@@ -401,7 +401,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		}()
 		assert.True(t, d.sendCancel(sendCh, "run-1", cancelReasonStopped), "the cancel waits for room")
 		got := <-sendCh
-		require.IsType(t, &workerv1.ServerMessage_CancelTask{}, got.Payload)
+		require.IsType(t, &workerv1.ServerMessage_CancelTask{}, got.GetPayload())
 
 		// The queue never drains: the cancel reports failure and the dispatcher
 		// closes the stream with a typed reason instead of losing it.

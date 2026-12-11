@@ -24,7 +24,7 @@ func (s *workerService) keepAnswerToAbortedTask(ctx context.Context, run *domain
 	if err != nil {
 		return false
 	}
-	found, err := s.queries.HasAbortedWorkerTask(ctx, scope, tr.AssignmentId, workerID, run.ID, int(tr.Attempt))
+	found, err := s.queries.HasAbortedWorkerTask(ctx, scope, tr.GetAssignmentId(), workerID, run.ID, int(tr.GetAttempt()))
 	if err != nil {
 		slog.Warn("grpc late task result: ownership lookup failed", "worker_id", workerID, "run_id", run.ID, "error", err)
 		return false
@@ -32,7 +32,7 @@ func (s *workerService) keepAnswerToAbortedTask(ctx context.Context, run *domain
 	if !found {
 		return false
 	}
-	if _, err := finalizer.FinalizeWorkerRunResult(ctx, run.ID, tr.Status, tr.ErrorMessage, copyJSONBytes(tr.OutputJson)); err != nil {
+	if _, err := finalizer.FinalizeWorkerRunResult(ctx, run.ID, tr.GetStatus(), tr.GetErrorMessage(), copyJSONBytes(tr.GetOutputJson())); err != nil {
 		slog.Warn("grpc late task result: not recorded", "worker_id", workerID, "run_id", run.ID, "error", err)
 	}
 	return true

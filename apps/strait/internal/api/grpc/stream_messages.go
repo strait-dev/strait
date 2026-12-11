@@ -165,7 +165,7 @@ func workerMessageKindOf(msg *workerv1.WorkerMessage) workerMessageKind {
 	if msg == nil {
 		return workerMessageUnknown
 	}
-	switch p := msg.Payload.(type) {
+	switch p := msg.GetPayload().(type) {
 	case *workerv1.WorkerMessage_Registration:
 		if p.Registration != nil {
 			return workerMessageRegistration
@@ -193,33 +193,33 @@ func workerMessageKindOf(msg *workerv1.WorkerMessage) workerMessageKind {
 // validateWorkerMessage checks the fields every message of a registered stream
 // must carry. It returns a malformedWorkerMessageError that names the field.
 func validateWorkerMessage(msg *workerv1.WorkerMessage, now time.Time) error {
-	switch p := msg.Payload.(type) {
+	switch p := msg.GetPayload().(type) {
 	case *workerv1.WorkerMessage_Heartbeat:
 		hb := p.Heartbeat
-		if hb.SlotsAvailable < 0 || hb.SlotsAvailable > maxSlotsPerWorker {
+		if hb.GetSlotsAvailable() < 0 || hb.GetSlotsAvailable() > maxSlotsPerWorker {
 			return &malformedWorkerMessageError{field: "heartbeat.slots_available", reason: "is out of range"}
 		}
-		if !heartbeatTimestampPlausible(hb.TimestampUnix, now) {
+		if !heartbeatTimestampPlausible(hb.GetTimestampUnix(), now) {
 			return &malformedWorkerMessageError{field: "heartbeat.timestamp_unix", reason: "is out of range (seconds since the epoch)"}
 		}
 	case *workerv1.WorkerMessage_TaskResult:
 		tr := p.TaskResult
-		if err := requireBoundedID("task_result.run_id", tr.RunId); err != nil {
+		if err := requireBoundedID("task_result.run_id", tr.GetRunId()); err != nil {
 			return err
 		}
-		if err := requireBoundedID("task_result.assignment_id", tr.AssignmentId); err != nil {
+		if err := requireBoundedID("task_result.assignment_id", tr.GetAssignmentId()); err != nil {
 			return err
 		}
-		if tr.Attempt <= 0 {
+		if tr.GetAttempt() <= 0 {
 			return &malformedWorkerMessageError{field: "task_result.attempt", reason: "must be positive"}
 		}
-		if tr.DurationMs < 0 {
+		if tr.GetDurationMs() < 0 {
 			return &malformedWorkerMessageError{field: "task_result.duration_ms", reason: "must not be negative"}
 		}
 	case *workerv1.WorkerMessage_LogLine:
-		return requireBoundedID("log_line.run_id", p.LogLine.RunId)
+		return requireBoundedID("log_line.run_id", p.LogLine.GetRunId())
 	case *workerv1.WorkerMessage_Ack:
-		return requireBoundedID("ack.id", p.Ack.Id)
+		return requireBoundedID("ack.id", p.Ack.GetId())
 	}
 	return nil
 }

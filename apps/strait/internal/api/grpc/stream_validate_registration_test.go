@@ -111,7 +111,7 @@ func TestValidateRegistration_WRK024_WRK028_WRK029_WRK030(t *testing.T) {
 			name: "too many job_slugs",
 			mutate: func(r *workerv1.WorkerRegistration) {
 				r.JobSlugs = make([]string, maxJobSlugsPerWorker+1)
-				for i := range r.JobSlugs {
+				for i := range r.GetJobSlugs() {
 					r.JobSlugs[i] = "job"
 				}
 			},
@@ -149,7 +149,7 @@ func TestValidateRegistration_WRK024_WRK028_WRK029_WRK030(t *testing.T) {
 			name: "boundary job_slug count (=max)",
 			mutate: func(r *workerv1.WorkerRegistration) {
 				r.JobSlugs = make([]string, maxJobSlugsPerWorker)
-				for i := range r.JobSlugs {
+				for i := range r.GetJobSlugs() {
 					r.JobSlugs[i] = "job"
 				}
 			},
@@ -248,14 +248,14 @@ func TestValidateRegistration_WRK024_WRK028_WRK029_WRK030(t *testing.T) {
 		},
 		{
 			name:       "slots_available > slots_total",
-			mutate:     func(r *workerv1.WorkerRegistration) { r.SlotsAvailable = r.SlotsTotal + 1 },
+			mutate:     func(r *workerv1.WorkerRegistration) { r.SlotsAvailable = r.GetSlotsTotal() + 1 },
 			wantErr:    true,
 			wantSubstr: "exceeds slots_total",
 			wantCode:   codes.InvalidArgument,
 		},
 		{
 			name:       "slots_available == slots_total",
-			mutate:     func(r *workerv1.WorkerRegistration) { r.SlotsAvailable = r.SlotsTotal },
+			mutate:     func(r *workerv1.WorkerRegistration) { r.SlotsAvailable = r.GetSlotsTotal() },
 			isAccepted: true,
 		},
 		{
