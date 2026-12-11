@@ -17,7 +17,7 @@ import (
 )
 
 // Not parallel: it swaps the package metrics.
-func TestWorkflowMetricsNameNoTenantOrRun_OBS049(t *testing.T) {
+func TestWorkflowMetricsNameNoTenantOrRun_OBS051(t *testing.T) {
 	reader := setupWorkflowRuntimeMetrics(t)
 	meter := otel.Meter("test")
 	wait, err := meter.Float64Histogram("strait_workflow_step_wait_duration_seconds")
