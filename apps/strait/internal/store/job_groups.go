@@ -220,22 +220,7 @@ func (q *Queries) ListJobsByGroup(ctx context.Context, scope ProjectScope, group
 	if err != nil {
 		return nil, fmt.Errorf("list jobs by group: %w", err)
 	}
-	defer rows.Close()
-
-	jobs := make([]domain.Job, 0, limit)
-	for rows.Next() {
-		job, scanErr := scanJob(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list jobs by group scan: %w", scanErr)
-		}
-		jobs = append(jobs, *job)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list jobs by group rows: %w", err)
-	}
-
-	return jobs, nil
+	return collectList(rows, "list jobs by group", limit, scanJob)
 }
 
 func (q *Queries) PauseJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error {

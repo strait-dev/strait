@@ -50,18 +50,7 @@ func (q *Queries) StreamJobsScoped(ctx context.Context, scope TenantScope, fn fu
 	if err != nil {
 		return fmt.Errorf("stream jobs: %w", err)
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		job, scanErr := scanJob(rows)
-		if scanErr != nil {
-			return fmt.Errorf("stream jobs scan: %w", scanErr)
-		}
-		if err := fn(job); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
+	return streamRows(rows, "stream jobs", scanJob, fn)
 }
 
 // StreamWorkflowsScoped iterates the workflows the scope can see, calling fn per row.
@@ -87,18 +76,7 @@ func (q *Queries) StreamWorkflowsScoped(ctx context.Context, scope TenantScope, 
 	if err != nil {
 		return fmt.Errorf("stream workflows: %w", err)
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		w, scanErr := scanWorkflow(rows)
-		if scanErr != nil {
-			return fmt.Errorf("stream workflows scan: %w", scanErr)
-		}
-		if err := fn(w); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
+	return streamRows(rows, "stream workflows", scanWorkflow, fn)
 }
 
 // StreamRunsScoped iterates the runs the scope can see within a time window,

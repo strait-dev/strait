@@ -310,22 +310,7 @@ func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cu
 	if err != nil {
 		return nil, fmt.Errorf("list jobs: %w", err)
 	}
-	defer rows.Close()
-
-	jobs := make([]domain.Job, 0, limit)
-	for rows.Next() {
-		job, err := scanJob(rows)
-		if err != nil {
-			return nil, fmt.Errorf("list jobs scan: %w", err)
-		}
-		jobs = append(jobs, *job)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list jobs rows: %w", err)
-	}
-
-	return jobs, nil
+	return collectList(rows, "list jobs", limit, scanJob)
 }
 
 // UpdateJob writes the job of the scope that has the version job was read at.

@@ -483,41 +483,12 @@ func (q *Queries) ListWorkflowsByTagScoped(ctx context.Context, scope TenantScop
 		return nil, fmt.Errorf("list workflows by tag: %w", err)
 	}
 
-	base := `
+	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
 		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM workflows
 		WHERE project_id = $1 AND ` + liveProject("$1")
-
-	args := sqlArgs{projectID, tagKey}
-	if tagValue == "" {
-		base += ` AND tags ? $2`
-	} else {
-		base += ` AND tags ->> $2 = ` + args.add(tagValue)
-	}
-
-	base += inEnvironment(&args, "environment_id", environmentID)
-	base += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
-	base += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
-
-	rows, err := q.db.Query(ctx, base, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list workflows by tag: %w", err)
-	}
-	defer rows.Close()
-
-	workflows := make([]domain.Workflow, 0, limit)
-	for rows.Next() {
-		wf, scanErr := scanWorkflow(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list workflows by tag scan: %w", scanErr)
-		}
-		workflows = append(workflows, *wf)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list workflows by tag rows: %w", err)
-	}
-
-	return workflows, nil
+	return listTagged(ctx, q.db, taggedQuery[domain.Workflow]{
+		op: "list workflows by tag", query: query, scan: scanWorkflow, environmentID: environmentID,
+	}, sqlArgs{projectID, tagKey}, tagValue, limit, cursor)
 }

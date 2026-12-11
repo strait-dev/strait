@@ -811,44 +811,15 @@ func (q *Queries) ListWorkflowRunsByTagScoped(ctx context.Context, scope TenantS
 		return nil, fmt.Errorf("list workflow runs by tag: %w", err)
 	}
 
-	base := `
+	query := `
 		SELECT id, workflow_id, project_id, status, triggered_by, payload,
 		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
 		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at, COALESCE(environment_id::text, '')
 		FROM workflow_runs
 		WHERE project_id = $1 AND ` + liveProject("$1")
-
-	args := sqlArgs{projectID, tagKey}
-	if tagValue == "" {
-		base += ` AND tags ? $2`
-	} else {
-		base += ` AND tags ->> $2 = ` + args.add(tagValue)
-	}
-
-	base += inEnvironment(&args, "environment_id", environmentID)
-	base += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
-	base += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
-
-	rows, err := q.db.Query(ctx, base, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list workflow runs by tag: %w", err)
-	}
-	defer rows.Close()
-
-	runs := make([]domain.WorkflowRun, 0, limit)
-	for rows.Next() {
-		run, scanErr := scanWorkflowRun(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list workflow runs by tag scan: %w", scanErr)
-		}
-		runs = append(runs, *run)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list workflow runs by tag rows: %w", err)
-	}
-
-	return runs, nil
+	return listTagged(ctx, q.db, taggedQuery[domain.WorkflowRun]{
+		op: "list workflow runs by tag", query: query, scan: scanWorkflowRun, environmentID: environmentID,
+	}, sqlArgs{projectID, tagKey}, tagValue, limit, cursor)
 }
 
 // CountActiveWorkflowRunsByVersion returns the number of non-terminal workflow runs for a specific version.

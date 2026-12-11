@@ -282,45 +282,8 @@ func (q *Queries) ListRunnableStepRunsByWorkflowRunScoped(ctx context.Context, s
 // listRunnableStepRunsByWorkflowRun lists the steps ready to start. A projectID holds the workflow run
 // to that project.
 func (q *Queries) listRunnableStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, projectID string) ([]domain.WorkflowStepRun, error) {
-	if limit <= 0 {
-		limit = 10000
-	}
-
-	args := sqlArgs{workflowRunID}
-	query := `
-		SELECT id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
-		FROM workflow_step_runs
-		WHERE workflow_run_id = $1
-		  AND status IN ('pending', 'waiting')
-		  AND deps_completed = deps_required`
-	if projectID != "" {
-		query += " AND " + stepRunOfProject("", args.add(projectID))
-	}
-	query += `
-		ORDER BY created_at ASC, step_ref ASC
-		LIMIT ` + args.add(limit)
-
-	rows, err := q.db.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list runnable step runs by workflow run: %w", err)
-	}
-	defer rows.Close()
-
-	stepRuns := make([]domain.WorkflowStepRun, 0, 16)
-	for rows.Next() {
-		sr, scanErr := scanWorkflowStepRun(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list runnable step runs by workflow run scan: %w", scanErr)
-		}
-		stepRuns = append(stepRuns, *sr)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list runnable step runs by workflow run rows: %w", err)
-	}
-
-	return stepRuns, nil
+	return q.listStepRunsWhere(ctx, "list runnable step runs by workflow run", `status IN ('pending', 'waiting')
+		  AND deps_completed = deps_required`, workflowRunID, limit, projectID)
 }
 
 func (q *Queries) ListRunningStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error) {
@@ -346,6 +309,12 @@ func (q *Queries) ListRunningStepRunsByWorkflowRunScoped(ctx context.Context, sc
 // listRunningStepRunsByWorkflowRun lists the running steps. A projectID holds the workflow run to
 // that project.
 func (q *Queries) listRunningStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, projectID string) ([]domain.WorkflowStepRun, error) {
+	return q.listStepRunsWhere(ctx, "list running step runs by workflow run", `status = 'running'`, workflowRunID, limit, projectID)
+}
+
+// listStepRunsWhere lists the step runs of a workflow run that match condition,
+// oldest first. A projectID holds the workflow run to that project.
+func (q *Queries) listStepRunsWhere(ctx context.Context, op, condition, workflowRunID string, limit int, projectID string) ([]domain.WorkflowStepRun, error) {
 	if limit <= 0 {
 		limit = 10000
 	}
@@ -355,7 +324,8 @@ func (q *Queries) listRunningStepRunsByWorkflowRun(ctx context.Context, workflow
 		SELECT id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
 		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
 		FROM workflow_step_runs
-		WHERE workflow_run_id = $1 AND status = 'running'`
+		WHERE workflow_run_id = $1
+		  AND ` + condition
 	if projectID != "" {
 		query += " AND " + stepRunOfProject("", args.add(projectID))
 	}
@@ -365,23 +335,21 @@ func (q *Queries) listRunningStepRunsByWorkflowRun(ctx context.Context, workflow
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list running step runs by workflow run: %w", err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	defer rows.Close()
 
 	stepRuns := make([]domain.WorkflowStepRun, 0, 16)
 	for rows.Next() {
-		sr, scanErr := scanWorkflowStepRun(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list running step runs by workflow run scan: %w", scanErr)
+		sr, err := scanWorkflowStepRun(rows)
+		if err != nil {
+			return nil, fmt.Errorf("%s scan: %w", op, err)
 		}
 		stepRuns = append(stepRuns, *sr)
 	}
-
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list running step runs by workflow run rows: %w", err)
+		return nil, fmt.Errorf("%s rows: %w", op, err)
 	}
-
 	return stepRuns, nil
 }
 
