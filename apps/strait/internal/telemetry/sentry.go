@@ -368,28 +368,20 @@ func SanitizeQueryString(qs string) string {
 }
 
 func shouldDropSentryEvent(event *sentry.Event, hint *sentry.EventHint) bool {
-	err := eventError(event, hint)
-	if err != nil {
-		if isRequestCancellation(err, event, hint) {
-			return true
-		}
-		if isValidationOr4xx(err) {
-			return true
-		}
-		if isExpectedNotFound(err, event) {
-			return true
-		}
-		if errors.Is(err, ErrRetryableResolved) {
-			return true
-		}
-		if errors.Is(err, queue.ErrCircuitOpen) {
-			return true
-		}
-	}
-	if statusClass, ok := event.Tags["status_class"]; ok && statusClass != "" && statusClass != "5xx" {
+	if err := eventError(event, hint); err != nil && isExpectedError(err, event, hint) {
 		return true
 	}
-	return false
+	statusClass, ok := event.Tags["status_class"]
+	return ok && statusClass != "" && statusClass != "5xx"
+}
+
+// isExpectedError reports whether err is part of normal service, which is not reported.
+func isExpectedError(err error, event *sentry.Event, hint *sentry.EventHint) bool {
+	return isRequestCancellation(err, event, hint) ||
+		isValidationOr4xx(err) ||
+		isExpectedNotFound(err, event) ||
+		errors.Is(err, ErrRetryableResolved) ||
+		errors.Is(err, queue.ErrCircuitOpen)
 }
 
 func eventError(event *sentry.Event, hint *sentry.EventHint) error {

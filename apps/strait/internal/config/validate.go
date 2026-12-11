@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,6 +42,50 @@ const maxWorkerCompletionWindow = 5 * time.Millisecond
 // compatible with the queue reliability contract. On failure it returns
 // an errors.Join wrapping every individual invariant violation.
 func (c Config) Validate() error {
+	return errors.Join(slices.Concat(
+		c.connectionErrors(),
+		c.durationErrors(),
+		c.timingErrors(),
+		c.capacityErrors(),
+		c.databaseBackpressureErrors(),
+		c.enqueueBackpressureErrors(),
+		c.policyErrors(),
+	)...)
+}
+
+// MaxCronFireWorkers bounds CRON_FIRE_WORKERS. Each worker holds a connection
+// while it fires.
+const MaxCronFireWorkers = 32
+
+// DBMinConnsForPoolSplit is the smallest DB_MAX_CONNS that is split into one
+// pool per path. Below it one pool serves every path.
+const DBMinConnsForPoolSplit = 16
+
+func (c Config) validatePoolSizes() []error {
+	var errs []error
+	for _, size := range []struct {
+		name  string
+		conns int32
+	}{
+		{name: "DB_API_MAX_CONNS", conns: c.DBAPIMaxConns},
+		{name: "DB_DISPATCH_MAX_CONNS", conns: c.DBDispatchMaxConns},
+		{name: "DB_BACKGROUND_MAX_CONNS", conns: c.DBBackgroundMaxConns},
+		{name: "DB_ANALYTICS_MAX_CONNS", conns: c.DBAnalyticsMaxConns},
+		{name: "DB_LOCK_MAX_CONNS", conns: c.DBLockMaxConns},
+	} {
+		switch {
+		case size.conns < 0:
+			errs = append(errs, fmt.Errorf("%s must be >= 0, got %d", size.name, size.conns))
+		case size.conns > 0 && c.DBMaxConns < DBMinConnsForPoolSplit:
+			errs = append(errs, fmt.Errorf("%s needs DB_MAX_CONNS of at least %d, got %d",
+				size.name, DBMinConnsForPoolSplit, c.DBMaxConns))
+		}
+	}
+	return errs
+}
+
+// connectionErrors checks the addresses of the services the process connects to.
+func (c Config) connectionErrors() []error {
 	var errs []error
 
 	if c.DatabaseURL == "" {
@@ -58,6 +103,13 @@ func (c Config) Validate() error {
 	if c.DBPgBouncerMode && c.DatabaseDirectURL == "" {
 		errs = append(errs, errors.New("DATABASE_DIRECT_URL is required when DB_PGBOUNCER_MODE is true: the outbox relay and the timer leader need sessions that do not go through the pooler"))
 	}
+
+	return errs
+}
+
+// durationErrors checks each duration on its own.
+func (c Config) durationErrors() []error {
+	var errs []error
 
 	// Positive-required durations.
 	requirePositive := map[string]time.Duration{
@@ -108,6 +160,13 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("WORKER_COMPLETION_WINDOW must be between 0 and %v, got %v", maxWorkerCompletionWindow, c.WorkerCompletionWindow))
 	}
 
+	return errs
+}
+
+// timingErrors checks the durations and counts that bound one another.
+func (c Config) timingErrors() []error {
+	var errs []error
+
 	// Cross-field invariants.
 	if c.PollerInterval >= c.HeartbeatInterval {
 		errs = append(errs, fmt.Errorf("POLLER_INTERVAL (%v) must be < HEARTBEAT_INTERVAL (%v)", c.PollerInterval, c.HeartbeatInterval))
@@ -127,6 +186,14 @@ func (c Config) Validate() error {
 	if c.DBMinConns > c.DBMaxConns {
 		errs = append(errs, fmt.Errorf("DB_MIN_CONNS (%d) must be <= DB_MAX_CONNS (%d)", c.DBMinConns, c.DBMaxConns))
 	}
+
+	return errs
+}
+
+// capacityErrors checks the worker, cron and pool counts.
+func (c Config) capacityErrors() []error {
+	var errs []error
+
 	if c.WorkerConcurrency <= 0 {
 		errs = append(errs, fmt.Errorf("WORKER_CONCURRENCY must be > 0, got %d", c.WorkerConcurrency))
 	}
@@ -137,6 +204,14 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= 1, got %d", c.DBMaxConns))
 	}
 	errs = append(errs, c.validatePoolSizes()...)
+
+	return errs
+}
+
+// databaseBackpressureErrors checks the settings that shed load on a busy pool.
+func (c Config) databaseBackpressureErrors() []error {
+	var errs []error
+
 	if c.DBBackpressureAcquireWaitThreshold < 0 {
 		errs = append(errs, fmt.Errorf("DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD must be >= 0, got %v", c.DBBackpressureAcquireWaitThreshold))
 	}
@@ -149,6 +224,14 @@ func (c Config) Validate() error {
 	if c.DBBackpressureOccupancyThreshold <= 0 || c.DBBackpressureOccupancyThreshold > 1 {
 		errs = append(errs, fmt.Errorf("DB_BACKPRESSURE_OCCUPANCY_THRESHOLD must be > 0 and <= 1, got %v", c.DBBackpressureOccupancyThreshold))
 	}
+
+	return errs
+}
+
+// enqueueBackpressureErrors checks the per-project enqueue token settings.
+func (c Config) enqueueBackpressureErrors() []error {
+	var errs []error
+
 	if c.BackpressureDefaultMaxTokens < 0 {
 		errs = append(errs, fmt.Errorf("BACKPRESSURE_DEFAULT_MAX_TOKENS must be >= 0, got %d", c.BackpressureDefaultMaxTokens))
 	}
@@ -161,6 +244,14 @@ func (c Config) Validate() error {
 	if c.BackpressureEnabled && c.BackpressureDefaultMaxTokens == 0 {
 		errs = append(errs, errors.New("BACKPRESSURE_DEFAULT_MAX_TOKENS must be > 0 when BACKPRESSURE_ENABLED=true"))
 	}
+
+	return errs
+}
+
+// policyErrors checks the trace mode and the dead letter policy.
+func (c Config) policyErrors() []error {
+	var errs []error
+
 	switch strings.ToLower(strings.TrimSpace(c.ExecutionTraceMode)) {
 	case "off", "errors", "full":
 	default:
@@ -176,39 +267,5 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("DLQ_OVERFLOW_POLICY must be drop_oldest or reject, got %q", c.DLQOverflowPolicy))
 	}
 
-	if len(errs) > 0 {
-		return errors.Join(errs...)
-	}
-	return nil
-}
-
-// MaxCronFireWorkers bounds CRON_FIRE_WORKERS. Each worker holds a connection
-// while it fires.
-const MaxCronFireWorkers = 32
-
-// DBMinConnsForPoolSplit is the smallest DB_MAX_CONNS that is split into one
-// pool per path. Below it one pool serves every path.
-const DBMinConnsForPoolSplit = 16
-
-func (c Config) validatePoolSizes() []error {
-	var errs []error
-	for _, size := range []struct {
-		name  string
-		conns int32
-	}{
-		{name: "DB_API_MAX_CONNS", conns: c.DBAPIMaxConns},
-		{name: "DB_DISPATCH_MAX_CONNS", conns: c.DBDispatchMaxConns},
-		{name: "DB_BACKGROUND_MAX_CONNS", conns: c.DBBackgroundMaxConns},
-		{name: "DB_ANALYTICS_MAX_CONNS", conns: c.DBAnalyticsMaxConns},
-		{name: "DB_LOCK_MAX_CONNS", conns: c.DBLockMaxConns},
-	} {
-		switch {
-		case size.conns < 0:
-			errs = append(errs, fmt.Errorf("%s must be >= 0, got %d", size.name, size.conns))
-		case size.conns > 0 && c.DBMaxConns < DBMinConnsForPoolSplit:
-			errs = append(errs, fmt.Errorf("%s needs DB_MAX_CONNS of at least %d, got %d",
-				size.name, DBMinConnsForPoolSplit, c.DBMaxConns))
-		}
-	}
 	return errs
 }

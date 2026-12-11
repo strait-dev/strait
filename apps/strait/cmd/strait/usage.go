@@ -101,22 +101,15 @@ func startBudgetRelease(g *pool.ContextPool, mode string, budgets *usage.Budgets
 		return
 	}
 	goPlatform(g, usageWork, func(ctx context.Context) error {
-		ticker := time.NewTicker(budgetReleaseInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-ticker.C:
-				released, err := budgets.ReleaseHeld(ctx)
-				if err != nil && ctx.Err() == nil {
-					slog.Warn("releasing budget holds failed", "error", err)
-				}
-				if released > 0 {
-					slog.Info("released runs held by cost budgets", "runs", released)
-				}
+		return everyInterval(ctx, budgetReleaseInterval, func() {
+			released, err := budgets.ReleaseHeld(ctx)
+			if err != nil && ctx.Err() == nil {
+				slog.Warn("releasing budget holds failed", "error", err)
 			}
-		}
+			if released > 0 {
+				slog.Info("released runs held by cost budgets", "runs", released)
+			}
+		})
 	})
 }
 
@@ -131,23 +124,30 @@ func startRunCostSweep(g *pool.ContextPool, mode string, recorder *usage.RunCost
 		return
 	}
 	g.Go(func(ctx context.Context) error {
-		ticker := time.NewTicker(runCostSweepInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-ticker.C:
-				recorded, err := recorder.SweepOwed(ctx)
-				if err != nil && ctx.Err() == nil {
-					slog.Warn("recording owed run costs failed", "recorded", recorded, "error", err)
-				}
-				if recorded > 0 {
-					slog.Info("recorded the cost of runs that finished without it", "runs", recorded)
-				}
+		return everyInterval(ctx, runCostSweepInterval, func() {
+			recorded, err := recorder.SweepOwed(ctx)
+			if err != nil && ctx.Err() == nil {
+				slog.Warn("recording owed run costs failed", "recorded", recorded, "error", err)
 			}
-		}
+			if recorded > 0 {
+				slog.Info("recorded the cost of runs that finished without it", "runs", recorded)
+			}
+		})
 	})
+}
+
+// everyInterval calls tick once per interval until ctx ends.
+func everyInterval(ctx context.Context, interval time.Duration, tick func()) error {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			tick()
+		}
+	}
 }
 
 // The helpers below return nil interfaces when usage is not wired, so the API sees a
