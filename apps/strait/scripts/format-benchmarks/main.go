@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -44,7 +45,7 @@ func exitCode(args []string, stdout, stderr io.Writer, createFile createFileFunc
 
 func run(args []string, stdout io.Writer, createFile createFileFunc) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: format-benchmarks <input-file> [output-file]")
+		return errors.New("usage: format-benchmarks <input-file> [output-file]")
 	}
 
 	pkgResults, err := parse(args[0])
@@ -67,7 +68,7 @@ func run(args []string, stdout io.Writer, createFile createFileFunc) error {
 }
 
 func parse(path string) (map[string][]*result, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G703: a developer tool opens the file named on its own command line
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
