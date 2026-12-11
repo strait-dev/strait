@@ -619,46 +619,30 @@ func checkCronLimits(ctx context.Context, limits runs.AdmissionStore, job *domai
 	return admission.Guard(ctx, job, quota, func(context.Context, store.DBTX) error { return nil })
 }
 
-// cronRunBatch gathers the runs Runs.trigger asks the queue for, to write them
-// together. A refusal therefore surfaces from that write and fails the whole
-// batch.
-type cronRunBatch struct {
-	queue.Queue
-	runs []*domain.JobRun
-}
-
-func (b *cronRunBatch) EnqueueInTx(_ context.Context, _ store.DBTX, run *domain.JobRun) error {
-	b.runs = append(b.runs, run)
-	return nil
-}
-
+// createCronRuns writes the runs of the fires. Several go in one write, and a
+// refusal of any of them fails it, so the caller takes the batch apart.
 func (cs *CronScheduler) createCronRuns(ctx context.Context, tx store.DBTX, fires []*cronJobFire) error {
-	var target queue.Queue = cs.queue
-	batched := len(fires) > 1
 	// A single fire is enqueued for itself, which would set up a missing route
-	// from inside the transaction.
-	if !batched {
+	// from inside the transaction, so its route is checked first.
+	if len(fires) <= 1 {
 		for _, f := range fires {
 			if err := cs.queue.CheckRunRoutes(ctx, tx, []*domain.JobRun{f.run}); err != nil {
 				return err
 			}
+			if err := triggerAcceptedRun(ctx, cs.queue, tx, f.run); err != nil {
+				return fmt.Errorf("enqueue cron run: %w", err)
+			}
+			f.status = cronStatusSuccess
 		}
-	}
-	collected := &cronRunBatch{Queue: cs.queue}
-	if batched {
-		target = collected
-	}
-	for _, f := range fires {
-		if err := triggerAcceptedRun(ctx, target, tx, f.run); err != nil {
-			return fmt.Errorf("enqueue cron run: %w", err)
-		}
-		f.status = cronStatusSuccess
-	}
-	if !batched {
 		return nil
 	}
-	if err := cs.queue.EnqueueAcceptedBatchInTx(ctx, tx, collected.runs); err != nil {
+	accepted := lo.Map(fires, func(f *cronJobFire, _ int) *domain.JobRun { return f.run })
+	triggerer := runs.NewTriggerer(nil, cs.queue, runs.WithBatchQueue(cs.queue))
+	if err := triggerer.TriggerAcceptedBatch(ctx, tx, accepted); err != nil {
 		return fmt.Errorf("enqueue cron runs: %w", err)
+	}
+	for _, f := range fires {
+		f.status = cronStatusSuccess
 	}
 	return nil
 }

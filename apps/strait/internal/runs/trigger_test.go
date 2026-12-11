@@ -210,3 +210,57 @@ func TestTriggerDeadLetterLimit(t *testing.T) {
 		assert.Len(t, q.enqueued, 1)
 	})
 }
+
+type fakeBatchQueue struct {
+	err    error
+	writes [][]*domain.JobRun
+}
+
+func (q *fakeBatchQueue) EnqueueAcceptedBatchInTx(_ context.Context, _ store.DBTX, accepted []*domain.JobRun) error {
+	q.writes = append(q.writes, accepted)
+	return q.err
+}
+
+func TestTriggerAcceptedBatch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	full := runs.WithDeadLetterLimit(runs.DeadLetterLimit{
+		Store:  fakeDeadLetters{perJob: 9, perProject: 9},
+		Limits: deadletter.Limits{MaxPerJob: 1, MaxPerProject: 1, Policy: deadletter.Reject},
+	})
+
+	t.Run("DUR-373 accepted runs are one write past a full dead-letter cap", func(t *testing.T) {
+		t.Parallel()
+		single, batch := &fakeQueue{}, &fakeBatchQueue{}
+		accepted := []*domain.JobRun{testRun("a"), testRun("b")}
+
+		err := runs.NewTriggerer(nil, single, full, runs.WithBatchQueue(batch)).TriggerAcceptedBatch(ctx, fakeTx{}, accepted)
+
+		require.NoError(t, err)
+		assert.Equal(t, [][]*domain.JobRun{accepted}, batch.writes)
+		assert.Empty(t, single.enqueued)
+	})
+
+	t.Run("DUR-373 a refused write is returned to the caller", func(t *testing.T) {
+		t.Parallel()
+		batch := &fakeBatchQueue{err: domain.ErrIdempotencyConflict}
+
+		err := runs.NewTriggerer(nil, &fakeQueue{}, runs.WithBatchQueue(batch)).
+			TriggerAcceptedBatch(ctx, fakeTx{}, []*domain.JobRun{testRun("a")})
+
+		require.ErrorIs(t, err, domain.ErrIdempotencyConflict)
+	})
+
+	t.Run("DUR-373 a waiting run is not written in a batch", func(t *testing.T) {
+		t.Parallel()
+		batch := &fakeBatchQueue{}
+		waiting := testRun("a")
+		waiting.Status = domain.RunStateWaiting
+
+		err := runs.NewTriggerer(nil, &fakeQueue{}, runs.WithBatchQueue(batch)).
+			TriggerAcceptedBatch(ctx, fakeTx{}, []*domain.JobRun{waiting})
+
+		require.Error(t, err)
+		assert.Empty(t, batch.writes)
+	})
+}

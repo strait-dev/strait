@@ -15,6 +15,8 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
 - `Triggerer.Trigger(ctx, TriggerRequest)` creates the run or returns the one that already holds its
   idempotency key (`TriggerResult.Existing`). `TriggerRequest.Run.Status` decides the path: `waiting` is stored
   without the queue, anything else is enqueued.
+- `Triggerer.TriggerAcceptedBatch(ctx, tx, runs)` enqueues many already accepted runs with one
+  write, for the schedule leader. It needs `WithBatchQueue`, and one refusal fails them all.
 - `Triggerer.Existing(ctx, jobID, key)` is the same key lookup, for a caller that must answer a
   repeated trigger before it runs its own admission checks.
 - `Triggerer.CheckDeadLetterLimit(ctx, projectID, jobID)` is for sources that accept a trigger now
@@ -77,7 +79,7 @@ How a key is claimed, and that a waiting run is inserted without a ready event.
 
 ## Seams
 
-- `Queue`: the PgQue queue in production, fakes in tests. Real.
+- `Queue`, `BatchQueue`: the PgQue queue in production, fakes in tests. Real.
 - `TriggerStore`, `RunStore`, `deadletter.Counter`, `AdmissionStore`, `ChainStore`: `*store.Queries`
   in production, fakes in tests. Real.
 - `WorkflowStarter`: the workflow engine, handed in by `cmd/strait`. Real.

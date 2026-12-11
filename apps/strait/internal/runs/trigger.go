@@ -18,6 +18,12 @@ type Queue interface {
 	EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error
 }
 
+// BatchQueue writes many accepted runs in the caller's transaction with one set
+// of statements. A run that is refused fails the whole write.
+type BatchQueue interface {
+	EnqueueAcceptedBatchInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error
+}
+
 // TriggerStore finds the run that holds a key and stores runs that wait for a
 // job dependency, which are not enqueued yet.
 type TriggerStore interface {
@@ -40,6 +46,7 @@ type DeadLetterLimit struct {
 type Triggerer struct {
 	store      TriggerStore
 	queue      Queue
+	batch      BatchQueue
 	deadLetter DeadLetterLimit
 }
 
@@ -49,6 +56,11 @@ type Option func(*Triggerer)
 // WithDeadLetterLimit refuses triggers while the dead-letter cap is full.
 func WithDeadLetterLimit(limit DeadLetterLimit) Option {
 	return func(t *Triggerer) { t.deadLetter = limit }
+}
+
+// WithBatchQueue lets TriggerAcceptedBatch write through q.
+func WithBatchQueue(q BatchQueue) Option {
+	return func(t *Triggerer) { t.batch = q }
 }
 
 // NewTriggerer returns a Triggerer. A nil store suits a source that never creates
@@ -131,6 +143,22 @@ func (t *Triggerer) Trigger(ctx context.Context, req TriggerRequest) (TriggerRes
 	default:
 		return TriggerResult{}, err
 	}
+}
+
+// TriggerAcceptedBatch is Trigger for many runs whose triggers were accepted
+// earlier: it enqueues them in tx with one write, past the dead-letter cap. A
+// held idempotency key or a refused run fails all of them, so the caller finds
+// the run that was refused by triggering fewer. It needs WithBatchQueue.
+func (t *Triggerer) TriggerAcceptedBatch(ctx context.Context, tx store.DBTX, accepted []*domain.JobRun) error {
+	if t.batch == nil {
+		return errors.New("trigger runs: no batch queue")
+	}
+	for _, run := range accepted {
+		if run == nil || run.Status == domain.RunStateWaiting {
+			return errors.New("trigger runs: a batch holds only runs to enqueue")
+		}
+	}
+	return t.batch.EnqueueAcceptedBatchInTx(ctx, tx, accepted)
 }
 
 // checkTriggerJob checks the job of a request that names one: it belongs to the
