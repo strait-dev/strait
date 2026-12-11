@@ -135,7 +135,7 @@ func TestTOOL057_ServiceImagesMatchEverywhere(t *testing.T) {
 		// otherwise pass by naming nothing.
 		for file, repos := range map[string][]string{
 			".github/actions/service-images/action.yml":       {"postgres", "redis"},
-			"apps/strait/docker-compose.yml":                  {"adminer", "redis/redisinsight"},
+			"apps/strait/docker-compose.yml":                  {"adminer", "postgres", "redis/redisinsight"},
 			"apps/strait/internal/testutil/testclickhouse.go": {"clickhouse/clickhouse-server"},
 			"apps/strait/internal/testutil/testdb.go":         {"postgres"},
 			"apps/strait/internal/testutil/testredis.go":      {"redis"},

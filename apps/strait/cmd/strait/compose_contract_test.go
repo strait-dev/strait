@@ -353,3 +353,22 @@ func TestComposePostgresRunsOnRecommendedSettings(t *testing.T) {
 		assert.True(t, s.Matches(value, ""), "%s=%s in docker-compose.base.yml differs from the recommendation %s", s.Name, value, s.Value)
 	}
 }
+
+// The local stack runs the server as the application role, as an install does,
+// so /health is not degraded and row level security applies while developing.
+// Migrations keep the owner of the base file.
+func TestDevComposeRunsTheServerAsTheAppRole_CFG070(t *testing.T) {
+	t.Parallel()
+	dev := readRepoFile(t, "../../docker-compose.yml")
+
+	server := indentedBlock(dev, "  strait:", "  ")
+	requireContains(t, server, "DATABASE_URL: postgres://strait_app:")
+	requireContains(t, server, "DATABASE_PURGE_URL: postgres://strait_purge:")
+	requireServiceDependency(t, dev, "strait:", "strait-roles:", "condition: service_completed_successfully")
+	require.NotContains(t, indentedBlock(dev, "  strait-migrate:", "  "), "DATABASE_URL:")
+
+	roles := indentedBlock(dev, "  strait-roles:", "  ")
+	requireContains(t, roles, "./packages/configs/selfhost-roles.sql:")
+	requireContains(t, roles, "ON_ERROR_STOP=1")
+	requireServiceDependency(t, dev, "strait-roles:", "strait-migrate:", "condition: service_completed_successfully")
+}
