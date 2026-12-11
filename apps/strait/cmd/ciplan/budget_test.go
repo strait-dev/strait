@@ -106,12 +106,14 @@ func startedJobs(t *testing.T, plan map[string]any) int {
 			if called.If != "" {
 				mode, set := modeIf.FindStringSubmatch(called.If), flagIf.FindStringSubmatch(called.If)
 				require.True(t, mode != nil || set != nil, "%s job %s: cannot evaluate %q", file, inner, called.If)
-				if mode != nil && job.With["mode"] != mode[1] {
+				if len(mode) > 0 && job.With["mode"] != mode[1] {
 					continue
 				}
-				// An input the caller does not pass is empty.
-				if set != nil && job.With[set[1]] != true {
-					continue
+				if len(set) > 0 {
+					// An input the caller does not pass is empty.
+					if on, ok := job.With[set[1]].(bool); !ok || !on {
+						continue
+					}
 				}
 			}
 			total += matrixLegs(t, called.Strategy.Matrix, job.With, plan)

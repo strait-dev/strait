@@ -112,14 +112,15 @@ func TestCIRunsWhatThePlanNamesAndTheGateWaitsForIt(t *testing.T) {
 		gate := jobs[gateCheck]
 		assert.Contains(t, gate, "      IGNORED_EVENT: ${{ ("+skip[1]+") }}\n")
 		assert.NotContains(t, gate, "needs.plan.result", "a skipped plan job must not decide what the gate checks")
-		var conditions []string
-		for _, m := range regexp.MustCompile(`(?m)^ {6}- if: (.+)$`).FindAllStringSubmatch(gate, -1) {
+		found := regexp.MustCompile(`(?m)^ {6}- if: (.+)$`).FindAllStringSubmatch(gate, -1)
+		conditions := make([]string, 0, len(found))
+		for _, m := range found {
 			conditions = append(conditions, m[1])
 		}
 		const checks, ignored = "${{ always() && env.IGNORED_EVENT != 'true' }}", "${{ env.IGNORED_EVENT == 'true' }}"
 		assert.Equal(t, []string{checks, checks, checks, ignored}, conditions)
-		_, steps, found := strings.Cut(gate, "\n    steps:\n")
-		require.True(t, found)
+		_, steps, cut := strings.Cut(gate, "\n    steps:\n")
+		require.True(t, cut)
 		assert.Len(t, regexp.MustCompile(`(?m)^ {6}- `).FindAllString(steps, -1), len(conditions), "every step has a condition")
 	})
 
@@ -294,8 +295,9 @@ func TestReactDoctorKeepsToTheDashboard(t *testing.T) {
 
 	t.Run("TOOL-156 it holds no permission its action does not use", func(t *testing.T) {
 		t.Parallel()
-		var writes []string
-		for _, m := range regexp.MustCompile(`(?m)^\s+([\w-]+): write\b`).FindAllStringSubmatch(doctor, -1) {
+		granted := regexp.MustCompile(`(?m)^\s+([\w-]+): write\b`).FindAllStringSubmatch(doctor, -1)
+		writes := make([]string, 0, len(granted))
+		for _, m := range granted {
 			writes = append(writes, m[1])
 		}
 		assert.Equal(t, []string{"pull-requests", "statuses"}, writes)

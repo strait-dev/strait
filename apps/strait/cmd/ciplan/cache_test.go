@@ -25,7 +25,7 @@ func cacheArms(t *testing.T) map[string]string {
 	body, _, found = strings.Cut(body, "esac")
 	require.True(t, found)
 	arms := make(map[string]string)
-	for _, arm := range strings.Split(body, ";;") {
+	for arm := range strings.SplitSeq(body, ";;") {
 		name, commands, found := strings.Cut(strings.TrimSpace(arm), ")")
 		if found {
 			// The last line of an arm ends like the others.

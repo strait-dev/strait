@@ -17,7 +17,7 @@ const defaultShown = 20
 // Run is the coveragecheck command. It returns the process exit code: 0 when
 // every check passes, 1 when any check fails, and 2 for a bad command line.
 //
-//nolint:cyclop,gocognit,gocyclo // flag handling and report printing of one command
+//nolint:cyclop,gocognit,gocyclo,maintidx // flag handling and report printing of one command
 func Run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("coveragecheck", flag.ContinueOnError)
 	fs.SetOutput(stderr)

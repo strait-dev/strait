@@ -64,7 +64,7 @@ func (p Problem) String() string {
 }
 
 // rowID is the shape of a scenario ID, alone in its cell.
-var rowID = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
+var rowID = regexp.MustCompile(`^[A-Z][A-Z0-9]*-\d+$`)
 
 // redacted formats a problem as `file:line [rule] row`, with nothing read from a
 // matrix cell: the message quotes cells, and so does the row of a malformed one.

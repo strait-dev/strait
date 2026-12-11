@@ -122,6 +122,14 @@ func integrationPackages(plain, integration []goPackage) []string {
 // readers are the packages whose tests read files outside the module, by what
 // they read. Markdown starts no Go job, so no entry here is for a .md file: the
 // docs checks of the static job cover it.
+// Packages more than one reader names.
+const (
+	apiPkg    = "strait/internal/api"
+	ciplanPkg = "strait/cmd/ciplan"
+	configPkg = "strait/internal/config"
+	straitPkg = "strait/cmd/strait"
+)
+
 // repositoryScans are the packages whose tests walk the whole repository: the
 // service image pins and the references to removed services.
 var repositoryScans = []string{"strait/internal/docscheck", "strait/internal/events"}
@@ -130,31 +138,31 @@ var readers = []struct {
 	match    func(string) bool
 	packages []string
 }{
-	{isComposeInput, []string{"strait/cmd/strait", "strait/internal/config", "strait/internal/events"}},
-	{func(p string) bool { return oneOf(p, ".env.example") }, []string{"strait/internal/config", "strait/cmd/strait"}},
-	{under("apps/docs/examples/"), []string{"strait/internal/api"}},
+	{isComposeInput, []string{straitPkg, configPkg, "strait/internal/events"}},
+	{func(p string) bool { return oneOf(p, ".env.example") }, []string{configPkg, straitPkg}},
+	{under("apps/docs/examples/"), []string{apiPkg}},
 	{func(p string) bool { return oneOf(p, "apps/docs/concepts/webhooks.mdx") }, []string{"strait/internal/webhook"}},
 	{
 		func(p string) bool { return oneOf(p, "apps/docs/configuration/environment-variables.mdx") },
-		[]string{"strait/internal/config"},
+		[]string{configPkg},
 	},
 	{
 		func(p string) bool { return oneOf(p, "apps/docs/api-reference/openapi.json") },
 		[]string{"strait/scripts/dump-openapi"},
 	},
 	// The dashboard server's environment is checked against the compose files.
-	{under("apps/app/"), []string{"strait/cmd/strait"}},
+	{under("apps/app/"), []string{straitPkg}},
 	{under("apps/app/", "packages/"), repositoryScans},
 	{func(p string) bool { return strings.HasPrefix(p, "scripts/") && strings.HasSuffix(p, ".sh") }, repositoryScans},
 	{
 		func(p string) bool { return oneOf(p, "release-please-config.json", moduleRoot+"/deadcode.allow") },
-		[]string{"strait/cmd/ciplan"},
+		[]string{ciplanPkg},
 	},
-	{func(p string) bool { return oneOf(p, "lefthook.yml") }, []string{"strait/internal/api"}},
+	{func(p string) bool { return oneOf(p, "lefthook.yml") }, []string{apiPkg}},
 	{under(".github/"), []string{
-		"strait/cmd/ciplan", "strait/cmd/testtimings", "strait/internal/api", "strait/internal/docscheck",
+		ciplanPkg, "strait/cmd/testtimings", apiPkg, "strait/internal/docscheck",
 	}},
-	{under(moduleRoot+"/test/loadtest/", moduleRoot+"/scripts/"), []string{"strait/cmd/ciplan"}},
+	{under(moduleRoot+"/test/loadtest/", moduleRoot+"/scripts/"), []string{ciplanPkg}},
 	{
 		func(p string) bool { return oneOf(p, moduleRoot+"/.golangci.yml") },
 		[]string{"strait/internal/depguardcheck", "strait/internal/httputil"},
@@ -165,7 +173,7 @@ var readers = []struct {
 // changed files belong to, everything that imports them, everything whose tests
 // import any of those, and the packages whose tests read the changed files.
 //
-//nolint:cyclop,gocognit,gocyclo // one closure computation over the package graph
+//nolint:cyclop,gocognit,gocyclo,maintidx // one closure computation over the package graph
 func (g graph) affected(changed []string) []string {
 	byDir := make(map[string]string)
 	for _, p := range slices.Concat(g.tagged, g.plain) {
