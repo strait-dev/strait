@@ -16,6 +16,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  freshness:
+    # By hand only, so that a release published elsewhere never fails a push.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-go
+
+      - name: Check Go and every module against their latest releases
+        working-directory: apps/strait
+        run: make freshness
+
   govulncheck:
     runs-on: ubuntu-latest
     timeout-minutes: 10

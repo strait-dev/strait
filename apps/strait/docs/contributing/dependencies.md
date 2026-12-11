@@ -28,6 +28,30 @@ The script checks the packages reachable from `./...` against the allowed list i
 skips only the module itself and `github.com/segmentio/asm`, which is MIT but has no license
 file in its subpackages. To allow another module, name it in the script with the reason.
 
+## Staying current
+
+Go, every module in `go.mod` and every service image are upgraded by hand at the start of each
+phase of work.
+
+```bash
+cd apps/strait && make freshness
+```
+
+`make freshness` asks the module proxy whether `go.mod` names the latest stable Go and whether any
+requirement has a newer release, including the next major of a direct one. A module held back on
+purpose is listed with its reason in `heldBackModules` in `internal/docscheck`. The check needs the
+network, so `go test ./...` skips it; in CI, run the `Security` workflow by hand and read its
+`freshness` job.
+
+The rest is offline and runs with every `go test ./...`:
+
+- Every place that names a Go release (Dockerfiles, the runtime image, tool cache keys, the setup
+  instructions) follows the `go` line of `go.mod`. `go mod tidy` removes a `toolchain` line that
+  repeats it, so there is none.
+- Each service image has one exact tag, listed in `serviceImages` in `internal/docscheck`, and the
+  compose files, workflows, scripts and `testutil` name that tag. To upgrade a service, change the
+  list and then every place the test names.
+
 ## Renovate
 
 `renovate.json` at the repository root configures Renovate for every manager it finds: Go

@@ -7,6 +7,7 @@
 .PHONY: loadtest-chaos-stack-up loadtest-chaos-stack-down
 .PHONY: proto
 .PHONY: specs
+.PHONY: freshness
 
 DEV_COMPOSE = docker compose -f ../../docker-compose.base.yml -f docker-compose.yml
 
@@ -52,6 +53,9 @@ mutation-test:
 
 vulncheck:
 	govulncheck ./...
+
+freshness: ## Check that Go and every module are at their latest release (needs the module proxy)
+	STRAIT_CHECK_LATEST=1 go test -count=1 -run 'TestTOOL05[56]' -v ./internal/docscheck/
 
 preflight: vet lint build test
 

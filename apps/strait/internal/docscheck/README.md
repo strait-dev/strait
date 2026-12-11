@@ -1,10 +1,12 @@
 # docscheck
 
-The README check. It owns three rules: every Go package under `apps/strait/internal/` has a
-`README.md`, and one directly under it follows the module template in
+The repository checks. Its code owns three rules: every Go package under `apps/strait/internal/`
+has a `README.md`, and one directly under it follows the module template in
 [module-readme.md](../../docs/contributing/module-readme.md); the Go names the READMEs and the
-root documents give exist; and their relative links resolve. No product code imports it; it
-runs as part of `go test ./...` and in the docs workflow.
+root documents give exist; and their relative links resolve. Its tests also hold the dependency
+policy, the spec index, one release per service image and one Go release (see
+[dependencies.md](../../docs/contributing/dependencies.md)). No product code imports it; it runs
+as part of `go test ./...` and in the docs workflow.
 
 ## Interface
 
@@ -36,7 +38,8 @@ Imports only the standard library and, in tests, testify. Nothing imports it.
 
 ## Data
 
-None. It reads Markdown, Go and YAML files from disk.
+None. It reads Markdown, Go and YAML files of the repository from disk; `make freshness` also
+reads the module proxy.
 
 ## How it works
 
@@ -60,6 +63,8 @@ None. It reads Markdown, Go and YAML files from disk.
   passes, or one that no longer exists, fails.
 - Template headings may have extra headings between them; only their order is checked, and the
   first heading of any level must be `# <package name>`.
+- The checks for the latest Go and module releases skip unless `STRAIT_CHECK_LATEST=1`, so a
+  release published elsewhere cannot fail an unrelated change.
 
 ## Testing
 
