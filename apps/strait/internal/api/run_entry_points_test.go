@@ -55,6 +55,7 @@ func assertJobDefaults(t *testing.T, run *domain.JobRun) {
 
 type entryPointServer struct {
 	*Server
+
 	store    *APIStoreMock
 	enqueued []*domain.JobRun
 	stored   []*domain.JobRun
