@@ -11,7 +11,11 @@ import (
 	"strait/internal/domain"
 )
 
-const workflowStepsVersionCacheNamespace = "worker_workflow_steps_version"
+const (
+	workflowStepsVersionCacheNamespace = "worker_workflow_steps_version"
+	// maxCachedWorkflowSteps is the cache capacity, counted in steps.
+	maxCachedWorkflowSteps = 100_000
+)
 
 type WorkflowDefinitionCacheConfig struct {
 	Redis      redis.Cmdable
@@ -50,13 +54,13 @@ func workflowStepsVersionTierConfig(
 		Name:          workflowStepsVersionCacheNamespace,
 		L2:            l2,
 		Consistency:   straitcache.Immutable,
-		MaximumWeight: 100_000,
+		MaximumWeight: maxCachedWorkflowSteps,
 		Weigher: func(_ workflowStepsVersionKey, steps []domain.WorkflowStep) uint32 {
 			if len(steps) == 0 {
 				return 1
 			}
-			if len(steps) > 100_000 {
-				return 100_000
+			if len(steps) > maxCachedWorkflowSteps {
+				return maxCachedWorkflowSteps
 			}
 			return uint32(len(steps)) // #nosec G115 -- bounded above before conversion.
 		},

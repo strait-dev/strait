@@ -13,6 +13,9 @@ import (
 	storepkg "strait/internal/store"
 )
 
+// maxStepRunsListed bounds one read of the step runs of a pipeline run.
+const maxStepRunsListed = 10000
+
 // finishedStep is a step whose end a transition records and counts.
 type finishedStep struct {
 	wc *wfCtx
@@ -469,11 +472,11 @@ func (s *StepCallback) startAllReady(ctx context.Context, wc *wfCtx) error {
 	if err != nil {
 		return fmt.Errorf("list step run statuses by workflow run: %w", err)
 	}
-	running, err := s.store.ListRunningStepRunsByWorkflowRunScoped(ctx, scope, wc.run.ID, 10000)
+	running, err := s.store.ListRunningStepRunsByWorkflowRunScoped(ctx, scope, wc.run.ID, maxStepRunsListed)
 	if err != nil {
 		return fmt.Errorf("list running step runs by workflow run: %w", err)
 	}
-	runnable, err := s.store.ListRunnableStepRunsByWorkflowRunScoped(ctx, scope, wc.run.ID, 10000)
+	runnable, err := s.store.ListRunnableStepRunsByWorkflowRunScoped(ctx, scope, wc.run.ID, maxStepRunsListed)
 	if err != nil {
 		return fmt.Errorf("list runnable step runs by workflow run: %w", err)
 	}

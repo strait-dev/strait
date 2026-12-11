@@ -26,6 +26,9 @@ import (
 // DefaultMaxNestingDepth is the nesting limit when none is specified on the step.
 const DefaultMaxNestingDepth = 10
 
+// maxTraceStateLen is the longest tracestate kept with a pipeline run.
+const maxTraceStateLen = 512
+
 type WorkflowEngine struct {
 	// transition and unbound are set on the copy that writes inside a transition.
 	transition
@@ -464,7 +467,7 @@ func workflowTraceContext(ctx context.Context) map[string]string {
 	}
 	if spanCtx.TraceState().Len() > 0 {
 		traceState := spanCtx.TraceState().String()
-		if len(traceState) <= 512 {
+		if len(traceState) <= maxTraceStateLen {
 			traceCtx["tracestate"] = traceState
 		}
 	}

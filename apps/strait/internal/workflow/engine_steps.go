@@ -20,6 +20,9 @@ import (
 	"strait/internal/telemetry"
 )
 
+// maxEventKeyLen is the longest event key a waiting step may render.
+const maxEventKeyLen = 512
+
 func workflowApprovalID(stepRunID string) string {
 	return "approval:" + stepRunID
 }
@@ -496,11 +499,11 @@ func (e *WorkflowEngine) startWaitForEventStep(
 	if renderedKey == "" {
 		return fmt.Errorf("event_key is empty for step %s", step.StepRef)
 	}
-	if len(renderedKey) > 512 {
-		return fmt.Errorf("event_key exceeds 512 characters for step %s", step.StepRef)
+	if len(renderedKey) > maxEventKeyLen {
+		return fmt.Errorf("event_key exceeds %d characters for step %s", maxEventKeyLen, step.StepRef)
 	}
 	for i := range len(renderedKey) {
-		if renderedKey[i] < 0x20 {
+		if renderedKey[i] < ' ' {
 			return fmt.Errorf("event_key contains invalid control characters for step %s", step.StepRef)
 		}
 	}

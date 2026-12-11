@@ -165,7 +165,7 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		return nil, fmt.Errorf("validate workflow dag: %w", err)
 	}
 
-	origStepRuns, err := e.store.ListStepRunsByWorkflowRunScoped(ctx, scope, originalRunID, 10000, nil)
+	origStepRuns, err := e.store.ListStepRunsByWorkflowRunScoped(ctx, scope, originalRunID, maxStepRunsListed, nil)
 	if err != nil {
 		return nil, fmt.Errorf("list original step runs: %w", err)
 	}

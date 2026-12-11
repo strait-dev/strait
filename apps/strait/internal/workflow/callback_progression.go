@@ -27,7 +27,7 @@ func init() {
 		"strait_workflow_step_queue_seconds",
 		otelmetric.WithDescription("Time between step run creation and scheduling"),
 		otelmetric.WithUnit("s"),
-		otelmetric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 5, 10, 30, 60, 300),
+		otelmetric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 5, 10, 30, 60, 300), //nolint:mnd // Bucket bounds in seconds.
 	)
 }
 
@@ -82,7 +82,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 		wfRun.Status = domain.WfStatusFailed
 		wfRun.FinishedAt = &now
 		if wfRun.ParentWorkflowRunID != "" {
-			stepRuns, listErr := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, workflowRunID, 10000, nil)
+			stepRuns, listErr := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, workflowRunID, maxStepRunsListed, nil)
 			if listErr != nil {
 				return fmt.Errorf("list step runs: %w", listErr)
 			}
@@ -98,7 +98,7 @@ func (s *StepCallback) checkWorkflowCompletion(ctx context.Context, workflowRunI
 	wfRun.Status = domain.WfStatusCompleted
 	wfRun.FinishedAt = &now
 	if wfRun.ParentWorkflowRunID != "" {
-		stepRuns, listErr := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, workflowRunID, 10000, nil)
+		stepRuns, listErr := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, workflowRunID, maxStepRunsListed, nil)
 		if listErr != nil {
 			return fmt.Errorf("list step runs: %w", listErr)
 		}

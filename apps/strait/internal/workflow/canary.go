@@ -63,7 +63,7 @@ func (r *CanaryRouter) ResolveVersion(canary *domain.CanaryDeployment) int {
 		return canary.TargetVersion
 	}
 
-	threshold := float64(canary.TrafficPct) / 100.0
+	threshold := float64(canary.TrafficPct) / 100.0 //nolint:mnd // TrafficPct is a percentage.
 	if r.randFn() < threshold {
 		return canary.TargetVersion
 	}
