@@ -4,19 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/alitto/pond/v2"
-
 	"strait/internal/queue"
 )
-
-// dlqAgeOutScanPoolSize bounds the concurrent per-partition candidate
-// scans. The subsequent UPDATE is single-threaded to avoid lock
-// contention.
-const dlqAgeOutScanPoolSize = 4
 
 // DLQ age-out archiver.
 //
@@ -36,16 +28,6 @@ type DLQAgeOutStore interface {
 	MaskOldDLQRows(ctx context.Context, retention time.Duration, limit int) (int64, error)
 }
 
-// DLQPartitionScanner is an optional extension to DLQAgeOutStore. When
-// implemented, the archiver fans per-partition candidate scans out
-// across a bounded pool before invoking the serial MaskOldDLQRows. The
-// scan itself is a hint that primes caches / warms statistics — the
-// canonical delete still runs through MaskOldDLQRows.
-type DLQPartitionScanner interface {
-	ListDLQPartitions(ctx context.Context) ([]string, error)
-	ScanDLQPartitionCandidates(ctx context.Context, partition string, retention time.Duration, limit int) (int64, error)
-}
-
 // DLQAgeOut archives stale dead_letter rows.
 type DLQAgeOut struct {
 	store          DLQAgeOutStore
@@ -54,13 +36,8 @@ type DLQAgeOut struct {
 	retention      time.Duration
 	batchLimit     int
 	logger         *slog.Logger
-	// pool is allocated once in NewDLQAgeOut and reused across every
-	// tick to avoid the per-iteration allocation churn of pond.NewPool.
-	// Close tears it down cleanly at scheduler stop.
-	pool       pond.Pool
-	closeOnce  sync.Once
-	iterations atomic.Int64
-	masked     atomic.Int64
+	iterations     atomic.Int64
+	masked         atomic.Int64
 }
 
 // DLQAgeOutConfig configures the archiver.
@@ -92,17 +69,7 @@ func NewDLQAgeOut(s DLQAgeOutStore, cfg DLQAgeOutConfig) *DLQAgeOut {
 	if a.logger == nil {
 		a.logger = slog.Default()
 	}
-	a.pool = pond.NewPool(dlqAgeOutScanPoolSize)
 	return a
-}
-
-// Close tears down the reusable pond pool. Safe to call multiple times.
-func (a *DLQAgeOut) Close() {
-	a.closeOnce.Do(func() {
-		if a.pool != nil {
-			a.pool.StopAndWait()
-		}
-	})
 }
 
 // WithAdvisoryLocker enables single-leader execution.
@@ -116,7 +83,6 @@ func (a *DLQAgeOut) TotalMasked() int64 { return a.masked.Load() }
 
 // Run blocks until ctx is cancelled.
 func (a *DLQAgeOut) Run(ctx context.Context) {
-	defer a.Close()
 	ticker := time.NewTicker(a.interval)
 	defer ticker.Stop()
 	runSchedulerCycleCheckIn(ctx, a.interval, func() {
@@ -156,8 +122,6 @@ func (a *DLQAgeOut) runOnce(ctx context.Context) (err error) {
 }
 
 func (a *DLQAgeOut) runLocked(ctx context.Context) error {
-	a.scanPartitionsParallel(ctx)
-
 	n, err := a.store.MaskOldDLQRows(ctx, a.retention, a.batchLimit)
 	if err != nil {
 		return fmt.Errorf("mask old dlq rows: %w", err)
@@ -170,42 +134,6 @@ func (a *DLQAgeOut) runLocked(ctx context.Context) error {
 	// can alert when age-out is falling behind.
 	a.sampleOldestUnmaskedAge(ctx)
 	return nil
-}
-
-// scanPartitionsParallel runs per-partition read-only candidate scans
-// through a bounded pond pool. It logs candidate counts but does not
-// mutate any row — the canonical MaskOldDLQRows update runs serially
-// afterwards.
-func (a *DLQAgeOut) scanPartitionsParallel(ctx context.Context) {
-	scanner, ok := a.store.(DLQPartitionScanner)
-	if !ok {
-		return
-	}
-	parts, err := scanner.ListDLQPartitions(ctx)
-	if err != nil {
-		a.logger.Debug("list dlq partitions failed", "error", err)
-		return
-	}
-	if len(parts) == 0 {
-		return
-	}
-	var candidates atomic.Int64
-	group := a.pool.NewGroup()
-	for _, p := range parts {
-		group.Submit(func() {
-			if ctx.Err() != nil {
-				return
-			}
-			n, err := scanner.ScanDLQPartitionCandidates(ctx, p, a.retention, a.batchLimit)
-			if err != nil {
-				a.logger.Debug("dlq partition scan failed", "partition", p, "error", err)
-				return
-			}
-			candidates.Add(n)
-		})
-	}
-	_ = group.Wait()
-	a.logger.Debug("dlq partition scan complete", "partitions", len(parts), "candidates", candidates.Load())
 }
 
 func (a *DLQAgeOut) sampleOldestUnmaskedAge(ctx context.Context) {
