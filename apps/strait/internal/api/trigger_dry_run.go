@@ -51,6 +51,54 @@ func (s *Server) handleTriggerDryRun(ctx context.Context, jobID string, req Trig
 }
 
 func (s *Server) validateTriggerRequest(ctx context.Context, jobID string, req TriggerRequest) (*DryRunValidationResult, error) {
+	job, err := s.dryRunJob(ctx, jobID, req)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := validatePayloadAgainstSchema(req.Payload, job.PayloadSchema); err != nil {
+		return nil, fmt.Errorf("payload validation failed: %w", err)
+	}
+
+	payload, payloadHash, err := canonicalizePayload(req.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("invalid payload: %w", err)
+	}
+
+	projectQuota, err := s.quotaCache.Get(ctx, job.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("load project quota: %w", err)
+	}
+
+	if err := s.checkDryRunAdmission(ctx, job, projectQuota, req.Priority); err != nil {
+		return nil, err
+	}
+
+	warnings, err := s.dryRunValidationWarnings(ctx, job, payload)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now()
+	scheduledAt, err := triggerScheduledAt(job, projectQuota, req.ScheduledAt, now)
+	if err != nil {
+		return nil, err
+	}
+	expiresAt := s.triggerExpiresAt(job, req, scheduledAt, now)
+
+	return &DryRunValidationResult{
+		Job:                dryRunJobInfo(job, req),
+		PayloadHash:        payloadHash,
+		Payload:            payload,
+		ScheduledAt:        scheduledAt,
+		ExpiresAt:          expiresAt,
+		ValidationWarnings: warnings,
+	}, nil
+}
+
+// dryRunJob is the version of the job the request would run, if the job takes
+// it.
+func (s *Server) dryRunJob(ctx context.Context, jobID string, req TriggerRequest) (*domain.Job, error) {
 	if err := validateRunCreationJobID(jobID); err != nil {
 		return nil, err
 	}
@@ -77,53 +125,23 @@ func (s *Server) validateTriggerRequest(ctx context.Context, jobID string, req T
 	if err := validateTriggerScheduledAt(req.ScheduledAt); err != nil {
 		return nil, err
 	}
+	return job, nil
+}
 
-	if err := validatePayloadAgainstSchema(req.Payload, job.PayloadSchema); err != nil {
-		return nil, fmt.Errorf("payload validation failed: %w", err)
-	}
-
-	payload, payloadHash, err := canonicalizePayload(req.Payload)
-	if err != nil {
-		return nil, fmt.Errorf("invalid payload: %w", err)
-	}
-
-	projectQuota, err := s.quotaCache.Get(ctx, job.ProjectID)
-	if err != nil {
-		return nil, fmt.Errorf("load project quota: %w", err)
-	}
-
+// checkDryRunAdmission applies the limits a trigger would meet.
+func (s *Server) checkDryRunAdmission(ctx context.Context, job *domain.Job, projectQuota *store.ProjectQuota, priority int) error {
 	if err := s.validateDryRunProjectQuota(ctx, job, projectQuota); err != nil {
-		return nil, err
+		return err
 	}
 
-	if err := s.checkTriggerDispatchPriority(ctx, job.ProjectID, req.Priority); err != nil {
-		return nil, err
+	if err := s.checkTriggerDispatchPriority(ctx, job.ProjectID, priority); err != nil {
+		return err
 	}
 
 	if err := s.validateDryRunJobRateLimit(ctx, job); err != nil {
-		return nil, err
+		return err
 	}
-
-	warnings, err := s.dryRunValidationWarnings(ctx, job, payload)
-	if err != nil {
-		return nil, err
-	}
-
-	now := time.Now()
-	scheduledAt, err := triggerScheduledAt(job, projectQuota, req.ScheduledAt, now)
-	if err != nil {
-		return nil, err
-	}
-	expiresAt := s.triggerExpiresAt(job, req, scheduledAt, now)
-
-	return &DryRunValidationResult{
-		Job:                dryRunJobInfo(job, req),
-		PayloadHash:        payloadHash,
-		Payload:            payload,
-		ScheduledAt:        scheduledAt,
-		ExpiresAt:          expiresAt,
-		ValidationWarnings: warnings,
-	}, nil
+	return nil
 }
 
 func (s *Server) validateDryRunProjectQuota(ctx context.Context, job *domain.Job, projectQuota *store.ProjectQuota) error {

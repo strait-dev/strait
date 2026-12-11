@@ -44,6 +44,8 @@ type CreateWebhookSubscriptionOutput struct {
 	Body *CreateWebhookSubscriptionResponse
 }
 
+const webhookSecretBytes = 32
+
 func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *CreateWebhookSubscriptionInput) (*CreateWebhookSubscriptionOutput, error) {
 	req := input.Body
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
@@ -53,10 +55,8 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 		return nil, err
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, req.ProjectID, "create_webhook_subscription.project_match", "handleCreateWebhookSubscription", "project", req.ProjectID)
-	for _, et := range req.EventTypes {
-		if !validWebhookEventTypes[et] {
-			return nil, huma.Error400BadRequest(fmt.Sprintf("invalid event type: %q", et))
-		}
+	if err := checkWebhookEventTypes(req.EventTypes); err != nil {
+		return nil, err
 	}
 	requireTLS := s.config != nil && s.config.WebhookRequireTLS
 	if err := s.validateURLWithTLS(ctx, req.WebhookURL, requireTLS); err != nil {
@@ -70,20 +70,10 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 	// Server-generates the signing secret. Client-supplied values used to be
 	// accepted here but were prone to weak inputs (no min length); rotation
 	// already produced server-side secrets, so create now matches that path.
-	b := make([]byte, 32)
-	if _, randErr := rand.Read(b); randErr != nil {
-		return nil, internalError("failed to generate signing secret", randErr)
+	plaintextSecret, storedSecret, err := s.newWebhookSecret("failed to generate signing secret")
+	if err != nil {
+		return nil, err
 	}
-	plaintextSecret := "whsec_" + hex.EncodeToString(b)
-
-	if s.encryptor == nil {
-		return nil, huma.Error500InternalServerError("webhook secret encryption is not configured")
-	}
-	enc, encErr := s.encryptor.Encrypt([]byte(plaintextSecret))
-	if encErr != nil {
-		return nil, internalError("failed to encrypt webhook secret", encErr)
-	}
-	storedSecret := base64.StdEncoding.EncodeToString(enc)
 	sub := &domain.WebhookSubscription{
 		ProjectID:  req.ProjectID,
 		WebhookURL: req.WebhookURL,
@@ -214,32 +204,15 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 		return nil, err
 	}
 
-	sub, err := s.tenantWebhookSubscription(ctx, input.ID)
+	sub, err := s.rotatableWebhookSubscription(ctx, input.ID)
 	if err != nil {
-		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
-			return nil, huma.Error404NotFound("webhook subscription not found")
-		}
-		return nil, internalError("failed to get webhook subscription", err)
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, sub.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("webhook subscription not found")
-	}
-	s.emitInternalSecretBypassAuditIfProjectless(ctx, sub.ProjectID, "rotate_webhook_secret.project_match", "handleRotateWebhookSecret", "webhook_subscription", input.ID)
 
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return nil, internalError("failed to generate secret", err)
+	newSecret, secretToStore, err := s.newWebhookSecret("failed to generate secret")
+	if err != nil {
+		return nil, err
 	}
-	newSecret := "whsec_" + hex.EncodeToString(b)
-
-	if s.encryptor == nil {
-		return nil, huma.Error500InternalServerError("webhook secret encryption is not configured")
-	}
-	enc, encErr := s.encryptor.Encrypt([]byte(newSecret))
-	if encErr != nil {
-		return nil, internalError("failed to encrypt webhook secret", encErr)
-	}
-	secretToStore := base64.StdEncoding.EncodeToString(enc)
 
 	graceExpiresAt := time.Now().Add(time.Duration(graceMins) * time.Minute)
 	scope, err := requestProjectScope(sub.ProjectID)
@@ -264,6 +237,48 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 		GraceExpiresAt:     graceExpiresAt,
 		GracePeriodMinutes: graceMins,
 	}}, nil
+}
+
+// rotatableWebhookSubscription loads the caller's subscription.
+func (s *Server) rotatableWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error) {
+	sub, err := s.tenantWebhookSubscription(ctx, id)
+	if err != nil {
+		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
+			return nil, huma.Error404NotFound("webhook subscription not found")
+		}
+		return nil, internalError("failed to get webhook subscription", err)
+	}
+	if err := requireProjectMatch(ctx, sub.ProjectID); err != nil {
+		return nil, huma.Error404NotFound("webhook subscription not found")
+	}
+	s.emitInternalSecretBypassAuditIfProjectless(ctx, sub.ProjectID, "rotate_webhook_secret.project_match", "handleRotateWebhookSecret", "webhook_subscription", id)
+	return sub, nil
+}
+
+// newWebhookSecret is a signing secret and the encrypted form that is stored.
+func (s *Server) newWebhookSecret(generateFailure string) (plaintext, stored string, err error) {
+	b := make([]byte, webhookSecretBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", "", internalError(generateFailure, err)
+	}
+	plaintext = "whsec_" + hex.EncodeToString(b)
+	if s.encryptor == nil {
+		return "", "", huma.Error500InternalServerError("webhook secret encryption is not configured")
+	}
+	enc, err := s.encryptor.Encrypt([]byte(plaintext))
+	if err != nil {
+		return "", "", internalError("failed to encrypt webhook secret", err)
+	}
+	return plaintext, base64.StdEncoding.EncodeToString(enc), nil
+}
+
+func checkWebhookEventTypes(eventTypes []string) error {
+	for _, et := range eventTypes {
+		if !validWebhookEventTypes[et] {
+			return huma.Error400BadRequest(fmt.Sprintf("invalid event type: %q", et))
+		}
+	}
+	return nil
 }
 
 func requireProjectWideWebhookAccess(ctx context.Context) error {

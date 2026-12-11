@@ -87,15 +87,21 @@ func (s *Server) handleTriggerJob(ctx context.Context, input *TriggerJobInput) (
 		return nil, idempotencyHit
 	}
 
-	if dedupOutput, err := s.triggerDedupOutput(ctx, state); err != nil || dedupOutput != nil {
-		return dedupOutput, err
-	}
-	if debounceOutput, handled, err := s.handleDebounceTrigger(ctx, state); err != nil || handled {
-		return debounceOutput, err
-	}
-	if batchOutput, handled, err := s.handleBatchTrigger(ctx, input, state); err != nil || handled {
-		return batchOutput, err
+	if output, handled, err := s.absorbTrigger(ctx, input, state); err != nil || handled {
+		return output, err
 	}
 
 	return s.handleImmediateTrigger(ctx, input, state)
+}
+
+// absorbTrigger answers a trigger that creates no run of its own now: a
+// duplicate, or one a debounce or batch window holds.
+func (s *Server) absorbTrigger(ctx context.Context, input *TriggerJobInput, state *triggerRequestState) (*TriggerJobOutput, bool, error) {
+	if output, err := s.triggerDedupOutput(ctx, state); err != nil || output != nil {
+		return output, true, err
+	}
+	if output, handled, err := s.handleDebounceTrigger(ctx, state); err != nil || handled {
+		return output, true, err
+	}
+	return s.handleBatchTrigger(ctx, input, state)
 }

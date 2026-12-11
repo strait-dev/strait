@@ -47,13 +47,30 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 	if err := runs.CheckJob(child.job); err != nil {
 		return s.childRunAPIError(ctx, err, child.failure)
 	}
+	maxChildren, quota, err := s.admitChildLineage(ctx, child)
+	if err != nil {
+		return err
+	}
+
+	err = s.withTriggerLimitGuard(ctx, child.job, quota, func(guardCtx context.Context, guardTx store.DBTX) error {
+		return s.inSavepoint(guardCtx, guardTx, func(txCtx context.Context, tx store.DBTX) error {
+			return s.insertChildRun(txCtx, tx, parentScope, child, maxChildren)
+		})
+	})
+	return s.childRunAPIError(ctx, err, child.failure)
+}
+
+// admitChildLineage holds the child to the parent project's depth limit and the
+// child project's daily budget. It returns how many children the parent may
+// have and the quota the child is admitted under.
+func (s *Server) admitChildLineage(ctx context.Context, child childRun) (int, *store.ProjectQuota, error) {
 	parentQuota, err := s.quotaCache.Get(ctx, child.parent.ProjectID)
 	if err != nil {
-		return internalError("failed to load project quota", err)
+		return 0, nil, internalError("failed to load project quota", err)
 	}
 	maxChildren, maxDepth := parentQuota.RunLineageLimits()
 	if child.parent.LineageDepth >= maxDepth {
-		return triggerRefusal(http.StatusBadRequest, ErrorCodeBadRequest,
+		return 0, nil, triggerRefusal(http.StatusBadRequest, ErrorCodeBadRequest,
 			fmt.Sprintf("max lineage depth (%d) exceeded", maxDepth), "depth_limit")
 	}
 	child.run.LineageDepth = child.parent.LineageDepth + 1
@@ -61,49 +78,48 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 	quota := parentQuota
 	if child.job.ProjectID != child.parent.ProjectID {
 		if quota, err = s.quotaCache.Get(ctx, child.job.ProjectID); err != nil {
-			return internalError("failed to load project quota", err)
+			return 0, nil, internalError("failed to load project quota", err)
 		}
 	}
 	if err := s.checkTriggerDailyCostBudget(ctx, child.job.ProjectID, quota); err != nil {
+		return 0, nil, err
+	}
+	return maxChildren, quota, nil
+}
+
+// insertChildRun writes the child, and what waits for it, in one transaction.
+func (s *Server) insertChildRun(txCtx context.Context, tx store.DBTX, parentScope store.ProjectScope, child childRun, maxChildren int) error {
+	children, err := s.store.CountChildRunsForUpdate(txCtx, parentScope, child.parent.ID)
+	if err != nil {
 		return err
 	}
-
-	err = s.withTriggerLimitGuard(ctx, child.job, quota, func(guardCtx context.Context, guardTx store.DBTX) error {
-		return s.inSavepoint(guardCtx, guardTx, func(txCtx context.Context, tx store.DBTX) error {
-			children, err := s.store.CountChildRunsForUpdate(txCtx, parentScope, child.parent.ID)
-			if err != nil {
-				return err
-			}
-			if children >= maxChildren {
-				return triggerRefusal(http.StatusConflict, ErrorCodeConflict,
-					fmt.Sprintf("run reached its limit of %d child runs", maxChildren), "child_limit")
-			}
-			if err := s.holdParentClaim(txCtx, tx, child.parent.ID); err != nil {
-				return err
-			}
-			if child.wait != nil && child.parent.Status == domain.RunStateRunning {
-				err := s.store.UpdateRunStatusScoped(txCtx, parentScope, child.parent.ID, domain.RunStateRunning, domain.RunStateWaiting, map[string]any{})
-				if err != nil {
-					return fmt.Errorf("move parent run to waiting: %w", err)
-				}
-			}
-			if _, err := s.runTriggerer().Trigger(txCtx, runs.TriggerRequest{Run: child.run, Tx: tx}); err != nil {
-				return err
-			}
-			if child.wait == nil {
-				return nil
-			}
-			if err := s.admitEventTrigger(txCtx, tx, child.parent.ProjectID); err != nil {
-				return err
-			}
-			child.wait.EventKey = domain.SpawnAwaitEventKeyPrefix + child.run.ID
-			if err := s.store.CreateEventTrigger(txCtx, child.wait); err != nil {
-				return fmt.Errorf("create await event trigger: %w", err)
-			}
-			return s.store.AwaitRunChild(txCtx, child.parent.ID)
-		})
-	})
-	return s.childRunAPIError(ctx, err, child.failure)
+	if children >= maxChildren {
+		return triggerRefusal(http.StatusConflict, ErrorCodeConflict,
+			fmt.Sprintf("run reached its limit of %d child runs", maxChildren), "child_limit")
+	}
+	if err := s.holdParentClaim(txCtx, tx, child.parent.ID); err != nil {
+		return err
+	}
+	if child.wait != nil && child.parent.Status == domain.RunStateRunning {
+		err := s.store.UpdateRunStatusScoped(txCtx, parentScope, child.parent.ID, domain.RunStateRunning, domain.RunStateWaiting, map[string]any{})
+		if err != nil {
+			return fmt.Errorf("move parent run to waiting: %w", err)
+		}
+	}
+	if _, err := s.runTriggerer().Trigger(txCtx, runs.TriggerRequest{Run: child.run, Tx: tx}); err != nil {
+		return err
+	}
+	if child.wait == nil {
+		return nil
+	}
+	if err := s.admitEventTrigger(txCtx, tx, child.parent.ProjectID); err != nil {
+		return err
+	}
+	child.wait.EventKey = domain.SpawnAwaitEventKeyPrefix + child.run.ID
+	if err := s.store.CreateEventTrigger(txCtx, child.wait); err != nil {
+		return fmt.Errorf("create await event trigger: %w", err)
+	}
+	return s.store.AwaitRunChild(txCtx, child.parent.ID)
 }
 
 // requireChildEnvironment keeps the run token of a run that belongs to an
