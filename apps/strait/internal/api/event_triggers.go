@@ -94,9 +94,9 @@ type SendEventOutput struct {
 // projectless internal-caller path (internal management secret).
 func (s *Server) resolveEventTriggerByKey(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
 	if projectID != "" {
-		return s.store.GetEventTriggerByEventKeyForProject(ctx, eventKey, projectID)
+		return s.eventTriggerStore().GetEventTriggerByEventKeyForProject(ctx, eventKey, projectID)
 	}
-	return s.store.GetEventTriggerByEventKey(ctx, eventKey)
+	return s.eventTriggerStore().GetEventTriggerByEventKey(ctx, eventKey)
 }
 
 func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*SendEventOutput, error) {
@@ -153,7 +153,7 @@ func (s *Server) deliverEventToWait(ctx context.Context, trigger *domain.EventTr
 	}
 
 	sentBy := senderIdentity(ctx)
-	if err := s.store.SetEventTriggerSentBy(ctx, scope, trigger.ID, sentBy); err != nil {
+	if err := s.eventTriggerStore().SetEventTriggerSentBy(ctx, scope, trigger.ID, sentBy); err != nil {
 		slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, fieldError, err)
 	}
 	trigger.SentBy = sentBy
@@ -185,11 +185,11 @@ func (s *Server) receiveEventTrigger(
 	var err error
 	switch {
 	case waitsForJobRun(trigger):
-		err = s.store.ReceiveEventAndRequeueRun(ctx, scope, trigger.ID, payload, now, trigger.JobRunID)
+		err = s.eventTriggerStore().ReceiveEventAndRequeueRun(ctx, scope, trigger.ID, payload, now, trigger.JobRunID)
 	case waitsForWorkflowStep(trigger):
-		err = s.store.ReceiveEventAndCompleteStep(ctx, scope, trigger.ID, payload, now, trigger.WorkflowStepRunID)
+		err = s.eventTriggerStore().ReceiveEventAndCompleteStep(ctx, scope, trigger.ID, payload, now, trigger.WorkflowStepRunID)
 	default:
-		err = s.store.UpdateEventTriggerStatusFromScoped(ctx, scope, trigger.ID,
+		err = s.eventTriggerStore().UpdateEventTriggerStatusFromScoped(ctx, scope, trigger.ID,
 			domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &now, "")
 	}
 	if err != nil {
@@ -332,7 +332,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.UpdateEventTriggerStatusFromScoped(ctx, triggerScope, trigger.ID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusCanceled, nil, nil, "canceled by user"); err != nil {
+	if err := s.eventTriggerStore().UpdateEventTriggerStatusFromScoped(ctx, triggerScope, trigger.ID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusCanceled, nil, nil, "canceled by user"); err != nil {
 		if errors.Is(err, store.ErrEventTriggerConflict) {
 			return nil, huma.Error409Conflict("event trigger is not in waiting state")
 		}
@@ -396,7 +396,7 @@ func (s *Server) handleListEventTriggers(ctx context.Context, input *ListEventTr
 	if err != nil {
 		return nil, err
 	}
-	triggers, err := s.store.ListEventTriggersByProjectScoped(ctx, scope, input.Status, input.WorkflowRunID, input.SourceType, limit+1, cursor)
+	triggers, err := s.eventTriggerStore().ListEventTriggersByProjectScoped(ctx, scope, input.Status, input.WorkflowRunID, input.SourceType, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list event triggers", err)
 	}
@@ -542,7 +542,7 @@ func (s *Server) handleGetEventTriggerStats(ctx context.Context, _ *GetEventTrig
 	if err != nil {
 		return nil, err
 	}
-	stats, err := s.store.GetEventTriggerStatsScoped(ctx, scope)
+	stats, err := s.eventTriggerStore().GetEventTriggerStatsScoped(ctx, scope)
 	if err != nil {
 		return nil, internalError("failed to get event trigger stats", err)
 	}
@@ -582,7 +582,7 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	if err != nil {
 		return nil, err
 	}
-	triggers, err := s.store.ListEventTriggersByKeyPrefixScoped(ctx, listScope, prefix)
+	triggers, err := s.eventTriggerStore().ListEventTriggersByKeyPrefixScoped(ctx, listScope, prefix)
 	if err != nil {
 		return nil, internalError("failed to list triggers by prefix", err)
 	}
@@ -703,12 +703,12 @@ func (s *Server) receiveEventTriggers(
 			continue
 		}
 		received[trigger.ID] = true
-		if err := s.store.SetEventTriggerSentBy(ctx, scope, trigger.ID, sentBy); err != nil {
+		if err := s.eventTriggerStore().SetEventTriggerSentBy(ctx, scope, trigger.ID, sentBy); err != nil {
 			slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, fieldError, err)
 		}
 	}
 	if len(others) > 0 {
-		marked, err := s.store.BatchReceiveEventTriggers(ctx, scope, others, payload, now, sentBy)
+		marked, err := s.eventTriggerStore().BatchReceiveEventTriggers(ctx, scope, others, payload, now, sentBy)
 		if err != nil {
 			slog.Error("batch receive failed", "trigger_count", len(others), fieldError, err)
 		}
@@ -777,7 +777,7 @@ func (s *Server) handlePurgeEventTriggers(ctx context.Context, input *PurgeEvent
 	}
 	before := time.Now().Add(-time.Duration(req.OlderThanDays) * 24 * time.Hour)
 	if req.DryRun {
-		count, err := s.store.CountEventTriggersFinishedBeforeForProject(ctx, scope, before)
+		count, err := s.eventTriggerStore().CountEventTriggersFinishedBeforeForProject(ctx, scope, before)
 		if err != nil {
 			return nil, internalError("failed to count triggers", err)
 		}
@@ -788,7 +788,7 @@ func (s *Server) handlePurgeEventTriggers(ctx context.Context, input *PurgeEvent
 		})
 		return &PurgeEventTriggersOutput{Body: map[string]any{"dry_run": true, "would_delete": count}}, nil
 	}
-	deleted, err := s.store.DeleteEventTriggersFinishedBeforeForProject(ctx, scope, before, eventTriggerPurgeBatch)
+	deleted, err := s.eventTriggerStore().DeleteEventTriggersFinishedBeforeForProject(ctx, scope, before, eventTriggerPurgeBatch)
 	if err != nil {
 		return nil, internalError("failed to purge triggers", err)
 	}

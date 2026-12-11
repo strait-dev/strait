@@ -116,7 +116,7 @@ func (s *Server) insertChildRun(txCtx context.Context, tx store.DBTX, parentScop
 		return err
 	}
 	child.wait.EventKey = domain.SpawnAwaitEventKeyPrefix + child.run.ID
-	if err := s.store.CreateEventTrigger(txCtx, child.wait); err != nil {
+	if err := s.eventTriggerStore().CreateEventTrigger(txCtx, child.wait); err != nil {
 		return fmt.Errorf("create await event trigger: %w", err)
 	}
 	return s.runIntakeStore().AwaitRunChild(txCtx, child.parent.ID)

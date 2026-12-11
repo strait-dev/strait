@@ -201,14 +201,14 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 //
 //nolint:gocognit,gocyclo,maintidx,cyclop // Fan-out records one durable outcome per target; the paths stay together.
 func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatch, window time.Duration) error {
-	duplicate, err := s.store.AcceptEvent(ctx, d.scope, d.event, window)
+	duplicate, err := s.eventSourceStore().AcceptEvent(ctx, d.scope, d.event, window)
 	if err != nil {
 		return err
 	}
 	d.accepted, d.duplicate = true, duplicate
 	d.outcomes = append([]domain.InboundEventOutcome{}, d.event.Outcomes...)
 
-	subs, err := s.store.ListEventSubscriptionsBySource(ctx, d.scope, d.source.ID)
+	subs, err := s.eventSourceStore().ListEventSubscriptionsBySource(ctx, d.scope, d.source.ID)
 	if err != nil {
 		return fmt.Errorf("list subscriptions: %w", err)
 	}
@@ -265,7 +265,7 @@ func (s *Server) fanOutEvent(ctx context.Context, tx store.DBTX, d *eventDispatc
 	if err := publishEventDispatchRejections(ctx, tx, d, rejected); err != nil {
 		return err
 	}
-	return s.store.SetEventOutcomes(ctx, d.scope, d.event.ID, d.outcomes)
+	return s.eventSourceStore().SetEventOutcomes(ctx, d.scope, d.event.ID, d.outcomes)
 }
 
 // publishEventDispatchRejections announces every run the event did not start. The

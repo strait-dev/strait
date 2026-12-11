@@ -120,7 +120,7 @@ func (s *Server) openSDKWait(ctx context.Context, run *domain.JobRun, wait *doma
 		if err := s.admitEventTrigger(txCtx, tx, run.ProjectID); err != nil {
 			return err
 		}
-		if err := s.store.CreateEventTrigger(txCtx, wait); err != nil {
+		if err := s.eventTriggerStore().CreateEventTrigger(txCtx, wait); err != nil {
 			return fmt.Errorf("create event trigger: %w", err)
 		}
 		return nil

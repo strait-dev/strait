@@ -93,7 +93,7 @@ func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEvent
 		}
 		src.SignatureSecretEnc = enc
 	}
-	if err := s.store.CreateEventSource(ctx, src); err != nil {
+	if err := s.eventSourceStore().CreateEventSource(ctx, src); err != nil {
 		return nil, internalError("failed to create event source", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceCreated, "event_source", src.ID, map[string]any{
@@ -120,7 +120,7 @@ func (s *Server) handleListEventSources(ctx context.Context, _ *ListEventSources
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.store.ListEventSourcesScoped(ctx, scope)
+	sources, err := s.eventSourceStore().ListEventSourcesScoped(ctx, scope)
 	if err != nil {
 		return nil, internalError("failed to list event sources", err)
 	}
@@ -143,7 +143,7 @@ func (s *Server) handleGetEventSource(ctx context.Context, input *GetEventSource
 	if err != nil {
 		return nil, err
 	}
-	src, err := s.store.GetEventSourceScoped(ctx, scope, input.SourceID)
+	src, err := s.eventSourceStore().GetEventSourceScoped(ctx, scope, input.SourceID)
 	if err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
@@ -178,7 +178,7 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 	if len(patch) == 0 {
 		return nil, huma.Error400BadRequest("no fields to update")
 	}
-	if err := s.store.UpdateEventSource(ctx, input.SourceID, projectID, patch); err != nil {
+	if err := s.eventSourceStore().UpdateEventSource(ctx, input.SourceID, projectID, patch); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
@@ -260,7 +260,7 @@ func (s *Server) handleDeleteEventSource(ctx context.Context, input *DeleteEvent
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	if err := s.store.DeleteEventSource(ctx, input.SourceID, projectID); err != nil {
+	if err := s.eventSourceStore().DeleteEventSource(ctx, input.SourceID, projectID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
@@ -291,7 +291,7 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.store.GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
+	if _, err := s.eventSourceStore().GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
@@ -312,7 +312,7 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 	if err := s.admitSubscription(ctx, projectID, input.SourceID); err != nil {
 		return nil, err
 	}
-	if err := s.store.CreateEventSubscription(ctx, sub); err != nil {
+	if err := s.eventSourceStore().CreateEventSubscription(ctx, sub); err != nil {
 		return nil, internalError("failed to create event subscription", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceSubscribed, "event_source", input.SourceID, map[string]any{
@@ -374,7 +374,7 @@ func (s *Server) handleListEventSourceSubscriptions(ctx context.Context, input *
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.store.GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
+	if _, err := s.eventSourceStore().GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
@@ -384,7 +384,7 @@ func (s *Server) handleListEventSourceSubscriptions(ctx context.Context, input *
 	if err != nil {
 		return nil, err
 	}
-	subs, err := s.store.ListEventSubscriptionsBySource(ctx, reach, input.SourceID)
+	subs, err := s.eventSourceStore().ListEventSubscriptionsBySource(ctx, reach, input.SourceID)
 	if err != nil {
 		return nil, internalError("failed to list subscriptions", err)
 	}
@@ -405,7 +405,7 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.store.GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
+	if _, err := s.eventSourceStore().GetEventSourceScoped(ctx, scope, input.SourceID); err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")
 		}
@@ -415,7 +415,7 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 	if err != nil {
 		return nil, err
 	}
-	sub, err := s.store.GetEventSubscription(ctx, reach, input.SubID)
+	sub, err := s.eventSourceStore().GetEventSubscription(ctx, reach, input.SubID)
 	if err != nil {
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("event subscription not found")
@@ -428,7 +428,7 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 	if err := s.requireOwnEventSubscription(ctx, sub); err != nil {
 		return nil, err
 	}
-	if err := s.store.DeleteEventSubscription(ctx, reach, input.SubID); err != nil {
+	if err := s.eventSourceStore().DeleteEventSubscription(ctx, reach, input.SubID); err != nil {
 		if errors.Is(err, store.ErrEventSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("event subscription not found")
 		}
@@ -469,7 +469,7 @@ func (s *Server) loadDispatchEventSource(ctx context.Context, req DispatchEventR
 	if err != nil {
 		return nil, err
 	}
-	source, err := s.store.GetEventSourceByNameScoped(ctx, scope, req.Source)
+	source, err := s.eventSourceStore().GetEventSourceByNameScoped(ctx, scope, req.Source)
 	if err != nil {
 		if errors.Is(err, store.ErrEventSourceNotFound) {
 			return nil, huma.Error404NotFound("event source not found")

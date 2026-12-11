@@ -60,11 +60,9 @@ type APIStore interface {
 	RunWebhookStore
 	RunAnalyticsStore
 	DeploymentStore
-	EventTriggerStore
 	AuthStore
 	RBACStore
 	LogDrainStore
-	EventSourceStore
 	ProjectStore
 	NotificationChannelStore
 	WorkerStore
@@ -82,6 +80,8 @@ type APIStore interface {
 	WorkflowStore
 	WorkflowRunStore
 	WorkflowCanaryStore
+	EventTriggerStore
+	EventSourceStore
 }
 
 // WorkerStore handles worker read operations needed by the API.
@@ -150,22 +150,6 @@ type LogDrainStore interface {
 	DeleteLogDrain(ctx context.Context, drainID, projectID string) error
 }
 
-// EventSourceStore handles event source and subscription operations.
-type EventSourceStore interface {
-	CreateEventSource(ctx context.Context, src *domain.EventSource) error
-	GetEventSourceScoped(ctx context.Context, scope store.ProjectScope, sourceID string) (*domain.EventSource, error)
-	GetEventSourceByNameScoped(ctx context.Context, scope store.ProjectScope, name string) (*domain.EventSource, error)
-	ListEventSourcesScoped(ctx context.Context, scope store.ProjectScope) ([]domain.EventSource, error)
-	UpdateEventSource(ctx context.Context, sourceID, projectID string, patch map[string]any) error
-	DeleteEventSource(ctx context.Context, sourceID, projectID string) error
-	CreateEventSubscription(ctx context.Context, sub *domain.EventSubscription) error
-	GetEventSubscription(ctx context.Context, scope store.TenantScope, subID string) (*domain.EventSubscription, error)
-	ListEventSubscriptionsBySource(ctx context.Context, scope store.TenantScope, sourceID string) ([]domain.EventSubscription, error)
-	DeleteEventSubscription(ctx context.Context, scope store.TenantScope, subID string) error
-	AcceptEvent(ctx context.Context, scope store.ProjectScope, event *domain.InboundEvent, window time.Duration) (bool, error)
-	SetEventOutcomes(ctx context.Context, scope store.ProjectScope, eventID string, outcomes []domain.InboundEventOutcome) error
-}
-
 // DeploymentStore handles deployment version lifecycle operations.
 type DeploymentStore interface {
 	CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error
@@ -174,41 +158,6 @@ type DeploymentStore interface {
 	FinalizeDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error)
 	PromoteDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 	RollbackDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
-}
-
-// EventTriggerStore handles event trigger operations.
-type EventTriggerStore interface {
-	CreateEventTrigger(ctx context.Context, trigger *domain.EventTrigger) error
-	GetEventTriggerByEventKey(ctx context.Context, eventKey string) (*domain.EventTrigger, error)
-	GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error)
-	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
-	UpdateEventTriggerStatusFromScoped(
-		ctx context.Context,
-		scope store.TenantScope,
-		id string,
-		from string,
-		status string,
-		responsePayload json.RawMessage,
-		receivedAt *time.Time,
-		errMsg string,
-	) error
-	ListEventTriggersByProjectScoped(
-		ctx context.Context,
-		scope store.TenantScope,
-		status, workflowRunID, sourceType string,
-		limit int,
-		cursor *domain.PageCursor,
-	) ([]domain.EventTrigger, error)
-	ListEventTriggersByKeyPrefixScoped(ctx context.Context, scope store.ProjectScope, prefix string) ([]domain.EventTrigger, error)
-	CancelEventTriggersByWorkflowRunScoped(ctx context.Context, scope store.TenantScope, workflowRunID string) (int64, error)
-	ReceiveEventAndCompleteStep(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error
-	ReceiveEventAndRequeueRun(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
-	SetEventTriggerSentBy(ctx context.Context, scope store.TenantScope, id, sentBy string) error
-	GetEventTriggerStatsScoped(ctx context.Context, scope store.TenantScope) (*store.EventTriggerStats, error)
-	BatchReceiveEventTriggers(ctx context.Context, scope store.TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
-	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, scope store.TenantScope, before time.Time, limit int) (int64, error)
-	CountEventTriggersFinishedBeforeForProject(ctx context.Context, scope store.TenantScope, before time.Time) (int64, error)
-	CountActiveEventTriggersByProject(ctx context.Context, projectID string) (int, error)
 }
 
 // AuthStore handles API keys and authentication.
