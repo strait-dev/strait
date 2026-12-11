@@ -2,8 +2,8 @@
   {
     "name": "core",
     "job": 2,
-    "run": "^(TestHarness|TestKillVictimCounting|TestExitsWhileTheLoopIsNotWaiting|TestTryKillReportsTheSignal|TestClockOverlayAppliesOffset|TestP0BarJobKills|TestAllEngineProcessesKilled|TestKillSchedule|TestSeedFromEnv|TestP3CrashBarsHaveTests|TestServerStatementsAllHaveAScope)$",
-    "seconds": 462
+    "run": "^(TestHarness|TestKillVictimCounting|TestExitsWhileTheLoopIsNotWaiting|TestTryKillReportsTheSignal|TestClockOverlayAppliesOffset|TestP0BarJobKills|TestAllEngineProcessesKilled|TestKillSchedule|TestSeedFromEnv|TestP3CrashBarsHaveTests|TestServerStatementsAllHaveAScope|TestRunCostKilledAfterCall)$",
+    "seconds": 492
   },
   {
     "name": "jobs-slow",

@@ -125,6 +125,9 @@ jobs:
               # These tests run golangci-lint on fixture modules to prove the
               # import and forbidden-call rules fire; without it they skip.
               "lint-rules=cd apps/strait && go test -count=1 -timeout=10m ./internal/depguardcheck/ ./internal/httputil/"
+              # From the source files, so it needs no compile of the crash
+              # build; the crash jobs check it again against the binary.
+              "crash-shards=cd apps/strait && go test -count=1 -run 'TestEveryCrashTestIsInOneShard' ./cmd/ciplan/"
               "openapi=cd apps/strait && go test -count=1 -timeout=10m -run 'OpenAPI' ./internal/api/"
               "buf=cd apps/strait && go run github.com/bufbuild/buf/cmd/buf@v1.76.0 lint"
               # A finding is fixed, or silenced on its line with the invariant
