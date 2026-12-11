@@ -54,8 +54,7 @@ func (s *Server) validateBulkTriggerItem(job *domain.Job, item BulkTriggerItem, 
 // bulkItemError names the item a single-trigger refusal is about, so a caller
 // submitting a large batch can find it. A server failure is returned as it is.
 func bulkItemError(itemIdx int, err error) error {
-	var typed *typedAPIError
-	if errors.As(err, &typed) {
+	if typed, ok := errors.AsType[*typedAPIError](err); ok {
 		named := *typed
 		named.apiError.Message = fmt.Sprintf("item %d: %s", itemIdx, typed.apiError.Message)
 		return &named

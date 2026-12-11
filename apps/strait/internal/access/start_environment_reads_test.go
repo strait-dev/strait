@@ -31,16 +31,14 @@ func TestStartEnvironmentReadsEachJobOnce_ACC173(t *testing.T) {
 	}
 	check := func(environment string, steps ...domain.WorkflowStep) (map[string]int, error) {
 		fake := countedJobReads{
-			startTargetsFake: startTargetsFake{
-				jobs:      map[string]string{"one": "env-a", "two": "env-a", "there": "env-b"},
-				workflows: map[string]int{"parent": 2, "child": 1},
-				steps: map[string]map[int][]domain.WorkflowStep{
-					"parent": {1: steps, 2: steps},
-					"child":  {1: {step("one", "two", "")}},
-				},
-				canaries: map[string]*domain.CanaryDeployment{"parent": {SourceVersion: 1, TargetVersion: 2, TrafficPct: 50, Status: "active"}},
+			jobs:      map[string]string{"one": "env-a", "two": "env-a", "there": "env-b"},
+			workflows: map[string]int{"parent": 2, "child": 1},
+			steps: map[string]map[int][]domain.WorkflowStep{
+				"parent": {1: steps, 2: steps},
+				"child":  {1: {step("one", "two", "")}},
 			},
-			reads: map[string]int{},
+			canaries: map[string]*domain.CanaryDeployment{"parent": {SourceVersion: 1, TargetVersion: 2, TrafficPct: 50, Status: "active"}},
+			reads:    map[string]int{},
 		}
 		err := StartTargets{Store: fake}.CheckEnvironment(context.Background(), Actor{EnvironmentID: environment}, "workflow", "parent")
 		return fake.reads, err
