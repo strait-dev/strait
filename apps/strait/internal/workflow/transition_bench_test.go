@@ -347,3 +347,80 @@ func BenchmarkStepLatency(b *testing.B) {
 	}
 	reportLatency(b, latencies)
 }
+
+// BenchmarkPipelineEndToEnd runs a 100-step pipeline from its trigger to its last
+// step's end, as a chain and as 100 steps that need nothing.
+func BenchmarkPipelineEndToEnd(b *testing.B) {
+	const steps = 100
+	chain, chainDeps := chainRefs(steps)
+	for _, shape := range []struct {
+		name string
+		deps map[string][]string
+	}{{name: "chain", deps: chainDeps}, {name: "wide"}} {
+		b.Run(shape.name, func(b *testing.B) {
+			h := newStepBench(b)
+			workflowID := h.define(b, chain, shape.deps)
+
+			var triggering, advancing time.Duration
+			var total tally
+			for b.Loop() {
+				ctx := h.counter.Scope(context.Background())
+				h.counter.Reset()
+				start := time.Now()
+				run, err := h.engine.TriggerWorkflow(ctx, workflowID, h.project, nil, domain.TriggerManual, nil, nil)
+				require.NoError(b, err)
+				triggering += time.Since(start)
+				h.take(&total)
+				// The default resource class lets 50 steps of a run be running, so
+				// the wide shape starts the other 50 as the first ones end.
+				for _, ref := range chain {
+					ended := h.endJobRun(b, run.ID, ref)
+					h.counter.Reset()
+					advancing += h.finish(b, ended)
+					h.take(&total)
+				}
+				h.requireCompleted(b, run.ID)
+			}
+			total.report(b, b.N, "pipeline")
+			b.ReportMetric(float64(triggering.Microseconds())/1000/float64(b.N), "ms/trigger")
+			b.ReportMetric(float64((triggering+advancing).Microseconds())/1000/float64(b.N), "ms/pipeline")
+		})
+	}
+}
+
+// BenchmarkReleaseDependents ends a run of a job that 1000 jobs depend on, each
+// with one run waiting for it.
+func BenchmarkReleaseDependents(b *testing.B) {
+	const dependents = 1000
+	ctx := context.Background()
+	h := newStepBench(b)
+	upstream := testutil.MustCreateJob(b, ctx, h.setup, &testutil.JobOpts{ProjectID: &h.project})
+	jobs := make([]*domain.Job, dependents)
+	for i := range jobs {
+		jobs[i] = testutil.MustCreateJob(b, ctx, h.setup, &testutil.JobOpts{ProjectID: &h.project})
+		require.NoError(b, h.setup.CreateJobDependency(ctx,
+			&domain.JobDependency{JobID: jobs[i].ID, DependsOnJobID: upstream.ID}))
+	}
+	// The listener releases dependents as each dependency arrives; wait it out so
+	// that only the measured call releases the runs.
+	time.Sleep(3 * time.Second)
+
+	var spent time.Duration
+	var total tally
+	for b.Loop() {
+		done := testutil.MustCreateRun(b, ctx, h.setup, upstream, &testutil.RunOpts{Status: new(domain.RunStateCompleted)})
+		for _, job := range jobs {
+			testutil.MustCreateRun(b, ctx, h.setup, job, &testutil.RunOpts{Status: new(domain.RunStateWaiting)})
+		}
+		h.counter.Reset()
+		spent += h.finish(b, done)
+		h.take(&total)
+
+		var waiting int
+		require.NoError(b, h.db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM runs WHERE project_id = $1 AND state = 'waiting'`, h.project).Scan(&waiting))
+		require.Zero(b, waiting, "every dependent was released")
+	}
+	total.report(b, b.N, "release")
+	b.ReportMetric(float64(spent.Microseconds())/1000/float64(b.N), "ms/release")
+}
