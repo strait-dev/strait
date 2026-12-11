@@ -153,6 +153,9 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 	if !wf.Enabled {
 		return nil, fmt.Errorf("%w: %s", domain.ErrWorkflowDisabled, origRun.WorkflowID)
 	}
+	if err := e.requireRunnableProject(ctx, origRun.ProjectID); err != nil {
+		return nil, err
+	}
 
 	steps, snapshotID, err := e.retryDefinition(ctx, scope, origRun)
 	if err != nil {

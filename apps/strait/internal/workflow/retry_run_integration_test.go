@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/workflow"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -62,6 +64,38 @@ func (s *timerStack) refuseRunState(t *testing.T) func() {
 	}
 	t.Cleanup(allow)
 	return allow
+}
+
+// suspend suspends the project of the stack, or lifts its suspension.
+func (s *timerStack) suspend(t *testing.T, suspended bool) {
+	t.Helper()
+	scope, err := store.NewProjectScope(s.project)
+	require.NoError(t, err)
+	_, err = s.queries.SetProjectSuspended(context.Background(), scope, suspended)
+	require.NoError(t, err)
+}
+
+func TestRetryWorkflowRunInSuspendedProject(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("PIPE-229 a retry in a suspended project is refused as a trigger is and writes nothing", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.failedRun(t)
+		before := s.footprint(t)
+		s.suspend(t, true)
+
+		_, triggerErr := s.engine.TriggerWorkflow(ctx, run.WorkflowID, s.project, nil, domain.TriggerManual, nil, nil)
+		require.ErrorIs(t, triggerErr, workflow.ErrProjectNotRunnable)
+		_, err := s.engine.RetryWorkflowRun(ctx, run.ID)
+
+		require.ErrorIs(t, err, workflow.ErrProjectNotRunnable)
+		assert.Equal(t, before, s.footprint(t))
+
+		s.suspend(t, false)
+		retry, err := s.engine.RetryWorkflowRun(ctx, run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.StepRunning, s.step(t, retry.ID, "b").Status)
+	})
 }
 
 func TestRetryWorkflowRunIsAtomic(t *testing.T) {

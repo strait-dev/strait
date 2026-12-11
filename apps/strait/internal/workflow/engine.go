@@ -378,16 +378,8 @@ func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, p
 	if wf.ProjectID != "" && projectID != wf.ProjectID {
 		return nil, "", false, fmt.Errorf("workflow %s does not belong to project %s", workflowID, projectID)
 	}
-	scope, err := store.NewProjectScope(projectID)
-	if err != nil {
-		return nil, "", false, fmt.Errorf("check workflow project execution state: %w", err)
-	}
-	runnable, err := e.store.IsProjectRunnable(ctx, scope)
-	if err != nil {
-		return nil, "", false, fmt.Errorf("check workflow project execution state: %w", err)
-	}
-	if !runnable {
-		return nil, "", false, fmt.Errorf("%w: %s", ErrProjectNotRunnable, projectID)
+	if err := e.requireRunnableProject(ctx, projectID); err != nil {
+		return nil, "", false, err
 	}
 	// A schedule's overlap is judged on the live definition, the one the
 	// scheduler reads, not on a canary version routed to below.
@@ -396,6 +388,23 @@ func (e *WorkflowEngine) loadRunnableWorkflow(ctx context.Context, workflowID, p
 		return nil, "", false, err
 	}
 	return wf, projectID, skipIfRunning, nil
+}
+
+// requireRunnableProject refuses with ErrProjectNotRunnable a project no new
+// workflow run may start in.
+func (e *WorkflowEngine) requireRunnableProject(ctx context.Context, projectID string) error {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return fmt.Errorf("check workflow project execution state: %w", err)
+	}
+	runnable, err := e.store.IsProjectRunnable(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("check workflow project execution state: %w", err)
+	}
+	if !runnable {
+		return fmt.Errorf("%w: %s", ErrProjectNotRunnable, projectID)
+	}
+	return nil
 }
 
 func newWorkflowRun(
