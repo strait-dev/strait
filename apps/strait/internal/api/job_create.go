@@ -122,66 +122,84 @@ func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest, inBatch m
 		return nil, internalError("failed to encrypt endpoint signing secret", err)
 	}
 
-	job := &domain.Job{
-		ProjectID:                 req.ProjectID,
-		GroupID:                   req.GroupID,
-		Name:                      req.Name,
-		Slug:                      req.Slug,
-		Description:               req.Description,
-		Cron:                      req.Cron,
-		PayloadSchema:             req.PayloadSchema,
-		Tags:                      req.Tags,
-		EndpointURL:               req.EndpointURL,
-		EndpointSigningSecret:     signingSecret,
-		FallbackEndpointURL:       req.FallbackEndpointURL,
-		MaxAttempts:               req.MaxAttempts,
-		TimeoutSecs:               req.TimeoutSecs,
-		MaxConcurrency:            req.MaxConcurrency,
-		MaxConcurrencyPerKey:      req.MaxConcurrencyPerKey,
-		ExecutionWindowCron:       req.ExecutionWindowCron,
-		Timezone:                  req.Timezone,
-		RateLimitMax:              req.RateLimitMax,
-		RateLimitWindowSecs:       req.RateLimitWindowSecs,
-		DedupWindowSecs:           req.DedupWindowSecs,
-		RunTTLSecs:                req.RunTTLSecs,
-		RetryStrategy:             req.RetryStrategy,
-		RetryDelaysSecs:           req.RetryDelaysSecs,
-		RetryPolicy:               req.RetryPolicy,
-		RunTimeoutSecs:            req.RunTimeoutSecs,
-		RetryPriorityBoost:        req.RetryPriorityBoost,
-		EnvironmentID:             req.EnvironmentID,
-		DefaultRunMetadata:        req.DefaultRunMetadata,
-		ResultSchema:              req.ResultSchema,
-		CronOverlapPolicy:         domain.CronOverlapPolicy(req.CronOverlapPolicy),
-		DebounceWindowSecs:        req.DebounceWindowSecs,
-		BatchWindowSecs:           req.BatchWindowSecs,
-		BatchMaxSize:              req.BatchMaxSize,
-		ExecutionMode:             execMode,
-		Queue:                     normalizeJobQueueName(req.QueueName),
-		PoisonPillThreshold:       req.PoisonPillThreshold,
-		OnCompleteTriggerWorkflow: req.OnCompleteTriggerWorkflow,
-		OnCompleteTriggerJob:      req.OnCompleteTriggerJob,
-		OnCompletePayloadMapping:  req.OnCompletePayloadMapping,
-		OnFailureTriggerJob:       req.OnFailureTriggerJob,
-		OnFailureTriggerWorkflow:  req.OnFailureTriggerWorkflow,
-		OnFailurePayloadMapping:   req.OnFailurePayloadMapping,
-		Enabled:                   true,
-		VersionPolicy:             domain.VersionPolicyPin,
-		CreatedBy:                 actorFromContext(ctx),
-		UpdatedBy:                 actorFromContext(ctx),
-	}
-	if req.Enabled != nil {
-		job.Enabled = *req.Enabled
-	}
-
-	if req.VersionPolicy != "" {
-		job.VersionPolicy = domain.VersionPolicy(req.VersionPolicy)
-	}
+	job := newJobFromRequest(&req, actorFromContext(ctx))
+	job.ExecutionMode = execMode
+	job.EndpointSigningSecret = signingSecret
 
 	if err := s.requireChainEnvironment(ctx, withoutChainsInBatch(job, inBatch)); err != nil {
 		return nil, err
 	}
 	return job, nil
+}
+
+// newJobFromRequest is the job a create request describes, enabled and pinned to
+// its version unless the request says otherwise.
+func newJobFromRequest(req *CreateJobRequest, actor string) *domain.Job {
+	job := &domain.Job{
+		ProjectID:           req.ProjectID,
+		GroupID:             req.GroupID,
+		Name:                req.Name,
+		Slug:                req.Slug,
+		Description:         req.Description,
+		Cron:                req.Cron,
+		PayloadSchema:       req.PayloadSchema,
+		Tags:                req.Tags,
+		EndpointURL:         req.EndpointURL,
+		FallbackEndpointURL: req.FallbackEndpointURL,
+		Timezone:            req.Timezone,
+		EnvironmentID:       req.EnvironmentID,
+		DefaultRunMetadata:  req.DefaultRunMetadata,
+		ResultSchema:        req.ResultSchema,
+		CronOverlapPolicy:   domain.CronOverlapPolicy(req.CronOverlapPolicy),
+		Queue:               normalizeJobQueueName(req.QueueName),
+		Enabled:             true,
+		VersionPolicy:       domain.VersionPolicyPin,
+		CreatedBy:           actor,
+		UpdatedBy:           actor,
+	}
+	if req.Enabled != nil {
+		job.Enabled = *req.Enabled
+	}
+	if req.VersionPolicy != "" {
+		job.VersionPolicy = domain.VersionPolicy(req.VersionPolicy)
+	}
+	setNewJobLimits(job, req)
+	setNewJobRetries(job, req)
+	setNewJobChains(job, req)
+	return job
+}
+
+func setNewJobLimits(job *domain.Job, req *CreateJobRequest) {
+	job.MaxConcurrency = req.MaxConcurrency
+	job.MaxConcurrencyPerKey = req.MaxConcurrencyPerKey
+	job.ExecutionWindowCron = req.ExecutionWindowCron
+	job.RateLimitMax = req.RateLimitMax
+	job.RateLimitWindowSecs = req.RateLimitWindowSecs
+	job.DedupWindowSecs = req.DedupWindowSecs
+	job.DebounceWindowSecs = req.DebounceWindowSecs
+	job.BatchWindowSecs = req.BatchWindowSecs
+	job.BatchMaxSize = req.BatchMaxSize
+}
+
+func setNewJobRetries(job *domain.Job, req *CreateJobRequest) {
+	job.MaxAttempts = req.MaxAttempts
+	job.TimeoutSecs = req.TimeoutSecs
+	job.RetryStrategy = req.RetryStrategy
+	job.RetryDelaysSecs = req.RetryDelaysSecs
+	job.RetryPolicy = req.RetryPolicy
+	job.RunTimeoutSecs = req.RunTimeoutSecs
+	job.RetryPriorityBoost = req.RetryPriorityBoost
+	job.PoisonPillThreshold = req.PoisonPillThreshold
+	job.RunTTLSecs = req.RunTTLSecs
+}
+
+func setNewJobChains(job *domain.Job, req *CreateJobRequest) {
+	job.OnCompleteTriggerWorkflow = req.OnCompleteTriggerWorkflow
+	job.OnCompleteTriggerJob = req.OnCompleteTriggerJob
+	job.OnCompletePayloadMapping = req.OnCompletePayloadMapping
+	job.OnFailureTriggerJob = req.OnFailureTriggerJob
+	job.OnFailureTriggerWorkflow = req.OnFailureTriggerWorkflow
+	job.OnFailurePayloadMapping = req.OnFailurePayloadMapping
 }
 
 // storeJob admits and stores a new job and tells the analytics export about it.
@@ -242,6 +260,27 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 	if err := requireEnvironmentMatch(ctx, req.EnvironmentID); err != nil {
 		return huma.Error403Forbidden("environment_id does not match authenticated environment")
 	}
+	if err := s.checkCreateJobTarget(ctx, req); err != nil {
+		return err
+	}
+	s.applyCreateJobDefaults(req)
+	if req.TimeoutSecs > maxAttemptTimeoutSecs {
+		return huma.Error400BadRequest("timeout_secs must not exceed 86400 (24 hours)")
+	}
+	if err := validateCreateJobCronFields(req); err != nil {
+		return err
+	}
+	if err := s.checkProjectScheduleInterval(ctx, req.ProjectID, req.Cron); err != nil {
+		return err
+	}
+	if err := s.checkCreateJobPolicies(req); err != nil {
+		return huma.Error400BadRequest(err.Error())
+	}
+	return nil
+}
+
+// checkCreateJobTarget checks the names of a new job and the addresses it calls.
+func (s *Server) checkCreateJobTarget(ctx context.Context, req *CreateJobRequest) error {
 	if err := validateJobName(req.Name); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
@@ -258,48 +297,45 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 			return huma.Error400BadRequest("invalid fallback_endpoint_url: " + err.Error())
 		}
 	}
+	return nil
+}
+
+func (s *Server) applyCreateJobDefaults(req *CreateJobRequest) {
 	if req.MaxAttempts == 0 {
 		req.MaxAttempts = s.defaultJobMaxAttempts()
 	}
 	if req.TimeoutSecs == 0 {
 		req.TimeoutSecs = s.defaultJobTimeoutSecs()
 	}
-	if req.TimeoutSecs > maxAttemptTimeoutSecs {
-		return huma.Error400BadRequest("timeout_secs must not exceed 86400 (24 hours)")
-	}
 	if req.RetryPriorityBoost == 0 {
 		req.RetryPriorityBoost = 1
 	}
-	if err := validateCreateJobCronFields(req); err != nil {
-		return err
-	}
-	if err := s.checkProjectScheduleInterval(ctx, req.ProjectID, req.Cron); err != nil {
-		return err
-	}
+}
+
+// checkCreateJobPolicies checks the retry, tag, window and queue settings, in
+// that order.
+func (s *Server) checkCreateJobPolicies(req *CreateJobRequest) error {
 	if err := validateRetryConfig(req.RetryStrategy, req.RetryDelaysSecs); err != nil {
-		return huma.Error400BadRequest(err.Error())
+		return err
 	}
 	if err := validateJobRetryPolicy(req.RetryPolicy); err != nil {
-		return huma.Error400BadRequest(err.Error())
+		return err
 	}
 	if len(req.Tags) > 0 {
 		if err := validateTags(req.Tags); err != nil {
-			return huma.Error400BadRequest(err.Error())
+			return err
 		}
 	}
 	if err := checkTriggerWindowsExclusive(req.DebounceWindowSecs, req.BatchWindowSecs); err != nil {
-		return huma.Error400BadRequest(err.Error())
+		return err
 	}
 	if err := domain.ValidateTriggerWindows(req.DebounceWindowSecs, req.BatchWindowSecs); err != nil {
-		return huma.Error400BadRequest(err.Error())
+		return err
 	}
 	if err := s.validateWindowsAgainstRetention(req.RateLimitWindowSecs, req.DedupWindowSecs); err != nil {
-		return huma.Error400BadRequest(err.Error())
+		return err
 	}
-	if err := validateQueueName(req.QueueName); err != nil {
-		return huma.Error400BadRequest(err.Error())
-	}
-	return nil
+	return validateQueueName(req.QueueName)
 }
 
 // What a job gets when neither the request nor the configuration says.

@@ -23,35 +23,16 @@ type CreateJobDependencyOutput struct{ Body *domain.JobDependency }
 
 func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJobDependencyInput) (*CreateJobDependencyOutput, error) {
 	jobID := input.JobID
-	job, err := s.tenantJob(ctx, jobID)
+	job, err := s.callerJob(ctx, jobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 	req := input.Body
 	if req.DependsOnJobID == jobID {
 		return nil, huma.Error400BadRequest("job cannot depend on itself")
 	}
-	depJob, err := s.projectJob(ctx, req.DependsOnJobID)
-	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error400BadRequest("depends_on_job_id does not exist")
-		}
-		return nil, internalError("failed to get dependency job", err)
-	}
-	if depJob.ProjectID != job.ProjectID {
-		return nil, huma.Error400BadRequest("dependency jobs must belong to the same project")
-	}
-	if err := requireEnvironmentMatch(ctx, depJob.EnvironmentID); err != nil {
-		return nil, huma.Error400BadRequest("dependency job does not belong to the authenticated environment")
+	if err := s.checkDependencyJob(ctx, req.DependsOnJobID, job.ProjectID); err != nil {
+		return nil, err
 	}
 	condition := req.Condition
 	if condition == "" {
@@ -75,6 +56,25 @@ func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJob
 		"condition":         condition,
 	})
 	return &CreateJobDependencyOutput{Body: dep}, nil
+}
+
+// checkDependencyJob refuses a dependency on a job outside the project or the
+// caller's environment.
+func (s *Server) checkDependencyJob(ctx context.Context, dependsOnJobID, projectID string) error {
+	depJob, err := s.projectJob(ctx, dependsOnJobID)
+	if err != nil {
+		if errors.Is(err, store.ErrJobNotFound) {
+			return huma.Error400BadRequest("depends_on_job_id does not exist")
+		}
+		return internalError("failed to get dependency job", err)
+	}
+	if depJob.ProjectID != projectID {
+		return huma.Error400BadRequest("dependency jobs must belong to the same project")
+	}
+	if err := requireEnvironmentMatch(ctx, depJob.EnvironmentID); err != nil {
+		return huma.Error400BadRequest("dependency job does not belong to the authenticated environment")
+	}
+	return nil
 }
 
 type ListJobDependenciesInput struct {

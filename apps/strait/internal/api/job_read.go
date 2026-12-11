@@ -75,23 +75,8 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 		return nil, err
 	}
 
-	// Slug lookup: return a single-item list when ?slug= is provided.
 	if input.Slug != "" {
-		emptyPage := func() *ListJobsOutput {
-			return &ListJobsOutput{Body: paginatedResult([]domain.Job{}, limit, func(j domain.Job) string {
-				return rowCursor(j.CreatedAt, j.ID)
-			})}
-		}
-		job, jobErr := s.store.GetJobBySlug(ctx, scope, input.Slug)
-		if jobErr != nil {
-			if errors.Is(jobErr, store.ErrJobNotFound) {
-				return emptyPage(), nil
-			}
-			return nil, internalError("failed to look up job by slug", jobErr)
-		}
-		return &ListJobsOutput{Body: paginatedResult([]domain.Job{*job}, limit, func(j domain.Job) string {
-			return rowCursor(j.CreatedAt, j.ID)
-		})}, nil
+		return s.listJobsBySlug(ctx, scope, input.Slug, limit)
 	}
 
 	var (
@@ -110,4 +95,39 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 	return &ListJobsOutput{Body: paginatedResult(jobs, limit, func(j domain.Job) string {
 		return rowCursor(j.CreatedAt, j.ID)
 	})}, nil
+}
+
+// listJobsBySlug answers ?slug= with a page of one job, or none.
+func (s *Server) listJobsBySlug(ctx context.Context, scope store.TenantScope, slug string, limit int) (*ListJobsOutput, error) {
+	found := []domain.Job{}
+	job, err := s.store.GetJobBySlug(ctx, scope, slug)
+	switch {
+	case errors.Is(err, store.ErrJobNotFound):
+	case err != nil:
+		return nil, internalError("failed to look up job by slug", err)
+	default:
+		found = append(found, *job)
+	}
+	return &ListJobsOutput{Body: paginatedResult(found, limit, func(j domain.Job) string {
+		return rowCursor(j.CreatedAt, j.ID)
+	})}, nil
+}
+
+// callerJob reads a job the caller can reach: one of its project and
+// environment.
+func (s *Server) callerJob(ctx context.Context, jobID string) (*domain.Job, error) {
+	job, err := s.tenantJob(ctx, jobID)
+	if err != nil {
+		if errors.Is(err, store.ErrJobNotFound) {
+			return nil, huma.Error404NotFound("job not found")
+		}
+		return nil, internalError("failed to get job", err)
+	}
+	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
+		return nil, huma.Error404NotFound("job not found")
+	}
+	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
+		return nil, huma.Error404NotFound("job not found")
+	}
+	return job, nil
 }
