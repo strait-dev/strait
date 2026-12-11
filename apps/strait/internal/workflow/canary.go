@@ -9,21 +9,6 @@ import (
 	"strait/internal/domain"
 )
 
-// CanaryDeployment represents an active canary deployment between workflow versions.
-type CanaryDeployment struct {
-	ID                string             `json:"id"`
-	WorkflowID        string             `json:"workflow_id"`
-	ProjectID         string             `json:"project_id"`
-	SourceVersion     int                `json:"source_version"`
-	TargetVersion     int                `json:"target_version"`
-	TrafficPct        int                `json:"traffic_pct"`
-	Status            CanaryStatus       `json:"status"`
-	AutoPromoteConfig *AutoPromoteConfig `json:"auto_promote_config,omitempty"`
-	CreatedAt         time.Time          `json:"created_at"`
-	UpdatedAt         time.Time          `json:"updated_at"`
-	CompletedAt       *time.Time         `json:"completed_at,omitempty"`
-}
-
 // CanaryStatus represents the current state of a canary deployment.
 type CanaryStatus = domain.CanaryStatus
 
@@ -65,8 +50,8 @@ func newCanaryRouterWithRandFn(fn func() float64) *CanaryRouter {
 // ResolveVersion determines the workflow version to use for a new run.
 // Returns the target version if the random roll falls within the traffic
 // percentage, otherwise returns the source version.
-func (r *CanaryRouter) ResolveVersion(canary *CanaryDeployment) int {
-	if canary == nil || canary.Status != CanaryActive {
+func (r *CanaryRouter) ResolveVersion(canary *domain.CanaryDeployment) int {
+	if canary == nil || CanaryStatus(canary.Status) != CanaryActive {
 		return 0 // no active canary, use latest
 	}
 

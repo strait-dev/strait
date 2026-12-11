@@ -591,14 +591,7 @@ func (e *WorkflowEngine) applyCanaryRouting(ctx context.Context, wf *domain.Work
 	// A canary that routes without being active is a rolled back one.
 	resolved := canary.SourceVersion
 	if CanaryStatus(canary.Status) == CanaryActive {
-		resolved = NewCanaryRouter().ResolveVersion(&CanaryDeployment{
-			WorkflowID:    canary.WorkflowID,
-			ProjectID:     canary.ProjectID,
-			SourceVersion: canary.SourceVersion,
-			TargetVersion: canary.TargetVersion,
-			TrafficPct:    canary.TrafficPct,
-			Status:        CanaryActive,
-		})
+		resolved = NewCanaryRouter().ResolveVersion(canary)
 	}
 	if resolved == 0 || resolved == wf.Version {
 		return nil
