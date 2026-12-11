@@ -187,8 +187,7 @@ func isTypeScriptInput(path string) bool {
 }
 
 func isDocsInput(path string) bool {
-	return under("apps/docs/", "apps/strait/docs/")(path) || base(path) == "README.md" ||
-		oneOf(path, "AGENTS.md", "CLAUDE.md", "ARCHITECTURE.md", "GLOSSARY.md")
+	return strings.HasSuffix(path, ".md") || under("apps/docs/", "apps/strait/docs/")(path)
 }
 
 func base(path string) string { return path[strings.LastIndex(path, "/")+1:] }

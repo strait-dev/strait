@@ -290,7 +290,7 @@ func TestAPullRequestTestsTheChangedPackagesAndTheirImporters(t *testing.T) {
 		},
 		"a markdown file": {
 			[]string{"apps/strait/internal/api/README.md"},
-			[]string{"strait/internal/docscheck"},
+			[]string{},
 		},
 		"a dashboard file": {[]string{"apps/app/a.ts"}, []string{}},
 		"go.mod":           {[]string{"apps/strait/go.mod"}, g.tested()},

@@ -120,19 +120,20 @@ func integrationPackages(plain, integration []goPackage) []string {
 }
 
 // readers are the packages whose tests read files outside the module, by what
-// they read.
+// they read. Markdown starts no Go job, so no entry here is for a .md file: the
+// docs checks of the static job cover it.
 var readers = []struct {
 	match    func(string) bool
 	packages []string
 }{
 	{isComposeInput, []string{"strait/cmd/strait", "strait/internal/config", "strait/internal/events"}},
 	{func(p string) bool { return oneOf(p, ".env.example") }, []string{"strait/internal/config", "strait/cmd/strait"}},
-	{under("apps/docs/"), []string{"strait/internal/api", "strait/internal/webhook"}},
+	{under("apps/docs/examples/"), []string{"strait/internal/api"}},
+	{func(p string) bool { return oneOf(p, "apps/docs/concepts/webhooks.mdx") }, []string{"strait/internal/webhook"}},
 	{under(".github/"), []string{
 		"strait/cmd/ciplan", "strait/cmd/testtimings", "strait/internal/api", "strait/internal/docscheck",
 	}},
 	{under(moduleRoot+"/test/loadtest/", moduleRoot+"/scripts/"), []string{"strait/cmd/ciplan"}},
-	{func(p string) bool { return strings.HasSuffix(p, ".md") }, []string{"strait/internal/docscheck"}},
 	{
 		func(p string) bool { return oneOf(p, moduleRoot+"/.golangci.yml") },
 		[]string{"strait/internal/depguardcheck", "strait/internal/httputil"},
@@ -153,6 +154,10 @@ func (g graph) affected(changed []string) []string {
 	hit := make(map[string]bool)
 	extra := make(map[string]bool)
 	for _, file := range changed {
+		// Documentation, as opposed to a markdown file a test loads.
+		if strings.HasSuffix(file, ".md") && !strings.Contains(file, "/testdata/") {
+			continue
+		}
 		for _, r := range readers {
 			if r.match(file) {
 				for _, name := range r.packages {
@@ -161,7 +166,7 @@ func (g graph) affected(changed []string) []string {
 			}
 		}
 		rel, inModule := strings.CutPrefix(file, moduleRoot+"/")
-		if !inModule || strings.HasSuffix(rel, ".md") {
+		if !inModule {
 			continue
 		}
 		if rel == "go.mod" || rel == "go.sum" {

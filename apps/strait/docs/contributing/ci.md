@@ -45,7 +45,7 @@ with warm caches. A pull request skips the ones whose files it does not touch.
 | `static checks` | gitleaks, commitlint | anything |
 | | actionlint, zizmor | `.github/` |
 | | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, OpenAPI parity, buf lint, nilaway, `coveragecheck` | Go inputs: `apps/strait`, `packages/configs`, compose and env files |
-| | docs lint, README check | docs, READMEs, `AGENTS.md`, `CLAUDE.md`, or Go inputs |
+| | docs lint, README check | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |
 | | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
 | | `docker compose config` | compose files and their env examples |
 | `golangci-lint` | the whole module, then the packages the `crash` tag changes | Go inputs |
@@ -53,7 +53,9 @@ with warm caches. A pull request skips the ones whose files it does not touch.
 | `security` | govulncheck, gosec, license check | Go inputs |
 | `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
 
-A change under `.github/` runs all of them. Markdown alone starts no Go job. The checks of
+A change under `.github/` runs all of them. Markdown (`.md` and `.mdx`) alone starts no Go job,
+and the docs checks read it. The exceptions are the files of `apps/docs` a Go test loads, which run
+that package in `changed packages`: `concepts/webhooks.mdx`. The checks of
 `static checks` and `security` run at once
 ([`parallel.sh`](../../../../.github/scripts/parallel.sh)), each in its own log group, and the job
 fails after all of them have reported.
