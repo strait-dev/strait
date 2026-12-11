@@ -982,7 +982,7 @@ func giveDiskBack(ctx context.Context, postgres string) error {
 			return err
 		}
 		if _, err := dockerOutput(ctx, "run", "--rm", "--privileged", "--volumes-from", postgres,
-			"postgres:19-alpine", "sh", "-c",
+			"postgres:19.0-alpine", "sh", "-c",
 			"mount -o loop "+chaosDiskImage+" /mnt && rm -f /mnt/chaos-fill.* && umount /mnt"); err != nil {
 			return err
 		}

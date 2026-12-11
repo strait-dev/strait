@@ -184,7 +184,7 @@ endef
 
 loadtest-chaos-stack-up:
 	docker network inspect $(CHAOS_NETWORK) >/dev/null 2>&1 || docker network create $(CHAOS_NETWORK)
-	docker run --rm -v $(CHAOS_DISK_VOLUME):/chaos-disk postgres:19-alpine \
+	docker run --rm -v $(CHAOS_DISK_VOLUME):/chaos-disk postgres:19.0-alpine \
 		sh -c 'apk add --no-cache -q e2fsprogs && truncate -s $(CHAOS_DISK_SIZE) /chaos-disk/postgres.ext4 && \
 		mkfs.ext4 -q -F -m 0 -i 262144 -E lazy_itable_init=0,lazy_journal_init=0 /chaos-disk/postgres.ext4'
 	docker run -d --name strait-postgres --network $(CHAOS_NETWORK) --network-alias postgres -p 15432:5432 \
@@ -192,9 +192,9 @@ loadtest-chaos-stack-up:
 		-e POSTGRES_USER=strait -e POSTGRES_PASSWORD=strait -e POSTGRES_DB=strait \
 		-v $(CURDIR)/../../packages/configs/postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro \
 		-v $(CHAOS_DISK_VOLUME):/chaos-disk --entrypoint sh \
-		postgres:19-alpine -c 'mount -o loop /chaos-disk/postgres.ext4 /var/lib/postgresql && \
+		postgres:19.0-alpine -c 'mount -o loop /chaos-disk/postgres.ext4 /var/lib/postgresql && \
 		exec docker-entrypoint.sh postgres -c max_connections=100 -c shared_buffers=256MB'
-	docker run -d --name strait-redis --network $(CHAOS_NETWORK) --network-alias redis -p 16379:6379 redis:8-alpine
+	docker run -d --name strait-redis --network $(CHAOS_NETWORK) --network-alias redis -p 16379:6379 redis:8.12.2-alpine
 	CGO_ENABLED=0 go build -o $(CHAOS_STRAIT_BIN) ./cmd/strait
 	$(call wait_until,postgres,90,docker exec strait-postgres pg_isready -U strait -d strait -h 127.0.0.1 >/dev/null 2>&1)
 	DATABASE_URL="postgres://strait:strait@localhost:15432/strait?sslmode=disable" STRAIT_ENV=development \
@@ -227,7 +227,7 @@ loadtest-all: loadtest-quick loadtest-throughput loadtest-concurrency
 
 loadtest-flush:
 	@echo "Flushing queued and running load test runs..."
-	@docker exec $$(docker ps -q --filter "ancestor=postgres:19-alpine" | head -1) psql -U strait -d strait -c "DELETE FROM job_runs WHERE status IN ('queued', 'running') AND project_id = 'cab3c4ba-e78d-79e8-a699-16c59ce34f4b';"
+	@docker exec $$(docker ps -q --filter "ancestor=postgres:19.0-alpine" | head -1) psql -U strait -d strait -c "DELETE FROM job_runs WHERE status IN ('queued', 'running') AND project_id = 'cab3c4ba-e78d-79e8-a699-16c59ce34f4b';"
 	@echo "Done. Queue is clear."
 
 loadtest-report:

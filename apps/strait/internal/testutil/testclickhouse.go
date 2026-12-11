@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	testClickHouseImage = "clickhouse/clickhouse-server:25.8-alpine"
+	testClickHouseImage = "clickhouse/clickhouse-server:26.11.16.15-alpine"
 	// TestClickHouseDatabase is the database a TestClickHouse is created with.
 	TestClickHouseDatabase = "strait"
 )

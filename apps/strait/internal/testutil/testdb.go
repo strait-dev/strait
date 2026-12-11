@@ -39,12 +39,9 @@ type TestDB struct {
 	cleanup   func(context.Context) error
 }
 
-// The images of the shared test containers. PostgresImage is the one
+// PostgresImage is the container image test databases run on: the one
 // PostgreSQL release Strait supports.
-const (
-	PostgresImage = "postgres:19-alpine"
-	redisImage    = "redis:8-alpine"
-)
+const PostgresImage = "postgres:19.0-alpine"
 
 // testPostgresSettings are the server settings of test databases, in the order
 // they are passed. Tests run on the settings production runs on (see
@@ -514,7 +511,7 @@ func sharedContainerConfigVersion(kind string) string {
 		// another release.
 		return PostgresImage + "-" + strings.Join(PostgresCommand(), " ") + "-template-v3"
 	case "redis":
-		return redisImage + "-db4096-v2"
+		return RedisImage + "-db4096-v2"
 	default:
 		return "default-v2"
 	}

@@ -699,7 +699,7 @@ async function ensurePostgres(isListening = false) {
         "POSTGRES_DB=strait",
         "-p",
         "15432:5432",
-        "postgres:19-alpine",
+        "postgres:19.0-alpine",
       ],
       { timeoutMs: 60_000 }
     );
@@ -720,7 +720,7 @@ async function ensureRedis(isListening = false) {
     console.log(`Creating Redis container ${name}`);
     await run(
       "docker",
-      ["run", "-d", "--name", name, "-p", "16379:6379", "redis:8-alpine"],
+      ["run", "-d", "--name", name, "-p", "16379:6379", "redis:8.12.2-alpine"],
       { timeoutMs: 60_000 }
     );
   }

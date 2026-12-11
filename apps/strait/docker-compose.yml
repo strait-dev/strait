@@ -33,7 +33,7 @@ services:
   postgres-debug:
     profiles: ["debug"]
     container_name: strait-postgres-debug
-    image: adminer:4
+    image: adminer:6.3.2
     restart: unless-stopped
     ports:
       - "18080:8080"
@@ -44,7 +44,7 @@ services:
   redis-debug:
     profiles: ["debug"]
     container_name: strait-redis-debug
-    image: redis/redisinsight:latest
+    image: redis/redisinsight:3.10.2
     restart: unless-stopped
     ports:
       - "15540:5540"

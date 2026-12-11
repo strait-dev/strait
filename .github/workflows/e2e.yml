@@ -23,7 +23,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:19-alpine
+        image: postgres:19.0-alpine
         env:
           POSTGRES_USER: strait
           POSTGRES_PASSWORD: strait
@@ -37,7 +37,7 @@ jobs:
           --health-retries 5
 
       redis:
-        image: redis:8-alpine
+        image: redis:8.12.2-alpine
         ports:
           - 6379:6379
         options: >-

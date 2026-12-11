@@ -16,6 +16,9 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
+// RedisImage is the container image test Redis servers run on.
+const RedisImage = "redis:8.12.2-alpine"
+
 // TestRedis wraps a testcontainers Redis instance for integration tests.
 type TestRedis struct {
 	Client    *redis.Client
@@ -79,7 +82,7 @@ func SetupSharedTestRedis(ctx context.Context, namespace string) (*TestRedis, er
 func SetupFreshTestRedis(ctx context.Context) (*TestRedis, error) {
 	defer testTiming("SetupFreshTestRedis")()
 
-	container, err := tcredis.Run(ctx, redisImage,
+	container, err := tcredis.Run(ctx, RedisImage,
 		testcontainers.WithWaitStrategy(
 			wait.ForListeningPort("6379/tcp").
 				SkipInternalCheck().
@@ -135,7 +138,7 @@ func getSharedRedis(ctx context.Context) (*sharedRedis, error) {
 		return nil, err
 	}
 
-	container, err := tcredis.Run(ctx, redisImage,
+	container, err := tcredis.Run(ctx, RedisImage,
 		testcontainers.WithCmdArgs("--databases", "4096"),
 		testcontainers.WithWaitStrategy(
 			wait.ForListeningPort("6379/tcp").

@@ -107,7 +107,7 @@ jobs:
             -e POSTGRES_USER=strait \
             -e POSTGRES_PASSWORD=strait \
             -e POSTGRES_DB=strait \
-            postgres:19-alpine
+            postgres:19.0-alpine
 
           for i in $(seq 1 30); do
             if docker exec strait-app-ci-postgres pg_isready -U strait -d strait >/dev/null 2>&1; then

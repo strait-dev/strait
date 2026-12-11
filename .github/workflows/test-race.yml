@@ -100,8 +100,8 @@ jobs:
 
       - name: Pull Docker images
         run: |
-          docker pull postgres:19-alpine
-          docker pull redis:8-alpine
+          docker pull postgres:19.0-alpine
+          docker pull redis:8.12.2-alpine
 
       - name: Run integration tests with race detector
         working-directory: apps/strait

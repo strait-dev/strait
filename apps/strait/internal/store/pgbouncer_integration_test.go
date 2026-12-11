@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	pgbouncerImage    = "edoburu/pgbouncer:v1.24.1-p1"
+	pgbouncerImage    = "edoburu/pgbouncer:v1.26.1-p0"
 	pgbouncerRole     = "pgb_probe"
 	pgbouncerPassword = "pgb-probe-password"
 )

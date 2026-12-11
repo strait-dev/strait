@@ -20,7 +20,7 @@ func TestComposeRuntimeContract(t *testing.T) {
 		"REDIS_URL: redis://redis:6379",
 		"ENCRYPTION_KEY: ${ENCRYPTION_KEY:-",
 		"redis:",
-		"image: redis:8-alpine",
+		"image: redis:8.12.2-alpine",
 		"test: [\"CMD\", \"redis-cli\", \"ping\"]",
 		"condition: service_completed_successfully",
 	} {

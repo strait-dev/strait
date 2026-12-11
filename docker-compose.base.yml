@@ -33,7 +33,7 @@ services:
   postgres:
     profiles: ["core"]
     container_name: strait-postgres
-    image: postgres:19-alpine
+    image: postgres:19.0-alpine
     restart: unless-stopped
     shm_size: 256mb
     environment:
@@ -88,7 +88,7 @@ services:
   redis:
     profiles: ["core"]
     container_name: strait-redis
-    image: redis:8-alpine
+    image: redis:8.12.2-alpine
     restart: unless-stopped
     command:
       - redis-server
@@ -161,7 +161,7 @@ services:
   prometheus:
     profiles: ["observability"]
     container_name: strait-prometheus
-    image: prom/prometheus:v3.5.0
+    image: prom/prometheus:v3.16.0
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
     command:

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IMAGE="${GRAFANA_IMAGE:-grafana/grafana:12.1.1}"
+IMAGE="${GRAFANA_IMAGE:-grafana/grafana:13.4.0}"
 PORT="${GRAFANA_PORT:-13000}"
 CONTAINER="strait-grafana-smoke-${PORT}"
 PROM_URL="${PROMETHEUS_URL:-http://prometheus:9090}"

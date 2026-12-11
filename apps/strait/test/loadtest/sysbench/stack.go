@@ -24,8 +24,8 @@ import (
 const (
 	postgresName  = "sysbench-postgres"
 	redisName     = "sysbench-redis"
-	postgresImage = "postgres:18-alpine"
-	redisImage    = "redis:8-alpine"
+	postgresImage = "postgres:19.0-alpine"
+	redisImage    = "redis:8.12.2-alpine"
 	postgresPort  = 55432
 	redisPort     = 56379
 	// statementMarker tags the harness's own queries so the statement count
