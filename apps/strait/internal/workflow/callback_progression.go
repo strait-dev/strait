@@ -575,47 +575,40 @@ func isPendingOrWaitingStepStatus(status domain.StepRunStatus) bool {
 	}
 }
 
+// ResumeWorkflowRun puts a paused run back to running, requeues the job runs the
+// pause stopped and starts the steps that became ready, in one transaction.
 func (s *StepCallback) ResumeWorkflowRun(ctx context.Context, workflowRunID string) error {
-	wfRun, err := s.store.GetWorkflowRun(ctx, workflowRunID)
-	if err != nil {
-		return fmt.Errorf("get workflow run: %w", err)
-	}
-	if wfRun == nil {
-		return fmt.Errorf("workflow run not found: %s", workflowRunID)
-	}
-	if wfRun.Status != domain.WfStatusPaused {
-		return fmt.Errorf("%w: %s", domain.ErrWorkflowRunNotPaused, workflowRunID)
-	}
-
-	if err := s.setWorkflowRunStatus(ctx, wfRun.ProjectID, wfRun.ID, domain.WfStatusPaused, domain.WfStatusRunning, nil); err != nil {
-		return fmt.Errorf("resume workflow run: %w", err)
-	}
-
-	wfRun.Status = domain.WfStatusRunning
-
-	// Re-enqueue job runs that were paused (containers stopped).
-	requeueCount, requeueErr := s.requeuePausedJobRuns(ctx, workflowRunID)
-	if requeueErr != nil {
-		return fmt.Errorf("requeue paused job runs: %w", requeueErr)
-	}
-	if requeueCount > 0 {
-		s.logger.Info("requeued paused job runs on resume",
-			"workflow_run_id", workflowRunID, "count", requeueCount)
-	}
-
-	return s.inRunTransition(ctx, workflowRunID, func(ctx context.Context, s *StepCallback) error {
+	var requeued int64
+	err := s.inRunTransition(ctx, workflowRunID, func(ctx context.Context, s *StepCallback) error {
 		wc, err := s.loadWfCtx(ctx, workflowRunID)
 		if err != nil {
 			return fmt.Errorf("load workflow context: %w", err)
 		}
-		if workflowProgressionShouldStop(wc.run.Status) {
-			return nil
+		if wc.run.Status != domain.WfStatusPaused {
+			return fmt.Errorf("%w: %s", domain.ErrWorkflowRunNotPaused, workflowRunID)
+		}
+		if err := s.setWorkflowRunStatus(ctx, wc.run.ProjectID, wc.run.ID, domain.WfStatusPaused, domain.WfStatusRunning, nil); err != nil {
+			return fmt.Errorf("resume workflow run: %w", err)
+		}
+		wc.run.Status = domain.WfStatusRunning
+
+		// The job runs the pause stopped go back on the queue.
+		if requeued, err = s.requeuePausedJobRuns(ctx, workflowRunID); err != nil {
+			return fmt.Errorf("requeue paused job runs: %w", err)
 		}
 		if err := s.startAllReady(ctx, wc); err != nil {
 			return fmt.Errorf("schedule runnable steps: %w", err)
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if requeued > 0 {
+		s.logger.Info("requeued paused job runs on resume",
+			"workflow_run_id", workflowRunID, "count", requeued)
+	}
+	return nil
 }
 
 // ReconcileWorkflowRun repairs a running pipeline run that has nothing to move

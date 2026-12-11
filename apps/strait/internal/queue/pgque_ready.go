@@ -602,12 +602,25 @@ func (q *PgQueQueue) RequeuePausedJobRuns(ctx context.Context, workflowRunID str
 		return 0, nil
 	}
 	return q.releaseInTx(ctx, "requeue paused job runs", func(tx store.DBTX) (int, error) {
-		runs, err := store.RequeuePausedRuns(ctx, tx, workflowRunID)
-		if err != nil || len(runs) == 0 {
-			return 0, err
-		}
-		return len(runs), q.sendReadyEvents(ctx, tx, runs)
+		return q.requeuePausedRuns(ctx, tx, workflowRunID)
 	})
+}
+
+// RequeuePausedJobRunsInTx is RequeuePausedJobRuns on a transaction the caller holds.
+func (q *PgQueQueue) RequeuePausedJobRunsInTx(ctx context.Context, tx store.DBTX, workflowRunID string) (int64, error) {
+	count, err := q.requeuePausedRuns(ctx, tx, workflowRunID)
+	if err != nil {
+		return 0, fmt.Errorf("pgque requeue paused job runs: %w", err)
+	}
+	return int64(count), nil
+}
+
+func (q *PgQueQueue) requeuePausedRuns(ctx context.Context, tx store.DBTX, workflowRunID string) (int, error) {
+	runs, err := store.RequeuePausedRuns(ctx, tx, workflowRunID)
+	if err != nil || len(runs) == 0 {
+		return 0, err
+	}
+	return len(runs), q.sendReadyEvents(ctx, tx, runs)
 }
 
 // releaseAsLeader is releaseInTx for a background loop: while another process

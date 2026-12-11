@@ -39,7 +39,8 @@ Facts a caller must know:
 - `TimerDriver` and `ListenForJobDependencies` need a PostgreSQL URL that does not go through a
   transaction-mode pooler (`DATABASE_DIRECT_URL`).
 - The queue given to the engine creates job runs inside the step's transaction when it implements
-  `EnqueueInTx` and `EnqueueThrottledBatchInTx`; `queue.PgQueQueue` does.
+  `EnqueueInTx`, `EnqueueThrottledBatchInTx` and `RequeuePausedJobRunsInTx`; `queue.PgQueQueue` does. A
+  resume and a retry are one transaction each, with the job runs they create or requeue in it.
 
 ## Hides
 

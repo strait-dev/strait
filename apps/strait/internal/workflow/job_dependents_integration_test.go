@@ -60,13 +60,6 @@ func (s *dependentsStack) queriesFor(t *testing.T, run *domain.JobRun) int64 {
 	return s.counter.Count()
 }
 
-func (s *dependentsStack) runState(t *testing.T, runID string) domain.RunStateName {
-	t.Helper()
-	run, err := s.queries.GetRun(context.Background(), runID)
-	require.NoError(t, err)
-	return run.Status
-}
-
 func TestJobDependentsCache(t *testing.T) {
 	ctx := context.Background()
 

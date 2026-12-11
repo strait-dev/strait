@@ -80,10 +80,11 @@ func (s *StepCallback) prepareLeases(ctx context.Context, runs ...*domain.JobRun
 	preparer.PrepareLeasesFor(ctx, ends)
 }
 
-// txRunQueue creates job runs on a transaction the caller holds.
+// txRunQueue creates and requeues job runs on a transaction the caller holds.
 type txRunQueue interface {
 	EnqueueInTx(ctx context.Context, tx storepkg.DBTX, run *domain.JobRun) error
 	EnqueueThrottledBatchInTx(ctx context.Context, tx storepkg.DBTX, runs []*domain.JobRun) error
+	RequeuePausedJobRunsInTx(ctx context.Context, tx storepkg.DBTX, workflowRunID string) (int64, error)
 }
 
 // boundQueue is the engine's queue inside a transition.
@@ -104,6 +105,10 @@ func (b boundQueue) EnqueueStarting(ctx context.Context, run *domain.JobRun, sta
 
 func (b boundQueue) EnqueueRuns(ctx context.Context, runs []*domain.JobRun) error {
 	return b.queue.EnqueueThrottledBatchInTx(queue.DeferRouteSetup(ctx), b.tx, runs)
+}
+
+func (b boundQueue) RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {
+	return b.queue.RequeuePausedJobRunsInTx(queue.DeferRouteSetup(ctx), b.tx, workflowRunID)
 }
 
 // effects are what a transition does once it has committed.

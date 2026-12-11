@@ -4001,11 +4001,7 @@ func TestStepCallback_ResumeWorkflowRun(t *testing.T) {
 		}
 		cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 		err := cb.ResumeWorkflowRun(context.Background(), "wr-1")
-		require.Error(t,
-			err)
-		assert.Contains(
-			t, err.Error(), "get workflow run",
-		)
+		require.ErrorContains(t, err, "db down")
 	})
 
 	t.Run("update_workflow_run_status_error", func(t *testing.T) {

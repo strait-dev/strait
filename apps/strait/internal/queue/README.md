@@ -31,7 +31,8 @@ The API, the worker, the scheduler, the workflow engine and `cmd/strait` call it
 - **Loops the caller runs:** `RunTicker` (ticks, redelivery of returned events, table rotation),
   `ActivateDueRuns` (due delayed runs, retries, snoozes), `ReconcileReadyRuns` (queued runs whose ready
   event is gone), `ReleaseParkedRuns` and `ReleaseGatedRuns` (parked runs that have room),
-  `RequeuePausedJobRuns`, `HealthSampler.Run`, and the `QueueNotifier` that turns a wake into a poll.
+  `RequeuePausedJobRuns` (`RequeuePausedJobRunsInTx` on a transaction the caller holds),
+  `HealthSampler.Run`, and the `QueueNotifier` that turns a wake into a poll.
 - **Errors:** `ErrEnqueueThrottled` (`AsThrottled`), `ErrEnqueueTerminal` (`AsTerminalEnqueue`),
   `ErrCircuitOpen` (the `DBCircuit` a poller wraps its claim in), `ErrOutboxJobNotFound`.
 
