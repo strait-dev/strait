@@ -36,8 +36,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # GitHub runs 20 jobs at once and, in practice, starts them in this order. A full
-# run has 25 after the plan, so the long suites come first, and the four fast
-# checks and one integration shard are the ones that wait for a runner.
+# run has 23 after the plan, so the long suites come first, and three of the four
+# fast checks are the ones that wait for a runner.
 
 jobs:
   plan:

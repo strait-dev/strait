@@ -104,7 +104,7 @@ golangci-lint run --timeout=10m ./...
 
 CI runs fast checks on every pull request. A label adds a slow suite, which runs again on each push
 while the label stays: `ci:test` (unit under the race detector), `ci:integration`, `ci:e2e`,
-`ci:crash` (200 kills), `ci:load`, `ci:full` (all of them, integration race, and fuzzing). A run
+`ci:crash` (200 kills), `ci:load`, `ci:full` (all of them, with integration under the race detector, and fuzzing). A run
 starts at most 30 jobs, 8 for a pull request with no label: put new work in an existing job. Branch
 protection has to require only `ci-gate`, a GitHub setting the repository cannot show. A phase exit
 runs the `Crash` workflow by hand, which defaults to 1,000 kills, and `Chaos`. Details:

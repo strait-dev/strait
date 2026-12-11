@@ -13,7 +13,7 @@ moving parts, and the higher layers run less often in CI.
 |---|---|---|---|
 | unit | logic with no Postgres or Redis | none: `go test ./...` | changed packages on every pull request, all of them under the race detector with `ci:test` |
 | fuzz | parsers and validators under hostile input | none: `Fuzz*` targets | seeds with unit; 30 s each with `ci:full` |
-| integration | SQL, locks, the queue, pub/sub on real Postgres 19 and Redis 8 | `integration`: `go test -tags integration ./...` | `ci:integration`; with the race detector too under `ci:full` |
+| integration | SQL, locks, the queue, pub/sub on real Postgres 19 and Redis 8 | `integration`: `go test -tags integration ./...` | `ci:integration`; under the race detector instead with `ci:full` |
 | crash | no run lost, stuck, or repeated when a process dies | `crash`: `go test -tags crash ./internal/crash/...` | `ci:crash`, see below |
 | e2e | a flow across the API server, queue, and worker in one process | `integration`: `./internal/e2e/...` | with integration |
 | load | throughput, latency, timer wake, and soak limits | `loadtest`, see [Load tests](#load-tests) | `ci:load`; Chaos by hand |

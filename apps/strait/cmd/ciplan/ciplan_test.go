@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -130,7 +132,7 @@ func TestLabelsAddSuites(t *testing.T) {
 		"ci:e2e":         {"e2e"},
 		"ci:crash":       {"crash"},
 		"ci:load":        {"load"},
-		"ci:full":        suiteJobs,
+		"ci:full":        slices.DeleteFunc(slices.Clone(suiteJobs), func(j string) bool { return j == "integration" }),
 	} {
 		t.Run("TOOL-080 "+label, func(t *testing.T) {
 			t.Parallel()
@@ -173,7 +175,7 @@ func TestTheReleasePullRequest(t *testing.T) {
 		s := choose(pullRequest(t, head, false), []string{"CHANGELOG.md"}, true, true)
 		assert.Empty(t, s.Blocked)
 		for job, runs := range s.Run {
-			assert.Equal(t, job != "cache" && job != "go-changed", runs, job)
+			assert.Equal(t, job != "cache" && job != "go-changed" && job != "integration", runs, job)
 		}
 		for check, runs := range s.Checks {
 			assert.True(t, runs, check)
@@ -526,5 +528,40 @@ func TestAReleasePullRequestBehindItsBaseIsBlocked(t *testing.T) {
 		assert.Contains(t, plan, `merge_tree="$(git rev-parse 'HEAD^{tree}')"`)
 		assert.Contains(t, plan, `head_tree="$(git rev-parse 'HEAD^2^{tree}')"`)
 		assert.Contains(t, plan, `args+=(-merge-tree "$merge_tree" -head-tree "$head_tree")`)
+	})
+}
+
+func TestAFullRunRunsTheIntegrationSuiteOnce(t *testing.T) {
+	t.Parallel()
+
+	for name, e := range map[string]Event{
+		"the release pull request":   pullRequest(t, "release-please--branches--master", false),
+		"ci:full":                    pullRequest(t, "feature", false, "ci:full"),
+		"ci:full and ci:integration": pullRequest(t, "feature", false, "ci:full", "ci:integration"),
+		"a manual full run":          event(t, "workflow_dispatch", `{"inputs":{"suite":"full"}}`),
+	} {
+		t.Run("TOOL-166 "+name+" runs it under the race detector alone", func(t *testing.T) {
+			t.Parallel()
+			s := choose(e, nil, false, false)
+			assert.True(t, s.Run["integration-race"])
+			assert.False(t, s.Run["integration"])
+			assert.False(t, s.Load.E2E, "the race shards run the load tests of internal/e2e")
+		})
+	}
+
+	t.Run("TOOL-166 no integration test is left out of a race build", func(t *testing.T) {
+		t.Parallel()
+		excluded := regexp.MustCompile(`(?m)^//go:build .*!race`)
+		require.NoError(t, filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			assert.NotRegexp(t, excluded, string(data), path)
+			return nil
+		}))
 	})
 }

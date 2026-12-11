@@ -186,8 +186,8 @@ func TestARunStaysWithinItsJobBudget(t *testing.T) {
 		jobs, limit    int
 	}{
 		"a plain pull request":     {"pull_request", prPayload("feature"), 7, 8},
-		"the release pull request": {"pull_request", prPayload("release-please--branches--master"), 27, maxJobs},
-		"ci:full":                  {"pull_request", prPayload("feature", "ci:full"), 27, maxJobs},
+		"the release pull request": {"pull_request", prPayload("release-please--branches--master"), 25, maxJobs},
+		"ci:full":                  {"pull_request", prPayload("feature", "ci:full"), 25, maxJobs},
 		"ci:test":                  {"pull_request", prPayload("feature", "ci:test"), 7, maxJobs},
 		"ci:integration":           {"pull_request", prPayload("feature", "ci:integration"), 9, maxJobs},
 		"ci:e2e":                   {"pull_request", prPayload("feature", "ci:e2e"), 9, maxJobs},
@@ -196,10 +196,10 @@ func TestARunStaysWithinItsJobBudget(t *testing.T) {
 		"every label at once": {
 			"pull_request",
 			prPayload("feature", "ci:test", "ci:integration", "ci:e2e", "ci:crash", "ci:load", "ci:full"),
-			27, maxJobs,
+			25, maxJobs,
 		},
 		"a push":                     {"push", `{}`, 11, maxJobs},
-		"a manual run of everything": {"workflow_dispatch", `{"inputs":{"suite":"full"}}`, 27, maxJobs},
+		"a manual run of everything": {"workflow_dispatch", `{"inputs":{"suite":"full"}}`, 25, maxJobs},
 	}
 	for name, tc := range tests {
 		t.Run("TOOL-091 "+name, func(t *testing.T) {

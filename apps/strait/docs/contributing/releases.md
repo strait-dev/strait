@@ -10,7 +10,7 @@ by hand.
    keeps one open release pull request, as a draft, up to date with the next version, the
    rendered `CHANGELOG.md`, and an updated `.release-please-manifest.json`.
 2. Mark the pull request ready for review. [CI](ci.md) runs the full suite on it: the fast
-   checks, unit (under the race detector), integration (plain and race), E2E, the crash suite at 200 kills with known
+   checks, unit (under the race detector), integration (under the race detector), E2E, the crash suite at 200 kills with known
    failures strict, load, and fuzzing. A draft fails `ci-gate`, so it cannot merge.
 3. Merging it creates the `vX.Y.Z` tag and a GitHub Release.
 4. The tag push triggers `Publish Docker Images`. It first checks that the tagged commit is the

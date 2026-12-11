@@ -85,7 +85,7 @@ type selection struct {
 // Load is how the load workflow runs when ci.yml calls it.
 type Load struct {
 	// E2E runs the load tests of internal/e2e. The integration shards run them
-	// too, so a run that has those does not run them twice.
+	// too, race or not, so a run that has those does not run them twice.
 	E2E bool `json:"e2e"`
 }
 
@@ -132,12 +132,14 @@ func choose(e Event, changed []string, known, changedTests bool) selection {
 		"trivyignore": full,
 	}
 	run := map[string]bool{
-		"static":           slices.Contains(slices.Collect(maps.Values(checks)), true),
-		"go-lint":          goCode,
-		"go-security":      goCode,
-		"go-changed":       pr && !suite("test") && changedTests,
-		"unit":             suite("test"),
-		integrationSuite:   suite(integrationSuite),
+		"static":      slices.Contains(slices.Collect(maps.Values(checks)), true),
+		"go-lint":     goCode,
+		"go-security": goCode,
+		"go-changed":  pr && !suite("test") && changedTests,
+		"unit":        suite("test"),
+		// A full run has the race shards, which run the same tests: no test file
+		// is left out of a race build.
+		integrationSuite:   suite(integrationSuite) && !full,
 		"integration-race": full,
 		"e2e":              suite("e2e"),
 		"crash":            suite("crash"),
@@ -149,7 +151,7 @@ func choose(e Event, changed []string, known, changedTests bool) selection {
 		Run:    run,
 		Checks: checks,
 		Crash:  Crash{Kills: releaseKills, Strict: release, Nightly: full},
-		Load:   Load{E2E: !run[integrationSuite]},
+		Load:   Load{E2E: !run[integrationSuite] && !run["integration-race"]},
 	}
 	if release && e.PullRequest.Draft {
 		s.block(draftRelease)
