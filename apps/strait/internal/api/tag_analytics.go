@@ -4,6 +4,12 @@ import (
 	"context"
 )
 
+// The rows a tag ranking answers by default and at most.
+const (
+	defaultTagRows = 50
+	maxTagRows     = 500
+)
+
 type TagSummaryInput struct {
 	From  string `query:"from"`
 	To    string `query:"to"`
@@ -13,7 +19,7 @@ type TagSummaryOutput struct{ Body any }
 
 func (s *Server) handleTagSummary(ctx context.Context, input *TagSummaryInput) (*TagSummaryOutput, error) {
 	result, err := rangeAnalytics(ctx, s, "TagSummary", "tag summary", input.From, input.To,
-		topN(zeroIsRefused(input.Limit, 50, 500), AnalyticsStore.GetTagSummary))
+		topN(zeroIsRefused(input.Limit, defaultTagRows, maxTagRows), AnalyticsStore.GetTagSummary))
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +51,7 @@ type TagCostOutput struct{ Body any }
 
 func (s *Server) handleTagCost(ctx context.Context, input *TagCostInput) (*TagCostOutput, error) {
 	result, err := rangeAnalytics(ctx, s, "TagCost", "tag cost", input.From, input.To,
-		topN(zeroIsRefused(input.Limit, 50, 500), AnalyticsStore.GetTagCost))
+		topN(zeroIsRefused(input.Limit, defaultTagRows, maxTagRows), AnalyticsStore.GetTagCost))
 	if err != nil {
 		return nil, err
 	}

@@ -136,13 +136,15 @@ func historyOfJob(jobID, bucketParam string) rangeQuery[[]store.JobHistoryBucket
 	}
 }
 
+const maxComparedJobs = 50
+
 func comparedJobs(jobIDsParam string) rangeQuery[[]store.JobComparison] {
 	return func(context.Context) (rangeRead[[]store.JobComparison], []attribute.KeyValue, error) {
 		if jobIDsParam == "" {
 			return nil, nil, huma.Error400BadRequest("job_ids query parameter is required (comma-separated)")
 		}
 		jobIDs := strings.Split(jobIDsParam, ",")
-		if len(jobIDs) > 50 {
+		if len(jobIDs) > maxComparedJobs {
 			return nil, nil, huma.Error400BadRequest("job_ids must not exceed 50 entries")
 		}
 		read := func(a AnalyticsStore, ctx context.Context, projectID string, from, to time.Time) ([]store.JobComparison, error) {

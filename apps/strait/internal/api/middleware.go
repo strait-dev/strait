@@ -228,6 +228,8 @@ func ipInNets(ip string, nets []net.IPNet) bool {
 	return false
 }
 
+const ipv6AddressBits = 8 * net.IPv6len
+
 // parseTrustedProxies converts a list of CIDR strings or bare IPs from
 // configuration into net.IPNet ranges. Invalid entries are dropped; a
 // warning is the caller's responsibility.
@@ -245,7 +247,7 @@ func parseTrustedProxies(entries []string) []net.IPNet {
 		if ip := net.ParseIP(raw); ip != nil {
 			mask := net.CIDRMask(32, 32)
 			if ip.To4() == nil {
-				mask = net.CIDRMask(128, 128)
+				mask = net.CIDRMask(ipv6AddressBits, ipv6AddressBits)
 			}
 			out = append(out, net.IPNet{IP: ip, Mask: mask})
 		}

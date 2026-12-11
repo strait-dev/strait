@@ -19,12 +19,17 @@ type SDKSetStateInput struct {
 }
 type SDKSetStateOutput struct{ Body *domain.RunState }
 
+const (
+	maxRunStateKeyLen   = 256
+	maxRunStateValueLen = 64 << 10
+)
+
 func (s *Server) handleSDKSetState(ctx context.Context, input *SDKSetStateInput) (*SDKSetStateOutput, error) {
 	req := input.Body
-	if len(req.Key) > 256 {
+	if len(req.Key) > maxRunStateKeyLen {
 		return nil, huma.Error400BadRequest("state key must be 256 characters or fewer")
 	}
-	if len(req.Value) > 65536 {
+	if len(req.Value) > maxRunStateValueLen {
 		return nil, huma.Error400BadRequest("state value must not exceed 64KB")
 	}
 	state := &domain.RunState{RunID: input.RunID, StateKey: req.Key, Value: req.Value}

@@ -52,6 +52,10 @@ const auditAsyncLingerBelow = 64
 // run the budget out need not wait for it.
 var auditAsyncShutdownTimeout = 5 * time.Second
 
+// auditDrainCancelGrace is how long Close waits for a canceled drainer before it
+// logs that the drainer is still running.
+const auditDrainCancelGrace = 500 * time.Millisecond
+
 // auditRetryDelays is the in-memory retry schedule for transient
 // append failures. The total budget is ~1.25 seconds per event,
 // which blocks the drainer long enough to absorb a brief DB blip without
@@ -428,7 +432,7 @@ func (s *Server) stopAuditAsyncDrain() {
 		cancel()
 	}
 	if timedOut {
-		graceTimer := time.NewTimer(500 * time.Millisecond)
+		graceTimer := time.NewTimer(auditDrainCancelGrace)
 		select {
 		case <-done:
 			graceTimer.Stop()

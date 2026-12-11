@@ -996,11 +996,14 @@ func (s *workerService) reserveWorkerConnection(ctx context.Context, projectID s
 	return reservationID, release, nil
 }
 
+// defaultWorkerConnectionLease is the lease with no heartbeat timeout set.
+const defaultWorkerConnectionLease = 90 * time.Second
+
 func (s *workerService) workerConnectionLease() time.Duration {
 	if s.cfg != nil && s.cfg.WorkerHeartbeatTimeout > 0 {
 		return s.cfg.WorkerHeartbeatTimeout * 3
 	}
-	return 90 * time.Second
+	return defaultWorkerConnectionLease
 }
 
 func (s *workerService) reservePendingWorkerStream(projectID, apiKeyID string) (func(), error) {

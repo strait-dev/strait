@@ -526,17 +526,22 @@ type SDKAnnotateInput struct {
 }
 type SDKAnnotateOutput struct{ Body *domain.JobRun }
 
+const (
+	maxRunAnnotations   = 50
+	maxAnnotationKeyLen = 128
+)
+
 func (s *Server) handleSDKAnnotate(ctx context.Context, input *SDKAnnotateInput) (*SDKAnnotateOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if len(req.Annotations) > 50 {
+	if len(req.Annotations) > maxRunAnnotations {
 		return nil, huma.Error400BadRequest("too many annotations (max 50)")
 	}
 	for key, value := range req.Annotations {
 		if strings.TrimSpace(key) == "" {
 			return nil, huma.Error400BadRequest("annotation keys must be non-empty")
 		}
-		if len(key) > 128 {
+		if len(key) > maxAnnotationKeyLen {
 			return nil, huma.Error400BadRequest("annotation key too long (max 128 characters)")
 		}
 		if len(value) > 1024 {
