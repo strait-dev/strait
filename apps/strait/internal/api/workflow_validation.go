@@ -113,7 +113,7 @@ func (s *Server) validateWorkflowPolicy(ctx context.Context, projectID string, s
 	if err != nil {
 		return fmt.Errorf("load workflow policy: %w", err)
 	}
-	policy, err := s.store.GetWorkflowPolicyByProjectScoped(ctx, scope)
+	policy, err := s.workflowStore().GetWorkflowPolicyByProjectScoped(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("load workflow policy: %w", err)
 	}

@@ -135,7 +135,7 @@ func (s *Server) loadWorkflowRunForStatusReadModel(ctx context.Context, id strin
 		}
 		return run, statusReadModelVersion(version), nil
 	}
-	run, err := s.store.GetWorkflowRun(ctx, id)
+	run, err := s.workflowRunStore().GetWorkflowRun(ctx, id)
 	if err != nil {
 		return nil, 0, err
 	}

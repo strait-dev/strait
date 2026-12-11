@@ -344,7 +344,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 	switch trigger.SourceType {
 	case domain.EventSourceWorkflowStep:
 		if trigger.WorkflowStepRunID != "" {
-			if stepErr := s.store.UpdateStepRunStatusScoped(ctx, projectScope, trigger.WorkflowStepRunID, domain.StepFailed, map[string]any{fieldFinishedAt: now, fieldError: "event trigger canceled by user"}); stepErr != nil {
+			if stepErr := s.workflowRunStore().UpdateStepRunStatusScoped(ctx, projectScope, trigger.WorkflowStepRunID, domain.StepFailed, map[string]any{fieldFinishedAt: now, fieldError: "event trigger canceled by user"}); stepErr != nil {
 				slog.Error("failed to fail step after trigger cancel", "step_run_id", trigger.WorkflowStepRunID, fieldError, stepErr)
 			} else if trigger.WorkflowRunID != "" && s.workflowCallback != nil {
 				s.workflowCallback.OnStepFailed(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)

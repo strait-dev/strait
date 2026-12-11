@@ -28,7 +28,7 @@ func (s *Server) handleGetWorkflowRunDebug(ctx context.Context, input *GetWorkfl
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
 	if err != nil {
 		return nil, internalError("failed to load workflow steps", err)
 	}

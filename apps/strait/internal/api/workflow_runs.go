@@ -50,7 +50,7 @@ func (s *Server) handleListWorkflowRuns(ctx context.Context, input *ListWorkflow
 	if err != nil {
 		return nil, err
 	}
-	runs, err := s.store.ListWorkflowRunsScoped(ctx, scope, input.WorkflowID, limit+1, cursor)
+	runs, err := s.workflowRunStore().ListWorkflowRunsScoped(ctx, scope, input.WorkflowID, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list workflow runs", err)
 	}
@@ -104,9 +104,9 @@ func (s *Server) handleListWorkflowRunsByProject(ctx context.Context, input *Lis
 
 	var runs []domain.WorkflowRun
 	if input.TagKey != "" {
-		runs, err = s.store.ListWorkflowRunsByTagScoped(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
+		runs, err = s.workflowRunStore().ListWorkflowRunsByTagScoped(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
 	} else {
-		runs, err = s.store.ListWorkflowRunsByProjectScoped(ctx, scope, status, limit+1, cursor)
+		runs, err = s.workflowRunStore().ListWorkflowRunsByProjectScoped(ctx, scope, status, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, internalError("failed to list workflow runs", err)
@@ -202,12 +202,12 @@ func (s *Server) handlePauseWorkflowRun(ctx context.Context, input *PauseWorkflo
 	if err != nil {
 		return nil, err
 	}
-	if err := s.store.UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, domain.WfStatusRunning, domain.WfStatusPaused, nil); err != nil {
+	if err := s.workflowRunStore().UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, domain.WfStatusRunning, domain.WfStatusPaused, nil); err != nil {
 		return nil, huma.Error409Conflict("failed to pause workflow run")
 	}
 
 	// Mark affected job runs so resume knows to re-dispatch them (non-fatal).
-	if _, markErr := s.store.MarkJobRunsPausedByWorkflowRun(ctx, run.ID); markErr != nil {
+	if _, markErr := s.workflowRunStore().MarkJobRunsPausedByWorkflowRun(ctx, run.ID); markErr != nil {
 		slog.Warn("failed to mark job runs paused", fieldWorkflowRunID, run.ID, fieldError, markErr)
 	}
 
@@ -265,7 +265,7 @@ func (s *Server) handleGetWorkflowRunLabels(ctx context.Context, input *GetWorkf
 		return nil, err
 	}
 
-	labels, err := s.store.ListWorkflowRunLabels(ctx, input.WorkflowRunID)
+	labels, err := s.workflowRunStore().ListWorkflowRunLabels(ctx, input.WorkflowRunID)
 	if err != nil {
 		return nil, internalError("failed to list workflow run labels", err)
 	}
@@ -339,11 +339,11 @@ func (s *Server) handleApproveWorkflowStep(ctx context.Context, input *ApproveWo
 		return nil, stepActionError("failed to approve workflow step", err)
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
+	stepRun, err := s.workflowRunStore().GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
 		return nil, internalError("failed to fetch workflow step run", err)
 	}
-	approval, err := s.store.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
+	approval, err := s.workflowRunStore().GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
 	if err != nil {
 		return nil, internalError("failed to fetch workflow step approval", err)
 	}
@@ -385,7 +385,7 @@ func (s *Server) handleSkipWorkflowStep(ctx context.Context, input *SkipWorkflow
 		return nil, stepActionError("failed to skip workflow step", err)
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
+	stepRun, err := s.workflowRunStore().GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
 		return nil, internalError("failed to fetch workflow step run", err)
 	}
@@ -424,7 +424,7 @@ func (s *Server) handleForceCompleteWorkflowStep(ctx context.Context, input *For
 		return nil, stepActionError("failed to force-complete workflow step", err)
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
+	stepRun, err := s.workflowRunStore().GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
 		return nil, internalError("failed to fetch workflow step run", err)
 	}
@@ -511,7 +511,7 @@ func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkfl
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, run.WorkflowID, run.WorkflowVersion)
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, run.WorkflowID, run.WorkflowVersion)
 	if err != nil {
 		return nil, internalError("failed to list workflow steps", err)
 	}
@@ -597,7 +597,7 @@ func (s *Server) handleGetWorkflowRunExplain(ctx context.Context, input *GetWork
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	decisions, err := s.store.ListWorkflowStepDecisions(ctx, input.WorkflowRunID, input.StepRef, input.DecisionType, limit+1, cursor)
+	decisions, err := s.workflowRunStore().ListWorkflowStepDecisions(ctx, input.WorkflowRunID, input.StepRef, input.DecisionType, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list workflow decisions", err)
 	}
@@ -626,7 +626,7 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 	if err != nil {
 		return nil, err
 	}
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
+	stepRun, err := s.workflowRunStore().GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
 		return nil, lookupError(err, store.ErrWorkflowStepRunNotFound, "workflow step run not found", "failed to get workflow step run")
 	}
@@ -647,7 +647,7 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 		}
 	}
 
-	updated, _ := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
+	updated, _ := s.workflowRunStore().GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepRetried, "workflow_step", stepRun.ID, map[string]any{
 		fieldWorkflowRunID: input.WorkflowRunID,
@@ -675,7 +675,7 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, run.WorkflowID, run.WorkflowVersion)
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, run.WorkflowID, run.WorkflowVersion)
 	if err != nil {
 		return nil, internalError("failed to list workflow steps", err)
 	}

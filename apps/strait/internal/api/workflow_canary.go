@@ -56,7 +56,7 @@ func (s *Server) handleCreateCanaryDeployment(ctx context.Context, input *Create
 		AutoPromote:   workflow.MarshalAutoPromoteConfig(req.AutoPromote),
 	}
 
-	if err := s.store.CreateCanaryDeployment(ctx, canary); err != nil {
+	if err := s.workflowCanaryStore().CreateCanaryDeployment(ctx, canary); err != nil {
 		if errors.Is(err, store.ErrCanaryAlreadyActive) {
 			return nil, huma.Error409Conflict("an active canary deployment already exists for this workflow")
 		}
@@ -100,7 +100,7 @@ func (s *Server) handleUpdateCanaryDeployment(ctx context.Context, input *Update
 	}
 
 	// Fetch before mutating so we have a snapshot to return.
-	canary, err := s.store.GetActiveCanaryDeployment(ctx, scope, input.WorkflowID)
+	canary, err := s.workflowCanaryStore().GetActiveCanaryDeployment(ctx, scope, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
 			return nil, huma.Error404NotFound("no active canary deployment found for this workflow")
@@ -108,7 +108,7 @@ func (s *Server) handleUpdateCanaryDeployment(ctx context.Context, input *Update
 		return nil, internalError("failed to load canary deployment", err)
 	}
 
-	if err := s.store.UpdateCanaryDeploymentTraffic(ctx, scope, input.WorkflowID, input.Body.TrafficPct); err != nil {
+	if err := s.workflowCanaryStore().UpdateCanaryDeploymentTraffic(ctx, scope, input.WorkflowID, input.Body.TrafficPct); err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
 			return nil, huma.Error404NotFound("no active canary deployment found for this workflow")
 		}
@@ -117,7 +117,7 @@ func (s *Server) handleUpdateCanaryDeployment(ctx context.Context, input *Update
 	canary.TrafficPct = input.Body.TrafficPct
 
 	if input.Body.TrafficPct >= 100 {
-		if err := s.store.CompleteCanaryDeployment(ctx, scope, input.WorkflowID, wordCompleted); err != nil {
+		if err := s.workflowCanaryStore().CompleteCanaryDeployment(ctx, scope, input.WorkflowID, wordCompleted); err != nil {
 			return nil, internalError("failed to complete canary deployment", err)
 		}
 		canary.Status = wordCompleted
@@ -148,7 +148,7 @@ func (s *Server) handleRollbackCanaryDeployment(ctx context.Context, input *Roll
 		return nil, err
 	}
 
-	if err := s.store.CompleteCanaryDeployment(ctx, scope, input.WorkflowID, "rolled_back"); err != nil {
+	if err := s.workflowCanaryStore().CompleteCanaryDeployment(ctx, scope, input.WorkflowID, "rolled_back"); err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
 			return nil, huma.Error404NotFound("no active canary deployment found for this workflow")
 		}
@@ -180,7 +180,7 @@ func (s *Server) handleGetCanaryStatus(ctx context.Context, input *GetCanaryStat
 		return nil, err
 	}
 
-	canary, err := s.store.GetActiveCanaryDeployment(ctx, scope, input.WorkflowID)
+	canary, err := s.workflowCanaryStore().GetActiveCanaryDeployment(ctx, scope, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
 			return nil, huma.Error404NotFound("no active canary deployment found for this workflow")

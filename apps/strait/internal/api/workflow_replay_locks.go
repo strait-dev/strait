@@ -48,7 +48,7 @@ func (s *Server) lockReplayRunLimits(ctx context.Context, runs []*domain.Workflo
 	if len(limited) == 0 {
 		return nil
 	}
-	return s.store.LockWorkflowRunLimits(ctx, scope, limited)
+	return s.workflowRunStore().LockWorkflowRunLimits(ctx, scope, limited)
 }
 
 // subWorkflowGraph is the workflows reached from a set of runs through their
@@ -70,7 +70,7 @@ func (g *subWorkflowGraph) node(ctx context.Context, workflowID string) (*subWor
 	if node, seen := g.nodes[workflowID]; seen {
 		return node, nil
 	}
-	wf, err := g.server.store.GetWorkflowScoped(ctx, g.scope, workflowID)
+	wf, err := g.server.workflowStore().GetWorkflowScoped(ctx, g.scope, workflowID)
 	if errors.Is(err, store.ErrWorkflowNotFound) || (err == nil && wf == nil) {
 		g.nodes[workflowID] = nil
 		return nil, nil //nolint:nilnil // A workflow that is gone has no node.
@@ -90,7 +90,7 @@ func (g *subWorkflowGraph) node(ctx context.Context, workflowID string) (*subWor
 
 // children reads the sub-workflows of one version and walks them.
 func (g *subWorkflowGraph) children(ctx context.Context, workflowID string, version int) ([]string, error) {
-	steps, err := g.server.store.ListStepsByWorkflowVersionScoped(ctx, g.scope, workflowID, version)
+	steps, err := g.server.workflowStore().ListStepsByWorkflowVersionScoped(ctx, g.scope, workflowID, version)
 	if err != nil {
 		return nil, fmt.Errorf("list steps of workflow %s version %d: %w", workflowID, version, err)
 	}

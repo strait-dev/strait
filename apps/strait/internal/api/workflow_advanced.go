@@ -43,7 +43,7 @@ func (s *Server) handleUpsertWorkflowPolicy(ctx context.Context, input *UpsertWo
 		ForbiddenStepTypes:       input.Body.ForbiddenStepTypes,
 		RequireApprovalForDeploy: input.Body.RequireApprovalForDeploy,
 	}
-	if err := s.store.UpsertWorkflowPolicy(ctx, policy); err != nil {
+	if err := s.workflowStore().UpsertWorkflowPolicy(ctx, policy); err != nil {
 		return nil, internalError("failed to save workflow policy", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowPolicyUpserted, "workflow_policy", input.ProjectID, map[string]any{
@@ -72,7 +72,7 @@ func (s *Server) handleGetWorkflowPolicy(ctx context.Context, input *GetWorkflow
 	if err != nil {
 		return nil, err
 	}
-	policy, err := s.store.GetWorkflowPolicyByProjectScoped(ctx, scope)
+	policy, err := s.workflowStore().GetWorkflowPolicyByProjectScoped(ctx, scope)
 	if err != nil {
 		return nil, internalError("failed to get workflow policy", err)
 	}
@@ -100,7 +100,7 @@ func (s *Server) handleSimulateWorkflow(ctx context.Context, input *SimulateWork
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, wf.Version)
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, wf.Version)
 	if err != nil {
 		return nil, internalError("failed to load workflow steps", err)
 	}

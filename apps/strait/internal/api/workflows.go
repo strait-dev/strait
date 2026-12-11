@@ -250,7 +250,7 @@ func (s *Server) handleGetWorkflow(ctx context.Context, input *GetWorkflowInput)
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
+	steps, err := s.workflowStore().ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 	if err != nil {
 		return nil, internalError("failed to list workflow steps", err)
 	}
@@ -290,9 +290,9 @@ func (s *Server) handleListWorkflows(ctx context.Context, input *ListWorkflowsIn
 
 	var workflows []domain.Workflow
 	if input.TagKey != "" {
-		workflows, err = s.store.ListWorkflowsByTagScoped(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
+		workflows, err = s.workflowStore().ListWorkflowsByTagScoped(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
 	} else {
-		workflows, err = s.store.ListWorkflowsScoped(ctx, scope, limit+1, cursor)
+		workflows, err = s.workflowStore().ListWorkflowsScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
 		return nil, internalError("failed to list workflows", err)
@@ -350,7 +350,7 @@ func (s *Server) handleUpdateWorkflow(ctx context.Context, input *UpdateWorkflow
 		if err != nil {
 			return nil, err
 		}
-		steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
+		steps, err := s.workflowStore().ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 		if err != nil {
 			return nil, internalError("failed to list workflow steps", err)
 		}
@@ -397,7 +397,7 @@ func (s *Server) workflowUpdateIsNoop(ctx context.Context, state *updateWorkflow
 		if err != nil {
 			return false, err
 		}
-		existing, err = s.store.ListStepsByWorkflowScoped(ctx, scope, state.workflow.ID)
+		existing, err = s.workflowStore().ListStepsByWorkflowScoped(ctx, scope, state.workflow.ID)
 		if err != nil {
 			return false, internalError("failed to load existing workflow steps", err)
 		}
@@ -446,7 +446,7 @@ func (s *Server) ensureWorkflowStepRefsNotRemoved(ctx context.Context, wf *domai
 	if err != nil {
 		return err
 	}
-	existingSteps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
+	existingSteps, err := s.workflowStore().ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 	if err != nil {
 		return internalError("failed to load existing workflow steps", err)
 	}
@@ -564,7 +564,7 @@ func (s *Server) updatedWorkflowResponse(ctx context.Context, state *updateWorkf
 	if err != nil {
 		return updateWorkflowResponseBody{}, err
 	}
-	steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, wf.ID)
+	steps, err := s.workflowStore().ListStepsByWorkflowScoped(ctx, scope, wf.ID)
 	if err != nil {
 		return updateWorkflowResponseBody{}, internalError("failed to list workflow steps", err)
 	}
@@ -582,7 +582,7 @@ func (s *Server) emitWorkflowUpdatedAudit(
 ) {
 	wf := state.workflow
 	if state.previousVersionID != "" && state.previousVersion >= 1 {
-		count, countErr := s.store.CountActiveWorkflowRunsByVersion(ctx, wf.ID, state.previousVersionID)
+		count, countErr := s.workflowStore().CountActiveWorkflowRunsByVersion(ctx, wf.ID, state.previousVersionID)
 		if countErr != nil {
 			slog.Warn("failed to count active runs on previous version", fieldWorkflowID, wf.ID, "version_id", state.previousVersionID, fieldError, countErr)
 		}
@@ -626,7 +626,7 @@ func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflow
 		return nil, err
 	}
 
-	activeCount, countErr := s.store.CountRunningWorkflowRuns(ctx, input.WorkflowID)
+	activeCount, countErr := s.workflowStore().CountRunningWorkflowRuns(ctx, input.WorkflowID)
 	if countErr != nil {
 		return nil, internalError("failed to check active workflow runs", countErr)
 	}
@@ -634,7 +634,7 @@ func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflow
 		return nil, huma.Error409Conflict(fmt.Sprintf("workflow has %d active run(s) -- cancel them before deleting", activeCount))
 	}
 
-	if err := s.store.DeleteWorkflow(ctx, input.WorkflowID); err != nil {
+	if err := s.workflowStore().DeleteWorkflow(ctx, input.WorkflowID); err != nil {
 		if errors.Is(err, store.ErrWorkflowHasActiveRuns) {
 			return nil, huma.Error409Conflict("workflow has active run(s) -- cancel them before deleting")
 		}
@@ -694,7 +694,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, workflowID, wf.Version)
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, workflowID, wf.Version)
 	if err != nil {
 		return nil, internalError("failed to load workflow steps", err)
 	}
@@ -724,7 +724,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	}
 
 	if len(req.Labels) > 0 {
-		if err := s.store.CreateWorkflowRunLabels(ctx, run.ID, req.Labels); err != nil {
+		if err := s.workflowRunStore().CreateWorkflowRunLabels(ctx, run.ID, req.Labels); err != nil {
 			return nil, internalError("failed to persist workflow run labels", err)
 		}
 	}
@@ -761,7 +761,7 @@ func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflow
 		if err != nil {
 			return nil, err
 		}
-		steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, input.WorkflowID)
+		steps, err := s.workflowStore().ListStepsByWorkflowScoped(ctx, scope, input.WorkflowID)
 		if err != nil {
 			return nil, internalError("failed to list workflow steps", err)
 		}
@@ -832,7 +832,7 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, workflowID, wf.Version)
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, workflowID, wf.Version)
 	if err != nil {
 		return nil, internalError("failed to load workflow steps", err)
 	}
@@ -884,7 +884,7 @@ func (s *Server) handleWorkflowGraph(ctx context.Context, input *WorkflowGraphIn
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, workflowID)
+	steps, err := s.workflowStore().ListStepsByWorkflowScoped(ctx, scope, workflowID)
 	if err != nil {
 		return nil, internalError("failed to list workflow steps", err)
 	}
@@ -981,7 +981,7 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 	if err != nil {
 		return nil, err
 	}
-	sourceSteps, err := s.store.ListStepsByWorkflowScoped(ctx, scope, sourceID)
+	sourceSteps, err := s.workflowStore().ListStepsByWorkflowScoped(ctx, scope, sourceID)
 	if err != nil {
 		return nil, internalError("failed to list source workflow steps", err)
 	}
@@ -1054,7 +1054,7 @@ func (s *Server) handleGetActiveVersions(ctx context.Context, input *GetActiveVe
 	if err != nil {
 		return nil, err
 	}
-	versions, err := s.store.ListActiveWorkflowVersionsScoped(ctx, scope, input.WorkflowID)
+	versions, err := s.workflowStore().ListActiveWorkflowVersionsScoped(ctx, scope, input.WorkflowID)
 	if err != nil {
 		return nil, internalError("failed to list active versions", fmt.Errorf("workflow %s: %w", input.WorkflowID, err))
 	}

@@ -77,13 +77,13 @@ func (s *Server) handleCompensateWorkflowRun(ctx context.Context, input *Compens
 
 // planCompensation is what undoes the run's finished steps.
 func (s *Server) planCompensation(ctx context.Context, scope store.ProjectScope, wfRun *domain.WorkflowRun) (*workflow.CompensationPlan, error) {
-	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
 	if err != nil {
 		workflow.RecordWorkflowCompensation(ctx, fieldFailure)
 		return nil, internalError("failed to load workflow steps", err)
 	}
 
-	stepRuns, err := s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, wfRun.ID, 1000, nil)
+	stepRuns, err := s.workflowRunStore().ListStepRunsByWorkflowRunScoped(ctx, scope, wfRun.ID, 1000, nil)
 	if err != nil {
 		workflow.RecordWorkflowCompensation(ctx, fieldFailure)
 		return nil, internalError("failed to load step runs", err)
@@ -126,7 +126,7 @@ func (s *Server) startCompensation(ctx context.Context, scope store.ProjectScope
 func (s *Server) enqueueCompensationRuns(ctx context.Context, scope store.ProjectScope, wfRun *domain.WorkflowRun, compensationRuns []domain.CompensationRun, jobRuns []*domain.JobRun) error {
 	fail := func(reason, message string, err error) error {
 		workflow.RecordWorkflowCompensation(ctx, fieldFailure)
-		_ = s.store.UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
+		_ = s.workflowRunStore().UpdateWorkflowRunStatusScoped(ctx, scope, wfRun.ID, domain.WfStatusCompensating, domain.WfStatusCompensationFailed, map[string]any{
 			fieldError: reason,
 		})
 		return internalError(message, err)
@@ -221,7 +221,7 @@ func (s *Server) handleGetCompensationPlan(ctx context.Context, input *GetCompen
 	if err != nil {
 		return nil, err
 	}
-	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, wfRun.WorkflowID, wfRun.WorkflowVersion)
 	if err != nil {
 		return nil, internalError("failed to load workflow steps", err)
 	}

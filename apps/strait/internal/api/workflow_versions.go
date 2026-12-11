@@ -33,7 +33,7 @@ func (s *Server) handleListWorkflowVersions(ctx context.Context, input *ListWork
 	if err != nil {
 		return nil, err
 	}
-	versions, err := s.store.ListWorkflowVersionsScoped(ctx, scope, input.WorkflowID, limit)
+	versions, err := s.workflowStore().ListWorkflowVersionsScoped(ctx, scope, input.WorkflowID, limit)
 	if err != nil {
 		return nil, internalError("failed to list workflow versions", err)
 	}
@@ -58,7 +58,7 @@ func (s *Server) handleGetWorkflowVersion(ctx context.Context, input *GetWorkflo
 	if err != nil {
 		return nil, err
 	}
-	version, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.VersionID)
+	version, err := s.workflowStore().GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.VersionID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowVersionNotFound) {
 			return nil, huma.Error404NotFound("workflow version not found")
@@ -86,14 +86,14 @@ func (s *Server) handleListWorkflowVersionSteps(ctx context.Context, input *List
 	if err != nil {
 		return nil, err
 	}
-	version, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.VersionID)
+	version, err := s.workflowStore().GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.VersionID)
 	if err != nil {
 		if errors.Is(err, store.ErrWorkflowVersionNotFound) {
 			return nil, huma.Error404NotFound("workflow version not found")
 		}
 		return nil, internalError("failed to get workflow version", err)
 	}
-	steps, err := s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, version.Version)
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, version.Version)
 	if err != nil {
 		return nil, internalError("failed to list workflow version steps", err)
 	}
@@ -129,19 +129,19 @@ func (s *Server) handleWorkflowVersionDiff(ctx context.Context, input *WorkflowV
 }
 
 func (s *Server) diffedVersionSteps(ctx context.Context, scope store.ProjectScope, input *WorkflowVersionDiffInput) (fromSteps, toSteps []domain.WorkflowStep, err error) {
-	fromVersion, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.FromVersionID)
+	fromVersion, err := s.workflowStore().GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.FromVersionID)
 	if err != nil {
 		return nil, nil, lookupError(err, store.ErrWorkflowVersionNotFound, "from workflow version not found", "failed to get workflow version")
 	}
-	toVersion, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.ToVersionID)
+	toVersion, err := s.workflowStore().GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.ToVersionID)
 	if err != nil {
 		return nil, nil, lookupError(err, store.ErrWorkflowVersionNotFound, "to workflow version not found", "failed to get workflow version")
 	}
-	fromSteps, err = s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, fromVersion.Version)
+	fromSteps, err = s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, fromVersion.Version)
 	if err != nil {
 		return nil, nil, internalError("failed to list from steps", err)
 	}
-	toSteps, err = s.store.ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, toVersion.Version)
+	toSteps, err = s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, toVersion.Version)
 	if err != nil {
 		return nil, nil, internalError("failed to list to steps", err)
 	}
@@ -187,7 +187,7 @@ func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *Workflo
 	if err != nil {
 		return nil, err
 	}
-	version, err := s.store.GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.VersionID)
+	version, err := s.workflowStore().GetWorkflowVersionByVersionIDScoped(ctx, scope, input.WorkflowID, input.VersionID)
 	if err != nil {
 		return nil, lookupError(err, store.ErrWorkflowVersionNotFound, "workflow version not found", "failed to get workflow version")
 	}
@@ -195,7 +195,7 @@ func (s *Server) handleWorkflowVersionImpact(ctx context.Context, input *Workflo
 	if err != nil {
 		return nil, err
 	}
-	runs, err := s.store.ListWorkflowRunsScoped(ctx, tenant, input.WorkflowID, maxImpactRuns, nil)
+	runs, err := s.workflowRunStore().ListWorkflowRunsScoped(ctx, tenant, input.WorkflowID, maxImpactRuns, nil)
 	if err != nil {
 		return nil, internalError("failed to list workflow runs", err)
 	}

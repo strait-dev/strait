@@ -38,7 +38,7 @@ func (s *Server) handleListWorkflowDeadLetters(ctx context.Context, input *ListW
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	page, err := s.store.ListWorkflowDeadLetters(ctx, scope, limit+1, cursor)
+	page, err := s.workflowRunStore().ListWorkflowDeadLetters(ctx, scope, limit+1, cursor)
 	if err != nil {
 		return nil, internalError("failed to list workflow dead letters", err)
 	}
@@ -60,7 +60,7 @@ func (s *Server) handleReplayWorkflowDeadLetter(ctx context.Context, input *Repl
 	if err != nil {
 		return nil, err
 	}
-	letter, err := s.store.ReplayWorkflowDeadLetter(ctx, scope, input.DeadLetterID)
+	letter, err := s.workflowRunStore().ReplayWorkflowDeadLetter(ctx, scope, input.DeadLetterID)
 	if errors.Is(err, store.ErrWorkflowDeadLetterNotFound) {
 		return nil, huma.Error404NotFound("workflow dead letter not found")
 	}

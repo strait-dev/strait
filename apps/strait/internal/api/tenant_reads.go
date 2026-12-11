@@ -56,25 +56,25 @@ func (s *Server) projectJob(ctx context.Context, id string) (*domain.Job, error)
 func (s *Server) tenantWorkflow(ctx context.Context, id string) (*domain.Workflow, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
-		return s.store.GetWorkflow(ctx, id)
+		return s.workflowStore().GetWorkflow(ctx, id)
 	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetWorkflowScoped(ctx, scope, id)
+	return s.workflowStore().GetWorkflowScoped(ctx, scope, id)
 }
 
 func (s *Server) tenantWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
-		return s.store.GetWorkflowRun(ctx, id)
+		return s.workflowRunStore().GetWorkflowRun(ctx, id)
 	}
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.GetWorkflowRunScoped(ctx, scope, id)
+	return s.workflowRunStore().GetWorkflowRunScoped(ctx, scope, id)
 }
 
 func (s *Server) tenantWebhookSubscription(ctx context.Context, id string) (*domain.WebhookSubscription, error) {

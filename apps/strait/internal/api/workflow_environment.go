@@ -62,7 +62,7 @@ func (s *Server) reachWorkflowRun(r *http.Request, runID string) error {
 	if err != nil {
 		return err
 	}
-	run, err := s.store.GetWorkflowRunScoped(ctx, scope, runID)
+	run, err := s.workflowRunStore().GetWorkflowRunScoped(ctx, scope, runID)
 	switch {
 	case errors.Is(err, store.ErrWorkflowRunNotFound), err == nil && run == nil:
 		return huma.Error404NotFound("workflow run not found")
@@ -85,5 +85,5 @@ func (s *Server) visibleStepRuns(ctx context.Context, projectID, workflowRunID s
 	if err != nil {
 		return nil, err
 	}
-	return s.store.ListStepRunsByWorkflowRunScoped(ctx, scope, workflowRunID, limit, cursor)
+	return s.workflowRunStore().ListStepRunsByWorkflowRunScoped(ctx, scope, workflowRunID, limit, cursor)
 }
