@@ -434,31 +434,52 @@ func (r *Reaper) retentionNow(ctx context.Context, operation string) (time.Time,
 	return now, true
 }
 
-func (r *Reaper) reapOldWorkflowRuns(ctx context.Context) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapOldWorkflowRuns")
-	defer span.End()
-	const operation = "reap_old_workflow_runs"
-
-	if r.workflowRetention <= 0 {
-		return
+// batchLimit is how many rows one delete takes.
+func (r *Reaper) batchLimit() int {
+	if r.deleteBatchLimit > 0 {
+		return r.deleteBatchLimit
 	}
+	return defaultDeleteBatchLimit
+}
 
-	now, ok := r.retentionNow(ctx, operation)
+// agedDelete is a delete of what is older than a window, one batch each pass.
+type agedDelete struct {
+	// operation and records are the metric labels of the pass.
+	operation, records string
+	window             time.Duration
+	delete             func(ctx context.Context, before time.Time, limit int) (int64, error)
+}
+
+func (r *Reaper) deleteAged(ctx context.Context, d agedDelete) {
+	now, ok := r.retentionNow(ctx, d.operation)
 	if !ok {
 		return
 	}
-	before := now.Add(-r.workflowRetention)
-	count, err := r.store.DeleteWorkflowRunsFinishedBefore(ctx, before, r.deleteBatchLimit)
+	before := now.Add(-d.window)
+	count, err := d.delete(ctx, before, r.batchLimit())
 	if err != nil {
-		slog.Error("failed to delete old workflow runs", "error", err)
-		r.recordOperation(ctx, operation, "error")
+		slog.Error("failed to delete rows past retention", "records", d.records, "error", err)
+		r.recordOperation(ctx, d.operation, "error")
 		return
 	}
-	r.recordOperation(ctx, operation, "success")
-	r.recordDeleted(ctx, "workflow_runs", count)
+	r.recordOperation(ctx, d.operation, "success")
+	r.recordDeleted(ctx, d.records, count)
 	if count > 0 {
-		slog.Info("deleted old workflow runs", "count", count, "before", before.UTC())
+		slog.Info("deleted rows past retention", "records", d.records, "count", count, "before", before.UTC())
 	}
+}
+
+func (r *Reaper) reapOldWorkflowRuns(ctx context.Context) {
+	if r.workflowRetention <= 0 {
+		return
+	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapOldWorkflowRuns")
+	defer span.End()
+
+	r.deleteAged(ctx, agedDelete{
+		operation: "reap_old_workflow_runs", records: "workflow_runs",
+		window: r.workflowRetention, delete: r.store.DeleteWorkflowRunsFinishedBefore,
+	})
 }
 
 func (r *Reaper) reapApprovalReminders(ctx context.Context) {
@@ -676,30 +697,16 @@ func (r *Reaper) reapStalledWorkflows(ctx context.Context) {
 }
 
 func (r *Reaper) reapOldEventTriggers(ctx context.Context) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapOldEventTriggers")
-	defer span.End()
-	const operation = "reap_old_event_triggers"
-
 	if r.eventTriggerRetention <= 0 {
 		return
 	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapOldEventTriggers")
+	defer span.End()
 
-	now, ok := r.retentionNow(ctx, operation)
-	if !ok {
-		return
-	}
-	before := now.Add(-r.eventTriggerRetention)
-	count, err := r.store.DeleteEventTriggersFinishedBefore(ctx, before, r.deleteBatchLimit)
-	if err != nil {
-		slog.Error("failed to delete old event triggers", "error", err)
-		r.recordOperation(ctx, operation, "error")
-		return
-	}
-	r.recordOperation(ctx, operation, "success")
-	r.recordDeleted(ctx, "event_triggers", count)
-	if count > 0 {
-		slog.Info("deleted old event triggers", "count", count, "before", before.UTC())
-	}
+	r.deleteAged(ctx, agedDelete{
+		operation: "reap_old_event_triggers", records: "event_triggers",
+		window: r.eventTriggerRetention, delete: r.store.DeleteEventTriggersFinishedBefore,
+	})
 }
 
 func (r *Reaper) reapStale(ctx context.Context) {
@@ -920,12 +927,7 @@ func (r *Reaper) reapOutboxRetention(ctx context.Context) {
 
 func (r *Reaper) archiveConsumedOutbox(ctx context.Context) {
 	const operation = "archive_consumed_outbox"
-	batchSize := r.deleteBatchLimit
-	if batchSize <= 0 {
-		batchSize = 100
-	}
-
-	archived, err := r.store.ArchiveConsumedOutboxBatch(ctx, r.shortRetention, batchSize)
+	archived, err := r.store.ArchiveConsumedOutboxBatch(ctx, r.shortRetention, r.batchLimit())
 	if err != nil {
 		slog.Error("failed to archive consumed outbox rows", "error", err)
 		r.recordOperation(ctx, operation, "error")
@@ -939,53 +941,17 @@ func (r *Reaper) archiveConsumedOutbox(ctx context.Context) {
 }
 
 func (r *Reaper) reapOutboxHistoryRetention(ctx context.Context) {
-	const operation = "reap_outbox_history_retention"
-	batchSize := r.deleteBatchLimit
-	if batchSize <= 0 {
-		batchSize = 100
-	}
-
-	now, ok := r.retentionNow(ctx, operation)
-	if !ok {
-		return
-	}
-	cutoff := now.Add(-r.longRetention)
-	deleted, err := r.store.DeleteOutboxHistoryPastRetention(ctx, cutoff, batchSize)
-	if err != nil {
-		slog.Error("failed to delete outbox history past retention", "error", err)
-		r.recordOperation(ctx, operation, "error")
-		return
-	}
-	r.recordOperation(ctx, operation, "success")
-	r.recordDeleted(ctx, "outbox_history", deleted)
-	if deleted > 0 {
-		slog.Info("deleted outbox history past retention", "count", deleted)
-	}
+	r.deleteAged(ctx, agedDelete{
+		operation: "reap_outbox_history_retention", records: "outbox_history",
+		window: r.longRetention, delete: r.store.DeleteOutboxHistoryPastRetention,
+	})
 }
 
 func (r *Reaper) purgeStaleQuarantinedOutbox(ctx context.Context) {
-	const operation = "purge_stale_quarantined_outbox"
-	batchSize := r.deleteBatchLimit
-	if batchSize <= 0 {
-		batchSize = 100
-	}
-
-	now, ok := r.retentionNow(ctx, operation)
-	if !ok {
-		return
-	}
-	cutoff := now.Add(-r.longRetention)
-	deleted, err := r.store.PurgeQuarantinedOutboxOlderThan(ctx, cutoff, batchSize)
-	if err != nil {
-		slog.Error("failed to purge stale quarantined outbox rows", "error", err)
-		r.recordOperation(ctx, operation, "error")
-		return
-	}
-	r.recordOperation(ctx, operation, "success")
-	r.recordDeleted(ctx, "quarantined_outbox", deleted)
-	if deleted > 0 {
-		slog.Info("purged stale quarantined outbox rows", "count", deleted)
-	}
+	r.deleteAged(ctx, agedDelete{
+		operation: "purge_stale_quarantined_outbox", records: "quarantined_outbox",
+		window: r.longRetention, delete: r.store.PurgeQuarantinedOutboxOlderThan,
+	})
 }
 
 // alertCooldownPruneTTL is the maximum age of an entry retained in the
@@ -1012,36 +978,56 @@ func (r *Reaper) pruneAlertCooldowns(now time.Time) {
 	}
 }
 
-// monitorDLQDepth warns for each job whose dead letter queue reached its alert
-// threshold and records how many dead letters those jobs hold together. The
-// gauge has no job label: nothing bounds the number of jobs.
-func (r *Reaper) monitorDLQDepth(ctx context.Context) {
-	depths, err := r.store.ListDLQDepthByJob(ctx)
-	if err != nil {
-		r.logger.Error("failed to query DLQ depth", "error", err)
-		return
-	}
+// jobDepth is a job whose dead letters or waiting runs reached its alert
+// threshold.
+type jobDepth struct {
+	jobID            string
+	count, threshold int
+}
 
+// depthAlert is how one kind of job depth is reported.
+type depthAlert struct {
+	gauge    metric.Int64Gauge
+	cooldown map[string]time.Time
+	message  string
+	countKey string
+}
+
+// alertOnDepth warns once an hour for each job over its threshold and records
+// how many runs those jobs hold together. The gauge has no job label: nothing
+// bounds the number of jobs.
+func (r *Reaper) alertOnDepth(ctx context.Context, depths []jobDepth, alert depthAlert) {
 	// Recorded when no job is over its threshold too, so an alert on the gauge clears.
-	if r.metrics != nil {
-		r.metrics.DLQDepth.Record(ctx, int64(lo.SumBy(depths, func(d store.DLQJobDepth) int { return d.DLQCount })))
+	if alert.gauge != nil {
+		alert.gauge.Record(ctx, int64(lo.SumBy(depths, func(d jobDepth) int { return d.count })))
 	}
 
 	now := time.Now()
 	r.pruneAlertCooldowns(now)
 	for _, d := range depths {
 		// Skip a job alerted within the last hour.
-		if lastAlert, exists := r.dlqAlertCooldown[d.JobID]; exists && now.Sub(lastAlert) < time.Hour {
+		if lastAlert, exists := alert.cooldown[d.jobID]; exists && now.Sub(lastAlert) < time.Hour {
 			continue
 		}
 
-		r.logger.Warn("DLQ threshold exceeded",
-			"job_id", d.JobID,
-			"dlq_count", d.DLQCount,
-			"threshold", d.DLQAlertThreshold,
-		)
-		r.dlqAlertCooldown[d.JobID] = now
+		r.logger.Warn(alert.message, "job_id", d.jobID, alert.countKey, d.count, "threshold", d.threshold)
+		alert.cooldown[d.jobID] = now
 	}
+}
+
+func (r *Reaper) monitorDLQDepth(ctx context.Context) {
+	depths, err := r.store.ListDLQDepthByJob(ctx)
+	if err != nil {
+		r.logger.Error("failed to query DLQ depth", "error", err)
+		return
+	}
+	alert := depthAlert{cooldown: r.dlqAlertCooldown, message: "DLQ threshold exceeded", countKey: "dlq_count"}
+	if r.metrics != nil {
+		alert.gauge = r.metrics.DLQDepth
+	}
+	r.alertOnDepth(ctx, lo.Map(depths, func(d store.DLQJobDepth, _ int) jobDepth {
+		return jobDepth{jobID: d.JobID, count: d.DLQCount, threshold: d.DLQAlertThreshold}
+	}), alert)
 }
 
 // stepRepairGrace keeps the step repairs clear of a step that its own process
@@ -1421,26 +1407,13 @@ func (r *Reaper) monitorQueueDepth(ctx context.Context) {
 		r.logger.Error("failed to query queue depth", "error", err)
 		return
 	}
-
-	// Recorded when no job is over its threshold too, so an alert on the gauge clears.
+	alert := depthAlert{cooldown: r.queueAlertCooldown, message: "queue depth threshold exceeded", countKey: "queued_count"}
 	if r.metrics != nil {
-		r.metrics.QueueDepthPerJob.Record(ctx, int64(lo.SumBy(depths, func(d store.QueueJobDepth) int { return d.QueuedCount })))
+		alert.gauge = r.metrics.QueueDepthPerJob
 	}
-
-	now := time.Now()
-	r.pruneAlertCooldowns(now)
-	for _, d := range depths {
-		if lastAlert, exists := r.queueAlertCooldown[d.JobID]; exists && now.Sub(lastAlert) < time.Hour {
-			continue
-		}
-
-		r.logger.Warn("queue depth threshold exceeded",
-			"job_id", d.JobID,
-			"queued_count", d.QueuedCount,
-			"threshold", d.QueueDepthAlertThreshold,
-		)
-		r.queueAlertCooldown[d.JobID] = now
-	}
+	r.alertOnDepth(ctx, lo.Map(depths, func(d store.QueueJobDepth, _ int) jobDepth {
+		return jobDepth{jobID: d.JobID, count: d.QueuedCount, threshold: d.QueueDepthAlertThreshold}
+	}), alert)
 }
 
 // revokeRotatedKey revokes a replacement key that must not stay usable.

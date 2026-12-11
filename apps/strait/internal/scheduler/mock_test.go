@@ -47,6 +47,8 @@ type mockReaperStore struct {
 	deleteOldWorkflowRunsFn                   func(ctx context.Context, before time.Time, limit int) (int64, error)
 	updateEventTriggerStatusFn                func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	listReceivedEventTriggersWithStaleStepsFn func(ctx context.Context) ([]domain.EventTrigger, error)
+	deleteOutboxHistoryFn                     func(context.Context, time.Time, int) (int64, error)
+	purgeQuarantinedOutboxFn                  func(context.Context, time.Time, int) (int64, error)
 	deleteEventTriggersFinishedBeforeFn       func(ctx context.Context, before time.Time, limit int) (int64, error)
 	cancelNonTerminalStepRunsFn               func(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
 	cancelJobRunsByWorkflowRunFn              func(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
@@ -511,11 +513,17 @@ func (m *mockReaperStore) ArchiveConsumedOutboxBatch(_ context.Context, _ time.D
 	return 0, nil
 }
 
-func (m *mockReaperStore) DeleteOutboxHistoryPastRetention(_ context.Context, _ time.Time, _ int) (int64, error) {
+func (m *mockReaperStore) DeleteOutboxHistoryPastRetention(ctx context.Context, before time.Time, limit int) (int64, error) {
+	if m.deleteOutboxHistoryFn != nil {
+		return m.deleteOutboxHistoryFn(ctx, before, limit)
+	}
 	return 0, nil
 }
 
-func (m *mockReaperStore) PurgeQuarantinedOutboxOlderThan(_ context.Context, _ time.Time, _ int) (int64, error) {
+func (m *mockReaperStore) PurgeQuarantinedOutboxOlderThan(ctx context.Context, before time.Time, limit int) (int64, error) {
+	if m.purgeQuarantinedOutboxFn != nil {
+		return m.purgeQuarantinedOutboxFn(ctx, before, limit)
+	}
 	return 0, nil
 }
 
