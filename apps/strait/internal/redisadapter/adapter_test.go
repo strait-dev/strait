@@ -2,6 +2,7 @@ package redisadapter_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,15 +20,78 @@ const (
 	guardedTimeout = 400 * time.Millisecond
 	patientTimeout = 900 * time.Millisecond
 	failures       = 3
+	// unhurried bounds nothing a test waits for: it is the deadline of a call
+	// to a Redis that answers, so a loaded machine cannot turn the answer into
+	// a failure.
+	unhurried = time.Minute
 )
 
 type fixture struct {
 	client  *redis.Client
 	proxy   *netfault.Proxy
 	adapter *redisadapter.Adapter
+	sent    *sent
 }
 
+// sent records what the adapter passes on to Redis: this hook runs inside the
+// adapter's.
+type sent struct {
+	count atomic.Int64
+	// left is the time the last command had until its deadline.
+	left atomic.Int64
+}
+
+func (s *sent) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (s *sent) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		s.record(ctx)
+		return next(ctx, cmd)
+	}
+}
+
+func (s *sent) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		s.record(ctx)
+		return next(ctx, cmds)
+	}
+}
+
+func (s *sent) record(ctx context.Context) {
+	s.count.Add(1)
+	if deadline, ok := ctx.Deadline(); ok {
+		s.left.Store(int64(time.Until(deadline)))
+	}
+}
+
+func (s *sent) timeLeft() time.Duration { return time.Duration(s.left.Load()) }
+
+// newFixture is for a Redis that does not answer, where the short deadlines are
+// what a test waits for.
 func newFixture(t *testing.T, cooldown time.Duration) *fixture {
+	t.Helper()
+	return newFixtureWith(t, redisadapter.Config{
+		CallTimeout:        callTimeout,
+		GuardedCallTimeout: guardedTimeout,
+		PatientCallTimeout: patientTimeout,
+		Failures:           failures,
+		Cooldown:           cooldown,
+	})
+}
+
+// newAnsweringFixture is for a Redis that answers whatever it is sent.
+func newAnsweringFixture(t *testing.T, cooldown time.Duration) *fixture {
+	t.Helper()
+	return newFixtureWith(t, redisadapter.Config{
+		CallTimeout:        unhurried,
+		GuardedCallTimeout: unhurried,
+		PatientCallTimeout: unhurried,
+		Failures:           failures,
+		Cooldown:           cooldown,
+	})
+}
+
+func newFixtureWith(t *testing.T, cfg redisadapter.Config) *fixture {
 	t.Helper()
 
 	server := miniredis.RunT(t)
@@ -35,18 +99,19 @@ func newFixture(t *testing.T, cooldown time.Duration) *fixture {
 	require.NoError(t, err)
 	t.Cleanup(proxy.Close)
 
-	client := redis.NewClient(&redis.Options{Addr: proxy.Addr(), ContextTimeoutEnabled: true})
+	// The client's own timeouts are out of the way, so only the adapter's
+	// deadline can end a call to a Redis that does not answer.
+	client := redis.NewClient(&redis.Options{
+		Addr: proxy.Addr(), ContextTimeoutEnabled: true,
+		DialTimeout: unhurried, ReadTimeout: unhurried, WriteTimeout: unhurried,
+	})
 	t.Cleanup(func() { _ = client.Close() })
 
-	adapter := redisadapter.New(redisadapter.Config{
-		CallTimeout:        callTimeout,
-		GuardedCallTimeout: guardedTimeout,
-		PatientCallTimeout: patientTimeout,
-		Failures:           failures,
-		Cooldown:           cooldown,
-	})
+	adapter := redisadapter.New(cfg)
+	recorder := &sent{}
 	client.AddHook(adapter)
-	return &fixture{client: client, proxy: proxy, adapter: adapter}
+	client.AddHook(recorder)
+	return &fixture{client: client, proxy: proxy, adapter: adapter, sent: recorder}
 }
 
 func (f *fixture) get(ctx context.Context, use redisadapter.Use) (time.Duration, error) {
@@ -71,10 +136,11 @@ func (f *fixture) open(t *testing.T, use redisadapter.Use) {
 func TestREST160_ACallToAHungRedisReturnsWithinItsDeadline(t *testing.T) {
 	t.Parallel()
 
-	t.Run("REST-160 a request path call waits tens of milliseconds", func(t *testing.T) {
+	t.Run("REST-160 REST-340 a request path call waits tens of milliseconds", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, time.Hour)
-		_, err := f.get(t.Context(), redisadapter.RateLimit)
+		// Connects under the longest deadline: dialling is not what is measured.
+		_, err := f.get(t.Context(), redisadapter.CacheInvalidate)
 		require.NoError(t, err)
 
 		f.proxy.Blackhole()
@@ -82,7 +148,7 @@ func TestREST160_ACallToAHungRedisReturnsWithinItsDeadline(t *testing.T) {
 
 		require.Error(t, err)
 		assert.GreaterOrEqual(t, took, callTimeout)
-		assert.Less(t, took, guardedTimeout)
+		assert.LessOrEqual(t, f.sent.timeLeft(), callTimeout, "the call was sent with a longer deadline")
 	})
 
 	t.Run("REST-160 a guarded call waits the longer deadline", func(t *testing.T) {
@@ -94,23 +160,25 @@ func TestREST160_ACallToAHungRedisReturnsWithinItsDeadline(t *testing.T) {
 
 		require.Error(t, err)
 		assert.GreaterOrEqual(t, took, guardedTimeout)
-		assert.Less(t, took, 4*guardedTimeout)
+		assert.LessOrEqual(t, f.sent.timeLeft(), guardedTimeout)
+		assert.Greater(t, f.sent.timeLeft(), callTimeout)
 	})
 }
 
 func TestREST161_TheBreakerOpensAndFailsFast(t *testing.T) {
 	t.Parallel()
 
-	t.Run("REST-161 an open breaker rejects without calling Redis", func(t *testing.T) {
+	t.Run("REST-161 REST-340 an open breaker rejects without calling Redis", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, time.Hour)
 		f.proxy.Blackhole()
 		f.open(t, redisadapter.RateLimit)
+		before := f.sent.count.Load()
 
-		took, err := f.get(t.Context(), redisadapter.RateLimit)
+		_, err := f.get(t.Context(), redisadapter.RateLimit)
 
 		require.ErrorIs(t, err, redisadapter.ErrUnavailable)
-		assert.Less(t, took, callTimeout/2)
+		assert.Equal(t, before, f.sent.count.Load(), "a rejected call was sent to Redis")
 	})
 
 	t.Run("REST-161 an open breaker rejects a pipeline", func(t *testing.T) {
@@ -129,7 +197,7 @@ func TestREST161_TheBreakerOpensAndFailsFast(t *testing.T) {
 
 	t.Run("REST-161 an error reply from Redis does not open the breaker", func(t *testing.T) {
 		t.Parallel()
-		f := newFixture(t, time.Hour)
+		f := newAnsweringFixture(t, time.Hour)
 		ctx := redisadapter.With(t.Context(), redisadapter.RateLimit)
 		require.NoError(t, f.client.LPush(ctx, "list", "a").Err())
 
@@ -142,7 +210,7 @@ func TestREST161_TheBreakerOpensAndFailsFast(t *testing.T) {
 
 	t.Run("REST-161 a caller that gives up does not count against Redis", func(t *testing.T) {
 		t.Parallel()
-		f := newFixture(t, time.Hour)
+		f := newAnsweringFixture(t, time.Hour)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
@@ -173,7 +241,7 @@ func TestREST162_TheBreakerHalfOpensAndCloses(t *testing.T) {
 
 	t.Run("REST-162 a probe on a new connection closes the breaker", func(t *testing.T) {
 		t.Parallel()
-		f := newFixture(t, cooldown)
+		f := newAnsweringFixture(t, cooldown)
 		f.proxy.Refuse()
 		f.open(t, redisadapter.RateLimit)
 		f.proxy.Heal()
@@ -204,7 +272,7 @@ func TestREST162_TheBreakerHalfOpensAndCloses(t *testing.T) {
 
 	t.Run("REST-162 a probe outlives the caller that started it", func(t *testing.T) {
 		t.Parallel()
-		f := newFixture(t, cooldown)
+		f := newAnsweringFixture(t, cooldown)
 		f.proxy.Refuse()
 		f.open(t, redisadapter.RateLimit)
 		f.proxy.Heal()
@@ -221,7 +289,7 @@ func TestREST162_TheBreakerHalfOpensAndCloses(t *testing.T) {
 func TestREST164_AnOpenBreakerNeverSkipsACacheInvalidation(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t, time.Hour)
+	f := newAnsweringFixture(t, time.Hour)
 	ctx := redisadapter.With(t.Context(), redisadapter.CacheInvalidate)
 	require.NoError(t, f.client.Set(ctx, "k", "stale", 0).Err())
 	f.proxy.Refuse()
@@ -262,7 +330,7 @@ func TestREST173_SecurityCallsKeepTheReadTimeout(t *testing.T) {
 
 	t.Run("REST-173 a revocation publish is sent with every breaker open", func(t *testing.T) {
 		t.Parallel()
-		f := newFixture(t, time.Hour)
+		f := newAnsweringFixture(t, time.Hour)
 		f.proxy.Refuse()
 		f.open(t, redisadapter.RateLimit)
 		f.open(t, redisadapter.SensitiveRateLimit)
