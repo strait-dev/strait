@@ -328,7 +328,6 @@ func (q *Queries) listWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, 
 	return runs, nil
 }
 
-//nolint:cyclop,gocognit,gocyclo // One decision per dependency condition, in one place.
 func (q *Queries) AreJobDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AreJobDependenciesSatisfied")
 	defer span.End()
@@ -383,6 +382,8 @@ func dependencyConditionMet(condition string, state domain.RunStateName) (bool, 
 // in one statement. It returns the ids of the runs whose dependencies are all
 // met, in the order given. A run with a dependency it cannot read is left out
 // and reported, without holding back the others.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // Mirrors AreJobDependenciesSatisfied: one decision per dependency condition.
 func (q *Queries) ListRunsWithSatisfiedDependencies(ctx context.Context, runs []domain.JobRun) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsWithSatisfiedDependencies")
 	defer span.End()
