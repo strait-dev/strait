@@ -3,7 +3,7 @@
 // Usage:
 //
 //	ciplan plan -event pull_request -payload event.json [-changed files.txt] [-integration shards.json] [-integration-race shards.json]
-//	        [-crash-shards file]
+//	        [-crash-shards file] [-merge-tree TREE -head-tree TREE]
 //	ciplan integration-packages
 //	ciplan gate -plan "$PLAN" -needs "$NEEDS"
 //	ciplan release-head -pulls pulls.json -sha SHA -repo owner/name
@@ -81,6 +81,8 @@ func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout
 	integration := flags.String("integration", "", "integration shards from testtimings plan")
 	race := flags.String("integration-race", "", "integration race shards from testtimings plan")
 	crash := flags.String("crash-shards", "", "crash shard list; by default the one of the repository")
+	mergeTree := flags.String("merge-tree", "", "tree of the merge commit a pull request run checks out")
+	headTree := flags.String("head-tree", "", "tree of the pull request head, the second parent of that commit")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -115,6 +117,9 @@ func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout
 		affected = g.affected(files)
 	}
 	selected := choose(e, files, *changed != "", len(affected) > 0)
+	if err := selected.upToDate(e, *mergeTree, *headTree); err != nil {
+		return err
+	}
 
 	plan := Plan{
 		Blocked: selected.Blocked,

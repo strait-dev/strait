@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -38,6 +39,12 @@ const releaseBranch = "release-please--"
 // draftRelease is why a draft release pull request runs nothing and fails the
 // gate: its result must never let it merge.
 const draftRelease = "the release pull request is a draft: mark it ready for review to run the full suite"
+
+// staleRelease is why a release pull request that lacks commits of its base runs
+// nothing: the suite would pass on files that no tag holds, and publishing
+// refuses a tag that differs from the tested head.
+const staleRelease = "the release pull request is behind its base branch: update its branch, " +
+	"which the release-please workflow does on every push, and mark it ready again"
 
 // release reports whether the event is the release pull request. A fork cannot
 // open one: its head is another repository.
@@ -145,15 +152,35 @@ func choose(e Event, changed []string, known, changedTests bool) selection {
 		Load:   Load{E2E: !run[integrationSuite]},
 	}
 	if release && e.PullRequest.Draft {
-		s.Blocked = draftRelease
-		for job := range run {
-			run[job] = false
-		}
-		for check := range checks {
-			checks[check] = false
-		}
+		s.block(draftRelease)
 	}
 	return s
+}
+
+// block runs nothing and makes the gate fail with reason.
+func (s *selection) block(reason string) {
+	s.Blocked = reason
+	for job := range s.Run {
+		s.Run[job] = false
+	}
+	for check := range s.Checks {
+		s.Checks[check] = false
+	}
+}
+
+// upToDate blocks a release pull request whose merge commit holds other files
+// than its head, which is how it looks when the base has moved on.
+func (s *selection) upToDate(e Event, mergeTree, headTree string) error {
+	if !e.release() || s.Blocked != "" {
+		return nil
+	}
+	if mergeTree == "" || headTree == "" {
+		return errors.New("a release pull request needs -merge-tree and -head-tree")
+	}
+	if mergeTree != headTree {
+		s.block(staleRelease)
+	}
+	return nil
 }
 
 func anyOf(paths []string, match func(string) bool) bool { return slices.ContainsFunc(paths, match) }

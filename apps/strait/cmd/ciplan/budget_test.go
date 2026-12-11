@@ -150,6 +150,8 @@ func planFor(t *testing.T, name, payload string, changed ...string) (plan Plan, 
 		"plan", "-dir", "../..", "-event", name, "-payload", event,
 		"-integration", integrationShards(t, "integration"),
 		"-integration-race", integrationShards(t, "integration-race"),
+		// A head that holds its base.
+		"-merge-tree", "same", "-head-tree", "same",
 	}
 	if len(changed) > 0 {
 		list := filepath.Join(dir, "changed.txt")

@@ -478,3 +478,53 @@ func TestTheImagesPublishOnlyForAReleaseThatPassed(t *testing.T) {
 		require.ErrorContains(t, run(t.Context(), append(slices.Clone(args), later), &bytes.Buffer{}), "with-a-refactor")
 	})
 }
+
+// A release pull request that lacks a commit of its base would pass the suite and
+// then publish nothing: the tag holds files the head did not.
+func TestAReleasePullRequestBehindItsBaseIsBlocked(t *testing.T) {
+	t.Parallel()
+	release := pullRequest(t, "release-please--branches--master", false)
+
+	t.Run("TOOL-164 a merge commit with other files than the head blocks the gate and runs nothing", func(t *testing.T) {
+		t.Parallel()
+		s := choose(release, nil, false, false)
+		require.NoError(t, s.upToDate(release, "merged", "head"))
+		assert.Equal(t, staleRelease, s.Blocked)
+		assert.Empty(t, planned(s))
+		assert.Empty(t, checked(s))
+		err := verdict(io.Discard, Plan{Blocked: s.Blocked, Run: s.Run}, map[string]need{planJob: {Result: resultSuccess}})
+		require.EqualError(t, err, staleRelease)
+	})
+
+	t.Run("TOOL-164 a head that holds its base runs the full suite", func(t *testing.T) {
+		t.Parallel()
+		s := choose(release, nil, false, false)
+		require.NoError(t, s.upToDate(release, "same", "same"))
+		assert.Empty(t, s.Blocked)
+		assert.True(t, s.Run["unit"])
+	})
+
+	t.Run("TOOL-164 a release pull request with no trees fails the plan", func(t *testing.T) {
+		t.Parallel()
+		s := choose(release, nil, false, false)
+		require.Error(t, s.upToDate(release, "", "head"))
+		require.Error(t, s.upToDate(release, "merged", ""))
+	})
+
+	t.Run("TOOL-164 another pull request may be behind", func(t *testing.T) {
+		t.Parallel()
+		pr := pullRequest(t, "feature", false)
+		s := choose(pr, nil, false, false)
+		require.NoError(t, s.upToDate(pr, "merged", "head"))
+		assert.Empty(t, s.Blocked)
+	})
+
+	t.Run("TOOL-164 the plan job reads both trees of the merge commit", func(t *testing.T) {
+		t.Parallel()
+		plan := jobBlocks(t, repoFile(t, ".github/workflows/ci.yml"))[planJob]
+		assert.Contains(t, plan, "fetch-depth: 2\n")
+		assert.Contains(t, plan, `merge_tree="$(git rev-parse 'HEAD^{tree}')"`)
+		assert.Contains(t, plan, `head_tree="$(git rev-parse 'HEAD^2^{tree}')"`)
+		assert.Contains(t, plan, `args+=(-merge-tree "$merge_tree" -head-tree "$head_tree")`)
+	})
+}

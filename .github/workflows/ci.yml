@@ -78,6 +78,11 @@ jobs:
             # matches no prefix.
             git diff --name-only --no-renames -z HEAD^1 HEAD >"$RUNNER_TEMP/changed.txt"
             args+=(-changed "$RUNNER_TEMP/changed.txt")
+            # The head is the second parent of that merge. The two trees differ
+            # when the base has commits the head lacks.
+            merge_tree="$(git rev-parse 'HEAD^{tree}')"
+            head_tree="$(git rev-parse 'HEAD^2^{tree}')"
+            args+=(-merge-tree "$merge_tree" -head-tree "$head_tree")
           fi
           plan="$(go run ./cmd/ciplan plan -event "$GITHUB_EVENT_NAME" -payload "$GITHUB_EVENT_PATH" \
             -integration "$RUNNER_TEMP/integration.json" \
