@@ -32,9 +32,11 @@ How to choose between neighbors:
   process on the integration containers. Use it when a scenario spans an HTTP request and
   the run it creates; a single module's behavior belongs in that module's package.
 - **Fuzz.** A `Fuzz*` target's seed corpus (`f.Add` and `testdata/fuzz`) runs as part of
-  `go test ./...`. CI never searches for new inputs; to search, run one target at a time:
-  `go test -fuzz=FuzzName -run='^$' ./internal/<module>`. Commit a failing input it finds
-  under `testdata/fuzz` so the seed run keeps it.
+  `go test ./...`. On the `ci:full` label and the release pull request CI also searches for new
+  inputs, for up to 30 s a target, and a job that fails uploads what it found as the artifact
+  `<shard>-failing-inputs`. To search by hand, run one target at a time:
+  `go test -fuzz=FuzzName -run='^$' ./internal/<module>`. Commit a failing input under
+  `testdata/fuzz` so the seed run keeps it.
 
 ## Integration tests
 
@@ -193,9 +195,9 @@ STRAIT_CRASH_KILLS=1000 STRAIT_CRASH_STRICT=1 go test -tags crash -run TestP0Bar
 **Known failures.** A bar the engine misses because of a filed bug is listed in `knownMisses`
 or guarded by `knownMiss(t, "<issue>")` (`internal/crash/known_failures_test.go`). Outside
 `STRAIT_CRASH_STRICT=1` the miss is logged and the rest of the test still runs, so an unrelated
-change is not red on a pull request; the release pull request and runs by hand are strict, so a
-release stays red until the bug is fixed. The pull request that fixes the bug removes the entry. Never fix an
-engine bug inside a test change.
+change is not red on a pull request; the release pull request and the `Crash` workflow by hand are
+strict, so a release stays red until the bug is fixed. The pull request that fixes the bug removes the
+entry. Never fix an engine bug inside a test change.
 
 ### In CI
 
@@ -219,16 +221,22 @@ the only place the kill points' own tests run.
 A test that measures a bar shares the runner with another shard in CI. When one misses its bound
 there, run it alone before calling it a regression.
 
-A phase exit needs the run by hand. See [ci.md](contributing/ci.md).
-
 The `outbox` shard kills the leading event relay 100 times in every run, whatever the run's kill
 count.
 
 The `production-lease` shard runs `TestP0BarJobKills` and the job kill rows
 (`TestJobKillMidCall`, `TestJobKillClaimHolder`, `TestJobWorkerKilled`, `TestJobGatewayKilled`)
 with `STRAIT_CRASH_LEASE=production`, 20 kills, and its own 230 minute test timeout, because each
-takeover waits up to a 60 s lease plus a 30 s reaper cycle. Every other crash run uses a 4 s lease and a 1 s reaper, so it cannot show a takeover
-that only fails with the shipped timings.
+takeover waits up to a 20 s lease plus a 30 s reaper cycle. Every other crash run uses a 4 s lease
+and a 1 s reaper, so it cannot show a takeover that only fails with the shipped timings.
+
+## Phase exit checklist
+
+No pull request or release runs these as a phase exit does. Start each one by hand from the Actions
+tab on the commit that closes the phase (see [ci.md](contributing/ci.md#runs-by-hand)).
+
+- `Crash`, with its defaults: 1,000 kills, strict, with the production-lease shard.
+- `Chaos`: every scenario of the chaos stack. It runs only by hand.
 
 ## Load tests
 
@@ -304,7 +312,7 @@ In CI:
 
 | Workflow | Runs | Trigger |
 |---|---|---|
-| `loadtest.yml` | the Vegeta tests in four jobs of two lanes; then, in one job, the quick validation, the quick `TestP0*` tier, and the `internal/e2e` load tests when the integration suite does not run | `ci:load`, manual |
+| `loadtest.yml` | the Vegeta tests in four jobs of two lanes and, beside them in a job of their own, the capacity checks: the quick validation, the quick `TestP0*` tier, and the `internal/e2e` load tests when the integration suite does not run | `ci:load`, manual |
 | `p0-baseline.yml` | `TestP0*` alone | manual |
 | `chaos.yml` | `make loadtest-chaos` against the chaos stack | manual |
 

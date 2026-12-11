@@ -10,7 +10,7 @@ by hand.
    keeps one open release pull request, as a draft, up to date with the next version, the
    rendered `CHANGELOG.md`, and an updated `.release-please-manifest.json`.
 2. Mark the pull request ready for review. [CI](ci.md) runs the full suite on it: the fast
-   checks, unit and integration (plain and race), E2E, the crash suite at 200 kills with known
+   checks, unit (under the race detector), integration (plain and race), E2E, the crash suite at 200 kills with known
    failures strict, load, and fuzzing. A draft fails `ci-gate`, so it cannot merge.
 3. Merging it creates the `vX.Y.Z` tag and a GitHub Release.
 4. The tag push triggers `Publish Docker Images`. It first checks that the tagged commit is the
@@ -39,8 +39,8 @@ leave it to release-please.
 
 Check these on the release pull request before merging it.
 
-- **The expired `.trivyignore` entries are dealt with.** The `trivyignore` job of the run lists
-  them in its summary. Remove each one or review it and move its date.
+- **The expired `.trivyignore` entries are dealt with.** The `.trivyignore` expiry step of
+  `static checks` lists them in its summary. Remove each one or review it and move its date.
 - **The self-host stack builds from the checkout.** `docker-compose.selfhost.yml` pins no release:
   it builds `apps/strait` and `apps/app`. Before merging, start it from the release commit on an empty
   database (`make selfhost`), check `/health/ready`, and run one job to completion.

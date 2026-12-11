@@ -10,7 +10,7 @@ name: Crash
 # The shards live in .github/crash-shards.json, each with the number of the job
 # that runs it. Every job fails when a crash test belongs to no shard or to two,
 # or a shard selects nothing, so a new test never silently skips CI. The
-# production-lease shard runs the job kill matrix with the shipped 60 s stale
+# production-lease shard runs the job kill matrix with the shipped 20 s stale
 # threshold and 30 s reaper (STRAIT_CRASH_LEASE=production); every other shard
 # uses a 4 s lease and a 1 s reaper.
 

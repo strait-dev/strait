@@ -106,8 +106,9 @@ CI runs fast checks on every pull request. A label adds a slow suite, which runs
 while the label stays: `ci:test` (unit under the race detector), `ci:integration`, `ci:e2e`,
 `ci:crash` (200 kills), `ci:load`, `ci:full` (all of them, integration race, and fuzzing). A run
 starts at most 30 jobs, 8 for a pull request with no label: put new work in an existing job. Branch
-protection requires only `ci-gate`. A phase exit runs the `Crash` workflow by hand, which defaults to 1,000
-kills. Details: `apps/strait/docs/contributing/ci.md`.
+protection has to require only `ci-gate`, a GitHub setting the repository cannot show. A phase exit
+runs the `Crash` workflow by hand, which defaults to 1,000 kills, and `Chaos`. Details:
+`apps/strait/docs/contributing/ci.md`.
 
 Lefthook is mandatory (`lefthook install`). The hooks scan for secrets, format, and check commit
 messages; they never build, test, or lint Go, so run the commands above yourself. When a test,

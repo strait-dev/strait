@@ -5,8 +5,8 @@ them run on the release pull request. Nothing runs on a schedule.
 
 One workflow, [`ci.yml`](../../../../.github/workflows/ci.yml), does this. Its `plan` job runs
 [`cmd/ciplan`](../../cmd/ciplan/README.md) to decide what the event needs, the other jobs call
-the suite workflows, and the `ci-gate` job reports the result. **`ci-gate` is the only check
-branch protection requires.**
+the suite workflows, and the `ci-gate` job reports the result. **`ci-gate` is the only check to
+require in branch protection.**
 
 ## Job budget
 
@@ -33,7 +33,8 @@ first and the integration suite last, so that the four fast checks and one integ
 the ones that wait; keep long jobs above them.
 
 Two workflows run outside `ci.yml` and outside this count: `Secret Scan` on every push of any
-branch, and `React Doctor` on a pull request that touches the dashboard.
+branch, and `React Doctor` on a pull request, or a push to `master`, that touches `apps/app` or
+`packages`.
 
 ## Fast checks
 
@@ -48,7 +49,7 @@ with warm caches. A pull request skips the ones whose files it does not touch.
 | | docs lint, README check | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |
 | | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
 | | `docker compose config` | compose files and their env examples |
-| `golangci-lint` | the whole module, then the packages the `crash` tag changes | Go inputs |
+| `golangci-lint` | the whole module and, in parallel, the packages the `crash` tag changes | Go inputs |
 | `build and vet` | `go build` and `go vet` for every tag set, [`deadcode`](../../scripts/deadcode.sh) with its [allowlist](../../deadcode.allow), then `coveragecheck` against the private plan, printing no matrix text | Go inputs |
 | `security` | govulncheck, gosec, license check | Go inputs |
 | `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
@@ -93,6 +94,9 @@ From the Actions tab:
   phase exit has to meet.
 - `Load Tests`, `P0 Baseline` (full tier), `Chaos`, `E2E`, `Security`, `Secret Scan`, and
   `.trivyignore expiration` run on their own.
+
+`Chaos` stays manual: no label, pull request or release starts it. A phase exit runs it and `Crash`
+([checklist](../testing.md#phase-exit-checklist)).
 
 GitHub offers a manual run only for a workflow that exists on the default branch.
 
@@ -149,20 +153,35 @@ and one build cache per kind of build (`default`, `race`, `integration`, `crash`
 replace it. The linter keeps its own cache, saved by every run and restored from the newest one,
 because a cold lint of the module takes more than the fast checks have.
 
-The Postgres and Redis releases CI runs are named in one place,
-[`service-images`](../../../../.github/actions/service-images/action.yml).
+The workflows name the Postgres and Redis releases in one place,
+[`service-images`](../../../../.github/actions/service-images/action.yml). The same releases, and
+those of the other services, are also pinned in:
+
+- `docker-compose.base.yml`, `docker-compose.selfhost.yml` and `apps/strait/docker-compose.yml`
+- `apps/strait/internal/testutil` (`testdb.go`, `testredis.go`, `testclickhouse.go`) and
+  `apps/strait/internal/store/pgbouncer_integration_test.go`
+- the chaos stack (`apps/strait/Makefile` and `apps/strait/internal/loadtest/chaos.go`),
+  `apps/strait/test/loadtest/sysbench/stack.go` and `apps/strait/monitoring/grafana/smoke.sh`
+- `apps/app/scripts/dogfood-local.mjs`, `apps/docs/guides/self-hosting.mdx` and
+  `apps/strait/cmd/strait/compose_contract_test.go`
+
+`TestTOOL057_ServiceImagesMatchEverywhere` in
+[`services_test.go`](../../internal/docscheck/services_test.go) holds the release of each image and
+fails when any of these differs. To upgrade one, change its release there first.
 
 ## Repository settings
 
-These live on GitHub, not in the repository.
+These live on GitHub, not in the repository, so nothing here shows that they are in place. CI needs
+an administrator to set them:
 
-- Branch protection of `master` and `v2` requires one status check, `ci-gate`, from GitHub
+- In the branch protection of `master` and `v2`, require one status check, `ci-gate`, from GitHub
   Actions.
-- The labels `ci:test`, `ci:integration`, `ci:e2e`, `ci:crash`, `ci:load`, and `ci:full` exist.
-- `V2_PLAN_TOKEN` is a token that can read the private plan repository, for `coveragecheck`.
-  Without it `build and vet` fails, except on a pull request from a fork, which gets no secrets and
-  only warns.
-- `TURBO_TOKEN`, with the variables `TURBO_TEAM` and `TURBO_API`, turns on the Turbo remote cache.
+- Create the labels `ci:test`, `ci:integration`, `ci:e2e`, `ci:crash`, `ci:load`, and `ci:full`.
+- Set the secret `V2_PLAN_TOKEN` to a token that can read the private plan repository, for
+  `coveragecheck`. Without it `build and vet` fails, except on a pull request from a fork, which gets
+  no secrets and only warns.
+- Optionally, set `TURBO_TOKEN`, with the variables `TURBO_TEAM` and `TURBO_API`, to turn on the
+  Turbo remote cache.
 
 ## Check a workflow change
 
