@@ -208,14 +208,14 @@ func TestSecurityCIGates(t *testing.T) {
 	type workflow struct {
 		On   map[string]any `yaml:"on"`
 		Jobs map[string]struct {
-			ContinueOnError any `yaml:"continue-on-error"`
+			ContinueOnError any `yaml:"continue-on-error"` //nolint:tagliatelle // GitHub Actions names the key.
 			If              string
 			Uses            string
 			Steps           []struct {
 				Name            string `yaml:"name"`
 				Run             string `yaml:"run"`
 				Uses            string `yaml:"uses"`
-				ContinueOnError any    `yaml:"continue-on-error"`
+				ContinueOnError any    `yaml:"continue-on-error"` //nolint:tagliatelle // GitHub Actions names the key.
 				With            map[string]any
 			}
 		} `yaml:"jobs"`
