@@ -33,8 +33,8 @@ first and the fast checks last, so that `golangci-lint`, `build and vet` and `se
 ones that wait; keep long jobs above them.
 
 Two workflows run outside `ci.yml` and outside this count: `Secret Scan` on every push of any
-branch, and `React Doctor` on a pull request, or a push to `master`, that touches `apps/app` or
-`packages`.
+branch, and `React Doctor` on a pull request, or a push to `master`, that touches `apps/app`,
+`packages`, `doctor.config.ts`, `package.json` or `bun.lock`.
 
 ## Fast checks
 

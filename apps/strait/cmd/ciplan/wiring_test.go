@@ -287,10 +287,18 @@ func TestReactDoctorKeepsToTheDashboard(t *testing.T) {
 	t.Parallel()
 	doctor := repoFile(t, ".github/workflows/react-doctor.yml")
 
-	t.Run("TOOL-156 only a change to the dashboard or its packages starts it", func(t *testing.T) {
+	t.Run("TOOL-156 only a change to the dashboard or what it is built from starts it", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, 2, strings.Count(doctor, `    paths: ["apps/app/**", "packages/**"]`+"\n"),
-			"both the pull request and the push trigger filter paths")
+		const paths = `    paths: ["apps/app/**", "packages/**", "doctor.config.ts", "package.json", "bun.lock"]`
+		assert.Equal(t, 2, strings.Count(doctor, paths+"\n"), "both the pull request and the push trigger filter paths")
+	})
+
+	t.Run("TOOL-168 its root config, manifest and lock file start it", func(t *testing.T) {
+		t.Parallel()
+		for _, file := range []string{"doctor.config.ts", "package.json", "bun.lock"} {
+			assert.FileExists(t, "../../../../"+file)
+			assert.Equal(t, 2, strings.Count(doctor, `"`+file+`"`), file)
+		}
 	})
 
 	t.Run("TOOL-156 it holds no permission its action does not use", func(t *testing.T) {
