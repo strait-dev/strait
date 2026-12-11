@@ -121,11 +121,14 @@ func TestRelayExportsTheRunAndItsTimeline(t *testing.T) {
 	t.Run("EVT-217 a finished run is one row with its queue wait and cost", func(t *testing.T) {
 		f := newOutboxFixture(t)
 		run := f.completedRun(t, f.job)
+		// The run's final move may already have recorded its flat compute cost
+		// under the same key; pin it to a known value either way.
 		f.exec(t, `
 			INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, dispatch_mode, compute_cost_microusd, run_id)
 			VALUES ('strait:cost_recorded:' || $2::text, '', $1, current_date, 'http', 20, $2::uuid),
 			       ('report:' || $2::text || ':1', '', $1, current_date, 'reported', 700, $2::uuid),
-			       ('report:' || $2::text || ':2', '', $1, current_date, 'reported', 50, $2::uuid)`, f.project, run.ID)
+			       ('report:' || $2::text || ':2', '', $1, current_date, 'reported', 50, $2::uuid)
+			ON CONFLICT (idempotency_key) DO UPDATE SET compute_cost_microusd = EXCLUDED.compute_cost_microusd`, f.project, run.ID)
 		w := &warehouse{}
 		require.NoError(t, f.exporter(t, w, 0).ExportPending(f.ctx))
 
