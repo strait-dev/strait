@@ -45,6 +45,7 @@ func WithAllowPrivateEndpoints(allow bool) WebhookSenderOption {
 
 // NewWebhookSender creates a new WebhookSender with the given HTTP client.
 func NewWebhookSender(client *http.Client, opts ...WebhookSenderOption) *WebhookSender {
+	//nolint:bodyclose // failsafe's generic policy builder holds no response
 	w := &WebhookSender{
 		retryPolicy: retrypolicy.NewBuilder[*http.Response]().
 			WithMaxRetries(2).
@@ -113,33 +114,34 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 			}
 		}
 
-		return w.client.Do(req)
+		resp, err := w.client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		// Only the status is read. Closing here releases the connection on
+		// every path, including the attempt that exhausts the retries.
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp, nil
 	}
 
 	var resp *http.Response
 	var err error
 
 	if w.retryPolicy != nil {
+		//nolint:bodyclose // doOnce closes every response it returns
 		resp, err = failsafe.With[*http.Response](w.retryPolicy).
 			WithContext(ctx).
-			GetWithExecution(func(exec failsafe.Execution[*http.Response]) (*http.Response, error) {
-				// Drain and close body from previous retry attempt to release the connection.
-				if prev := exec.LastResult(); prev != nil && prev.Body != nil {
-					_, _ = io.Copy(io.Discard, prev.Body)
-					_ = prev.Body.Close()
-				}
+			GetWithExecution(func(failsafe.Execution[*http.Response]) (*http.Response, error) {
 				return doOnce()
 			})
 	} else {
-		resp, err = doOnce()
+		resp, err = doOnce() //nolint:bodyclose // doOnce closes every response it returns
 	}
 
 	if err != nil {
 		return fmt.Errorf("send webhook notification: %s", sanitizeWebhookError(err))
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("webhook returned status %d", resp.StatusCode)
 	}

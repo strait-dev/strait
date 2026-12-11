@@ -418,8 +418,10 @@ func TestWebhookSender_ServerHitCount(t *testing.T) {
 		Load())
 }
 
-func testRetryPolicy() retrypolicy.RetryPolicy[*http.Response] {
-	return retrypolicy.NewBuilder[*http.Response]().
+// testRetryOption retries like the default policy, in milliseconds.
+func testRetryOption() WebhookSenderOption {
+	//nolint:bodyclose // failsafe's generic policy builder holds no response
+	return WithWebhookRetryPolicy(retrypolicy.NewBuilder[*http.Response]().
 		WithMaxRetries(2).
 		WithBackoff(time.Millisecond, 10*time.Millisecond).
 		HandleIf(func(resp *http.Response, err error) bool {
@@ -428,7 +430,7 @@ func testRetryPolicy() retrypolicy.RetryPolicy[*http.Response] {
 			}
 			return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		}).
-		Build()
+		Build())
 }
 
 func TestWebhookSender_RetriesOn503(t *testing.T) {
@@ -445,8 +447,7 @@ func TestWebhookSender_RetriesOn503(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -472,8 +473,7 @@ func TestWebhookSender_RetriesOn500_EVT161(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -496,8 +496,7 @@ func TestWebhookSender_NoRetryOn400(t *testing.T) {
 			return httpmock.NewStringResponse(400, "bad request"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -523,8 +522,7 @@ func TestWebhookSender_RetriesOn429(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -547,8 +545,7 @@ func TestWebhookSender_NoRetryOn200(t *testing.T) {
 			return httpmock.NewStringResponse(200, "ok"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
@@ -571,8 +568,7 @@ func TestWebhookSender_ExhaustsRetries(t *testing.T) {
 			return httpmock.NewStringResponse(503, "service unavailable"), nil
 		})
 
-	rp := testRetryPolicy()
-	sender := NewWebhookSender(client, WithWebhookRetryPolicy(rp))
+	sender := NewWebhookSender(client, testRetryOption())
 	ch := newTestChannel("https://example.com/hook", "")
 	del := newTestDelivery("run.completed", json.RawMessage(`{}`))
 
