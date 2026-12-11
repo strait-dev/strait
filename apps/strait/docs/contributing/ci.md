@@ -45,7 +45,7 @@ with warm caches. A pull request skips the ones whose files it does not touch.
 |---|---|---|
 | `static checks` | gitleaks, commitlint | anything |
 | | actionlint, zizmor | `.github/` |
-| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split, OpenAPI parity, buf lint, nilaway, the tests of the load framework that need no running server | Go inputs: `apps/strait`, `packages/configs`, compose and env files |
+| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split and where crash tests live, OpenAPI parity, buf lint, nilaway, the tests of the load framework that need no running server | Go inputs: `apps/strait`, `packages/configs`, compose and env files |
 | | docs lint, README check | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |
 | | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
 | | `docker compose config` | compose files and their env examples |

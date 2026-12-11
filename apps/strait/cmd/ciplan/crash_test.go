@@ -7,6 +7,8 @@ import (
 	"go/build"
 	"go/parser"
 	"go/token"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,7 +141,7 @@ func TestEveryCrashTestIsInOneShard(t *testing.T) {
 	t.Run("TOOL-140 the static checks run this test", func(t *testing.T) {
 		t.Parallel()
 		assert.Contains(t, repoFile(t, ".github/workflows/static.yml"),
-			`"crash-shards=cd apps/strait && go test -count=1 -run 'TestEveryCrashTestIsInOneShard' ./cmd/ciplan/"`)
+			`"crash-shards=cd apps/strait && go test -count=1 -run 'TestEveryCrashTestIsInOneShard|TestCrashTestsLiveWhereCIRunsThem' ./cmd/ciplan/"`)
 	})
 
 	t.Run("TOOL-140 the crash job check lists the tests once", func(t *testing.T) {
@@ -167,5 +169,76 @@ printf 'TestA\nTestB\nTestC\nok\tstrait/internal/crash\t0.1s\n'`)
 		require.Error(t, err)
 		assert.Contains(t, out, "TestB is in 2 shards")
 		assert.Contains(t, out, "TestC is in no shard")
+	})
+}
+
+// crashOnlyTestDirs lists the directories under root that hold a test file which
+// only a build with the crash tag compiles.
+func crashOnlyTestDirs(t *testing.T, root string) []string {
+	t.Helper()
+	with := build.Default
+	with.GOOS, with.GOARCH, with.BuildTags = "linux", "amd64", strings.Split(allTags, ",")
+	without := with
+	without.BuildTags = slices.DeleteFunc(slices.Clone(with.BuildTags), func(tag string) bool { return tag == "crash" })
+
+	dirs := make(map[string]bool)
+	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		dir, name := filepath.Split(path)
+		tagged, err := with.MatchFile(dir, name)
+		if err != nil {
+			return err
+		}
+		plain, err := without.MatchFile(dir, name)
+		if err != nil {
+			return err
+		}
+		if tagged && !plain {
+			rel, err := filepath.Rel(root, dir)
+			if err != nil {
+				return err
+			}
+			dirs[filepath.ToSlash(rel)] = true
+		}
+		return nil
+	}))
+	return slices.Sorted(maps.Keys(dirs))
+}
+
+// Only the crash workflow builds with the tag, and it tests two directories. A
+// crash test anywhere else would never run.
+func TestCrashTestsLiveWhereCIRunsThem(t *testing.T) {
+	t.Parallel()
+
+	t.Run("TOOL-170 every test that needs the crash tag is in a package the crash workflow tests", func(t *testing.T) {
+		t.Parallel()
+		crash := repoFile(t, ".github/workflows/crash.yml")
+		assert.Contains(t, crash, "go test -tags crash -count=1 ./internal/crashpoint/...")
+		assert.Contains(t, repoFile(t, ".github/scripts/crash-job.sh"), "./internal/crash/...")
+		dirs := crashOnlyTestDirs(t, "../..")
+		require.Contains(t, dirs, "internal/crash")
+		for _, dir := range dirs {
+			first, second, _ := strings.Cut(dir, "/")
+			second, _, _ = strings.Cut(second, "/")
+			assert.Contains(t, []string{"internal/crash", "internal/crashpoint"}, first+"/"+second,
+				"%s holds a crash test no job runs", dir)
+		}
+	})
+
+	t.Run("TOOL-170 a crash test in another package is found", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		for name, constraint := range map[string]string{
+			"queue/kill_test.go":   "crash",
+			"store/both_test.go":   "crash && integration",
+			"store/either_test.go": "crash || integration",
+			"api/plain_test.go":    "!longtest",
+		} {
+			require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("//go:build "+constraint+"\n\npackage x\n"), 0o600))
+		}
+		assert.Equal(t, []string{"queue", "store"}, crashOnlyTestDirs(t, root))
 	})
 }
