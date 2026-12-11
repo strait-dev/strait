@@ -253,7 +253,7 @@ func (e *WorkflowEngine) prepareWorkflowTrigger(
 		return preparedWorkflowTrigger{}, fmt.Errorf("list workflow steps by version: %w", err)
 	}
 	if len(stepOverrides) > 0 {
-		steps, err = applyStepOverrides(steps, stepOverrides)
+		steps, err = ApplyStepOverrides(steps, stepOverrides)
 		if err != nil {
 			return preparedWorkflowTrigger{}, fmt.Errorf("apply step overrides: %w", err)
 		}

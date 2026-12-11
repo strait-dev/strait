@@ -5854,7 +5854,7 @@ func TestApplyStepOverrides_PIPE063(t *testing.T) {
 			{ID: "step-b", JobID: "job-b", StepRef: "b", DependsOn: []string{"a"}},
 		}
 
-		gotNil, err := applyStepOverrides(steps, nil)
+		gotNil, err := ApplyStepOverrides(steps, nil)
 		require.NoError(
 			t, err)
 		require.Len(t, gotNil,
@@ -5871,7 +5871,7 @@ func TestApplyStepOverrides_PIPE063(t *testing.T) {
 				1 || gotNil[1].DependsOn[0] !=
 				"a")
 
-		gotEmpty, err := applyStepOverrides(steps, []domain.StepOverride{})
+		gotEmpty, err := ApplyStepOverrides(steps, []domain.StepOverride{})
 		require.NoError(
 			t, err)
 		require.Len(t, gotEmpty,
@@ -5895,7 +5895,7 @@ func TestApplyStepOverrides_PIPE063(t *testing.T) {
 			{ID: "step-c", JobID: "job-c", StepRef: "c", DependsOn: []string{"b"}},
 		}
 
-		got, err := applyStepOverrides(steps, []domain.StepOverride{{StepRef: "b", Enabled: false}})
+		got, err := ApplyStepOverrides(steps, []domain.StepOverride{{StepRef: "b", Enabled: false}})
 		require.NoError(
 			t, err)
 		require.Len(t, got,
@@ -5914,7 +5914,7 @@ func TestApplyStepOverrides_PIPE063(t *testing.T) {
 			{ID: "step-a", JobID: "job-a", StepRef: "a"},
 		}
 
-		_, err := applyStepOverrides(steps, []domain.StepOverride{{StepRef: "nonexistent", Enabled: false}})
+		_, err := ApplyStepOverrides(steps, []domain.StepOverride{{StepRef: "nonexistent", Enabled: false}})
 		require.Error(t,
 			err)
 		assert.Contains(
@@ -5928,7 +5928,7 @@ func TestApplyStepOverrides_PIPE063(t *testing.T) {
 			{ID: "step-a", JobID: "job-a", StepRef: "a"},
 		}
 
-		_, err := applyStepOverrides(steps, []domain.StepOverride{{StepRef: "nonexistent", Enabled: true}})
+		_, err := ApplyStepOverrides(steps, []domain.StepOverride{{StepRef: "nonexistent", Enabled: true}})
 		require.Error(t,
 			err)
 		assert.Contains(
@@ -5943,7 +5943,7 @@ func TestApplyStepOverrides_PIPE063(t *testing.T) {
 			{ID: "step-b", JobID: "job-b", StepRef: "b"},
 		}
 
-		_, err := applyStepOverrides(steps, []domain.StepOverride{
+		_, err := ApplyStepOverrides(steps, []domain.StepOverride{
 			{StepRef: "a", Enabled: false},
 			{StepRef: "b", Enabled: false},
 		})
@@ -5962,7 +5962,7 @@ func TestApplyStepOverrides_PIPE063(t *testing.T) {
 			{ID: "step-c", JobID: "job-c", StepRef: "c", DependsOn: []string{"a", "b"}},
 		}
 
-		got, err := applyStepOverrides(steps, []domain.StepOverride{{StepRef: "b", Enabled: false}})
+		got, err := ApplyStepOverrides(steps, []domain.StepOverride{{StepRef: "b", Enabled: false}})
 		require.NoError(
 			t, err)
 		require.Len(t, got,
@@ -5994,7 +5994,7 @@ func BenchmarkApplyStepOverrides(b *testing.B) {
 	b.Run("none", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			got, err := applyStepOverrides(steps, nil)
+			got, err := ApplyStepOverrides(steps, nil)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -6007,7 +6007,7 @@ func BenchmarkApplyStepOverrides(b *testing.B) {
 		overrides := []domain.StepOverride{{StepRef: "step-050", Enabled: true}}
 		b.ReportAllocs()
 		for b.Loop() {
-			got, err := applyStepOverrides(steps, overrides)
+			got, err := ApplyStepOverrides(steps, overrides)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -6020,7 +6020,7 @@ func BenchmarkApplyStepOverrides(b *testing.B) {
 		overrides := []domain.StepOverride{{StepRef: "step-050", Enabled: false}}
 		b.ReportAllocs()
 		for b.Loop() {
-			got, err := applyStepOverrides(steps, overrides)
+			got, err := ApplyStepOverrides(steps, overrides)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -6038,7 +6038,7 @@ func BenchmarkApplyStepOverrides(b *testing.B) {
 		}
 		b.ReportAllocs()
 		for b.Loop() {
-			got, err := applyStepOverrides(steps, overrides)
+			got, err := ApplyStepOverrides(steps, overrides)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -6058,7 +6058,7 @@ func TestApplyStepOverrides_DoesNotMutateInputDependsOn(t *testing.T) {
 		{ID: "step-c", JobID: "job-c", StepRef: "c", DependsOn: []string{"a", "b"}},
 	}
 
-	got, err := applyStepOverrides(steps, []domain.StepOverride{{StepRef: "b", Enabled: false}})
+	got, err := ApplyStepOverrides(steps, []domain.StepOverride{{StepRef: "b", Enabled: false}})
 	require.NoError(
 		t, err)
 	require.Len(t, got,

@@ -149,7 +149,7 @@ func TestMutationCoverage_StepOverrideFilteringBranches(t *testing.T) {
 		{ID: "step-d", JobID: "job-d", StepRef: "d", DependsOn: []string{"a", "b", "c", "external"}},
 	}
 
-	got, err := applyStepOverrides(steps, []domain.StepOverride{
+	got, err := ApplyStepOverrides(steps, []domain.StepOverride{
 		{StepRef: "a", Enabled: false},
 		{StepRef: "b", Enabled: false},
 		{StepRef: "c", Enabled: false},
@@ -160,7 +160,7 @@ func TestMutationCoverage_StepOverrideFilteringBranches(t *testing.T) {
 	assert.Equal(t, "d", got[0].StepRef)
 	assert.Equal(t, []string{"external"}, got[0].DependsOn)
 
-	got, err = applyStepOverrides(steps, []domain.StepOverride{
+	got, err = ApplyStepOverrides(steps, []domain.StepOverride{
 		{StepRef: "a", Enabled: true},
 		{StepRef: "b", Enabled: true},
 	})

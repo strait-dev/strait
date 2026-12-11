@@ -870,7 +870,7 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 	}
 
 	if len(req.StepOverrides) > 0 {
-		steps, err = applyStepOverridesForPlan(steps, req.StepOverrides)
+		steps, err = workflow.ApplyStepOverrides(steps, req.StepOverrides)
 		if err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
@@ -893,46 +893,6 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 		"roots":             workflow.Roots(steps),
 		"topological_order": workflow.PlanOrder(steps),
 	}}, nil
-}
-
-func applyStepOverridesForPlan(steps []domain.WorkflowStep, overrides []domain.StepOverride) ([]domain.WorkflowStep, error) {
-	disabled := make(map[string]struct{})
-	known := make(map[string]struct{}, len(steps))
-	for _, s := range steps {
-		known[s.StepRef] = struct{}{}
-	}
-	for _, o := range overrides {
-		if _, ok := known[o.StepRef]; !ok {
-			return nil, fmt.Errorf("step override references unknown step_ref %q", o.StepRef)
-		}
-		if !o.Enabled {
-			disabled[o.StepRef] = struct{}{}
-		}
-	}
-	if len(disabled) == 0 {
-		return steps, nil
-	}
-
-	filtered := make([]domain.WorkflowStep, 0, len(steps))
-	for _, s := range steps {
-		if _, skip := disabled[s.StepRef]; skip {
-			continue
-		}
-		if len(s.DependsOn) > 0 {
-			deps := make([]string, 0, len(s.DependsOn))
-			for _, dep := range s.DependsOn {
-				if _, skip := disabled[dep]; !skip {
-					deps = append(deps, dep)
-				}
-			}
-			s.DependsOn = deps
-		}
-		filtered = append(filtered, s)
-	}
-	if len(filtered) == 0 {
-		return nil, fmt.Errorf("all steps disabled by overrides")
-	}
-	return filtered, nil
 }
 
 type WorkflowGraphInput struct {

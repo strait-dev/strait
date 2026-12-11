@@ -215,11 +215,11 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 	return wfRun, nil
 }
 
-// applyStepOverrides filters steps based on trigger-time overrides.
+// ApplyStepOverrides filters steps based on trigger-time overrides.
 // Steps whose step_ref appears in overrides with enabled=false are removed.
 // Remaining steps have their depends_on lists pruned of any removed refs.
 // Returns an error if an override references a non-existent step_ref.
-func applyStepOverrides(steps []domain.WorkflowStep, overrides []domain.StepOverride) ([]domain.WorkflowStep, error) {
+func ApplyStepOverrides(steps []domain.WorkflowStep, overrides []domain.StepOverride) ([]domain.WorkflowStep, error) {
 	if len(overrides) == 0 {
 		return steps, nil
 	}

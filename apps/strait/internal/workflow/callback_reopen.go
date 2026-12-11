@@ -9,6 +9,7 @@ import (
 	"strait/internal/domain"
 	storepkg "strait/internal/store"
 
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
@@ -65,7 +66,7 @@ func planReopen(wc *wfCtx, stepRuns []domain.WorkflowStepRun, refs []string) (*r
 		}
 
 		counted, outside := 0, 0
-		for _, dependency := range uniqueStrings(step.DependsOn) {
+		for _, dependency := range lo.Uniq(step.DependsOn) {
 			if _, also := resetting[dependency]; also {
 				continue
 			}
@@ -74,7 +75,7 @@ func planReopen(wc *wfCtx, stepRuns []domain.WorkflowStepRun, refs []string) (*r
 			if !ok {
 				continue
 			}
-			if parent.Counted && containsString(wc.countedBy(dependency, parent.Status), ref) {
+			if parent.Counted && slices.Contains(wc.countedBy(dependency, parent.Status), ref) {
 				counted++
 			}
 		}
@@ -101,23 +102,6 @@ func planReopen(wc *wfCtx, stepRuns []domain.WorkflowStepRun, refs []string) (*r
 		}
 	}
 	return plan, nil
-}
-
-func uniqueStrings(in []string) []string {
-	seen := make(map[string]struct{}, len(in))
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if _, ok := seen[s]; ok {
-			continue
-		}
-		seen[s] = struct{}{}
-		out = append(out, s)
-	}
-	return out
-}
-
-func containsString(in []string, s string) bool {
-	return slices.Contains(in, s)
 }
 
 // ReopenSteps takes the named steps of a workflow run back to pending so the engine runs them
