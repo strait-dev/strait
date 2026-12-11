@@ -927,7 +927,7 @@ type workerRuntimeDeps struct {
 	db                 *store.ScopedPool
 	analyticsDB        *store.ScopedPool
 	dispatch           dispatchRuntime
-	queue              queue.Queue
+	queue              scheduler.CronQueue
 	backpressure       *queue.Backpressure
 	publisher          pubsub.Publisher
 	cacheRegistry      *straitcache.Registry

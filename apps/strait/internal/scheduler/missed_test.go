@@ -192,7 +192,7 @@ func TestTRIG032_CatchUpFollowsTheOverlapPolicy(t *testing.T) {
 			st := missedJobStore(t, func(j *domain.Job) { j.CronOverlapPolicy = tc.policy })
 			active, canceled := 1, 0
 			st.countActiveRunsForJobFn = func(context.Context, string) (int, error) { return active, nil }
-			st.cancelActiveRunsForJobFn = func(context.Context, string, string) ([]store.CanceledRun, error) {
+			st.cancelReplacedFn = func(context.Context, string, string, string) ([]store.CanceledRun, error) {
 				canceled++
 				return nil, nil
 			}

@@ -21,7 +21,7 @@ import (
 type trigCronFixture struct {
 	pool *pgxpool.Pool
 	st   *store.Queries
-	pq   queue.Queue
+	pq   *queue.PgQueQueue
 	job  *domain.Job
 }
 

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"strait/internal/domain"
-	"strait/internal/queue"
 	"strait/internal/store"
 
 	"github.com/google/uuid"
@@ -21,10 +20,10 @@ import (
 
 // trigDiesBeforeCommit writes the run in the fire transaction and then fails,
 // which is what a worker killed before the commit leaves behind.
-type trigDiesBeforeCommit struct{ queue.Queue }
+type trigDiesBeforeCommit struct{ CronQueue }
 
 func (q trigDiesBeforeCommit) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
-	if err := q.Queue.EnqueueInTx(ctx, tx, run); err != nil {
+	if err := q.CronQueue.EnqueueInTx(ctx, tx, run); err != nil {
 		return err
 	}
 	return errors.New("worker died before commit")
@@ -33,12 +32,12 @@ func (q trigDiesBeforeCommit) EnqueueInTx(ctx context.Context, tx store.DBTX, ru
 // trigPausesBeforeCommit writes the run in the fire transaction and runs pause
 // while that transaction is still open.
 type trigPausesBeforeCommit struct {
-	queue.Queue
+	CronQueue
 	pause func()
 }
 
 func (q trigPausesBeforeCommit) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
-	if err := q.Queue.EnqueueInTx(ctx, tx, run); err != nil {
+	if err := q.CronQueue.EnqueueInTx(ctx, tx, run); err != nil {
 		return err
 	}
 	q.pause()
@@ -170,7 +169,7 @@ func TestTRIG038_SkipHoldsAcrossFires(t *testing.T) {
 		var wg conc.WaitGroup
 		defer wg.Wait()
 
-		f.scheduler(ctx, trigPausesBeforeCommit{Queue: f.pq, pause: func() {
+		f.scheduler(ctx, trigPausesBeforeCommit{CronQueue: f.pq, pause: func() {
 			wg.Go(func() { f.scheduler(ctx, f.pq, next).triggerJob(ctx, *f.job) })
 			require.Eventually(t, func() bool { return f.waitingForAdvisoryLock(t, ctx) }, 10*time.Second, 10*time.Millisecond)
 		}}, at).triggerJob(ctx, *f.job)
@@ -184,7 +183,7 @@ func TestTRIG038_SkipHoldsAcrossFires(t *testing.T) {
 
 // scheduler builds a scheduler over the store the server uses, whose reads join
 // the fire transaction instead of taking another pool connection.
-func (f trigCronFixture) scheduler(ctx context.Context, q queue.Queue, at time.Time) *CronScheduler {
+func (f trigCronFixture) scheduler(ctx context.Context, q CronQueue, at time.Time) *CronScheduler {
 	cs := NewCronScheduler(store.NewWithContextRouting(f.pool), q, nil)
 	cs.now = fixedClock(at)
 	return cs
@@ -217,7 +216,7 @@ func TestTRIG048_FireClaimAndRunCommitTogether(t *testing.T) {
 	at := f.currentMinute(t)
 
 	t.Run("TRIG-048 a fire that dies before commit leaves neither claim nor run", func(t *testing.T) {
-		f.scheduler(ctx, trigDiesBeforeCommit{Queue: f.pq}, at).triggerJob(ctx, *f.job)
+		f.scheduler(ctx, trigDiesBeforeCommit{CronQueue: f.pq}, at).triggerJob(ctx, *f.job)
 
 		assert.Zero(t, f.claims(t, ctx, at))
 		assert.Zero(t, f.runsFor(t, ctx, at))
@@ -257,7 +256,7 @@ func TestTRIG032_CancelRunningReplacesTheActiveRun(t *testing.T) {
 	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 
 	t.Run("TRIG-032 a failed enqueue cancels nothing", func(t *testing.T) {
-		f.scheduler(ctx, trigDiesBeforeCommit{Queue: f.pq}, at).triggerJob(ctx, *f.job)
+		f.scheduler(ctx, trigDiesBeforeCommit{CronQueue: f.pq}, at).triggerJob(ctx, *f.job)
 
 		got, err := f.st.GetRun(ctx, existing.ID)
 		require.NoError(t, err)
@@ -334,14 +333,6 @@ func TestTRIG048_CronWorkflowRunLookup(t *testing.T) {
 	})
 }
 
-// trigDiesAfterCommit loses every write the fire makes after its commit, which
-// is what a worker killed there leaves behind.
-type trigDiesAfterCommit struct{ *store.Queries }
-
-func (trigDiesAfterCommit) CancelChildRunsByParentIDs(context.Context, []string, time.Time, string) (int64, error) {
-	return 0, nil
-}
-
 func TestCronCancelRunningCancelsDescendantsWithTheFire(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
@@ -376,7 +367,7 @@ func TestCronCancelRunningCancelsDescendantsWithTheFire(t *testing.T) {
 	}
 	at := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 	fire := func(at time.Time) {
-		cs := NewCronScheduler(trigDiesAfterCommit{f.st}, f.pq, nil)
+		cs := NewCronScheduler(f.st, f.pq, nil)
 		cs.now = fixedClock(at)
 		cs.triggerJob(ctx, *f.job)
 	}

@@ -52,21 +52,19 @@ type mockReaperStore struct {
 }
 
 type mockCronStore struct {
-	listCronJobsFn              func(ctx context.Context) ([]domain.Job, error)
-	listCronWorkflowsFn         func(ctx context.Context) ([]domain.Workflow, error)
-	countRunningWfRunsFn        func(ctx context.Context, workflowID string) (int, error)
-	countActiveRunsForJobFn     func(ctx context.Context, jobID string) (int, error)
-	cancelActiveRunsForJobFn    func(ctx context.Context, jobID string, reason string) ([]store.CanceledRun, error)
-	cancelActiveRunsExceptFn    func(ctx context.Context, jobID string, excludeRunID string, reason string) ([]store.CanceledRun, error)
-	cancelChildRunsByParentIDFn func(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
-	getProjectQuotaFn           func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
-	countProjectQueuedRunsFn    func(ctx context.Context, projectID string) (int, error)
-	countProjectActiveRunsFn    func(ctx context.Context, projectID string) (int, error)
-	countRunsForJobSinceFn      func(ctx context.Context, jobID string, since time.Time) (int, error)
-	sumProjectDailyCostFn       func(ctx context.Context, projectID string, timezone string) (int64, error)
-	tryAcquireCronFireFn        func(ctx context.Context, projectID string, key string, ttl time.Duration) (bool, error)
-	cronFireMu                  sync.Mutex
-	cronFireKeys                map[string]struct{}
+	listCronJobsFn           func(ctx context.Context) ([]domain.Job, error)
+	listCronWorkflowsFn      func(ctx context.Context) ([]domain.Workflow, error)
+	countRunningWfRunsFn     func(ctx context.Context, workflowID string) (int, error)
+	countActiveRunsForJobFn  func(ctx context.Context, jobID string) (int, error)
+	cancelReplacedFn         func(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error)
+	getProjectQuotaFn        func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
+	countProjectQueuedRunsFn func(ctx context.Context, projectID string) (int, error)
+	countProjectActiveRunsFn func(ctx context.Context, projectID string) (int, error)
+	countRunsForJobSinceFn   func(ctx context.Context, jobID string, since time.Time) (int, error)
+	sumProjectDailyCostFn    func(ctx context.Context, projectID string, timezone string) (int64, error)
+	tryAcquireCronFireFn     func(ctx context.Context, projectID string, key string, ttl time.Duration) (bool, error)
+	cronFireMu               sync.Mutex
+	cronFireKeys             map[string]struct{}
 
 	scheduleMu sync.Mutex
 	schedules  map[store.ScheduleKey]*mockSchedule
@@ -101,25 +99,109 @@ func (m *mockCronStore) CountActiveRunsForJob(ctx context.Context, jobID string)
 	return 0, nil
 }
 
-func (m *mockCronStore) CancelActiveRunsForJob(ctx context.Context, jobID string, reason string) ([]store.CanceledRun, error) {
-	if m.cancelActiveRunsForJobFn != nil {
-		return m.cancelActiveRunsForJobFn(ctx, jobID, reason)
+func (m *mockCronStore) CancelRunsReplacedByCronFire(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error) {
+	if m.cancelReplacedFn != nil {
+		return m.cancelReplacedFn(ctx, jobID, replacementRunID, reason)
 	}
 	return nil, nil
 }
 
-func (m *mockCronStore) CancelActiveRunsForJobExcept(ctx context.Context, jobID string, excludeRunID string, reason string) ([]store.CanceledRun, error) {
-	if m.cancelActiveRunsExceptFn != nil {
-		return m.cancelActiveRunsExceptFn(ctx, jobID, excludeRunID, reason)
-	}
-	return m.CancelActiveRunsForJob(ctx, jobID, reason)
+func (m *mockCronStore) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
+	return fn(ctx, nil)
 }
 
-func (m *mockCronStore) CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
-	if m.cancelChildRunsByParentIDFn != nil {
-		return m.cancelChildRunsByParentIDFn(ctx, parentIDs, finishedAt, reason)
+func (m *mockCronStore) TakeDueScheduleShard(
+	ctx context.Context, system store.SystemScope, limit, _, _ int,
+) (store.DueSchedules, error) {
+	return m.TakeDueSchedules(ctx, system, limit)
+}
+
+func (m *mockCronStore) ClaimCronFires(ctx context.Context, claims []store.CronFireClaim) (map[string]bool, error) {
+	claimed := make(map[string]bool, len(claims))
+	for _, c := range claims {
+		ok, err := m.TryAcquireCronFire(ctx, c.ProjectID, c.Key, c.TTL)
+		if err != nil {
+			return nil, err
+		}
+		claimed[c.Key] = ok
 	}
-	return 0, nil
+	return claimed, nil
+}
+
+func (m *mockCronStore) ScheduleProjectLimits(
+	ctx context.Context, _ store.SystemScope, projectIDs []string,
+) (map[string]*store.ProjectQuota, error) {
+	quotas := make(map[string]*store.ProjectQuota, len(projectIDs))
+	for _, id := range projectIDs {
+		if m.getProjectQuotaFn == nil {
+			continue
+		}
+		quota, err := m.getProjectQuotaFn(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		quotas[id] = quota
+	}
+	return quotas, nil
+}
+
+func (m *mockCronStore) CountRunsByProjects(
+	ctx context.Context, _ store.SystemScope, projectIDs []string,
+) (map[string]store.ProjectRunCounts, error) {
+	counts := make(map[string]store.ProjectRunCounts, len(projectIDs))
+	for _, id := range projectIDs {
+		queued, err := m.CountProjectQueuedRuns(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		executing, err := m.CountProjectActiveRuns(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		counts[id] = store.ProjectRunCounts{Queued: queued, Executing: executing}
+	}
+	return counts, nil
+}
+
+func (m *mockCronStore) CountRunsForJobsSince(
+	ctx context.Context, _ store.SystemScope, windows []store.JobWindow,
+) (map[string]int, error) {
+	counts := make(map[string]int, len(windows))
+	for _, w := range windows {
+		n, err := m.CountRunsForJobSince(ctx, w.JobID, time.Now().Add(-w.Window))
+		if err != nil {
+			return nil, err
+		}
+		counts[w.JobID] = n
+	}
+	return counts, nil
+}
+
+func (m *mockCronStore) CountActiveRunsForJobs(
+	ctx context.Context, _ store.SystemScope, jobIDs, _ []string,
+) (map[string]int, error) {
+	counts := make(map[string]int, len(jobIDs))
+	for _, id := range jobIDs {
+		n, err := m.CountActiveRunsForJob(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		counts[id] = n
+	}
+	return counts, nil
+}
+
+func (m *mockCronStore) KeepCronFire(context.Context, string, string, time.Duration) error {
+	return nil
+}
+
+func (m *mockCronStore) CronWorkflowRunExists(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
+// CronFireKept reports a held claim as decided: nothing in this store replays.
+func (m *mockCronStore) CronFireKept(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
 }
 
 func (m *mockCronStore) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
@@ -192,6 +274,19 @@ func (m *mockQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 func (m *mockQueue) EnqueueInTx(ctx context.Context, _ store.DBTX, run *domain.JobRun) error {
 	return m.Enqueue(ctx, run)
 }
+
+func (m *mockQueue) EnqueueAcceptedBatchInTx(ctx context.Context, _ store.DBTX, runs []*domain.JobRun) error {
+	for _, run := range runs {
+		if err := m.Enqueue(ctx, run); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *mockQueue) CheckRunRoutes(context.Context, store.DBTX, []*domain.JobRun) error { return nil }
+
+func (m *mockQueue) PrepareRoutes(context.Context, []string) error { return nil }
 
 func (m *mockQueue) EnqueueBatch(_ context.Context, runs []*domain.JobRun) (int64, error) {
 	return int64(len(runs)), nil

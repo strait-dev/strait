@@ -34,26 +34,6 @@ const (
 	cronWorkflowParallelism = 8
 )
 
-// cronBatchClaimer, cronBatchLimits and cronBatchQueue let a batch cost a few
-// statements instead of a few per fire. Without them each fire reads and writes
-// for itself.
-type cronBatchClaimer interface {
-	ClaimCronFires(ctx context.Context, claims []store.CronFireClaim) (map[string]bool, error)
-}
-
-type cronBatchLimits interface {
-	ScheduleProjectLimits(ctx context.Context, system store.SystemScope, projectIDs []string) (map[string]*store.ProjectQuota, error)
-	CountRunsByProjects(ctx context.Context, system store.SystemScope, projectIDs []string) (map[string]store.ProjectRunCounts, error)
-	CountRunsForJobsSince(ctx context.Context, system store.SystemScope, windows []store.JobWindow) (map[string]int, error)
-	CountActiveRunsForJobs(ctx context.Context, system store.SystemScope, jobIDs, excludeRunIDs []string) (map[string]int, error)
-}
-
-type cronBatchQueue interface {
-	EnqueueAcceptedBatchInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error
-	CheckRunRoutes(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error
-	PrepareRoutes(ctx context.Context, routeKeys []string) error
-}
-
 // cronLeaderScope is what the leader reads under: it fires the schedules of
 // every project.
 var cronLeaderScope = store.NewSystemScope("schedule_leader")
@@ -129,11 +109,6 @@ func (b cronBatch) jobFires() []*cronJobFire {
 	return lo.Map(b.jobs, func(j cronScheduledJob, _ int) *cronJobFire { return j.fire })
 }
 
-// cronShardTaker takes the due schedules of one shard of the projects.
-type cronShardTaker interface {
-	TakeDueScheduleShard(ctx context.Context, system store.SystemScope, limit, shard, shards int) (store.DueSchedules, error)
-}
-
 func (cs *CronScheduler) batchLimit() int {
 	if cs.batchSize > 0 {
 		return cs.batchSize
@@ -141,12 +116,8 @@ func (cs *CronScheduler) batchLimit() int {
 	return cronBatchSize
 }
 
-// workers is how many fire transactions run at once. A store that cannot take a
-// shard fires one at a time.
+// workers is how many fire transactions run at once.
 func (cs *CronScheduler) workers() int {
-	if _, ok := cs.store.(cronShardTaker); !ok {
-		return 1
-	}
 	return max(cs.fireWorkers, 1)
 }
 
@@ -162,8 +133,8 @@ func (cs *CronScheduler) fireDueShard(ctx context.Context, shard, shards int) (i
 	defer span.End()
 
 	batch, err := cs.runScheduleBatch(ctx, func(ctx context.Context) (store.DueSchedules, error) {
-		if taker, ok := cs.store.(cronShardTaker); ok && shards > 1 {
-			return taker.TakeDueScheduleShard(ctx, cronLeaderScope, cs.batchLimit(), shard, shards)
+		if shards > 1 {
+			return cs.store.TakeDueScheduleShard(ctx, cronLeaderScope, cs.batchLimit(), shard, shards)
 		}
 		return cs.store.TakeDueSchedules(ctx, cronLeaderScope, cs.batchLimit())
 	})
@@ -197,14 +168,10 @@ func (cs *CronScheduler) runScheduleBatch(
 		if !errors.As(err, &unprepared) {
 			return batch, err
 		}
-		routes, ok := cs.queue.(cronBatchQueue)
-		if !ok {
-			return batch, err
-		}
 		cronMetrics.routeRetries.Add(ctx, 1)
 		trace.SpanFromContext(ctx).AddEvent("cron.prepare_routes",
 			trace.WithAttributes(attribute.Int("routes", len(unprepared.RouteKeys))))
-		if err := routes.PrepareRoutes(ctx, unprepared.RouteKeys); err != nil {
+		if err := cs.queue.PrepareRoutes(ctx, unprepared.RouteKeys); err != nil {
 			return batch, err
 		}
 	}
@@ -215,7 +182,7 @@ func (cs *CronScheduler) runFireTx(
 	ctx context.Context,
 	take func(context.Context) (store.DueSchedules, error),
 ) (batch cronBatch, err error) {
-	err = cs.withCronFireTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+	err = cs.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
 		due, err := take(txCtx)
 		if err != nil {
 			return err
@@ -400,9 +367,9 @@ func (cs *CronScheduler) fireJobsInTx(ctx context.Context, tx store.DBTX, fires 
 // has to decide. The others were decided before.
 func (cs *CronScheduler) claimCronJobFires(ctx context.Context, fires []*cronJobFire) ([]*cronJobFire, error) {
 	claimed := make(map[string]bool, len(fires))
-	if claimer, ok := cs.store.(cronBatchClaimer); ok && len(fires) > 1 {
+	if len(fires) > 1 {
 		var err error
-		claimed, err = claimer.ClaimCronFires(ctx, lo.Map(fires, func(f *cronJobFire, _ int) store.CronFireClaim {
+		claimed, err = cs.store.ClaimCronFires(ctx, lo.Map(fires, func(f *cronJobFire, _ int) store.CronFireClaim {
 			return store.CronFireClaim{ProjectID: f.job.ProjectID, Key: f.key, TTL: f.ttl}
 		}))
 		if err != nil {
@@ -446,9 +413,7 @@ func lockCronAdmission(ctx context.Context, tx store.DBTX, fires []*cronJobFire)
 // for the whole batch, and counts the runs the batch adds. It has no WithTx, so
 // runs.Admission checks it inside the caller's transaction.
 type cronLimits struct {
-	// admission is nil for a store without limits.
-	admission CronAdmissionStore
-	jobs      CronStore
+	store CronStore
 
 	quotas    map[string]*store.ProjectQuota
 	queued    map[string]int
@@ -461,21 +426,16 @@ type cronLimits struct {
 var _ runs.AdmissionStore = (*cronLimits)(nil)
 
 // readCronLimits reads the limits of the fires, in one statement per kind of
-// limit when the store can.
+// limit.
 func (cs *CronScheduler) readCronLimits(ctx context.Context, fires []*cronJobFire) (*cronLimits, error) {
 	limits := &cronLimits{
-		jobs:   cs.store,
+		store:  cs.store,
 		quotas: map[string]*store.ProjectQuota{}, queued: map[string]int{}, executing: map[string]int{},
 		recent: map[string]int{}, active: map[string]int{}, cost: map[string]int64{},
 	}
-	limits.admission, _ = cs.store.(CronAdmissionStore)
-	batched, ok := cs.store.(cronBatchLimits)
-	if !ok {
-		return limits, nil
-	}
 
 	projectIDs := lo.Uniq(lo.Map(fires, func(f *cronJobFire, _ int) string { return f.job.ProjectID }))
-	quotas, err := batched.ScheduleProjectLimits(ctx, cronLeaderScope, projectIDs)
+	quotas, err := cs.store.ScheduleProjectLimits(ctx, cronLeaderScope, projectIDs)
 	if err != nil {
 		return nil, fmt.Errorf("get cron project quota: %w", err)
 	}
@@ -488,7 +448,7 @@ func (cs *CronScheduler) readCronLimits(ctx context.Context, fires []*cronJobFir
 		return q != nil && (q.MaxQueuedRuns > 0 || q.MaxExecutingRuns > 0)
 	})
 	if len(counted) > 0 {
-		counts, err := batched.CountRunsByProjects(ctx, cronLeaderScope, counted)
+		counts, err := cs.store.CountRunsByProjects(ctx, cronLeaderScope, counted)
 		if err != nil {
 			return nil, fmt.Errorf("evaluate cron project quotas: %w", err)
 		}
@@ -510,7 +470,7 @@ func (cs *CronScheduler) readCronLimits(ctx context.Context, fires []*cronJobFir
 		}
 	}
 	if len(windows) > 0 {
-		recent, err := batched.CountRunsForJobsSince(ctx, cronLeaderScope, windows)
+		recent, err := cs.store.CountRunsForJobsSince(ctx, cronLeaderScope, windows)
 		if err != nil {
 			return nil, fmt.Errorf("evaluate cron job rate limits: %w", err)
 		}
@@ -519,7 +479,7 @@ func (cs *CronScheduler) readCronLimits(ctx context.Context, fires []*cronJobFir
 		}
 	}
 	if len(skipping) > 0 {
-		active, err := batched.CountActiveRunsForJobs(ctx, cronLeaderScope, skipping, nil)
+		active, err := cs.store.CountActiveRunsForJobs(ctx, cronLeaderScope, skipping, nil)
 		if err != nil {
 			return nil, fmt.Errorf("count active runs for job: %w", err)
 		}
@@ -548,33 +508,33 @@ func (l *cronLimits) quota(ctx context.Context, projectID string) (*store.Projec
 		if err != nil {
 			return nil, fmt.Errorf("scope cron project: %w", err)
 		}
-		return l.admission.GetProjectQuota(ctx, scope)
+		return l.store.GetProjectQuota(ctx, scope)
 	})
 }
 
 func (l *cronLimits) activeRuns(ctx context.Context, jobID string) (int, error) {
-	return cached(l.active, jobID, func() (int, error) { return l.jobs.CountActiveRunsForJob(ctx, jobID) })
+	return cached(l.active, jobID, func() (int, error) { return l.store.CountActiveRunsForJob(ctx, jobID) })
 }
 
 // CountProjectQueuedRuns implements runs.AdmissionStore.
 func (l *cronLimits) CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error) {
-	return cached(l.queued, projectID, func() (int, error) { return l.admission.CountProjectQueuedRuns(ctx, projectID) })
+	return cached(l.queued, projectID, func() (int, error) { return l.store.CountProjectQueuedRuns(ctx, projectID) })
 }
 
 // CountProjectActiveRuns implements runs.AdmissionStore.
 func (l *cronLimits) CountProjectActiveRuns(ctx context.Context, projectID string) (int, error) {
-	return cached(l.executing, projectID, func() (int, error) { return l.admission.CountProjectActiveRuns(ctx, projectID) })
+	return cached(l.executing, projectID, func() (int, error) { return l.store.CountProjectActiveRuns(ctx, projectID) })
 }
 
 // CountRunsForJobSince implements runs.AdmissionStore.
 func (l *cronLimits) CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error) {
-	return cached(l.recent, jobID, func() (int, error) { return l.admission.CountRunsForJobSince(ctx, jobID, since) })
+	return cached(l.recent, jobID, func() (int, error) { return l.store.CountRunsForJobSince(ctx, jobID, since) })
 }
 
 // SumProjectDailyCostMicrousd implements runs.AdmissionStore.
 func (l *cronLimits) SumProjectDailyCostMicrousd(ctx context.Context, projectID, timezone string) (int64, error) {
 	return cached(l.cost, projectID, func() (int64, error) {
-		return l.admission.SumProjectDailyCostMicrousd(ctx, projectID, timezone)
+		return l.store.SumProjectDailyCostMicrousd(ctx, projectID, timezone)
 	})
 }
 
@@ -610,23 +570,20 @@ func (cs *CronScheduler) admitCronFire(ctx context.Context, limits *cronLimits, 
 		return false, nil
 	}
 
-	var quota *store.ProjectQuota
-	if limits.admission != nil {
-		var err error
-		if quota, err = limits.quota(ctx, job.ProjectID); err != nil {
-			return false, fmt.Errorf("get cron project quota: %w", err)
-		}
-		err = checkCronLimits(ctx, limits, job, quota)
-		if errors.Is(err, runs.ErrLimitReached) {
-			f.status, f.reason = cronStatusSkipped, err.Error()
-			f.rejected = cronRejectReason(err)
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		limits.admitted(job)
+	quota, err := limits.quota(ctx, job.ProjectID)
+	if err != nil {
+		return false, fmt.Errorf("get cron project quota: %w", err)
 	}
+	err = checkCronLimits(ctx, limits, job, quota)
+	if errors.Is(err, runs.ErrLimitReached) {
+		f.status, f.reason = cronStatusSkipped, err.Error()
+		f.rejected = cronRejectReason(err)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	limits.admitted(job)
 
 	// The job's time zone, else the project's, as the API trigger path does.
 	timezone := job.Timezone
@@ -676,14 +633,13 @@ func (b *cronRunBatch) EnqueueInTx(_ context.Context, _ store.DBTX, run *domain.
 }
 
 func (cs *CronScheduler) createCronRuns(ctx context.Context, tx store.DBTX, fires []*cronJobFire) error {
-	target := cs.queue
-	batcher, canBatch := cs.queue.(cronBatchQueue)
-	batched := canBatch && tx != nil && len(fires) > 1
+	var target queue.Queue = cs.queue
+	batched := len(fires) > 1
 	// A single fire is enqueued for itself, which would set up a missing route
 	// from inside the transaction.
-	if canBatch && tx != nil && !batched {
+	if !batched {
 		for _, f := range fires {
-			if err := batcher.CheckRunRoutes(ctx, tx, []*domain.JobRun{f.run}); err != nil {
+			if err := cs.queue.CheckRunRoutes(ctx, tx, []*domain.JobRun{f.run}); err != nil {
 				return err
 			}
 		}
@@ -701,7 +657,7 @@ func (cs *CronScheduler) createCronRuns(ctx context.Context, tx store.DBTX, fire
 	if !batched {
 		return nil
 	}
-	if err := batcher.EnqueueAcceptedBatchInTx(ctx, tx, collected.runs); err != nil {
+	if err := cs.queue.EnqueueAcceptedBatchInTx(ctx, tx, collected.runs); err != nil {
 		return fmt.Errorf("enqueue cron runs: %w", err)
 	}
 	return nil
@@ -714,8 +670,8 @@ func (cs *CronScheduler) cancelReplaced(ctx context.Context, tx store.DBTX, fire
 		return f.job.CronOverlapPolicy == domain.OverlapPolicyCancelRunning
 	})
 	// One read finds the jobs that have anything to cancel.
-	if batched, ok := cs.store.(cronBatchLimits); ok && tx != nil && len(replacing) > 1 {
-		others, err := batched.CountActiveRunsForJobs(ctx, cronLeaderScope,
+	if len(replacing) > 1 {
+		others, err := cs.store.CountActiveRunsForJobs(ctx, cronLeaderScope,
 			lo.Map(replacing, func(f *cronJobFire, _ int) string { return f.job.ID }),
 			lo.Map(replacing, func(f *cronJobFire, _ int) string { return f.run.ID }))
 		if err != nil {
@@ -724,7 +680,7 @@ func (cs *CronScheduler) cancelReplaced(ctx context.Context, tx store.DBTX, fire
 		replacing = lo.Filter(replacing, func(f *cronJobFire, _ int) bool { return others[f.job.ID] > 0 })
 	}
 	for _, f := range replacing {
-		replaced, err := cs.cancelActiveRunsForReplacement(ctx, f.job.ID, f.run.ID,
+		replaced, err := cs.store.CancelRunsReplacedByCronFire(ctx, f.job.ID, f.run.ID,
 			"canceled by cron overlap policy: cancel_running")
 		if err != nil {
 			slog.Error("failed to cancel active runs for cron fire", "job_id", f.job.ID, "error", err)

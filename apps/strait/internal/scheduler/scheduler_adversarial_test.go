@@ -192,7 +192,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_CancelErrorAfterEnqueue(t *testi
 
 	var enqueued atomic.Int32
 	ms := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return nil, errors.New("cancel failed")
 		},
 	}
@@ -230,7 +230,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_WorkflowCallback(t *testing.T) {
 	}
 
 	ms := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return []store.CanceledRun{
 				{ID: "run-cb-1"},
 				{ID: "run-cb-2"},
@@ -265,7 +265,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_CallbackError(t *testing.T) {
 	}
 
 	ms := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return []store.CanceledRun{{ID: "run-cb-err"}}, nil
 		},
 	}

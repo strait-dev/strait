@@ -447,7 +447,6 @@ func TestCronScheduler_TriggerJob_OverlapPolicyCancelRunning(t *testing.T) {
 	enqueued := false
 	cancelCalled := false
 	var cancelReason string
-	childCancelCalled := false
 	wfCallbackCalled := false
 
 	q := &mockQueue{
@@ -457,7 +456,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicyCancelRunning(t *testing.T) {
 		},
 	}
 	s := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, jobID string, reason string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, jobID string, _ string, reason string) ([]store.CanceledRun, error) {
 			require.Equal(t, "job-1",
 				jobID)
 
@@ -467,13 +466,6 @@ func TestCronScheduler_TriggerJob_OverlapPolicyCancelRunning(t *testing.T) {
 				{ID: "run-1", ExecutionMode: domain.ExecutionModeWorker},
 				{ID: "run-2", ExecutionMode: domain.ExecutionModeHTTP},
 			}, nil
-		},
-		cancelChildRunsByParentIDFn: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
-			childCancelCalled = true
-			require.Len(t, parentIDs,
-				2)
-
-			return 1, nil
 		},
 	}
 	wfCb := &mockWorkflowCallback{
@@ -490,7 +482,6 @@ func TestCronScheduler_TriggerJob_OverlapPolicyCancelRunning(t *testing.T) {
 	require.True(t, cancelCalled)
 	require.Contains(t, cancelReason, "cancel_running")
 	require.True(t, enqueued)
-	require.True(t, childCancelCalled)
 	require.True(t, wfCallbackCalled)
 }
 
@@ -504,7 +495,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicyCancelRunning_CancelError(t *test
 		},
 	}
 	s := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return nil, errors.New("cancel failed")
 		},
 	}
@@ -767,7 +758,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_EmptyResultStillEnqueues(t *test
 		},
 	}
 	s := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return []store.CanceledRun{}, nil // empty, not nil
 		},
 	}
@@ -789,7 +780,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_NilResultStillEnqueues(t *testin
 		},
 	}
 	s := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return nil, nil // nil slice
 		},
 	}
@@ -810,14 +801,11 @@ func TestCronScheduler_TriggerJob_CancelRunning_ChildCancelErrorDoesNotPreventEn
 			return nil
 		},
 	}
+	// The store cancels the descendants with the replaced runs, so a failure to
+	// cancel a child fails the whole replacement.
 	s := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
-			return []store.CanceledRun{
-				{ID: "run-1", ExecutionMode: domain.ExecutionModeHTTP},
-			}, nil
-		},
-		cancelChildRunsByParentIDFn: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
-			return 0, errors.New("child cancel db error")
+		cancelReplacedFn: func(context.Context, string, string, string) ([]store.CanceledRun, error) {
+			return nil, errors.New("child cancel db error")
 		},
 	}
 
@@ -879,7 +867,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_WorkflowCallbackErrorDoesNotPrev
 		},
 	}
 	s := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return []store.CanceledRun{
 				{ID: "run-1", ExecutionMode: domain.ExecutionModeHTTP},
 			}, nil
@@ -908,7 +896,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_NilDependenciesAreGraceful(t *te
 		},
 	}
 	s := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return []store.CanceledRun{
 				{ID: "run-1", ExecutionMode: domain.ExecutionModeWorker},
 			}, nil
@@ -946,7 +934,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_EnqueueError(t *testing.T) {
 	t.Parallel()
 	cancelCalled := false
 	s := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			cancelCalled = true
 			return []store.CanceledRun{
 				{ID: "run-1", ExecutionMode: domain.ExecutionModeHTTP},
@@ -973,7 +961,7 @@ func TestDeepSecCronScheduler_CancelRunningCancelsOnlyAfterReplacementEnqueue(t 
 	var replacementRunID string
 	var excludedRunID string
 	s := &mockCronStore{
-		cancelActiveRunsExceptFn: func(_ context.Context, _ string, excludeRunID string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, excludeRunID string, _ string) ([]store.CanceledRun, error) {
 			events = append(events, "cancel")
 			excludedRunID = excludeRunID
 			return []store.CanceledRun{{ID: "run-1", ExecutionMode: domain.ExecutionModeHTTP}}, nil
@@ -1034,7 +1022,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_CorrectRunFields(t *testing.T) {
 		},
 	}
 	s := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return nil, nil
 		},
 	}
@@ -1076,45 +1064,6 @@ func TestCronScheduler_TriggerJob_CancelRunning_CorrectRunFields(t *testing.T) {
 	assert.Equal(t, "prod",
 		capturedRun.
 			Tags["env"])
-}
-
-func TestCronScheduler_TriggerJob_CancelRunning_ChildCancelReceivesCorrectParentIDs(t *testing.T) {
-	t.Parallel()
-	var capturedParentIDs []string
-	enqueued := false
-	q := &mockQueue{
-		enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
-			enqueued = true
-			return nil
-		},
-	}
-	s := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
-			return []store.CanceledRun{
-				{ID: "run-aaa"},
-				{ID: "run-bbb"},
-				{ID: "run-ccc"},
-			}, nil
-		},
-		cancelChildRunsByParentIDFn: func(_ context.Context, parentIDs []string, _ time.Time, reason string) (int64, error) {
-			capturedParentIDs = parentIDs
-			assert.Contains(t, reason, "cron overlap policy")
-
-			return 2, nil
-		},
-	}
-
-	cs := NewCronScheduler(s, q, nil)
-	job := domain.Job{ID: "job-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicyCancelRunning}
-	cs.triggerJob(context.Background(), job)
-	require.True(t, enqueued)
-	require.Len(t, capturedParentIDs,
-		3)
-
-	expected := []string{"run-aaa", "run-bbb", "run-ccc"}
-	for i, id := range capturedParentIDs {
-		assert.Equal(t, expected[i], id)
-	}
 }
 
 func FuzzCronExpression(f *testing.F) {

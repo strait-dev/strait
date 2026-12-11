@@ -198,7 +198,7 @@ func cronWorkflowTags(fireKey string, fire cronFire) map[string]string {
 // dropCronFire claims a fire refused by a transaction that rolled back, so it is
 // not fired later, and records the drop with the claim.
 func (cs *CronScheduler) dropCronFire(ctx context.Context, f *cronJobFire, reason string) error {
-	return cs.withCronFireTx(ctx, func(ctx context.Context, tx store.DBTX) error {
+	return cs.store.WithTx(ctx, func(ctx context.Context, tx store.DBTX) error {
 		claimed, err := cs.store.TryAcquireCronFire(ctx, f.job.ProjectID, f.key, f.ttl)
 		if err != nil || !claimed {
 			return err

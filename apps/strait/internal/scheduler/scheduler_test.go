@@ -64,12 +64,54 @@ func (m *mockSchedulerStore) CountActiveRunsForJob(ctx context.Context, jobID st
 	return m.cron.CountActiveRunsForJob(ctx, jobID)
 }
 
-func (m *mockSchedulerStore) CancelActiveRunsForJob(ctx context.Context, jobID string, reason string) ([]store.CanceledRun, error) {
-	return m.cron.CancelActiveRunsForJob(ctx, jobID, reason)
+func (m *mockSchedulerStore) CancelRunsReplacedByCronFire(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error) {
+	return m.cron.CancelRunsReplacedByCronFire(ctx, jobID, replacementRunID, reason)
 }
 
-func (m *mockSchedulerStore) CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
-	return m.cron.CancelChildRunsByParentIDs(ctx, parentIDs, finishedAt, reason)
+func (m *mockSchedulerStore) TakeDueScheduleShard(
+	ctx context.Context, system store.SystemScope, limit, shard, shards int,
+) (store.DueSchedules, error) {
+	return m.cron.TakeDueScheduleShard(ctx, system, limit, shard, shards)
+}
+
+func (m *mockSchedulerStore) ClaimCronFires(ctx context.Context, claims []store.CronFireClaim) (map[string]bool, error) {
+	return m.cron.ClaimCronFires(ctx, claims)
+}
+
+func (m *mockSchedulerStore) ScheduleProjectLimits(
+	ctx context.Context, system store.SystemScope, projectIDs []string,
+) (map[string]*store.ProjectQuota, error) {
+	return m.cron.ScheduleProjectLimits(ctx, system, projectIDs)
+}
+
+func (m *mockSchedulerStore) CountRunsByProjects(
+	ctx context.Context, system store.SystemScope, projectIDs []string,
+) (map[string]store.ProjectRunCounts, error) {
+	return m.cron.CountRunsByProjects(ctx, system, projectIDs)
+}
+
+func (m *mockSchedulerStore) CountRunsForJobsSince(
+	ctx context.Context, system store.SystemScope, windows []store.JobWindow,
+) (map[string]int, error) {
+	return m.cron.CountRunsForJobsSince(ctx, system, windows)
+}
+
+func (m *mockSchedulerStore) CountActiveRunsForJobs(
+	ctx context.Context, system store.SystemScope, jobIDs, excludeRunIDs []string,
+) (map[string]int, error) {
+	return m.cron.CountActiveRunsForJobs(ctx, system, jobIDs, excludeRunIDs)
+}
+
+func (m *mockSchedulerStore) KeepCronFire(ctx context.Context, projectID, key string, ttl time.Duration) error {
+	return m.cron.KeepCronFire(ctx, projectID, key, ttl)
+}
+
+func (m *mockSchedulerStore) CronWorkflowRunExists(ctx context.Context, projectID, workflowID, key string) (bool, error) {
+	return m.cron.CronWorkflowRunExists(ctx, projectID, workflowID, key)
+}
+
+func (m *mockSchedulerStore) CronFireKept(ctx context.Context, projectID, key string, lease time.Duration) (bool, error) {
+	return m.cron.CronFireKept(ctx, projectID, key, lease)
 }
 
 func (m *mockSchedulerStore) TryAcquireCronFire(ctx context.Context, projectID string, key string, ttl time.Duration) (bool, error) {

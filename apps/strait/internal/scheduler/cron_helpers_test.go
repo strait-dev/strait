@@ -2,10 +2,12 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/queue"
 	"strait/internal/store"
 
 	"github.com/stretchr/testify/require"
@@ -28,9 +30,19 @@ func (cs *CronScheduler) triggerJob(ctx context.Context, job domain.Job) {
 
 func (cs *CronScheduler) fireJobSlot(ctx context.Context, job domain.Job, fire cronFire) {
 	f := newCronJobFire(job, fire, cs.now())
-	err := cs.withCronFireTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
-		return cs.fireJobsInTx(txCtx, tx, []*cronJobFire{f})
-	})
+	fireOnce := func() error {
+		return cs.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+			return cs.fireJobsInTx(txCtx, tx, []*cronJobFire{f})
+		})
+	}
+	err := fireOnce()
+	// A batch sets up a missing queue route outside its transaction and runs again.
+	var unprepared *queue.UnpreparedRoutesError
+	if errors.As(err, &unprepared) {
+		if err = cs.queue.PrepareRoutes(ctx, unprepared.RouteKeys); err == nil {
+			err = fireOnce()
+		}
+	}
 	if err != nil {
 		cs.settleFailedJobFire(ctx, f, err)
 		return

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"strait/internal/config"
-	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 )
@@ -55,7 +54,7 @@ type Scheduler struct {
 }
 
 // New creates a new scheduler that runs the cron, poller, and reaper.
-func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queue, wfCallback WorkflowCallback, wfTrigger WorkflowTrigger, opts ...SchedulerOption) *Scheduler {
+func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q CronQueue, wfCallback WorkflowCallback, wfTrigger WorkflowTrigger, opts ...SchedulerOption) *Scheduler {
 	sched := &Scheduler{
 		cron: NewCronScheduler(s, q, wfTrigger).
 			WithDefaultRunTTLSecs(cfg.DefaultRunTTLSecs).
@@ -94,7 +93,7 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queu
 	return sched
 }
 
-func delayedPollerForQueue(s SchedulerStore, q queue.Queue, interval time.Duration) *DelayedPoller {
+func delayedPollerForQueue(s SchedulerStore, q CronQueue, interval time.Duration) *DelayedPoller {
 	poller := NewDelayedPoller(s, slog.Default(), interval)
 	if promoter, ok := q.(PollerStore); ok {
 		poller.WithPromoter(promoter)

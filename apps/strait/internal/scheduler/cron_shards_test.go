@@ -55,6 +55,10 @@ func (s *shardFakeStore) TakeDueScheduleShard(ctx context.Context, _ store.Syste
 	return s.answer(shard, shards, call)
 }
 
+func (s *shardFakeStore) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
+	return fn(ctx, nil)
+}
+
 func (s *shardFakeStore) MoveSchedules(_ context.Context, moves []store.ScheduleMove) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -195,11 +199,9 @@ func TestTRIG025_ShardWorkerFailureStopsTheOthersAndIsReturned(t *testing.T) {
 	}
 }
 
-func TestTRIG025_AStoreThatCannotTakeAShardFiresOneAtATime(t *testing.T) {
+func TestTRIG025_FireWorkersDefaultToOne(t *testing.T) {
 	t.Parallel()
 
-	cs := NewCronScheduler(&mockCronStore{}, &mockQueue{}, nil).WithFireWorkers(8)
-	assert.Equal(t, 1, cs.workers())
 	assert.Equal(t, 1, NewCronScheduler(&shardFakeStore{}, &mockQueue{}, nil).workers(), "no workers set means one")
 	assert.Equal(t, 8, NewCronScheduler(&shardFakeStore{}, &mockQueue{}, nil).WithFireWorkers(8).workers())
 }

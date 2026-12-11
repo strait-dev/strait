@@ -67,7 +67,7 @@ func (f trigCronFixture) setSettings(t *testing.T, ctx context.Context, maxQueue
 
 // overLimitAtWrite refuses every run as it is written, which is where a usage
 // limit is enforced.
-type overLimitAtWrite struct{ queue.Queue }
+type overLimitAtWrite struct{ CronQueue }
 
 func (overLimitAtWrite) EnqueueInTx(context.Context, store.DBTX, *domain.JobRun) error {
 	return overLimit()
@@ -120,7 +120,7 @@ func TestRUNS204_DroppedScheduleFireIsRecorded(t *testing.T) {
 	t.Run("RUNS-204 a fire refused as its run is written records trigger.rejected once", func(t *testing.T) {
 		f := newTrigCronFixture(t, ctx)
 		at := f.makeAllDue(t, ctx)
-		refusing := overLimitAtWrite{Queue: f.pq}
+		refusing := overLimitAtWrite{CronQueue: f.pq}
 
 		fireDue(t, f.scheduler(ctx, refusing, time.Now()))
 		_, err := f.pool.Exec(ctx, `UPDATE schedules SET next_fire_at = $1`, at)
@@ -245,7 +245,7 @@ func TestRUNS204_DroppedDebounceTriggerIsRecorded(t *testing.T) {
 		f := newTrigCronFixture(t, ctx)
 		d := pend(t, f)
 
-		poll(f, overLimitAtWrite{Queue: f.pq})
+		poll(f, overLimitAtWrite{CronQueue: f.pq})
 
 		require.Zero(t, pendingRows(t, f))
 		assert.Equal(t, rejection(f, d, "usage_limit"), f.rejections(t, ctx))
