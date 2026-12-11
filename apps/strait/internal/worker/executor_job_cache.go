@@ -9,10 +9,10 @@ import (
 )
 
 type executorJobCache interface {
-	Get(context.Context, string) (*domain.Job, error)
-	Load(context.Context, string, straitcache.LoadFunc[string, *domain.Job]) (*domain.Job, error)
-	Set(context.Context, string, *domain.Job) error
-	Delete(context.Context, string) error
+	Get(ctx context.Context, jobID string) (*domain.Job, error)
+	Load(ctx context.Context, jobID string, load straitcache.LoadFunc[string, *domain.Job]) (*domain.Job, error)
+	Set(ctx context.Context, jobID string, job *domain.Job) error
+	Delete(ctx context.Context, jobID string) error
 }
 
 type tierJobCache struct {

@@ -62,7 +62,7 @@ func fixedClock(at time.Time) func() time.Time {
 // setClock puts the scheduler and its fake database at one time.
 func setClock(cs *CronScheduler, at time.Time) {
 	cs.now = fixedClock(at)
-	if clocked, ok := cs.store.(interface{ setClock(func() time.Time) }); ok {
+	if clocked, ok := cs.store.(interface{ setClock(now func() time.Time) }); ok {
 		clocked.setClock(cs.now)
 	}
 }

@@ -70,9 +70,9 @@ type QueueNotifier struct {
 }
 
 type queueNotifyConn interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-	WaitForNotification(context.Context) (*pgconn.Notification, error)
-	Close(context.Context) error
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	WaitForNotification(ctx context.Context) (*pgconn.Notification, error)
+	Close(ctx context.Context) error
 }
 
 const (

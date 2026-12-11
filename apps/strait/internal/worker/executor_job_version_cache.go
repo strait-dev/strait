@@ -17,7 +17,7 @@ type jobVersionKey struct {
 }
 
 type executorVersionedJobCache interface {
-	Load(context.Context, jobVersionKey, straitcache.LoadFunc[jobVersionKey, *domain.Job]) (*domain.Job, error)
+	Load(ctx context.Context, key jobVersionKey, load straitcache.LoadFunc[jobVersionKey, *domain.Job]) (*domain.Job, error)
 }
 
 const workerJobVersionCacheNamespace = "worker_job_version"

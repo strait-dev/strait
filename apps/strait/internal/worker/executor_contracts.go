@@ -105,7 +105,7 @@ type WorkerRunDispatcher interface {
 var _ WorkerRunDispatcher = (*workergrpc.WorkerDispatcher)(nil)
 
 type SecretDecryptor interface {
-	Decrypt([]byte) ([]byte, error)
+	Decrypt(ciphertext []byte) ([]byte, error)
 }
 
 type ConcurrencyLimitProvider interface {
