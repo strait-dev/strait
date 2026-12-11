@@ -13,9 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// brokenLoadTest fails on its own: it compares an int64 with an int.
-const brokenLoadTest = "TestWorkerScenario_SmokeTest"
-
 // loadTests lists the tests of internal/loadtest by whether they drive a running
 // server, which each of those reaches through setupHarness.
 func loadTests(t *testing.T) (live, offline []string) {
@@ -58,11 +55,10 @@ func TestTheLoadFrameworkTestsRunInCI(t *testing.T) {
 	skipped := strings.Split(command[1], "|")
 	live, offline := loadTests(t)
 
-	t.Run("TOOL-167 the step skips the tests that need a server and one broken test", func(t *testing.T) {
+	t.Run("TOOL-167 the step skips only the tests that need a server", func(t *testing.T) {
 		t.Parallel()
 		require.NotEmpty(t, live)
-		assert.Contains(t, offline, brokenLoadTest)
-		assert.ElementsMatch(t, append(live, brokenLoadTest), skipped)
+		assert.ElementsMatch(t, live, skipped)
 		assert.Greater(t, len(offline), 50, "most of the framework tests need no server")
 	})
 

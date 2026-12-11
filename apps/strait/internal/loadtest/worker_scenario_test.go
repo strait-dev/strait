@@ -175,25 +175,18 @@ func TestWorkerScenario_SmokeTest(t *testing.T) {
 		result.Dispatched, result.Succeeded, result.Failed, result.Errors,
 		result.Duration, result.ThroughputRPS,
 	)
-	assert.GreaterOrEqual(t,
+	t.Run("LOAD-035 connected workers take and finish the dispatched tasks", func(t *testing.T) {
+		// At least half the tasks must have been processed. The server closes
+		// streams when the shared quota is hit, so workers exit cleanly; any
+		// shortfall means the stream closed before the worker processed its tasks.
+		assert.GreaterOrEqual(t, result.Dispatched, int64(totalDispatches/2))
 
-		result.Dispatched,
-
-		50)
-
-	// At least half the tasks must have been processed. The server closes
-	// streams when the shared quota is hit, so workers exit cleanly; any
-	// shortfall means the stream closed before the worker processed its tasks.
-
-	// Throughput must exceed 50 tasks/sec on any dev machine.
-	// Workers exit quickly (simulated work capped at SimWorkMaxMs = 20ms) and
-	// the scenario returns as soon as all wg goroutines finish.
-	const minRPS = 50.0
-	assert.GreaterOrEqual(t,
-
-		result.ThroughputRPS,
-
-		minRPS)
+		// Throughput must exceed 50 tasks/sec on any dev machine.
+		// Workers exit quickly (simulated work capped at SimWorkMaxMs = 20ms) and
+		// the scenario returns as soon as all wg goroutines finish.
+		const minRPS = 50.0
+		assert.GreaterOrEqual(t, result.ThroughputRPS, minRPS)
+	})
 }
 
 // HMAC verifier tests.

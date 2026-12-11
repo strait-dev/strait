@@ -112,10 +112,8 @@ jobs:
               "openapi=cd apps/strait && go test -count=1 -timeout=10m -run 'OpenAPI' ./internal/api/"
               "buf=cd apps/strait && go run github.com/bufbuild/buf/cmd/buf@v1.76.0 lint"
               # The load framework's own tests build only with the tag. Those
-              # skipped here drive a running server, but for
-              # TestWorkerScenario_SmokeTest, which compares an int64 with an int
-              # and fails: take it off this list with that fix.
-              "load-framework=cd apps/strait && go test -count=1 -timeout=10m -tags=loadtest -skip '^(TestQuickValidation|TestThroughputCeiling|TestConcurrencyCeiling|TestProductionSimulation|TestBreakingPoint|TestEndurance|TestEnduranceWeekend|TestErrorScenarios|TestChaosScenarios|TestChaosAll|TestProductionValidation|TestWorkerScenario_SmokeTest)\$' ./internal/loadtest/..."
+              # skipped here drive a running server.
+              "load-framework=cd apps/strait && go test -count=1 -timeout=10m -tags=loadtest -skip '^(TestQuickValidation|TestThroughputCeiling|TestConcurrencyCeiling|TestProductionSimulation|TestBreakingPoint|TestEndurance|TestEnduranceWeekend|TestErrorScenarios|TestChaosScenarios|TestChaosAll|TestProductionValidation)\$' ./internal/loadtest/..."
               # A finding is fixed, or silenced on its line with the invariant
               # that rules it out.
               "nilaway=cd apps/strait && go run go.uber.org/nilaway/cmd/nilaway@v0.0.0-20261207123437-be94db5d41cc -include-pkgs=strait -test=false ./..."
