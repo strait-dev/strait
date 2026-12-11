@@ -68,8 +68,8 @@ func TestIntegration_Stream_DB008_TaskResultCannotMoveAnotherProjectsRun(t *test
 }
 
 // TestIntegration_Stream_DB008_ReconcileCannotMoveAnotherProjectsRun covers
-// DB-008 for the in-flight tasks a worker reports when it reconnects: the
-// completion, retry and dead-letter writes stay inside the worker's project.
+// DB-008 for the in-flight tasks a worker reports when it reconnects: no report
+// reaches the finalizer for a run outside the worker's project.
 func TestIntegration_Stream_DB008_ReconcileCannotMoveAnotherProjectsRun(t *testing.T) {
 	for _, status := range []string{"completed", "failed", "abandoned"} {
 		t.Run(status, func(t *testing.T) {

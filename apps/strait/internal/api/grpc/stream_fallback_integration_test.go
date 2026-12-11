@@ -93,16 +93,52 @@ func assignedTaskResult(runID, taskID, status string) *workerv1.TaskResult {
 	}
 }
 
+// storeRunFinalizer moves the run the way the executor does for a first and only
+// attempt, which is all these tests need of it.
+type storeRunFinalizer struct {
+	q      *store.Queries
+	called int
+}
+
+func (f *storeRunFinalizer) FinalizeWorkerRunResult(ctx context.Context, runID, status, errorMessage string, output json.RawMessage) (domain.WorkerTaskStatus, error) {
+	f.called++
+	fields := map[string]any{"finished_at": time.Now()}
+	if status == "success" {
+		if len(output) > 0 {
+			fields["result"] = output
+		}
+		if err := f.q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, fields); err != nil {
+			return "", err
+		}
+		return domain.WorkerTaskStatusCompleted, nil
+	}
+	if errorMessage != "" {
+		fields["error"] = errorMessage
+	}
+	fields["failure_reason"] = domain.FailureReasonJobError
+	if err := f.q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateFailed, fields); err != nil {
+		return "", err
+	}
+	return domain.WorkerTaskStatusFailed, nil
+}
+
 // fallbackService builds a workerService wired to a real DB / no-op pub for
-// fallback-path tests. resultChannels is intentionally nil so every
-// TaskResult lands on the fallback branch.
+// fallback-path tests. No dispatch waits, so every TaskResult goes to the
+// finalizer.
 func fallbackService(q *store.Queries) *workerService {
-	return &workerService{
+	return withFinalizer(&workerService{
 		queries:        q,
 		pub:            &noopPublisher{},
 		registry:       NewConnectionRegistry(),
 		resultChannels: NewResultChannelRegistry(), // never registered for the runID
-	}
+	}, &storeRunFinalizer{q: q})
+}
+
+func withFinalizer(svc *workerService, finalizer WorkerRunResultFinalizer) *workerService {
+	var value atomic.Value
+	value.Store(finalizer)
+	svc.runFinalizer = &value
+	return svc
 }
 
 type finalizerCall struct {
@@ -142,11 +178,7 @@ func (f *recordingRunFinalizer) FinalizeWorkerRunResult(_ context.Context, runID
 }
 
 func fallbackServiceWithFinalizer(q *store.Queries, finalizer WorkerRunResultFinalizer) *workerService {
-	var value atomic.Value
-	value.Store(finalizer)
-	svc := fallbackService(q)
-	svc.runFinalizer = &value
-	return svc
+	return withFinalizer(fallbackService(q), finalizer)
 }
 
 // TestIntegration_HandleTaskResult_Fallback_SuccessUpdatesWorkerTask asserts
@@ -395,6 +427,64 @@ func TestIntegration_HandleAck_MarksOpenWorkerTaskAccepted(t *testing.T) {
 
 		task.AcceptedAt,
 	)
+}
+
+// Until the executor is wired, which is a moment at startup, the server stores a
+// result nobody waits for and the sweep finalizes it.
+func TestIntegration_AResultBeforeTheFinalizerIsWired(t *testing.T) {
+	for name, tc := range map[string]struct {
+		deliver  func(ctx context.Context, svc *workerService, workerID, projectID, runID, taskID string)
+		run      domain.RunStateName
+		task     domain.WorkerTaskStatus
+		runError string
+	}{
+		"WRK-189 a late result is stored and finalized by the sweep": {
+			deliver: func(ctx context.Context, svc *workerService, workerID, projectID, runID, taskID string) {
+				require.NoError(t, svc.handleTaskResult(ctx, workerID, projectID, assignedTaskResult(runID, taskID, "success")))
+			},
+			run:  domain.RunStateCompleted,
+			task: domain.WorkerTaskStatusCompleted,
+		},
+		"WRK-189 a reconnecting worker's failed task is stored and finalized by the sweep": {
+			deliver: func(ctx context.Context, svc *workerService, workerID, projectID, runID, taskID string) {
+				svc.reconcileInFlightTasks(ctx, workerID, projectID, []*workerv1.InFlightTask{
+					{RunId: runID, AssignmentId: taskID, Attempt: 1, Status: "abandoned", ErrorMessage: "worker restarted"},
+				})
+			},
+			run:      domain.RunStateFailed,
+			task:     domain.WorkerTaskStatusFailed,
+			runError: "worker restarted",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			env := cleanIntegrationEnv(t, ctx)
+			q := store.New(env.DB.Pool)
+			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+			svc := fallbackService(q)
+			svc.runFinalizer = &atomic.Value{}
+
+			tc.deliver(ctx, svc, workerID, projectID, runID, taskID)
+
+			run, err := q.GetRun(ctx, runID)
+			require.NoError(t, err)
+			require.Equal(t, domain.RunStateRunning, run.Status, "only the executor moves a run")
+			task, err := q.GetWorkerTask(ctx, taskID)
+			require.NoError(t, err)
+			require.Equal(t, domain.WorkerTaskStatusResultReceived, task.Status)
+
+			finalizer := &storeRunFinalizer{q: q}
+			recoverDurableResultHandoffs(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, time.Now().Add(time.Second))
+
+			run, err = q.GetRun(ctx, runID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.run, run.Status)
+			assert.Equal(t, tc.runError, run.Error)
+			task, err = q.GetWorkerTask(ctx, taskID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.task, task.Status)
+		})
+	}
 }
 
 // An acknowledgement and the end of its task can cross on their way to the row.

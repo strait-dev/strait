@@ -35,8 +35,9 @@ func readWorkerRunCost(t *testing.T, ctx context.Context, env *testutil.TestEnv,
 	return c
 }
 
-// TestIntegration_RUNS146_FallbackEndedRunsAreCharged pins that a run the worker plane
-// ends itself, with no finalizer, costs what the finalizer would charge, once.
+// TestIntegration_RUNS146_FallbackEndedRunsAreCharged pins that a run ended by a report
+// nobody waits for is charged under the worker plane's database role, once, however often
+// the worker repeats the report.
 func TestIntegration_RUNS146_FallbackEndedRunsAreCharged(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
@@ -59,33 +60,25 @@ func TestIntegration_RUNS146_FallbackEndedRunsAreCharged(t *testing.T) {
 	}
 
 	tests := []struct {
-		name        string
-		maxAttempts int
-		end         func(svc *workerService, projectID, workerID, runID, taskID string)
-		state       domain.RunStateName
-		charged     bool
+		name  string
+		end   func(svc *workerService, projectID, workerID, runID, taskID string)
+		state domain.RunStateName
 	}{
-		{name: "a late success result", maxAttempts: 3, end: result("success"), state: domain.RunStateCompleted, charged: true},
-		{name: "a late failure result", maxAttempts: 3, end: result("failed"), state: domain.RunStateFailed, charged: true},
-		{name: "a reconnect that reports completed", maxAttempts: 3, end: reconnect("completed"), state: domain.RunStateCompleted, charged: true},
-		{name: "a reconnect that reports failed with no attempt left", maxAttempts: 1, end: reconnect("failed"), state: domain.RunStateDeadLetter, charged: true},
-		{name: "a reconnect that requeues the run charges nothing yet", maxAttempts: 3, end: reconnect("failed"), state: domain.RunStateQueued},
+		{name: "a late success result", end: result("success"), state: domain.RunStateCompleted},
+		{name: "a late failure result", end: result("failed"), state: domain.RunStateFailed},
+		{name: "a reconnect that reports completed", end: reconnect("completed"), state: domain.RunStateCompleted},
+		{name: "a reconnect that reports failed", end: reconnect("failed"), state: domain.RunStateFailed},
 	}
 	for _, tc := range tests {
 		t.Run("RUNS-146 "+tc.name, func(t *testing.T) {
 			app := workerPlaneAppRole(t, ctx, env)
 			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, owner, env)
-			_, err := env.DB.Pool.Exec(ctx, `UPDATE runs SET max_attempts = $2 WHERE id = $1`, runID, tc.maxAttempts)
-			require.NoError(t, err)
 			svc := fallbackService(app)
 
 			tc.end(svc, projectID, workerID, runID, taskID)
 
 			require.Equal(t, string(tc.state), runStatus(t, ctx, env, runID))
-			want := workerRunCost{}
-			if tc.charged {
-				want = workerRunCost{LedgerRows: 1, Mode: "worker", Ledger: domain.WorkerRunCostMicroUSD, Meter: domain.WorkerRunCostMicroUSD}
-			}
+			want := workerRunCost{LedgerRows: 1, Mode: "worker", Ledger: domain.WorkerRunCostMicroUSD, Meter: domain.WorkerRunCostMicroUSD}
 			assert.Equal(t, want, readWorkerRunCost(t, ctx, env, projectID, runID))
 
 			tc.end(svc, projectID, workerID, runID, taskID)

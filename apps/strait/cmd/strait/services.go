@@ -859,7 +859,6 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 		grpcserver.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
 		grpcserver.WithVersion(version),
 		grpcserver.WithSecretDecryptor(decryptor),
-		grpcserver.WithDeadLetterCap(newDeadLetterCap(cfg, queries)),
 	}
 	if readyRunQueue, ok := q.(grpcserver.ReadyRunEnqueuer); ok {
 		opts = append(opts, grpcserver.WithReadyRunEnqueuer(readyRunQueue))

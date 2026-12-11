@@ -13,7 +13,9 @@ in a request; `internal/worker` reaches it through `internal/dispatch`.
   returns the worker's answer as a `workertask.Result`. `CompleteWorkerTask` closes the
   assignment once the run holds it. `ErrNoWorkerForQueue` leaves the run queued.
 - `WorkerRunResultFinalizer`: owns the run's move for a result that arrives with no dispatcher
-  waiting for it.
+  waiting for it. Wire it with `SetRunResultFinalizer`: the worker plane has no run state
+  machine of its own, so until then such a result is stored with its assignment and the sweep
+  finalizes it.
 - `ConnectionLimit`: the connect-time gate on streams. A nil value admits every worker, and a
   connected stream is never evicted to make room.
 - `ReadyRunEnqueuer`: emits the ready event for a run that recovery put back in `queued`.
@@ -27,6 +29,8 @@ in a request; `internal/worker` reaches it through `internal/dispatch`.
   refused.
 - A store outage during authentication answers a retryable status and does not count against
   the caller's failure block.
+- Recovery enqueues exactly the runs its requeue statement returned, never a list read before
+  it.
 - The registry is process memory, so only the executor in the same process dispatches to these
   streams.
 - A stream's disconnect cleanup waits for the message handler that is running, so a result sent

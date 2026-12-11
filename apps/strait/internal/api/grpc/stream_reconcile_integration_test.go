@@ -5,16 +5,13 @@ package grpc
 import (
 	"context"
 	"encoding/json"
-	"sync/atomic"
 	"testing"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -363,118 +360,4 @@ func TestIntegration_Reconcile_NilAndEmptyEntries(t *testing.T) {
 
 		got.Status,
 	)
-}
-
-// countingDLQStore counts the calls the dead-letter cap makes to its store, so that a test can
-// tell a move that makes its own room from a pre-masking one.
-type countingDLQStore struct {
-	*store.Queries
-	calls atomic.Int32
-}
-
-func (s *countingDLQStore) DLQDepth(ctx context.Context, projectID, jobID string) (int, error) {
-	s.calls.Add(1)
-	return s.Queries.DLQDepth(ctx, projectID, jobID)
-}
-
-func (s *countingDLQStore) DLQDepthByProject(ctx context.Context, projectID string) (int, error) {
-	s.calls.Add(1)
-	return s.Queries.DLQDepthByProject(ctx, projectID)
-}
-
-func (s *countingDLQStore) MaskOldestDLQRow(ctx context.Context, projectID, jobID string) (string, error) {
-	s.calls.Add(1)
-	return s.Queries.MaskOldestDLQRow(ctx, projectID, jobID)
-}
-
-func (s *countingDLQStore) DLQDepths(ctx context.Context, scopes []domain.DLQScope) (domain.DLQCounts, error) {
-	s.calls.Add(1)
-	return s.Queries.DLQDepths(ctx, scopes)
-}
-
-// seedDeadLetters adds n visible dead letters to the job of run, oldest first.
-func seedDeadLetters(t *testing.T, ctx context.Context, env *testutil.TestEnv, q *store.Queries, runID string, n int) {
-	t.Helper()
-	run, err := q.GetRun(ctx, runID)
-	require.NoError(t, err)
-	job, err := q.GetJob(ctx, run.JobID)
-	require.NoError(t, err)
-	// With no attempt left, a failed report ends the run instead of requeueing it.
-	_, err = env.DB.Pool.Exec(ctx, `UPDATE runs SET max_attempts = 1 WHERE id = $1`, runID)
-	require.NoError(t, err)
-	for i := range n {
-		id := uuid.Must(uuid.NewV7()).String()
-		dead := domain.RunStateDeadLetter
-		letter := testutil.BuildRun(job, &testutil.RunOpts{ID: &id, Status: &dead})
-		letter.FailureReason = domain.FailureReasonJobError
-		require.NoError(t, q.CreateRun(ctx, letter))
-		_, err := env.DB.Pool.Exec(ctx, `UPDATE runs SET finished_at = now() - make_interval(hours => 1, mins => $1) WHERE id = $2`,
-			n-i, id)
-		require.NoError(t, err)
-	}
-}
-
-func visibleDeadLetters(t *testing.T, ctx context.Context, env *testutil.TestEnv, jobID string) int {
-	t.Helper()
-	var n int
-	require.NoError(t, env.DB.Pool.QueryRow(ctx,
-		`SELECT count(*) FROM runs WHERE definition_id = $1 AND state = 'dead_letter' AND visible_until IS NULL`,
-		jobID).Scan(&n))
-	return n
-}
-
-func TestIntegration_Reconcile_DeadLetterCap(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("RUNS-142 drop_oldest makes the room in the move that dead-letters the run", func(t *testing.T) {
-		env := cleanIntegrationEnv(t, ctx)
-		q := store.New(env.DB.Pool)
-		projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
-		seedDeadLetters(t, ctx, env, q, runID, 2)
-		counting := &countingDLQStore{Queries: q}
-		svc := fallbackService(q)
-		svc.deadLetterCap = deadletter.NewCap(counting, deadletter.Limits{MaxPerJob: 2, Policy: deadletter.DropOldest}, nil)
-
-		svc.reconcileInFlightTasks(ctx, workerID, projectID, []*workerv1.InFlightTask{
-			{RunId: runID, AssignmentId: taskID, Attempt: 1, Status: "failed", ErrorMessage: "boom"}})
-
-		run, err := q.GetRun(ctx, runID)
-		require.NoError(t, err)
-		require.Equal(t, domain.RunStateDeadLetter, run.Status)
-		require.Equal(t, 2, visibleDeadLetters(t, ctx, env, run.JobID))
-		require.Zero(t, counting.calls.Load(), "the cap was asked before the move, so a stop in between would lose a letter")
-	})
-
-	t.Run("RUNS-142 reject ends the run failed with the overflow stated", func(t *testing.T) {
-		env := cleanIntegrationEnv(t, ctx)
-		q := store.New(env.DB.Pool)
-		projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
-		seedDeadLetters(t, ctx, env, q, runID, 2)
-		svc := fallbackService(q)
-		svc.deadLetterCap = deadletter.NewCap(q, deadletter.Limits{MaxPerJob: 2, Policy: deadletter.Reject}, nil)
-
-		svc.reconcileInFlightTasks(ctx, workerID, projectID, []*workerv1.InFlightTask{
-			{RunId: runID, AssignmentId: taskID, Attempt: 1, Status: "failed", ErrorMessage: "boom"}})
-
-		run, err := q.GetRun(ctx, runID)
-		require.NoError(t, err)
-		require.Equal(t, domain.RunStateFailed, run.Status)
-		require.Equal(t, 2, visibleDeadLetters(t, ctx, env, run.JobID))
-	})
-
-	t.Run("RUNS-142 without a cap the run is dead-lettered and nothing is hidden", func(t *testing.T) {
-		env := cleanIntegrationEnv(t, ctx)
-		q := store.New(env.DB.Pool)
-		projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
-		seedDeadLetters(t, ctx, env, q, runID, 2)
-		svc := fallbackService(q)
-
-		svc.reconcileInFlightTasks(ctx, workerID, projectID, []*workerv1.InFlightTask{
-			{RunId: runID, AssignmentId: taskID, Attempt: 1, Status: "failed", ErrorMessage: "boom"}})
-
-		run, err := q.GetRun(ctx, runID)
-		require.NoError(t, err)
-		require.Equal(t, domain.RunStateDeadLetter, run.Status)
-		require.Equal(t, 3, visibleDeadLetters(t, ctx, env, run.JobID))
-	})
 }

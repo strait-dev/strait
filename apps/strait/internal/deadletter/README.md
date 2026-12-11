@@ -38,7 +38,7 @@ fakes in tests. Real.
 
 ## Edges
 
-Imports `domain`. Imported by `config`, `api`, `api/grpc`, `runs`, `usage`, `worker`,
+Imports `domain`. Imported by `config`, `api`, `runs`, `usage`, `worker`,
 `scheduler`, `events`, `webhook`, `notification`, `logdrain` and `cmd/strait`.
 
 ## Data

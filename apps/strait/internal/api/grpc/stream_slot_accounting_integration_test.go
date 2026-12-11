@@ -18,12 +18,9 @@ import (
 // registry so tests can inspect/decrement slots. Keeps resultChannels nil
 // so every TaskResult lands on the fallback branch.
 func fallbackServiceWithRegistry(q *store.Queries, reg *ConnectionRegistry) *workerService {
-	return &workerService{
-		queries:        q,
-		pub:            &noopPublisher{},
-		registry:       reg,
-		resultChannels: NewResultChannelRegistry(),
-	}
+	svc := fallbackService(q)
+	svc.registry = reg
+	return svc
 }
 
 // registerWorkerInRegistry pushes a worker into the registry without going

@@ -14,33 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type sweepRecoveryFinalizer struct {
-	q      *store.Queries
-	called int
-}
-
-func (f *sweepRecoveryFinalizer) FinalizeWorkerRunResult(ctx context.Context, runID, status, errorMessage string, output json.RawMessage) (domain.WorkerTaskStatus, error) {
-	f.called++
-	fields := map[string]any{"finished_at": time.Now()}
-	if status == "success" {
-		if len(output) > 0 {
-			fields["result"] = output
-		}
-		if err := f.q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, fields); err != nil {
-			return "", err
-		}
-		return domain.WorkerTaskStatusCompleted, nil
-	}
-	if errorMessage != "" {
-		fields["error"] = errorMessage
-	}
-	fields["failure_reason"] = domain.FailureReasonJobError
-	if err := f.q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateFailed, fields); err != nil {
-		return "", err
-	}
-	return domain.WorkerTaskStatusFailed, nil
-}
-
 func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult_WRK075(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
@@ -70,7 +43,7 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult_WRK07
 			"age result handoff: %v", err)
 	}
 
-	finalizer := &sweepRecoveryFinalizer{q: q}
+	finalizer := &storeRunFinalizer{q: q}
 	recoverDurableResultHandoffs(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, time.Now().Add(-5*time.Minute))
 	require.Equal(t, 1,
 		finalizer.

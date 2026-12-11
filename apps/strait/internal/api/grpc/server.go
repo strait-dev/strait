@@ -15,7 +15,6 @@ import (
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/config"
-	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
@@ -50,7 +49,6 @@ type Server struct {
 	secretDecryptor SecretDecryptor
 	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
-	deadLetterCap   *deadletter.Cap
 	liveness        *workerLiveness
 	logs            *logPublisher
 	audit           *auditGroup
@@ -121,14 +119,6 @@ func WithConnectionLimit(limit ConnectionLimit) ServerOption {
 func WithReadyRunEnqueuer(enqueuer ReadyRunEnqueuer) ServerOption {
 	return func(s *Server) {
 		s.readyRunQueue = enqueuer
-	}
-}
-
-// WithDeadLetterCap applies the dead-letter queue cap to runs a reconnecting
-// worker reports as out of attempts.
-func WithDeadLetterCap(limit *deadletter.Cap) ServerOption {
-	return func(s *Server) {
-		s.deadLetterCap = limit
 	}
 }
 
@@ -222,7 +212,6 @@ func (s *Server) newWorkerService() *workerService {
 		apiKeyResolver:  s.apiKeyResolver,
 		connectionLimit: s.connectionLimit,
 		readyRunQueue:   s.readyRunQueue,
-		deadLetterCap:   s.deadLetterCap,
 	}
 }
 

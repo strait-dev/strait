@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -15,7 +14,7 @@ import (
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/config"
-	"strait/internal/deadletter"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
@@ -141,7 +140,6 @@ type workerService struct {
 	apiKeyResolver  apiKeyResolver
 	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
-	deadLetterCap   *deadletter.Cap
 	// apiKeyByID replaces the database read that follows a gap in the control
 	// channels. It bypasses the auth cache, which may predate a revocation.
 	apiKeyByID func(ctx context.Context, projectID, apiKeyID string) (*domain.APIKey, error)
@@ -1155,8 +1153,7 @@ func (s *workerService) handleHeartbeat(workerID, projectID string, hb *workerv1
 // If a WorkerDispatch call is waiting on this run, the result is routed via
 // the ResultChannelRegistry so the dispatch goroutine can handle terminal
 // state transitions (status update, cost recording). If no channel is
-// registered (e.g. the dispatcher timed out), this method falls back to
-// updating the run status directly.
+// registered (e.g. the dispatcher timed out), settleUnawaitedResult takes it.
 func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
 	if tr == nil || tr.RunId == "" {
 		return nil
@@ -1268,89 +1265,46 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	}
 	s.registry.runsOf(projectID, workerID).closed(tr.RunId)
 
-	if finalizer := s.finalizer(); finalizer != nil {
-		taskStatus, finalizerErr := finalizer.FinalizeWorkerRunResult(ctx, tr.RunId, tr.Status, tr.ErrorMessage, copyJSONBytes(tr.OutputJson))
-		if finalizerErr != nil {
-			slog.Warn("grpc task result fallback: finalizer failed",
-				"worker_id", workerID,
-				"run_id", tr.RunId,
-				"error", finalizerErr,
-			)
-			return nil
-		}
-		if err := s.queries.UpdateWorkerTaskStatus(ctx, taskRow.ID, taskStatus); err != nil {
-			slog.Warn("grpc task result fallback: update worker_task status failed",
-				"task_id", taskRow.ID,
-				"run_id", tr.RunId,
-				"status", taskStatus,
-				"error", err,
-			)
-		}
-		return nil
-	}
-
-	// Fall back: update the run status directly. Do NOT restore the slot
-	// here — if a WorkerDispatch goroutine ever held this run, it has
-	// already restored the slot on its ctx.Done() / result branch
-	// (see dispatch.go IncrementProjectSlots sites). If no dispatcher ever held
-	// the run on this replica (e.g. cross-replica handoff, in-flight
-	// reconnect), no slot was decremented here, so there is nothing to
-	// credit. Crediting one in this path produced an over-credit
-	// when a late result arrived after the dispatcher's ctx.Done()
-	// already restored the slot, letting the worker monopolize dispatch.
-
-	var newStatus domain.RunStateName
-	var newTaskStatus domain.WorkerTaskStatus
-	switch tr.Status {
-	case "success":
-		newStatus = domain.RunStateCompleted
-		newTaskStatus = domain.WorkerTaskStatusCompleted
-	case "failed":
-		newStatus = domain.RunStateFailed
-		newTaskStatus = domain.WorkerTaskStatusFailed
-	default:
-		newStatus = domain.RunStateFailed
-		newTaskStatus = domain.WorkerTaskStatusFailed
-	}
-
-	// Transition the run to its terminal state.
-	finishedAt := time.Now()
-	fields := map[string]any{"finished_at": finishedAt}
-	if tr.ErrorMessage != "" {
-		fields["error"] = tr.ErrorMessage
-	}
-	if newStatus == domain.RunStateFailed {
-		fields["failure_reason"] = domain.FailureReasonJobError
-	}
-	if tr.Status == "success" && len(tr.OutputJson) > 0 {
-		out := make([]byte, len(tr.OutputJson))
-		copy(out, tr.OutputJson)
-		fields["result"] = json.RawMessage(out)
-	}
-	if err := s.queries.UpdateRunStatusScoped(ctx, scope, tr.RunId, domain.RunStateRunning, newStatus, fields); err != nil {
-		slog.Warn("grpc task result: update run status failed",
-			"run_id", tr.RunId,
-			"status", newStatus,
-			"error", err,
-		)
-		return nil
-	}
-
-	// Transition the worker_tasks row to its terminal state. The normal dispatch
-	// path (dispatch.go) does this when the result arrives in time; the fallback
-	// must do it too so a late TaskResult doesn't leave the row stuck in
-	// "assigned" forever. UpdateWorkerTaskStatus is idempotent — safe to call
-	// even if a concurrent normal-path update already wrote the same value.
-	if err := s.queries.UpdateWorkerTaskStatus(ctx, taskRow.ID, newTaskStatus); err != nil {
-		slog.Warn("grpc task result fallback: update worker_task status failed",
-			"task_id", taskRow.ID,
-			"run_id", tr.RunId,
-			"status", newTaskStatus,
-			"error", err,
-		)
-	}
-
+	// No slot is credited here: a dispatch that held this run gave the slot back
+	// when its wait ended, and one that never ran on this replica took none.
+	s.settleUnawaitedResult(ctx, taskRow, tr.Status, tr.ErrorMessage, copyJSONBytes(tr.OutputJson), tr.DurationMs)
 	return nil
+}
+
+// settleUnawaitedResult applies a result no dispatch is waiting for. The executor
+// owns the run's move. Until it is wired, which is a moment at startup, the result
+// is stored with its assignment and the sweep finalizes it.
+func (s *workerService) settleUnawaitedResult(
+	ctx context.Context,
+	task *domain.WorkerTask,
+	status, errorMessage string,
+	output json.RawMessage,
+	durationMS int64,
+) {
+	finalizer := s.finalizer()
+	if finalizer == nil {
+		stored, err := s.queries.MarkWorkerTaskResultReceivedByAssignment(ctx,
+			task.ID, task.WorkerID, task.ProjectID, task.RunID, task.Attempt, status, errorMessage, output, durationMS)
+		if err != nil || !stored {
+			slog.Warn("grpc task result: not stored for the sweep",
+				"task_id", task.ID, "run_id", task.RunID, "stored", stored, "error", err)
+		}
+		return
+	}
+
+	taskStatus, err := finalizer.FinalizeWorkerRunResult(ctx, task.RunID, status, errorMessage, output)
+	if err != nil {
+		slog.Warn("grpc task result: finalizer failed", "task_id", task.ID, "run_id", task.RunID, "error", err)
+		return
+	}
+	if err := s.queries.UpdateWorkerTaskStatus(ctx, task.ID, taskStatus); err != nil {
+		slog.Warn("grpc task result: update worker_task status failed",
+			"task_id", task.ID,
+			"run_id", task.RunID,
+			"status", taskStatus,
+			"error", err,
+		)
+	}
 }
 
 // handleLogLine publishes a worker log line to the per-run pub/sub channel.
@@ -1521,72 +1475,20 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			)
 			continue
 		}
+		// The run must be in the worker's own project: the executor loads it by
+		// id alone.
+		if run, err := s.queries.GetRunScoped(ctx, scope, t.RunId); err != nil || run == nil {
+			slog.Warn("grpc reconcile: run not found in the worker's project",
+				"worker_id", workerID, "run_id", t.RunId, "worker_project", projectID, "error", err)
+			continue
+		}
 		s.registry.runsOf(projectID, workerID).closed(t.RunId)
 
 		switch t.Status {
 		case "completed":
-			taskStatus := domain.WorkerTaskStatusCompleted
-			if finalizer := s.finalizer(); finalizer != nil {
-				var finalizerErr error
-				taskStatus, finalizerErr = finalizer.FinalizeWorkerRunResult(ctx, t.RunId, "success", "", copyJSONBytes(t.OutputJson))
-				if finalizerErr != nil {
-					slog.Warn("grpc reconcile: finalizer failed",
-						"run_id", t.RunId,
-						"error", finalizerErr,
-					)
-					continue
-				}
-			} else {
-				reconcileFields := map[string]any{
-					"finished_at": time.Now(),
-				}
-				if len(t.OutputJson) > 0 {
-					reconcileFields["result"] = copyJSONBytes(t.OutputJson)
-				}
-				if err := s.queries.UpdateRunStatusForActiveRunScoped(ctx, scope, t.RunId, domain.RunStateRunning, domain.RunStateCompleted, reconcileFields, int(t.Attempt)); err != nil {
-					slog.Warn("grpc reconcile: mark completed failed",
-						"run_id", t.RunId,
-						"error", err,
-					)
-					continue
-				}
-			}
-			if err := s.queries.UpdateWorkerTaskStatus(ctx, taskRow.ID, taskStatus); err != nil {
-				slog.Warn("grpc reconcile: update worker_task status failed",
-					"task_id", taskRow.ID,
-					"run_id", t.RunId,
-					"error", err,
-				)
-			}
-
+			s.settleUnawaitedResult(ctx, taskRow, workertask.StatusSuccess, "", copyJSONBytes(t.OutputJson), 0)
 		case "failed", "abandoned":
-			taskStatus := domain.WorkerTaskStatusFailed
-			if finalizer := s.finalizer(); finalizer != nil {
-				var finalizerErr error
-				taskStatus, finalizerErr = finalizer.FinalizeWorkerRunResult(ctx, t.RunId, "failed", t.ErrorMessage, nil)
-				if finalizerErr != nil {
-					slog.Warn("grpc reconcile: finalizer failed",
-						"run_id", t.RunId,
-						"error", finalizerErr,
-					)
-					continue
-				}
-			} else {
-				// For failed/abandoned: attempt a retry if the job allows it,
-				// otherwise mark as dead-letter.
-				s.reconcileFailedTask(ctx, scope, t)
-			}
-			// Whether the run gets requeued or dead-lettered, the worker_task
-			// row that recorded this assignment is done — mark it failed so it
-			// doesn't linger in "assigned" forever.
-			if err := s.queries.UpdateWorkerTaskStatus(ctx, taskRow.ID, taskStatus); err != nil {
-				slog.Warn("grpc reconcile: update worker_task status failed",
-					"task_id", taskRow.ID,
-					"run_id", t.RunId,
-					"error", err,
-				)
-			}
-
+			s.settleUnawaitedResult(ctx, taskRow, "failed", t.ErrorMessage, nil, 0)
 		default:
 			slog.Warn("grpc reconcile: unknown in-flight task status",
 				"worker_id", workerID,
@@ -1616,105 +1518,6 @@ func copyJSONBytes(in []byte) json.RawMessage {
 	out := make([]byte, len(in))
 	copy(out, in)
 	return json.RawMessage(out)
-}
-
-// reconcileFailedTask applies retry-or-fail logic for a failed/abandoned run
-// reported during worker reconnection. It mirrors the retry scheduling in
-// internal/worker/executor_handlers.go without importing that package.
-func (s *workerService) reconcileFailedTask(ctx context.Context, scope store.ProjectScope, t *workerv1.InFlightTask) {
-	run, err := s.queries.GetRunScoped(ctx, scope, t.RunId)
-	if err != nil || run == nil {
-		slog.Warn("grpc reconcile: get run failed",
-			"run_id", t.RunId,
-			"error", err,
-		)
-		return
-	}
-
-	job, err := s.queries.GetJobScoped(ctx, scope, run.JobID)
-	if errors.Is(err, store.ErrJobNotFound) || (err == nil && job == nil) {
-		s.reconcileMarkFailed(ctx, scope, t, run)
-		return
-	}
-	if err != nil {
-		// The attempt budget is unknown, so ending the run here could drop one
-		// with attempts left. With its task closed, the reaper decides.
-		slog.Warn("grpc reconcile: get job failed",
-			"run_id", t.RunId,
-			"job_id", run.JobID,
-			"error", err,
-		)
-		return
-	}
-
-	rules := job.RetryRules()
-	if run.Attempt < run.AttemptBudget(job.MaxAttempts) && rules.Allows(reconcileFailureReason(t)) {
-		// One write requeues the run and sets its retry time, fenced on the
-		// attempt the worker held.
-		retryAt := time.Now().Add(rules.Delay(run.Attempt, rand.Float64()))
-		fields := map[string]any{
-			"attempt":       run.Attempt + 1,
-			"started_at":    nil,
-			"finished_at":   nil,
-			"next_retry_at": retryAt,
-		}
-		if t.ErrorMessage != "" {
-			fields["error"] = t.ErrorMessage
-		}
-		if err := s.queries.UpdateRunStatusForActiveRunScoped(ctx, scope, t.RunId, domain.RunStateRunning, domain.RunStateQueued, fields, int(t.Attempt)); err != nil {
-			slog.Warn("grpc reconcile: retry requeue failed",
-				"run_id", t.RunId,
-				"error", err,
-			)
-		} else {
-			slog.Info("grpc reconcile: run requeued for retry",
-				"run_id", t.RunId,
-				"attempt", run.Attempt+1,
-				"next_retry_at", retryAt,
-			)
-		}
-		return
-	}
-
-	// Exhausted retries: mark dead-letter.
-	s.reconcileMarkFailed(ctx, scope, t, run)
-}
-
-// reconcileFailureReason is why a task the worker no longer runs failed. An abandoned task never
-// produced an answer, so it counts as a crash.
-func reconcileFailureReason(t *workerv1.InFlightTask) domain.FailureReason {
-	if t.Status == "abandoned" {
-		return domain.FailureReasonCrash
-	}
-	return domain.FailureReasonJobError
-}
-
-// reconcileMarkFailed ends a run with no attempt left as dead_letter. Under drop_oldest the move
-// trims the queue in its own transaction, so the cap is not asked first.
-func (s *workerService) reconcileMarkFailed(ctx context.Context, scope store.ProjectScope, t *workerv1.InFlightTask, run *domain.JobRun) {
-	reason := reconcileFailureReason(t)
-	fields := map[string]any{
-		"finished_at":    time.Now(),
-		"failure_reason": reason,
-	}
-	target := domain.RunStateDeadLetter
-	trim := s.deadLetterCap.TrimOnEntry()
-	if trim == (domain.DLQLimits{}) {
-		var runError string
-		target, runError = s.deadLetterCap.Target(ctx,
-			deadletter.Run{ProjectID: run.ProjectID, JobID: run.JobID, RunID: t.RunId}, t.ErrorMessage)
-		if runError != "" {
-			fields["error"] = runError
-		}
-	} else if t.ErrorMessage != "" {
-		fields["error"] = t.ErrorMessage
-	}
-	if err := s.queries.UpdateRunStatusForActiveRunTrimmedScoped(ctx, scope, t.RunId, domain.RunStateRunning, target, fields, int(t.Attempt), trim); err != nil {
-		slog.Warn("grpc reconcile: mark failed",
-			"run_id", t.RunId,
-			"error", err,
-		)
-	}
 }
 
 // validateRegistration enforces the resource bounds and slot-count sanity
