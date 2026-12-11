@@ -372,7 +372,7 @@ func (s *Server) streamAuditNDJSON(ctx context.Context, w io.Writer, flusher htt
 
 // exportCapMarker is the last item of a page the row cap cut short.
 type exportCapMarker struct {
-	Capped   bool   `json:"_capped"`
+	Capped   bool   `json:"_capped"` //nolint:tagliatelle // The marker field is part of the export format.
 	Exported int    `json:"exported"`
 	Next     string `json:"next"`
 }
