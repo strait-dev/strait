@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -53,59 +54,7 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	clone := &domain.Job{
-		ProjectID:                 source.ProjectID,
-		GroupID:                   source.GroupID,
-		Name:                      req.Name,
-		Slug:                      req.Slug,
-		Description:               source.Description,
-		Cron:                      source.Cron,
-		PayloadSchema:             source.PayloadSchema,
-		Tags:                      source.Tags,
-		EndpointURL:               source.EndpointURL,
-		FallbackEndpointURL:       source.FallbackEndpointURL,
-		MaxAttempts:               source.MaxAttempts,
-		TimeoutSecs:               source.TimeoutSecs,
-		MaxConcurrency:            source.MaxConcurrency,
-		MaxConcurrencyPerKey:      source.MaxConcurrencyPerKey,
-		ExecutionWindowCron:       source.ExecutionWindowCron,
-		Timezone:                  source.Timezone,
-		RateLimitMax:              source.RateLimitMax,
-		RateLimitWindowSecs:       source.RateLimitWindowSecs,
-		DedupWindowSecs:           source.DedupWindowSecs,
-		WebhookURL:                source.WebhookURL,
-		WebhookSecret:             source.WebhookSecret,
-		RunTTLSecs:                source.RunTTLSecs,
-		RetryStrategy:             source.RetryStrategy,
-		RetryDelaysSecs:           source.RetryDelaysSecs,
-		RetryPolicy:               domain.CloneRetryPolicy(source.RetryPolicy),
-		RunTimeoutSecs:            source.RunTimeoutSecs,
-		RetryPriorityBoost:        source.RetryPriorityBoost,
-		DLQAlertThreshold:         source.DLQAlertThreshold,
-		QueueDepthAlertThreshold:  source.QueueDepthAlertThreshold,
-		EnvironmentID:             source.EnvironmentID,
-		DefaultRunMetadata:        source.DefaultRunMetadata,
-		ResultSchema:              source.ResultSchema,
-		DebounceWindowSecs:        source.DebounceWindowSecs,
-		BatchWindowSecs:           source.BatchWindowSecs,
-		BatchMaxSize:              source.BatchMaxSize,
-		Enabled:                   true,
-		VersionPolicy:             source.VersionPolicy,
-		BackwardsCompatible:       source.BackwardsCompatible,
-		CronOverlapPolicy:         source.CronOverlapPolicy,
-		ExecutionMode:             source.ExecutionMode,
-		Queue:                     normalizeJobQueueName(source.Queue),
-		PoisonPillThreshold:       source.PoisonPillThreshold,
-		OnCompleteTriggerWorkflow: source.OnCompleteTriggerWorkflow,
-		OnCompleteTriggerJob:      source.OnCompleteTriggerJob,
-		OnCompletePayloadMapping:  source.OnCompletePayloadMapping,
-		OnFailureTriggerJob:       source.OnFailureTriggerJob,
-		OnFailureTriggerWorkflow:  source.OnFailureTriggerWorkflow,
-		OnFailurePayloadMapping:   source.OnFailurePayloadMapping,
-		EndpointSigningSecret:     source.EndpointSigningSecret,
-		CreatedBy:                 actorFromContext(ctx),
-		UpdatedBy:                 actorFromContext(ctx),
-	}
+	clone := copyJobDefinition(source, req.Name, req.Slug, actorFromContext(ctx))
 
 	if err := s.requireChainEnvironment(ctx, clone); err != nil {
 		return nil, err
@@ -129,4 +78,19 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 	})
 
 	return &CloneJobOutput{Body: clone}, nil
+}
+
+// copyJobDefinition returns a new job that does what source does. It copies the
+// whole job, so a setting added to jobs is carried over without a change here,
+// and then resets who the job is and what has happened to it.
+func copyJobDefinition(source *domain.Job, name, slug, actor string) *domain.Job {
+	job := cloneAPIJob(source)
+	job.ID, job.Name, job.Slug = "", name, slug
+	job.Version, job.VersionID, job.CacheVersion = 0, "", 0
+	job.CreatedAt, job.UpdatedAt = time.Time{}, time.Time{}
+	job.CreatedBy, job.UpdatedBy = actor, actor
+	job.Enabled = true
+	job.Paused, job.PausedAt, job.PauseReason = false, nil, ""
+	job.Queue = normalizeJobQueueName(source.Queue)
+	return job
 }
