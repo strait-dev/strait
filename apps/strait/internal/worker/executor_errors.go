@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"strait/internal/dispatch"
@@ -141,16 +142,16 @@ func errorHashForError(err error) string {
 	return errorHash(err.Error())
 }
 
+// The markers match whole words: "ROOM" is not "OOM".
+var (
+	oomMarkers    = regexp.MustCompile(`\b(?:out of memory|OOM|OOMKilled|memory limit exceeded|ENOMEM)\b`)
+	budgetMarkers = regexp.MustCompile(`\b(?:budget exceeded|cost limit)\b`)
+)
+
 func isOOMError(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "out of memory") ||
-		strings.Contains(msg, "OOM") ||
-		strings.Contains(msg, "memory limit exceeded") ||
-		strings.Contains(msg, "ENOMEM")
+	return oomMarkers.MatchString(err.Error())
 }
 
 func isBudgetError(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "budget exceeded") ||
-		strings.Contains(msg, "cost limit")
+	return budgetMarkers.MatchString(err.Error())
 }
