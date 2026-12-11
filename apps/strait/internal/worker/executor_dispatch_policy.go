@@ -28,6 +28,15 @@ func defaultExecutionPolicy(job *domain.Job) executionPolicy {
 	}
 }
 
+// attemptTimeout is how long one call may take, in either execution mode.
+func (p executionPolicy) attemptTimeout() time.Duration {
+	if p.timeoutSecs <= 0 {
+		// A job saved without a timeout must not start with an expired context.
+		return defaultExecutorHTTPTimeout
+	}
+	return time.Duration(p.timeoutSecs) * time.Second
+}
+
 // forRun applies the attempt budget and the attempt timeout the run carries. A workflow run's
 // timeout is its step's, which adaptive timeouts may stretch as they do a job's; one a trigger
 // asked for is kept as asked.

@@ -68,11 +68,7 @@ func httpDispatchConcurrencyLimit(job *domain.Job, prefetch dispatchPrefetch) in
 }
 
 func (e *Executor) dispatchTimeout(job *domain.Job, policy executionPolicy, stats *store.JobHealthStats) time.Duration {
-	timeout := time.Duration(policy.timeoutSecs) * time.Second
-	if timeout <= 0 {
-		// A job saved without a timeout must not start with an expired context.
-		timeout = defaultExecutorHTTPTimeout
-	}
+	timeout := policy.attemptTimeout()
 	if stats == nil || stats.P95DurationSecs <= 0 {
 		return timeout
 	}

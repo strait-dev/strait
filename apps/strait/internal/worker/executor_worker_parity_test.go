@@ -77,3 +77,36 @@ func TestExecuteWorkerMode_AppliesResultSchema_WRK180(t *testing.T) {
 		requireOnlyStatusTransition(t, ms.statusUpdates(), domain.RunStateRunning, domain.RunStateQueued)
 	})
 }
+
+// A job saved without a timeout must reach the worker with time to run in, as an
+// HTTP call does, not with a context that has already expired.
+func TestExecuteWorkerMode_ZeroTimeoutGuard_WRK181(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &deadlineRecordingDispatcher{fakeWorkerDispatcher: answeringWorker(`{}`)}
+	ms := &mockExecutorStore{}
+	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	job := workerModeJob(3)
+	job.TimeoutSecs = 0
+
+	before := time.Now()
+	exec.executeWorkerMode(context.Background(), testRun(1), job)
+
+	require.NoError(t, dispatcher.errAtEntry, "the call must not start with an expired context")
+	require.True(t, dispatcher.hasDeadline)
+	assert.WithinDuration(t, before.Add(defaultExecutorHTTPTimeout), dispatcher.deadline, 5*time.Second)
+	requireStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
+}
+
+type deadlineRecordingDispatcher struct {
+	*fakeWorkerDispatcher
+	errAtEntry  error
+	deadline    time.Time
+	hasDeadline bool
+}
+
+func (d *deadlineRecordingDispatcher) WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (any, error) {
+	d.errAtEntry = ctx.Err()
+	d.deadline, d.hasDeadline = ctx.Deadline()
+	return d.fakeWorkerDispatcher.WorkerDispatch(ctx, run, job)
+}
