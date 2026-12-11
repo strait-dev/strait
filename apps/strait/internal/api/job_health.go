@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -31,18 +30,9 @@ type GetJobHealthOutput struct {
 }
 
 func (s *Server) handleGetJobHealth(ctx context.Context, input *GetJobHealthInput) (*GetJobHealthOutput, error) {
-	job, err := s.tenantJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 
 	window := input.Window

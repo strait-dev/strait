@@ -2,13 +2,11 @@ package api
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
-	"strait/internal/store"
 )
 
 type CloneJobRequest struct {
@@ -27,21 +25,10 @@ type CloneJobOutput struct {
 	Body *domain.Job
 }
 
-//nolint:gocyclo,cyclop // Tenant, environment and chain checks of a clone stay in one place.
 func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*CloneJobOutput, error) {
-	source, err := s.tenantJob(ctx, input.JobID)
+	source, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-
-	if err := requireProjectMatch(ctx, source.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, source.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 
 	req := input.Body

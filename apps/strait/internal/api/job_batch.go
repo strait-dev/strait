@@ -261,18 +261,11 @@ func (s *Server) filterBatchJobIDsForCaller(ctx context.Context, ids []string) (
 	}
 	filtered := make([]string, 0, len(ids))
 	for _, id := range ids {
-		job, err := s.tenantJob(ctx, id)
-		if err != nil {
+		if _, err := s.findJob(ctx, id); err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				continue
 			}
 			return nil, internalError("failed to get job", err)
-		}
-		if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-			continue
-		}
-		if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-			continue
 		}
 		filtered = append(filtered, id)
 	}

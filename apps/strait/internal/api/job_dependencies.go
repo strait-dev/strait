@@ -23,7 +23,7 @@ type CreateJobDependencyOutput struct{ Body *domain.JobDependency }
 
 func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJobDependencyInput) (*CreateJobDependencyOutput, error) {
 	jobID := input.JobID
-	job, err := s.callerJob(ctx, jobID)
+	job, err := s.ownedJob(ctx, jobID)
 	if err != nil {
 		return nil, err
 	}
@@ -89,18 +89,9 @@ func (s *Server) handleListJobDependencies(ctx context.Context, input *ListJobDe
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	job, err := s.tenantJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 	scope, err := requestProjectScope(job.ProjectID)
 	if err != nil {
@@ -164,18 +155,9 @@ type DeleteJobDependencyInput struct {
 }
 
 func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJobDependencyInput) (*struct{}, error) {
-	job, err := s.tenantJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 	scope, err := requestScopeIn(ctx, job.ProjectID)
 	if err != nil {

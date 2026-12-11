@@ -21,22 +21,9 @@ type GetJobOutput struct {
 }
 
 func (s *Server) handleGetJob(ctx context.Context, input *GetJobInput) (*GetJobOutput, error) {
-	job, err := s.tenantJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if job == nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 
 	return &GetJobOutput{Body: job}, nil
@@ -111,23 +98,4 @@ func (s *Server) listJobsBySlug(ctx context.Context, scope store.TenantScope, sl
 	return &ListJobsOutput{Body: paginatedResult(found, limit, func(j domain.Job) string {
 		return rowCursor(j.CreatedAt, j.ID)
 	})}, nil
-}
-
-// callerJob reads a job the caller can reach: one of its project and
-// environment.
-func (s *Server) callerJob(ctx context.Context, jobID string) (*domain.Job, error) {
-	job, err := s.tenantJob(ctx, jobID)
-	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	return job, nil
 }

@@ -22,18 +22,9 @@ func (s *Server) handleListJobVersions(ctx context.Context, input *ListJobVersio
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	job, err := s.tenantJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 	scope, err := requestScopeIn(ctx, job.ProjectID)
 	if err != nil {
@@ -53,21 +44,9 @@ type GetJobVersionInput struct {
 type GetJobVersionOutput struct{ Body *domain.JobVersion }
 
 func (s *Server) handleGetJobVersion(ctx context.Context, input *GetJobVersionInput) (*GetJobVersionOutput, error) {
-	job, err := s.tenantJob(ctx, input.JobID)
+	job, err := s.findJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("version not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if job == nil {
-		return nil, huma.Error404NotFound("version not found")
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("version not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("version not found")
+		return nil, lookupError(err, store.ErrJobNotFound, "version not found", "failed to get job")
 	}
 	scope, err := requestScopeIn(ctx, job.ProjectID)
 	if err != nil {

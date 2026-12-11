@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -29,19 +28,9 @@ func (s *Server) loadRunCreationJob(ctx context.Context, jobID, auditAction, han
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	job, err := s.getRunCreationJob(ctx, jobID)
+	job, err := findJobWith(ctx, jobID, s.getRunCreationJob)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, lookupError(err, store.ErrJobNotFound, "job not found", "failed to get job")
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, auditAction, handlerName, fieldJob, job.ID)
 	return job, nil

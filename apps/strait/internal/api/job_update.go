@@ -75,7 +75,7 @@ type UpdateJobOutput struct {
 func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*UpdateJobOutput, error) {
 	req := input.Body
 
-	job, err := s.loadMutableJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
 		return nil, err
 	}
@@ -333,23 +333,6 @@ func (s *Server) finalizeUpdatedJobFields(ctx context.Context, job *domain.Job) 
 	}
 	job.Queue = normalizeJobQueueName(job.Queue)
 	return nil
-}
-
-func (s *Server) loadMutableJob(ctx context.Context, jobID string) (*domain.Job, error) {
-	job, err := s.tenantJob(ctx, jobID)
-	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	return job, nil
 }
 
 // validateUpdateJobRequest checks request-local and cross-field constraints

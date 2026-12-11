@@ -71,12 +71,9 @@ func (s *Server) handleBulkCancelAll(ctx context.Context, input *BulkCancelAllIn
 // one that has since moved away and left runs there. The cancel itself takes only
 // the runs of the key's environment.
 func (s *Server) requireJobOrItsRuns(ctx context.Context, scope store.TenantScope, jobID string) error {
-	job, err := s.tenantJob(ctx, jobID)
-	switch {
+	switch _, err := s.findJob(ctx, jobID); {
 	case err == nil:
-		if requireProjectMatch(ctx, job.ProjectID) == nil && requireEnvironmentMatch(ctx, job.EnvironmentID) == nil {
-			return nil
-		}
+		return nil
 	case !errors.Is(err, store.ErrJobNotFound):
 		return internalError("failed to get job", err)
 	}

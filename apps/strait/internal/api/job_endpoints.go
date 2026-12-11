@@ -90,7 +90,7 @@ type VerifyJobEndpointOutput struct {
 // handleSetJobEndpoint sets (or replaces) the HTTP endpoint URL for a job,
 // validates against SSRF, and generates a fresh HMAC signing secret.
 //
-//nolint:gocognit,gocyclo,maintidx,cyclop // The SSRF guard and the endpoint write stay in one place.
+//nolint:gocyclo,maintidx,cyclop // The SSRF guard and the endpoint write stay in one place.
 func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpointInput) (*SetJobEndpointOutput, error) {
 	if err := s.validateEndpointURL(ctx, input.Body.EndpointURL); err != nil {
 		slog.Warn("endpoint_url failed SSRF validation",
@@ -113,18 +113,9 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 		}
 	}
 
-	job, err := s.tenantJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "set_job_endpoint.project_match", "handleSetJobEndpoint", fieldJob, job.ID)
 	if err := s.requireSecretsWriteForSecretBearingEndpointChange(ctx, job, input.Body.EndpointURL, input.Body.FallbackEndpointURL); err != nil {
@@ -218,20 +209,11 @@ const (
 // handleVerifyJobEndpoint sends a signed HMAC test ping to the job's stored
 // endpoint URL and returns the outcome. Mirrors handleTestWebhook.
 //
-//nolint:gocognit,gocyclo,maintidx,cyclop // The SSRF guard and the outbound call stay in one place.
+//nolint:maintidx // The SSRF guard and the outbound call stay in one place.
 func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEndpointInput) (*VerifyJobEndpointOutput, error) {
-	job, err := s.tenantJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, internalError("failed to get job", err)
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "verify_job_endpoint.project_match", "handleVerifyJobEndpoint", fieldJob, job.ID)
 	if job.EndpointURL == "" {
