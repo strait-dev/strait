@@ -85,9 +85,7 @@ var poolTimeoutSettings = [...]string{"statement_timeout", "lock_timeout", "idle
 var ErrPoolTimeoutsNotApplied = errors.New("pool timeouts are not applied")
 
 // DBQueryer is the part of a pool that CheckPoolTimeouts needs.
-type DBQueryer interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-}
+type DBQueryer = Querier
 
 // CheckPoolTimeouts compares the timeouts a pooled connection reports with the
 // configured ones. A mismatch is ErrPoolTimeoutsNotApplied naming each setting.

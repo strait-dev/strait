@@ -213,11 +213,7 @@ func MarkOutboxConsumedInTx(ctx context.Context, tx pgx.Tx, ids []string) error 
 	return markOutboxOnExec(ctx, tx, ids)
 }
 
-type outboxExecer interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-}
-
-func markOutboxOnExec(ctx context.Context, ex outboxExecer, ids []string) error {
+func markOutboxOnExec(ctx context.Context, ex outboxExecutor, ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
