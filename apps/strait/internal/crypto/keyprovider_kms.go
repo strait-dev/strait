@@ -168,7 +168,11 @@ func classifyKMSError(ctx context.Context, op kmsOperation, err error) error {
 	if !errors.As(err, &apiErr) {
 		return fmt.Errorf("kms %s: %w", op, ErrKeyStoreUnavailable)
 	}
-	code := apiErr.ErrorCode()
+	return kmsCodeError(op, apiErr.ErrorCode())
+}
+
+// kmsCodeError maps a KMS error code to the provider's typed error.
+func kmsCodeError(op kmsOperation, code string) error {
 	wrap := func(kind error) error {
 		return fmt.Errorf("kms %s: %w (%s)", op, kind, code)
 	}

@@ -28,6 +28,8 @@ type Harness struct {
 }
 
 // Run checks the KeyProvider contract against h.
+//
+//nolint:maintidx // A contract suite: its length is its list of cases.
 func Run(t *testing.T, h Harness) {
 	t.Helper()
 	scope := crypto.KeyScope{ProjectID: "project-a", EnvironmentID: "environment-a"}
@@ -163,6 +165,8 @@ func Run(t *testing.T, h Harness) {
 
 // runBatch checks that a provider which unwraps in batches answers exactly as it
 // does one key at a time. A provider that does not is skipped.
+//
+//nolint:maintidx // A contract suite: its length is its list of cases.
 func runBatch(t *testing.T, h Harness, scope crypto.KeyScope) {
 	t.Helper()
 	if _, ok := h.New(t).(crypto.BatchKeyProvider); !ok {

@@ -8,6 +8,7 @@
 package kmsfake
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -206,42 +207,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.mu.Lock()
-	s.requests = append(s.requests, Request{Operation: op, KeyID: in.KeyID, EncryptionContext: maps.Clone(in.EncryptionContext)})
-	delay, released := s.delay, s.released
-	s.mu.Unlock()
-
-	if delay > 0 {
-		select {
-		case <-time.After(delay):
-		case <-r.Context().Done():
-			return
-		case <-released:
-			return
-		}
+	if !s.recordAndDelay(r.Context(), op, in) {
+		return
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	message := "request refused"
-	if s.echo {
-		raw, err := json.Marshal(in)
-		if err != nil {
-			raw = []byte(err.Error())
-		}
-		message = string(raw) + " " + base64.StdEncoding.EncodeToString(in.CiphertextBlob)
-	}
-
-	if s.failLeft != 0 {
-		if s.failLeft > 0 {
-			s.failLeft--
-		}
-		status := http.StatusBadRequest
-		if s.failCode == "KMSInternalException" || s.failCode == "DependencyTimeoutException" {
-			status = http.StatusInternalServerError
-		}
-		writeError(w, apiError{code: s.failCode, status: status}, message)
+	message := s.refusalMessage(in)
+	if failure := s.injectedFailure(); failure != nil {
+		writeError(w, *failure, message)
 		return
 	}
 
@@ -260,6 +235,56 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// recordAndDelay records the request and holds it for the configured delay. It
+// reports false when the caller gave up or the server was released first.
+func (s *Server) recordAndDelay(ctx context.Context, op string, in apiRequest) bool {
+	s.mu.Lock()
+	s.requests = append(s.requests, Request{Operation: op, KeyID: in.KeyID, EncryptionContext: maps.Clone(in.EncryptionContext)})
+	delay, released := s.delay, s.released
+	s.mu.Unlock()
+
+	if delay <= 0 {
+		return true
+	}
+	select {
+	case <-time.After(delay):
+		return true
+	case <-ctx.Done():
+		return false
+	case <-released:
+		return false
+	}
+}
+
+// refusalMessage is the message of a refused request. With echo on it quotes the
+// request, as a service message can. The caller holds s.mu.
+func (s *Server) refusalMessage(in apiRequest) string {
+	if !s.echo {
+		return "request refused"
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		raw = []byte(err.Error())
+	}
+	return string(raw) + " " + base64.StdEncoding.EncodeToString(in.CiphertextBlob)
+}
+
+// injectedFailure takes one of the failures the test asked for, or returns nil.
+// The caller holds s.mu.
+func (s *Server) injectedFailure() *apiError {
+	if s.failLeft == 0 {
+		return nil
+	}
+	if s.failLeft > 0 {
+		s.failLeft--
+	}
+	status := http.StatusBadRequest
+	if s.failCode == "KMSInternalException" || s.failCode == "DependencyTimeoutException" {
+		status = http.StatusInternalServerError
+	}
+	return &apiError{code: s.failCode, status: status}
 }
 
 func (s *Server) usableKey(arn string) (*fakeKey, *apiError) {
