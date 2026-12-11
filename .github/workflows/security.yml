@@ -3,14 +3,21 @@ name: Security
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      freshness:
+        description: Check Go and every module against their latest releases
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
   freshness:
-    # By hand only, so that a release published elsewhere never fails a push.
-    if: github.event_name == 'workflow_dispatch'
+    # A run of this workflow by hand only, so that a release published elsewhere
+    # never fails a push. A called run has no such input, and the event name
+    # would be the caller's: a manual run of CI would start this job.
+    if: ${{ inputs.freshness }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

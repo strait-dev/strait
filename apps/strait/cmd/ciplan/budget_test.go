@@ -39,9 +39,9 @@ var (
 	inputRef = regexp.MustCompile(`^\$\{\{ fromJSON\(inputs\.(\w+)\) \}\}$`)
 	planRef  = regexp.MustCompile(`fromJSON\(needs\.plan\.outputs\.plan\)\.([\w.]+)`)
 	modeIf   = regexp.MustCompile(`^\$\{\{ inputs\.mode == '(\w+)' \}\}$`)
+	// flagIf is a job that runs when the caller or the person sets an input.
+	flagIf = regexp.MustCompile(`^\$\{\{ inputs\.(\w+) \}\}$`)
 )
-
-const manualOnly = "github.event_name == 'workflow_dispatch'"
 
 // matrixLegs is how many jobs a matrix starts. A matrix written from an input is
 // followed to the field of the plan the caller passes.
@@ -104,12 +104,13 @@ func startedJobs(t *testing.T, plan map[string]any) int {
 		for inner, called := range loadWorkflow(t, file).Jobs {
 			require.Empty(t, called.Uses, "%s: count a nested workflow here", file)
 			if called.If != "" {
-				if called.If == manualOnly {
+				mode, set := modeIf.FindStringSubmatch(called.If), flagIf.FindStringSubmatch(called.If)
+				require.True(t, mode != nil || set != nil, "%s job %s: cannot evaluate %q", file, inner, called.If)
+				if mode != nil && job.With["mode"] != mode[1] {
 					continue
 				}
-				mode := modeIf.FindStringSubmatch(called.If)
-				require.NotNil(t, mode, "%s job %s: cannot evaluate %q", file, inner, called.If)
-				if job.With["mode"] != mode[1] {
+				// An input the caller does not pass is empty.
+				if set != nil && job.With[set[1]] != true {
 					continue
 				}
 			}

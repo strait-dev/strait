@@ -241,6 +241,21 @@ func TestNothingRunsOnItsOwn(t *testing.T) {
 	})
 }
 
+func TestFreshnessRunsOnlyByHand(t *testing.T) {
+	t.Parallel()
+	security := repoFile(t, ".github/workflows/security.yml")
+
+	t.Run("TOOL-148 only a manual run of the security workflow sets the freshness input", func(t *testing.T) {
+		t.Parallel()
+		assert.Contains(t, jobBlocks(t, security)["freshness"], "    if: ${{ inputs.freshness }}\n")
+		called, manual, found := strings.Cut(security, "\n  workflow_dispatch:\n")
+		require.True(t, found)
+		assert.NotContains(t, called, "freshness:", "workflow_call must not declare the input")
+		assert.Regexp(t, `\A\s+inputs:\s+freshness:(\s+\w+:.*)*?\s+default: true\n`, manual)
+		assert.NotContains(t, repoFile(t, ".github/workflows/ci.yml"), "freshness")
+	})
+}
+
 func TestTheStaticChecksRunNilaway_TOOL113(t *testing.T) {
 	t.Parallel()
 	jobs := jobBlocks(t, repoFile(t, ".github/workflows/static.yml"))
