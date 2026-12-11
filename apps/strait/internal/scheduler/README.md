@@ -72,7 +72,7 @@ tables to decide moves.
 3. **Reaper** (`reaper.go`). Three jobs (`Reaper.Jobs`), each on one node at a time. `reaper`
    recovers runs: stale runs (heartbeat lost) are requeued with backoff or ended with failure reason
    `crash` once their attempts are spent, using batched run moves; expired runs end; stuck webhook
-   deliveries are reset; API keys due are rotated. Stale detection runs on shorter scan ticks than
+   deliveries are reset; API keys due are rotated (`api_key_rotation.go`). Stale detection runs on shorter scan ticks than
    the rest so a lost run is found within a quarter of the stale threshold. `pipeline_repair`
    handles approval reminders, stalled pipelines, orphaned step runs and received events a step
    missed. `reaper_housekeeping` deletes what is past its window, replays the audit dead letter and
