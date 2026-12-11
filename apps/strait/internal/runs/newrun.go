@@ -4,9 +4,9 @@ import (
 	"maps"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
+
+	"strait/internal/domain"
 )
 
 // startGrace is the time past its attempt timeout that a run of a job with no
