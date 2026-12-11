@@ -745,7 +745,7 @@ func TestTimerDriver(t *testing.T) {
 		defer func() { _ = session.Close(ctx) }()
 
 		_, err = s.db.Pool.Exec(ctx,
-			`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'strait-timers' AND pid <> pg_backend_pid()`)
+			`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'strait-timers' AND datname = current_database() AND pid <> pg_backend_pid()`)
 		require.NoError(t, err)
 
 		require.Error(t, session.Wait(ctx, 2*time.Second), "the leader sees its session gone")

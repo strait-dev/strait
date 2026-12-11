@@ -324,10 +324,10 @@ loop:
 			break loop
 		}
 	}
-	require.NoError(t, client.
-		FlushAll(ctx).Err())
-
-	// Flush Redis.
+	// Flush this package's database only. The server is shared with the
+	// packages that test at the same time, and FLUSHALL on it would take their
+	// keys too.
+	require.NoError(t, testEnv.Redis.FlushAll(ctx))
 
 	// Publish more messages after flush. The subscriber should handle the
 	// gap without panicking. We create a new subscriber since the old one
