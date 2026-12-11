@@ -118,4 +118,13 @@ func TestTheCacheJobBuildsWhatTheJobsBuild(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("TOOL-143 the crash cache holds the clock binary build", func(t *testing.T) {
+		t.Parallel()
+		const hook = "STRAIT_CRASH_PREBUILD"
+		assert.Contains(t, arms["crash"], hook+"=1 go test -tags=crash -count=1 ./internal/crash/\n")
+		main := repoFile(t, "apps/strait/internal/crash/main_test.go")
+		assert.Contains(t, main, `"`+hook+`"`)
+		assert.Contains(t, main, "buildClockBinary(")
+	})
 }

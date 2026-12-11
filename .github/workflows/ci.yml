@@ -229,6 +229,10 @@ jobs:
             crash)
               go build -tags=crash ./...
               go test -tags=crash -exec true ./internal/crash/...
+              # The clock tests build strait with a patched time package, which
+              # compiles most of the module again. The test binary builds it
+              # and runs no test.
+              STRAIT_CRASH_PREBUILD=1 go test -tags=crash -count=1 ./internal/crash/
               ;;
             fuzz)
               TARGETS="$(jq -c '[.[].targets[]]' <<<"$FUZZ_SHARDS")" FUZZ_BUILD_ONLY=1 \

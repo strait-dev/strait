@@ -238,7 +238,8 @@ database.
   test binary, in about a minute on 4 vCPU. Only the wall clock moves; monotonic time stays real,
   as when an operating system steps its clock. Go reads the clock through the vDSO, so libfaketime
   cannot do this. A process applies a new offset within 50 ms and acknowledges it in a file, and
-  `Clock.WaitApplied` waits for that.
+  `Clock.WaitApplied` waits for that. `STRAIT_CRASH_PREBUILD=1` makes the test binary run only
+  that build, which is how the CI cache job keeps it.
 - The fake worker reports each task it dropped without a result as an `abandoned` in-flight task
   on reconnect, as the SDK does; without it the gateway keeps the run `running`. Its `Kill`
   closes the connection instead of signalling a process. Worker-mode runs make no endpoint call,
