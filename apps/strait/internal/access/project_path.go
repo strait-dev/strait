@@ -94,22 +94,33 @@ func (p ProjectPaths) admit(ctx context.Context, actor Actor, action ProjectActi
 
 	switch actor.Kind {
 	case KindInternal:
-		if actor.ProjectID == "" {
-			if !rule.secretNeedsNoProject {
-				return deniedProject()
-			}
-			return nil
-		}
-		if actor.ProjectID == target && rule.secretOnly {
-			return nil
-		}
-		_, err := p.sameOrganization(ctx, actor.ProjectID, target)
-		return err
+		return p.admitSecret(ctx, actor, rule, target)
 	case KindAPIKey, KindUser, KindMachine:
+		return p.admitTenant(ctx, actor, rule, target)
 	default:
 		return deniedProject()
 	}
+}
 
+// admitSecret admits the internal secret, which reaches the organization of the
+// project it names.
+func (p ProjectPaths) admitSecret(ctx context.Context, actor Actor, rule projectRule, target string) error {
+	if actor.ProjectID == "" {
+		if !rule.secretNeedsNoProject {
+			return deniedProject()
+		}
+		return nil
+	}
+	if actor.ProjectID == target && rule.secretOnly {
+		return nil
+	}
+	_, err := p.sameOrganization(ctx, actor.ProjectID, target)
+	return err
+}
+
+// admitTenant admits a key, a person or a machine: to their own project, and an
+// organization key to a sibling project when the action allows it.
+func (p ProjectPaths) admitTenant(ctx context.Context, actor Actor, rule projectRule, target string) error {
 	if actor.ProjectID == "" {
 		return deniedProject()
 	}

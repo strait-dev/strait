@@ -51,27 +51,16 @@ func CanReadOrg(actor Actor, orgID string) error {
 	return nil
 }
 
+const notOrgManagerReason = "only an owner or admin of the organization may do this"
+
 // CanManage admits an action on what belongs to an organization as a whole,
 // such as its keys: the management secret acting for itself, a key of the
 // organization that is bound to no environment, or a person who is an owner or
 // admin of it. permission is what the action needs. A key holds it, and a token
 // limited by scopes names it.
 func (o Organizations) CanManage(ctx context.Context, actor Actor, orgID, permission string) error {
-	const reason = "only an owner or admin of the organization may do this"
-	switch {
-	case orgID == "":
-		return deny(ErrForbidden, reason)
-	case actor.Kind == KindInternal && actor.ID == "":
-		return nil
-	case actor.Kind == KindAPIKey:
-		if actor.OrgID != orgID || actor.EnvironmentID != "" || !domain.HasScope(actor.Scopes, permission) {
-			return deny(ErrForbidden, reason)
-		}
-		return nil
-	case !isPerson(actor):
-		return deny(ErrForbidden, reason)
-	case actor.Ceiling != nil && !domain.HasScope(actor.Ceiling, permission):
-		return deny(ErrForbidden, "token scopes do not include "+permission)
+	if decided, err := manageByCredential(actor, orgID, permission); decided {
+		return err
 	}
 	scope, err := o.Scope(ctx, orgID)
 	if err != nil {
@@ -82,9 +71,30 @@ func (o Organizations) CanManage(ctx context.Context, actor Actor, orgID, permis
 		return denyCause(ErrUnavailable, "failed to check organization membership", err)
 	}
 	if !role.ManagesOrg() {
-		return deny(ErrForbidden, reason)
+		return deny(ErrForbidden, notOrgManagerReason)
 	}
 	return nil
+}
+
+// manageByCredential answers what the credential alone decides. A person whose
+// token allows the permission is left to their role in the organization.
+func manageByCredential(actor Actor, orgID, permission string) (decided bool, err error) {
+	switch {
+	case orgID == "":
+		return true, deny(ErrForbidden, notOrgManagerReason)
+	case actor.Kind == KindInternal && actor.ID == "":
+		return true, nil
+	case actor.Kind == KindAPIKey:
+		if actor.OrgID != orgID || actor.EnvironmentID != "" || !domain.HasScope(actor.Scopes, permission) {
+			return true, deny(ErrForbidden, notOrgManagerReason)
+		}
+		return true, nil
+	case !isPerson(actor):
+		return true, deny(ErrForbidden, notOrgManagerReason)
+	case actor.Ceiling != nil && !domain.HasScope(actor.Ceiling, permission):
+		return true, deny(ErrForbidden, "token scopes do not include "+permission)
+	}
+	return false, nil
 }
 
 // IsMember reports whether a person belongs to the organization, in any role.

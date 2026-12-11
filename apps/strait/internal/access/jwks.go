@@ -159,51 +159,65 @@ func (k *KeySet) load(ctx context.Context) error {
 }
 
 func parseJSONWebKey(jwk jsonWebKey) (crypto.PublicKey, error) {
-	decode := base64.RawURLEncoding.DecodeString
 	switch {
 	case jwk.Kty == "RSA":
-		n, err := decode(jwk.N)
-		if err != nil {
-			return nil, fmt.Errorf("rsa modulus: %w", err)
-		}
-		e, err := decode(jwk.E)
-		if err != nil {
-			return nil, fmt.Errorf("rsa exponent: %w", err)
-		}
-		modulus := new(big.Int).SetBytes(n)
-		exponent := new(big.Int).SetBytes(e)
-		if modulus.BitLen() < jwksMinRSABits {
-			return nil, errors.New("rsa key is shorter than 2048 bits")
-		}
-		if !exponent.IsInt64() || exponent.Int64() < 3 || exponent.Int64() > math.MaxInt32 || exponent.Bit(0) == 0 {
-			return nil, errors.New("rsa exponent is out of range")
-		}
-		return &rsa.PublicKey{N: modulus, E: int(exponent.Int64())}, nil
+		return parseRSAKey(jwk)
 	case jwk.Kty == "EC" && jwk.Crv == "P-256":
-		x, err := decode(jwk.X)
-		if err != nil {
-			return nil, fmt.Errorf("ec x: %w", err)
-		}
-		y, err := decode(jwk.Y)
-		if err != nil {
-			return nil, fmt.Errorf("ec y: %w", err)
-		}
-		point := append(append([]byte{4}, x...), y...)
-		key, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
-		if err != nil {
-			return nil, fmt.Errorf("ec point: %w", err)
-		}
-		return key, nil
+		return parseP256Key(jwk)
 	case jwk.Kty == "OKP" && jwk.Crv == "Ed25519":
-		x, err := decode(jwk.X)
-		if err != nil {
-			return nil, fmt.Errorf("ed25519 key: %w", err)
-		}
-		if len(x) != ed25519.PublicKeySize {
-			return nil, errors.New("ed25519 key has the wrong length")
-		}
-		return ed25519.PublicKey(x), nil
+		return parseEd25519Key(jwk)
 	default:
 		return nil, fmt.Errorf("unsupported key type %q", jwk.Kty)
 	}
+}
+
+func parseRSAKey(jwk jsonWebKey) (crypto.PublicKey, error) {
+	decode := base64.RawURLEncoding.DecodeString
+	n, err := decode(jwk.N)
+	if err != nil {
+		return nil, fmt.Errorf("rsa modulus: %w", err)
+	}
+	e, err := decode(jwk.E)
+	if err != nil {
+		return nil, fmt.Errorf("rsa exponent: %w", err)
+	}
+	modulus := new(big.Int).SetBytes(n)
+	exponent := new(big.Int).SetBytes(e)
+	if modulus.BitLen() < jwksMinRSABits {
+		return nil, errors.New("rsa key is shorter than 2048 bits")
+	}
+	if !exponent.IsInt64() || exponent.Int64() < 3 || exponent.Int64() > math.MaxInt32 || exponent.Bit(0) == 0 {
+		return nil, errors.New("rsa exponent is out of range")
+	}
+	return &rsa.PublicKey{N: modulus, E: int(exponent.Int64())}, nil
+}
+
+func parseP256Key(jwk jsonWebKey) (crypto.PublicKey, error) {
+	decode := base64.RawURLEncoding.DecodeString
+	x, err := decode(jwk.X)
+	if err != nil {
+		return nil, fmt.Errorf("ec x: %w", err)
+	}
+	y, err := decode(jwk.Y)
+	if err != nil {
+		return nil, fmt.Errorf("ec y: %w", err)
+	}
+	point := append(append([]byte{4}, x...), y...)
+	key, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
+	if err != nil {
+		return nil, fmt.Errorf("ec point: %w", err)
+	}
+	return key, nil
+}
+
+func parseEd25519Key(jwk jsonWebKey) (crypto.PublicKey, error) {
+	decode := base64.RawURLEncoding.DecodeString
+	x, err := decode(jwk.X)
+	if err != nil {
+		return nil, fmt.Errorf("ed25519 key: %w", err)
+	}
+	if len(x) != ed25519.PublicKeySize {
+		return nil, errors.New("ed25519 key has the wrong length")
+	}
+	return ed25519.PublicKey(x), nil
 }

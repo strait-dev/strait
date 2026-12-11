@@ -82,6 +82,23 @@ func AuthenticateMachine(ctx context.Context, mappings MachineMappingStore, toke
 	if err != nil {
 		return Actor{}, denyCause(ErrUnavailable, "unable to verify project access", err)
 	}
+	scopes := mappedScopes(configured, token, projectID)
+	if len(scopes) == 0 {
+		return Actor{}, refused
+	}
+	person, err := mappings.HasOrgMembershipRecord(ctx, scope, token.Subject)
+	if err != nil {
+		return Actor{}, denyCause(ErrUnavailable, "unable to verify project access", err)
+	}
+	if person {
+		return Actor{}, refused
+	}
+	return Actor{Kind: KindMachine, ID: "oidc:" + token.Subject, ProjectID: projectID, Scopes: scopes}, nil
+}
+
+// mappedScopes is the sorted set of scopes the project's claim mappings give the
+// token, within the scopes the token itself is limited to.
+func mappedScopes(configured []domain.OIDCClaimMapping, token MachineToken, projectID string) []string {
 	var scopes []string
 	for _, mapping := range configured {
 		if mapping.ProjectID != projectID || !claimHolds(token.Claims, mapping.ClaimName, mapping.ClaimValue) {
@@ -94,18 +111,7 @@ func AuthenticateMachine(ctx context.Context, mappings MachineMappingStore, toke
 		}
 	}
 	slices.Sort(scopes)
-	scopes = slices.Compact(scopes)
-	if len(scopes) == 0 {
-		return Actor{}, refused
-	}
-	person, err := mappings.HasOrgMembershipRecord(ctx, scope, token.Subject)
-	if err != nil {
-		return Actor{}, denyCause(ErrUnavailable, "unable to verify project access", err)
-	}
-	if person {
-		return Actor{}, refused
-	}
-	return Actor{Kind: KindMachine, ID: "oidc:" + token.Subject, ProjectID: projectID, Scopes: scopes}, nil
+	return slices.Compact(scopes)
 }
 
 // claimHolds compares strings only: a number or a boolean matches no mapping.

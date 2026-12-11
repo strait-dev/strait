@@ -151,40 +151,51 @@ func (t StartTargets) CheckChainEnvironment(ctx context.Context, actor Actor, jo
 		if slug == "" || (slug == job.Slug && job.EnvironmentID == actor.EnvironmentID) {
 			continue
 		}
-		project, err := store.NewProjectScope(job.ProjectID)
-		if err != nil {
-			return startCheckFailed(fmt.Errorf("get job %q: %w", slug, err))
-		}
-		// The whole project, so a target in another environment is refused
-		// below and never mistaken for a slug that names nothing.
-		target, err := t.Store.GetJobBySlug(ctx, project, slug)
-		switch {
-		case errors.Is(err, store.ErrJobNotFound):
-			return startOutsideEnvironment()
-		case err != nil:
-			return startCheckFailed(fmt.Errorf("get job %q: %w", slug, err))
-		case target == nil || target.EnvironmentID != actor.EnvironmentID:
-			return startOutsideEnvironment()
+		if err := t.checkChainedJob(ctx, actor, job.ProjectID, slug); err != nil {
+			return err
 		}
 	}
 	for _, slug := range []string{job.OnCompleteTriggerWorkflow, job.OnFailureTriggerWorkflow} {
 		if slug == "" {
 			continue
 		}
-		target, err := t.Store.GetWorkflowBySlug(ctx, job.ProjectID, slug)
-		switch {
-		case errors.Is(err, store.ErrWorkflowNotFound):
-			return startOutsideEnvironment()
-		case err != nil:
-			return startCheckFailed(fmt.Errorf("get workflow %q: %w", slug, err))
-		case target == nil:
-			return startOutsideEnvironment()
-		}
-		if err := t.CheckEnvironment(ctx, actor, "workflow", target.ID); err != nil {
+		if err := t.checkChainedWorkflow(ctx, actor, job.ProjectID, slug); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (t StartTargets) checkChainedJob(ctx context.Context, actor Actor, projectID, slug string) error {
+	project, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return startCheckFailed(fmt.Errorf("get job %q: %w", slug, err))
+	}
+	// The whole project, so a target in another environment is refused below
+	// and never mistaken for a slug that names nothing.
+	target, err := t.Store.GetJobBySlug(ctx, project, slug)
+	switch {
+	case errors.Is(err, store.ErrJobNotFound):
+		return startOutsideEnvironment()
+	case err != nil:
+		return startCheckFailed(fmt.Errorf("get job %q: %w", slug, err))
+	case target == nil || target.EnvironmentID != actor.EnvironmentID:
+		return startOutsideEnvironment()
+	}
+	return nil
+}
+
+func (t StartTargets) checkChainedWorkflow(ctx context.Context, actor Actor, projectID, slug string) error {
+	target, err := t.Store.GetWorkflowBySlug(ctx, projectID, slug)
+	switch {
+	case errors.Is(err, store.ErrWorkflowNotFound):
+		return startOutsideEnvironment()
+	case err != nil:
+		return startCheckFailed(fmt.Errorf("get workflow %q: %w", slug, err))
+	case target == nil:
+		return startOutsideEnvironment()
+	}
+	return t.CheckEnvironment(ctx, actor, "workflow", target.ID)
 }
 
 func (t StartTargets) walk(actor Actor) *startWalk {
@@ -242,25 +253,35 @@ func (w *startWalk) workflow(ctx context.Context, id string) error {
 		return startOutsideEnvironment()
 	}
 
-	versions := []int{wf.Version}
 	project, err := store.NewProjectScope(wf.ProjectID)
 	if err != nil {
 		return startCheckFailed(fmt.Errorf("get canary of workflow %s: %w", id, err))
 	}
+	versions, err := w.routedVersions(ctx, project, id, wf.Version)
+	if err != nil {
+		return startCheckFailed(fmt.Errorf("get canary of workflow %s: %w", id, err))
+	}
+
+	return w.versions(ctx, project, id, versions...)
+}
+
+// routedVersions is the versions a start of the workflow may run: its current
+// one and those a canary routes to.
+func (w *startWalk) routedVersions(ctx context.Context, project store.ProjectScope, id string, current int) ([]int, error) {
+	versions := []int{current}
 	canary, err := w.store.GetLatestWorkflowCanary(ctx, project, id)
 	switch {
 	case errors.Is(err, domain.ErrCanaryNotFound):
 	case err != nil:
-		return startCheckFailed(fmt.Errorf("get canary of workflow %s: %w", id, err))
-	case canary != nil && canary.Routes(wf.Version):
+		return nil, err
+	case canary != nil && canary.Routes(current):
 		for _, version := range []int{canary.SourceVersion, canary.TargetVersion} {
-			if version > 0 && version != wf.Version {
+			if version > 0 && version != current {
 				versions = append(versions, version)
 			}
 		}
 	}
-
-	return w.versions(ctx, project, id, versions...)
+	return versions, nil
 }
 
 // versions walks the steps of these versions of one workflow of the project.
