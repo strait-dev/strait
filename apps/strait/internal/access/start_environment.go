@@ -188,7 +188,7 @@ func (t StartTargets) CheckChainEnvironment(ctx context.Context, actor Actor, jo
 }
 
 func (t StartTargets) walk(actor Actor) *startWalk {
-	return &startWalk{store: t.Store, environmentID: actor.EnvironmentID, seen: map[string]bool{}}
+	return &startWalk{store: t.Store, environmentID: actor.EnvironmentID, seen: map[string]bool{}, jobs: map[string]bool{}}
 }
 
 type startWalk struct {
@@ -196,19 +196,23 @@ type startWalk struct {
 	environmentID string
 	// seen holds the workflows already walked, so a cycle ends.
 	seen map[string]bool
-	jobs int
+	// jobs holds the jobs already found in the environment, so each is read once.
+	jobs map[string]bool
 }
 
 // requireJob refuses a workflow that runs no job: nothing places it in an
 // environment, so it takes a key of the whole project.
 func (w *startWalk) requireJob() error {
-	if w.jobs == 0 {
+	if len(w.jobs) == 0 {
 		return startOutsideEnvironment()
 	}
 	return nil
 }
 
 func (w *startWalk) job(ctx context.Context, id string) error {
+	if w.jobs[id] {
+		return nil
+	}
 	job, err := w.store.GetJob(ctx, id)
 	switch {
 	case errors.Is(err, store.ErrJobNotFound):
@@ -218,7 +222,7 @@ func (w *startWalk) job(ctx context.Context, id string) error {
 	case job == nil || job.EnvironmentID != w.environmentID:
 		return startOutsideEnvironment()
 	}
-	w.jobs++
+	w.jobs[id] = true
 	return nil
 }
 
