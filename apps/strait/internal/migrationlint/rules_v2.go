@@ -237,7 +237,7 @@ func fileShape(statements []statement) (created map[string]bool, meaningful int)
 type v2Findings []v2Finding
 
 func (f *v2Findings) addf(rule Rule, format string, args ...any) {
-	*f = append(*f, v2Finding{rule, fmt.Sprintf(format, args...)})
+	*f = append(*f, v2Finding{rule, fmt.Sprintf(format, args...)}) //nolint:nilaway // every caller passes the address of a local slice variable
 }
 
 func statementFindings(text string, created, tenants map[string]bool, indexMarked bool) []v2Finding {

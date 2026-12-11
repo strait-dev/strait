@@ -155,7 +155,7 @@ func run(ctx context.Context, cfg config) error {
 		case msg := <-inbound:
 			switch payload := msg.GetPayload().(type) {
 			case *workerv1.ServerMessage_TaskAssignment:
-				assignment := payload.TaskAssignment
+				assignment := payload.TaskAssignment //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 				wg.Go(func() {
 					result := executeAssignment(streamCtx, cfg, assignment)
 					select {
@@ -164,9 +164,9 @@ func run(ctx context.Context, cfg config) error {
 					}
 				})
 			case *workerv1.ServerMessage_Ack:
-				slog.Info("dogfood worker ack", "id", payload.Ack.GetId())
+				slog.Info("dogfood worker ack", "id", payload.Ack.GetId()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 			case *workerv1.ServerMessage_CancelTask:
-				slog.Info("dogfood worker cancel", "run_id", payload.CancelTask.GetRunId(), "reason", payload.CancelTask.GetReason())
+				slog.Info("dogfood worker cancel", "run_id", payload.CancelTask.GetRunId(), "reason", payload.CancelTask.GetReason()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 			}
 		}
 	}

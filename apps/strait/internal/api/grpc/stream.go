@@ -1113,7 +1113,7 @@ const taskResultWriteTimeout = 10 * time.Second
 func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, projectID string, msg *workerv1.WorkerMessage) error {
 	switch p := msg.GetPayload().(type) {
 	case *workerv1.WorkerMessage_Heartbeat:
-		s.handleHeartbeat(workerID, projectID, p.Heartbeat)
+		s.handleHeartbeat(workerID, projectID, p.Heartbeat) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 		return nil
 	case *workerv1.WorkerMessage_TaskResult:
 		return s.handleTaskResult(ctx, workerID, projectID, p.TaskResult)

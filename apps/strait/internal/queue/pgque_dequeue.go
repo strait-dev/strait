@@ -160,7 +160,7 @@ func recordClaimDuration(ctx context.Context, took time.Duration, claimed int, e
 	case claimed > 0:
 		result = "claimed"
 	}
-	m.ClaimDuration.Record(ctx, took.Seconds(), metric.WithAttributes(attribute.String("result", result)))
+	m.ClaimDuration.Record(ctx, took.Seconds(), metric.WithAttributes(attribute.String("result", result))) //nolint:nilaway // Metrics returns a non-nil value whenever its error is nil
 }
 
 const pgQueFillStopped = "pgque dequeue fill stopped after partial claim"
