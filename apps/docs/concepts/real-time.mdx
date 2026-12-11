@@ -157,7 +157,7 @@ const source = new EventSource(
 - **Keepalive**: The server sends a comment line (`: keepalive`) every 15 seconds to prevent proxies and load balancers from closing idle connections.
 - **Max duration**: Connections close after 30 minutes by default (configurable via `SSE_MAX_CONN_DURATION`). Clients should reconnect when this happens. `EventSource` handles this automatically.
 - **Reconnection**: The browser `EventSource` API reconnects on network errors. For custom clients, implement retry with backoff.
-- **Server-initiated ends**: The server closes a stream when it shuts down, and when it lost its connection to Redis and got it back. The project activity stream also ends, within a second, when it fell so far behind that the server dropped its oldest updates. Updates from the gap are not sent again, so read the current state after you reconnect.
+- **Server-initiated ends**: The server closes a stream when it shuts down, and when it lost its connection to Redis and got it back. The project activity stream and the run, log, and chunk streams of a run also end, within a second, when they fell so far behind that the server dropped their oldest updates. Updates from the gap are not sent again, so read the current state after you reconnect.
 - **Slow clients**: A client that reads more slowly than updates arrive loses the oldest ones. On the project activity stream that ends the stream, as above; the other streams keep going without them. A write that takes longer than `SSE_WRITE_TIMEOUT` closes the connection.
 
 ## Configuration

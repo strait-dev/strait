@@ -246,6 +246,13 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 	dataPrefix := sseDataFramePrefix(opts.eventName)
 
 	var gapEnd <-chan time.Time
+	// A gap is a reconnect to Redis or messages this stream did not read in
+	// time. A later one does not push back the end.
+	gap := func() {
+		if gapEnd == nil {
+			gapEnd = sseGapDelay()
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -253,7 +260,9 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 		case <-s.streamsDone:
 			return
 		case <-sub.Reconnected():
-			gapEnd = sseGapDelay()
+			gap()
+		case <-sub.Overflowed():
+			gap()
 		case <-gapEnd:
 			// Nothing replays what was lost; a reconnecting client reads the
 			// state again.
