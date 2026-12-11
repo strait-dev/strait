@@ -89,7 +89,7 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 		}
 	}
 
-	if err := s.applyJobBasicUpdate(ctx, job, req); err != nil {
+	if err := s.applyJobBasicUpdate(job, req); err != nil {
 		return nil, err
 	}
 	if err := s.applyJobEndpointUpdate(ctx, job, req); err != nil {
@@ -98,12 +98,10 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 	if err := s.applyJobExecutionUpdate(ctx, job, req); err != nil {
 		return nil, err
 	}
-	if err := s.applyJobMetadataUpdate(ctx, job, req); err != nil {
+	if err := s.applyJobMetadataUpdate(job, req); err != nil {
 		return nil, err
 	}
-	if err := s.applyJobChainingUpdate(ctx, job, req); err != nil {
-		return nil, err
-	}
+	applyJobChainingUpdate(job, req)
 	// The saved job is checked, not only the fields in the request: the chain
 	// receives what this job returns.
 	if err := s.requireChainEnvironment(ctx, job); err != nil {
@@ -120,7 +118,7 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 	return &UpdateJobOutput{Body: job}, nil
 }
 
-func (s *Server) applyJobBasicUpdate(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
+func (s *Server) applyJobBasicUpdate(job *domain.Job, req UpdateJobRequest) error {
 	if req.Name != nil {
 		job.Name = *req.Name
 	}
@@ -257,7 +255,7 @@ func (s *Server) applyJobExecutionUpdate(ctx context.Context, job *domain.Job, r
 	return nil
 }
 
-func (s *Server) applyJobMetadataUpdate(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
+func (s *Server) applyJobMetadataUpdate(job *domain.Job, req UpdateJobRequest) error {
 	if req.Enabled != nil {
 		job.Enabled = *req.Enabled
 	}
@@ -292,7 +290,7 @@ func (s *Server) applyJobMetadataUpdate(ctx context.Context, job *domain.Job, re
 	return nil
 }
 
-func (s *Server) applyJobChainingUpdate(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
+func applyJobChainingUpdate(job *domain.Job, req UpdateJobRequest) {
 	if req.OnCompleteTriggerWorkflow != nil {
 		job.OnCompleteTriggerWorkflow = *req.OnCompleteTriggerWorkflow
 	}
@@ -311,7 +309,6 @@ func (s *Server) applyJobChainingUpdate(ctx context.Context, job *domain.Job, re
 	if req.OnFailurePayloadMapping != nil {
 		job.OnFailurePayloadMapping = *req.OnFailurePayloadMapping
 	}
-	return nil
 }
 
 func (s *Server) finalizeUpdatedJobFields(ctx context.Context, job *domain.Job) error {

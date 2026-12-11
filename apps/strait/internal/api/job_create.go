@@ -112,7 +112,7 @@ func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest, inBatch m
 		return nil, err
 	}
 
-	execMode, err := s.resolveAndCheckExecMode(ctx, &req)
+	execMode, err := s.resolveAndCheckExecMode(&req)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +304,7 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 
 // resolveAndCheckExecMode determines the execution mode and validates it
 // against plan gates. Returns the resolved ExecutionMode.
-func (s *Server) resolveAndCheckExecMode(ctx context.Context, req *CreateJobRequest) (domain.ExecutionMode, error) {
+func (s *Server) resolveAndCheckExecMode(req *CreateJobRequest) (domain.ExecutionMode, error) {
 	execMode := domain.ExecutionMode(req.ExecutionMode)
 	if execMode == "" {
 		execMode = domain.ExecutionModeHTTP

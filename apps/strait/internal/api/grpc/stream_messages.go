@@ -262,7 +262,7 @@ func truncateUTF8(s string, maxBytes int) string {
 
 // truncateWithMarker cuts s to at most maxBytes bytes in total, including the
 // truncation marker, at a character boundary.
-func truncateWithMarker(s string, maxBytes int) string {
+func truncateWithMarker(s string, maxBytes int) string { //nolint:unparam // The bound is the contract; tests cover it at its edge.
 	if len(s) <= maxBytes {
 		return s
 	}

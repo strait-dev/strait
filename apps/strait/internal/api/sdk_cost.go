@@ -70,7 +70,7 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 		return nil, internalError("failed to record run cost", fmt.Errorf("run %s: %w", input.RunID, err))
 	}
 	if result.State != result.PreviousState {
-		s.afterBudgetStop(ctx, input.RunID, result)
+		s.afterBudgetStop(ctx, input.RunID)
 	}
 	return &SDKCostOutput{Body: body}, nil
 }
@@ -78,7 +78,7 @@ func (s *Server) handleSDKCost(ctx context.Context, input *SDKCostInput) (*SDKCo
 // afterBudgetStop settles the workflow step of a run a budget ended, as a failure reported by
 // the SDK does. The move that ended it also queued a waiting parent. The move is committed, so a
 // failure here is logged and not returned.
-func (s *Server) afterBudgetStop(ctx context.Context, runID string, result usage.CostReportResult) {
+func (s *Server) afterBudgetStop(ctx context.Context, runID string) {
 	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		slog.Error("failed to read run stopped by a budget", "run_id", runID, "error", err)

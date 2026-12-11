@@ -1339,7 +1339,7 @@ type bufferedResponseWriter struct {
 
 // newBufferedResponseWriter takes its buffer from a pool. The caller releases
 // it after the response is sent.
-func newBufferedResponseWriter(maxBytes int) *bufferedResponseWriter {
+func newBufferedResponseWriter(maxBytes int) *bufferedResponseWriter { //nolint:unparam // The call site names the bound it buffers under.
 	body, ok := responseBuffers.Get().(*bytes.Buffer)
 	if !ok {
 		body = new(bytes.Buffer)
