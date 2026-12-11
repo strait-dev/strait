@@ -28,7 +28,9 @@ import (
 
 // secSigDocVerify is the verification example from the webhooks guide,
 // verbatim. TestSecurityOutboundSignature checks the guide still shows it.
-func secSigDocVerify(payload []byte, timestamp, signatureHeader, secret string) bool {
+//
+//nolint:gocritic // copied verbatim into the signature guide
+func secSigDocVerify(payload []byte, timestamp string, signatureHeader string, secret string) bool {
 	if !strings.HasPrefix(signatureHeader, "v1=") || timestamp == "" {
 		return false
 	}
