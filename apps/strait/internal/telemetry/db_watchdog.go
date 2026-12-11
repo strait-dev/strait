@@ -48,6 +48,11 @@ type DBWatchdog struct {
 	lastSamples        atomic.Pointer[[]LongTxnSample]
 }
 
+const (
+	defaultWatchdogInterval      = 15 * time.Second
+	defaultLongTxnAlertThreshold = time.Minute
+)
+
 // NewDBWatchdog creates a watchdog with the given pool and thresholds. The
 // meter is taken from otel.GetMeterProvider() so it is wired into the same
 // exporter as the rest of telemetry.
@@ -56,10 +61,10 @@ func NewDBWatchdog(pool DBPool, interval, alertThreshold time.Duration, logger *
 		return nil, errors.New("db watchdog: pool is nil")
 	}
 	if interval <= 0 {
-		interval = 15 * time.Second
+		interval = defaultWatchdogInterval
 	}
 	if alertThreshold <= 0 {
-		alertThreshold = 60 * time.Second
+		alertThreshold = defaultLongTxnAlertThreshold
 	}
 	if logger == nil {
 		logger = slog.Default()

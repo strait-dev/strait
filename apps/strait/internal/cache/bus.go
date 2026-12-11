@@ -145,6 +145,9 @@ func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 	return nil
 }
 
+// maxVersionDigits is the longest decimal form of a message version.
+const maxVersionDigits = 20
+
 func marshalBusMessage(msg BusMessage) ([]byte, error) {
 	if len(msg.Payload) > 0 && !json.Valid(msg.Payload) {
 		return nil, errors.New("invalid cachebus payload")
@@ -155,7 +158,7 @@ func marshalBusMessage(msg BusMessage) ([]byte, error) {
 		jsonStringExtraBytes(string(msg.Action)) + jsonStringExtraBytes(msg.Namespace) +
 		jsonStringExtraBytes(msg.Key) + jsonStringExtraBytes(msg.Origin)
 	if msg.Version != 0 {
-		size += len(`,"version":`) + 20
+		size += len(`,"version":`) + maxVersionDigits
 	}
 	if len(msg.Payload) > 0 {
 		size += len(`,"payload":`) + len(msg.Payload)

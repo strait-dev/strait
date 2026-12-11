@@ -1416,6 +1416,9 @@ func retryPolicyForDelivery(d *domain.WebhookDelivery) string {
 
 const maxWebhookBackoff time.Duration = 1_800_000_000_000
 
+// fixedWebhookBackoff is the wait between attempts of the fixed retry policy.
+const fixedWebhookBackoff = 5 * time.Second
+
 func backoffForRetryPolicy(policy string, attempts int) time.Duration {
 	if attempts < 1 {
 		attempts = 1
@@ -1426,7 +1429,7 @@ func backoffForRetryPolicy(policy string, attempts int) time.Duration {
 	case domain.WebhookRetryPolicyLinear:
 		backoff = linearWebhookBackoff(attempts)
 	case domain.WebhookRetryPolicyFixed:
-		backoff = 5 * time.Second
+		backoff = fixedWebhookBackoff
 	default:
 		backoff = exponentialWebhookBackoff(attempts)
 	}

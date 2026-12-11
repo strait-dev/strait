@@ -430,6 +430,8 @@ type Config struct {
 	WorkerDisconnectAckTimeout    time.Duration `env:"WORKER_DISCONNECT_ACK_TIMEOUT" default:"5s"`
 }
 
+const day = 24 * time.Hour
+
 // Load reads configuration from environment variables.
 func Load() (*Config, error) {
 	var cfg Config
@@ -451,7 +453,7 @@ func Load() (*Config, error) {
 
 	// Legacy: support EVENT_TRIGGER_RETENTION_DAYS as days -> duration.
 	if cfg.EventTriggerRetention == 0 && cfg.EventTriggerRetentionDays > 0 {
-		cfg.EventTriggerRetention = time.Duration(cfg.EventTriggerRetentionDays) * 24 * time.Hour
+		cfg.EventTriggerRetention = time.Duration(cfg.EventTriggerRetentionDays) * day
 	}
 
 	// Encryption key mirroring.

@@ -26,11 +26,13 @@ type PoolSampler struct {
 	attributes []metric.RecordOption
 }
 
+const defaultPoolSampleInterval = 15 * time.Second
+
 // NewPoolSampler creates a sampler that records DB pool metrics every interval.
 // A zero or negative interval defaults to 15s.
 func NewPoolSampler(pool *pgxpool.Pool, interval time.Duration, logger *slog.Logger) (*PoolSampler, error) {
 	if interval <= 0 {
-		interval = 15 * time.Second
+		interval = defaultPoolSampleInterval
 	}
 	if logger == nil {
 		logger = slog.Default()

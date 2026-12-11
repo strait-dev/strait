@@ -312,6 +312,9 @@ var secretPatterns = []secretPattern{
 	{regexp.MustCompile(`(?i)\b(token|access_token|refresh_token|api_?key|password|secret|signature|client_secret)=[^&\s"]+`), endsKeywordBeforeEquals},
 }
 
+// asciiLowerBit is set in a lower case ASCII letter and clear in its upper case.
+const asciiLowerBit = 0x20
+
 // containsSentryHost reports whether s holds ".io/" in any ASCII case, the tail
 // of the case-insensitive sentry.io/ pattern. Its characters have no other
 // case-fold partners, so no match is missed.
@@ -320,7 +323,7 @@ func containsSentryHost(s string) bool {
 		if s[i] != '/' {
 			continue
 		}
-		if i >= 3 && s[i-3] == '.' && (s[i-2]|0x20) == 'i' && (s[i-1]|0x20) == 'o' {
+		if i >= 3 && s[i-3] == '.' && (s[i-2]|asciiLowerBit) == 'i' && (s[i-1]|asciiLowerBit) == 'o' {
 			return true
 		}
 	}

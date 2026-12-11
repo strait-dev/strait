@@ -202,6 +202,8 @@ type Exporter struct {
 	finalFlushTimeout time.Duration
 }
 
+const defaultFlushInterval = 5 * time.Second
+
 // NewExporter creates a new async exporter. Returns nil if client is nil or disabled.
 func NewExporter(client *Client, config ExporterConfig, logger *slog.Logger) *Exporter {
 	if client == nil || !config.Enabled {
@@ -211,7 +213,7 @@ func NewExporter(client *Client, config ExporterConfig, logger *slog.Logger) *Ex
 		config.BatchSize = 1000
 	}
 	if config.FlushInterval <= 0 {
-		config.FlushInterval = 5 * time.Second
+		config.FlushInterval = defaultFlushInterval
 	}
 	if config.MaxBufferBytes <= 0 {
 		config.MaxBufferBytes = defaultMaxBufferBytes
