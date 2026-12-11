@@ -21,7 +21,7 @@ func TestDecodeBody_DeeplyNestedObject_REST015(t *testing.T) {
 	t.Parallel()
 	depth := 1000
 	buf := strings.Repeat(`{"a":`, depth) + `1` + strings.Repeat(`}`, depth)
-	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(buf))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(buf))
 	r.Header.Set("Content-Type", "application/json")
 	srv := &Server{maxRequestBodySize: 1048576}
 	_, _ = decodeBodyInto[map[string]any](srv, r)
@@ -30,7 +30,7 @@ func TestDecodeBody_DeeplyNestedObject_REST015(t *testing.T) {
 func TestDecodeBody_InvalidUTF8_REST013(t *testing.T) {
 	t.Parallel()
 	data := []byte{0xff, 0xfe, 0xfd}
-	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", bytes.NewReader(data))
 	r.Header.Set("Content-Type", "application/json")
 	srv := &Server{maxRequestBodySize: 1048576}
 	_, err := decodeBodyInto[map[string]any](srv, r)
@@ -40,7 +40,7 @@ func TestDecodeBody_InvalidUTF8_REST013(t *testing.T) {
 func TestDecodeBody_NullBytes_REST014(t *testing.T) {
 	t.Parallel()
 	data := []byte(`{"key` + "\x00" + `":"val"}`)
-	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", bytes.NewReader(data))
 	r.Header.Set("Content-Type", "application/json")
 	srv := &Server{maxRequestBodySize: 1048576}
 	_, _ = decodeBodyInto[map[string]any](srv, r)
@@ -57,7 +57,7 @@ func TestDecodeBody_HugeArray_REST016(t *testing.T) {
 		sb.WriteString("1")
 	}
 	sb.WriteString("]")
-	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(sb.String()))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(sb.String()))
 	r.Header.Set("Content-Type", "application/json")
 	srv := &Server{maxRequestBodySize: 10 * 1024 * 1024}
 	_, _ = decodeBodyInto[[]any](srv, r)
@@ -65,7 +65,7 @@ func TestDecodeBody_HugeArray_REST016(t *testing.T) {
 
 func TestDecodeBody_EmptyBody_REST011(t *testing.T) {
 	t.Parallel()
-	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(""))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(""))
 	r.Header.Set("Content-Type", "application/json")
 	srv := &Server{maxRequestBodySize: 1048576}
 	_, _ = decodeBodyInto[map[string]any](srv, r)
@@ -75,7 +75,7 @@ func TestDecodeBody_BodyExceedsMaxSize_REST017(t *testing.T) {
 	t.Parallel()
 	body := `{"k":"` + strings.Repeat("x", 1016) + `"}`
 	decode := func(limit int64) error {
-		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(body))
 		_, err := decodeBodyInto[map[string]any](&Server{maxRequestBodySize: limit}, r)
 		return err
 	}
@@ -93,7 +93,7 @@ func FuzzDecodeBodyAdversarial_REST028(f *testing.F) {
 	f.Add([]byte{0xff, 0xfe})
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(data))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/json")
 		srv := &Server{maxRequestBodySize: 1048576}
 		_, _ = decodeBodyInto[map[string]any](srv, r)

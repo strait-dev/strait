@@ -122,7 +122,7 @@ func TestJobsGetAnEndpointSigningSecret(t *testing.T) {
 
 		for _, body := range []string{`{"endpoint_signing_secret":""}`, `{"webhook_secret":""}`} {
 			rec := httptest.NewRecorder()
-			update(rec, httptest.NewRequest(http.MethodPatch, "/v1/jobs/job-1", strings.NewReader(body)))
+			update(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/jobs/job-1", strings.NewReader(body)))
 			assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, body)
 			assert.Contains(t, rec.Body.String(), "secret", body)
 		}
