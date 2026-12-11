@@ -270,8 +270,6 @@ func PlaceValue(value []byte, key string) (StoredValue, error) {
 
 // MicroUSD is an amount of money in millionths of a US dollar. Amounts are not
 // negative and stay within the integers a JSON number holds exactly.
-//
-//nolint:recvcheck // Unmarshal needs a pointer receiver; the rest take values.
 type MicroUSD int64
 
 // MaxMicroUSD is 2^53 - 1.

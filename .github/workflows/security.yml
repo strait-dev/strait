@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      GOVULNCHECK_VERSION: v1.1.4
+      GOVULNCHECK_VERSION: v1.11.0
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -33,7 +33,7 @@ jobs:
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/go/bin/govulncheck
-          key: govulncheck-${{ runner.os }}-${{ env.GOVULNCHECK_VERSION }}
+          key: govulncheck-${{ runner.os }}-${{ env.GOVULNCHECK_VERSION }}-go1.27.5
 
       - name: Install govulncheck
         if: steps.cache-govulncheck.outputs.cache-hit != 'true'
@@ -75,7 +75,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      GOSEC_VERSION: v2.25.0
+      GOSEC_VERSION: v2.30.0
       GOSEC_CACHE_VERSION: go1.27.5
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

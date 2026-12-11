@@ -19,6 +19,8 @@ import (
 // not sealed (a legacy row) is not copied: the entry is marked
 // signingSecretUnavailable and readers treat it as a cache miss so the job is
 // reloaded from the database.
+//
+//nolint:recvcheck // UnmarshalJSON needs a pointer receiver; MarshalJSON takes a value so every cachedJob encodes the hidden fields.
 type cachedJob struct {
 	domain.Job
 	signingSecretUnavailable bool
