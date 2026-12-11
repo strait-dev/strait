@@ -32,11 +32,10 @@ A full run has 23 jobs after the plan, three more than run at once. `ci.yml` lis
 first and the fast checks last, so that `golangci-lint`, `build and vet` and `security` are the
 ones that wait; keep long jobs above them.
 
-Five workflows start by themselves outside `ci.yml` and this count: `Secret Scan` on every push of any
+Four workflows start by themselves outside `ci.yml` and this count: `Secret Scan` on every push of any
 branch; `React Doctor` on a pull request, or a push to `master`, that touches `apps/app`,
 `packages`, `doctor.config.ts`, `package.json` or `bun.lock`; `Release Please` on every push to
-`master`; `Publish Docker Images` on a `v*` tag; and `Publish Runtime Base Images` on a
-`runtime-v*` tag.
+`master`; and `Publish Docker Images` on a `v*` tag.
 
 ## Fast checks
 

@@ -2,9 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -36,34 +33,16 @@ func stepScript(t *testing.T, workflow, job, step string) string {
 	return ""
 }
 
-func TestRuntimeImagesPublishOnlyFromTheirTag(t *testing.T) {
+// No workflow publishes the runtime base images: nothing in the repository or
+// the docs pulls them, and an image nobody uses is one more to scan and sign.
+func TestNoWorkflowPublishesTheRuntimeImages(t *testing.T) {
 	t.Parallel()
-	script := stepScript(t, "publish-runtimes.yml", "resolve-tag", "Determine tag")
-
-	for name, tc := range map[string]struct{ ref, want string }{
-		"a runtime release tag":    {"refs/tags/runtime-v1.2.3", "value=1.2.3\npush=true\n"},
-		"a run by hand on master":  {"refs/heads/master", "value=dev-abc\npush=false\n"},
-		"a run by hand on a topic": {"refs/heads/runtime-v9", "value=dev-abc\npush=false\n"},
-		"a product release tag":    {"refs/tags/v1.2.3", "value=dev-abc\npush=false\n"},
-	} {
-		t.Run("TOOL-171 "+name, func(t *testing.T) {
-			t.Parallel()
-			output := filepath.Join(t.TempDir(), "output")
-			cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
-			cmd.Env = append(os.Environ(), "REF="+tc.ref, "SHA=abc", "GITHUB_OUTPUT="+output)
-			out, err := cmd.CombinedOutput()
-			require.NoError(t, err, string(out))
-			data, err := os.ReadFile(output)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, string(data))
-		})
-	}
-
-	t.Run("TOOL-171 the build pushes and moves latest only when that step says so", func(t *testing.T) {
+	t.Run("TOOL-187 no workflow builds apps/strait/build/runtimes", func(t *testing.T) {
 		t.Parallel()
-		build := jobBlocks(t, repoFile(t, ".github/workflows/publish-runtimes.yml"))["build"]
-		assert.Contains(t, build, "push: ${{ needs.resolve-tag.outputs.push == 'true' }}\n")
-		assert.Contains(t, build, "${{ needs.resolve-tag.outputs.push == 'true' && format('{0}/{1}/runtime-{2}:latest', ")
+		for name, workflow := range workflows(t) {
+			assert.NotContains(t, workflow, "build/runtimes", name)
+			assert.NotContains(t, workflow, "runtime-v", name)
+		}
 	})
 }
 

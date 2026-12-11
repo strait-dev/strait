@@ -97,7 +97,6 @@ func TestTOOL055_GoIsTheLatestRelease(t *testing.T) {
 
 		for file, want := range map[string]string{
 			".github/actions/setup-go/action.yml":          "go-version-file: apps/strait/go.mod",
-			".github/workflows/publish-runtimes.yml":       "base_version: \"" + minor + "\"\n            version_arg: GO_VERSION",
 			"CONTRIBUTING.md":                              "(https://go.dev/dl/) " + minor + "+",
 			"apps/strait/Dockerfile":                       "golang:" + release + "-alpine@sha256:",
 			"apps/strait/README.md":                        "Go (the version in `go.mod`)",

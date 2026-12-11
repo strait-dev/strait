@@ -52,8 +52,9 @@ func TestTheContributingPagesMatchTheWorkflows(t *testing.T) {
 				outside = append(outside, name[1])
 			}
 		}
-		assert.Len(t, outside, 5)
-		assert.Contains(t, ci, "Five workflows start by themselves")
+		counts := []string{"No", "One", "Two", "Three", "Four", "Five", "Six", "Seven"}
+		require.Less(t, len(outside), len(counts))
+		assert.Contains(t, ci, counts[len(outside)]+" workflows start by themselves")
 		for _, name := range outside {
 			assert.Contains(t, ci, "`"+name+"`")
 		}
