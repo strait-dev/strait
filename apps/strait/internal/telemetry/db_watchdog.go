@@ -56,6 +56,8 @@ const (
 // NewDBWatchdog creates a watchdog with the given pool and thresholds. The
 // meter is taken from otel.GetMeterProvider() so it is wired into the same
 // exporter as the rest of telemetry.
+//
+//nolint:maintidx // the defaults, then one registration per gauge in a flat list
 func NewDBWatchdog(pool DBPool, interval, alertThreshold time.Duration, logger *slog.Logger) (*DBWatchdog, error) {
 	if pool == nil {
 		return nil, errors.New("db watchdog: pool is nil")

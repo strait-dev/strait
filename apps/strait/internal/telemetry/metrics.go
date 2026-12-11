@@ -222,6 +222,7 @@ func newPrometheusMeterProvider(serviceName, environment string) (*sdkmetric.Met
 	return provider, nil
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // one registration and its error check per instrument, in a flat list
 func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 	runTransitions, err := meter.Int64Counter(
 		"strait_run_transitions_total",

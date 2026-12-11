@@ -1218,6 +1218,8 @@ func (n *DeliveryWorker) recordFailure(ctx context.Context, d *domain.WebhookDel
 // recordFailureAfter is recordFailure with a receiver-requested minimum wait
 // before the next attempt. The wait only lengthens the scheduled retry; it never
 // shortens the policy backoff and never changes whether the delivery is dead.
+//
+//nolint:maintidx // the dead letter and retry writes of one claimed delivery stay together
 func (n *DeliveryWorker) recordFailureAfter(ctx context.Context, d *domain.WebhookDelivery, now time.Time, retryable bool, errMsg string, minDelay time.Duration) {
 	d.LastError = errMsg
 	retryPolicy := retryPolicyForDelivery(d)
