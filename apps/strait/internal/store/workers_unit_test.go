@@ -200,6 +200,7 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 				statements = append(statements, sql)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*(dest[0].(*int64)) = 2
+					*(dest[1].(*[]string)) = []string{"run-1"}
 					return nil
 				}}
 			},
@@ -209,43 +210,19 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 			},
 		}
 
+		want := LostWorkerTasks{Tasks: 2, RequeuedRunIDs: []string{"run-1"}}
 		got, err := New(db).RecoverStaleWorkerTasks(context.Background(), time.Now(), "stale")
 		require.NoError(t, err)
-		require.Equal(t, int64(2), got)
+		require.Equal(t, want, got)
 		got, err = New(db).RequeueOpenWorkerTasks(context.Background(), "worker-1", "project-1", "disconnected")
 		require.NoError(t, err)
-		require.Equal(t, int64(2), got)
+		require.Equal(t, want, got)
 
 		require.Len(t, statements, 2)
 		for _, sql := range statements {
 			require.Contains(t, sql, "UPDATE runs r SET")
 			require.Contains(t, sql, "UPDATE worker_tasks SET status = 'failed'")
 		}
-	})
-
-	t.Run("lists recoverable stale worker task run ids", func(t *testing.T) {
-		t.Parallel()
-
-		cutoff := time.Now().UTC()
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "stale_workers")
-				require.Contains(t, sql, "open_tasks")
-				require.Equal(t, cutoff, args[0])
-				require.Equal(t, []string{"worker-1"}, args[1])
-				require.Equal(t, []string{"project-1"}, args[2])
-				return &mockRows{scanFns: []func(dest ...any) error{
-					func(dest ...any) error {
-						*(dest[0].(*string)) = "run-1"
-						return nil
-					},
-				}}, nil
-			},
-		}
-
-		got, err := New(db).ListRecoverableStaleWorkerTaskRunIDs(context.Background(), cutoff, []ActiveWorkerRef{{WorkerID: "worker-1", ProjectID: "project-1"}})
-		require.NoError(t, err)
-		require.Equal(t, []string{"run-1"}, got)
 	})
 
 	t.Run("renews stream leases and deletes stale offline workers", func(t *testing.T) {

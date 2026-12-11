@@ -25,8 +25,7 @@ func sweepStatement(ctx context.Context) (context.Context, context.CancelFunc) {
 type workerSweepQueries interface {
 	workerResultRecoveryQueries
 	recoveredRunLoader
-	ListRecoverableStaleWorkerTaskRunIDs(ctx context.Context, cutoff time.Time, activeWorkers []store.ActiveWorkerRef) ([]string, error)
-	RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, activeWorkers []store.ActiveWorkerRef) (int64, error)
+	RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, activeWorkers []store.ActiveWorkerRef) (store.LostWorkerTasks, error)
 	EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.Time, activeWorkers []store.ActiveWorkerRef) (int64, error)
 	DeleteStaleOfflineWorkers(ctx context.Context, cutoff time.Time) (int64, error)
 }
@@ -88,22 +87,16 @@ func sweepOnce(
 	}
 	recoverDurableResultHandoffs(ctx, q, finalizer, cutoff)
 	connectedWorkers := connectedWorkerRefs(registry)
-	listCtx, listCancel := sweepStatement(ctx)
-	recoveredRunIDs, listErr := q.ListRecoverableStaleWorkerTaskRunIDs(listCtx, cutoff, connectedWorkers)
-	listCancel()
-	if listErr != nil {
-		slog.Warn("grpc sweep: list recoverable stale worker task runs failed", "error", listErr)
-	}
 	recoverCtx, recoverCancel := sweepStatement(ctx)
-	recovered, err := q.RecoverStaleWorkerTasksExceptRefs(recoverCtx, cutoff, "worker heartbeat expired before reporting result", connectedWorkers)
+	lost, err := q.RecoverStaleWorkerTasksExceptRefs(recoverCtx, cutoff, "worker heartbeat expired before reporting result", connectedWorkers)
 	recoverCancel()
 	if err != nil {
 		slog.Warn("grpc sweep: recover stale worker tasks failed", "error", err)
 		return
 	}
-	if recovered > 0 {
-		slog.Info("grpc sweep: recovered stale worker tasks", "count", recovered)
-		enqueueRecoveredWorkerRuns(ctx, q, readyRunQueue, recoveredRunIDs, "grpc sweep")
+	if lost.Tasks > 0 {
+		slog.Info("grpc sweep: recovered stale worker tasks", "count", lost.Tasks)
+		enqueueRecoveredWorkerRuns(ctx, q, readyRunQueue, lost.RequeuedRunIDs, "grpc sweep")
 	}
 	evictCtx, evictCancel := sweepStatement(ctx)
 	n, err := q.EvictStaleWorkersExceptRefs(evictCtx, cutoff, connectedWorkers)

@@ -1842,14 +1842,13 @@ func (s *workerService) finalizeDisconnect(projectID, workerID string) {
 	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), projectID), 5*time.Second)
 	defer cancel()
 	reason := "worker disconnected before reporting result"
-	openRunIDs := s.openWorkerTaskRunIDs(ctx, workerID, projectID)
-	if count, err := s.queries.RequeueOpenWorkerTasks(ctx, workerID, projectID, reason); err != nil {
+	if lost, err := s.queries.RequeueOpenWorkerTasks(ctx, workerID, projectID, reason); err != nil {
 		slog.Warn("grpc worker disconnect: failed to requeue open tasks",
 			"worker_id", workerID,
 			"project_id", projectID,
 			"error", err,
 		)
-	} else if count > 0 {
+	} else if lost.Tasks > 0 {
 		// Release dispatchers still waiting on this worker so the requeued
 		// runs can be dispatched again instead of failing on the old waiter.
 		if s.resultChannels != nil {
@@ -1858,9 +1857,9 @@ func (s *workerService) finalizeDisconnect(projectID, workerID string) {
 		slog.Info("grpc worker disconnect: requeued open tasks",
 			"worker_id", workerID,
 			"project_id", projectID,
-			"task_count", count,
+			"task_count", lost.Tasks,
 		)
-		s.enqueueRecoveredWorkerRuns(ctx, openRunIDs)
+		s.enqueueRecoveredWorkerRuns(ctx, lost.RequeuedRunIDs)
 	}
 	if err := s.queries.SetWorkerStatus(ctx, workerID, projectID, domain.WorkerStatusOffline); err != nil {
 		slog.Warn("grpc worker disconnect: failed to mark offline",
@@ -1878,38 +1877,6 @@ func (s *workerService) finalizeDisconnect(projectID, workerID string) {
 		"worker_id": workerID,
 	})
 	slog.Info("grpc worker disconnected", "worker_id", workerID, "project_id", projectID)
-}
-
-func (s *workerService) openWorkerTaskRunIDs(ctx context.Context, workerID, projectID string) []string {
-	if s == nil || s.queries == nil {
-		return nil
-	}
-
-	seen := make(map[string]struct{}, 8)
-	runIDs := make([]string, 0, 8)
-	for _, taskStatus := range []domain.WorkerTaskStatus{domain.WorkerTaskStatusAssigned, domain.WorkerTaskStatusAccepted} {
-		tasks, err := s.queries.ListWorkerTasksByWorker(ctx, workerID, projectID, taskStatus, 10000, 0)
-		if err != nil {
-			slog.Warn("grpc worker disconnect: failed to list open tasks",
-				"worker_id", workerID,
-				"project_id", projectID,
-				"status", taskStatus,
-				"error", err,
-			)
-			continue
-		}
-		for _, task := range tasks {
-			if task.RunID == "" {
-				continue
-			}
-			if _, ok := seen[task.RunID]; ok {
-				continue
-			}
-			seen[task.RunID] = struct{}{}
-			runIDs = append(runIDs, task.RunID)
-		}
-	}
-	return runIDs
 }
 
 func (s *workerService) enqueueRecoveredWorkerRuns(ctx context.Context, runIDs []string) {

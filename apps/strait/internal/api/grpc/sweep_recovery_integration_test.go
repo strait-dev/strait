@@ -147,3 +147,38 @@ type failingFinalizer struct{}
 func (failingFinalizer) FinalizeWorkerRunResult(context.Context, string, string, string, json.RawMessage) (domain.WorkerTaskStatus, error) {
 	return "", context.DeadlineExceeded
 }
+
+// lateStaleTask is a sweep's queries with a task that turns stale as the recovery
+// starts, after anything the sweep could have read beforehand.
+type lateStaleTask struct {
+	*store.Queries
+	arrive func(context.Context)
+}
+
+func (q lateStaleTask) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, active []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
+	q.arrive(ctx)
+	return q.Queries.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, active)
+}
+
+func TestIntegration_SweepEnqueuesWhatItRequeues(t *testing.T) {
+	t.Run("WRK-188 a task that turns stale during the sweep is requeued and enqueued by it", func(t *testing.T) {
+		ctx := context.Background()
+		env := cleanIntegrationEnv(t, ctx)
+		q := store.New(env.DB.Pool)
+		var runID string
+		queries := lateStaleTask{Queries: q, arrive: func(context.Context) {
+			var workerID string
+			_, workerID, runID, _ = seedRunWithTask(t, ctx, q, env)
+			_, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, workerID)
+			require.NoError(t, err)
+		}}
+		ready := &recordingReadyRunQueue{}
+
+		sweepOnce(ctx, NewConnectionRegistry(), queries, time.Minute, nil, ready)
+
+		run, err := q.GetRun(ctx, runID)
+		require.NoError(t, err)
+		require.Equal(t, domain.RunStateQueued, run.Status)
+		require.Equal(t, []string{runID}, ready.runIDs)
+	})
+}

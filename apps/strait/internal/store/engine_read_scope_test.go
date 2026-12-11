@@ -26,8 +26,6 @@ var engineUnscopedReads = map[string]string{
 	"grpc.GetOpenWorkerTaskByAssignment":                    "filters on the worker id and the project id the stream authenticated as",
 	"grpc.GetOpenWorkerTaskByRunID":                         "filters on the project id the stream authenticated as",
 	"grpc.GetRunsByIDs":                                     "recovery: run ids of a lost worker's open tasks, re-enqueued by the disconnect handler and the sweep",
-	"grpc.ListRecoverableStaleWorkerTaskRunIDs":             "recovery sweep across every project at stream start",
-	"grpc.ListWorkerTasksByWorker":                          "filters on the worker id and the project id the stream authenticated as",
 	"scheduler.CountActiveRunsForJob":                       "keyed by a job the caller loaded through its project scope",
 	"scheduler.CountProjectActiveRuns":                      "binds the project id as a string",
 	"scheduler.CountProjectQueuedRuns":                      "binds the project id as a string",

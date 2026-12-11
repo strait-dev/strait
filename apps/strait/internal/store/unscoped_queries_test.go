@@ -78,7 +78,7 @@ var unscopedReads = map[string][]string{
 		"ListExpiredRuns",
 		"ListFlushableBatches", "ListOrgsWithExecutingRuns", "ListOrphanedStepRuns",
 		"ListPendingRunWebhookDeliveries", "ListPendingWebhookRetries", "ListQueueDepthByJob",
-		"ListReceivedEventTriggersWithStaleSteps", "ListRecoverableStaleWorkerTaskRunIDs",
+		"ListReceivedEventTriggersWithStaleSteps",
 		"ListStaleRuns", "ListStalledWorkflowRuns",
 		"ListWaitingStepRunsWithoutWait",
 	},

@@ -54,9 +54,9 @@ func TestIntegration_RequeueOpenWorkerTasks_RequeuesExecutingRuns(t *testing.T) 
 
 	attemptBefore := run.Attempt
 
-	count, err := q.RequeueOpenWorkerTasks(ctx, workerID, projectID, "worker disconnected before reporting result")
+	lost, err := q.RequeueOpenWorkerTasks(ctx, workerID, projectID, "worker disconnected before reporting result")
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	require.EqualValues(t, 1, lost.Tasks)
 
 	gotRun, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -97,25 +97,22 @@ func TestIntegration_RequeueLostWorkerRunReleasesItsClaim(t *testing.T) {
 	t.Run("RUNS-274 a disconnect frees the slot and ends the claim", func(t *testing.T) {
 		fixture := seedClaimedWorkerTask(t, ctx, env, "disconnect")
 
-		count, err := fixture.q.RequeueOpenWorkerTasks(ctx, fixture.workerID, fixture.projectID, "worker disconnected before reporting result")
+		lost, err := fixture.q.RequeueOpenWorkerTasks(ctx, fixture.workerID, fixture.projectID, "worker disconnected before reporting result")
 		require.NoError(t, err)
-		require.EqualValues(t, 1, count)
+		require.EqualValues(t, 1, lost.Tasks)
 
 		assertWorkerRecoveryEndedClaim(t, ctx, env, fixture)
 	})
 
-	t.Run("RUNS-274 a stale worker's run is listed, then loses its claim", func(t *testing.T) {
+	t.Run("RUNS-274 a stale worker's run is returned and loses its claim", func(t *testing.T) {
 		fixture := seedClaimedWorkerTask(t, ctx, env, "stale")
 		_, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, fixture.workerID)
 		require.NoError(t, err)
 
-		recoverable, err := fixture.q.ListRecoverableStaleWorkerTaskRunIDs(ctx, time.Now().Add(-5*time.Minute), nil)
+		lost, err := fixture.q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
 		require.NoError(t, err)
-		require.Contains(t, recoverable, fixture.runID)
-
-		count, err := fixture.q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
-		require.NoError(t, err)
-		require.EqualValues(t, 1, count)
+		require.EqualValues(t, 1, lost.Tasks)
+		require.Contains(t, lost.RequeuedRunIDs, fixture.runID)
 
 		assertWorkerRecoveryEndedClaim(t, ctx, env, fixture)
 	})
@@ -127,9 +124,9 @@ func TestIntegration_RequeueLostWorkerRunReleasesItsClaim(t *testing.T) {
 			WHERE j.id = r.definition_id AND r.id = $1`, fixture.runID)
 		require.NoError(t, err)
 
-		count, err := fixture.q.RequeueOpenWorkerTasks(ctx, fixture.workerID, fixture.projectID, "worker disconnected before reporting result")
+		lost, err := fixture.q.RequeueOpenWorkerTasks(ctx, fixture.workerID, fixture.projectID, "worker disconnected before reporting result")
 		require.NoError(t, err)
-		require.EqualValues(t, 1, count, "the task is given up")
+		require.EqualValues(t, 1, lost.Tasks, "the task is given up")
 
 		run, err := fixture.q.GetRun(ctx, fixture.runID)
 		require.NoError(t, err)
@@ -181,9 +178,9 @@ func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T
 	require.NoError(t, err)
 	require.True(t, marked)
 
-	count, err := q.RequeueOpenWorkerTasks(ctx, workerID, projectID, "worker disconnected before reporting result")
+	lost, err := q.RequeueOpenWorkerTasks(ctx, workerID, projectID, "worker disconnected before reporting result")
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.EqualValues(t, 0, lost.Tasks)
 
 	gotRun, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -245,14 +242,9 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_RequeuesExecutingRuns(t *tes
 
 		Status: domain.WorkerTaskStatusAssigned}))
 
-	recoverableRunIDs, err := q.ListRecoverableStaleWorkerTaskRunIDs(ctx, time.Now().Add(-5*time.Minute), nil)
+	lost, err := q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
 	require.NoError(t, err)
-	require.False(t, len(recoverableRunIDs) != 1 ||
-		recoverableRunIDs[0] != run.ID)
-
-	count, err := q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	require.Equal(t, store.LostWorkerTasks{Tasks: 1, RequeuedRunIDs: []string{run.ID}}, lost)
 
 	gotRun, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -380,13 +372,10 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasksExcept_SkipsConnectedWorker(t
 		Status: domain.WorkerTaskStatusAssigned}))
 
 	activeWorkers := []store.ActiveWorkerRef{{WorkerID: workerID, ProjectID: projectID}}
-	recoverableRunIDs, err := q.ListRecoverableStaleWorkerTaskRunIDs(ctx, time.Now().Add(-5*time.Minute), activeWorkers)
+	lost, err := q.RecoverStaleWorkerTasksExceptRefs(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat", activeWorkers)
 	require.NoError(t, err)
-	require.Empty(t, recoverableRunIDs)
-
-	count, err := q.RecoverStaleWorkerTasksExceptRefs(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat", activeWorkers)
-	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.Zero(t, lost.Tasks)
+	require.Empty(t, lost.RequeuedRunIDs)
 
 	gotRun, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -457,9 +446,9 @@ func TestIntegration_RecoverStaleWorkerTasksExceptRefs_DoesNotCrossTenantByWorke
 		RunID:    runB.ID, ProjectID: projectB, Status: domain.WorkerTaskStatusAssigned}))
 
 	activeProjectA := []store.ActiveWorkerRef{{WorkerID: workerID, ProjectID: projectA}}
-	count, err := q.RecoverStaleWorkerTasksExceptRefs(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat", activeProjectA)
+	lost, err := q.RecoverStaleWorkerTasksExceptRefs(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat", activeProjectA)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	require.EqualValues(t, 1, lost.Tasks)
 
 	gotRun, err := q.GetRun(ctx, runB.ID)
 	require.NoError(t, err)
@@ -535,9 +524,9 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *te
 
 		Status: domain.WorkerTaskStatusAssigned}))
 
-	count, err := q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
+	lost, err := q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-5*time.Minute), "stale worker heartbeat")
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.EqualValues(t, 0, lost.Tasks)
 
 	evicted, err := q.EvictStaleWorkers(ctx, time.Now().Add(-5*time.Minute))
 	require.NoError(t, err)

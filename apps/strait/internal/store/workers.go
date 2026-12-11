@@ -229,7 +229,8 @@ func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.T
 // requeueLostWorkerRunsSQL builds the statement that gives up open worker tasks. open_tasks
 // selects (id, run_id) of the tasks. A running run with attempts left goes back to the queue with
 // the attempt spent; one on its last attempt keeps running with no open task, and the reaper ends
-// it. reason is the placeholder of the error recorded on the run. It returns the number of tasks.
+// it. reason is the placeholder of the error recorded on the run. It returns the number of tasks
+// and the ids of the runs this statement put back in the queue.
 // The tasks are locked in id order before they are failed, the order every claim of worker tasks
 // uses, so two statements that hold several of them cannot wait on each other.
 func requeueLostWorkerRunsSQL(openTasks, reason string) string {
@@ -262,24 +263,32 @@ failed_tasks AS (
 	WHERE id IN (SELECT id FROM locked_tasks)
 	RETURNING id
 )
-SELECT count(*) FROM failed_tasks`
+SELECT (SELECT count(*) FROM failed_tasks), ARRAY(SELECT id::text FROM moved)`
+}
+
+// LostWorkerTasks is what giving up the open tasks of lost workers did.
+type LostWorkerTasks struct {
+	// Tasks is how many assignments were failed.
+	Tasks int64
+	// RequeuedRunIDs are the runs that went back to the queue.
+	RequeuedRunIDs []string
 }
 
 // RecoverStaleWorkerTasks marks stale workers' open assignments failed and
 // requeues still-executing worker-mode runs before the worker row is evicted.
-func (q *Queries) RecoverStaleWorkerTasks(ctx context.Context, cutoff time.Time, reason string) (int64, error) {
+func (q *Queries) RecoverStaleWorkerTasks(ctx context.Context, cutoff time.Time, reason string) (LostWorkerTasks, error) {
 	return q.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, nil)
 }
 
 // RecoverStaleWorkerTasksExcept requeues open tasks owned by stale workers
 // unless the worker is still connected in the caller's local registry.
-func (q *Queries) RecoverStaleWorkerTasksExcept(ctx context.Context, cutoff time.Time, reason string, activeWorkerIDs []string) (int64, error) {
+func (q *Queries) RecoverStaleWorkerTasksExcept(ctx context.Context, cutoff time.Time, reason string, activeWorkerIDs []string) (LostWorkerTasks, error) {
 	return q.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, activeWorkerRefsFromIDs(activeWorkerIDs))
 }
 
 // RecoverStaleWorkerTasksExceptRefs requeues open tasks owned by stale workers
 // unless the exact (project_id, worker_id) pair is still connected locally.
-func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, activeWorkers []ActiveWorkerRef) (int64, error) {
+func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, activeWorkers []ActiveWorkerRef) (LostWorkerTasks, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecoverStaleWorkerTasks")
 	defer span.End()
 	activeWorkerIDs, activeProjectIDs := activeWorkerRefArrays(activeWorkers)
@@ -296,66 +305,11 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 	    WHERE active.id = w.id AND active.project_id = w.project_id
 	  )`, "$2")
 
-	var affected int64
-	if err := q.db.QueryRow(ctx, query, cutoff, reason, activeWorkerIDs, activeProjectIDs).Scan(&affected); err != nil {
-		return 0, fmt.Errorf("recover stale worker tasks: %w", err)
+	var lost LostWorkerTasks
+	if err := q.db.QueryRow(ctx, query, cutoff, reason, activeWorkerIDs, activeProjectIDs).Scan(&lost.Tasks, &lost.RequeuedRunIDs); err != nil {
+		return LostWorkerTasks{}, fmt.Errorf("recover stale worker tasks: %w", err)
 	}
-	return affected, nil
-}
-
-// ListRecoverableStaleWorkerTaskRunIDs returns the run IDs that the stale
-// worker recovery query is eligible to move back to queued.
-func (q *Queries) ListRecoverableStaleWorkerTaskRunIDs(ctx context.Context, cutoff time.Time, activeWorkers []ActiveWorkerRef) ([]string, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRecoverableStaleWorkerTaskRunIDs")
-	defer span.End()
-	activeWorkerIDs, activeProjectIDs := activeWorkerRefArrays(activeWorkers)
-
-	rows, err := q.db.Query(ctx, `
-		WITH stale_workers AS (
-			SELECT id, project_id
-			FROM workers
-			WHERE last_seen_at < $1
-			  AND (stream_lease_expires_at IS NULL OR stream_lease_expires_at < NOW())
-			  AND NOT EXISTS (
-			    SELECT 1
-			    FROM unnest($2::text[], $3::uuid[]) AS active(id, project_id)
-			    WHERE active.id = workers.id
-			      AND active.project_id = workers.project_id
-			  )
-		),
-		open_tasks AS (
-			SELECT DISTINCT wt.run_id
-			FROM worker_tasks wt
-			JOIN stale_workers sw
-			  ON sw.id = wt.worker_id
-			 AND sw.project_id = wt.project_id
-			WHERE wt.status IN ('assigned', 'accepted')
-		)
-		SELECT ot.run_id
-		FROM open_tasks ot
-		JOIN runs r ON r.id = ot.run_id
-		WHERE r.state = 'running'`,
-		cutoff,
-		activeWorkerIDs,
-		activeProjectIDs,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list recoverable stale worker task runs: %w", err)
-	}
-	defer rows.Close()
-
-	runIDs := make([]string, 0)
-	for rows.Next() {
-		var runID string
-		if err := rows.Scan(&runID); err != nil {
-			return nil, fmt.Errorf("scan recoverable stale worker task run: %w", err)
-		}
-		runIDs = append(runIDs, runID)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate recoverable stale worker task runs: %w", err)
-	}
-	return runIDs, nil
+	return lost, nil
 }
 
 // RenewWorkerStreamLease records an authoritative cross-replica lease for an
@@ -855,7 +809,7 @@ func (q *Queries) listWorkerTasks(ctx context.Context, workerID, projectID, envi
 
 // RequeueOpenWorkerTasks marks a disconnected worker's open assignments as
 // failed and requeues any still-executing runs they owned.
-func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectID, reason string) (int64, error) {
+func (q *Queries) RequeueOpenWorkerTasks(ctx context.Context, workerID, projectID, reason string) (LostWorkerTasks, error) {
 	return q.requeueOpenWorkerTasks(ctx, workerID, projectID, "", reason)
 }
 
@@ -865,12 +819,13 @@ func (q *Queries) RequeueOpenWorkerTask(ctx context.Context, workerID, projectID
 	if taskID == "" {
 		return 0, errors.New("requeue open worker task: task id is required")
 	}
-	return q.requeueOpenWorkerTasks(ctx, workerID, projectID, taskID, reason)
+	lost, err := q.requeueOpenWorkerTasks(ctx, workerID, projectID, taskID, reason)
+	return lost.Tasks, err
 }
 
 // requeueOpenWorkerTasks requeues every open assignment of the worker, or only
 // taskID when it is set.
-func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectID, taskID, reason string) (int64, error) {
+func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectID, taskID, reason string) (LostWorkerTasks, error) {
 	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeueOpenWorkerTasks")
 	defer span.End()
@@ -883,11 +838,11 @@ func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 	  AND status IN ('assigned', 'accepted')
 	  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)`, "$3")
 
-	var affected int64
-	if err := q.db.QueryRow(ctx, query, workerID, projectID, reason, taskID).Scan(&affected); err != nil {
-		return 0, fmt.Errorf("requeue open worker tasks: %w", err)
+	var lost LostWorkerTasks
+	if err := q.db.QueryRow(ctx, query, workerID, projectID, reason, taskID).Scan(&lost.Tasks, &lost.RequeuedRunIDs); err != nil {
+		return LostWorkerTasks{}, fmt.Errorf("requeue open worker tasks: %w", err)
 	}
-	return affected, nil
+	return lost, nil
 }
 
 func buildWorkerTaskResult(status *string, output []byte, errText *string, durationMS *int64, receivedAt *time.Time) *domain.WorkerTaskResult {

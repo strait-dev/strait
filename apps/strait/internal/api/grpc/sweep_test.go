@@ -74,10 +74,10 @@ func TestSweepOnce_RecoversRequeuesEvictsAndDeletes_WRK072(t *testing.T) {
 	}))
 
 	queries := &fakeSweepQueries{
-		recoverableRunIDs: []string{"run-queued", "run-executing"},
-		recoveredCount:    2,
-		evictedCount:      3,
-		deletedCount:      4,
+		recoveredRunIDs: []string{"run-queued", "run-executing"},
+		recoveredCount:  2,
+		evictedCount:    3,
+		deletedCount:    4,
 		runsByID: map[string]*domain.JobRun{
 			"run-queued":    {ID: "run-queued", ProjectID: "project-1", Status: domain.RunStateQueued},
 			"run-executing": {ID: "run-executing", ProjectID: "project-1", Status: domain.RunStateRunning},
@@ -87,10 +87,9 @@ func TestSweepOnce_RecoversRequeuesEvictsAndDeletes_WRK072(t *testing.T) {
 
 	sweepOnce(context.Background(), registry, queries, 5*time.Minute, nil, readyQueue)
 
-	require.Len(t, queries.listActiveWorkers, 1)
-	require.Equal(t, store.ActiveWorkerRef{WorkerID: "worker-active", ProjectID: "project-1"}, queries.listActiveWorkers[0])
-	require.Equal(t, queries.listActiveWorkers, queries.recoverActiveWorkers)
-	require.Equal(t, queries.listActiveWorkers, queries.evictActiveWorkers)
+	require.Len(t, queries.recoverActiveWorkers, 1)
+	require.Equal(t, store.ActiveWorkerRef{WorkerID: "worker-active", ProjectID: "project-1"}, queries.recoverActiveWorkers[0])
+	require.Equal(t, queries.recoverActiveWorkers, queries.evictActiveWorkers)
 	require.Equal(t, "worker heartbeat expired before reporting result", queries.recoverReason)
 	require.Equal(t, int64(3), queries.evictedCount)
 	require.Equal(t, int64(4), queries.deletedCount)
@@ -212,9 +211,7 @@ type fakeSweepQueries struct {
 	updatedTaskStatuses map[string]domain.WorkerTaskStatus
 	updateErr           error
 
-	recoverableRunIDs []string
-	listErr           error
-	listActiveWorkers []store.ActiveWorkerRef
+	recoveredRunIDs []string
 
 	recoveredCount       int64
 	recoverErr           error
@@ -255,17 +252,12 @@ func (f *fakeSweepQueries) UpdateWorkerTaskStatus(_ context.Context, taskID stri
 	return f.updateErr
 }
 
-func (f *fakeSweepQueries) ListRecoverableStaleWorkerTaskRunIDs(_ context.Context, _ time.Time, activeWorkers []store.ActiveWorkerRef) ([]string, error) {
-	f.listActiveWorkers = append([]store.ActiveWorkerRef(nil), activeWorkers...)
-	return f.recoverableRunIDs, f.listErr
-}
-
-func (f *fakeSweepQueries) RecoverStaleWorkerTasksExceptRefs(_ context.Context, cutoff time.Time, reason string, activeWorkers []store.ActiveWorkerRef) (int64, error) {
+func (f *fakeSweepQueries) RecoverStaleWorkerTasksExceptRefs(_ context.Context, cutoff time.Time, reason string, activeWorkers []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
 	f.recoverCalls++
 	f.recoverCutoff = cutoff
 	f.recoverReason = reason
 	f.recoverActiveWorkers = append([]store.ActiveWorkerRef(nil), activeWorkers...)
-	return f.recoveredCount, f.recoverErr
+	return store.LostWorkerTasks{Tasks: f.recoveredCount, RequeuedRunIDs: f.recoveredRunIDs}, f.recoverErr
 }
 
 func (f *fakeSweepQueries) EvictStaleWorkersExceptRefs(_ context.Context, _ time.Time, activeWorkers []store.ActiveWorkerRef) (int64, error) {
@@ -341,10 +333,10 @@ func (b *blockingSweepQueries) ClaimRecoverableWorkerTaskResults(ctx context.Con
 	return b.fakeSweepQueries.ClaimRecoverableWorkerTaskResults(ctx, cutoff, limit)
 }
 
-func (b *blockingSweepQueries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, workers []store.ActiveWorkerRef) (int64, error) {
+func (b *blockingSweepQueries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, workers []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
 	if b.blockRecover {
 		<-ctx.Done()
-		return 0, ctx.Err()
+		return store.LostWorkerTasks{}, ctx.Err()
 	}
 	return b.fakeSweepQueries.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, workers)
 }
