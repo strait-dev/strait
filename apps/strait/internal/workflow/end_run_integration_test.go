@@ -154,7 +154,7 @@ func (s *timerStack) family(t *testing.T) (parent, child, grandchild string) {
 func TestEndRunsEndsChildPipelineRuns(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("PIPE-231 a cancel of a parent run cancels the child runs below it", func(t *testing.T) {
+	t.Run("PIPE-148 PIPE-231 a cancel of a parent run cancels the child runs below it", func(t *testing.T) {
 		s := newTimerStack(t)
 		parent, child, grandchild := s.family(t)
 
