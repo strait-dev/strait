@@ -656,6 +656,7 @@ type Server struct {
 	workflowEngine             WorkflowTrigger
 	txPool                     store.TxBeginner
 	actorSyncer                ActorSyncer
+	actorSyncs                 store.Cooldown
 	validate                   *validator.Validate
 	maxRequestBodySize         int64
 	poolStatter                PoolStatter
@@ -953,6 +954,7 @@ func NewServer(deps ServerDeps) *Server {
 		version:                    deps.Version,
 		startedAt:                  time.Now(),
 	}
+	srv.actorSyncs.SetWindow(actorSyncCooldown)
 
 	// The instrument is a no-op when it cannot be made.
 	srv.ignoredReadFailures, _ = otel.Meter("strait").Int64Counter("strait_api_ignored_read_failures_total")

@@ -2,11 +2,15 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 
 	"strait/internal/config"
 	"strait/internal/domain"
@@ -331,4 +335,61 @@ func TestActorSyncer_NilSyncer(t *testing.T) {
 		w.Code)
 
 	// Should not panic even though syncer is nil.
+}
+
+func TestREST383_AKnownActorIsWrittenOnceAMinuteUnlessItChanges(t *testing.T) {
+	t.Parallel()
+
+	syncer := &mockActorSyncer{}
+	srv := newTestServerWithActorSyncer(t, &APIStoreMock{
+		QueueStatsFunc: func(context.Context) (*store.QueueStats, error) { return &store.QueueStats{}, nil },
+	}, nil, nil, syncer)
+	request := func(email string) {
+		r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+		r.Header.Set("X-Internal-Secret", "test-secret-value")
+		r.Header.Set("X-Project-Id", "proj-1")
+		r.Header.Set("X-Actor-Id", "user_leo")
+		r.Header.Set("X-Actor-Email", email)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	}
+	emails := func() []string {
+		syncer.mu.Lock()
+		defer syncer.mu.Unlock()
+		got := make([]string, 0, len(syncer.calls))
+		for _, call := range syncer.calls {
+			got = append(got, call.Email)
+		}
+		return got
+	}
+
+	for range 5 {
+		request("old@example.com")
+	}
+	request("new@example.com")
+
+	require.Eventually(t, func() bool { return len(emails()) >= 2 }, 2*time.Second, 10*time.Millisecond)
+	srv.bgPool.StopAndWait()
+	assert.ElementsMatch(t, []string{"old@example.com", "new@example.com"}, emails())
+}
+
+func TestREST384_AFailedActorWriteIsTriedAgain(t *testing.T) {
+	t.Parallel()
+
+	var attempts atomic.Int32
+	srv := newTestServerWithActorSyncer(t, &APIStoreMock{}, nil, nil, failingActorSyncer{attempts: &attempts})
+
+	srv.syncKnownActor(context.Background(), "user_1", "a@b.com", "Alice")
+	require.Eventually(t, func() bool {
+		srv.syncKnownActor(context.Background(), "user_1", "a@b.com", "Alice")
+		return attempts.Load() >= 2
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+type failingActorSyncer struct{ attempts *atomic.Int32 }
+
+func (f failingActorSyncer) UpsertKnownActor(context.Context, string, string, string) error {
+	f.attempts.Add(1)
+	return errors.New("database is down")
 }

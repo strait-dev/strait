@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,42 +26,10 @@ var ErrAPIKeyNotFound = errors.New("api key not found")
 // this error and its replacement key is rolled back.
 var ErrAPIKeyNotRotatable = errors.New("api key not found, already revoked, or already rotated")
 
-// apiKeyTouchCooldown is the window during which repeated TouchAPIKeyLastUsed
-// calls for the same key are coalesced into a single UPDATE. A hot key making
-// thousands of requests per minute previously generated one UPDATE per
-// request — wasted WAL, contention on the row, and noise in replication.
-// 60s is the smallest window that still keeps "last seen" useful for
-// operator-facing UIs while flattening 95% of write amplification.
-var apiKeyTouchCooldown atomic.Int64
-
-// apiKeyTouchDefaultCooldown is how long one write of last_used_at stands for
-// the uses that follow it.
-const apiKeyTouchDefaultCooldown = time.Minute
-
-// init seeds the process-wide touch coalescing interval. The value is kept in
-// an atomic so tests can shorten it without racing hot API-key paths.
-func init() {
-	apiKeyTouchCooldown.Store(int64(apiKeyTouchDefaultCooldown))
-}
-
-// apiKeyTouchSweepHighWater caps the in-memory throttle cache. Entries
-// older than 2*cooldown are swept when the map crosses this size.
-const apiKeyTouchSweepHighWater = 10_000
-
-// apiKeyTouchCache stores the unix-nano timestamp of the last issued UPDATE
-// per api-key id. A miss or a stale entry triggers the UPDATE. The map is
-// process-global because Queries can be reconstructed mid-tx via withDB.
-var apiKeyTouchCache sync.Map // map[string]int64
-
-// apiKeyTouchSize tracks the number of distinct entries in apiKeyTouchCache.
-// sync.Map has no O(1) Len; without this counter every touch would walk the
-// map to decide whether to sweep, which defeats the throttling win at scale.
-var apiKeyTouchSize atomic.Int64
-
-// apiKeyTouchSweeping serializes sweepers so concurrent UPDATE returns over
-// the high-water mark do not stampede the same eviction Range. Best-effort:
-// any late callers fall through after the winner finishes.
-var apiKeyTouchSweeping atomic.Bool
+// apiKeyTouches coalesces the last_used_at writes of a key into one a minute: a
+// hot key otherwise updates its row on every request. It is process-wide because
+// Queries are rebuilt for each transaction.
+var apiKeyTouches = newCooldown(time.Minute)
 
 func (q *Queries) CreateAPIKey(ctx context.Context, key *domain.APIKey) error {
 	q = q.forRecord(ctx, key.ProjectID)
@@ -206,7 +172,8 @@ func (q *Queries) RevokeAPIKey(ctx context.Context, scope ProjectScope, id strin
 		return fmt.Errorf("%w or already revoked", ErrAPIKeyNotFound)
 	}
 
-	evictAPIKeyTouch(id)
+	// A revoked key is never touched again, so it need not be remembered.
+	apiKeyTouches.Forget(id)
 	return nil
 }
 
@@ -214,79 +181,15 @@ func (q *Queries) TouchAPIKeyLastUsed(ctx context.Context, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TouchAPIKeyLastUsed")
 	defer span.End()
 
-	cooldown := time.Duration(apiKeyTouchCooldown.Load())
-	now := time.Now().UnixNano()
-	if v, ok := apiKeyTouchCache.Load(id); ok {
-		if last, ok := v.(int64); ok && now-last < int64(cooldown) {
-			return nil
-		}
+	if !apiKeyTouches.Claim(id, "") {
+		return nil
 	}
-
 	query := `UPDATE api_keys SET last_used_at = NOW() WHERE id = $1`
 	if _, err := q.db.Exec(ctx, query, id); err != nil {
+		apiKeyTouches.Forget(id)
 		return fmt.Errorf("touch api key last used: %w", err)
 	}
-
-	recordAPIKeyTouch(id, now)
-	sweepAPIKeyTouchCacheIfFull(cooldown)
 	return nil
-}
-
-// evictAPIKeyTouch removes the throttle entry for id (if any) and
-// decrements the size counter. Called from RevokeAPIKey so revoked keys
-// do not occupy cache slots until the next high-water sweep — a revoked
-// key will never legitimately call TouchAPIKeyLastUsed again, so its
-// entry is wasted memory. LoadAndDelete is atomic, so concurrent revokes
-// for the same id only decrement once.
-func evictAPIKeyTouch(id string) {
-	if _, loaded := apiKeyTouchCache.LoadAndDelete(id); loaded {
-		apiKeyTouchSize.Add(-1)
-	}
-}
-
-// recordAPIKeyTouch stores the latest touch timestamp for id, incrementing
-// the size counter only when the entry is genuinely new. Concurrent first
-// touches for the same id may race; LoadOrStore guarantees the counter is
-// incremented at most once per surviving entry.
-func recordAPIKeyTouch(id string, now int64) {
-	if _, loaded := apiKeyTouchCache.LoadOrStore(id, now); loaded {
-		apiKeyTouchCache.Store(id, now)
-		return
-	}
-	apiKeyTouchSize.Add(1)
-}
-
-// sweepAPIKeyTouchCacheIfFull evicts entries older than 2*cooldown once the
-// size counter crosses the high-water mark. The 2x window keeps
-// recently-throttled keys around long enough to keep coalescing while
-// bounding worst-case memory. A CAS guard ensures only one goroutine sweeps
-// at a time; concurrent callers return immediately.
-func sweepAPIKeyTouchCacheIfFull(cooldown time.Duration) {
-	if apiKeyTouchSize.Load() <= apiKeyTouchSweepHighWater {
-		return
-	}
-	if !apiKeyTouchSweeping.CompareAndSwap(false, true) {
-		return
-	}
-	defer apiKeyTouchSweeping.Store(false)
-
-	cutoff := time.Now().UnixNano() - int64(2*cooldown)
-	var evicted int64
-	apiKeyTouchCache.Range(func(k, v any) bool {
-		last, ok := v.(int64)
-		if ok && last >= cutoff {
-			return true
-		}
-		// CompareAndDelete keeps eviction race-free: if a concurrent write
-		// refreshed the entry after we observed it stale, we leave it.
-		if apiKeyTouchCache.CompareAndDelete(k, v) {
-			evicted++
-		}
-		return true
-	})
-	if evicted > 0 {
-		apiKeyTouchSize.Add(-evicted)
-	}
 }
 
 func (q *Queries) GetAPIKeyByID(ctx context.Context, scope ProjectScope, id string) (*domain.APIKey, error) {

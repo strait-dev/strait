@@ -129,10 +129,13 @@ func (s *Server) refuseSession(w http.ResponseWriter, r *http.Request, err error
 	respondAccessError(w, r, err)
 }
 
+// actorSyncCooldown is how often a person who has not changed is written again.
+const actorSyncCooldown = time.Minute
+
 // syncKnownActor keeps the name and email shown for a person, off the request
 // path.
 func (s *Server) syncKnownActor(ctx context.Context, actorID, email, name string) {
-	if s.actorSyncer == nil {
+	if s.actorSyncer == nil || !s.actorSyncs.Claim(actorID, email+"\x00"+name) {
 		return
 	}
 	syncCtx := context.WithoutCancel(ctx)
@@ -140,6 +143,7 @@ func (s *Server) syncKnownActor(ctx context.Context, actorID, email, name string
 		syncCtx2, cancel := context.WithTimeout(syncCtx, 2*time.Second)
 		defer cancel()
 		if err := s.actorSyncer.UpsertKnownActor(syncCtx2, actorID, email, name); err != nil {
+			s.actorSyncs.Forget(actorID)
 			slog.Warn("failed to sync actor", "actor_id", actorID, "error", err)
 		}
 	})

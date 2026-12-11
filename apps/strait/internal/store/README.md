@@ -83,6 +83,9 @@ created by Strait v1 is refused.
 
 ## Invariants and gotchas
 
+- `Cooldown` coalesces writes that repeat on every request into one per id, value and window, in
+  one process: an API key's `last_used_at` here, and the known actor the API writes. `Claim` before
+  the write and `Forget` when it fails.
 - **A missing record is a typed error.** A getter of one record by its id returns its `Err...NotFound`. A
   lookup that asks whether a record has something (a checkpoint, an event wait, an open worker task) returns
   nil and no error. `nil_id_integration_test.go` lists both kinds with the nil UUID; add a new getter there.

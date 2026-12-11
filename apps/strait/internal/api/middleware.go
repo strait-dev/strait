@@ -682,16 +682,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
 		}
 
-		if s.actorSyncer != nil {
-			syncCtx := context.WithoutCancel(ctx)
-			s.bgPool.Submit(func() {
-				syncCtx2, cancel := context.WithTimeout(syncCtx, 2*time.Second)
-				defer cancel()
-				if err := s.actorSyncer.UpsertKnownActor(syncCtx2, claims.Subject, claims.Email, claims.Name); err != nil {
-					slog.Warn("failed to sync actor from oidc", "actor_id", claims.Subject, "error", err)
-				}
-			})
-		}
+		s.syncKnownActor(ctx, claims.Subject, claims.Email, claims.Name)
 
 		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
@@ -769,18 +760,7 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 			ctx = context.WithValue(ctx, ctxActorIDKey, actorID)
 			ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 
-			if s.actorSyncer != nil {
-				actorEmail := r.Header.Get("X-Actor-Email")
-				actorName := r.Header.Get("X-Actor-Name")
-				syncCtx := context.WithoutCancel(ctx)
-				s.bgPool.Submit(func() {
-					syncCtx2, cancel := context.WithTimeout(syncCtx, 2*time.Second)
-					defer cancel()
-					if err := s.actorSyncer.UpsertKnownActor(syncCtx2, actorID, actorEmail, actorName); err != nil {
-						slog.Warn("failed to sync actor", "actor_id", actorID, "error", err)
-					}
-				})
-			}
+			s.syncKnownActor(ctx, actorID, r.Header.Get("X-Actor-Email"), r.Header.Get("X-Actor-Name"))
 		}
 
 		s.serveAuthenticated(s.recordManagementRequests(next), w, r.WithContext(ctx))
