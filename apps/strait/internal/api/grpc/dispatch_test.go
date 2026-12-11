@@ -112,6 +112,7 @@ func registerDispatchTestWorker(t *testing.T, registry *ConnectionRegistry, send
 
 // TestResultChannelRegistry_SendAndReceive verifies basic send/receive semantics.
 func TestResultChannelRegistry_SendAndReceive(t *testing.T) {
+	t.Parallel()
 	r := NewResultChannelRegistry()
 	ch, _ := r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
 
@@ -136,6 +137,7 @@ func TestResultChannelRegistry_SendAndReceive(t *testing.T) {
 
 // TestResultChannelRegistry_SendToUnknownRun verifies Send returns false for unknown run IDs.
 func TestResultChannelRegistry_SendToUnknownRun(t *testing.T) {
+	t.Parallel()
 	r := NewResultChannelRegistry()
 	result := &workerv1.TaskResult{RunId: "unknown", Status: "success"}
 	assert.False(t,
@@ -151,6 +153,7 @@ func TestResultChannelRegistry_SendToUnknownRun(t *testing.T) {
 // cross-tenant integrity attack: a worker authenticated to project A must not
 // be able to deliver a TaskResult for a run owned by project B.
 func TestResultChannelRegistry_RejectCrossProject(t *testing.T) {
+	t.Parallel()
 	r := NewResultChannelRegistry()
 	ch, _ := r.TryRegister("victim-run", "proj-victim", "worker-victim", "victim-task", 1)
 
@@ -184,6 +187,7 @@ func TestResultChannelRegistry_RejectCrossProject(t *testing.T) {
 }
 
 func TestResultChannelRegistry_RejectSameProjectDifferentWorker(t *testing.T) {
+	t.Parallel()
 	r := NewResultChannelRegistry()
 	ch, _ := r.TryRegister("victim-run", "proj-1", "worker-owner", "victim-task", 1)
 
@@ -238,6 +242,7 @@ func TestResultChannelRegistry_RejectStaleAssignmentIdentity_PROTO019(t *testing
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			require.False(
 				t, deliverResult(r, "run-1",
 					"proj-1",
@@ -269,6 +274,7 @@ func TestResultChannelRegistry_RejectStaleAssignmentIdentity_PROTO019(t *testing
 
 // TestResultChannelRegistry_DeduplicateSend_WRK086 verifies that a second send to a full channel is dropped.
 func TestResultChannelRegistry_DeduplicateSend_WRK086(t *testing.T) {
+	t.Parallel()
 	r := NewResultChannelRegistry()
 	_, _ = r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1) // buffered cap 1
 
@@ -317,6 +323,7 @@ func TestDeepSecResultChannelRegistry_RejectsDuplicateRegister_WRK090(t *testing
 
 // TestResultChannelRegistry_Deregister verifies cleanup after dispatch completes.
 func TestResultChannelRegistry_Deregister(t *testing.T) {
+	t.Parallel()
 	r := NewResultChannelRegistry()
 	_, _ = r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
 	r.DeregisterAssignment("run-1", "task-1")
@@ -417,6 +424,7 @@ func TestResultChannelRegistry_SendAfterHandoff_WRK088(t *testing.T) {
 }
 
 func TestBuildAssignment_RunTokenIncludesAttemptAndAssignment(t *testing.T) {
+	t.Parallel()
 	dispatcher := &WorkerDispatcher{jwtSigningKey: "test-jwt-key"}
 	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Attempt: 3, ClaimGeneration: 5}
 	job := &domain.Job{ID: "job-1", Slug: "job", Queue: "q", TimeoutSecs: 30}
@@ -467,6 +475,7 @@ func TestBuildAssignment_RunTokenOutlivesAPassedStartDeadline(t *testing.T) {
 }
 
 func TestBuildAssignment_DecryptsEndpointSigningSecret_WRK095(t *testing.T) {
+	t.Parallel()
 	encrypted := "enc:v1:" + base64.StdEncoding.EncodeToString([]byte("encrypted:plain-endpoint-secret"))
 	dispatcher := (&WorkerDispatcher{jwtSigningKey: "test-jwt-key"}).WithSecretDecryptor(fakeDispatchSecretDecryptor{})
 	run := &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Payload: []byte(`{"ok":true}`)}
@@ -545,6 +554,7 @@ func TestTaskResult(t *testing.T) {
 }
 
 func TestTaskResultOutput_HappyPathCopiesPayload_PROTO037(t *testing.T) {
+	t.Parallel()
 	result := &workerv1.TaskResult{RunId: "r1", Status: "success", OutputJson: []byte(`{"ok":true}`)}
 	got := taskResult("task-1", result)
 
@@ -553,6 +563,7 @@ func TestTaskResultOutput_HappyPathCopiesPayload_PROTO037(t *testing.T) {
 }
 
 func TestTaskResult_InvalidSuccessOutputBecomesFailure(t *testing.T) {
+	t.Parallel()
 	got := taskResult("task-1", &workerv1.TaskResult{RunId: "r1", Status: "success", OutputJson: []byte(`{"ok":`)})
 
 	require.Equal(t, &workertask.Result{AssignmentID: "task-1", Status: "failed", Error: invalidWorkerOutputError}, got)
@@ -633,6 +644,7 @@ func TestIsTerminalWorkerTaskCompletionStatus_PROTO022(t *testing.T) {
 
 // TestWorkerDispatch_NoWorkerAvailable verifies ErrNoWorkerAvailable when registry is empty.
 func TestWorkerDispatch_NoWorkerAvailable(t *testing.T) {
+	t.Parallel()
 	registry := NewConnectionRegistry()
 	resultChannels := NewResultChannelRegistry()
 	d := NewWorkerDispatcher(registry, nil, "jwt-key", resultChannels)
@@ -656,6 +668,7 @@ func TestWorkerDispatch_NoWorkerAvailable(t *testing.T) {
 // TestWorkerDispatch_NilSendCh verifies that a nil SendCh is handled gracefully before
 // any slot decrement or DB insert (guard fires before side-effects).
 func TestWorkerDispatch_NilSendCh(t *testing.T) {
+	t.Parallel()
 	registry := NewConnectionRegistry()
 	// Register a worker with nil SendCh to simulate a closed stream.
 	w := &ConnectedWorker{
@@ -687,6 +700,7 @@ func TestWorkerDispatch_NilSendCh(t *testing.T) {
 }
 
 func TestWorkerDispatch_AssignsTaskAndReceivesResult(t *testing.T) {
+	t.Parallel()
 	registry := NewConnectionRegistry()
 	sendCh := make(chan *workerv1.ServerMessage, 1)
 	registerDispatchTestWorker(t, registry, sendCh)
@@ -780,6 +794,7 @@ func TestRUNS302_AnAssignmentThatWasNeverQueuedIsWithdrawn(t *testing.T) {
 // This test uses a mock that returns an error from CreateWorkerTask to verify that the slot
 // accounting remains consistent on DB failure without requiring a real database.
 func TestWorkerDispatch_SlotRestoredOnDBError_WRK057(t *testing.T) {
+	t.Parallel()
 	registry := NewConnectionRegistry()
 	sendCh := make(chan *workerv1.ServerMessage, 32)
 	w := &ConnectedWorker{
@@ -810,6 +825,7 @@ func TestWorkerDispatch_SlotRestoredOnDBError_WRK057(t *testing.T) {
 }
 
 func TestWorkerDispatch_RestoresSlotOnCreateWorkerTaskError(t *testing.T) {
+	t.Parallel()
 	registry := NewConnectionRegistry()
 	sendCh := make(chan *workerv1.ServerMessage, 1)
 	registerDispatchTestWorker(t, registry, sendCh)
@@ -834,6 +850,7 @@ func TestWorkerDispatch_RestoresSlotOnCreateWorkerTaskError(t *testing.T) {
 }
 
 func TestWorkerDispatch_DuplicateResultChannelMarksTaskFailed(t *testing.T) {
+	t.Parallel()
 	registry := NewConnectionRegistry()
 	sendCh := make(chan *workerv1.ServerMessage, 1)
 	registerDispatchTestWorker(t, registry, sendCh)
@@ -862,6 +879,7 @@ func TestWorkerDispatch_DuplicateResultChannelMarksTaskFailed(t *testing.T) {
 }
 
 func TestWorkerDispatch_BuildAssignmentErrorMarksTaskFailed_WRK158(t *testing.T) {
+	t.Parallel()
 	registry := NewConnectionRegistry()
 	sendCh := make(chan *workerv1.ServerMessage, 1)
 	registerDispatchTestWorker(t, registry, sendCh)
@@ -891,6 +909,7 @@ func TestWorkerDispatch_BuildAssignmentErrorMarksTaskFailed_WRK158(t *testing.T)
 // TestWorkerDispatch_ContextCancelWhileWaiting verifies cancellation while waiting for TaskResult
 // sends a CancelTask and restores the slot.
 func TestWorkerDispatch_ContextCancelWhileWaiting(t *testing.T) {
+	t.Parallel()
 	registry := NewConnectionRegistry()
 	sendCh := make(chan *workerv1.ServerMessage, 32)
 	w := &ConnectedWorker{
@@ -944,7 +963,8 @@ func TestWorkerDispatch_ContextCancelWhileWaiting(t *testing.T) {
 }
 
 // TestWorkerDispatch_SendCancel_NilChannel_WRK094 verifies sendCancel does not panic with nil channel.
-func TestWorkerDispatch_SendCancel_NilChannel_WRK094(_ *testing.T) {
+func TestWorkerDispatch_SendCancel_NilChannel_WRK094(t *testing.T) {
+	t.Parallel()
 	d := &WorkerDispatcher{}
 	d.sendCancel(nil, "run-1", cancelReasonStopped) // must not panic
 }

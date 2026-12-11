@@ -31,6 +31,7 @@ func makeWorker(id, project, apiKeyID string, queues []string, slotsTotal int32)
 
 // TestRegistry_Register_HappyPath verifies a worker can be registered and retrieved.
 func TestRegistry_Register_HappyPath(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
 	require.NoError(t, r.
@@ -48,6 +49,7 @@ func TestRegistry_Register_HappyPath(t *testing.T) {
 // TestRegistry_Register_Collision_WRK099 verifies that re-registration of the same
 // project worker ID with a different API key returns an error (hijack protection).
 func TestRegistry_Register_Collision_WRK099(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w1 := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
 	w2 := makeWorker("w1", "proj-a", "key-2", []string{"default"}, 4)
@@ -61,6 +63,7 @@ func TestRegistry_Register_Collision_WRK099(t *testing.T) {
 // TestRegistry_Register_Reconnect_WRK098 verifies that same-key re-registration evicts the old
 // byAPIKey entry and does not accumulate stale pointers.
 func TestRegistry_Register_Reconnect_WRK098(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w1 := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
 	w2 := makeWorker("w1", "proj-a", "key-1", []string{"default", "batch"}, 4)
@@ -87,6 +90,7 @@ func TestRegistry_Register_Reconnect_WRK098(t *testing.T) {
 
 // TestRegistry_Deregister_RemovesWorkerAndIndex verifies full cleanup.
 func TestRegistry_Deregister_RemovesWorkerAndIndex(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
 	require.NoError(t, r.
@@ -107,13 +111,15 @@ func TestRegistry_Deregister_RemovesWorkerAndIndex(t *testing.T) {
 }
 
 // TestRegistry_Deregister_Noop verifies deregistering a nonexistent worker does not panic.
-func TestRegistry_Deregister_Noop(_ *testing.T) {
+func TestRegistry_Deregister_Noop(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	r.Deregister("does-not-exist", 1) // must not panic
 }
 
 // TestRegistry_IncrementSlots_Cap_WRK055 verifies that IncrementProjectSlots cannot exceed SlotsTotal.
 func TestRegistry_IncrementSlots_Cap_WRK055(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 2)
 	w.SlotsAvailable = 2
@@ -130,6 +136,7 @@ func TestRegistry_IncrementSlots_Cap_WRK055(t *testing.T) {
 
 // TestRegistry_IncrementSlots_Normal_WRK049 verifies increment from below cap.
 func TestRegistry_IncrementSlots_Normal_WRK049(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
 	w.SlotsAvailable = 2
@@ -144,6 +151,7 @@ func TestRegistry_IncrementSlots_Normal_WRK049(t *testing.T) {
 
 // TestRegistry_Reserve_TakesOneSlot verifies a reservation takes one free slot.
 func TestRegistry_Reserve_TakesOneSlot(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
 	require.NoError(t, r.Register(w))
@@ -157,6 +165,7 @@ func TestRegistry_Reserve_TakesOneSlot(t *testing.T) {
 // TestRegistry_Reserve_UnderflowGuard_WRK056 verifies that a worker with no free
 // slot cannot be reserved, so SlotsAvailable never goes below zero.
 func TestRegistry_Reserve_UnderflowGuard_WRK056(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 2)
 	w.SlotsAvailable = 0
@@ -173,6 +182,7 @@ func TestRegistry_Reserve_UnderflowGuard_WRK056(t *testing.T) {
 // TestRegistry_SnapshotWorkerQueues_OnlyActiveWorkers verifies that draining workers are
 // excluded from the queue snapshot.
 func TestRegistry_SnapshotWorkerQueues_OnlyActiveWorkers(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	active := makeWorker("active", "proj-a", "key-1", []string{"q1", "q2"}, 4)
 	draining := makeWorker("draining", "proj-a", "key-2", []string{"q3"}, 4)
@@ -196,12 +206,14 @@ func TestRegistry_SnapshotWorkerQueues_OnlyActiveWorkers(t *testing.T) {
 
 // TestRegistry_SnapshotWorkerQueues_Empty returns nil when no active workers are registered.
 func TestRegistry_SnapshotWorkerQueues_Empty(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	queues := r.SnapshotWorkerQueues()
 	assert.Nil(t, queues)
 }
 
 func TestRegistry_SnapshotWorkerQueues_IncludesEnvironmentScopes(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	projectWide := makeWorker("wide", "proj-a", "key-wide", []string{"q1", "q2"}, 4)
 	staging := makeWorker("staging", "proj-a", "key-staging", []string{"q1"}, 4)
@@ -246,6 +258,7 @@ func TestRegistry_SnapshotWorkerQueues_IncludesEnvironmentScopes(t *testing.T) {
 }
 
 func TestRegistry_SnapshotWorkerQueueAvailability_CapsByAvailableSlots(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	projectWide := makeWorker("wide", "proj-a", "key-wide", []string{"q1", "q2"}, 4)
 	projectWide.SlotsAvailable = 2
@@ -277,6 +290,7 @@ func TestRegistry_SnapshotWorkerQueueAvailability_CapsByAvailableSlots(t *testin
 
 // TestRegistry_PickWorkerForQueue_LeastLoaded verifies least-loaded selection.
 func TestRegistry_PickWorkerForQueue_LeastLoaded(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 
 	busy := makeWorker("busy", "proj-a", "key-1", []string{"q"}, 4)
@@ -300,6 +314,7 @@ func TestRegistry_PickWorkerForQueue_LeastLoaded(t *testing.T) {
 
 // TestRegistry_PickWorkerForQueue_NoSlots verifies that workers with zero slots are skipped.
 func TestRegistry_PickWorkerForQueue_NoSlots(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 4)
 	w.SlotsAvailable = 0
@@ -313,6 +328,7 @@ func TestRegistry_PickWorkerForQueue_NoSlots(t *testing.T) {
 
 // TestRegistry_PickWorkerForQueue_WrongProject verifies project isolation.
 func TestRegistry_PickWorkerForQueue_WrongProject(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 4)
 	require.NoError(t, r.
@@ -325,6 +341,7 @@ func TestRegistry_PickWorkerForQueue_WrongProject(t *testing.T) {
 
 // TestRegistry_PickWorkerForQueue_WrongQueue verifies queue filtering.
 func TestRegistry_PickWorkerForQueue_WrongQueue(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q1"}, 4)
 	require.NoError(t, r.
@@ -347,6 +364,7 @@ func TestRegistry_ErrNoWorkerForQueueSentinel(t *testing.T) {
 
 // TestRegistry_PickWorkerForQueue_DrainedSkipped verifies draining workers are skipped.
 func TestRegistry_PickWorkerForQueue_DrainedSkipped(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 4)
 	w.Status = "draining"
@@ -360,6 +378,7 @@ func TestRegistry_PickWorkerForQueue_DrainedSkipped(t *testing.T) {
 // TestRegistry_CloseByAPIKey_ClosesRevokeCh_WRK148 verifies that CloseByAPIKey signals all streams
 // for the given API key.
 func TestRegistry_CloseByAPIKey_ClosesRevokeCh_WRK148(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 4)
 	require.NoError(t, r.
@@ -378,6 +397,7 @@ func TestRegistry_CloseByAPIKey_ClosesRevokeCh_WRK148(t *testing.T) {
 // TestRegistry_CloseByAPIKey_IdempotentDoubleClose_WRK150 verifies that calling CloseByAPIKey
 // twice on the same key does not panic.
 func TestRegistry_CloseByAPIKey_IdempotentDoubleClose_WRK150(t *testing.T) {
+	t.Parallel()
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 4)
 	require.NoError(t, r.
@@ -390,6 +410,7 @@ func TestRegistry_CloseByAPIKey_IdempotentDoubleClose_WRK150(t *testing.T) {
 // TestRegistry_Concurrent_RegisterDeregister verifies that concurrent Register/Deregister
 // operations do not race, panic, or corrupt invariants.
 func TestRegistry_Concurrent_RegisterDeregister(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
@@ -440,6 +461,7 @@ func TestRegistry_Concurrent_RegisterDeregister(t *testing.T) {
 // TestRegistry_Concurrent_SlotOperations_WRK050 verifies that concurrent increment/decrement
 // operations keep slots within [0, SlotsTotal].
 func TestRegistry_Concurrent_SlotOperations_WRK050(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
@@ -480,6 +502,7 @@ func TestRegistry_Concurrent_SlotOperations_WRK050(t *testing.T) {
 // TestRegistry_Concurrent_ReconnectStorm verifies that 1000 parallel reconnects for
 // the same worker_id and same api_key do not cause panics or leave the registry inconsistent.
 func TestRegistry_Concurrent_ReconnectStorm(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	r := NewConnectionRegistry()

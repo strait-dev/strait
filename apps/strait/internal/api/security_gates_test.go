@@ -79,7 +79,9 @@ var secFixedFindings = []struct {
 // TestSecurityFindingRegistry keeps the list of fixed findings tied to real
 // tests.
 func TestSecurityFindingRegistry(t *testing.T) {
+	t.Parallel()
 	t.Run("SEC-084 every fixed finding names a regression test that exists", func(t *testing.T) {
+		t.Parallel()
 		funcs := secTestFuncs(t)
 		seen := map[string]bool{}
 		for _, f := range secFixedFindings {
@@ -111,7 +113,9 @@ var secPentestCases = map[string]string{
 
 // TestSecurityPentestMapping checks no pentest case is left without a sweep.
 func TestSecurityPentestMapping(t *testing.T) {
+	t.Parallel()
 	t.Run("SEC-082 every pentest validation case is covered by a sweep that exists", func(t *testing.T) {
+		t.Parallel()
 		file, err := parser.ParseFile(token.NewFileSet(), "pentest_validation_test.go", nil, 0)
 		require.NoError(t, err)
 		var cases []string
@@ -137,9 +141,11 @@ func TestSecurityPentestMapping(t *testing.T) {
 
 // TestSecurityAuthBypassSweep tries every route without valid credentials.
 func TestSecurityAuthBypassSweep(t *testing.T) {
+	t.Parallel()
 	srv, st := newSecSweepServer(t)
 
 	t.Run("SEC-082 every route refuses missing and malformed credentials with 401 and reads nothing", func(t *testing.T) {
+		t.Parallel()
 		auths := map[string]string{
 			"none":             "",
 			"empty bearer":     "Bearer ",
@@ -203,6 +209,7 @@ func secAuthLookups(st *secSweepStore, start int) int {
 // the secret scan, the dependency audit, the linter, and the workflow linter
 // each run, fail the job on a finding, and cannot be skipped by a flag.
 func TestSecurityCIGates(t *testing.T) {
+	t.Parallel()
 	root := secRepoRoot(t)
 
 	type workflow struct {
@@ -265,6 +272,7 @@ func TestSecurityCIGates(t *testing.T) {
 	}
 
 	t.Run("SEC-085 the secret scan runs on every push and pull request and fails on a finding", func(t *testing.T) {
+		t.Parallel()
 		const script = ".github/scripts/gitleaks.sh"
 		wf, raw := load(t, "secret-scan.yml")
 		assert.True(t, runsOnChange(wf))
@@ -289,6 +297,7 @@ func TestSecurityCIGates(t *testing.T) {
 	})
 
 	t.Run("SEC-085 the dependency audit runs govulncheck over every package", func(t *testing.T) {
+		t.Parallel()
 		wf, raw := load(t, "security.yml")
 		runsOnPullRequests(t, "security.yml")
 		assert.Contains(t, raw, "govulncheck ./...")
@@ -296,6 +305,7 @@ func TestSecurityCIGates(t *testing.T) {
 	})
 
 	t.Run("SEC-085 the linter runs golangci-lint with no soft failure", func(t *testing.T) {
+		t.Parallel()
 		wf, raw := load(t, "lint.yml")
 		runsOnPullRequests(t, "lint.yml")
 		assert.Contains(t, raw, "golangci/golangci-lint-action")
@@ -305,6 +315,7 @@ func TestSecurityCIGates(t *testing.T) {
 	})
 
 	t.Run("SEC-085 the workflow linter runs zizmor on pull requests", func(t *testing.T) {
+		t.Parallel()
 		wf, raw := load(t, "static.yml")
 		runsOnPullRequests(t, "static.yml")
 		assert.Contains(t, raw, "zizmorcore/zizmor-action")
@@ -312,6 +323,7 @@ func TestSecurityCIGates(t *testing.T) {
 	})
 
 	t.Run("SEC-085 the local hooks scan staged files and pushed commits for secrets", func(t *testing.T) {
+		t.Parallel()
 		raw, err := os.ReadFile(filepath.Join(root, "lefthook.yml"))
 		require.NoError(t, err)
 		text := string(raw)
@@ -328,6 +340,7 @@ var secScopeOpenRoutes = map[string]string{}
 // TestSecurityScopeSweep calls every route with an API key that holds a scope
 // no route asks for.
 func TestSecurityScopeSweep(t *testing.T) {
+	t.Parallel()
 	srv, st := newSecSweepServer(t)
 	st.GetAPIKeyByHashFunc = func(_ context.Context, _ string) (*domain.APIKey, error) {
 		return &domain.APIKey{ID: "key-scoped", ProjectID: secSweepOwner, Scopes: []string{"scope:that:no:route:asks:for"}}, nil
@@ -336,6 +349,7 @@ func TestSecurityScopeSweep(t *testing.T) {
 	bodies.projectValue = secSweepOwner
 
 	t.Run("SEC-082 a key without the needed scope is refused with 403 on every route that asks for one", func(t *testing.T) {
+		t.Parallel()
 		var open []string
 		forbidden := 0
 		for _, rt := range secSweepRoutes(t, srv) {
@@ -409,11 +423,13 @@ func secIntegerProperties(b *secSweepBodies, method, route string) []string {
 // TestSecurityIntegerBoundaries sets every numeric body field of every write
 // route to the values that break arithmetic.
 func TestSecurityIntegerBoundaries(t *testing.T) {
+	t.Parallel()
 	srv, st := newSecSweepServer(t)
 	bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
 	bodies.projectValue = secSweepOwner
 
 	t.Run("SEC-082 zero, negative, overflowing, and fractional numbers never cause a server error", func(t *testing.T) {
+		t.Parallel()
 		values := []string{"0", "-1", "2147483647", "2147483648", "9223372036854775807", "-9223372036854775808", "1e30", "-1e30", "0.5"}
 		sent := 0
 		for _, rt := range secSweepRoutes(t, srv) {

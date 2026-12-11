@@ -142,6 +142,8 @@ func TestBatchInsertOrder(t *testing.T) {
 }
 
 // Not parallel: it replaces the resolver of the whole package.
+//
+//nolint:paralleltest // Replaces the process name resolver, so nothing may run beside it.
 func TestEndpointValidationEndsWithTheRequest(t *testing.T) {
 	// A name server that has not answered. With one that answers at once, the
 	// answer and the end of the request race each other.
@@ -165,8 +167,6 @@ func TestEndpointValidationEndsWithTheRequest(t *testing.T) {
 	// Every other address a request registers is judged on the same context, and
 	// a lookup the request abandons refuses the address rather than admitting it.
 	t.Run("REST-395 no other registration outlives its request either", func(t *testing.T) {
-		t.Parallel()
-
 		const address = "https://example.com/hook"
 		srv := strictURLServer()
 		require.ErrorContains(t, srv.validateURL(ctx, address), "DNS lookup failed")

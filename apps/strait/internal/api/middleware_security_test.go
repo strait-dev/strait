@@ -12,11 +12,13 @@ import (
 )
 
 func TestSecurityHeaders_REST131(t *testing.T) {
+	t.Parallel()
 	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
 	t.Run("sets all security headers", func(t *testing.T) {
+		t.Parallel()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -40,6 +42,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 	})
 
 	t.Run("no HSTS on plain HTTP", func(t *testing.T) {
+		t.Parallel()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -48,6 +51,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 	})
 
 	t.Run("HSTS set on TLS", func(t *testing.T) {
+		t.Parallel()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		req.TLS = &tls.ConnectionState{}
 		rec := httptest.NewRecorder()
@@ -59,6 +63,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 	})
 
 	t.Run("no HSTS via X-Forwarded-Proto from untrusted peer", func(t *testing.T) {
+		t.Parallel()
 		// Regression guard: a spoofed X-Forwarded-Proto from an untrusted direct
 		// peer (no trusted proxies configured) must NOT induce HSTS.
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
@@ -69,6 +74,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 	})
 
 	t.Run("HSTS via X-Forwarded-Proto from trusted proxy", func(t *testing.T) {
+		t.Parallel()
 		_, cidr, err := net.ParseCIDR("192.0.2.0/24") // httptest RemoteAddr is 192.0.2.1
 		require.NoError(t, err)
 		srv := &Server{trustedProxies: []net.IPNet{*cidr}}
@@ -84,6 +90,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 }
 
 func TestSecurityHeaders_StripsServerHeader_REST132(t *testing.T) {
+	t.Parallel()
 	// Simulate a reverse proxy that sets a Server header.
 	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Server", "Fly/58128dbb4 (2026-03-25)")
@@ -98,6 +105,7 @@ func TestSecurityHeaders_StripsServerHeader_REST132(t *testing.T) {
 }
 
 func TestSecurityHeaders_StripsServerHeaderOnImplicitWrite(t *testing.T) {
+	t.Parallel()
 	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Server", "Fly/58128dbb4 (2026-03-25)")
 		_, _ = w.Write([]byte("ok"))
@@ -111,6 +119,7 @@ func TestSecurityHeaders_StripsServerHeaderOnImplicitWrite(t *testing.T) {
 }
 
 func TestSecurityHeaders_StripsServerHeaderOnFlush(t *testing.T) {
+	t.Parallel()
 	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Server", "Fly/58128dbb4 (2026-03-25)")
 		flusher, ok := w.(http.Flusher)
@@ -130,6 +139,7 @@ func TestSecurityHeaders_StripsServerHeaderOnFlush(t *testing.T) {
 }
 
 func TestRequestIsHTTPS(t *testing.T) {
+	t.Parallel()
 	_, trustedCIDR, err := net.ParseCIDR("192.0.2.0/24") // httptest RemoteAddr is 192.0.2.1
 	require.NoError(t, err)
 	noProxy := &Server{}
@@ -167,6 +177,7 @@ func TestRequestIsHTTPS(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t,
 				tt.want, tt.srv.requestIsHTTPS(tt.req))
 		})
