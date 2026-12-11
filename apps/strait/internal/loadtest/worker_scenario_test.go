@@ -32,6 +32,26 @@ import (
 
 // Minimal in-memory gRPC server for smoke tests.
 
+// streamResultWait bounds how long a stream waits for the results of the tasks
+// it sent before it closes.
+const streamResultWait = 5 * time.Second
+
+// awaitResults waits for want results on results, for the end of ctx, or for
+// streamResultWait, whichever comes first.
+func awaitResults(ctx context.Context, results <-chan struct{}, want int) {
+	timeout := time.NewTimer(streamResultWait)
+	defer timeout.Stop()
+	for range want {
+		select {
+		case <-results:
+		case <-ctx.Done():
+			return
+		case <-timeout.C:
+			return
+		}
+	}
+}
+
 // echoWorkerServer implements workerv1.WorkerServiceServer.
 // It accepts a connection, sends all remaining synthetic TaskAssignments in
 // batches, collects TaskResults, and closes the stream when the shared quota
@@ -92,7 +112,10 @@ func (s *echoWorkerServer) StreamTasks(stream workerv1.WorkerService_StreamTasks
 	for {
 		n := s.totalDispatched.Add(1)
 		if int(n) > s.totalToDispatch {
-			// Quota exhausted; return nil to close the stream gracefully so workers exit.
+			// Quota exhausted. Closing the stream at once could cut off tasks
+			// still on their way to the worker, so the stream closes once each
+			// task sent on it has a result, or after a bound.
+			awaitResults(ctx, resultCount, localSent)
 			return nil
 		}
 		runID := testutil.ID(fmt.Sprintf("run-%d", n))
