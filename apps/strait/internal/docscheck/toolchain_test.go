@@ -132,7 +132,7 @@ func TestTOOL055_GoIsTheLatestRelease(t *testing.T) {
 
 		latest := ""
 		for _, v := range toolchain[0].Versions {
-			if m := stable.FindStringSubmatch(v); m != nil && version.Compare("go"+m[1], "go"+latest) > 0 {
+			if m := stable.FindStringSubmatch(v); len(m) > 0 && version.Compare("go"+m[1], "go"+latest) > 0 {
 				latest = m[1]
 			}
 		}
@@ -146,7 +146,7 @@ var majorSuffixRE = regexp.MustCompile(`^(.*?)(/v|\.v)(\d+)$`)
 // nextMajor is the module path the major release after path would have.
 func nextMajor(path string) string {
 	m := majorSuffixRE.FindStringSubmatch(path)
-	if m == nil || (m[2] == ".v" && !strings.HasPrefix(path, "gopkg.in/")) {
+	if len(m) == 0 || (m[2] == ".v" && !strings.HasPrefix(path, "gopkg.in/")) {
 		return path + "/v2"
 	}
 	major, err := strconv.Atoi(m[3])

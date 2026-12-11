@@ -25,8 +25,8 @@ import (
 	"strait/internal/httputil"
 )
 
-func newTestChannel(url, secret string) *domain.NotificationChannel {
-	cfg, _ := json.Marshal(webhookConfig{URL: url, Secret: secret})
+func newTestChannel(target, secret string) *domain.NotificationChannel {
+	cfg, _ := json.Marshal(webhookConfig{URL: target, Secret: secret})
 	return &domain.NotificationChannel{
 		ID:          "ch-1",
 		ChannelType: "webhook",

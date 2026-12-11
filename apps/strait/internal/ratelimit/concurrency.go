@@ -61,7 +61,7 @@ func (r *RedisConcurrencyLimiter) Acquire(ctx context.Context, key string, maxCo
 	return "", false, nil
 }
 
-func (r *RedisConcurrencyLimiter) Release(ctx context.Context, key string, token string) error {
+func (r *RedisConcurrencyLimiter) Release(ctx context.Context, key, token string) error {
 	if !r.enabled || r.client == nil {
 		return nil
 	}

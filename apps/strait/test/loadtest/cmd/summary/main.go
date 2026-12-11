@@ -93,7 +93,7 @@ func main() {
 
 type writeFileFunc func(string, []byte, os.FileMode) error
 
-func exitCode(args []string, stdout io.Writer, stderr io.Writer, writeFile writeFileFunc) int {
+func exitCode(args []string, stdout, stderr io.Writer, writeFile writeFileFunc) int {
 	flags := flag.NewFlagSet("summary", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	inputFile := flags.String("input", "", "path to go test -json output (jsonl)")

@@ -112,7 +112,7 @@ func emailMessageForEvent(to []string, from, deliveryID, eventType string, paylo
 				anomaly,
 				safeStr(data, "severity"),
 				safeStr(data, "project_id"),
-				data["is_top_contributor"] == true,
+				data["is_top_contributor"] == true, //nolint:revive // the value is an any; only a bool true counts
 			)
 			return msg
 		}

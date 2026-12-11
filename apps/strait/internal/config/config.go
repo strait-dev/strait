@@ -893,7 +893,7 @@ const (
 	fromAddress = fromLabel + `(?:\.` + fromLabel + `)*@` + fromLabel + `(?:\.` + fromLabel + `)+`
 )
 
-var fromPattern = regexp.MustCompile("^(?:" + fromAddress + "|" + fromName + "<" + fromAddress + ">)$")
+var fromPattern = regexp.MustCompile("^(?:" + fromAddress + "|" + fromName + "<" + fromAddress + ">)$") //nolint:gocritic // the ranges are the printable ASCII the From header allows
 
 // isFromAddress reports whether from, already trimmed, is a usable from address.
 func isFromAddress(from string) bool {

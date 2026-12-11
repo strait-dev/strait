@@ -124,14 +124,14 @@ func TestWorker_PanicRecovery(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()
-	store := &panicNotificationStore{called: make(chan struct{})}
-	w := NewWorker(store, &http.Client{}, httputil.Strict())
+	st := &panicNotificationStore{called: make(chan struct{})}
+	w := NewWorker(st, &http.Client{}, httputil.Strict())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	w.Start(ctx)
 
 	select {
-	case <-store.called:
+	case <-st.called:
 	case <-time.After(2 * time.Second):
 		require.FailNow(t, "ClaimPendingNotificationDeliveries was never called")
 	}

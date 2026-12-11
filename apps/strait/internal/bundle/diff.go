@@ -16,7 +16,7 @@ type ExistingSubscription struct {
 // a list of actions to take during import. It knows no existing webhook
 // subscription, so each subscription in the bundle is a CREATE; use
 // ComputeDiffWithSubscriptions to match them.
-func ComputeDiff(bundle *Bundle, existingJobSlugs map[string]bool, existingWorkflowSlugs map[string]bool, existingEnvSlugs map[string]bool) []DiffEntry {
+func ComputeDiff(bundle *Bundle, existingJobSlugs, existingWorkflowSlugs, existingEnvSlugs map[string]bool) []DiffEntry {
 	return ComputeDiffWithSubscriptions(bundle, existingJobSlugs, existingWorkflowSlugs, existingEnvSlugs, nil)
 }
 
@@ -26,7 +26,7 @@ func ComputeDiff(bundle *Bundle, existingJobSlugs map[string]bool, existingWorkf
 // subscription. URLs are compared after redaction, so an exported URL with
 // redacted query values matches the stored URL it came from. The diff entry
 // names the redacted URL.
-func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs map[string]bool, existingWorkflowSlugs map[string]bool, existingEnvSlugs map[string]bool, existingSubs []ExistingSubscription) []DiffEntry {
+func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWorkflowSlugs, existingEnvSlugs map[string]bool, existingSubs []ExistingSubscription) []DiffEntry {
 	resourceCount := len(bundle.Resources.Environments) +
 		len(bundle.Resources.Jobs) +
 		len(bundle.Resources.Workflows) +

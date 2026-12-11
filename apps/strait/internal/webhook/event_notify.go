@@ -735,11 +735,11 @@ func groupByURL(deliveries []domain.WebhookDelivery) map[string][]domain.Webhook
 // breakerKey composes a tenant-scoped key for circuit-breaker / batching
 // lookups. Callers that lack an org ID should pass a project-scoped fallback
 // rather than collapsing unrelated tenants into one URL-only bucket.
-func breakerKey(tenantScope, url string) string {
+func breakerKey(tenantScope, target string) string {
 	if tenantScope == "" {
-		return url
+		return target
 	}
-	return tenantScope + "|" + url
+	return tenantScope + "|" + target
 }
 
 func deliveryTenantScope(delivery domain.WebhookDelivery) string {

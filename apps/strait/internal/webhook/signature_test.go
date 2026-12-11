@@ -315,7 +315,7 @@ func BenchmarkComputeHMACSHA256(b *testing.B) {
 
 	for range b.N {
 		sig := ComputeHMACSHA256(secret, body)
-		if len(sig) == 0 {
+		if sig == "" {
 			b.Fatal("ComputeHMACSHA256() returned empty signature")
 		}
 	}
@@ -331,7 +331,7 @@ func BenchmarkComputeTimestampedHMACSHA256(b *testing.B) {
 
 	for range b.N {
 		sig := ComputeTimestampedHMACSHA256(secret, ts, body)
-		if len(sig) == 0 {
+		if sig == "" {
 			b.Fatal("ComputeTimestampedHMACSHA256() returned empty signature")
 		}
 	}

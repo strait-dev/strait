@@ -155,11 +155,11 @@ func connectPool(
 
 	const maxRetries = 5
 	var (
-		pool *pgxpool.Pool
-		err  error
+		dbPool *pgxpool.Pool
+		err    error
 	)
 	for attempt := range maxRetries {
-		pool, err = pgxpool.NewWithConfig(ctx, poolConfig)
+		dbPool, err = pgxpool.NewWithConfig(ctx, poolConfig)
 		if err != nil {
 			slog.Warn("failed to connect to postgres, retrying",
 				"attempt", attempt+1,
@@ -172,8 +172,8 @@ func connectPool(
 			continue
 		}
 
-		if err := pool.Ping(ctx); err != nil {
-			pool.Close()
+		if err := dbPool.Ping(ctx); err != nil {
+			dbPool.Close()
 			slog.Warn("failed to ping postgres, retrying",
 				"attempt", attempt+1,
 				"max_retries", maxRetries,
@@ -185,7 +185,7 @@ func connectPool(
 			continue
 		}
 
-		if err := store.CheckPoolTimeouts(ctx, pool, cfg); err != nil {
+		if err := store.CheckPoolTimeouts(ctx, dbPool, cfg); err != nil {
 			slog.Warn("database timeouts are not applied to pooled connections", "error", err,
 				"pgbouncer_mode", cfg.DBPgBouncerMode)
 		}
@@ -198,7 +198,7 @@ func connectPool(
 			"max_conn_idle_time", cfg.DBMaxConnIdleTime,
 			"health_check_period", cfg.DBHealthCheckPeriod,
 		)
-		return pool, nil
+		return dbPool, nil
 	}
 
 	return nil, fmt.Errorf("connect to postgres: failed after %d retries: %w", maxRetries, err)
@@ -236,16 +236,16 @@ func newProjectPurger(ctx context.Context, cfg *config.Config, queries *store.Qu
 	purgeCfg.DatabaseURL = cfg.DatabasePurgeURL
 	purgeCfg.DBMaxConns = purgePoolConns
 	purgeCfg.DBMinConns = 0
-	pool, err := connectDatabase(ctx, &purgeCfg)
+	dbPool, err := connectDatabase(ctx, &purgeCfg)
 	if err != nil {
 		return projects.Purger{}, nil, fmt.Errorf("connect with DATABASE_PURGE_URL: %w", err)
 	}
-	records := store.New(pool)
+	records := store.New(dbPool)
 	if err := setQueryKeys(records, cfg); err != nil {
-		pool.Close()
+		dbPool.Close()
 		return projects.Purger{}, nil, err
 	}
-	return purger.WithRecordStore(records), pool.Close, nil
+	return purger.WithRecordStore(records), dbPool.Close, nil
 }
 
 // connectProbeDatabase opens the one connection the database health check runs
@@ -255,11 +255,11 @@ func connectProbeDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Poo
 	probeCfg := *cfg
 	probeCfg.DBMaxConns = 1
 	probeCfg.DBMinConns = 1
-	pool, err := connectDatabase(ctx, &probeCfg)
+	dbPool, err := connectDatabase(ctx, &probeCfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect the health probe: %w", err)
 	}
-	return pool, nil
+	return dbPool, nil
 }
 
 // connectRedis creates and verifies the required Redis client for pub/sub.
@@ -587,11 +587,11 @@ type pgxPoolStatter struct {
 
 var _ api.PoolBackpressureSnapshotter = pgxPoolStatter{}
 
-func poolStatterFromPgxPool(pool *pgxpool.Pool) api.PoolStatter {
-	if pool == nil {
+func poolStatterFromPgxPool(dbPool *pgxpool.Pool) api.PoolStatter {
+	if dbPool == nil {
 		return nil
 	}
-	return pgxPoolStatter{pool: pool}
+	return pgxPoolStatter{pool: dbPool}
 }
 
 func (s pgxPoolStatter) AcquiredConns() int32 {
@@ -1014,14 +1014,14 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 
 	p := worker.NewPool(poolConcurrency, poolOpts...)
 	notifier := queue.NewQueueNotifier(listenURL(cfg), slog.Default())
-	wake := notifier.Wake()
+	wakeCh := notifier.Wake()
 	g.Go(func(ctx context.Context) error {
 		notifier.Run(ctx)
 		return nil
 	})
 	slog.Info("worker queue listen/notify enabled", "channel", queue.QueueWakeChannel)
 
-	execCfg := buildExecutorConfig(deps, p, wake, notifier, adaptive)
+	execCfg := buildExecutorConfig(deps, p, wakeCh, notifier, adaptive)
 	execCfg.WorkerQueuesOnly = workerQueuesOnly
 
 	exec := worker.NewExecutor(execCfg)
@@ -1106,18 +1106,18 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	if deps.encryptor != nil {
 		schedOpts = append(schedOpts, scheduler.WithRotationSecretDecryptor(deps.encryptor))
 	}
-	schedOpts = append(schedOpts, scheduler.WithSentryRuntime(cfg.Mode, cfg.DefaultRegion, version))
-	schedOpts = append(schedOpts, scheduler.WithRecordRetention(
-		record.NewRetention(queries, queries, cfg.AuditRetentionDefaultDays)))
+	schedOpts = append(schedOpts,
+		scheduler.WithSentryRuntime(cfg.Mode, cfg.DefaultRegion, version),
+		scheduler.WithRecordRetention(record.NewRetention(queries, queries, cfg.AuditRetentionDefaultDays)))
 	purger, closePurger, err := newProjectPurger(ctx, cfg, queries)
 	if err != nil {
 		return err
 	}
 	// Deferred past sched.Stop, so a purge in flight keeps its connection.
 	defer closePurger()
-	schedOpts = append(schedOpts, scheduler.WithRetention(newRetention(deps, purger)))
-	schedOpts = append(schedOpts, scheduler.WithTimers(
-		workflow.NewTimerDriver(queries, deps.stepCallback, listenURL(cfg), slog.Default())))
+	schedOpts = append(schedOpts,
+		scheduler.WithRetention(newRetention(deps, purger)),
+		scheduler.WithTimers(workflow.NewTimerDriver(queries, deps.stepCallback, listenURL(cfg), slog.Default())))
 
 	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback)
 	schedOpts = append(schedOpts, scheduler.WithChainRelay(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{
@@ -1368,7 +1368,7 @@ func appendBackpressureSampler(opts []scheduler.SchedulerOption, deps workerRunt
 func buildExecutorConfig(
 	deps workerRuntimeDeps,
 	p *worker.Pool,
-	wake <-chan struct{},
+	wakeCh <-chan struct{},
 	notifier queue.DegradedNotifier,
 	adaptive *worker.AdaptiveConcurrency,
 ) worker.ExecutorConfig {
@@ -1383,7 +1383,7 @@ func buildExecutorConfig(
 	execCfg := worker.ExecutorConfig{
 		Pool:                    p,
 		Queue:                   deps.dispatch.queue,
-		Wake:                    wake,
+		Wake:                    wakeCh,
 		Degraded:                notifier,
 		ConcurrencyLimit:        adaptive,
 		Store:                   deps.dispatch.queries,

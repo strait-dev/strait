@@ -206,7 +206,7 @@ func TestNewSubscription_NilCancel(t *testing.T) {
 	// NewSubscription with a cancel func that does nothing should be safe.
 	ch := make(chan []byte)
 	sub := NewSubscription(ch, func() {})
-	assert.Equal(t, (<-chan []byte)(ch), sub.Ch)
+	assert.Equal(t, (<-chan []byte)(ch), sub.Ch) //nolint:gocritic // the parentheses make the conversion
 
 	// Close should not panic.
 	sub.Close()

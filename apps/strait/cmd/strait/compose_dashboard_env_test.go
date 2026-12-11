@@ -231,7 +231,7 @@ var processEnvRead = regexp.MustCompile(`process\.env(?:\.|\[["'])([A-Z][A-Z0-9_
 func dashboardReads(t *testing.T) []string {
 	t.Helper()
 	const app = "../../../app"
-	files := []string{filepath.Join(app, "instrument.server.ts"), filepath.Join(app, "scripts/migrate-image.ts")}
+	files := []string{filepath.Join(app, "instrument.server.ts"), filepath.Join(app, "scripts", "migrate-image.ts")}
 	require.NoError(t, filepath.WalkDir(filepath.Join(app, "src"), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err

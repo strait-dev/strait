@@ -210,15 +210,15 @@ func workerArea(name, title string, count int) area {
 				}
 			}
 			began := time.Now()
-			pool, err := startWorkers(ctx, c.grpcAddr, keys, count)
+			workers, err := startWorkers(ctx, c.grpcAddr, keys, count)
 			if err != nil {
 				return nil, fmt.Errorf("connect %d streams: %w", count, err)
 			}
-			c.cleanup = append(c.cleanup, pool.close)
+			c.cleanup = append(c.cleanup, workers.close)
 			c.values["connect_secs"] = time.Since(began).Seconds()
-			c.values["streams"] = float64(pool.open.Load())
+			c.values["streams"] = float64(workers.open.Load())
 			c.e.client.spreadAddresses(false)
-			return c.jobLoadSeen(targets, pool), nil
+			return c.jobLoadSeen(targets, workers), nil
 		},
 	}
 }

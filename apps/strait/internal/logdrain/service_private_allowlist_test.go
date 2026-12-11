@@ -17,7 +17,7 @@ import (
 
 // privateDrainServer is a collector on loopback, the private destination every
 // test below tries to reach. hits counts the requests that arrived.
-func privateDrainServer(t *testing.T) (endpoint string, port string, hits *atomic.Int32) {
+func privateDrainServer(t *testing.T) (endpoint, port string, hits *atomic.Int32) {
 	t.Helper()
 	hits = &atomic.Int32{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

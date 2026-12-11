@@ -65,7 +65,11 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	e.total.Add(1)
 	now := e.inflight.Add(1)
 	defer e.inflight.Add(-1)
-	for peak := e.peak.Load(); now > peak && !e.peak.CompareAndSwap(peak, now); peak = e.peak.Load() {
+	for {
+		peak := e.peak.Load()
+		if now <= peak || e.peak.CompareAndSwap(peak, now) {
+			break
+		}
 	}
 
 	delay, tag := parsePath(r.URL.Path)

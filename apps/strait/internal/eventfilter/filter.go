@@ -27,7 +27,7 @@ type FilterExpr struct {
 // Eval evaluates a filter expression against a JSON payload.
 // Returns true when all conditions pass (AND semantics).
 // Empty/nil filter expression matches everything.
-func Eval(filterExpr json.RawMessage, payload json.RawMessage) (bool, error) {
+func Eval(filterExpr, payload json.RawMessage) (bool, error) {
 	if len(filterExpr) == 0 || string(filterExpr) == "null" {
 		return true, nil
 	}

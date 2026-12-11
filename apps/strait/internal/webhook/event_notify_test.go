@@ -150,7 +150,7 @@ func TestProcessBatch_ConcurrentDelivery(t *testing.T) {
 			Attempts:    0,
 			MaxAttempts: 5,
 			NextRetryAt: &now,
-			LastError:   fmt.Sprintf(`{"delivery_id":"%s"}`, id),
+			LastError:   fmt.Sprintf(`{"delivery_id":%q}`, id),
 		}
 		require.NoError(t, ms.CreateWebhookDelivery(context.Background(), delivery))
 	}
@@ -362,7 +362,7 @@ func TestDeliveryWorker_Shutdown_WaitsForBatch(t *testing.T) {
 	}
 }
 
-func (m *mockDeliveryStore) UpdateEventTriggerNotifyStatus(_ context.Context, _ string, status string) error {
+func (m *mockDeliveryStore) UpdateEventTriggerNotifyStatus(_ context.Context, _, status string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.notifyStatus = status
@@ -394,12 +394,12 @@ func (m *mockDeliveryStore) getDeliveries() []*domain.WebhookDelivery {
 
 // seedWaitDelivery puts the notification of an event wait in the store, as the
 // outbox relay writes it.
-func seedWaitDelivery(t *testing.T, ms *mockDeliveryStore, triggerID, eventKey, url string) {
+func seedWaitDelivery(t *testing.T, ms *mockDeliveryStore, triggerID, eventKey, target string) {
 	t.Helper()
 	now := time.Now()
 	require.NoError(t, ms.CreateWebhookDelivery(context.Background(), &domain.WebhookDelivery{
 		EventTriggerID: triggerID,
-		WebhookURL:     url,
+		WebhookURL:     target,
 		RetryPolicy:    domain.WebhookRetryPolicyExponential,
 		Status:         domain.WebhookStatusPending,
 		MaxAttempts:    5,
@@ -918,7 +918,7 @@ func BenchmarkComputeReplayKey(b *testing.B) {
 
 	for range b.N {
 		key := ComputeReplayKey(secret, deliveryID)
-		if len(key) == 0 {
+		if key == "" {
 			b.Fatal("ComputeReplayKey() returned empty key")
 		}
 	}
@@ -933,7 +933,7 @@ func BenchmarkComputeIdempotencyKey(b *testing.B) {
 
 	for range b.N {
 		key := ComputeIdempotencyKey(secret, deliveryID, 2)
-		if len(key) == 0 {
+		if key == "" {
 			b.Fatal("ComputeIdempotencyKey() returned empty key")
 		}
 	}
@@ -2957,7 +2957,7 @@ func TestProcessBatch_BatchByURL_AllDifferentURLs(t *testing.T) {
 			requestCount.Add(1)
 			w.WriteHeader(http.StatusOK)
 		}))
-		defer servers[i].Close()
+		t.Cleanup(servers[i].Close)
 	}
 
 	ms := &mockDeliveryStore{}
@@ -3044,10 +3044,10 @@ func TestProcessBatch_BatchByURL_LargeNumberOfURLs(t *testing.T) {
 
 	// 50 URLs, 2 deliveries each = 100 total.
 	for i := range 50 {
-		url := fmt.Sprintf("%s/endpoint-%d", ts.URL, i)
+		target := fmt.Sprintf("%s/endpoint-%d", ts.URL, i)
 		for j := range 2 {
 			d := &domain.WebhookDelivery{
-				ID: fmt.Sprintf("stress-%d-%d", i, j), WebhookURL: url,
+				ID: fmt.Sprintf("stress-%d-%d", i, j), WebhookURL: target,
 				Status: domain.WebhookStatusPending, MaxAttempts: 5, NextRetryAt: &now,
 				LastError: fmt.Sprintf(`{"i":%d,"j":%d}`, i, j),
 			}
@@ -3969,11 +3969,11 @@ func TestAttemptDelivery_WithSubscriptionID_DecryptsSecretBeforeSigning(t *testi
 func TestBreakerKey_PerTenantScoping(t *testing.T) {
 	t.Parallel()
 
-	url := "https://hooks.example.com/in"
-	require.NotEqual(t, breakerKey("orgB", url), breakerKey("orgA",
-		url))
+	target := "https://hooks.example.com/in"
+	require.NotEqual(t, breakerKey("orgB", target), breakerKey("orgA",
+		target))
 	require.Equal(t,
-		url, breakerKey("", url),
+		target, breakerKey("", target),
 	)
 }
 
@@ -3984,9 +3984,9 @@ func TestBreakerKey_PerTenantScoping(t *testing.T) {
 func TestBreakerKey_EmptyOrgFallsBackToProject(t *testing.T) {
 	t.Parallel()
 
-	url := "https://hooks.example.com/in"
-	a := domain.WebhookDelivery{ProjectID: "proj-a", WebhookURL: url}
-	b := domain.WebhookDelivery{ProjectID: "proj-b", WebhookURL: url}
+	target := "https://hooks.example.com/in"
+	a := domain.WebhookDelivery{ProjectID: "proj-a", WebhookURL: target}
+	b := domain.WebhookDelivery{ProjectID: "proj-b", WebhookURL: target}
 
 	// Individual path.
 	require.NotEqual(t,
@@ -3998,21 +3998,21 @@ func TestBreakerKey_EmptyOrgFallsBackToProject(t *testing.T) {
 	// Batch path: a batch is homogeneous per groupByURL, so each batch's scope
 	// reflects its project.
 	require.NotEqual(t,
-		breakerKey(batchTenantScope([]domain.WebhookDelivery{a}), url),
-		breakerKey(batchTenantScope([]domain.WebhookDelivery{b}), url),
+		breakerKey(batchTenantScope([]domain.WebhookDelivery{a}), target),
+		breakerKey(batchTenantScope([]domain.WebhookDelivery{b}), target),
 	)
 
 	// The batch and individual paths must agree for the same tenant so the
 	// breaker state is shared, not split.
 	require.Equal(t,
-		breakerKey(deliveryTenantScope(a), url),
-		breakerKey(batchTenantScope([]domain.WebhookDelivery{a}), url),
+		breakerKey(deliveryTenantScope(a), target),
+		breakerKey(batchTenantScope([]domain.WebhookDelivery{a}), target),
 	)
 
 	orgScoped := domain.WebhookDelivery{
 		OrgID:      "org-1",
 		ProjectID:  "project-1",
-		WebhookURL: url,
+		WebhookURL: target,
 	}
 	require.Equal(t, "org:org-1", deliveryTenantScope(orgScoped))
 	require.Equal(t, "org:org-1", batchTenantScope([]domain.WebhookDelivery{orgScoped}))

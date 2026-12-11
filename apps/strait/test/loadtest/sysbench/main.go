@@ -92,7 +92,7 @@ func main() {
 	sc := scale{Duration: *durScale, Rate: *rateScale, Size: *sizeScale, Env: overrides}
 	if *capacity {
 		if err := runCapacity(ctx, bins, *areasFlag, *configs, *out, sc, capacityPlan{Rounds: *rounds, Single: parseSet(*singleRound), Resume: *resume}); err != nil {
-			log.Fatal(err)
+			log.Fatal(err) //nolint:gocritic // the process is exiting; nothing is left for stop to release
 		}
 		return
 	}

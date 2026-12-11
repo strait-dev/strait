@@ -230,8 +230,8 @@ func appendBusJSONString(out []byte, value string) []byte {
 }
 
 const (
-	busRetryMin = 100 * time.Millisecond
-	busRetryMax = 5 * time.Second
+	busRetryFloor   = 100 * time.Millisecond
+	busRetryCeiling = 5 * time.Second
 )
 
 // Run applies the invalidations of other nodes until ctx ends. It subscribes
@@ -242,7 +242,7 @@ func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 		<-ctx.Done()
 		return nil
 	}
-	delay := busRetryMin
+	delay := busRetryFloor
 	failing := false
 	for ctx.Err() == nil {
 		sub, err := b.publisher.Subscribe(ctx, b.channel)
@@ -266,15 +266,15 @@ func (b *Bus) Run(ctx context.Context, registry *Registry) error {
 			started := time.Now()
 			b.consume(ctx, sub, registry)
 			sub.Close()
-			if time.Since(started) > busRetryMax {
-				delay = busRetryMin
+			if time.Since(started) > busRetryCeiling {
+				delay = busRetryFloor
 			}
 		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(delay):
 		}
-		delay = min(2*delay, busRetryMax)
+		delay = min(2*delay, busRetryCeiling)
 	}
 	return nil
 }

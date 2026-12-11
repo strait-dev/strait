@@ -45,7 +45,8 @@ func SetupTestRedis(ctx context.Context) (*TestRedis, error) {
 }
 
 func SetupSharedTestRedis(ctx context.Context, namespace string) (*TestRedis, error) {
-	defer testTiming("SetupSharedTestRedis " + namespace)()
+	logTiming := testTiming("SetupSharedTestRedis " + namespace)
+	defer logTiming()
 
 	shared, err := getSharedRedis(ctx)
 	if err != nil {
@@ -80,7 +81,8 @@ func SetupSharedTestRedis(ctx context.Context, namespace string) (*TestRedis, er
 }
 
 func SetupFreshTestRedis(ctx context.Context) (*TestRedis, error) {
-	defer testTiming("SetupFreshTestRedis")()
+	logTiming := testTiming("SetupFreshTestRedis")
+	defer logTiming()
 
 	container, err := tcredis.Run(ctx, RedisImage,
 		testcontainers.WithWaitStrategy(
@@ -169,10 +171,9 @@ func waitForRedisReady(ctx context.Context, client *redis.Client) error {
 	deadline := time.Now().Add(60 * time.Second)
 	var lastErr error
 	for {
-		if err := client.Ping(ctx).Err(); err == nil {
+		lastErr = client.Ping(ctx).Err()
+		if lastErr == nil {
 			return nil
-		} else {
-			lastErr = err
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("ping redis: %w", lastErr)

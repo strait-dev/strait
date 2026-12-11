@@ -100,7 +100,7 @@ func writeTree(t *testing.T, files map[string]string) string {
 // lint runs golangci-lint with the repository's configuration on a fixture tree
 // and returns its output and whether it reported nothing. The test is skipped
 // when golangci-lint is not installed; the lint workflow has it.
-func lint(t *testing.T, root string, linters string) (string, bool) {
+func lint(t *testing.T, root, linters string) (string, bool) {
 	t.Helper()
 	bin, err := exec.LookPath("golangci-lint")
 	if err != nil {

@@ -355,7 +355,10 @@ func TestObserveSIEMBreakerState_RecordsValue(t *testing.T) {
 	found := false
 	for _, sm := range rm.ScopeMetrics {
 		for _, met := range sm.Metrics {
-			if met.Name == "test.siem.breaker.state" {
+			if met.Name != "test.siem.breaker.state" {
+				continue
+			}
+			{
 				g, ok := met.Data.(metricdata.Gauge[int64])
 				require.True(t, ok)
 				require.NotEmpty(t,

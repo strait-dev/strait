@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -160,7 +161,8 @@ func (f *authFallback) makeRoomLocked(now time.Time) {
 			if victim == "" || e.windowEnds.Before(victimEnds) {
 				victim, victimEnds = k, e.windowEnds
 			}
-			if sampled++; sampled >= authFallbackEvictSample {
+			sampled++
+			if sampled >= authFallbackEvictSample {
 				break
 			}
 		}
@@ -213,7 +215,7 @@ func (f *authFallback) mergeableEntries(limit int) []mergeItem {
 			break
 		}
 	}
-	items := append(blocked, counted...)
+	items := slices.Concat(blocked, counted)
 	if len(items) > limit {
 		items = items[:limit]
 	}

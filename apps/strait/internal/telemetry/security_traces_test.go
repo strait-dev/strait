@@ -192,7 +192,8 @@ func TestSecuritySpanAttributes(t *testing.T) {
 
 		sort.Strings(keys)
 		for _, entry := range keys {
-			key := entry[:strings.Index(entry, " (")]
+			key, _, found := strings.Cut(entry, " (")
+			require.True(t, found, entry)
 			if _, ok := secTracesSpanKeyAllowed[key]; ok {
 				continue
 			}

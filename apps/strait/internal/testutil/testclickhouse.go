@@ -28,7 +28,8 @@ type TestClickHouse struct {
 
 // SetupTestClickHouse starts a server. The caller terminates it.
 func SetupTestClickHouse(ctx context.Context) (*TestClickHouse, error) {
-	defer testTiming("SetupTestClickHouse")()
+	logTiming := testTiming("SetupTestClickHouse")
+	defer logTiming()
 
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		Image:        testClickHouseImage,

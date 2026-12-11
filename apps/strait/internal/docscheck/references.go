@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Index holds the names a document may refer to: what the Go code under one
@@ -212,7 +213,7 @@ func typeName(expr ast.Expr) string {
 	}
 }
 
-var majorSuffix = regexp.MustCompile(`^v[0-9]+$`)
+var majorSuffix = regexp.MustCompile(`^v\d+$`)
 
 // importNames returns the names a file's imports go by.
 func importNames(file *ast.File) map[string]bool {
@@ -285,14 +286,14 @@ func (idx *Index) CheckSymbols(content string) []string {
 	for _, m := range codeSpan.FindAllStringSubmatch(prose(content), -1) {
 		span := m[1]
 		parts := symbolSpan.FindStringSubmatch(span)
-		if parts == nil || !namesGo(parts[1]) || idx.outside[parts[1]] {
+		if len(parts) == 0 || !namesGo(parts[1]) || idx.outside[parts[1]] {
 			continue
 		}
 		chain, wildcard := parts[1], parts[2] == "*"
 		if wildcard && idx.hasPrefix(chain) || !wildcard && idx.has(chain) {
 			continue
 		}
-		if msg := fmt.Sprintf("names `%s`, which is not in the code", span); !slices.Contains(problems, msg) {
+		if msg := fmt.Sprintf("names %#q, which is not in the code", span); !slices.Contains(problems, msg) {
 			problems = append(problems, msg)
 		}
 	}
@@ -320,7 +321,7 @@ func (idx *Index) has(chain string) bool {
 	// A package or an exported type that lacks the member is a stale
 	// reference. A lower case head is a variable, so only the members it
 	// selects can be checked.
-	if _, isPackage := idx.packages[head]; isPackage || isType && unicode.IsUpper([]rune(head)[0]) {
+	if _, isPackage := idx.packages[head]; isPackage || isType && startsUpper(head) {
 		return false
 	}
 	return idx.allKnown(rest)
@@ -428,4 +429,9 @@ func hasAnchor(content, anchor string) bool {
 		}
 	}
 	return false
+}
+
+func startsUpper(name string) bool {
+	first, _ := utf8.DecodeRuneInString(name)
+	return unicode.IsUpper(first)
 }

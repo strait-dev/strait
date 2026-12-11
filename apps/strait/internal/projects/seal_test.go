@@ -598,7 +598,11 @@ func TestSealerOpenAll(t *testing.T) {
 			unwrap: func(ctx context.Context, _ crypto.KeyScope, w crypto.WrappedKey) (crypto.Secret, error) {
 				running := inFlight.Add(1)
 				defer inFlight.Add(-1)
-				for seen := most.Load(); running > seen && !most.CompareAndSwap(seen, running); seen = most.Load() {
+				for {
+					seen := most.Load()
+					if running <= seen || most.CompareAndSwap(seen, running) {
+						break
+					}
 				}
 				if bytes.Equal(w.Blob, broken) {
 					time.Sleep(20 * time.Millisecond)

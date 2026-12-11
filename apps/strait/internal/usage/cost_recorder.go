@@ -73,15 +73,15 @@ type RunCostRecorder struct {
 	retryMaxDelay     time.Duration
 }
 
-// NewRunCostRecorder creates a recorder. store must not be nil.
+// NewRunCostRecorder creates a recorder. st must not be nil.
 // rdb may be nil; when nil the idempotency guard is skipped (callers without
 // Redis should ensure they only call Record* once per runID themselves).
-func NewRunCostRecorder(store CostStore, rdb redis.Cmdable, logger *slog.Logger) *RunCostRecorder {
+func NewRunCostRecorder(st CostStore, rdb redis.Cmdable, logger *slog.Logger) *RunCostRecorder {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &RunCostRecorder{
-		store:  store,
+		store:  st,
 		rdb:    rdb,
 		logger: logger,
 
@@ -307,8 +307,8 @@ func (r *RunCostRecorder) recordUsageWithRetry(ctx context.Context, rec *CostRec
 }
 
 func (r *RunCostRecorder) recordUsageOnce(ctx context.Context, rec *CostRecord, idempotencyKey, executionMode string) (bool, error) {
-	if store, ok := r.store.(durableCostStore); ok && idempotencyKey != "" {
-		return store.RecordCostEvent(ctx, rec, idempotencyKey, executionMode)
+	if st, ok := r.store.(durableCostStore); ok && idempotencyKey != "" {
+		return st.RecordCostEvent(ctx, rec, idempotencyKey, executionMode)
 	}
 	if err := r.store.UpsertCostRecord(ctx, rec); err != nil {
 		return false, err

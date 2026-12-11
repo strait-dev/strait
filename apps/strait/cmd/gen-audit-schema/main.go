@@ -50,14 +50,14 @@ func main() {
 	os.Exit(exitCode(os.Stdout, os.Stderr))
 }
 
-func exitCode(stdout io.Writer, stderr io.Writer) int {
+func exitCode(stdout, stderr io.Writer) int {
 	if err := run(stdout, stderr); err != nil {
 		return 1
 	}
 	return 0
 }
 
-func run(stdout io.Writer, stderr io.Writer) error {
+func run(stdout, stderr io.Writer) error {
 	actions := domain.KnownAuditActions()
 	sort.Strings(actions)
 

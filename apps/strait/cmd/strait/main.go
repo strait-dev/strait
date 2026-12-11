@@ -221,7 +221,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 	defer pools.Close()
 	// A wake is what lets an idle executor claim at once, so it is sent on the
 	// dispatch pool.
-	defer startWaker(ctx, waker, pools.dispatch)()
+	stopWaker := startWaker(ctx, waker, pools.dispatch)
+	defer stopWaker()
 	if chClient != nil {
 		defer chClient.Close()
 	}

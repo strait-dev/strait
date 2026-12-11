@@ -23,7 +23,7 @@ func JitterTTL(base time.Duration, fraction float64) time.Duration {
 		return base
 	}
 	// G404: non-crypto randomness is intentional — TTL jitter for cache stampede mitigation.
-	return base + time.Duration(rand.Int64N(maxExtra)) //nolint:gosec
+	return base + time.Duration(rand.Int64N(maxExtra)) //nolint:gosec // jitter spreads expiry; it is not a secret
 }
 
 // jitterDown returns base less a random part of it of up to fraction. It spreads

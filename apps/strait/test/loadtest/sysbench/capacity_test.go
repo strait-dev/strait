@@ -166,8 +166,8 @@ func TestCellResultFinish(t *testing.T) {
 	})
 }
 
-func cellOf(area, binary string, max float64, startP99 float64) *cellResult {
-	cr := &cellResult{Area: area, Title: area, Binary: binary, Config: "default", MaxLoad: max}
+func cellOf(area, binary string, peak, startP99 float64) *cellResult {
+	cr := &cellResult{Area: area, Title: area, Binary: binary, Config: "default", MaxLoad: peak}
 	cr.Common = &stepOut{Load: 10, Held: true, Latencies: map[string]latency{"start": lat(startP99/2, startP99)}}
 	cr.Steps = []stepOut{*cr.Common}
 	return cr
@@ -956,7 +956,7 @@ func TestWriteCapacityNotes(t *testing.T) {
 		md, err := os.ReadFile(filepath.Join(dir, "capacity.md"))
 		require.NoError(t, err)
 		assert.Contains(t, string(md), "## Next improvements")
-		assert.Less(t, strings.Index(string(md), "## Summary"), strings.Index(string(md), "## Next improvements"))
+		assert.Less(t, bytes.Index(md, []byte("## Summary")), bytes.Index(md, []byte("## Next improvements")))
 		js, err := os.ReadFile(filepath.Join(dir, "capacity.json"))
 		require.NoError(t, err)
 		assert.Contains(t, string(js), `"max_load": 500`)

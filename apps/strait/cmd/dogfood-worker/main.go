@@ -45,7 +45,7 @@ func main() {
 	cfg, err := loadConfig()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		os.Exit(1) //nolint:gocritic // the process is exiting; nothing is left for cancel to release
 	}
 
 	if err := run(ctx, cfg); err != nil && !errors.Is(err, context.Canceled) {

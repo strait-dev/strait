@@ -97,7 +97,8 @@ func SetupTestDB(ctx context.Context, migrationsPath string) (*TestDB, error) {
 // SetupSharedTestDB returns a database of its own on the shared server, cloned
 // from the template of migrationsPath.
 func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*TestDB, error) {
-	defer testTiming("SetupSharedTestDB " + namespace)()
+	logTiming := testTiming("SetupSharedTestDB " + namespace)
+	defer logTiming()
 
 	shared, err := getSharedPostgres(ctx)
 	if err != nil {
@@ -158,7 +159,8 @@ func SetupSharedTestDB(ctx context.Context, migrationsPath, namespace string) (*
 }
 
 func SetupFreshTestDB(ctx context.Context, migrationsPath string) (*TestDB, error) {
-	defer testTiming("SetupFreshTestDB")()
+	logTiming := testTiming("SetupFreshTestDB")
+	defer logTiming()
 
 	pgContainer, err := postgres.Run(ctx, PostgresImage,
 		postgres.WithDatabase("testdb"),
@@ -325,7 +327,8 @@ func waitForPostgresReady(ctx context.Context, connStr string) error {
 // another clones it. A template that is not sealed was left by a process that
 // died while building it, and is built again.
 func ensureTemplateDB(ctx context.Context, admin *pgx.Conn, adminConnStr, templateDB, migrationsPath string) error {
-	defer testTiming("ensureTemplateDB " + templateDB)()
+	logTiming := testTiming("ensureTemplateDB " + templateDB)
+	defer logTiming()
 
 	if _, err := admin.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, templateDB); err != nil {
 		return fmt.Errorf("lock template database %s: %w", templateDB, err)
@@ -635,8 +638,8 @@ func (tdb *TestDB) CleanTables(ctx context.Context) error {
 	const attempts = 5
 	var err error
 	for range attempts {
-		if err = tdb.waitForQuietSessions(ctx); err != nil {
-			return err
+		if waitErr := tdb.waitForQuietSessions(ctx); waitErr != nil {
+			return waitErr
 		}
 		if err = tdb.truncateWritten(ctx); !isDeadlock(err) {
 			break

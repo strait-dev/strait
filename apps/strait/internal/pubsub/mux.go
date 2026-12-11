@@ -124,7 +124,8 @@ func (m *mux) attach(channel string) (*patternConn, *ring, error) {
 		conn = newPatternConn(m.client, name, patterns, channels, m.healthInterval)
 		m.conns[name] = conn
 	}
-	return conn, conn.add(channel), nil
+	r := conn.add(channel)
+	return conn, r, nil
 }
 
 // detach removes a ring. A connection for a single channel ends with its last

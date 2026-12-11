@@ -436,7 +436,7 @@ func TestExporter_FlushRequeue_OverflowTruncates(t *testing.T) {
 	client := newFailingClient(t)
 	e := &Exporter{
 		client: client,
-		config: ExporterConfig{BatchSize: 2}, // maxBuffer = 20
+		config: ExporterConfig{BatchSize: 2}, // the buffer then holds 20
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
 		done:   make(chan struct{}),

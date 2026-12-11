@@ -298,7 +298,7 @@ func validatePromQLShape(expr string) error {
 	return nil
 }
 
-func balancedPromQLDelimiters(expr string, open, close rune) bool {
+func balancedPromQLDelimiters(expr string, open, closing rune) bool {
 	depth := 0
 	inString := false
 	escaped := false
@@ -321,7 +321,7 @@ func balancedPromQLDelimiters(expr string, open, close rune) bool {
 		switch c {
 		case open:
 			depth++
-		case close:
+		case closing:
 			depth--
 			if depth < 0 {
 				return false

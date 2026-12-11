@@ -14,13 +14,13 @@ import (
 func TestNewAnalyticsStore(t *testing.T) {
 	t.Parallel()
 
-	store := NewAnalyticsStore(nil, nil)
-	require.NotNil(t, store)
+	st := NewAnalyticsStore(nil, nil)
+	require.NotNil(t, st)
 	assert.Nil(t,
-		store.client,
+		st.client,
 	)
 	assert.Nil(t,
-		store.pgFallback,
+		st.pgFallback,
 	)
 }
 
@@ -28,8 +28,8 @@ func TestNewAnalyticsStore_WithPgFallback(t *testing.T) {
 	t.Parallel()
 
 	mock := &mockPgHealthQuerier{}
-	store := NewAnalyticsStore(nil, mock)
-	require.NotNil(t, store.
+	st := NewAnalyticsStore(nil, mock)
+	require.NotNil(t, st.
 		pgFallback,
 	)
 }
