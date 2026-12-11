@@ -15,23 +15,23 @@ func TestSecurityWorkerTenantIsolation(t *testing.T) {
 		wa := makeWorker("worker-a", "proj-a", "key-a", []string{"shared-q"}, 4)
 		require.NoError(t, r.Register(wa))
 
-		_, ok := r.PickWorkerForQueue("proj-b", "shared-q")
+		_, ok := pickWorker(r, "proj-b", "shared-q")
 		assert.False(t, ok, "tenant B's run must not find tenant A's worker")
 
-		id, ch, ok := r.ReserveWorkerForQueue("proj-b", "shared-q", "")
+		id, ch, ok := reserveWorker(r, "proj-b", "shared-q", "")
 		assert.False(t, ok)
 		assert.Empty(t, id)
 		assert.Nil(t, ch)
 		assert.Equal(t, int32(4), wa.SlotsAvailable, "a refused reservation must not take a slot from tenant A's worker")
 
-		id, _, ok = r.ReserveWorkerForQueue("proj-a", "shared-q", "")
+		id, _, ok = reserveWorker(r, "proj-a", "shared-q", "")
 		require.True(t, ok, "tenant A's own run is still offered to tenant A's worker")
 		assert.Equal(t, "worker-a", id)
 	})
 
 	t.Run("SEC-012 a forged run id in a result is refused", func(t *testing.T) {
 		r := NewResultChannelRegistry()
-		ch := r.Register("run-of-b", "proj-b", "worker-b", "task-b", 1)
+		ch, _ := r.TryRegister("run-of-b", "proj-b", "worker-b", "task-b", 1)
 
 		forged := &workerv1.TaskResult{RunId: "run-of-b", Status: "success", AssignmentId: "task-b", Attempt: 1}
 		handoffs := 0

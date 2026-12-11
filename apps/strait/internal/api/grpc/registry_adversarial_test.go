@@ -52,13 +52,12 @@ func TestAdversarial_WorkerIDNamespaceAllowsSameIDAcrossProjects(t *testing.T) {
 		2)
 
 	for _, projectID := range []string{"proj-a", "proj-b"} {
-		picked, ok := r.PickWorkerForQueue(projectID, "q")
+		id, _, ok := reserveWorker(r, projectID, "q", "")
 		require.True(t, ok)
-		require.False(t, picked.
-			ProjectID !=
-			projectID ||
-
-			picked.WorkerID != "shared-worker")
+		require.Equal(t, "shared-worker", id)
+	}
+	for _, worker := range r.Snapshot() {
+		require.EqualValues(t, 3, worker.SlotsAvailable, "%s took a slot of its own worker", worker.ProjectID)
 	}
 }
 
@@ -73,7 +72,8 @@ func TestAdversarial_WorkerIDNamespaceProjectScopedSlotRelease_WRK100(t *testing
 
 			"proj-b", "key-b", []string{"q"}, 2)))
 
-	r.DecrementProjectSlots("proj-a", "shared-worker")
+	_, _, ok := reserveWorker(r, "proj-a", "q", "")
+	require.True(t, ok)
 	r.IncrementProjectSlots("proj-b", "shared-worker")
 
 	snap := r.Snapshot()
@@ -94,13 +94,16 @@ func TestAdversarial_SlotExhaustion_WRK031(t *testing.T) {
 		Register(w))
 
 	// Exhaust all slots.
-	r.DecrementSlots("w1")
-	r.DecrementSlots("w1")
+	for range 2 {
+		_, _, ok := reserveWorker(r, "proj-a", "q", "")
+		require.True(t, ok)
+	}
 
-	// Additional decrements beyond zero must clamp to 0.
-	r.DecrementSlots("w1")
-	r.DecrementSlots("w1")
-	r.DecrementSlots("w1")
+	// Further reservations are refused and take nothing.
+	for range 3 {
+		_, _, ok := reserveWorker(r, "proj-a", "q", "")
+		require.False(t, ok)
+	}
 
 	snap := r.Snapshot()
 	assert.GreaterOrEqual(t, snap[0].SlotsAvailable,
@@ -109,7 +112,7 @@ func TestAdversarial_SlotExhaustion_WRK031(t *testing.T) {
 	assert.EqualValues(t, 0, snap[0].SlotsAvailable)
 
 	// No worker should be pickable.
-	_, ok := r.PickWorkerForQueue("proj-a", "q")
+	_, ok := pickWorker(r, "proj-a", "q")
 	assert.False(t, ok)
 }
 
@@ -148,7 +151,7 @@ func TestAdversarial_MaxLogMessageBytes(t *testing.T) {
 	)
 }
 
-// TestAdversarial_SlotInflation verifies that IncrementSlots cannot inflate beyond SlotsTotal,
+// TestAdversarial_SlotInflation verifies that IncrementProjectSlots cannot inflate beyond SlotsTotal,
 // preventing a misbehaving worker from becoming the preferred dispatch target.
 func TestAdversarial_SlotInflation(t *testing.T) {
 	r := NewConnectionRegistry()
@@ -158,7 +161,7 @@ func TestAdversarial_SlotInflation(t *testing.T) {
 
 	// Attempt to inflate slots beyond SlotsTotal.
 	for range 100 {
-		r.IncrementSlots("w1")
+		r.IncrementProjectSlots("proj-a", "w1")
 	}
 
 	snap := r.Snapshot()
@@ -251,7 +254,7 @@ func TestAdversarial_ReconnectStorm_ByAPIKeyConsistency(t *testing.T) {
 		1)
 }
 
-// TestAdversarial_SnapshotDuringDrain_WRK064 verifies that SnapshotQueues handles a worker
+// TestAdversarial_SnapshotDuringDrain_WRK064 verifies that SnapshotWorkerQueues handles a worker
 // that transitions to draining mid-iteration without panicking.
 func TestAdversarial_SnapshotDuringDrain_WRK064(t *testing.T) {
 	var concWG conc.WaitGroup
@@ -272,13 +275,15 @@ func TestAdversarial_SnapshotDuringDrain_WRK064(t *testing.T) {
 		Go(func() {
 			defer wg.Done()
 			for i := range 10 {
-				r.MarkDraining(fmt.Sprintf("w%d", i))
+				w := makeWorker(fmt.Sprintf("w%d", i), "proj-a", fmt.Sprintf("key-%d", i), []string{"q"}, 4)
+				w.Status = "draining"
+				assert.NoError(t, r.Register(w))
 			}
 		})
 	concWG.Go(func() {
 		defer wg.Done()
 		for range 20 {
-			_ = r.SnapshotQueues()
+			_ = r.SnapshotWorkerQueues()
 		}
 	})
 
@@ -296,7 +301,7 @@ func TestAdversarial_CrossProject_PickWorker(t *testing.T) {
 			Register(w))
 	}
 
-	_, ok := r.PickWorkerForQueue("proj-b", "shared-q")
+	_, ok := pickWorker(r, "proj-b", "shared-q")
 	assert.False(t, ok)
 }
 

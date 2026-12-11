@@ -415,54 +415,6 @@ func (w *ConnectedWorker) abortReason() error {
 	return errCancelUndeliverable
 }
 
-// MarkDraining transitions a worker to draining status.
-func (r *ConnectionRegistry) MarkDraining(workerID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, w := range r.workers {
-		if w.WorkerID == workerID {
-			r.changeLocked(w, func() { w.Status = "draining" })
-		}
-	}
-}
-
-// PickWorkerForQueue returns the least-loaded active worker for the given
-// queue that belongs to the given project, or (nil, false) if none found.
-//
-// NOTE: callers that intend to dispatch a task should use
-// ReserveWorkerForQueue instead, which combines pick + decrement under a
-// single critical section. PickWorkerForQueue is retained for read-only
-// inspection (tests, metrics, debugging). The returned pointer aliases a
-// live registry entry — do not mutate it and do not retain it across calls.
-func (r *ConnectionRegistry) PickWorkerForQueue(projectID, queue string) (*ConnectedWorker, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	best := r.pickLocked(projectID, queue, "")
-	if best == nil {
-		return nil, false
-	}
-	return best, true
-}
-
-// ReserveWorkerForQueue atomically picks the least-loaded active worker for
-// the queue and decrements its available slots in a single critical section.
-// This eliminates the TOCTOU race where N concurrent dispatchers each see
-// the same SlotsAvailable, all "win" the pick, and oversubscribe a worker
-// that only had one slot.
-//
-// Returns the worker's ID and SendCh so callers can route a task message
-// without keeping a pointer to the registry entry. The SendCh is the same
-// channel used by the stream goroutine; the caller must select on
-// ctx.Done() when sending so it gives up if the worker disconnects (the
-// stream's send loop exits on ctx.Done(), so receiving stops). On any
-// failure to actually deliver the work, the caller must call
-// IncrementProjectSlots(projectID, workerID) to release the reservation.
-func (r *ConnectionRegistry) ReserveWorkerForQueue(projectID, queue, environmentID string) (workerID string, sendCh chan<- *workerv1.ServerMessage, ok bool) {
-	reserved, ok := r.reserveStreamForQueue(projectID, queue, environmentID)
-	return reserved.workerID, reserved.sendCh, ok
-}
-
 // reservedStream is one slot reserved on one worker stream.
 type reservedStream struct {
 	workerID string
@@ -471,8 +423,11 @@ type reservedStream struct {
 	runs     *streamRuns
 }
 
-// reserveStreamForQueue is ReserveWorkerForQueue that also returns what the
-// dispatcher keeps on the reserved stream.
+// reserveStreamForQueue atomically picks the least-loaded active worker for the
+// queue and takes one of its slots, in one critical section, so N concurrent
+// dispatchers cannot all take the same last slot. The caller selects on
+// ctx.Done() when it sends on sendCh, and on any failure to deliver the work
+// calls IncrementProjectSlots to give the slot back.
 func (r *ConnectionRegistry) reserveStreamForQueue(projectID, queue, environmentID string) (reservedStream, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -597,42 +552,6 @@ func (r *ConnectionRegistry) IncrementProjectSlots(projectID, workerID string) {
 	}
 }
 
-// IncrementSlots preserves the historical test helper behavior for callers
-// that only have a worker ID. Production dispatch paths should use
-// IncrementProjectSlots.
-func (r *ConnectionRegistry) IncrementSlots(workerID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, w := range r.workers {
-		if w.WorkerID == workerID && w.SlotsAvailable < w.SlotsTotal {
-			r.changeLocked(w, func() { w.SlotsAvailable++ })
-			return
-		}
-	}
-}
-
-// DecrementProjectSlots decreases a worker's available slots by one.
-func (r *ConnectionRegistry) DecrementProjectSlots(projectID, workerID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if w, ok := r.workers[workerRegistryKey(projectID, workerID)]; ok && w.SlotsAvailable > 0 {
-		r.changeLocked(w, func() { w.SlotsAvailable-- })
-	}
-}
-
-// DecrementSlots preserves the historical test helper behavior for callers
-// that only have a worker ID.
-func (r *ConnectionRegistry) DecrementSlots(workerID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, w := range r.workers {
-		if w.WorkerID == workerID && w.SlotsAvailable > 0 {
-			r.changeLocked(w, func() { w.SlotsAvailable-- })
-			return
-		}
-	}
-}
-
 // Snapshot returns a copy of all connected workers for read-only iteration
 // (e.g. DB sync loop, metrics).
 func (r *ConnectionRegistry) Snapshot() []ConnectedWorker {
@@ -641,31 +560,6 @@ func (r *ConnectionRegistry) Snapshot() []ConnectedWorker {
 	out := make([]ConnectedWorker, 0, len(r.workers))
 	for _, w := range r.workers {
 		out = append(out, *w)
-	}
-	return out
-}
-
-// SnapshotQueues returns the deduplicated set of queue names across all active
-// workers on this replica. Used by the dequeue tick to filter worker-mode runs.
-func (r *ConnectionRegistry) SnapshotQueues() []string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	seen := make(map[string]struct{})
-	for _, w := range r.workers {
-		if w.Status != "active" {
-			continue
-		}
-		for _, q := range w.Queues {
-			seen[q] = struct{}{}
-		}
-	}
-	if len(seen) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(seen))
-	for q := range seen {
-		out = append(out, q)
 	}
 	return out
 }

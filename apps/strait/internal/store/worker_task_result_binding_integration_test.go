@@ -150,47 +150,6 @@ func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHan
 			Status)
 }
 
-func TestIntegration_MarkWorkerTaskResultReceived_SkipsDuplicateHandoffWrites(t *testing.T) {
-	ctx := context.Background()
-	env := mustEnv(t, ctx)
-
-	q := store.New(env.DB.Pool)
-	_, _, _, taskID := seedWorkerTaskForBinding(t, ctx, q, 1)
-	marked, err := q.MarkWorkerTaskResultReceived(ctx, taskID)
-	require.NoError(t, err)
-	require.True(t, marked)
-
-	var receivedXmin string
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text
-		FROM worker_tasks
-		WHERE id = $1`,
-		taskID,
-	).Scan(&receivedXmin))
-
-	markedAgain, err := q.MarkWorkerTaskResultReceived(ctx, taskID)
-	require.NoError(t, err)
-	require.True(t, markedAgain)
-
-	var duplicateReceivedXmin string
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text
-		FROM worker_tasks
-		WHERE id = $1`,
-		taskID,
-	).Scan(&duplicateReceivedXmin))
-	require.Equal(t, receivedXmin,
-
-		duplicateReceivedXmin,
-	)
-}
-
 func TestIntegration_UpdateWorkerTaskStatus_SkipsDuplicateStatusWrites(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t, ctx)

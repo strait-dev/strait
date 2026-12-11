@@ -466,40 +466,10 @@ func (q *Queries) UpdateWorkerTaskStatus(ctx context.Context, taskID string, sta
 	return nil
 }
 
-// MarkWorkerTaskResultReceived closes an active assignment to disconnect
-// requeue once its TaskResult has reached the API process. The executor still
-// moves the row to completed/failed only after run finalization succeeds.
-func (q *Queries) MarkWorkerTaskResultReceived(ctx context.Context, taskID string) (bool, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkWorkerTaskResultReceived")
-	defer span.End()
-
-	var marked bool
-	err := q.db.QueryRow(ctx,
-		`WITH updated AS (
-			UPDATE worker_tasks
-			SET status = $1
-			WHERE id = $2
-			  AND status IN ('assigned', 'accepted')
-			RETURNING 1
-		),
-		existing AS (
-			SELECT 1
-			FROM worker_tasks
-			WHERE id = $2
-			  AND status = $1
-			  AND NOT EXISTS (SELECT 1 FROM updated)
-		)
-		SELECT EXISTS (SELECT 1 FROM updated UNION ALL SELECT 1 FROM existing)`,
-		string(domain.WorkerTaskStatusResultReceived), taskID,
-	).Scan(&marked)
-	if err != nil {
-		return false, fmt.Errorf("mark worker task result received: %w", err)
-	}
-	return marked, nil
-}
-
 // MarkWorkerTaskResultReceivedByAssignment durably records a worker result for
-// one exact assignment before the in-memory dispatch waiter is notified.
+// one exact assignment before the in-memory dispatch waiter is notified. It
+// closes the assignment to disconnect requeue; the executor moves the row to
+// completed or failed only after the run holds the result.
 func (q *Queries) MarkWorkerTaskResultReceivedByAssignment(
 	ctx context.Context,
 	taskID string,

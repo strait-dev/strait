@@ -178,7 +178,7 @@ func TestIntegration_WorkerPlane_HeartbeatWindow(t *testing.T) {
 		svc := newIntegrationService(q, &noopPublisher{})
 
 		idle := startLiveStream(t, svc, "strait_idleSilentWorkerKey01", "idle-worker", []string{"default"}, 4)
-		_, _, ok := svc.registry.ReserveWorkerForQueue(keyProject, "default", "")
+		_, _, ok := reserveWorker(svc.registry, keyProject, "default", "")
 		require.True(t, ok, "before the silence the worker is selectable")
 		svc.registry.IncrementProjectSlots(keyProject, "idle-worker")
 
@@ -190,7 +190,7 @@ func TestIntegration_WorkerPlane_HeartbeatWindow(t *testing.T) {
 		sweepOnce(ctx, svc.registry, q, window, nil, nil)
 
 		require.ErrorIs(t, idle.requireEnds(t, 3*time.Second), errWorkerHeartbeatTimeout)
-		_, _, ok = svc.registry.ReserveWorkerForQueue(keyProject, "default", "")
+		_, _, ok = reserveWorker(svc.registry, keyProject, "default", "")
 		assert.False(t, ok, "a stale worker is removed from selection")
 		assert.Equal(t, "offline", workerRowStatus(t, ctx, env, keyProject, "idle-worker"))
 
@@ -314,9 +314,9 @@ func TestIntegration_WorkerPlane_SameWorkerTwoStreams(t *testing.T) {
 		snap := svc.registry.Snapshot()
 		require.Len(t, snap, 1, "one registry entry per project and worker id")
 		assert.Equal(t, []string{"new-queue"}, snap[0].Queues, "the registry points at the newer stream")
-		_, _, ok := svc.registry.ReserveWorkerForQueue(projectID, "old-queue", "")
+		_, _, ok := reserveWorker(svc.registry, projectID, "old-queue", "")
 		assert.False(t, ok, "the older registration no longer routes")
-		_, _, ok = svc.registry.ReserveWorkerForQueue(projectID, "new-queue", "")
+		_, _, ok = reserveWorker(svc.registry, projectID, "new-queue", "")
 		assert.True(t, ok)
 		assert.Equal(t, "active", workerRowStatus(t, ctx, env, projectID, "dup-worker"),
 			"the older stream's cleanup does not mark the live worker offline")

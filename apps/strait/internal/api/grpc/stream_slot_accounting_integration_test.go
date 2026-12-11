@@ -66,8 +66,9 @@ func TestIntegration_Fallback_DoesNotOverCreditSlots_WRK058(t *testing.T) {
 	registerWorkerInRegistry(t, reg, workerID, projectID, slots)
 
 	// Simulate the dispatcher path: decrement on send, then restore on ctx.Done().
-	reg.DecrementSlots(workerID)
-	reg.IncrementSlots(workerID) // dispatcher's ctx.Done() restoration
+	_, _, ok := reserveWorker(reg, projectID, "default", "")
+	require.True(t, ok)
+	reg.IncrementProjectSlots(projectID, workerID) // dispatcher's ctx.Done() restoration
 
 	svc := fallbackServiceWithRegistry(q, reg)
 
@@ -113,7 +114,8 @@ func TestIntegration_Fallback_RepeatedLateResultsStaySlot(t *testing.T) {
 	// Take one slot to make sure the cap is meaningfully testable
 	// (SlotsTotal=2, SlotsAvailable=1 after this, so an over-credit would
 	// push to 2 instead of staying at 1).
-	reg.DecrementSlots(workerID)
+	_, _, ok := reserveWorker(reg, projectID, "default", "")
+	require.True(t, ok)
 
 	svc := fallbackServiceWithRegistry(q, reg)
 	tr := assignedTaskResult(runID, taskID, "success")

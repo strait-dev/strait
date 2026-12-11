@@ -33,7 +33,7 @@ func TestReserveWorkerForQueue_AtomicDecrement(t *testing.T) {
 		concWG.Go(func() {
 			defer wg.Done()
 			<-start
-			id, sendCh, ok := r.ReserveWorkerForQueue("proj-a", "q", "")
+			id, sendCh, ok := reserveWorker(r, "proj-a", "q", "")
 			if ok {
 				wins.Add(1)
 				assert.Equal(t, "solo", id)
@@ -58,7 +58,7 @@ func TestReserveWorkerForQueue_NoneAvailable_WRK051(t *testing.T) {
 	w := makeWorker("a", "proj-a", "key", []string{"other"}, 4)
 	require.NoError(t, r.Register(w))
 
-	id, sendCh, ok := r.ReserveWorkerForQueue("proj-a", "q-none", "")
+	id, sendCh, ok := reserveWorker(r, "proj-a", "q-none", "")
 	require.False(t, ok)
 	require.False(t, id != "" ||
 		sendCh !=
@@ -66,7 +66,7 @@ func TestReserveWorkerForQueue_NoneAvailable_WRK051(t *testing.T) {
 			nil)
 
 	// Different project: also a miss.
-	if _, _, ok := r.ReserveWorkerForQueue("proj-other", "other", ""); ok {
+	if _, _, ok := reserveWorker(r, "proj-other", "other", ""); ok {
 		require.Fail(t,
 
 			"expected ok=false for cross-project pick")
@@ -83,7 +83,7 @@ func TestReserveWorkerForQueue_PicksLeastLoaded(t *testing.T) {
 		[]string{"q"}, 2)))
 	require.NoError(t, r.Register(makeWorker("idle", "proj-a", "key2", []string{"q"}, 4)))
 
-	id, _, ok := r.ReserveWorkerForQueue("proj-a", "q", "")
+	id, _, ok := reserveWorker(r, "proj-a", "q", "")
 	require.True(t, ok)
 	require.Equal(t, "idle", id)
 }
@@ -93,12 +93,11 @@ func TestReserveWorkerForQueue_PicksLeastLoaded(t *testing.T) {
 func TestReserveWorkerForQueue_DrainingExcluded_WRK054(t *testing.T) {
 	t.Parallel()
 	r := NewConnectionRegistry()
-	require.NoError(t, r.Register(makeWorker("draining", "proj-a", "key",
-		[]string{"q"}, 4)))
+	draining := makeWorker("draining", "proj-a", "key", []string{"q"}, 4)
+	draining.Status = "draining"
+	require.NoError(t, r.Register(draining))
 
-	r.MarkDraining("draining")
-
-	if _, _, ok := r.ReserveWorkerForQueue("proj-a", "q", ""); ok {
+	if _, _, ok := reserveWorker(r, "proj-a", "q", ""); ok {
 		require.Fail(t,
 
 			"expected draining worker to be excluded from reservations")
@@ -118,12 +117,12 @@ func TestReserveWorkerForQueue_EnvironmentScopedWorkerOnlyMatchesSameEnvironment
 	require.NoError(t, r.Register(staging))
 	require.NoError(t, r.Register(projectWide))
 
-	id, _, ok := r.ReserveWorkerForQueue("proj-a", "q", "env-prod")
+	id, _, ok := reserveWorker(r, "proj-a", "q", "env-prod")
 	require.True(t, ok)
 	require.NotEqual(t, "staging",
 		id)
 
-	id, _, ok = r.ReserveWorkerForQueue("proj-a", "q", "env-dev")
+	id, _, ok = reserveWorker(r, "proj-a", "q", "env-dev")
 	require.True(t, ok)
 	require.Equal(t, "wide", id)
 }
@@ -132,7 +131,7 @@ func TestReserveWorkerForQueueFollowsRegistrations(t *testing.T) {
 	t.Parallel()
 
 	reserve := func(r *ConnectionRegistry, projectID, queue string) string {
-		id, _, ok := r.ReserveWorkerForQueue(projectID, queue, "")
+		id, _, ok := reserveWorker(r, projectID, queue, "")
 		if !ok {
 			return ""
 		}

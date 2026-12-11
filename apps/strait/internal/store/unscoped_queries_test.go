@@ -155,7 +155,7 @@ var unscopedStatements = map[string][]string{
 		"MarkApprovalStepWaiting", "MarkAuditDeadletterReclaimed", "MarkCompensationRunStarted",
 		"MarkCompensationRunTerminalByJobRunID", "MarkJobRunsPausedByWorkflowRun", "MarkOutboxClaimsAckedInTx",
 		"MarkOutboxClaimsReadyInTx", "MarkOutboxConsumed", "MarkOutboxConsumedInTx", "MarkOutboxErroredInTx",
-		"MarkWorkerTaskResultReceived", "MoveRuns", "PinLogDrainBatch", "ReopenWaitingStepRun",
+		"MoveRuns", "PinLogDrainBatch", "ReopenWaitingStepRun",
 		"RequeuePausedJobRuns", "RequeuePausedRuns", "RescheduleDebouncePending",
 		"ResetWorkerTaskFinalizingToResultReceived", "ResolveStepRuns", "ResumeFromReceivedWait",
 		"RetryStepAdvances", "ScheduleRetry", "SkipStepRunsByRefs", "SnoozeRunWithLock", "StartStepRuns",

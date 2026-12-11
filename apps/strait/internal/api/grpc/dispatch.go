@@ -11,7 +11,6 @@ import (
 	"math"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
@@ -53,7 +52,6 @@ type SecretDecryptor interface {
 type workerDispatchQueries interface {
 	CreateWorkerTask(context.Context, *domain.WorkerTask) error
 	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
-	MarkWorkerTaskResultReceived(context.Context, string) (bool, error)
 	UpdateWorkerTaskStatus(context.Context, string, domain.WorkerTaskStatus) error
 }
 
@@ -79,9 +77,6 @@ type resultChannelEntry struct {
 	workerID     string
 	assignmentID string
 	attempt      int
-	// durable is set when the result in ch was stored with its assignment by SendAfterHandoff, so
-	// the dispatcher has nothing left to record. It is a pointer because the entry is copied.
-	durable *atomic.Bool
 }
 
 var ErrResultChannelAlreadyRegistered = errors.New("result channel already registered")
@@ -102,14 +97,6 @@ func NewResultChannelRegistry() *ResultChannelRegistry {
 func (d *WorkerDispatcher) WithSecretDecryptor(dec SecretDecryptor) *WorkerDispatcher {
 	d.secretDecryptor = dec
 	return d
-}
-
-// Register creates a buffered channel for the given run ID, scoped to the
-// run's project ID, and returns it. The dispatcher must pass the authoritative
-// project ID from the run row (not user input).
-func (r *ResultChannelRegistry) Register(runID, projectID, workerID, assignmentID string, attempt int) chan *workerv1.TaskResult {
-	ch, _ := r.TryRegister(runID, projectID, workerID, assignmentID, attempt)
-	return ch
 }
 
 // TryRegister creates a result channel unless the run already has an active
@@ -133,7 +120,6 @@ func (r *ResultChannelRegistry) TryRegister(runID, projectID, workerID, assignme
 		workerID:     workerID,
 		assignmentID: assignmentID,
 		attempt:      attempt,
-		durable:      &atomic.Bool{},
 	}
 	key := workerRegistryKey(projectID, workerID)
 	if r.byWorker[key] == nil {
@@ -155,18 +141,6 @@ func (r *ResultChannelRegistry) removeLocked(runID string) {
 	if len(r.byWorker[key]) == 0 {
 		delete(r.byWorker, key)
 	}
-}
-
-// Deregister removes the channel for the given run ID. Must be called by
-// WorkerDispatch when the dispatch completes (deferred).
-func (r *ResultChannelRegistry) Deregister(runID string) {
-	lock := r.lockForRun(runID)
-	lock.Lock()
-	defer lock.Unlock()
-
-	r.mu.Lock()
-	r.removeLocked(runID)
-	r.mu.Unlock()
 }
 
 // DeregisterAssignment removes the channel for runID only when it still belongs
@@ -211,33 +185,12 @@ func (r *ResultChannelRegistry) AbortWorker(projectID, workerID string) []string
 	return runIDs
 }
 
-// Send delivers a TaskResult to the channel for the given run ID, ONLY if the
-// caller's project ID matches the project ID the channel was registered with.
-// Returns true on successful delivery; false on missing channel, project
-// mismatch, or already-buffered duplicate.
-func (r *ResultChannelRegistry) Send(runID, projectID, workerID string, result *workerv1.TaskResult) bool {
-	lock := r.lockForRun(runID)
-	lock.Lock()
-	defer lock.Unlock()
-
-	r.mu.Lock()
-	entry, ok := r.channels[runID]
-	r.mu.Unlock()
-	if !ok || !entry.matches(projectID, workerID, result) {
-		return false
-	}
-	select {
-	case entry.ch <- result:
-		return true
-	default:
-		// Channel already has a result; discard duplicate.
-		return false
-	}
-}
-
-// SendAfterHandoff atomically reserves delivery to a waiting dispatcher, runs
-// the caller's durable handoff, then publishes the result into the buffered
-// channel before disconnect cleanup can observe the task as requeueable.
+// SendAfterHandoff delivers a TaskResult to the dispatch waiting for the run, ONLY
+// if the sender's project, worker, assignment and attempt are the ones the channel
+// was registered with. It reserves delivery, runs the caller's durable handoff,
+// then publishes the result before disconnect cleanup can observe the task as
+// requeueable. It reports false on a missing channel, a mismatch, an already
+// buffered result, or a handoff that stored nothing.
 func (r *ResultChannelRegistry) SendAfterHandoff(
 	runID, projectID, workerID string,
 	result *workerv1.TaskResult,
@@ -262,23 +215,12 @@ func (r *ResultChannelRegistry) SendAfterHandoff(
 		return false, err
 	}
 
-	entry.durable.Store(true)
 	select {
 	case entry.ch <- result:
 		return true, nil
 	default:
-		entry.durable.Store(false)
 		return false, nil
 	}
-}
-
-// resultIsDurable reports whether the result waiting for the assignment was stored with it by
-// SendAfterHandoff. A result sent any other way still has to be marked by the dispatcher.
-func (r *ResultChannelRegistry) resultIsDurable(runID, assignmentID string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	entry, ok := r.channels[runID]
-	return ok && entry.assignmentID == assignmentID && entry.durable.Load()
 }
 
 func (r *ResultChannelRegistry) lockForRun(runID string) *sync.Mutex {
@@ -325,7 +267,7 @@ func NewWorkerDispatcher(
 
 // WorkerDispatch assigns a run to the least-loaded active worker for the
 // run's queue and project. It:
-//  1. Picks a worker via PickWorkerForQueue (most slots available).
+//  1. Takes a slot on the least-loaded worker.
 //  2. Inserts a worker_tasks row.
 //  3. Sends TaskAssignment over the worker's send channel.
 //  4. Waits for TaskResult via the per-run buffered result channel.
@@ -464,18 +406,6 @@ func (d *WorkerDispatcher) WorkerDispatch(
 				trace.Result = "result_channel_closed"
 				return nil, fmt.Errorf("worker dispatch: result channel closed for run %s", run.ID)
 			}
-			// A result the stream handler stored with its assignment is already marked: the
-			// handoff set result_received in the statement that checked the assignment, and
-			// nothing moves a task out of that state before the executor finalizes the run.
-			if !d.resultChannels.resultIsDurable(run.ID, task.ID) {
-				if marked, err := d.markWorkerTaskResultReceived(ctx, task.ID, run.ID); err != nil {
-					trace.Result = "task_result_mark_failed"
-					return nil, err
-				} else if !marked {
-					trace.Result = "task_assignment_closed"
-					return nil, fmt.Errorf("worker dispatch: task assignment closed before result for run %s", run.ID)
-				}
-			}
 			// The assignment ID stays attached so the executor marks worker_tasks
 			// terminal only after run result persistence succeeds.
 			trace.Result = "result_received"
@@ -561,19 +491,6 @@ func (t *dispatchTrace) finish(err error) {
 		args = append(args, "error", err)
 	}
 	logger.Debug("worker dispatch trace", args...)
-}
-
-func (d *WorkerDispatcher) markWorkerTaskResultReceived(ctx context.Context, taskID, runID string) (bool, error) {
-	if d.queries == nil || taskID == "" {
-		return true, nil
-	}
-	markCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	marked, err := d.queries.MarkWorkerTaskResultReceived(markCtx, taskID)
-	if err != nil {
-		return false, fmt.Errorf("worker dispatch: mark task result received for run %s: %w", runID, err)
-	}
-	return marked, nil
 }
 
 func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, taskID, runID string) {

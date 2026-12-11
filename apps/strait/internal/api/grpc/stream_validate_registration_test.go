@@ -14,7 +14,7 @@ import (
 
 // TestValidateRegistration_WRK024_WRK028_WRK029_WRK030 covers every rejection branch in
 // validateRegistration plus a handful of accepted boundary cases. Slot-
-// count checks defend the dispatcher: PickWorkerForQueue ranks workers
+// count checks defend the dispatcher: reserveStreamForQueue ranks workers
 // by SlotsAvailable, so an unbounded value would let a malicious worker
 // monopolize a project's dispatch, and a negative or inconsistent value
 // could wedge it.

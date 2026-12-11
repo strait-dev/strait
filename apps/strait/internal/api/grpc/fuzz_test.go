@@ -54,7 +54,7 @@ func FuzzWorkerRegistration_PROTO007_WRK033(f *testing.F) {
 	})
 }
 
-// FuzzQueueName feeds random queue names through the PickWorkerForQueue path.
+// FuzzQueueName feeds random queue names through the worker pick.
 // The registry must never panic regardless of queue name content.
 func FuzzQueueName(f *testing.F) {
 	// Seed corpus.
@@ -84,8 +84,8 @@ func FuzzQueueName(f *testing.F) {
 		_ = r.Register(w)
 
 		// Must not panic.
-		_, _ = r.PickWorkerForQueue("proj-a", queueName)
-		queues := r.SnapshotQueues()
+		_, _ = pickWorker(r, "proj-a", queueName)
+		queues := r.SnapshotWorkerQueues()
 		_ = queues
 	})
 }

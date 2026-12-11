@@ -166,15 +166,9 @@ func TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns(t *testing
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	readyQueue := &recordingReadyRunQueue{}
-	if marked, err := q.MarkWorkerTaskResultReceived(ctx, taskID); err != nil {
-		require.Failf(t, "test failure",
-
-			"MarkWorkerTaskResultReceived: %v", err)
-	} else if !marked {
-		require.Fail(t,
-
-			"MarkWorkerTaskResultReceived marked = false, want true")
-	}
+	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, taskID, workerID, projectID, runID, 1, "success", "", nil, 0)
+	require.NoError(t, err)
+	require.True(t, marked)
 
 	svc := &workerService{
 		queries:        q,
@@ -226,8 +220,9 @@ func TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue(t *testing.T) {
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	resultChannels := NewResultChannelRegistry()
-	resultCh := resultChannels.Register(runID, projectID, workerID, taskID, 1)
-	t.Cleanup(func() { resultChannels.Deregister(runID) })
+	resultCh, registered := resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	require.True(t, registered)
+	t.Cleanup(func() { resultChannels.DeregisterAssignment(runID, taskID) })
 
 	svc := &workerService{
 		queries:        q,
@@ -301,8 +296,9 @@ func TestIntegration_TaskResultHandoffRejectsStaleAssignmentIdentity(t *testing.
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	resultChannels := NewResultChannelRegistry()
-	resultCh := resultChannels.Register(runID, projectID, workerID, taskID, 1)
-	t.Cleanup(func() { resultChannels.Deregister(runID) })
+	resultCh, registered := resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	require.True(t, registered)
+	t.Cleanup(func() { resultChannels.DeregisterAssignment(runID, taskID) })
 
 	svc := &workerService{
 		queries:        q,

@@ -78,15 +78,9 @@ func TestRegistry_ReserveTakesTheLeastLoadedWorker(t *testing.T) {
 			i := rng.IntN(len(live))
 			r.Deregister(live[i].id, live[i].token)
 			live = append(live[:i], live[i+1:]...)
-		case op < 5:
-			s := live[rng.IntN(len(live))]
-			r.MarkDraining(s.id)
 		case op < 7:
 			s := live[rng.IntN(len(live))]
 			r.IncrementProjectSlots(s.project, s.id)
-		case op < 8:
-			s := live[rng.IntN(len(live))]
-			r.DecrementProjectSlots(s.project, s.id)
 		}
 
 		project, queue, environment := projects[rng.IntN(len(projects))], queues[rng.IntN(len(queues))], environments[rng.IntN(len(environments))]

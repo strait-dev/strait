@@ -309,24 +309,6 @@ func TestWorkerTaskLifecycleUnit(t *testing.T) {
 		require.NoError(t, q.UpdateWorkerTaskStatus(context.Background(), "task-1", domain.WorkerTaskStatusCompleted))
 	})
 
-	t.Run("marks result received idempotently", func(t *testing.T) {
-		t.Parallel()
-
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Contains(t, sql, "SELECT EXISTS")
-				require.Equal(t, []any{"result_received", "task-1"}, args)
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
-					return nil
-				}}
-			},
-		}
-		marked, err := New(db).MarkWorkerTaskResultReceived(context.Background(), "task-1")
-		require.NoError(t, err)
-		require.True(t, marked)
-	})
-
 	t.Run("records exact assignment result and rejects invalid attempts", func(t *testing.T) {
 		t.Parallel()
 

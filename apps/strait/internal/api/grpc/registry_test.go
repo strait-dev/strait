@@ -112,7 +112,7 @@ func TestRegistry_Deregister_Noop(t *testing.T) {
 	r.Deregister("does-not-exist", 1) // must not panic
 }
 
-// TestRegistry_IncrementSlots_Cap_WRK055 verifies that IncrementSlots cannot exceed SlotsTotal.
+// TestRegistry_IncrementSlots_Cap_WRK055 verifies that IncrementProjectSlots cannot exceed SlotsTotal.
 func TestRegistry_IncrementSlots_Cap_WRK055(t *testing.T) {
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 2)
@@ -122,7 +122,7 @@ func TestRegistry_IncrementSlots_Cap_WRK055(t *testing.T) {
 
 	// already at cap
 
-	r.IncrementSlots("w1")
+	r.IncrementProjectSlots("proj-a", "w1")
 
 	snap := r.Snapshot()
 	assert.EqualValues(t, 2, snap[0].SlotsAvailable)
@@ -136,49 +136,43 @@ func TestRegistry_IncrementSlots_Normal_WRK049(t *testing.T) {
 	require.NoError(t, r.
 		Register(w))
 
-	r.IncrementSlots("w1")
+	r.IncrementProjectSlots("proj-a", "w1")
 
 	snap := r.Snapshot()
 	assert.EqualValues(t, 3, snap[0].SlotsAvailable)
 }
 
-// TestRegistry_DecrementSlots_Normal decrements from above zero.
-func TestRegistry_DecrementSlots_Normal(t *testing.T) {
+// TestRegistry_Reserve_TakesOneSlot verifies a reservation takes one free slot.
+func TestRegistry_Reserve_TakesOneSlot(t *testing.T) {
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
-	require.NoError(t, r.
-		Register(w))
+	require.NoError(t, r.Register(w))
 
-	r.DecrementSlots("w1")
+	_, _, ok := reserveWorker(r, "proj-a", "default", "")
+	require.True(t, ok)
 
-	snap := r.Snapshot()
-	assert.EqualValues(t, 3, snap[0].SlotsAvailable)
+	assert.EqualValues(t, 3, r.Snapshot()[0].SlotsAvailable)
 }
 
-// TestRegistry_DecrementSlots_UnderflowGuard_WRK056 verifies that SlotsAvailable never goes
-// below zero even with repeated decrements.
-func TestRegistry_DecrementSlots_UnderflowGuard_WRK056(t *testing.T) {
+// TestRegistry_Reserve_UnderflowGuard_WRK056 verifies that a worker with no free
+// slot cannot be reserved, so SlotsAvailable never goes below zero.
+func TestRegistry_Reserve_UnderflowGuard_WRK056(t *testing.T) {
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 2)
 	w.SlotsAvailable = 0
-	require.NoError(t, r.
-		Register(w))
+	require.NoError(t, r.Register(w))
 
-	// start at zero
+	for range 2 {
+		_, _, ok := reserveWorker(r, "proj-a", "default", "")
+		require.False(t, ok)
+	}
 
-	r.DecrementSlots("w1")
-	r.DecrementSlots("w1")
-
-	snap := r.Snapshot()
-	assert.GreaterOrEqual(t, snap[0].SlotsAvailable,
-
-		int32(0))
-	assert.EqualValues(t, 0, snap[0].SlotsAvailable)
+	assert.Zero(t, r.Snapshot()[0].SlotsAvailable)
 }
 
-// TestRegistry_SnapshotQueues_OnlyActiveWorkers verifies that draining workers are
+// TestRegistry_SnapshotWorkerQueues_OnlyActiveWorkers verifies that draining workers are
 // excluded from the queue snapshot.
-func TestRegistry_SnapshotQueues_OnlyActiveWorkers(t *testing.T) {
+func TestRegistry_SnapshotWorkerQueues_OnlyActiveWorkers(t *testing.T) {
 	r := NewConnectionRegistry()
 	active := makeWorker("active", "proj-a", "key-1", []string{"q1", "q2"}, 4)
 	draining := makeWorker("draining", "proj-a", "key-2", []string{"q3"}, 4)
@@ -189,21 +183,21 @@ func TestRegistry_SnapshotQueues_OnlyActiveWorkers(t *testing.T) {
 		Register(draining),
 	)
 
-	queues := r.SnapshotQueues()
+	queues := r.SnapshotWorkerQueues()
 
 	for _, q := range queues {
 		assert.NotEqual(t, "q3",
-			q)
+			q.QueueName)
 	}
 	assert.Len(t,
 		queues,
 		2)
 }
 
-// TestRegistry_SnapshotQueues_Empty returns nil when no active workers are registered.
-func TestRegistry_SnapshotQueues_Empty(t *testing.T) {
+// TestRegistry_SnapshotWorkerQueues_Empty returns nil when no active workers are registered.
+func TestRegistry_SnapshotWorkerQueues_Empty(t *testing.T) {
 	r := NewConnectionRegistry()
-	queues := r.SnapshotQueues()
+	queues := r.SnapshotWorkerQueues()
 	assert.Nil(t, queues)
 }
 
@@ -281,29 +275,6 @@ func TestRegistry_SnapshotWorkerQueueAvailability_CapsByAvailableSlots(t *testin
 	require.NotContains(t, seen, domain.WorkerQueueRef{ProjectID: "proj-a", QueueName: "q4"})
 }
 
-// TestRegistry_MarkDraining transitions a worker status correctly.
-func TestRegistry_MarkDraining(t *testing.T) {
-	r := NewConnectionRegistry()
-	w := makeWorker("w1", "proj-a", "key-1", []string{"default"}, 4)
-	require.NoError(t, r.
-		Register(w))
-
-	r.MarkDraining("w1")
-
-	snap := r.Snapshot()
-	assert.Equal(
-		t, "draining",
-
-		snap[0].Status,
-	)
-}
-
-// TestRegistry_MarkDraining_Noop verifies no panic for unknown worker.
-func TestRegistry_MarkDraining_Noop(t *testing.T) {
-	r := NewConnectionRegistry()
-	r.MarkDraining("does-not-exist") // must not panic
-}
-
 // TestRegistry_PickWorkerForQueue_LeastLoaded verifies least-loaded selection.
 func TestRegistry_PickWorkerForQueue_LeastLoaded(t *testing.T) {
 	r := NewConnectionRegistry()
@@ -318,13 +289,12 @@ func TestRegistry_PickWorkerForQueue_LeastLoaded(t *testing.T) {
 	require.NoError(t, r.
 		Register(idle))
 
-	picked, ok := r.PickWorkerForQueue("proj-a", "q")
+	picked, ok := pickWorker(r, "proj-a", "q")
 	require.True(
 		t, ok)
 	assert.Equal(
 		t, "idle",
-		picked.
-			WorkerID,
+		picked,
 	)
 }
 
@@ -336,7 +306,7 @@ func TestRegistry_PickWorkerForQueue_NoSlots(t *testing.T) {
 	require.NoError(t, r.
 		Register(w))
 
-	_, ok := r.PickWorkerForQueue("proj-a", "q")
+	_, ok := pickWorker(r, "proj-a", "q")
 	assert.False(
 		t, ok)
 }
@@ -348,7 +318,7 @@ func TestRegistry_PickWorkerForQueue_WrongProject(t *testing.T) {
 	require.NoError(t, r.
 		Register(w))
 
-	_, ok := r.PickWorkerForQueue("proj-b", "q")
+	_, ok := pickWorker(r, "proj-b", "q")
 	assert.False(
 		t, ok)
 }
@@ -360,7 +330,7 @@ func TestRegistry_PickWorkerForQueue_WrongQueue(t *testing.T) {
 	require.NoError(t, r.
 		Register(w))
 
-	_, ok := r.PickWorkerForQueue("proj-a", "q2")
+	_, ok := pickWorker(r, "proj-a", "q2")
 	assert.False(
 		t, ok)
 }
@@ -379,12 +349,10 @@ func TestRegistry_ErrNoWorkerForQueueSentinel(t *testing.T) {
 func TestRegistry_PickWorkerForQueue_DrainedSkipped(t *testing.T) {
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 4)
-	require.NoError(t, r.
-		Register(w))
+	w.Status = "draining"
+	require.NoError(t, r.Register(w))
 
-	r.MarkDraining("w1")
-
-	_, ok := r.PickWorkerForQueue("proj-a", "q")
+	_, ok := pickWorker(r, "proj-a", "q")
 	assert.False(
 		t, ok)
 }
@@ -486,11 +454,11 @@ func TestRegistry_Concurrent_SlotOperations_WRK050(t *testing.T) {
 	for range ops {
 		concWG.Go(func() {
 			defer wg.Done()
-			r.IncrementSlots("w1")
+			r.IncrementProjectSlots("proj-a", "w1")
 		})
 		concWG.Go(func() {
 			defer wg.Done()
-			r.DecrementSlots("w1")
+			reserveWorker(r, "proj-a", "default", "")
 		})
 	}
 

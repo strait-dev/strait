@@ -82,14 +82,14 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		// A call for env-b can only go to the project-wide worker, even though
 		// the scoped worker has the same free credits.
 		for range 4 {
-			workerID, _, ok := registry.ReserveWorkerForQueue("proj", "q", "env-b")
+			workerID, _, ok := reserveWorker(registry, "proj", "q", "env-b")
 			require.True(t, ok)
 			assert.Equal(t, "wide", workerID)
 		}
-		_, _, ok := registry.ReserveWorkerForQueue("proj", "q", "env-b")
+		_, _, ok := reserveWorker(registry, "proj", "q", "env-b")
 		assert.False(t, ok, "no worker is left for env-b once the project-wide credits are used")
 
-		workerID, _, ok := registry.ReserveWorkerForQueue("proj", "q", "env-a")
+		workerID, _, ok := reserveWorker(registry, "proj", "q", "env-a")
 		require.True(t, ok)
 		assert.Equal(t, "scoped", workerID)
 	})
@@ -361,15 +361,11 @@ func TestWorkerPlaneHardening(t *testing.T) {
 
 		registry := NewConnectionRegistry()
 		cw := makeWorker("w1", "proj", "key-1", []string{"q"}, 4)
+		cw.Status = "draining"
 		require.NoError(t, registry.Register(cw))
 		guard := newWorkerStreamGuard(cw.revokeCh)
 
 		handle, err := guard.admit(t.Context(), "w1", heartbeatMessage())
-		require.NoError(t, err)
-		assert.True(t, handle, "an active worker's heartbeat is honored")
-
-		registry.MarkDraining("w1")
-		handle, err = guard.admit(t.Context(), "w1", heartbeatMessage())
 		require.NoError(t, err)
 		assert.True(t, handle, "a draining worker keeps heartbeating until it closes")
 
@@ -513,7 +509,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		registry := NewConnectionRegistry()
 		idle := makeWorker("idle", "proj", "key-1", []string{"q"}, 2)
 		require.NoError(t, registry.Register(idle))
-		_, _, ok := registry.ReserveWorkerForQueue("proj", "q", "")
+		_, _, ok := reserveWorker(registry, "proj", "q", "")
 		require.True(t, ok)
 		registry.IncrementProjectSlots("proj", "idle")
 
@@ -525,7 +521,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		// The aborted stream's cleanup deregisters the worker, which removes it
 		// from selection.
 		require.True(t, registry.Deregister("idle", idle.regToken))
-		_, _, ok = registry.ReserveWorkerForQueue("proj", "q", "")
+		_, _, ok = reserveWorker(registry, "proj", "q", "")
 		assert.False(t, ok, "a stale worker takes no new work")
 	})
 
@@ -536,14 +532,14 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		a := makeWorker("shared-id", "proj-a", "key-a", []string{"q"}, 2)
 		require.NoError(t, registry.Register(a))
 
-		_, _, ok := registry.ReserveWorkerForQueue("proj-b", "q", "")
+		_, _, ok := reserveWorker(registry, "proj-b", "q", "")
 		assert.False(t, ok, "project B has no worker, so a dispatch for B finds none even though A has a free slot")
 
 		b := makeWorker("shared-id", "proj-b", "key-b", []string{"q"}, 2)
 		require.NoError(t, registry.Register(b))
 		require.Len(t, registry.Snapshot(), 2, "the same id in two projects is two registrations")
 
-		id, sendCh, ok := registry.ReserveWorkerForQueue("proj-a", "q", "")
+		id, sendCh, ok := reserveWorker(registry, "proj-a", "q", "")
 		require.True(t, ok)
 		assert.Equal(t, "shared-id", id)
 		sendCh <- &workerv1.ServerMessage{}

@@ -147,7 +147,7 @@ func TestWorkerDispatchReplacedStream(t *testing.T) {
 		require.True(t, call.handoff.claim(call.message))
 
 		reconnectSupersedeWorker(t, call.registry)
-		require.True(t, call.results.Send("run-1", "proj-a", "w1", &workerv1.TaskResult{
+		require.True(t, deliverResult(call.results, "run-1", "proj-a", "w1", &workerv1.TaskResult{
 			RunId:        "run-1",
 			Status:       "success",
 			AssignmentId: call.assignment.GetAssignmentId(),

@@ -39,7 +39,7 @@ func TestResultChannelRegistryAbortWorker(t *testing.T) {
 		}
 		_, ok := r.TryRegister("run-other", "proj-2", "worker-1", "assign-other", 1)
 		require.True(t, ok)
-		r.Deregister("run-1")
+		r.DeregisterAssignment("run-1", "assign-run-1")
 		r.DeregisterAssignment("run-2", "assign-run-2")
 
 		assert.ElementsMatch(t, []string{"run-3", "run-4"}, r.AbortWorker("proj-1", "worker-1"))
@@ -52,7 +52,7 @@ func TestResultChannelRegistryAbortWorker(t *testing.T) {
 		r := NewResultChannelRegistry()
 		ch, ok := r.TryRegister("run-1", "proj-1", "worker-1", "assign-1", 1)
 		require.True(t, ok)
-		require.True(t, r.Send("run-1", "proj-1", "worker-1", &workerv1.TaskResult{RunId: "run-1", AssignmentId: "assign-1", Attempt: 1, Status: "success"}))
+		require.True(t, deliverResult(r, "run-1", "proj-1", "worker-1", &workerv1.TaskResult{RunId: "run-1", AssignmentId: "assign-1", Attempt: 1, Status: "success"}))
 
 		r.AbortWorker("proj-1", "worker-1")
 
