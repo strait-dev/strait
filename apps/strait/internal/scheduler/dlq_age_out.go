@@ -49,6 +49,11 @@ type DLQAgeOutConfig struct {
 	Logger     *slog.Logger
 }
 
+const (
+	defaultDLQAgeOutInterval = 24 * time.Hour
+	defaultDLQRetention      = 30 * 24 * time.Hour
+)
+
 // NewDLQAgeOut builds the archiver with defaults.
 func NewDLQAgeOut(s DLQAgeOutStore, cfg DLQAgeOutConfig) *DLQAgeOut {
 	a := &DLQAgeOut{
@@ -59,10 +64,10 @@ func NewDLQAgeOut(s DLQAgeOutStore, cfg DLQAgeOutConfig) *DLQAgeOut {
 		logger:     cfg.Logger,
 	}
 	if a.interval <= 0 {
-		a.interval = 24 * time.Hour
+		a.interval = defaultDLQAgeOutInterval
 	}
 	if a.retention <= 0 {
-		a.retention = 30 * 24 * time.Hour
+		a.retention = defaultDLQRetention
 	}
 	if a.batchLimit <= 0 {
 		a.batchLimit = 1000

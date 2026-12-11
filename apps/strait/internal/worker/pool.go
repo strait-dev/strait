@@ -125,6 +125,9 @@ func (p *Pool) DroppedTasks() uint64 {
 	return p.inner.DroppedTasks()
 }
 
+// poolStopGrace is how long a forced stop waits for the tasks it canceled.
+const poolStopGrace = 500 * time.Millisecond
+
 // Shutdown waits for all in-flight work to complete. If ctx is canceled
 // before all workers finish, it returns ctx.Err(). This prevents graceful
 // shutdown from blocking indefinitely on stuck HTTP dispatches.
@@ -142,7 +145,7 @@ func (p *Pool) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		p.inner.Stop()
 
-		timer := time.NewTimer(500 * time.Millisecond)
+		timer := time.NewTimer(poolStopGrace)
 		defer timer.Stop()
 		select {
 		case <-done:

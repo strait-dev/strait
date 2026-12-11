@@ -139,7 +139,7 @@ func (e *SLOEvaluator) Evaluate(ctx context.Context) error {
 // Run starts periodic SLO evaluation until ctx is canceled.
 func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
-		interval = 5 * time.Minute
+		interval = defaultSLOEvaluatorInterval
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

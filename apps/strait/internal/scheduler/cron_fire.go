@@ -56,15 +56,13 @@ func cronFireKey(scheduleID string, scheduledAt time.Time) string {
 }
 
 // cronFireDedupeTTL outlives the 24 hour idempotency window with a margin.
-func cronFireDedupeTTL() time.Duration {
-	return 25 * time.Hour
-}
+const cronFireDedupeTTL = 25 * time.Hour
 
 // cronFireTTL keeps a claim for the dedupe window, and longer when the next
 // fire time is further away: a schedule armed from an older definition plans the
 // latest scheduled time again, so that time stays claimed while it is the latest.
 func cronFireTTL(schedule cron.Schedule, scheduledAt, now time.Time) time.Duration {
-	ttl := cronFireDedupeTTL()
+	ttl := cronFireDedupeTTL
 	if schedule == nil {
 		return ttl
 	}

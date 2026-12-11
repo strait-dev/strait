@@ -65,6 +65,8 @@ type PlanDriftMonitorConfig struct {
 	Logger   *slog.Logger
 }
 
+const defaultPlanDriftInterval = 24 * time.Hour
+
 // NewPlanDriftMonitor builds the monitor with defaults.
 func NewPlanDriftMonitor(s PlanDriftStore, cfg PlanDriftMonitorConfig) *PlanDriftMonitor {
 	m := &PlanDriftMonitor{
@@ -74,7 +76,7 @@ func NewPlanDriftMonitor(s PlanDriftStore, cfg PlanDriftMonitorConfig) *PlanDrif
 		logger:   cfg.Logger,
 	}
 	if m.interval <= 0 {
-		m.interval = 24 * time.Hour
+		m.interval = defaultPlanDriftInterval
 	}
 	if m.logger == nil {
 		m.logger = slog.Default()

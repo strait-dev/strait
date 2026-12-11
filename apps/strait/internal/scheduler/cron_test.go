@@ -640,7 +640,7 @@ func TestCronScheduler_TriggerJob_OverlapCountRunsUnderTheAdmissionLock(t *testi
 func TestCronScheduler_CronFireDedupeTTLCoversDailyScheduleSkew(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, 25*time.Hour, cronFireDedupeTTL())
+	require.Equal(t, 25*time.Hour, cronFireDedupeTTL)
 }
 
 func TestCronScheduler_RecordCronDrift_WithMetrics(t *testing.T) {

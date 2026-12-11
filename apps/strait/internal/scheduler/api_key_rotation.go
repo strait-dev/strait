@@ -21,6 +21,9 @@ import (
 // Automatic rotation of API keys: the replacement is delivered to the key's
 // webhook before the old key is marked rotated.
 
+// rotatedKeyGracePeriod is how long the replaced key keeps working.
+const rotatedKeyGracePeriod = 24 * time.Hour
+
 // AutoRotateAPIKeysStore is what automatic API key rotation reads and writes.
 type AutoRotateAPIKeysStore interface {
 	ListAPIKeysDueRotation(ctx context.Context) ([]domain.APIKey, error)
@@ -131,7 +134,7 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 			newKey.NextRotationAt = &nextRotation
 		}
 
-		graceExpiresAt := time.Now().Add(24 * time.Hour) // 24h grace period
+		graceExpiresAt := time.Now().Add(rotatedKeyGracePeriod)
 		if err := rotateStore.CreateAPIKey(ctx, newKey); err != nil {
 			r.logger.Error("failed to create auto-rotated api key before webhook delivery", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", err)
 			continue
@@ -282,7 +285,7 @@ func (r *Reaper) notifyRotationWebhookRequest(ctx context.Context, webhook apiKe
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode >= 300 {
+	if resp.StatusCode >= http.StatusMultipleChoices {
 		r.logger.Warn("rotation webhook returned non-success", "url", logURL, "status", resp.StatusCode)
 		return fmt.Errorf("rotation webhook returned status %d", resp.StatusCode)
 	}

@@ -23,9 +23,9 @@ const QueueWakeChannel = wake.RunQueue
 // reconnectBackoff defaults.
 const defaultInitialDelay = time.Second
 
-func defaultMaxReconnectDelay() time.Duration { return 30 * time.Second }
+const defaultMaxReconnectDelay = 30 * time.Second
 
-func defaultDegradedAfter() time.Duration { return 30 * time.Second }
+const defaultDegradedAfter = 30 * time.Second
 
 // DegradedNotifier provides a channel that closes when the queue notifier
 // enters degraded mode. Callers should re-invoke Degraded() after each
@@ -106,8 +106,8 @@ func NewQueueNotifier(databaseURL string, logger *slog.Logger) *QueueNotifier {
 		channel:       QueueWakeChannel,
 		wake:          make(chan struct{}, 1),
 		initialDelay:  defaultInitialDelay,
-		maxDelay:      defaultMaxReconnectDelay(),
-		degradedAfter: defaultDegradedAfter(),
+		maxDelay:      defaultMaxReconnectDelay,
+		degradedAfter: defaultDegradedAfter,
 		connect:       defaultQueueNotifyConnector,
 		logger:        logger,
 		metrics:       m,
@@ -183,7 +183,7 @@ func (n *QueueNotifier) Run(ctx context.Context) {
 	// poll interval.
 	degradedThreshold := n.degradedAfter
 	if degradedThreshold <= 0 {
-		degradedThreshold = defaultDegradedAfter()
+		degradedThreshold = defaultDegradedAfter
 	}
 	var disconnectStart time.Time
 	listen := n.listen

@@ -30,11 +30,13 @@ type HealthSampler struct {
 	pgstatindexAvailable atomic.Int32
 }
 
+const defaultHealthSampleInterval = 30 * time.Second
+
 // NewHealthSampler builds a sampler using the shared queue metrics singleton.
 // interval <= 0 defaults to 30s.
 func NewHealthSampler(db store.DBTX, interval time.Duration, logger *slog.Logger) (*HealthSampler, error) {
 	if interval <= 0 {
-		interval = 30 * time.Second
+		interval = defaultHealthSampleInterval
 	}
 	if logger == nil {
 		logger = slog.Default()

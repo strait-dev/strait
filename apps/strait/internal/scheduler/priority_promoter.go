@@ -45,6 +45,11 @@ type PriorityPromoterConfig struct {
 	Logger       *slog.Logger
 }
 
+const (
+	defaultPromoteInterval = 60 * time.Second
+	defaultPromoteAge      = 5 * time.Minute
+)
+
 // NewPriorityPromoter builds a promoter with the given config and defaults.
 func NewPriorityPromoter(db store.DBTX, cfg PriorityPromoterConfig) *PriorityPromoter {
 	p := &PriorityPromoter{
@@ -56,10 +61,10 @@ func NewPriorityPromoter(db store.DBTX, cfg PriorityPromoterConfig) *PriorityPro
 		logger:       cfg.Logger,
 	}
 	if p.interval <= 0 {
-		p.interval = 60 * time.Second
+		p.interval = defaultPromoteInterval
 	}
 	if p.ageThreshold <= 0 {
-		p.ageThreshold = 5 * time.Minute
+		p.ageThreshold = defaultPromoteAge
 	}
 	if p.maxPriority <= 0 {
 		p.maxPriority = 1000

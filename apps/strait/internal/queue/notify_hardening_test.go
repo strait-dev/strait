@@ -22,8 +22,8 @@ func TestQueueNotifier_InitialStateIsClean(t *testing.T) {
 	assert.EqualValues(t, 0, n.Reconnects())
 	assert.EqualValues(t, 0, n.ConnectionAge())
 	assert.Equal(t, defaultInitialDelay, n.initialDelay)
-	assert.Equal(t, defaultMaxReconnectDelay(), n.maxDelay)
-	assert.Equal(t, defaultDegradedAfter(), n.degradedAfter)
+	assert.Equal(t, defaultMaxReconnectDelay, n.maxDelay)
+	assert.Equal(t, defaultDegradedAfter, n.degradedAfter)
 	require.NotNil(t, n.connect)
 
 	select {
@@ -37,7 +37,7 @@ func TestQueueNotifier_BackoffDelayUsesJitterAndMaxDelay(t *testing.T) {
 	t.Parallel()
 	n := &QueueNotifier{
 		initialDelay: time.Second,
-		maxDelay:     defaultMaxReconnectDelay(),
+		maxDelay:     defaultMaxReconnectDelay,
 	}
 
 	first := n.backoffDelay(0)

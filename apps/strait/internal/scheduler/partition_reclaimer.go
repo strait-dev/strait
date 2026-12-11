@@ -38,6 +38,11 @@ type PartitionReclaimerConfig struct {
 	Logger       *slog.Logger
 }
 
+const (
+	defaultPartitionReclaimInterval = 24 * time.Hour
+	partitionDropLockTimeout        = 5 * time.Second
+)
+
 func NewPartitionReclaimer(s PartitionReclaimerStore, cfg PartitionReclaimerConfig) *PartitionReclaimer {
 	p := &PartitionReclaimer{
 		store:        s,
@@ -46,7 +51,7 @@ func NewPartitionReclaimer(s PartitionReclaimerStore, cfg PartitionReclaimerConf
 		logger:       cfg.Logger,
 	}
 	if p.interval <= 0 {
-		p.interval = 24 * time.Hour
+		p.interval = defaultPartitionReclaimInterval
 	}
 	if p.safetyMonths < 1 {
 		p.safetyMonths = 2
@@ -136,7 +141,7 @@ func (p *PartitionReclaimer) reclaimPartitions(ctx context.Context, partitions [
 			continue
 		}
 
-		dropped, err := p.store.DropPartitionIfEmptyWithTimeout(ctx, name, 5*time.Second)
+		dropped, err := p.store.DropPartitionIfEmptyWithTimeout(ctx, name, partitionDropLockTimeout)
 		if err != nil {
 			p.logger.Warn("partition reclaimer: drop failed", "partition", name, "error", err)
 			p.errors.Add(1)

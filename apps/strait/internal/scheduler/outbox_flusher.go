@@ -64,6 +64,8 @@ type OutboxFlusherConfig struct {
 	Logger          *slog.Logger
 }
 
+const defaultOutboxLease = 30 * time.Second
+
 // NewOutboxFlusher builds a flusher. Zero values fall back to defaults.
 func NewOutboxFlusher(pool store.TxBeginner, q outboxEnqueuer, cfg OutboxFlusherConfig) *OutboxFlusher {
 	f := &OutboxFlusher{
@@ -85,7 +87,7 @@ func NewOutboxFlusher(pool store.TxBeginner, q outboxEnqueuer, cfg OutboxFlusher
 		f.logger = slog.Default()
 	}
 	if f.leaseDuration <= 0 {
-		f.leaseDuration = 30 * time.Second
+		f.leaseDuration = defaultOutboxLease
 	}
 	if f.reclaimInterval <= 0 {
 		f.reclaimInterval = f.leaseDuration

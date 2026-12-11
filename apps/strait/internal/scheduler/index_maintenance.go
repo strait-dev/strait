@@ -38,7 +38,7 @@ type IndexMaintainer struct {
 
 func NewIndexMaintainer(st IndexMaintenanceStore, interval time.Duration) *IndexMaintainer {
 	if interval <= 0 {
-		interval = defaultIndexMaintenanceInterval()
+		interval = defaultIndexMaintenanceInterval
 	}
 
 	return &IndexMaintainer{
@@ -49,9 +49,7 @@ func NewIndexMaintainer(st IndexMaintenanceStore, interval time.Duration) *Index
 	}
 }
 
-func defaultIndexMaintenanceInterval() time.Duration {
-	return 24 * time.Hour
-}
+const defaultIndexMaintenanceInterval = 24 * time.Hour
 
 // WithAdvisoryLocker enables single-leader execution across multiple worker
 // instances sharing the same database. When set, each cycle acquires a

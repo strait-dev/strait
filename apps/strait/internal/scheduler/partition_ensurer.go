@@ -42,6 +42,8 @@ type PartitionEnsurerConfig struct {
 	Logger      *slog.Logger
 }
 
+const defaultPartitionEnsureInterval = 24 * time.Hour
+
 // NewPartitionEnsurer builds the ensurer with defaults.
 func NewPartitionEnsurer(s PartitionEnsurerStore, cfg PartitionEnsurerConfig) *PartitionEnsurer {
 	p := &PartitionEnsurer{
@@ -51,7 +53,7 @@ func NewPartitionEnsurer(s PartitionEnsurerStore, cfg PartitionEnsurerConfig) *P
 		logger:      cfg.Logger,
 	}
 	if p.interval <= 0 {
-		p.interval = 24 * time.Hour
+		p.interval = defaultPartitionEnsureInterval
 	}
 	if p.monthsAhead < 1 {
 		p.monthsAhead = 2

@@ -29,13 +29,11 @@ const (
 	pgQueMaxCatchUpBatches     = 64
 )
 
-func pgQueDefaultMaintenanceInterval() time.Duration {
-	return 30 * time.Second
-}
+const pgQueDefaultTickInterval = 50 * time.Millisecond
 
-func pgQueDefaultRotationPeriod() time.Duration {
-	return 5 * time.Minute
-}
+const pgQueDefaultMaintenanceInterval = 30 * time.Second
+
+const pgQueDefaultRotationPeriod = 5 * time.Minute
 
 type PgQueConfig struct {
 	TickInterval time.Duration
@@ -70,7 +68,7 @@ type PgQueConfig struct {
 
 func (c PgQueConfig) normalized() PgQueConfig {
 	if c.TickInterval <= 0 {
-		c.TickInterval = 50 * time.Millisecond
+		c.TickInterval = pgQueDefaultTickInterval
 	}
 	if c.TickIdleInterval <= 0 {
 		c.TickIdleInterval = time.Second
@@ -80,10 +78,10 @@ func (c PgQueConfig) normalized() PgQueConfig {
 		c.ForcedTickGap = 10 * time.Millisecond
 	}
 	if c.MaintenanceInterval <= 0 {
-		c.MaintenanceInterval = pgQueDefaultMaintenanceInterval()
+		c.MaintenanceInterval = pgQueDefaultMaintenanceInterval
 	}
 	if c.RotationPeriod <= 0 {
-		c.RotationPeriod = pgQueDefaultRotationPeriod()
+		c.RotationPeriod = pgQueDefaultRotationPeriod
 	}
 	if c.ConsumerName == "" {
 		c.ConsumerName = pgQueConsumerName

@@ -47,14 +47,19 @@ type AnomalyMonitor struct {
 	logger         *slog.Logger
 }
 
+const (
+	defaultAnomalyInterval    = 15 * time.Minute
+	defaultAnomalyCooldownTTL = 4 * time.Hour
+)
+
 // NewAnomalyMonitor creates a new anomaly monitor.
 func NewAnomalyMonitor(s AnomalyMonitorStore, interval time.Duration) *AnomalyMonitor {
 	if interval <= 0 {
-		interval = 15 * time.Minute
+		interval = defaultAnomalyInterval
 	}
 	return &AnomalyMonitor{
 		store:    s,
-		cooldown: newMemoryAnomalyCooldown(4 * time.Hour),
+		cooldown: newMemoryAnomalyCooldown(defaultAnomalyCooldownTTL),
 		interval: interval,
 		logger:   slog.Default(),
 	}
@@ -264,7 +269,7 @@ type memoryAnomalyCooldown struct {
 
 func newMemoryAnomalyCooldown(ttl time.Duration) *memoryAnomalyCooldown {
 	if ttl <= 0 {
-		ttl = 4 * time.Hour
+		ttl = defaultAnomalyCooldownTTL
 	}
 	return &memoryAnomalyCooldown{ttl: ttl, entries: make(map[string]time.Time)}
 }
@@ -310,7 +315,7 @@ type RedisCooldownClient interface {
 // NewRedisCooldown creates a Redis-backed anomaly cooldown with the given TTL.
 func NewRedisCooldown(client RedisCooldownClient, ttl time.Duration) *RedisCooldown {
 	if ttl <= 0 {
-		ttl = 4 * time.Hour
+		ttl = defaultAnomalyCooldownTTL
 	}
 	return &RedisCooldown{client: client, ttl: ttl}
 }

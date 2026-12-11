@@ -57,9 +57,7 @@ func jobComponent(job Job) schedulerComponent {
 }
 
 func (s *Scheduler) runSLOEvaluator(ctx context.Context) {
-	s.sloEvaluator.Run(ctx, defaultSLOEvaluatorInterval())
+	s.sloEvaluator.Run(ctx, defaultSLOEvaluatorInterval)
 }
 
-func defaultSLOEvaluatorInterval() time.Duration {
-	return 5 * time.Minute
-}
+const defaultSLOEvaluatorInterval = 5 * time.Minute

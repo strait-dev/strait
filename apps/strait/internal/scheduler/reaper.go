@@ -181,6 +181,14 @@ type Reaper struct {
 	rotationSecretDecryptor    SecretDecryptor
 }
 
+const (
+	defaultShortRunRetention = 30 * 24 * time.Hour
+	defaultLongRunRetention  = 90 * 24 * time.Hour
+	// staleScansPerThreshold bounds how late a stale run is seen: the reaper
+	// scans at least this often within one stale threshold.
+	staleScansPerThreshold = 4
+)
+
 // NewReaper creates a new stale and expired run reaper.
 func NewReaper(
 	s ReaperStore,
@@ -192,10 +200,10 @@ func NewReaper(
 	workflowCallback WorkflowCallback,
 ) *Reaper {
 	if shortRetention <= 0 {
-		shortRetention = 30 * 24 * time.Hour
+		shortRetention = defaultShortRunRetention
 	}
 	if longRetention <= 0 {
-		longRetention = 90 * 24 * time.Hour
+		longRetention = defaultLongRunRetention
 	}
 	return &Reaper{
 		store:                 s,
@@ -304,7 +312,7 @@ func reaperScanTicks(interval, staleThreshold time.Duration) (tick time.Duration
 	if interval <= 0 || staleThreshold <= 0 {
 		return interval, 1
 	}
-	longest := max(staleThreshold/4, minReaperScanTick)
+	longest := max(staleThreshold/staleScansPerThreshold, minReaperScanTick)
 	if interval <= longest {
 		return interval, 1
 	}
