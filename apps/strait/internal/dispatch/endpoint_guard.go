@@ -105,6 +105,16 @@ func (c *GuardCache) SetAllowed(endpointKey string, now time.Time, state GuardSt
 	c.entries[endpointKey] = guardEntry{expiresAt: now.Add(c.ttl), state: cloneGuardState(state)}
 }
 
+// Invalidate drops what is cached for the endpoint.
+func (c *GuardCache) Invalidate(endpointKey string) {
+	if c == nil || endpointKey == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.entries, endpointKey)
+}
+
 // dropExpiredLocked removes the entries that have expired, at most once per ttl.
 func (c *GuardCache) dropExpiredLocked(now time.Time) {
 	if now.Sub(c.swept) < c.ttl {
@@ -116,16 +126,6 @@ func (c *GuardCache) dropExpiredLocked(now time.Time) {
 			delete(c.entries, key)
 		}
 	}
-}
-
-// Invalidate drops what is cached for the endpoint.
-func (c *GuardCache) Invalidate(endpointKey string) {
-	if c == nil || endpointKey == "" {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.entries, endpointKey)
 }
 
 func cloneGuardState(state GuardState) GuardState {

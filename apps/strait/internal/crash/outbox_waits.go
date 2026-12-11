@@ -164,6 +164,12 @@ func (a *Analytics) WaitRows(ctx context.Context, projectID, triggerID, status s
 		WHERE project_id = ? AND trigger_id = ? AND status = ?`, projectID, triggerID, status)
 }
 
+// WaitRow waits until the counter reports a row.
+func (a *Analytics) WaitRow(ctx context.Context, within time.Duration, what string, counter func(context.Context) (int, error)) error {
+	_, _, err := relayWait(ctx, within, what, counter, func(n int) bool { return n > 0 })
+	return err
+}
+
 func (a *Analytics) count(ctx context.Context, query string, args ...any) (int, error) {
 	row, err := a.client.QueryRow(ctx, query, args...)
 	if err != nil {
@@ -174,10 +180,4 @@ func (a *Analytics) count(ctx context.Context, query string, args ...any) (int, 
 		return 0, fmt.Errorf("read analytics: %w", err)
 	}
 	return int(n), nil
-}
-
-// WaitRow waits until the counter reports a row.
-func (a *Analytics) WaitRow(ctx context.Context, within time.Duration, what string, counter func(context.Context) (int, error)) error {
-	_, _, err := relayWait(ctx, within, what, counter, func(n int) bool { return n > 0 })
-	return err
 }

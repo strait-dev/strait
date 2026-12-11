@@ -65,12 +65,6 @@ func (g *Gate) FailWith(status int) {
 	g.failStatus = status
 }
 
-func (g *Gate) failingStatus() int {
-	g.failMu.Lock()
-	defer g.failMu.Unlock()
-	return g.failStatus
-}
-
 // WaitAbandoned waits until the call at index i of Calls is marked abandoned,
 // which happens once the gate sees its caller's connection close while it
 // holds the call.
@@ -79,6 +73,12 @@ func (g *Gate) WaitAbandoned(ctx context.Context, i int) error {
 		return i < len(calls) && calls[i].Abandoned
 	})
 	return err
+}
+
+func (g *Gate) failingStatus() int {
+	g.failMu.Lock()
+	defer g.failMu.Unlock()
+	return g.failStatus
 }
 
 func (g *Gate) close() {

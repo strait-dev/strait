@@ -88,23 +88,6 @@ func (p *Pool) Available() int {
 	return idle
 }
 
-// observedSnapshot returns the slot counts and records them as pool gauges.
-//
-//nolint:contextcheck,nolintlint // a pool gauge belongs to no request
-func (p *Pool) observedSnapshot() (running, idle int) {
-	running, idle = p.snapshot()
-	recordWorkerPool(context.Background(), dispatchModeHTTP, int64(running), int64(idle))
-	return running, idle
-}
-
-func (p *Pool) snapshot() (running, idle int) {
-	running = int(p.inner.RunningWorkers())
-	if running >= p.concurrency {
-		return running, 0
-	}
-	return running, p.concurrency - running
-}
-
 // RunningWorkers returns the current number of goroutines executing tasks.
 func (p *Pool) RunningWorkers() int64 {
 	return p.inner.RunningWorkers()
@@ -113,11 +96,6 @@ func (p *Pool) RunningWorkers() int64 {
 // WaitingTasks returns the number of tasks waiting in the queue.
 func (p *Pool) WaitingTasks() uint64 {
 	return p.inner.WaitingTasks()
-}
-
-// busy reports whether a submitted task has yet to finish.
-func (p *Pool) busy() bool {
-	return p.inner.SubmittedTasks() > p.inner.CompletedTasks()
 }
 
 // SubmittedTasks returns the total number of tasks submitted to the pool.
@@ -174,4 +152,26 @@ func (p *Pool) Shutdown(ctx context.Context) error {
 
 		return ctx.Err()
 	}
+}
+
+// observedSnapshot returns the slot counts and records them as pool gauges.
+//
+//nolint:contextcheck,nolintlint // a pool gauge belongs to no request
+func (p *Pool) observedSnapshot() (running, idle int) {
+	running, idle = p.snapshot()
+	recordWorkerPool(context.Background(), dispatchModeHTTP, int64(running), int64(idle))
+	return running, idle
+}
+
+func (p *Pool) snapshot() (running, idle int) {
+	running = int(p.inner.RunningWorkers())
+	if running >= p.concurrency {
+		return running, 0
+	}
+	return running, p.concurrency - running
+}
+
+// busy reports whether a submitted task has yet to finish.
+func (p *Pool) busy() bool {
+	return p.inner.SubmittedTasks() > p.inner.CompletedTasks()
 }

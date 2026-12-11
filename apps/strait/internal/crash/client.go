@@ -92,17 +92,6 @@ func (s *Stack) TriggerRun(ctx context.Context, jobID, key string) (string, erro
 	return s.triggerJob(ctx, jobID, key, map[string]any{"payload": map[string]any{"key": key}})
 }
 
-// triggerJob is TriggerRun with the whole request body.
-func (s *Stack) triggerJob(ctx context.Context, jobID, key string, body map[string]any) (string, error) {
-	return retryTrigger(ctx, fmt.Sprintf("trigger job %s with key %s", jobID, key), func(ctx context.Context) (string, int, error) {
-		var out struct {
-			ID string `json:"id"`
-		}
-		status, err := s.post(ctx, "/v1/jobs/"+jobID+"/trigger", key, body, &out)
-		return out.ID, status, err
-	})
-}
-
 // TriggerResult is the answer to one trigger request.
 type TriggerResult struct {
 	// Status is the HTTP status, or 0 when no answer arrived.
@@ -124,6 +113,17 @@ func (s *Stack) TriggerOnce(ctx context.Context, jobID, key string) (TriggerResu
 		return TriggerResult{Status: status, RunID: out.ID}, nil
 	}
 	return TriggerResult{}, err
+}
+
+// triggerJob is TriggerRun with the whole request body.
+func (s *Stack) triggerJob(ctx context.Context, jobID, key string, body map[string]any) (string, error) {
+	return retryTrigger(ctx, fmt.Sprintf("trigger job %s with key %s", jobID, key), func(ctx context.Context) (string, int, error) {
+		var out struct {
+			ID string `json:"id"`
+		}
+		status, err := s.post(ctx, "/v1/jobs/"+jobID+"/trigger", key, body, &out)
+		return out.ID, status, err
+	})
 }
 
 // retryTrigger calls send until it returns a run ID, with one retry policy for
@@ -229,15 +229,6 @@ type statusCounts struct {
 	counts map[int]int
 }
 
-func (c *statusCounts) count(status int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.counts == nil {
-		c.counts = make(map[int]int)
-	}
-	c.counts[status]++
-}
-
 // String returns the counts so far, as "status=count" in status order.
 func (c *statusCounts) String() string {
 	c.mu.Lock()
@@ -248,6 +239,15 @@ func (c *statusCounts) String() string {
 		parts = append(parts, fmt.Sprintf("%d=%d", status, c.counts[status]))
 	}
 	return strings.Join(parts, " ")
+}
+
+func (c *statusCounts) count(status int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.counts == nil {
+		c.counts = make(map[int]int)
+	}
+	c.counts[status]++
 }
 
 // TriggerAnswers reports the statuses every trigger of this test binary has

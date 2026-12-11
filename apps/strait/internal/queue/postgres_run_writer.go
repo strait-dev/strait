@@ -88,17 +88,6 @@ func (q *PostgresRunWriter) EnqueueInTx(ctx context.Context, tx store.DBTX, run 
 	return q.insertInTx(ctx, tx, run, insert)
 }
 
-// insertInTx claims the run's key and its backpressure token and inserts it, on tx.
-func (q *PostgresRunWriter) insertInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun, insert store.RunInsert) error {
-	if err := claimTriggerKey(ctx, tx, run, "enqueue run in tx"); err != nil {
-		return err
-	}
-	if err := q.consumeBackpressure(ctx, tx, run, "enqueue run in tx"); err != nil {
-		return err
-	}
-	return q.insertPreparedRun(ctx, tx, run, insert, "enqueue run in tx")
-}
-
 // prepareRunEnqueue returns the statement that creates run. The state follows
 // the schedule alone: a run due now is queued, a later one scheduled.
 func prepareRunEnqueue(run *domain.JobRun) (store.RunInsert, error) {
@@ -108,58 +97,6 @@ func prepareRunEnqueue(run *domain.JobRun) (store.RunInsert, error) {
 		return store.RunInsert{}, fmt.Errorf("enqueue run: %w", err)
 	}
 	return insert, nil
-}
-
-// enqueueInManagedTx runs the enqueue inside a transaction when either the
-// trigger key or backpressure accounting must commit atomically with the row
-// insert.
-func (q *PostgresRunWriter) enqueueInManagedTx(
-	ctx context.Context,
-	beginner store.TxBeginner,
-	run *domain.JobRun,
-	insert store.RunInsert,
-) error {
-	// The lease the backpressure refill takes is credited only once this
-	// transaction commits, and settles when the function ends either way.
-	ctx, settler := withLeaseSettler(ctx)
-	defer settler.settle(false)
-
-	tx, err := beginner.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("enqueue run: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if err := claimTriggerKey(ctx, tx, run, "enqueue run"); err != nil {
-		return err
-	}
-	if err := q.consumeBackpressure(ctx, tx, run, "enqueue run"); err != nil {
-		return err
-	}
-
-	if err := q.insertPreparedRun(ctx, tx, run, insert, "enqueue run"); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("enqueue run: commit: %w", err)
-	}
-	settler.settle(true)
-	return nil
-}
-
-func (q *PostgresRunWriter) consumeBackpressure(ctx context.Context, db store.DBTX, run *domain.JobRun, op string) error {
-	if q.backpressure == nil {
-		return nil
-	}
-	err := q.backpressure.consumeForRun(ctx, db, run.ProjectID)
-	if err != nil {
-		if errors.Is(err, ErrEnqueueThrottled) {
-			return err
-		}
-		return fmt.Errorf("%s: backpressure: %w", op, err)
-	}
-	return nil
 }
 
 // claimTriggerKey gives the run's idempotency key to the run on db, before the
@@ -179,19 +116,6 @@ func claimTriggerKey(ctx context.Context, db store.DBTX, run *domain.JobRun, op 
 	}
 	if heldBy != "" {
 		return domain.ErrIdempotencyConflict
-	}
-	return nil
-}
-
-func (q *PostgresRunWriter) insertPreparedRun(
-	ctx context.Context,
-	db store.DBTX,
-	run *domain.JobRun,
-	insert store.RunInsert,
-	op string,
-) error {
-	if err := store.InsertRun(ctx, db, run, insert); err != nil {
-		return enqueueInsertError(op, err)
 	}
 	return nil
 }
@@ -292,6 +216,82 @@ func (q *PostgresRunWriter) EnqueueBatch(ctx context.Context, runs []*domain.Job
 		return 0, fmt.Errorf("enqueue batch: commit: %w", err)
 	}
 	return inserted, nil
+}
+
+// insertInTx claims the run's key and its backpressure token and inserts it, on tx.
+func (q *PostgresRunWriter) insertInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun, insert store.RunInsert) error {
+	if err := claimTriggerKey(ctx, tx, run, "enqueue run in tx"); err != nil {
+		return err
+	}
+	if err := q.consumeBackpressure(ctx, tx, run, "enqueue run in tx"); err != nil {
+		return err
+	}
+	return q.insertPreparedRun(ctx, tx, run, insert, "enqueue run in tx")
+}
+
+// enqueueInManagedTx runs the enqueue inside a transaction when either the
+// trigger key or backpressure accounting must commit atomically with the row
+// insert.
+func (q *PostgresRunWriter) enqueueInManagedTx(
+	ctx context.Context,
+	beginner store.TxBeginner,
+	run *domain.JobRun,
+	insert store.RunInsert,
+) error {
+	// The lease the backpressure refill takes is credited only once this
+	// transaction commits, and settles when the function ends either way.
+	ctx, settler := withLeaseSettler(ctx)
+	defer settler.settle(false)
+
+	tx, err := beginner.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("enqueue run: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := claimTriggerKey(ctx, tx, run, "enqueue run"); err != nil {
+		return err
+	}
+	if err := q.consumeBackpressure(ctx, tx, run, "enqueue run"); err != nil {
+		return err
+	}
+
+	if err := q.insertPreparedRun(ctx, tx, run, insert, "enqueue run"); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("enqueue run: commit: %w", err)
+	}
+	settler.settle(true)
+	return nil
+}
+
+func (q *PostgresRunWriter) consumeBackpressure(ctx context.Context, db store.DBTX, run *domain.JobRun, op string) error {
+	if q.backpressure == nil {
+		return nil
+	}
+	err := q.backpressure.consumeForRun(ctx, db, run.ProjectID)
+	if err != nil {
+		if errors.Is(err, ErrEnqueueThrottled) {
+			return err
+		}
+		return fmt.Errorf("%s: backpressure: %w", op, err)
+	}
+	return nil
+}
+
+func (q *PostgresRunWriter) insertPreparedRun(
+	ctx context.Context,
+	db store.DBTX,
+	run *domain.JobRun,
+	insert store.RunInsert,
+	op string,
+) error {
+	if err := store.InsertRun(ctx, db, run, insert); err != nil {
+		return enqueueInsertError(op, err)
+	}
+	return nil
 }
 
 func insertRunBatch(ctx context.Context, db store.DBTX, runs []*domain.JobRun, inserts []store.RunInsert) (int64, error) {

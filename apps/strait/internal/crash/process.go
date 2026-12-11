@@ -192,17 +192,6 @@ func (p *Process) SelfKilled() bool {
 	return p.selfKilled
 }
 
-// diedOnItsOwn reports whether the last incarnation is down although the
-// harness did not signal it and it did not die at a kill point.
-func (p *Process) diedOnItsOwn() bool {
-	if p.Running() {
-		return false
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.done != nil && !p.selfKilled && !p.stopped
-}
-
 // Start launches the process and waits until it is ready: an API process
 // answers /health, a worker process logged that its executor started. It
 // fails if the process is already running.
@@ -277,6 +266,111 @@ func (p *Process) Start(ctx context.Context) error {
 // LogDirEnv names a directory that receives every line each process logs, in one file per
 // process, across restarts, so a failed long run can be read past the last lines the harness keeps.
 const LogDirEnv = "STRAIT_CRASH_LOG_DIR"
+
+// Kill sends SIGKILL and waits for the process to exit. Killing a process
+// that is not running is a no-op.
+func (p *Process) Kill() error {
+	_, err := p.TryKill()
+	return err
+}
+
+// TryKill is Kill that also reports whether it sent the signal. It reports
+// false when the process was not running, including when the process died by
+// itself, at a kill point, before the signal; it then waits for that exit so
+// SelfKilled is settled when it returns.
+func (p *Process) TryKill() (sent bool, err error) {
+	sent, err = p.signal(syscall.SIGKILL)
+	if err != nil {
+		return false, err
+	}
+	done := p.Exited()
+	if done == nil {
+		return false, nil
+	}
+	select {
+	case <-done:
+	case <-time.After(killWait):
+		return sent, fmt.Errorf("process %s: still running %s after SIGKILL", p.spec.Name, killWait)
+	}
+	if sent {
+		p.mu.Lock()
+		p.paused = false
+		p.mu.Unlock()
+	}
+	return sent, nil
+}
+
+// Terminate sends SIGTERM and waits for a graceful exit. When ctx ends first
+// it sends SIGKILL and returns the context error.
+func (p *Process) Terminate(ctx context.Context) error {
+	if err := p.Resume(); err != nil {
+		return err
+	}
+	sent, err := p.signal(syscall.SIGTERM)
+	if err != nil || !sent {
+		return err
+	}
+	select {
+	case <-p.Exited():
+		return nil
+	case <-ctx.Done():
+		if err := p.Kill(); err != nil {
+			return err
+		}
+		return fmt.Errorf("process %s: graceful exit: %w", p.spec.Name, ctx.Err())
+	}
+}
+
+// Pause stops the process with SIGSTOP. A paused process holds its database
+// connections and claims but runs no code until Resume.
+func (p *Process) Pause() error {
+	sent, err := p.signal(syscall.SIGSTOP)
+	if err != nil || !sent {
+		return err
+	}
+	p.mu.Lock()
+	p.paused = true
+	p.mu.Unlock()
+	return nil
+}
+
+// Resume continues a paused process with SIGCONT. Resuming a process that
+// is not paused is a no-op.
+func (p *Process) Resume() error {
+	p.mu.Lock()
+	paused := p.paused
+	p.mu.Unlock()
+	if !paused {
+		return nil
+	}
+	if _, err := p.signal(syscall.SIGCONT); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.paused = false
+	p.mu.Unlock()
+	return nil
+}
+
+// Restart kills the process if it runs, then starts it again and waits until
+// it is ready.
+func (p *Process) Restart(ctx context.Context) error {
+	if err := p.Kill(); err != nil {
+		return err
+	}
+	return p.Start(ctx)
+}
+
+// diedOnItsOwn reports whether the last incarnation is down although the
+// harness did not signal it and it did not die at a kill point.
+func (p *Process) diedOnItsOwn() bool {
+	if p.Running() {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.done != nil && !p.selfKilled && !p.stopped
+}
 
 // writeLogFile appends line to the process's file under LogDirEnv. The caller holds p.mu.
 func (p *Process) writeLogFile(line string) {
@@ -407,98 +501,4 @@ func (p *Process) signal(sig syscall.Signal) (bool, error) {
 		p.mu.Unlock()
 	}
 	return true, nil
-}
-
-// Kill sends SIGKILL and waits for the process to exit. Killing a process
-// that is not running is a no-op.
-func (p *Process) Kill() error {
-	_, err := p.TryKill()
-	return err
-}
-
-// TryKill is Kill that also reports whether it sent the signal. It reports
-// false when the process was not running, including when the process died by
-// itself, at a kill point, before the signal; it then waits for that exit so
-// SelfKilled is settled when it returns.
-func (p *Process) TryKill() (sent bool, err error) {
-	sent, err = p.signal(syscall.SIGKILL)
-	if err != nil {
-		return false, err
-	}
-	done := p.Exited()
-	if done == nil {
-		return false, nil
-	}
-	select {
-	case <-done:
-	case <-time.After(killWait):
-		return sent, fmt.Errorf("process %s: still running %s after SIGKILL", p.spec.Name, killWait)
-	}
-	if sent {
-		p.mu.Lock()
-		p.paused = false
-		p.mu.Unlock()
-	}
-	return sent, nil
-}
-
-// Terminate sends SIGTERM and waits for a graceful exit. When ctx ends first
-// it sends SIGKILL and returns the context error.
-func (p *Process) Terminate(ctx context.Context) error {
-	if err := p.Resume(); err != nil {
-		return err
-	}
-	sent, err := p.signal(syscall.SIGTERM)
-	if err != nil || !sent {
-		return err
-	}
-	select {
-	case <-p.Exited():
-		return nil
-	case <-ctx.Done():
-		if err := p.Kill(); err != nil {
-			return err
-		}
-		return fmt.Errorf("process %s: graceful exit: %w", p.spec.Name, ctx.Err())
-	}
-}
-
-// Pause stops the process with SIGSTOP. A paused process holds its database
-// connections and claims but runs no code until Resume.
-func (p *Process) Pause() error {
-	sent, err := p.signal(syscall.SIGSTOP)
-	if err != nil || !sent {
-		return err
-	}
-	p.mu.Lock()
-	p.paused = true
-	p.mu.Unlock()
-	return nil
-}
-
-// Resume continues a paused process with SIGCONT. Resuming a process that
-// is not paused is a no-op.
-func (p *Process) Resume() error {
-	p.mu.Lock()
-	paused := p.paused
-	p.mu.Unlock()
-	if !paused {
-		return nil
-	}
-	if _, err := p.signal(syscall.SIGCONT); err != nil {
-		return err
-	}
-	p.mu.Lock()
-	p.paused = false
-	p.mu.Unlock()
-	return nil
-}
-
-// Restart kills the process if it runs, then starts it again and waits until
-// it is ready.
-func (p *Process) Restart(ctx context.Context) error {
-	if err := p.Kill(); err != nil {
-		return err
-	}
-	return p.Start(ctx)
 }

@@ -132,20 +132,6 @@ func (e *SLOEvaluator) Evaluate(ctx context.Context) error {
 	return statsErr
 }
 
-// readStats reads the runs each objective looks back over, in one query. The
-// result is in the order of the objectives.
-func (e *SLOEvaluator) readStats(ctx context.Context, slos []domain.JobSLO, now time.Time) ([]*store.JobHealthStats, error) {
-	windows := make([]store.JobStatsWindow, len(slos))
-	for i, slo := range slos {
-		windows[i] = store.JobStatsWindow{JobID: slo.JobID, Since: now.Add(-slo.Window())}
-	}
-	stats, err := e.store.GetJobHealthStatsForWindows(ctx, windows)
-	if err != nil {
-		return nil, fmt.Errorf("get health stats: %w", err)
-	}
-	return stats, nil
-}
-
 // Run starts periodic SLO evaluation until ctx is canceled.
 func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
@@ -178,6 +164,20 @@ func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 			}
 		}
 	}
+}
+
+// readStats reads the runs each objective looks back over, in one query. The
+// result is in the order of the objectives.
+func (e *SLOEvaluator) readStats(ctx context.Context, slos []domain.JobSLO, now time.Time) ([]*store.JobHealthStats, error) {
+	windows := make([]store.JobStatsWindow, len(slos))
+	for i, slo := range slos {
+		windows[i] = store.JobStatsWindow{JobID: slo.JobID, Since: now.Add(-slo.Window())}
+	}
+	stats, err := e.store.GetJobHealthStatsForWindows(ctx, windows)
+	if err != nil {
+		return nil, fmt.Errorf("get health stats: %w", err)
+	}
+	return stats, nil
 }
 
 func (e *SLOEvaluator) evaluateWithOptionalLeader(ctx context.Context) (bool, error) {

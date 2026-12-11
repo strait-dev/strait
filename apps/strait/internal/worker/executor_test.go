@@ -163,21 +163,6 @@ func (m *mockExecutorStore) BatchUpdateHeartbeat(ctx context.Context, ids []stri
 	return m.batchUpdateHeartbeatFn(ctx, ids)
 }
 
-// scheduleRetries lists the status writes that set a retry time. The retry time
-// is part of the write that moves the run, so there is no separate call to record.
-func (m *mockExecutorStore) scheduleRetries() []scheduleRetryCall {
-	var out []scheduleRetryCall
-	for _, call := range m.statusUpdates() {
-		at, ok := retryTimeField(call.fields)
-		if !ok || at == nil {
-			continue
-		}
-		attempt, _ := call.fields["attempt"].(int)
-		out = append(out, scheduleRetryCall{runID: call.id, at: *at, attempt: attempt})
-	}
-	return out
-}
-
 func retryTimeField(fields map[string]any) (*time.Time, bool) {
 	value, ok := fields["next_retry_at"]
 	if !ok {
@@ -317,16 +302,31 @@ func (m *mockExecutorStore) AtomicRecordHealthResult(
 	}, nil
 }
 
+func (m *mockExecutorStore) CountExecutingRunsByOrg(_ context.Context, _ string) (int, error) {
+	return 0, nil
+}
+
+// scheduleRetries lists the status writes that set a retry time. The retry time
+// is part of the write that moves the run, so there is no separate call to record.
+func (m *mockExecutorStore) scheduleRetries() []scheduleRetryCall {
+	var out []scheduleRetryCall
+	for _, call := range m.statusUpdates() {
+		at, ok := retryTimeField(call.fields)
+		if !ok || at == nil {
+			continue
+		}
+		attempt, _ := call.fields["attempt"].(int)
+		out = append(out, scheduleRetryCall{runID: call.id, at: *at, attempt: attempt})
+	}
+	return out
+}
+
 func (m *mockExecutorStore) healthResults() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]string, len(m.healthResultKeys))
 	copy(out, m.healthResultKeys)
 	return out
-}
-
-func (m *mockExecutorStore) CountExecutingRunsByOrg(_ context.Context, _ string) (int, error) {
-	return 0, nil
 }
 
 func (m *mockExecutorStore) statusUpdates() []statusUpdateCall {
@@ -454,12 +454,6 @@ func (m *mockExecQueue) ParkBehindGate(_ context.Context, run *domain.JobRun, ga
 	return m.parkFn()
 }
 
-func (m *mockExecQueue) gateParks() []gatePark {
-	m.parkMu.Lock()
-	defer m.parkMu.Unlock()
-	return slices.Clone(m.parks)
-}
-
 func (m *mockExecQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 	if m.enqueueFn == nil {
 		return nil
@@ -501,6 +495,12 @@ func (m *mockExecQueue) DequeueNByProject(ctx context.Context, n int, projectID 
 		return nil, nil
 	}
 	return m.dequeueNByProjectFn(ctx, n, projectID)
+}
+
+func (m *mockExecQueue) gateParks() []gatePark {
+	m.parkMu.Lock()
+	defer m.parkMu.Unlock()
+	return slices.Clone(m.parks)
 }
 
 var _ queue.Queue = (*mockExecQueue)(nil)

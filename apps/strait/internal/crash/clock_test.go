@@ -114,6 +114,17 @@ func without(ids, skip []string) []string {
 	return out
 }
 
+func (r retryResult) String() string {
+	var lowest time.Duration
+	if len(r.shifts) > 0 {
+		lowest = slices.Min(r.shifts)
+	}
+	return fmt.Sprintf("retries=%d due-time shift min=%s p50=%s max=%s; failed answer to retry call p50=%s max=%s",
+		len(r.shifts),
+		lowest.Round(time.Millisecond), Percentile(r.shifts, 50).Round(time.Millisecond), Percentile(r.shifts, 100).Round(time.Millisecond),
+		Percentile(r.gaps, 50).Round(time.Millisecond), Percentile(r.gaps, 100).Round(time.Millisecond))
+}
+
 // explain logs, for each listed run, its state, its calls, its attempts, and
 // its timeline.
 func (r retryResult) explain(ctx context.Context, t *testing.T, s *Stack, lines []string) {
@@ -202,17 +213,6 @@ func (r retryResult) check(ctx context.Context, t *testing.T, s *Stack, id strin
 	assert.Empty(t, without(r.ids, r.shiftIDs), "runs without a due-time sample")
 	assert.Empty(t, without(r.ids, r.gapIDs), "runs without a failed-answer-to-retry-call sample")
 	assert.Empty(t, r.report.Problems(), r.report.String())
-}
-
-func (r retryResult) String() string {
-	var lowest time.Duration
-	if len(r.shifts) > 0 {
-		lowest = slices.Min(r.shifts)
-	}
-	return fmt.Sprintf("retries=%d due-time shift min=%s p50=%s max=%s; failed answer to retry call p50=%s max=%s",
-		len(r.shifts),
-		lowest.Round(time.Millisecond), Percentile(r.shifts, 50).Round(time.Millisecond), Percentile(r.shifts, 100).Round(time.Millisecond),
-		Percentile(r.gaps, 50).Round(time.Millisecond), Percentile(r.gaps, 100).Round(time.Millisecond))
 }
 
 // retries triggers n runs whose first attempt fails, waits until all are

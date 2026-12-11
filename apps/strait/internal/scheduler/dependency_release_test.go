@@ -69,12 +69,6 @@ func (f *fakeHeldRuns) AreJobDependenciesSatisfied(_ context.Context, run *domai
 	return !f.unmet[run.ID], nil
 }
 
-func (f *fakeHeldRuns) movesSnapshot() []store.RunMove {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]store.RunMove(nil), f.moves...)
-}
-
 func (f *fakeHeldRuns) UpdateRunStatus(_ context.Context, id string, from, to domain.RunStateName, _ map[string]any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -86,6 +80,12 @@ func (f *fakeHeldRuns) UpdateRunStatus(_ context.Context, id string, from, to do
 	}
 	f.moves = append(f.moves, store.RunMove{RunID: id, From: from, To: to})
 	return nil
+}
+
+func (f *fakeHeldRuns) movesSnapshot() []store.RunMove {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]store.RunMove(nil), f.moves...)
 }
 
 func heldMoveIDs(moves []store.RunMove) []string {

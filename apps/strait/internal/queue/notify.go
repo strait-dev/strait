@@ -155,15 +155,6 @@ func (n *QueueNotifier) Degraded() <-chan struct{} {
 // external test packages. Production callers should not use this.
 func (n *QueueNotifier) MarkDegradedForTest() { n.markDegraded() }
 
-// markDegraded closes degradedCh so receivers wake up. Idempotent.
-func (n *QueueNotifier) markDegraded() {
-	n.degradedMu.Lock()
-	defer n.degradedMu.Unlock()
-	if n.degradedOnce.CompareAndSwap(false, true) {
-		close(n.degradedCh)
-	}
-}
-
 // DegradedReset replaces the degraded channel with a fresh one after a
 // successful reconnect. Safe to call concurrently; reuses the same field.
 func (n *QueueNotifier) DegradedReset() {
@@ -173,11 +164,6 @@ func (n *QueueNotifier) DegradedReset() {
 		n.degradedCh = make(chan struct{})
 		n.degradedOnce.Store(false)
 	}
-}
-
-func (n *QueueNotifier) markListenConnected() {
-	atomic.StoreInt64(&n.lastConnectedUnixNano, time.Now().UnixNano())
-	n.DegradedReset()
 }
 
 // DroppedNotifications returns the total wake notifications dropped because
@@ -250,6 +236,20 @@ func (n *QueueNotifier) Run(ctx context.Context) {
 		// If the loop successfully connects on the next iteration it
 		// will clear disconnectStart through listenLoop's first success.
 	}
+}
+
+// markDegraded closes degradedCh so receivers wake up. Idempotent.
+func (n *QueueNotifier) markDegraded() {
+	n.degradedMu.Lock()
+	defer n.degradedMu.Unlock()
+	if n.degradedOnce.CompareAndSwap(false, true) {
+		close(n.degradedCh)
+	}
+}
+
+func (n *QueueNotifier) markListenConnected() {
+	atomic.StoreInt64(&n.lastConnectedUnixNano, time.Now().UnixNano())
+	n.DegradedReset()
 }
 
 func disconnectStartForFailedListen(previous time.Time, connected bool, now time.Time) time.Time {

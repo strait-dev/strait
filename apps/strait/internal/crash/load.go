@@ -155,16 +155,6 @@ func (s *Stack) startLoad(ctx context.Context, p loadParams, trigger func(contex
 	return l
 }
 
-// wait ends the ticker and waits for the triggers in flight. It is safe to
-// call more than once.
-func (l *Load) wait() {
-	l.done.Do(func() {
-		l.cancel()
-		l.ticker.Wait()
-		l.sent.Wait()
-	})
-}
-
 // Stop ends the load, waits for triggers in flight, and returns each
 // accepted key with its run ID, plus each key whose trigger never got one.
 // It returns copies and may be called again.
@@ -173,4 +163,14 @@ func (l *Load) Stop() (accepted map[string]string, failed map[string]error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return maps.Clone(l.accepted), maps.Clone(l.failed)
+}
+
+// wait ends the ticker and waits for the triggers in flight. It is safe to
+// call more than once.
+func (l *Load) wait() {
+	l.done.Do(func() {
+		l.cancel()
+		l.ticker.Wait()
+		l.sent.Wait()
+	})
 }

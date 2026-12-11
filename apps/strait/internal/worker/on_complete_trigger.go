@@ -55,23 +55,6 @@ func (t *OnCompleteTrigger) WithLedger(ledger ChainLedger) *OnCompleteTrigger {
 	return t
 }
 
-// finish deletes the record of the chain of a run whose chain is done. A failed delete leaves the
-// record to the relay, which finds that the chain has started and deletes it.
-func (t *OnCompleteTrigger) finish(ctx context.Context, run *domain.JobRun) {
-	if t.ledger == nil || run == nil || run.ProjectID == "" {
-		return
-	}
-	scope, err := store.NewProjectScope(run.ProjectID)
-	if err != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chainTimeout)
-	defer cancel()
-	if err := t.ledger.FinishRunChain(ctx, scope, run.ID); err != nil {
-		t.logger.Warn("chain record not deleted", "run_id", run.ID, "error", err)
-	}
-}
-
 // MaybeTrigger checks if the job has on_complete trigger configured
 // and triggers the downstream workflow or job if the run completed successfully. A chain that could
 // not start is left to the chain relay, which starts it from the run's record.
@@ -200,6 +183,23 @@ func (t *OnCompleteTrigger) TriggerOnFailure(ctx context.Context, run *domain.Jo
 		jobErr = t.triggerJob(ctx, run, job, payload, job.OnFailureTriggerJob, domain.TriggerJobFailure, depth)
 	}
 	return errors.Join(workflowErr, jobErr)
+}
+
+// finish deletes the record of the chain of a run whose chain is done. A failed delete leaves the
+// record to the relay, which finds that the chain has started and deletes it.
+func (t *OnCompleteTrigger) finish(ctx context.Context, run *domain.JobRun) {
+	if t.ledger == nil || run == nil || run.ProjectID == "" {
+		return
+	}
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chainTimeout)
+	defer cancel()
+	if err := t.ledger.FinishRunChain(ctx, scope, run.ID); err != nil {
+		t.logger.Warn("chain record not deleted", "run_id", run.ID, "error", err)
+	}
 }
 
 func isTerminalFailureStatus(status domain.RunStateName) bool {

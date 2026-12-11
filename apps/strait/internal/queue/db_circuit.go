@@ -116,44 +116,11 @@ func NewDBCircuit(cfg DBCircuitConfig) *DBCircuit {
 	return &DBCircuit{cfg: d, state: CircuitClosed}
 }
 
-// recordTransitionLocked emits a transition counter for the given from→to
-// change. Caller must hold c.mu. A no-op when the singleton queue metrics
-// have not been initialised (tests without an OTEL provider).
-//
-//nolint:contextcheck,nolintlint // a transition counter belongs to no request
-func (c *DBCircuit) recordTransitionLocked(from, to DBCircuitState) {
-	if from == to {
-		return
-	}
-	c.state = to
-	qm, err := Metrics()
-	if err != nil {
-		return
-	}
-	if qm == nil || qm.CircuitStateTransitions == nil {
-		return
-	}
-	qm.CircuitStateTransitions.Add(context.Background(), 1,
-		metric.WithAttributes(
-			attribute.String("from", from.String()),
-			attribute.String("to", to.String()),
-		),
-	)
-}
-
 // State returns the current circuit state. Concurrency-safe.
 func (c *DBCircuit) State() DBCircuitState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.stateLocked()
-}
-
-// stateLocked is State without the mutex (caller holds it).
-func (c *DBCircuit) stateLocked() DBCircuitState {
-	if c.state == CircuitOpen && c.cfg.Clock().After(c.openAt.Add(c.currentOpenDuration())) {
-		c.recordTransitionLocked(CircuitOpen, CircuitHalfOpen)
-	}
-	return c.state
 }
 
 // Do wraps a call through the circuit. If the circuit is open, returns
@@ -190,6 +157,39 @@ func (c *DBCircuit) Do(ctx context.Context, fn func(context.Context) error) erro
 	}
 	c.mu.Unlock()
 	return nil
+}
+
+// recordTransitionLocked emits a transition counter for the given from→to
+// change. Caller must hold c.mu. A no-op when the singleton queue metrics
+// have not been initialised (tests without an OTEL provider).
+//
+//nolint:contextcheck,nolintlint // a transition counter belongs to no request
+func (c *DBCircuit) recordTransitionLocked(from, to DBCircuitState) {
+	if from == to {
+		return
+	}
+	c.state = to
+	qm, err := Metrics()
+	if err != nil {
+		return
+	}
+	if qm == nil || qm.CircuitStateTransitions == nil {
+		return
+	}
+	qm.CircuitStateTransitions.Add(context.Background(), 1,
+		metric.WithAttributes(
+			attribute.String("from", from.String()),
+			attribute.String("to", to.String()),
+		),
+	)
+}
+
+// stateLocked is State without the mutex (caller holds it).
+func (c *DBCircuit) stateLocked() DBCircuitState {
+	if c.state == CircuitOpen && c.cfg.Clock().After(c.openAt.Add(c.currentOpenDuration())) {
+		c.recordTransitionLocked(CircuitOpen, CircuitHalfOpen)
+	}
+	return c.state
 }
 
 // recordSuccess transitions half-open → closed, resets counters.

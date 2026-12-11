@@ -82,23 +82,6 @@ type callLog struct {
 	changed signal
 }
 
-// begin records a call that just arrived and returns its index.
-func (l *callLog) begin(c Call) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.calls = append(l.calls, c)
-	l.changed.broadcast()
-	return len(l.calls) - 1
-}
-
-// update changes the call at index i and wakes every waiter.
-func (l *callLog) update(i int, fn func(*Call)) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	fn(&l.calls[i])
-	l.changed.broadcast()
-}
-
 // Calls returns a copy of every call so far, in arrival order.
 func (l *callLog) Calls() []Call {
 	l.mu.Lock()
@@ -143,6 +126,23 @@ func (l *callLog) WaitFor(ctx context.Context, what string, done func([]Call) bo
 // WaitCalls blocks until at least n calls arrived and returns them.
 func (l *callLog) WaitCalls(ctx context.Context, n int) ([]Call, error) {
 	return l.WaitFor(ctx, fmt.Sprintf("%d calls", n), func(calls []Call) bool { return len(calls) >= n })
+}
+
+// begin records a call that just arrived and returns its index.
+func (l *callLog) begin(c Call) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls = append(l.calls, c)
+	l.changed.broadcast()
+	return len(l.calls) - 1
+}
+
+// update changes the call at index i and wakes every waiter.
+func (l *callLog) update(i int, fn func(*Call)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	fn(&l.calls[i])
+	l.changed.broadcast()
 }
 
 // hold is the one hold primitive of the call recorders: while it holds, a call

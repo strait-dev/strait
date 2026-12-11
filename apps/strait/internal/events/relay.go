@@ -164,6 +164,16 @@ func (r *Relay) Run(ctx context.Context) error {
 	return nil
 }
 
+// Drain takes over from any running relay and publishes everything that is due.
+// The server runs Run; tests use Drain to publish at a known point.
+func (r *Relay) Drain(ctx context.Context) error {
+	fence, err := r.takeFence(ctx)
+	if err != nil {
+		return err
+	}
+	return r.drain(ctx, fence, nil, true)
+}
+
 // session holds one database session: it waits to lead, then publishes until the
 // session breaks or another relay takes over.
 func (r *Relay) session(ctx context.Context) error {
@@ -243,16 +253,6 @@ func (r *Relay) session(ctx context.Context) error {
 			return err
 		}
 	}
-}
-
-// Drain takes over from any running relay and publishes everything that is due.
-// The server runs Run; tests use Drain to publish at a known point.
-func (r *Relay) Drain(ctx context.Context) error {
-	fence, err := r.takeFence(ctx)
-	if err != nil {
-		return err
-	}
-	return r.drain(ctx, fence, nil, true)
 }
 
 func (r *Relay) takeFence(ctx context.Context) (int64, error) {

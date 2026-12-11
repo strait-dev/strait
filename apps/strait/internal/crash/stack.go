@@ -181,21 +181,6 @@ func (s *Stack) Exclude(runIDs ...string) {
 	}
 }
 
-func (s *Stack) isExcluded(runID string) bool {
-	s.excludeMu.Lock()
-	defer s.excludeMu.Unlock()
-	return s.excluded[runID]
-}
-
-func (s *Stack) dropExcluded(runs []RunState) []RunState {
-	s.excludeMu.Lock()
-	defer s.excludeMu.Unlock()
-	if len(s.excluded) == 0 {
-		return runs
-	}
-	return slices.DeleteFunc(slices.Clone(runs), func(r RunState) bool { return s.excluded[r.ID] })
-}
-
 // NewEndpoint starts another fake customer endpoint, for a job that needs its
 // own answers, latency, or hold. It closes with the stack, and the invariant
 // check counts its calls and effects with the default endpoint's.
@@ -206,13 +191,6 @@ func (s *Stack) NewEndpoint(cfg EndpointConfig) *Endpoint {
 	s.endpointMu.Unlock()
 	s.addCloser(e.close)
 	return e
-}
-
-// allEndpoints returns the default endpoint and every endpoint made since.
-func (s *Stack) allEndpoints() []*Endpoint {
-	s.endpointMu.Lock()
-	defer s.endpointMu.Unlock()
-	return slices.Clone(s.endpoints)
 }
 
 // Start brings a stack up and registers Stop with tb.Cleanup. It fails the
@@ -300,6 +278,77 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	return s
 }
 
+// ProjectID is the project every job of this stack belongs to.
+func (s *Stack) ProjectID() string { return s.projectID }
+
+// Process returns the process with this name, or nil.
+func (s *Stack) Process(name string) *Process { return s.byName[name] }
+
+// Processes returns every process in start order.
+func (s *Stack) Processes() []*Process {
+	out := make([]*Process, len(s.procs))
+	copy(out, s.procs)
+	return out
+}
+
+// Stop kills every process, runs the closers of the helpers built on the
+// stack, and releases the stack's dependencies. When the test failed it logs
+// each process's last lines. It is safe to call more than once.
+func (s *Stack) Stop() {
+	s.stopOnce.Do(func() {
+		for _, p := range s.procs {
+			_ = p.Kill()
+			p.life.Wait()
+		}
+		if s.DB != nil {
+			s.checkNoUnscopedAccess(context.Background())
+		}
+		s.closeMu.Lock()
+		closers := slices.Clone(s.closers)
+		s.closeMu.Unlock()
+		for _, fn := range slices.Backward(closers) {
+			fn()
+		}
+		if s.tb.Failed() {
+			for _, p := range s.procs {
+				s.tb.Logf("process %s (%d starts), last log lines:\n%s", p.Name(), p.Starts(), strings.Join(p.LogTail(), "\n"))
+			}
+		}
+		s.Endpoint.close()
+		if s.DB != nil {
+			s.DB.Close()
+		}
+		if s.dbName != "" {
+			if _, err := s.env.DB.Pool.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{s.dbName}.Sanitize()+" WITH (FORCE)"); err != nil {
+				s.tb.Logf("crash harness: drop database %s: %v", s.dbName, err)
+			}
+		}
+		s.env.Cleanup(context.Background())
+	})
+}
+
+func (s *Stack) isExcluded(runID string) bool {
+	s.excludeMu.Lock()
+	defer s.excludeMu.Unlock()
+	return s.excluded[runID]
+}
+
+func (s *Stack) dropExcluded(runs []RunState) []RunState {
+	s.excludeMu.Lock()
+	defer s.excludeMu.Unlock()
+	if len(s.excluded) == 0 {
+		return runs
+	}
+	return slices.DeleteFunc(slices.Clone(runs), func(r RunState) bool { return s.excluded[r.ID] })
+}
+
+// allEndpoints returns the default endpoint and every endpoint made since.
+func (s *Stack) allEndpoints() []*Endpoint {
+	s.endpointMu.Lock()
+	defer s.endpointMu.Unlock()
+	return slices.Clone(s.endpoints)
+}
+
 func (s *Stack) baseEnv() map[string]string {
 	redisURL := fmt.Sprintf("redis://%s/%d", s.env.Redis.Addr, s.env.Redis.DB)
 	// 16 random bytes in hex: the 32-character key the encryptors expect.
@@ -339,19 +388,6 @@ func (s *Stack) baseEnv() map[string]string {
 	}
 }
 
-// ProjectID is the project every job of this stack belongs to.
-func (s *Stack) ProjectID() string { return s.projectID }
-
-// Process returns the process with this name, or nil.
-func (s *Stack) Process(name string) *Process { return s.byName[name] }
-
-// Processes returns every process in start order.
-func (s *Stack) Processes() []*Process {
-	out := make([]*Process, len(s.procs))
-	copy(out, s.procs)
-	return out
-}
-
 // addCloser registers fn to run from Stop, after every process is killed and
 // before the logs are read. Closers run in reverse registration order, so a
 // helper built on another closes first. Every helper that holds a listener, a
@@ -361,42 +397,6 @@ func (s *Stack) addCloser(fn func()) {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
 	s.closers = append(s.closers, fn)
-}
-
-// Stop kills every process, runs the closers of the helpers built on the
-// stack, and releases the stack's dependencies. When the test failed it logs
-// each process's last lines. It is safe to call more than once.
-func (s *Stack) Stop() {
-	s.stopOnce.Do(func() {
-		for _, p := range s.procs {
-			_ = p.Kill()
-			p.life.Wait()
-		}
-		if s.DB != nil {
-			s.checkNoUnscopedAccess(context.Background())
-		}
-		s.closeMu.Lock()
-		closers := slices.Clone(s.closers)
-		s.closeMu.Unlock()
-		for _, fn := range slices.Backward(closers) {
-			fn()
-		}
-		if s.tb.Failed() {
-			for _, p := range s.procs {
-				s.tb.Logf("process %s (%d starts), last log lines:\n%s", p.Name(), p.Starts(), strings.Join(p.LogTail(), "\n"))
-			}
-		}
-		s.Endpoint.close()
-		if s.DB != nil {
-			s.DB.Close()
-		}
-		if s.dbName != "" {
-			if _, err := s.env.DB.Pool.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{s.dbName}.Sanitize()+" WITH (FORCE)"); err != nil {
-				s.tb.Logf("crash harness: drop database %s: %v", s.dbName, err)
-			}
-		}
-		s.env.Cleanup(context.Background())
-	})
 }
 
 // createDatabase makes an empty database on the shared Postgres container so

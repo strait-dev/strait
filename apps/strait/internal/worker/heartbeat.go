@@ -68,39 +68,6 @@ type canceledRunLister interface {
 	ListCanceledRunIDs(ctx context.Context, system store.SystemScope, runIDs []string) ([]string, error)
 }
 
-func (h *HeartbeatManager) stopCanceled(ctx context.Context) {
-	lister, ok := h.store.(canceledRunLister)
-	if !ok {
-		return
-	}
-	h.activeMu.RLock()
-	watched := slices.Collect(maps.Keys(h.stops))
-	h.activeMu.RUnlock()
-	if len(watched) == 0 {
-		return
-	}
-	canceled, err := lister.ListCanceledRunIDs(ctx, store.NewSystemScope("worker-heartbeat"), watched)
-	if err != nil {
-		slog.Warn("could not look for canceled runs", "run_count", len(watched), "error", err)
-		return
-	}
-	for _, runID := range canceled {
-		h.activeMu.Lock()
-		stop := h.stops[runID]
-		delete(h.stops, runID)
-		h.activeMu.Unlock()
-		if stop != nil {
-			stop()
-		}
-	}
-}
-
-func (h *HeartbeatManager) activeClaims() map[string]int64 {
-	h.activeMu.RLock()
-	defer h.activeMu.RUnlock()
-	return maps.Clone(h.claims)
-}
-
 func (h *HeartbeatManager) Deregister(runID string) {
 	h.activeMu.Lock()
 	delete(h.claims, runID)
@@ -137,6 +104,39 @@ func (h *HeartbeatManager) Run(ctx context.Context, runIDs ...string) {
 			h.flush(ctx)
 		}
 	}
+}
+
+func (h *HeartbeatManager) stopCanceled(ctx context.Context) {
+	lister, ok := h.store.(canceledRunLister)
+	if !ok {
+		return
+	}
+	h.activeMu.RLock()
+	watched := slices.Collect(maps.Keys(h.stops))
+	h.activeMu.RUnlock()
+	if len(watched) == 0 {
+		return
+	}
+	canceled, err := lister.ListCanceledRunIDs(ctx, store.NewSystemScope("worker-heartbeat"), watched)
+	if err != nil {
+		slog.Warn("could not look for canceled runs", "run_count", len(watched), "error", err)
+		return
+	}
+	for _, runID := range canceled {
+		h.activeMu.Lock()
+		stop := h.stops[runID]
+		delete(h.stops, runID)
+		h.activeMu.Unlock()
+		if stop != nil {
+			stop()
+		}
+	}
+}
+
+func (h *HeartbeatManager) activeClaims() map[string]int64 {
+	h.activeMu.RLock()
+	defer h.activeMu.RUnlock()
+	return maps.Clone(h.claims)
 }
 
 // heartbeatIdleCheck bounds how long shutdown waits for the heartbeat loop once work is done.

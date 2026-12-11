@@ -43,13 +43,6 @@ func (c *ChainingCallback) OnJobRunTerminal(ctx context.Context, run *domain.Job
 	return errors.Join(err, c.chain(ctx, run))
 }
 
-func (c *ChainingCallback) chain(ctx context.Context, ended *domain.JobRun) error {
-	if ended == nil {
-		return nil
-	}
-	return c.ChainRun(ctx, ended.ID)
-}
-
 // ChainRun starts what the run with this id chains to, from the run as it is stored. It returns nil
 // once the chain is done: started, refused for good, or owed to nothing, and then it deletes the run's
 // record of the chain. It returns an error when a start may succeed if tried again, and leaves the
@@ -96,4 +89,11 @@ func (c *ChainingCallback) ChainRun(ctx context.Context, runID string) error {
 	}
 	c.trigger.finish(ctx, run)
 	return nil
+}
+
+func (c *ChainingCallback) chain(ctx context.Context, ended *domain.JobRun) error {
+	if ended == nil {
+		return nil
+	}
+	return c.ChainRun(ctx, ended.ID)
 }

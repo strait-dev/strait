@@ -40,17 +40,6 @@ func (m *mockBatchDB) SendBatch(_ context.Context, b *pgx.Batch) pgx.BatchResult
 	return &mockInsertResults{batch: b, scanErr: m.scanErr, closeErr: m.closeErr}
 }
 
-// insertArgs returns the arguments of the run inserts of the only batch sent.
-func (m *mockBatchDB) insertArgs(t *testing.T) [][]any {
-	t.Helper()
-	require.Len(t, m.batches, 1, "the runs travel in one round trip")
-	args := make([][]any, 0, m.batches[0].Len())
-	for _, queued := range m.batches[0].QueuedQueries {
-		args = append(args, queued.Arguments)
-	}
-	return args
-}
-
 type mockInsertResults struct {
 	batch    *pgx.Batch
 	read     int
@@ -107,6 +96,17 @@ func (m *mockBatchDB) QueryRow(ctx context.Context, sql string, args ...any) pgx
 		return m.queryRowFn(ctx, sql, args...)
 	}
 	return nil
+}
+
+// insertArgs returns the arguments of the run inserts of the only batch sent.
+func (m *mockBatchDB) insertArgs(t *testing.T) [][]any {
+	t.Helper()
+	require.Len(t, m.batches, 1, "the runs travel in one round trip")
+	args := make([][]any, 0, m.batches[0].Len())
+	for _, queued := range m.batches[0].QueuedQueries {
+		args = append(args, queued.Arguments)
+	}
+	return args
 }
 
 func (m *mockBatchDB) getExecCalls() []execCall {

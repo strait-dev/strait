@@ -45,15 +45,6 @@ func newCachedJob(job *domain.Job) *cachedJob {
 	return &cachedJob{Job: *cloneJob(job)}
 }
 
-// job returns the cached job, or nil when the entry cannot serve a dispatch
-// without a database reload.
-func (c *cachedJob) job() *domain.Job {
-	if c == nil || c.signingSecretUnavailable {
-		return nil
-	}
-	return cloneJob(&c.Job)
-}
-
 func cloneCachedJob(c *cachedJob) *cachedJob {
 	if c == nil {
 		return nil
@@ -95,4 +86,13 @@ func (c *cachedJob) UnmarshalJSON(data []byte) error {
 	c.CacheVersion = wire.CachedCacheVersion
 	c.signingSecretUnavailable = wire.CachedSigningSecretUnavailable
 	return nil
+}
+
+// job returns the cached job, or nil when the entry cannot serve a dispatch
+// without a database reload.
+func (c *cachedJob) job() *domain.Job {
+	if c == nil || c.signingSecretUnavailable {
+		return nil
+	}
+	return cloneJob(&c.Job)
 }
