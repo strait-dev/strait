@@ -107,25 +107,15 @@ func (c *quotaCache) Get(ctx context.Context, projectID string) (*store.ProjectQ
 		return c.inner.Get(ctx, projectID, nil)
 	}
 	c.misses.Add(cacheMetricsContext, 1)
-	loader := func(loadCtx context.Context, key string) (straitcache.Versioned[*store.ProjectQuota], error) {
-		quota, err := c.loadFn(loadCtx, key)
-		if err != nil {
-			return straitcache.Versioned[*store.ProjectQuota]{}, err
-		}
-		if quota == nil {
-			return straitcache.Versioned[*store.ProjectQuota]{Value: nil, Version: 0}, nil
-		}
-		return straitcache.Versioned[*store.ProjectQuota]{Value: quota, Version: projectQuotaCacheVersion(quota)}, nil
-	}
 	// A read made for this project in the request's first round trip answers it,
 	// when the tier agrees it is current. A read made for any other project is
 	// never looked at.
-	got, err := c.inner.GetConsistentVersionedPrefetched(ctx, projectID, 0, loader, quotaPrefetchFrom(ctx, projectID))
+	quota, err := readThrough(ctx, c.inner, projectID, versionedBy(c.loadFn, loadedQuotaVersion), quotaPrefetchFrom(ctx, projectID))
 	if err != nil {
 		return nil, err
 	}
 	c.entriesUp.Add(cacheMetricsContext, 1)
-	return got.Value, nil
+	return quota, nil
 }
 
 // QueueGet adds the shared-cache read of a project's quota to pipe. It returns nil
@@ -191,6 +181,15 @@ func (c *quotaCache) InvalidateWithVersionContext(ctx context.Context, projectID
 
 func (c *quotaCache) cacheEnabled() bool {
 	return c != nil && !c.disabled && c.inner != nil
+}
+
+// loadedQuotaVersion is the version of what a load found: a project with no
+// quota has none.
+func loadedQuotaVersion(quota *store.ProjectQuota) int64 {
+	if quota == nil {
+		return 0
+	}
+	return projectQuotaCacheVersion(quota)
 }
 
 func projectQuotaCacheVersion(quota *store.ProjectQuota) int64 {

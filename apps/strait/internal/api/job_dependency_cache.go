@@ -106,11 +106,7 @@ func (c *jobDependencyCache) List(
 		loaded, err := loader(ctx, key)
 		return loaded.Value, err
 	}
-	loaded, err := c.tier.GetConsistentVersioned(ctx, key, 0, loader)
-	if err != nil {
-		return nil, err
-	}
-	return loaded.Value, nil
+	return readThrough(ctx, c.tier, key, loader, nil)
 }
 
 func (c *jobDependencyCache) InvalidateJob(ctx context.Context, jobID string) {

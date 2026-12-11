@@ -5,8 +5,9 @@ import (
 	"strings"
 	"time"
 
+	"strait/internal/store"
+
 	"github.com/danielgtaylor/huma/v2"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -22,21 +23,10 @@ func (s *Server) handleJobHistory(ctx context.Context, input *JobHistoryInput) (
 	if err := requireProjectWideScope(ctx, "job analytics"); err != nil {
 		return nil, err
 	}
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.JobHistory")
-	defer span.End()
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	result, err := rangeAnalytics(ctx, s, "JobHistory", "job history", input.From, input.To,
+		historyOfJob(input.JobID, input.Bucket))
 	if err != nil {
 		return nil, err
-	}
-	bucket, err := normalizeAnalyticsBucket(input.Bucket)
-	if err != nil {
-		return nil, err
-	}
-	span.SetAttributes(attribute.String("job_id", input.JobID), attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
-	result, rErr := s.analytics().GetJobHistory(ctx, projectID, input.JobID, from, to, bucket)
-	if rErr != nil {
-		return nil, internalError("failed to get job history", rErr)
 	}
 	return &JobHistoryOutput{Body: result}, nil
 }
@@ -52,24 +42,10 @@ func (s *Server) handleJobComparison(ctx context.Context, input *JobComparisonIn
 	if err := requireProjectWideScope(ctx, "job analytics"); err != nil {
 		return nil, err
 	}
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.JobComparison")
-	defer span.End()
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	result, err := rangeAnalytics(ctx, s, "JobComparison", "job comparison", input.From, input.To,
+		comparedJobs(input.JobIDs))
 	if err != nil {
 		return nil, err
-	}
-	if input.JobIDs == "" {
-		return nil, huma.Error400BadRequest("job_ids query parameter is required (comma-separated)")
-	}
-	jobIDs := strings.Split(input.JobIDs, ",")
-	if len(jobIDs) > 50 {
-		return nil, huma.Error400BadRequest("job_ids must not exceed 50 entries")
-	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("job_count", len(jobIDs)))
-	result, rErr := s.analytics().GetJobComparison(ctx, projectID, jobIDs, from, to)
-	if rErr != nil {
-		return nil, internalError("failed to get job comparison", rErr)
 	}
 	return &JobComparisonOutput{Body: result}, nil
 }
@@ -85,24 +61,10 @@ func (s *Server) handleJobReliability(ctx context.Context, input *JobReliability
 	if err := requireProjectWideScope(ctx, "job analytics"); err != nil {
 		return nil, err
 	}
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.JobReliability")
-	defer span.End()
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	result, err := rangeAnalytics(ctx, s, "JobReliability", "job reliability", input.From, input.To,
+		topN(zeroIsDefault(input.Limit, 10, 100), AnalyticsStore.GetJobReliability))
 	if err != nil {
 		return nil, err
-	}
-	limit := input.Limit
-	if limit == 0 {
-		limit = 10
-	}
-	if limit < 1 || limit > 100 {
-		return nil, huma.Error400BadRequest("limit must be between 1 and 100")
-	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
-	result, rErr := s.analytics().GetJobReliability(ctx, projectID, from, to, limit)
-	if rErr != nil {
-		return nil, internalError("failed to get job reliability", rErr)
 	}
 	return &JobReliabilityOutput{Body: result}, nil
 }
@@ -118,20 +80,10 @@ func (s *Server) handleRunsByVersion(ctx context.Context, input *RunsByVersionIn
 	if err := requireProjectWideScope(ctx, "job analytics"); err != nil {
 		return nil, err
 	}
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.RunsByVersion")
-	defer span.End()
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	result, err := rangeAnalytics(ctx, s, "RunsByVersion", "runs by version", input.From, input.To,
+		versionsOfJob(input.JobID))
 	if err != nil {
 		return nil, err
-	}
-	if input.JobID == "" {
-		return nil, huma.Error400BadRequest("job_id query parameter is required")
-	}
-	span.SetAttributes(attribute.String("job_id", input.JobID), attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-	result, rErr := s.analytics().GetRunsByVersion(ctx, projectID, input.JobID, from, to)
-	if rErr != nil {
-		return nil, internalError("failed to get runs by version", rErr)
 	}
 	return &RunsByVersionOutput{Body: result}, nil
 }
@@ -147,24 +99,10 @@ func (s *Server) handleJobCostRanking(ctx context.Context, input *JobCostRanking
 	if err := requireProjectWideScope(ctx, "job analytics"); err != nil {
 		return nil, err
 	}
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.JobCostRanking")
-	defer span.End()
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	result, err := rangeAnalytics(ctx, s, "JobCostRanking", "job cost ranking", input.From, input.To,
+		topN(zeroIsDefault(input.Limit, 10, 100), AnalyticsStore.GetJobCostRanking))
 	if err != nil {
 		return nil, err
-	}
-	limit := input.Limit
-	if limit == 0 {
-		limit = 10
-	}
-	if limit < 1 || limit > 100 {
-		return nil, huma.Error400BadRequest("limit must be between 1 and 100")
-	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
-	result, rErr := s.analytics().GetJobCostRanking(ctx, projectID, from, to, limit)
-	if rErr != nil {
-		return nil, internalError("failed to get job cost ranking", rErr)
 	}
 	return &JobCostRankingOutput{Body: result}, nil
 }
@@ -180,24 +118,48 @@ func (s *Server) handleTopFailingJobs(ctx context.Context, input *TopFailingJobs
 	if err := requireProjectWideScope(ctx, "job analytics"); err != nil {
 		return nil, err
 	}
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.TopFailingJobs")
-	defer span.End()
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	result, err := rangeAnalytics(ctx, s, "TopFailingJobs", "top failing jobs", input.From, input.To,
+		topN(zeroIsDefault(input.Limit, 10, 100), AnalyticsStore.GetTopFailingJobs))
 	if err != nil {
 		return nil, err
 	}
-	limit := input.Limit
-	if limit == 0 {
-		limit = 10
-	}
-	if limit < 1 || limit > 100 {
-		return nil, huma.Error400BadRequest("limit must be between 1 and 100")
-	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
-	result, rErr := s.analytics().GetTopFailingJobs(ctx, projectID, from, to, limit)
-	if rErr != nil {
-		return nil, internalError("failed to get top failing jobs", rErr)
-	}
 	return &TopFailingJobsOutput{Body: result}, nil
+}
+
+func historyOfJob(jobID, bucketParam string) rangeQuery[[]store.JobHistoryBucket] {
+	ofJob := func(a AnalyticsStore, ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.JobHistoryBucket, error) {
+		return a.GetJobHistory(ctx, projectID, jobID, from, to, bucket)
+	}
+	return func(ctx context.Context) (rangeRead[[]store.JobHistoryBucket], []attribute.KeyValue, error) {
+		read, attrs, err := byBucket(bucketParam, ofJob)(ctx)
+		return read, append(attrs, attribute.String("job_id", jobID)), err
+	}
+}
+
+func comparedJobs(jobIDsParam string) rangeQuery[[]store.JobComparison] {
+	return func(context.Context) (rangeRead[[]store.JobComparison], []attribute.KeyValue, error) {
+		if jobIDsParam == "" {
+			return nil, nil, huma.Error400BadRequest("job_ids query parameter is required (comma-separated)")
+		}
+		jobIDs := strings.Split(jobIDsParam, ",")
+		if len(jobIDs) > 50 {
+			return nil, nil, huma.Error400BadRequest("job_ids must not exceed 50 entries")
+		}
+		read := func(a AnalyticsStore, ctx context.Context, projectID string, from, to time.Time) ([]store.JobComparison, error) {
+			return a.GetJobComparison(ctx, projectID, jobIDs, from, to)
+		}
+		return read, []attribute.KeyValue{attribute.Int("job_count", len(jobIDs))}, nil
+	}
+}
+
+func versionsOfJob(jobID string) rangeQuery[[]store.RunsByVersion] {
+	return func(context.Context) (rangeRead[[]store.RunsByVersion], []attribute.KeyValue, error) {
+		if jobID == "" {
+			return nil, nil, huma.Error400BadRequest("job_id query parameter is required")
+		}
+		read := func(a AnalyticsStore, ctx context.Context, projectID string, from, to time.Time) ([]store.RunsByVersion, error) {
+			return a.GetRunsByVersion(ctx, projectID, jobID, from, to)
+		}
+		return read, []attribute.KeyValue{attribute.String("job_id", jobID)}, nil
+	}
 }

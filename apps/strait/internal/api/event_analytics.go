@@ -2,10 +2,6 @@ package api
 
 import (
 	"context"
-	"time"
-
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
 )
 
 type EventVolumeInput struct {
@@ -16,21 +12,10 @@ type EventVolumeInput struct {
 type EventVolumeOutput struct{ Body any }
 
 func (s *Server) handleEventVolume(ctx context.Context, input *EventVolumeInput) (*EventVolumeOutput, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.EventVolume")
-	defer span.End()
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	result, err := rangeAnalytics(ctx, s, "EventVolume", "event volume", input.From, input.To,
+		byBucket(input.Bucket, AnalyticsStore.GetEventVolume))
 	if err != nil {
 		return nil, err
-	}
-	bucket, err := normalizeAnalyticsBucket(input.Bucket)
-	if err != nil {
-		return nil, err
-	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
-	result, rErr := s.analytics().GetEventVolume(ctx, projectID, from, to, bucket)
-	if rErr != nil {
-		return nil, internalError("failed to get event volume", rErr)
 	}
 	return &EventVolumeOutput{Body: result}, nil
 }
@@ -42,17 +27,10 @@ type EventLatencyInput struct {
 type EventLatencyOutput struct{ Body any }
 
 func (s *Server) handleEventLatency(ctx context.Context, input *EventLatencyInput) (*EventLatencyOutput, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.EventLatency")
-	defer span.End()
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	result, err := rangeAnalytics(ctx, s, "EventLatency", "event latency", input.From, input.To,
+		overRange(AnalyticsStore.GetEventLatency))
 	if err != nil {
 		return nil, err
-	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-	result, rErr := s.analytics().GetEventLatency(ctx, projectID, from, to)
-	if rErr != nil {
-		return nil, internalError("failed to get event latency", rErr)
 	}
 	return &EventLatencyOutput{Body: result}, nil
 }
@@ -64,17 +42,10 @@ type CostForecastInput struct {
 type CostForecastOutput struct{ Body any }
 
 func (s *Server) handleCostForecast(ctx context.Context, input *CostForecastInput) (*CostForecastOutput, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.CostForecast")
-	defer span.End()
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	result, err := rangeAnalytics(ctx, s, "CostForecast", "cost forecast", input.From, input.To,
+		overRange(AnalyticsStore.GetCostForecast))
 	if err != nil {
 		return nil, err
-	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-	result, rErr := s.analytics().GetCostForecast(ctx, projectID, from, to)
-	if rErr != nil {
-		return nil, internalError("failed to get cost forecast", rErr)
 	}
 	return &CostForecastOutput{Body: result}, nil
 }
@@ -86,17 +57,10 @@ type CostByTriggerInput struct {
 type CostByTriggerOutput struct{ Body any }
 
 func (s *Server) handleCostByTrigger(ctx context.Context, input *CostByTriggerInput) (*CostByTriggerOutput, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "api.CostByTrigger")
-	defer span.End()
-	projectID := projectIDFromContext(ctx)
-	from, to, err := parseCostTimeRangeTyped(input.From, input.To)
+	result, err := rangeAnalytics(ctx, s, "CostByTrigger", "cost by trigger", input.From, input.To,
+		overRange(AnalyticsStore.GetCostByTrigger))
 	if err != nil {
 		return nil, err
-	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-	result, rErr := s.analytics().GetCostByTrigger(ctx, projectID, from, to)
-	if rErr != nil {
-		return nil, internalError("failed to get cost by trigger", rErr)
 	}
 	return &CostByTriggerOutput{Body: result}, nil
 }

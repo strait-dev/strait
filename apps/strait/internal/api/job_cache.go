@@ -75,17 +75,7 @@ func (c *apiJobCache) Get(ctx context.Context, jobID string) (*domain.Job, error
 	if !c.cacheEnabled() {
 		return c.loadFn(ctx, jobID)
 	}
-	loaded, err := c.tier.GetConsistentVersioned(ctx, jobID, 0, func(loadCtx context.Context, key string) (straitcache.Versioned[*domain.Job], error) {
-		job, loadErr := c.loadFn(loadCtx, key)
-		if loadErr != nil {
-			return straitcache.Versioned[*domain.Job]{}, loadErr
-		}
-		return straitcache.Versioned[*domain.Job]{Value: job, Version: apiJobCacheVersion(job)}, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return loaded.Value, nil
+	return readThrough(ctx, c.tier, jobID, versionedBy(c.loadFn, apiJobCacheVersion), nil)
 }
 
 func (c *apiJobCache) Invalidate(ctx context.Context, jobID string, version int64) {

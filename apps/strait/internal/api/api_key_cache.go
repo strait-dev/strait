@@ -83,19 +83,7 @@ func (c *apiKeyCache) Get(
 	keyHash string,
 	loader func(context.Context, string) (*domain.APIKey, error),
 ) (*domain.APIKey, error) {
-	if !c.cacheEnabled() {
-		return loader(ctx, keyHash)
-	}
-	got, err := c.tier.GetConsistentVersioned(
-		ctx,
-		keyHash,
-		0,
-		apikeycache.VersionedLoader(loader, store.ErrAPIKeyNotFound),
-	)
-	if err != nil {
-		return nil, err
-	}
-	return got.Value, nil
+	return c.GetPrefetched(ctx, keyHash, loader, nil)
 }
 
 func (c *apiKeyCache) keyHints() *keyProjectHints {
@@ -125,17 +113,7 @@ func (c *apiKeyCache) GetPrefetched(
 	if !c.cacheEnabled() {
 		return loader(ctx, keyHash)
 	}
-	got, err := c.tier.GetConsistentVersionedPrefetched(
-		ctx,
-		keyHash,
-		0,
-		apikeycache.VersionedLoader(loader, store.ErrAPIKeyNotFound),
-		pre,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return got.Value, nil
+	return readThrough(ctx, c.tier, keyHash, apikeycache.VersionedLoader(loader, store.ErrAPIKeyNotFound), pre)
 }
 
 func (c *apiKeyCache) Set(ctx context.Context, key *domain.APIKey) {
