@@ -128,13 +128,12 @@ func (e *Executor) submitClaimed(ctx context.Context, runs []domain.JobRun, clai
 		addWorkerRunBreadcrumb(execCtx, "queue.claim", "run claimed", &run, nil, map[string]any{
 			"priority": run.Priority,
 		})
-		e.pool.Submit(execCtx, func() { e.executeClaimed(execCtx, &run, claimedAt) })
+		e.pool.submit(execCtx, func() { e.executeClaimed(execCtx, &run, claimedAt) }, e.requestBacklogDrain)
 	}
 }
 
 // executeClaimed is the pool task of one claimed run.
 func (e *Executor) executeClaimed(ctx context.Context, run *domain.JobRun, claimedAt time.Time) {
-	defer e.requestBacklogDrain()
 	if e.queueMetrics != nil {
 		e.queueMetrics.ClaimToStart.Record(ctx, time.Since(claimedAt).Seconds())
 	}
