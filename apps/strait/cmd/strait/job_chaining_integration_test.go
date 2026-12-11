@@ -563,3 +563,29 @@ func TestJobChainWorkflowStall(t *testing.T) {
 		assert.Zero(t, env.records(t, run.ID))
 	})
 }
+
+// TestReaperEndedRunsChain holds a run the reaper ends to the chain of any other end: the scheduler
+// takes the runs of a pass in one call, and that call chains each of them.
+func TestReaperEndedRunsChain(t *testing.T) {
+	env := newChainingEnv(t)
+	ctx := context.Background()
+	next := env.job(t, "next", "/ok", nil)
+
+	t.Run("DUR-371 a run the reaper ends starts its failure chain in the same pass", func(t *testing.T) {
+		source := env.job(t, "lost-its-heartbeat", "/ok", func(j *domain.Job) { j.OnFailureTriggerJob = next.Slug })
+		run := env.runningRun(t, source)
+		tag, err := chainingDB.Pool.Exec(ctx,
+			`UPDATE run_attempts SET heartbeat_at = now() - interval '2 hours' WHERE run_id = $1 AND outcome IS NULL`, run.ID)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, tag.RowsAffected())
+		callback := newChainingStepCallback(env.deps.config, env.queries, env.queue, env.deps.workflowEngine, env.deps.stepCallback)
+
+		scheduler.NewReaper(env.queries, time.Second, time.Hour, 0, 0, false, callback).ReapOnce(ctx)
+
+		ended, err := env.queries.GetRun(ctx, run.ID)
+		require.NoError(t, err)
+		require.Equal(t, domain.RunStateDeadLetter, ended.Status)
+		assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID), "no relay ran: the pass chained the run")
+		assert.Zero(t, env.records(t, run.ID))
+	})
+}

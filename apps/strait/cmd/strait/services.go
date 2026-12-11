@@ -1210,16 +1210,22 @@ func (c *chainStarter) TriggerWorkflow(
 }
 
 // chainingStepCallback is the step callback of the API and the scheduler, which
-// end runs that no executor chains.
+// end runs that no executor chains. It names every method it takes from the step
+// callback instead of embedding it: a promoted method that is given ended runs
+// would move their steps and chain nothing.
 type chainingStepCallback struct {
-	*workflow.StepCallback
-
+	steps    *workflow.StepCallback
 	chaining *worker.ChainingCallback
 }
 
 var (
 	_ api.WorkflowCallback       = chainingStepCallback{}
 	_ scheduler.WorkflowCallback = chainingStepCallback{}
+	// The API looks for this one by type assertion, to receive the events of many
+	// waits at once.
+	_ interface {
+		ReceiveEvents(context.Context, store.TenantScope, []store.EventStepWait, json.RawMessage, time.Time, string) ([]store.EventStepWait, error)
+	} = chainingStepCallback{}
 )
 
 func newChainingStepCallback(
@@ -1232,8 +1238,8 @@ func newChainingStepCallback(
 	chain := newRunChain(cfg, queries, q, engine)
 	trigger := worker.NewOnCompleteTrigger(queries, chain, queries, chain, slog.Default()).WithLedger(queries)
 	return chainingStepCallback{
-		StepCallback: steps,
-		chaining:     worker.NewChainingCallback(steps, queries, trigger),
+		steps:    steps,
+		chaining: worker.NewChainingCallback(steps, queries, trigger),
 	}
 }
 
@@ -1242,9 +1248,69 @@ func (c chainingStepCallback) OnJobRunTerminal(ctx context.Context, run *domain.
 	return c.chaining.OnJobRunTerminal(ctx, run)
 }
 
+// OnJobRunsTerminal is OnJobRunTerminal for the runs one reaper pass ended. A
+// chain that is not started before ctx ends is left to the chain relay.
+func (c chainingStepCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+	errs := []error{c.steps.OnJobRunsTerminal(ctx, runs)}
+	for _, run := range runs {
+		if ctx.Err() != nil {
+			break
+		}
+		errs = append(errs, c.chaining.ChainRun(ctx, run.ID))
+	}
+	return errors.Join(errs...)
+}
+
 // ChainRun starts what the run with this id chains to, for the chain relay.
 func (c chainingStepCallback) ChainRun(ctx context.Context, runID string) error {
 	return c.chaining.ChainRun(ctx, runID)
+}
+
+func (c chainingStepCallback) OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error {
+	return c.steps.OnEventReceived(ctx, trigger)
+}
+
+func (c chainingStepCallback) ReceiveEvents(
+	ctx context.Context,
+	scope store.TenantScope,
+	waits []store.EventStepWait,
+	payload json.RawMessage,
+	receivedAt time.Time,
+	sentBy string,
+) ([]store.EventStepWait, error) {
+	return c.steps.ReceiveEvents(ctx, scope, waits, payload, receivedAt, sentBy)
+}
+
+func (c chainingStepCallback) OnStepCompleted(ctx context.Context, workflowRunID, stepRunID string) {
+	c.steps.OnStepCompleted(ctx, workflowRunID, stepRunID)
+}
+
+func (c chainingStepCallback) OnStepFailed(ctx context.Context, workflowRunID, stepRunID string) {
+	c.steps.OnStepFailed(ctx, workflowRunID, stepRunID)
+}
+
+func (c chainingStepCallback) ApproveStep(ctx context.Context, workflowRunID, stepRef, approver string) error {
+	return c.steps.ApproveStep(ctx, workflowRunID, stepRef, approver)
+}
+
+func (c chainingStepCallback) SkipStep(ctx context.Context, workflowRunID, stepRef, reason, actor string) error {
+	return c.steps.SkipStep(ctx, workflowRunID, stepRef, reason, actor)
+}
+
+func (c chainingStepCallback) ForceCompleteStep(ctx context.Context, workflowRunID, stepRef string, result json.RawMessage) error {
+	return c.steps.ForceCompleteStep(ctx, workflowRunID, stepRef, result)
+}
+
+func (c chainingStepCallback) ReopenSteps(ctx context.Context, workflowRunID string, stepRefs []string) (int, error) {
+	return c.steps.ReopenSteps(ctx, workflowRunID, stepRefs)
+}
+
+func (c chainingStepCallback) ResumeWorkflowRun(ctx context.Context, workflowRunID string) error {
+	return c.steps.ResumeWorkflowRun(ctx, workflowRunID)
+}
+
+func (c chainingStepCallback) ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error {
+	return c.steps.ReconcileWorkflowRun(ctx, workflowRunID)
 }
 
 // newDeadLetterCap builds the cap every path that dead-letters a run applies.
