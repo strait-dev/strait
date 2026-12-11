@@ -93,16 +93,7 @@ func parse(path string) (map[string][]*result, error) {
 		}
 
 		name := m[1]
-		ops, _ := strconv.Atoi(m[2])
-		nsOp, _ := strconv.ParseFloat(m[3], 64)
-
-		s := sample{ops: ops, nsPerOp: nsOp}
-		if m[4] != "" {
-			s.bPerOp, _ = strconv.ParseFloat(m[4], 64)
-		}
-		if m[5] != "" {
-			s.allocs, _ = strconv.Atoi(m[5])
-		}
+		s := parseSample(m)
 
 		pkg := currentPkg
 		if pkg == "" {
@@ -125,6 +116,22 @@ func parse(path string) (map[string][]*result, error) {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	return pkgResults, nil
+}
+
+// parseSample reads the numbers of one benchLineRe match. The B/op and
+// allocs/op columns are absent without -benchmem and read as zero.
+func parseSample(m []string) sample {
+	ops, _ := strconv.Atoi(m[2])
+	nsOp, _ := strconv.ParseFloat(m[3], 64)
+
+	s := sample{ops: ops, nsPerOp: nsOp}
+	if m[4] != "" {
+		s.bPerOp, _ = strconv.ParseFloat(m[4], 64)
+	}
+	if m[5] != "" {
+		s.allocs, _ = strconv.Atoi(m[5])
+	}
+	return s
 }
 
 func writeMarkdown(out io.Writer, pkgResults map[string][]*result) {
