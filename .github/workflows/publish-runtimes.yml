@@ -6,12 +6,8 @@ on:
       - "runtime-v*"
     paths:
       - "apps/strait/build/runtimes/**"
+  # A run by hand from a branch builds the images and pushes nothing.
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Image tag (e.g. 1.2.3). Defaults to 'dev' when running manually."
-        required: false
-        default: "dev"
 
 permissions:
   contents: read
@@ -36,19 +32,16 @@ jobs:
       - name: Determine tag
         id: tag
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG: ${{ github.event.inputs.tag }}
           REF: ${{ github.ref }}
           SHA: ${{ github.sha }}
+        # A push moves the latest tag, so only a runtime release tag pushes,
+        # however the run was started.
         run: |
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo "value=${INPUT_TAG}" >> "$GITHUB_OUTPUT"
-            echo "push=true" >> "$GITHUB_OUTPUT"
-          elif [[ "$REF" == refs/tags/runtime-v* ]]; then
-            echo "value=${GITHUB_REF_NAME#runtime-v}" >> "$GITHUB_OUTPUT"
+          if [[ "$REF" == refs/tags/runtime-v* ]]; then
+            echo "value=${REF#refs/tags/runtime-v}" >> "$GITHUB_OUTPUT"
             echo "push=true" >> "$GITHUB_OUTPUT"
           else
-            echo "value=pr-${SHA}" >> "$GITHUB_OUTPUT"
+            echo "value=dev-${SHA}" >> "$GITHUB_OUTPUT"
             echo "push=false" >> "$GITHUB_OUTPUT"
           fi
 
