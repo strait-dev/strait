@@ -32420,7 +32420,7 @@
     },
     "/v1/runs/{runID}/stream/chunks": {
       "get": {
-        "description": "Returns stored run streaming chunks for a run.",
+        "description": "Opens an SSE stream of the output chunks published for a run. Chunks are forwarded as they are published and are not stored or replayed. A run in a terminal state answers 410.",
         "operationId": "get-run-chunk-stream",
         "parameters": [
           {
@@ -32438,13 +32438,103 @@
           }
         ],
         "responses": {
-          "200": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
               }
             },
-            "description": "OK"
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Stream run chunks",
+        "tags": [
+          "Runs"
+        ]
+      }
+    },
+    "/v1/runs/{runID}/stream/logs": {
+      "get": {
+        "description": "Opens an SSE stream of the log lines a worker sends for a run. Each line is an event named log whose data holds run_id, level, message and timestamp_unix_ms. Lines are forwarded as they arrive and are not replayed. A run in http execution mode sends none.",
+        "operationId": "stream-run-logs",
+        "parameters": [
+          {
+            "description": "Run ID",
+            "in": "path",
+            "name": "runID",
+            "required": true,
+            "schema": {
+              "description": "Run ID",
+              "examples": [
+                "run_01HX8BQNP4"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
           },
           "401": {
             "content": {
@@ -32485,6 +32575,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "security": [
@@ -32492,7 +32592,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Get run stream chunks",
+        "summary": "Stream run logs",
         "tags": [
           "Runs"
         ]

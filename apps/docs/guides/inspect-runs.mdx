@@ -95,7 +95,7 @@ curl -N "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/stream" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
-For log-style event streams:
+For the log lines of a run in worker execution mode, which arrive as events named `log`:
 
 ```bash
 curl -N "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/stream/logs" \

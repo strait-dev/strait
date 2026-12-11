@@ -83,17 +83,33 @@ func (s *Server) registerStreamOps(api huma.API) {
 	})
 
 	huma.Register(api, huma.Operation{
+		OperationID: "stream-run-logs",
+		Method:      http.MethodGet,
+		Path:        "/v1/runs/{runID}/stream/logs",
+		Summary:     "Stream run logs",
+		Description: "Opens an SSE stream of the log lines a worker sends for a run. Each line is an event named log whose data holds run_id, level, message and timestamp_unix_ms. Lines are forwarded as they arrive and are not replayed. A run in http execution mode sends none.",
+		Tags:        []string{"Runs"},
+		Security:    []map[string][]string{{"bearerAuth": {}}},
+		Errors:      []int{401, 404, 500, 503},
+	}, func(_ context.Context, _ *struct {
+		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
+	}) (*struct{}, error) {
+		return nil, nil //nolint:nilnil // doc-only stub
+	})
+
+	// The operation ID keeps its first name, which generated clients use.
+	huma.Register(api, huma.Operation{
 		OperationID: "get-run-chunk-stream",
 		Method:      http.MethodGet,
 		Path:        "/v1/runs/{runID}/stream/chunks",
-		Summary:     "Get run stream chunks",
-		Description: "Returns stored run streaming chunks for a run.",
+		Summary:     "Stream run chunks",
+		Description: "Opens an SSE stream of the output chunks published for a run. Chunks are forwarded as they are published and are not stored or replayed. A run in a terminal state answers 410.",
 		Tags:        []string{"Runs"},
 		Security:    []map[string][]string{{"bearerAuth": {}}},
-		Errors:      []int{401, 404, 500},
+		Errors:      []int{401, 404, 410, 500, 503},
 	}, func(_ context.Context, _ *struct {
 		RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
-	}) (*struct{ Body any }, error) {
+	}) (*struct{}, error) {
 		return nil, nil //nolint:nilnil // doc-only stub
 	})
 

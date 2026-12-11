@@ -76,11 +76,31 @@ Status changes come from Strait's event relay after the change is saved. Deliver
 {"type": "stream_chunk", "chunk": "partial output text", "stream_id": "abc", "done": false, "timestamp": "2026-06-01T12:00:03Z"}
 ```
 
-For streamed response chunks specifically, use the dedicated stream endpoint:
+## Chunk and Log Streams
+
+Two more streams of a run carry only one kind of message. Both forward messages as they are published: nothing is stored or replayed, so connect before the output you want to read.
+
+For output chunks:
 
 ```http
 GET /v1/runs/{runID}/stream/chunks
 ```
+
+Each message is a `stream_chunk` object as shown above. Like the run stream, this one answers `410` for a run in a terminal state.
+
+For the log lines of a run in worker execution mode:
+
+```http
+GET /v1/runs/{runID}/stream/logs
+```
+
+Each line is an SSE event named `log`, so listen with `source.addEventListener("log", handler)`:
+
+```json
+{"run_id": "...", "level": "info", "message": "Processing row 42", "timestamp_unix_ms": 1780315201000}
+```
+
+A run in HTTP execution mode sends no log lines on this stream.
 
 ## Project Activity Feed
 
