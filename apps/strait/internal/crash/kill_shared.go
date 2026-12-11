@@ -56,6 +56,8 @@ func RunSharedKills(ctx context.Context, plan SharedKillPlan) (KillStats, error)
 
 // runBlock arms every target with point and waits until blockLen of them died
 // at it, restarting each one armed.
+//
+//nolint:cyclop,gocognit,gocyclo // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (l *scheduledLoop) runBlock(point crashpoint.Point, blockLen int) error {
 	if err := sleepCtx(l.ctx, l.gap()); err != nil {
 		return fmt.Errorf("kill loop stopped after %d kills: %w", l.stats.Total, err)

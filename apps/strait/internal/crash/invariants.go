@@ -217,6 +217,7 @@ func (s *Stack) Runs(ctx context.Context) ([]RunState, error) {
 	return out, nil
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (s *Stack) check(runs []RunState, accepted map[string]string, opts checkOptions) Report {
 	runs = s.dropExcluded(runs)
 	rep := Report{

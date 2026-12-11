@@ -195,6 +195,8 @@ func (p *Process) SelfKilled() bool {
 // Start launches the process and waits until it is ready: an API process
 // answers /health, a worker process logged that its executor started. It
 // fails if the process is already running.
+//
+//nolint:maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (p *Process) Start(ctx context.Context) error {
 	if p.Running() {
 		return fmt.Errorf("process %s: already running", p.spec.Name)
@@ -416,6 +418,7 @@ func (p *Process) scanLogs(r io.Reader, markReady func()) {
 	}
 }
 
+//nolint:cyclop,gocognit,gocyclo // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (p *Process) waitReady(ctx context.Context, ready, done <-chan struct{}) error {
 	ctx, cancel := context.WithTimeout(ctx, p.readyWait)
 	defer cancel()

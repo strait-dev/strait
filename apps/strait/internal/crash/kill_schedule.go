@@ -194,6 +194,7 @@ func (l *scheduledLoop) gap() time.Duration {
 
 func (l *scheduledLoop) done() bool { return l.stats.Total >= l.plan.Kills }
 
+//nolint:cyclop,gocognit,gocyclo // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (l *scheduledLoop) run() (KillStats, error) {
 	start := time.Now()
 	names := make([]string, len(l.plan.Targets))

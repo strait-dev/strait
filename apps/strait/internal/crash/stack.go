@@ -196,7 +196,7 @@ func (s *Stack) NewEndpoint(cfg EndpointConfig) *Endpoint {
 // Start brings a stack up and registers Stop with tb.Cleanup. It fails the
 // test when a dependency or a process does not come up.
 //
-//nolint:contextcheck,nolintlint // the stack outlives any one context; Stop tears it down
+//nolint:contextcheck,cyclop,gocognit,gocyclo,maintidx,nolintlint // test harness: the stack outlives any one context, and its bring-up reads top to bottom
 func Start(tb testing.TB, cfg Config) *Stack {
 	tb.Helper()
 	binary := Binary(tb)
@@ -294,6 +294,8 @@ func (s *Stack) Processes() []*Process {
 // Stop kills every process, runs the closers of the helpers built on the
 // stack, and releases the stack's dependencies. When the test failed it logs
 // each process's last lines. It is safe to call more than once.
+//
+//nolint:gocognit // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (s *Stack) Stop() {
 	s.stopOnce.Do(func() {
 		for _, p := range s.procs {

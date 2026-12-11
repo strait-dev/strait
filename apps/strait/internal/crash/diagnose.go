@@ -106,6 +106,8 @@ func (s *Stack) takeoverLockHeld(ctx context.Context) (bool, error) {
 // of one cycle, so locks free in any sample are not p's.
 // A pause inside a cycle is strait-v2-plan#44: no other process does that work
 // until p resumes or the database ends p's idle transaction.
+//
+//nolint:gocognit // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (s *Stack) PauseOutsideReaperCycle(ctx context.Context, p *Process) error {
 	const (
 		attempts = 30

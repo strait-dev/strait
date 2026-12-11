@@ -67,6 +67,8 @@ type Pipeline struct {
 
 // CreatePipeline creates a job for each job step and the pipeline that ties
 // them together, and returns the pipeline.
+//
+//nolint:maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline, error) {
 	if spec.EndpointURL == "" {
 		spec.EndpointURL = s.Endpoint.URL()
@@ -187,6 +189,8 @@ type Approver struct {
 // for approval steps that wait with a pending approval row and approves each
 // one. A step run that has not started also shows waiting, so the row is the
 // signal that the approval is open.
+//
+//nolint:gocognit // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (s *Stack) StartApprover(ctx context.Context, interval time.Duration) *Approver {
 	if interval <= 0 {
 		interval = 200 * time.Millisecond
@@ -295,6 +299,8 @@ type PipelineRunState struct {
 
 // PipelineRuns reads every pipeline run of the stack's project with its step
 // runs, their job runs, and their approvals.
+//
+//nolint:maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT wr.id, wr.status, COALESCE(wr.payload->>'`+pipelineKeyField+`', ''), COALESCE(wr.error, ''),
@@ -510,6 +516,7 @@ func (s *Stack) WaitPipelinesFinished(ctx context.Context, accepted map[string]s
 	return rep, nil
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (s *Stack) checkPipelines(pipes []PipelineRunState, accepted map[string]string) PipelineReport {
 	rep := PipelineReport{
 		Accepted:           len(accepted),

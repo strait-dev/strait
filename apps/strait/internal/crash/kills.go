@@ -78,6 +78,8 @@ func (k KillStats) String() string {
 // exits (killed by the loop or at a kill point), and returns once plan.Kills
 // kills happened and every target runs again with its kill points disarmed.
 // It runs in the caller's goroutine and polls, so it starts no goroutines.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx,nestif // crash harness: one scenario read top to bottom, proved only by the kill suite
 func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 	if plan.Kills <= 0 || len(plan.Targets) == 0 {
 		return KillStats{}, errors.New("kill plan needs kills > 0 and at least one target")

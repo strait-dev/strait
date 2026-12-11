@@ -255,6 +255,8 @@ func (w *WorkerClient) run(ctx context.Context) {
 // session runs one stream until it fails or the worker is killed. Stream
 // sends happen only in this goroutine; task goroutines hand results back
 // through results.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (w *WorkerClient) session(ctx context.Context, addr string) {
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
