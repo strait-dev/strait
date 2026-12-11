@@ -326,7 +326,7 @@ func (b *Budgets) seeded(ctx context.Context, scope store.ProjectScope, applied 
 // open a transaction, to expire reservations that no longer count and then hold, block, or
 // reserve past a warning.
 //
-//nolint:cyclop,gocognit,gocyclo // admission steps run in order and restructuring them is a rate limit review
+//nolint:cyclop,gocognit,gocyclo,maintidx // admission steps run in order and restructuring them is a rate limit review
 func (b *Budgets) admit(ctx context.Context, scope store.ProjectScope, set domain.CostBudgetSet, claim RunClaim,
 	applied []appliedBudget, estimate runEstimate,
 ) (budgetDecision, error) {

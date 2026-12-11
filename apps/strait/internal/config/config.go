@@ -774,7 +774,7 @@ func validateRouteRateLimitConfig(cfg *Config) error {
 	return nil
 }
 
-//nolint:cyclop,gocognit,gocyclo // one check per setting, the first failure is reported
+//nolint:cyclop,gocognit,gocyclo,maintidx // one check per setting, the first failure is reported
 func validateAuditConfig(cfg *Config) error {
 	if cfg.AuditRetentionDefaultDays < 0 {
 		return &domain.ConfigError{Field: envAuditRetentionDays, Message: mustBeNonNegative}

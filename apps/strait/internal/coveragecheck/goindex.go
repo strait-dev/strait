@@ -227,7 +227,7 @@ type testIDHit struct {
 // scenario ID with a known prefix found in a string literal or a function
 // name. Files that do not contain a candidate are not parsed.
 //
-//nolint:cyclop,gocognit,gocyclo // one directory walk with its filters
+//nolint:cyclop,gocognit,gocyclo,maintidx // one directory walk with its filters
 func (g *goIndex) scanTestIDs(prefixes []string) ([]testIDHit, error) {
 	if len(prefixes) == 0 {
 		return nil, nil

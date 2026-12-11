@@ -160,7 +160,7 @@ func Allowing(list *PrivateAllowlist) Guard {
 // dial is the final dial, injected so tests can observe which address the guard
 // hands to the network without opening sockets.
 //
-//nolint:cyclop,gocognit,gocyclo // address guard: every refusal stays on one ordered path, restructuring it is a security review
+//nolint:cyclop,gocognit,gocyclo,maintidx // address guard: every refusal stays on one ordered path, restructuring it is a security review
 func safeDialContext(
 	allow *PrivateAllowlist,
 	dial func(context.Context, string, string) (net.Conn, error),
@@ -438,7 +438,7 @@ var siitNet = mustParseNets("::ffff:0:0:0/96")[0]
 // NAT64 form of 169.254.169.254 — and slip past a guard that only decoded the
 // IPv4-mapped and IPv4-compatible shapes.
 //
-//nolint:cyclop,gocognit,gocyclo // address guard: one branch per IPv6 form that carries an IPv4 address
+//nolint:cyclop,gocognit,gocyclo,maintidx // address guard: one branch per IPv6 form that carries an IPv4 address
 func embeddedIPv4(ip net.IP) net.IP {
 	// IPv4-mapped: To4() returns non-nil for ::ffff:x.x.x.x.
 	if v4 := ip.To4(); v4 != nil && !ip.Equal(v4) {

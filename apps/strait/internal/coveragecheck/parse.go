@@ -378,7 +378,7 @@ func (m *Matrix) parseQuestions() {
 	}
 }
 
-//nolint:cyclop,gocognit,gocyclo // line parser of one document format, one case per shape
+//nolint:cyclop,gocognit,gocyclo,maintidx // line parser of one document format, one case per shape
 func (m *Matrix) parseSummary() {
 	sec := m.section("summary")
 	if sec == nil {

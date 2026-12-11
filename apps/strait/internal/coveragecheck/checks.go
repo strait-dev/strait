@@ -97,7 +97,7 @@ func (st *state) assignPrefixes() []Problem {
 	return out
 }
 
-//nolint:cyclop,gocognit,gocyclo // one comparison per line of the summary
+//nolint:cyclop,gocognit,gocyclo,maintidx // one comparison per line of the summary
 func checkSummary(m *Matrix) []Problem {
 	s := &m.Summary
 	if !s.Found {
@@ -336,7 +336,7 @@ func citeList(cites []Cite) string {
 // checkTestNames checks every scenario ID found in a Go test name against the
 // rows, and marks rows that say "missing" while a test already names them.
 //
-//nolint:cyclop,gocognit,gocyclo // one problem per way the document can be wrong
+//nolint:cyclop,gocognit,gocyclo,maintidx // one problem per way the document can be wrong
 func (st *state) checkTestNames() []Problem {
 	prefixes := make([]string, 0, len(st.prefixes))
 	for p := range st.prefixes {

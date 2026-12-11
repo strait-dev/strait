@@ -442,7 +442,7 @@ func (n *DeliveryWorker) recordAttempt(ctx context.Context, d *domain.WebhookDel
 
 // attemptBatchDelivery sends multiple deliveries to the same URL as a JSON array.
 //
-//nolint:cyclop,gocognit,gocyclo // send, fall back and settle of one batch, in order
+//nolint:cyclop,gocognit,gocyclo,maintidx // send, fall back and settle of one batch, in order
 func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL string, deliveries []domain.WebhookDelivery) {
 	start := time.Now()
 	now := time.Now()
@@ -608,7 +608,7 @@ func (n *DeliveryWorker) checkBatchCircuitBreaker(
 // handleBatchResponseStatus processes non-2xx HTTP responses for a batch delivery.
 // Returns true if the caller should return early (error path).
 //
-//nolint:gocognit // one branch per response status class
+//nolint:gocognit,maintidx // one branch per response status class
 func (n *DeliveryWorker) handleBatchResponseStatus(
 	ctx context.Context,
 	webhookURL string,

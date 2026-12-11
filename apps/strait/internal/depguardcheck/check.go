@@ -137,7 +137,7 @@ func parseSource(fset *token.FileSet, path, rel string) (source, error) {
 // import, and every SQL statement in cmd/strait. It does not read the
 // configuration file; see CheckConfig.
 //
-//nolint:cyclop,gocognit,gocyclo // one finding per way an import or the list can be wrong
+//nolint:cyclop,gocognit,gocyclo,maintidx // one finding per way an import or the list can be wrong
 func Check(root string, units []Unit, edges []Edge) ([]Finding, error) {
 	sources, err := scan(root)
 	if err != nil {

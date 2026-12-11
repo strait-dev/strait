@@ -184,7 +184,7 @@ func stripSQLComments(sql string) string {
 // scanGo returns the line of each use in the string literals of a Go file.
 // Literals joined with "+" are read as one string.
 //
-//nolint:cyclop,gocognit,gocyclo // one walk of the syntax tree
+//nolint:cyclop,gocognit,gocyclo,maintidx // one walk of the syntax tree
 func scanGo(fset *token.FileSet, path string) ([]int, error) {
 	file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 	if err != nil {

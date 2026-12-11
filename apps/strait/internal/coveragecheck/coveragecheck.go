@@ -152,7 +152,7 @@ type citedLine struct {
 // Check validates the matrices in opts.CoverageDir against the Go tests under
 // opts.SrcDir and returns every problem, sorted by file, line, and rule.
 //
-//nolint:cyclop,gocognit,gocyclo // reads the matrices, then runs each check in turn
+//nolint:cyclop,gocognit,gocyclo,maintidx // reads the matrices, then runs each check in turn
 func Check(opts Options) Result {
 	st := &state{
 		opts:       opts,

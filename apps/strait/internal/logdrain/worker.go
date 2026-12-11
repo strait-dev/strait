@@ -328,7 +328,7 @@ func (w *Worker) read(ctx context.Context, claim domain.LogDrainClaim) (drainBat
 
 // settle writes what the endpoint's answer means for the cursor.
 //
-//nolint:cyclop,gocognit,gocyclo // one case per endpoint answer, each deciding the cursor
+//nolint:cyclop,gocognit,gocyclo,maintidx // one case per endpoint answer, each deciding the cursor
 func (w *Worker) settle(ctx context.Context, claim domain.LogDrainClaim, batch drainBatch, sendErr error) {
 	if sendErr == nil {
 		w.count(ctx, "success", len(batch.events))

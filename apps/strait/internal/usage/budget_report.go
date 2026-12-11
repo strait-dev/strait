@@ -55,7 +55,7 @@ func reportKeyPrefix(runID string, generation int64) string {
 // reported cost past the project's max_reported_cost_per_run_microusd returns a
 // *RunCostCapError, records nothing, and moves nothing.
 //
-//nolint:cyclop,gocognit,gocyclo // one transaction that records a cost and applies the run budgets
+//nolint:cyclop,gocognit,gocyclo,maintidx // one transaction that records a cost and applies the run budgets
 func (b *Budgets) ReportRunCost(ctx context.Context, scope store.ProjectScope, report CostReport) (CostReportResult, error) {
 	if report.TotalMicroUSD < 0 {
 		return CostReportResult{}, NewBudgetInvalid("a run cost must not be negative")
