@@ -272,7 +272,7 @@ func FuzzParseTestSuite(f *testing.F) {
 	f.Add([]byte(`null`))
 	f.Add([]byte(``))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		// Must never panic.
 		_, _ = ParseTestSuiteJSON(data)
 	})

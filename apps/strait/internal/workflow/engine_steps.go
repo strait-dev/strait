@@ -414,7 +414,7 @@ func (e *WorkflowEngine) notifyApprovalRequested(
 ) {
 	root := e.outside()
 	e.after(ctx, func(ctx context.Context) {
-		root.enqueueApprovalNotifications(ctx, wfRun.ProjectID, approval, stepRun, wfRun)
+		root.enqueueApprovalNotifications(ctx, approval, stepRun, wfRun)
 	})
 }
 
@@ -775,7 +775,6 @@ func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, wfRun 
 // notification channels in the project when an approval is requested.
 func (e *WorkflowEngine) enqueueApprovalNotifications(
 	ctx context.Context,
-	projectID string,
 	approval *domain.WorkflowStepApproval,
 	stepRun *domain.WorkflowStepRun,
 	wfRun *domain.WorkflowRun,

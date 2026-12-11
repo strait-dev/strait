@@ -40,7 +40,7 @@ func FuzzValidateDAG(f *testing.F) {
 		"job",
 	)
 
-	f.Fuzz(func(t *testing.T, numSteps uint8, refsCSV, depsCSV, typesCSV string) {
+	f.Fuzz(func(_ *testing.T, numSteps uint8, refsCSV, depsCSV, typesCSV string) {
 		if numSteps == 0 || numSteps > 20 {
 			return
 		}
@@ -115,7 +115,7 @@ func FuzzEvaluateCondition_PIPE042(f *testing.F) {
 		"failed",
 	)
 
-	f.Fuzz(func(t *testing.T, condJSON []byte, stepRef, status string) {
+	f.Fuzz(func(_ *testing.T, condJSON []byte, stepRef, status string) {
 		statuses := map[string]domain.StepRunStatus{
 			stepRef: domain.StepRunStatus(status),
 		}
@@ -159,7 +159,7 @@ func FuzzRenderTemplateVars(f *testing.F) {
 		[]byte(`also not json`),
 	)
 
-	f.Fuzz(func(t *testing.T, payload, variables []byte) {
+	f.Fuzz(func(_ *testing.T, payload, variables []byte) {
 		// Must not panic. Errors are expected for random inputs.
 		_ = renderTemplateVars(json.RawMessage(payload), json.RawMessage(variables))
 	})
@@ -181,7 +181,7 @@ func FuzzResolveVar(f *testing.F) {
 	// Seed: path hitting non-map.
 	f.Add("x.y", `{"x":42}`)
 
-	f.Fuzz(func(t *testing.T, path, varsJSON string) {
+	f.Fuzz(func(_ *testing.T, path, varsJSON string) {
 		var vars map[string]any
 		if err := json.Unmarshal([]byte(varsJSON), &vars); err != nil {
 			// If we can't parse vars, build a simple nested map from the path.
@@ -193,9 +193,9 @@ func FuzzResolveVar(f *testing.F) {
 	})
 }
 
-// splitCSV splits a string by commas, returning up to max elements.
-// If max is negative, no limit is applied.
-func splitCSV(s string, max int) []string {
+// splitCSV splits a string by commas, returning up to limit elements.
+// If limit is negative, no limit is applied.
+func splitCSV(s string, limit int) []string {
 	if s == "" {
 		return nil
 	}
@@ -205,7 +205,7 @@ func splitCSV(s string, max int) []string {
 		if i == len(s) || s[i] == ',' {
 			parts = append(parts, s[start:i])
 			start = i + 1
-			if max > 0 && len(parts) >= max {
+			if limit > 0 && len(parts) >= limit {
 				break
 			}
 		}

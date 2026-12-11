@@ -303,7 +303,7 @@ func FuzzExpectedCompletionCalculation_PIPE190(f *testing.F) {
 	f.Add(uint8(1), "x", "", 5, 0, 0)
 	f.Add(uint8(5), "a,b,c,d,e", ",a,a,b,c", 1, 2, 3)
 
-	f.Fuzz(func(t *testing.T, numSteps uint8, refsCSV, depsCSV string, d1, d2, d3 int) {
+	f.Fuzz(func(_ *testing.T, numSteps uint8, refsCSV, depsCSV string, d1, d2, d3 int) {
 		if numSteps == 0 || numSteps > 20 {
 			return
 		}

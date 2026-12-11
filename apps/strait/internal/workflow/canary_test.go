@@ -335,7 +335,7 @@ func FuzzCanary_AutoPromoteConfig(f *testing.F) {
 	f.Add(0.0, int64(0), 0)
 	f.Add(100.0, int64(time.Hour), 100)
 
-	f.Fuzz(func(t *testing.T, failureThreshold float64, latencyNanos int64, runCount int) {
+	f.Fuzz(func(_ *testing.T, failureThreshold float64, latencyNanos int64, runCount int) {
 		health := CanaryHealthCheck{
 			TargetFailureRate: failureThreshold,
 			TargetLatencyP99:  time.Duration(latencyNanos),

@@ -373,7 +373,7 @@ func FuzzCompensation_ReverseTopologicalOrder(f *testing.F) {
 	f.Add(uint8(5), "a,b,c,d,e", ",a,a,b,c")
 	f.Add(uint8(1), "x", "")
 
-	f.Fuzz(func(t *testing.T, numSteps uint8, refsCSV, depsCSV string) {
+	f.Fuzz(func(_ *testing.T, numSteps uint8, refsCSV, depsCSV string) {
 		if numSteps == 0 || numSteps > 20 {
 			return
 		}
@@ -410,7 +410,7 @@ func FuzzCompensation_StatusTransitions(f *testing.F) {
 	f.Add("running", "compensated")
 	f.Add("completed", "compensating")
 
-	f.Fuzz(func(t *testing.T, from, to string) {
+	f.Fuzz(func(_ *testing.T, from, to string) {
 		// Must never panic.
 		_ = domain.ValidateWorkflowTransition(
 			domain.WorkflowRunStatus(from),

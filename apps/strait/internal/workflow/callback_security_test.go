@@ -348,7 +348,7 @@ func FuzzCallbackOutput(f *testing.F) {
 	f.Add([]byte(`[1,2,3]`))
 	f.Add([]byte{0x00, 0xff, 0xfe})
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		ms := &mockCallbackStore{
 			getStepRunByJobRunIDFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
 				return &domain.WorkflowStepRun{

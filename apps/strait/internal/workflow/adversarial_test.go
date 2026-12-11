@@ -220,7 +220,7 @@ func FuzzEvaluateConditionAdversarial(f *testing.F) {
 	f.Add(`{"type":"not","condition":{"type":"step_status","step_ref":"x","status":"failed"}}`)
 	f.Add(`{"type":"all_of","conditions":[]}`)
 
-	f.Fuzz(func(t *testing.T, condJSON string) {
+	f.Fuzz(func(_ *testing.T, condJSON string) {
 		statuses := map[string]domain.StepRunStatus{
 			"a": domain.StepCompleted,
 			"b": domain.StepFailed,
@@ -239,7 +239,7 @@ func FuzzRenderTemplateVarsAdversarial(f *testing.F) {
 	f.Add(`null`, `null`)
 	f.Add(`{"k":"{{broken"}`, `{"broken":1}`)
 
-	f.Fuzz(func(t *testing.T, payload, vars string) {
+	f.Fuzz(func(_ *testing.T, payload, vars string) {
 		// Must not panic.
 		_ = renderTemplateVars(json.RawMessage(payload), json.RawMessage(vars))
 	})

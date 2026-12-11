@@ -469,7 +469,7 @@ func FuzzWorkflowPayload(f *testing.F) {
 	ms := minimalWorkflowStore("wf-1", "proj-1", singleJobStep())
 	engine := newTestEngine(ms, &mockEngineQueue{})
 
-	f.Fuzz(func(t *testing.T, payload []byte) {
+	f.Fuzz(func(_ *testing.T, payload []byte) {
 		// We only care that TriggerWorkflow does not panic.
 		// Errors are acceptable for malformed payloads.
 		_, _ = engine.TriggerWorkflow(
@@ -491,7 +491,7 @@ func FuzzStepOverrides(f *testing.F) {
 	ms := minimalWorkflowStore("wf-1", "proj-1", singleJobStep())
 	engine := newTestEngine(ms, &mockEngineQueue{})
 
-	f.Fuzz(func(t *testing.T, stepRef string, enabled bool) {
+	f.Fuzz(func(_ *testing.T, stepRef string, enabled bool) {
 		// We only care that TriggerWorkflow does not panic.
 		_, _ = engine.TriggerWorkflow(
 			context.Background(), "wf-1", "proj-1",

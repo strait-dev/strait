@@ -1637,7 +1637,7 @@ func (m *mockCallbackStore) GetWorkflowSnapshot(_ context.Context, _, _ string) 
 	return nil, nil // Fallback to live table by default in tests.
 }
 
-func (m *mockCallbackStore) ListStepRunsWithCounts(ctx context.Context, scope store.ProjectScope, workflowRunID string) ([]domain.WorkflowStepRun, error) {
+func (m *mockCallbackStore) ListStepRunsWithCounts(ctx context.Context, _ store.ProjectScope, workflowRunID string) ([]domain.WorkflowStepRun, error) {
 	return m.ListStepRunsByWorkflowRun(ctx, workflowRunID, 10000, nil)
 }
 
@@ -4241,7 +4241,7 @@ func TestRetryWorkflowRun(t *testing.T) {
 		steps := buildSteps()
 
 		ms := &mockEngineStore{
-			getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 				return &domain.WorkflowRun{
 					ID:              "orig-run-1",
 					WorkflowID:      "wf-1",
@@ -5485,7 +5485,7 @@ func TestPropagateToParent_ChildCompleted_PIPE145(t *testing.T) {
 				JobRunID:      "jr-child-1",
 			}, nil
 		},
-		updateStepRunStatusFn: func(_ context.Context, id string, status domain.StepRunStatus, fields map[string]any) error {
+		updateStepRunStatusFn: func(_ context.Context, id string, status domain.StepRunStatus, _ map[string]any) error {
 			require.False(t,
 				id == "sr-child-root" &&
 					status !=

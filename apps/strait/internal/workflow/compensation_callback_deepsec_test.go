@@ -17,7 +17,7 @@ func TestOnJobRunTerminal_CompensationCompletionMarksWorkflowCompensated(t *test
 	var terminalStatus string
 	var workflowTo domain.WorkflowRunStatus
 	store := &mockCallbackStore{
-		markCompensationRunTerminalFn: func(_ context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error) {
+		markCompensationRunTerminalFn: func(_ context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, _ time.Time) (*domain.CompensationRun, error) {
 			require.Equal(t, "jr-comp", jobRunID)
 			require.Equal(t, domain.CompensationCompleted, status)
 			require.Equal(t, `{"refunded":true}`, string(output))
@@ -64,7 +64,7 @@ func TestOnJobRunTerminal_CompensationFailureMarksWorkflowFailed(t *testing.T) {
 
 	var workflowTo domain.WorkflowRunStatus
 	store := &mockCallbackStore{
-		markCompensationRunTerminalFn: func(_ context.Context, jobRunID string, status string, output json.RawMessage, errMsg string, finishedAt time.Time) (*domain.CompensationRun, error) {
+		markCompensationRunTerminalFn: func(_ context.Context, _, status string, _ json.RawMessage, errMsg string, _ time.Time) (*domain.CompensationRun, error) {
 			require.Equal(t, domain.CompensationFailed, status)
 			require.Equal(t, "refund failed", errMsg)
 

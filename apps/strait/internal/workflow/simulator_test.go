@@ -371,7 +371,7 @@ func FuzzSimulate_RandomPayloads(f *testing.F) {
 	f.Add([]byte(`[1,2,3]`))
 	f.Add([]byte(``))
 
-	f.Fuzz(func(t *testing.T, payload []byte) {
+	f.Fuzz(func(_ *testing.T, payload []byte) {
 		steps := []domain.WorkflowStep{
 			{StepRef: "a", StepType: "job"},
 			{StepRef: "b", StepType: "job", DependsOn: []string{"a"}},
@@ -390,7 +390,7 @@ func FuzzSimulate_RandomFailureInjection(f *testing.F) {
 	f.Add("b", "")
 	f.Add("nonexistent", "boom")
 
-	f.Fuzz(func(t *testing.T, stepRef, errMsg string) {
+	f.Fuzz(func(_ *testing.T, stepRef, errMsg string) {
 		steps := []domain.WorkflowStep{
 			{StepRef: "a", StepType: "job"},
 			{StepRef: "b", StepType: "job", DependsOn: []string{"a"}},
