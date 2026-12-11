@@ -39,9 +39,6 @@ type TestWebhookOutput struct {
 
 func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput) (*TestWebhookOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := s.validateURLWithTLS(req.URL, s.config.WebhookRequireTLS); err != nil {
 		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(req.URL), "error", err)
 		return nil, huma.Error400BadRequest("invalid webhook URL")

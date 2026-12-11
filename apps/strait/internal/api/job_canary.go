@@ -84,9 +84,6 @@ func jobCanaryError(err error) error {
 
 func (s *Server) handleCreateJobCanary(ctx context.Context, input *CreateJobCanaryInput) (*JobCanaryOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	job, canaries, scope, err := s.jobForCanary(ctx, input.JobID)
 	if err != nil {
 		return nil, err
@@ -129,9 +126,6 @@ func (s *Server) handleGetJobCanary(ctx context.Context, input *JobCanaryInput) 
 }
 
 func (s *Server) handleUpdateJobCanary(ctx context.Context, input *UpdateJobCanaryInput) (*JobCanaryOutput, error) {
-	if err := s.validate.Struct(&input.Body); err != nil {
-		return nil, newValidationError(err)
-	}
 	job, canaries, scope, err := s.jobForCanary(ctx, input.JobID)
 	if err != nil {
 		return nil, err

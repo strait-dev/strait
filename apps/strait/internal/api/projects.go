@@ -42,10 +42,6 @@ func (s *Server) handleCreateProject(ctx context.Context, input *CreateProjectIn
 	}
 
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
 	if req.Slug != "" && req.Slug != store.ProjectSlug(req.Slug) {
 		return nil, huma.Error400BadRequest("slug must be lower-case letters, digits, and single hyphens")
 	}

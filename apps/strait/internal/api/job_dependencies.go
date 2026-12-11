@@ -37,9 +37,6 @@ func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJob
 		return nil, huma.Error404NotFound("job not found")
 	}
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if req.DependsOnJobID == jobID {
 		return nil, huma.Error400BadRequest("job cannot depend on itself")
 	}

@@ -134,9 +134,6 @@ func redactNotificationChannelList(in []domain.NotificationChannel) []domain.Not
 
 func (s *Server) handleCreateNotificationChannel(ctx context.Context, input *CreateNotificationChannelInput) (*CreateNotificationChannelOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	enabled := true
 	if req.Enabled != nil {
 		enabled = *req.Enabled

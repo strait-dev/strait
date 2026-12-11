@@ -52,9 +52,6 @@ type CreateSecretOutput struct {
 func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInput) (*CreateSecretOutput, error) {
 	req := input.Body
 
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}
@@ -294,9 +291,6 @@ type UpdateSecretOutput struct {
 }
 
 func (s *Server) handleUpdateSecret(ctx context.Context, input *UpdateSecretInput) (*UpdateSecretOutput, error) {
-	if err := s.validate.Struct(&input.Body); err != nil {
-		return nil, newValidationError(err)
-	}
 	scope, current, err := s.loadSecret(ctx, input.SecretID)
 	if err != nil {
 		return nil, err

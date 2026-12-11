@@ -349,9 +349,6 @@ func (s *Server) loadMutableJob(ctx context.Context, jobID string) (*domain.Job,
 // validateUpdateJobRequest checks request-local and cross-field constraints
 // before handleUpdateJob mutates the loaded job in place.
 func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.Job) error {
-	if err := s.validate.Struct(&req); err != nil {
-		return newValidationError(err)
-	}
 	if req.Name != nil {
 		if err := validateJobName(*req.Name); err != nil {
 			return huma.Error400BadRequest(err.Error())

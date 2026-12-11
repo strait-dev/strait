@@ -30,9 +30,6 @@ func (s *Server) handleCreateJobGroup(ctx context.Context, input *CreateJobGroup
 		return nil, err
 	}
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
 	}

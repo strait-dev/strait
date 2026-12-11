@@ -26,9 +26,6 @@ func (s *Server) loadBulkTriggerJob(ctx context.Context, jobID string) (*domain.
 }
 
 func (s *Server) validateBulkTriggerRequest(req BulkTriggerRequest) error {
-	if err := s.validate.Struct(&req); err != nil {
-		return newValidationError(err)
-	}
 	if len(req.Items) > s.config.MaxBulkTriggerItems {
 		return huma.Error400BadRequest(fmt.Sprintf("maximum %d items per bulk trigger request", s.config.MaxBulkTriggerItems))
 	}

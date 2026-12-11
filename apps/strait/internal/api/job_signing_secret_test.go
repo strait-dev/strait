@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -116,10 +118,13 @@ func TestJobsGetAnEndpointSigningSecret(t *testing.T) {
 	t.Run("DISP-066 an update cannot clear the secret", func(t *testing.T) {
 		t.Parallel()
 		srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
-		empty := ""
+		update := TypedHandler(srv, http.StatusOK, srv.handleUpdateJob)
 
-		for _, req := range []UpdateJobRequest{{EndpointSigningSecret: &empty}, {WebhookSecret: &empty}} {
-			assert.Error(t, srv.validateUpdateJobRequest(req, &domain.Job{ID: "job-1", ProjectID: "proj-1"}))
+		for _, body := range []string{`{"endpoint_signing_secret":""}`, `{"webhook_secret":""}`} {
+			rec := httptest.NewRecorder()
+			update(rec, httptest.NewRequest(http.MethodPatch, "/v1/jobs/job-1", strings.NewReader(body)))
+			assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, body)
+			assert.Contains(t, rec.Body.String(), "secret", body)
 		}
 	})
 }

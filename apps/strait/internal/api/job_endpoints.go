@@ -90,10 +90,6 @@ type VerifyJobEndpointOutput struct {
 // handleSetJobEndpoint sets (or replaces) the HTTP endpoint URL for a job,
 // validates against SSRF, and generates a fresh HMAC signing secret.
 func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpointInput) (*SetJobEndpointOutput, error) {
-	if err := s.validate.Struct(&input.Body); err != nil {
-		return nil, newValidationError(err)
-	}
-
 	if err := s.validateEndpointURL(ctx, input.Body.EndpointURL); err != nil {
 		slog.Warn("endpoint_url failed SSRF validation",
 			"url", httputil.RedactURLForLog(input.Body.EndpointURL),

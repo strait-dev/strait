@@ -145,9 +145,6 @@ type ApproveDeviceCodeOutput struct{ Body map[string]string }
 
 func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDeviceCodeInput) (*ApproveDeviceCodeOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	row, err := s.store.GetDeviceCodeByUserCode(ctx, req.UserCode)
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceCodeNotFound) {

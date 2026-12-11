@@ -43,10 +43,6 @@ type BulkCancelRunsOutput struct {
 
 func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRunsInput) (*BulkCancelRunsOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
 	if len(req.RunIDs) > 100 {
 		return nil, huma.Error400BadRequest("maximum 100 run IDs per bulk cancel request")
 	}

@@ -353,9 +353,6 @@ type CreateRoleOutput struct{ Body *domain.ProjectRole }
 
 func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (*CreateRoleOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := domain.ValidateScopes(req.Permissions); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
@@ -467,9 +464,6 @@ type UpdateRoleOutput struct{ Body *domain.ProjectRole }
 
 func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (*UpdateRoleOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := domain.ValidateScopes(req.Permissions); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
@@ -586,9 +580,6 @@ type AssignMemberOutput struct{ Body *domain.ProjectMemberRole }
 
 func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInput) (*AssignMemberOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	// Prevent self-assignment: callers cannot assign roles to themselves.
 	caller := actorFromContext(ctx)
 	if caller != "" && caller == req.UserID {
@@ -672,9 +663,6 @@ type BulkAssignMembersOutput struct{ Body any }
 
 func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignMembersInput) (*BulkAssignMembersOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	projectID := projectIDFromContext(ctx)
 	actor := actorFromContext(ctx)
 	scope, err := requestProjectScope(projectID)
@@ -888,9 +876,6 @@ type CreateResourcePolicyOutput struct{ Body *domain.ResourcePolicy }
 
 func (s *Server) handleCreateResourcePolicy(ctx context.Context, input *CreateResourcePolicyInput) (*CreateResourcePolicyOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}
@@ -971,9 +956,6 @@ type CreateTagPolicyOutput struct{ Body *domain.TagPolicy }
 
 func (s *Server) handleCreateTagPolicy(ctx context.Context, input *CreateTagPolicyInput) (*CreateTagPolicyOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
 	}

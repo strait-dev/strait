@@ -30,9 +30,6 @@ type SDKCompleteOutput struct{ Body *domain.JobRun }
 func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput) (*SDKCompleteOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if s.config != nil && s.config.MaxResultSize > 0 && int64(len(req.Result)) > s.config.MaxResultSize {
 		return nil, huma.Error413RequestEntityTooLarge(fmt.Sprintf("result size %d exceeds maximum %d bytes", len(req.Result), s.config.MaxResultSize))
 	}
@@ -100,9 +97,6 @@ type SDKFailOutput struct{ Body *domain.JobRun }
 func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFailOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
@@ -160,9 +154,6 @@ type SDKSpawnOutput struct{ Body any }
 func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDKSpawnOutput, error) {
 	parentRunID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	parentRun, err := s.tenantRun(ctx, parentRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
@@ -302,9 +293,6 @@ type SDKContinueOutput struct{ Body *domain.JobRun }
 func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput) (*SDKContinueOutput, error) {
 	parentRunID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	parentRun, err := s.tenantRun(ctx, parentRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {

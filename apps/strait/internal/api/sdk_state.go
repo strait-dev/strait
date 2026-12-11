@@ -21,9 +21,6 @@ type SDKSetStateOutput struct{ Body *domain.RunState }
 
 func (s *Server) handleSDKSetState(ctx context.Context, input *SDKSetStateInput) (*SDKSetStateOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if len(req.Key) > 256 {
 		return nil, huma.Error400BadRequest("state key must be 256 characters or fewer")
 	}

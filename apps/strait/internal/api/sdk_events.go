@@ -35,9 +35,6 @@ type SDKEventsOutput struct{ Body SDKEventsResponse }
 
 func (s *Server) handleSDKEvents(ctx context.Context, input *SDKEventsInput) (*SDKEventsOutput, error) {
 	runID := input.RunID
-	if err := s.validate.Struct(&input.Body); err != nil {
-		return nil, newValidationError(err)
-	}
 	batches, ok := s.store.(sdkEventBatchStore)
 	if !ok {
 		slog.Error("sdk events: the store cannot write event batches", "run_id", runID)

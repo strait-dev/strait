@@ -43,9 +43,6 @@ func normalizeSDKEventTimeoutSecs(timeoutSecs int) (int, error) {
 func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEventInput) (*SDKWaitForEventOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if errMsg := validateEventKey(req.EventKey); errMsg != "" {
 		return nil, huma.Error400BadRequest(errMsg)
 	}

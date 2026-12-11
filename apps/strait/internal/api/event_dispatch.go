@@ -88,9 +88,6 @@ type eventDispatch struct {
 
 func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventInput) (*DispatchEventOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := validatePayloadSize(req.Payload); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}

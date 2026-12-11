@@ -437,9 +437,6 @@ type SDKLogOutput struct{ Body *domain.RunEvent }
 func (s *Server) handleSDKLog(ctx context.Context, input *SDKLogInput) (*SDKLogOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	event := sdkLogEvent(runID, req)
 	err := s.store.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	if err != nil {
@@ -467,9 +464,6 @@ type SDKProgressOutput struct{ Body *domain.RunEvent }
 func (s *Server) handleSDKProgress(ctx context.Context, input *SDKProgressInput) (*SDKProgressOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	data, err := marshalSDKProgressData(req.Percent, req.Step, req.ETASeconds)
 	if err != nil {
 		return nil, internalError("failed to marshal progress payload", err)
@@ -507,9 +501,6 @@ type SDKAnnotateOutput struct{ Body *domain.JobRun }
 func (s *Server) handleSDKAnnotate(ctx context.Context, input *SDKAnnotateInput) (*SDKAnnotateOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if len(req.Annotations) > 50 {
 		return nil, huma.Error400BadRequest("too many annotations (max 50)")
 	}
@@ -567,9 +558,6 @@ type SDKCheckpointOutput struct{ Body *domain.RunCheckpoint }
 func (s *Server) handleSDKCheckpoint(ctx context.Context, input *SDKCheckpointInput) (*SDKCheckpointOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	source := strings.TrimSpace(req.Source)
 	if source == "" {
 		source = "sdk"

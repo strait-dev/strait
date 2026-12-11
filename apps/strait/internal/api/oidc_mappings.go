@@ -24,9 +24,6 @@ type CreateOIDCMappingOutput struct{ Body *domain.OIDCClaimMapping }
 
 func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCMappingInput) (*CreateOIDCMappingOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
 		return nil, err

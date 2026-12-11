@@ -69,10 +69,10 @@ func TypedHandler[I any, O any](s *Server, status int, handler func(ctx context.
 			}
 		}
 
-		// Enforce the input struct's validate tags centrally so every typed handler
-		// gets the framework-advertised validation even if it omits an explicit
-		// s.validate.Struct call. Per-handler validation remains as harmless
-		// redundancy. nil validator (test servers) skips this.
+		// The input struct's validate tags are enforced here, once, before any
+		// handler runs. A handler validates again only what these tags do not
+		// reach: the items of a slice with no dive tag. nil validator (test
+		// servers) skips this.
 		if s.validate != nil {
 			if err := s.validate.Struct(&input); err != nil {
 				writeTypedError(w, r, newValidationError(err))

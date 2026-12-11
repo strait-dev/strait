@@ -24,9 +24,6 @@ type SDKOutputOutput struct{ Body *domain.RunOutput }
 func (s *Server) handleSDKOutput(ctx context.Context, input *SDKOutputInput) (*SDKOutputOutput, error) {
 	runID := input.RunID
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := validatePayloadAgainstSchema(req.Value, req.Schema); err != nil {
 		return nil, huma.Error400BadRequest("output schema validation failed: " + err.Error())
 	}

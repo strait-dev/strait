@@ -790,9 +790,6 @@ type RescheduleRunOutput struct {
 
 func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunInput) (*RescheduleRunOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := validatePayloadSize(req.Payload); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
@@ -844,9 +841,6 @@ type BulkReplayRunsOutput struct {
 
 func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRunsInput) (*BulkReplayRunsOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := s.checkIDList(req.RunIDs); err != nil {
 		return nil, err
 	}
