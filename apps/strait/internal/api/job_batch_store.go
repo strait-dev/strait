@@ -156,7 +156,8 @@ func (s *Server) failBrokenChains(ctx context.Context, batch jobBatch) {
 // chainTargetError is what a source is told. When the server failed its target,
 // sending the batch again may create both.
 func (b jobBatch) chainTargetError(target batchSlug) error {
-	for i, item := range b.items {
+	for i := range b.items {
+		item := &b.items[i]
 		failure := b.failures[i]
 		if (batchSlug{projectID: item.ProjectID, slug: item.Slug}) == target && failure != nil && failure.status >= http.StatusInternalServerError {
 			return &typedAPIError{status: http.StatusServiceUnavailable, apiError: APIError{

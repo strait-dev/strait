@@ -92,7 +92,7 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 // createJob validates, admits and stores one job. It is the one way a create
 // request becomes a job: the single route runs it, and a batch runs its two
 // halves. Each route writes its own audit event.
-func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.Job, error) {
+func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.Job, error) { //nolint:gocritic // prepareJob applies defaults to its own copy of the request.
 	job, err := s.prepareJob(ctx, req, nil)
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.J
 // returns the job it asks for. It stores nothing and holds no lock. inBatch names
 // the jobs of the request, whose chains to each other are checked when they are
 // stored.
-func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest, inBatch map[batchSlug]bool) (*domain.Job, error) {
+func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest, inBatch map[batchSlug]bool) (*domain.Job, error) { //nolint:gocritic // Defaults are applied to a copy, never to the caller's request.
 	if err := s.validateCreateJobFields(ctx, &req); err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest, inBatch m
 		return nil, err
 	}
 
-	signingSecret, err := s.resolveCreateJobSigningSecret(req)
+	signingSecret, err := s.resolveCreateJobSigningSecret(&req)
 	if err != nil {
 		return nil, internalError("failed to encrypt endpoint signing secret", err)
 	}
@@ -213,7 +213,7 @@ func (s *Server) insertJob(ctx context.Context, job *domain.Job, failed string) 
 	return nil
 }
 
-func (s *Server) resolveCreateJobSigningSecret(req CreateJobRequest) (string, error) {
+func (s *Server) resolveCreateJobSigningSecret(req *CreateJobRequest) (string, error) {
 	signingSecret := req.EndpointSigningSecret
 	if req.WebhookSecret != "" {
 		if signingSecret != "" && signingSecret != req.WebhookSecret {

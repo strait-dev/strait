@@ -338,7 +338,7 @@ func TestEstimateStepTiming_RunningPastTimeoutClampsRemaining(t *testing.T) {
 	startedAt := now.Add(-3 * time.Second)
 
 	estimateMS, remainingMS := estimateStepTiming(
-		domain.WorkflowStep{StepRef: "slow", StepType: domain.WorkflowStepTypeJob, TimeoutSecsOverride: 2},
+		&domain.WorkflowStep{StepRef: "slow", StepType: domain.WorkflowStepTypeJob, TimeoutSecsOverride: 2},
 		domain.WorkflowStepRun{StepRef: "slow", Status: domain.StepRunning, StartedAt: &startedAt},
 		now,
 	)

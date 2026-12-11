@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"net/http"
@@ -26,7 +27,7 @@ func (m *mockEncryptor) Encrypt(plaintext []byte) ([]byte, error) {
 
 func (m *mockEncryptor) Decrypt(ciphertext []byte) ([]byte, error) {
 	prefix := []byte("encrypted:")
-	if len(ciphertext) > len(prefix) && string(ciphertext[:len(prefix)]) == string(prefix) {
+	if len(ciphertext) > len(prefix) && bytes.Equal(ciphertext[:len(prefix)], prefix) {
 		return ciphertext[len(prefix):], nil
 	}
 	return ciphertext, nil

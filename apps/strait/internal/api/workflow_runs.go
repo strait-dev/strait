@@ -609,7 +609,8 @@ func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkfl
 	edges := make([]map[string]string, 0)
 	roots := make([]string, 0)
 	runnable := make([]string, 0)
-	for _, st := range steps {
+	for i := range steps {
+		st := &steps[i]
 		sr := runByRef[st.StepRef]
 		node := workflowRunGraphNode{StepRef: st.StepRef, Type: st.StepType, Status: sr.Status, DependsOn: st.DependsOn, Attempt: sr.Attempt}
 		if sr.StartedAt != nil {
@@ -775,7 +776,8 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	}
 	children := map[string][]string{}
 	exists := false
-	for _, st := range steps {
+	for i := range steps {
+		st := &steps[i]
 		if st.StepRef == input.StepRef {
 			exists = true
 		}

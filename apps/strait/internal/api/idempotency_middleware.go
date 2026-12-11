@@ -493,11 +493,12 @@ func (cw *captureWriter) Write(b []byte) (int, error) {
 	}
 	if !cw.overflow {
 		remaining := maxIdempotencyResponseBytes - cw.body.Len()
-		if remaining <= 0 {
+		switch {
+		case remaining <= 0:
 			cw.overflow = true
-		} else if len(b) <= remaining {
+		case len(b) <= remaining:
 			cw.body.Write(b)
-		} else {
+		default:
 			cw.body.Write(b[:remaining])
 			cw.overflow = true
 		}

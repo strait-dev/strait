@@ -540,7 +540,7 @@ func payloadsEqualIgnoringJSONWhitespace(a, b []byte) bool {
 func nextJSONPayloadByte(payload []byte, index *int, inString *bool, escaped *bool) (byte, bool) {
 	for *index < len(payload) {
 		c := payload[*index]
-		*index = *index + 1
+		*index++
 		if !*inString && isJSONWhitespace(c) {
 			continue
 		}

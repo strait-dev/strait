@@ -14,8 +14,8 @@ func estimateWorkflowCriticalPath(steps []domain.WorkflowStep, runByRef map[stri
 	}
 
 	stepIndex := make(map[string]int, len(steps))
-	for i, step := range steps {
-		stepIndex[step.StepRef] = i
+	for i := range steps {
+		stepIndex[steps[i].StepRef] = i
 	}
 
 	prev := make([]int, len(steps))
@@ -25,7 +25,7 @@ func estimateWorkflowCriticalPath(steps []domain.WorkflowStep, runByRef map[stri
 	longestByStep := make([]int64, len(steps))
 	remainingByStep := make([]int64, len(steps))
 	for _, stepIdx := range workflow.DependencyOrder(steps) {
-		step := steps[stepIdx]
+		step := &steps[stepIdx]
 		stepRun := runByRef[step.StepRef]
 		totalEstimateMS, remainingMS := estimateStepTiming(step, stepRun, now)
 		remainingByStep[stepIdx] = remainingMS
@@ -69,7 +69,7 @@ func estimateWorkflowCriticalPath(steps []domain.WorkflowStep, runByRef map[stri
 	return path, pathDistance, remainingMS
 }
 
-func estimateStepTiming(step domain.WorkflowStep, stepRun domain.WorkflowStepRun, now time.Time) (int64, int64) {
+func estimateStepTiming(step *domain.WorkflowStep, stepRun domain.WorkflowStepRun, now time.Time) (int64, int64) {
 	totalEstimateMS := int64(0)
 	if step.TimeoutSecsOverride > 0 {
 		totalEstimateMS = int64(step.TimeoutSecsOverride) * 1000

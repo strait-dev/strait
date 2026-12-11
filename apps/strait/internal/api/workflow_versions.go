@@ -168,12 +168,12 @@ func (s *Server) handleWorkflowVersionDiff(ctx context.Context, input *WorkflowV
 		return nil, internalError("failed to list to steps", err)
 	}
 	fromMap := map[string]bool{}
-	for _, st := range fromSteps {
-		fromMap[st.StepRef] = true
+	for i := range fromSteps {
+		fromMap[fromSteps[i].StepRef] = true
 	}
 	toMap := map[string]bool{}
-	for _, st := range toSteps {
-		toMap[st.StepRef] = true
+	for i := range toSteps {
+		toMap[toSteps[i].StepRef] = true
 	}
 	added := []string{}
 	removed := []string{}

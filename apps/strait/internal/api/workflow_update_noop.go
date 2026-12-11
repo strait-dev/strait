@@ -13,7 +13,7 @@ import (
 // workflowDefinitionUnchanged reports whether an edit leaves the pipeline
 // definition exactly as it was, so the save can return the existing version
 // instead of cutting a new one. Anything it cannot prove equal counts as a
-// change, which keeps the old behaviour of writing a new version.
+// change, which keeps the old behavior of writing a new version.
 func workflowDefinitionUnchanged(before, after *domain.Workflow, requestedSteps *[]workflowStepRequest, candidate, existing []domain.WorkflowStep) bool {
 	if before.Name != after.Name ||
 		before.Slug != after.Slug ||
@@ -36,13 +36,13 @@ func workflowDefinitionUnchanged(before, after *domain.Workflow, requestedSteps 
 	if len(candidate) != len(existing) {
 		return false
 	}
-	existingByRef := make(map[string]domain.WorkflowStep, len(existing))
-	for _, step := range existing {
-		existingByRef[step.StepRef] = step
+	existingByRef := make(map[string]*domain.WorkflowStep, len(existing))
+	for i := range existing {
+		existingByRef[existing[i].StepRef] = &existing[i]
 	}
-	for _, step := range candidate {
-		current, ok := existingByRef[step.StepRef]
-		if !ok || !workflowStepDefinitionEqual(step, current) {
+	for i := range candidate {
+		current, ok := existingByRef[candidate[i].StepRef]
+		if !ok || !workflowStepDefinitionEqual(&candidate[i], current) {
 			return false
 		}
 	}
@@ -52,8 +52,8 @@ func workflowDefinitionUnchanged(before, after *domain.Workflow, requestedSteps 
 // workflowStepDefinitionEqual compares the fields a caller defines. Identity
 // and timestamps are ignored, empty and missing lists are the same, and JSON
 // fields are compared by value so jsonb re-formatting is not a change.
-func workflowStepDefinitionEqual(a, b domain.WorkflowStep) bool {
-	a, b = normalizedWorkflowStepDefinition(a), normalizedWorkflowStepDefinition(b)
+func workflowStepDefinitionEqual(left, right *domain.WorkflowStep) bool {
+	a, b := normalizedWorkflowStepDefinition(left), normalizedWorkflowStepDefinition(right)
 	rawFields := [][2]json.RawMessage{
 		{a.Condition, b.Condition},
 		{a.Payload, b.Payload},
@@ -70,12 +70,14 @@ func workflowStepDefinitionEqual(a, b domain.WorkflowStep) bool {
 	a.StageNotifications, b.StageNotifications = nil, nil
 	a.EventFilterExpr, b.EventFilterExpr = nil, nil
 
-	left, errLeft := json.Marshal(a)
-	right, errRight := json.Marshal(b)
-	return errLeft == nil && errRight == nil && bytes.Equal(left, right)
+	leftOut, errLeft := json.Marshal(a)
+	rightOut, errRight := json.Marshal(b)
+	return errLeft == nil && errRight == nil && bytes.Equal(leftOut, rightOut)
 }
 
-func normalizedWorkflowStepDefinition(step domain.WorkflowStep) domain.WorkflowStep {
+// normalizedWorkflowStepDefinition returns a normalized copy of in.
+func normalizedWorkflowStepDefinition(in *domain.WorkflowStep) domain.WorkflowStep {
+	step := *in
 	step.ID = ""
 	step.WorkflowID = ""
 	step.CreatedAt = time.Time{}

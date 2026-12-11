@@ -289,7 +289,8 @@ func (g *malformedMessageGuard) record(now time.Time) bool {
 			kept = append(kept, at)
 		}
 	}
-	g.seen = append(kept, now)
+	kept = append(kept, now)
+	g.seen = kept
 	return len(g.seen) >= g.limit
 }
 
