@@ -318,10 +318,12 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create workflow triggers counter: %w", err)
 	}
 
+	// The queue depth and DLQ gauges have no unit: the Prometheus exporter adds
+	// _ratio to the name of a gauge of unit "1", and the alert rules and
+	// dashboards query the names without it.
 	queueDepth, err := meter.Int64ObservableGauge(
 		"strait_queue_depth",
 		metric.WithDescription("Current queue depth by status"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create queue depth gauge: %w", err)
@@ -648,8 +650,6 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create shutdown total counter: %w", err)
 	}
 
-	// No unit: the Prometheus exporter names a gauge of unit "1" strait_dlq_depth_ratio,
-	// and the alert rules query strait_dlq_depth.
 	dlqDepth, err := meter.Int64Gauge(
 		"strait_dlq_depth",
 		metric.WithDescription("Dead letters held by jobs at or past their DLQ alert threshold"),
@@ -658,7 +658,8 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create dlq depth gauge: %w", err)
 	}
 
-	queueDepthPerJob, _ := meter.Int64Gauge("strait_queue_depth_per_job", metric.WithDescription("Queue depth per job"), metric.WithUnit("1"))
+	queueDepthPerJob, _ := meter.Int64Gauge("strait_queue_depth_per_job",
+		metric.WithDescription("Queued runs held by jobs at or past their queue depth alert threshold"))
 
 	notifDeliveryFailures, err := meter.Int64Counter(
 		"strait_notification_delivery_failures_total",

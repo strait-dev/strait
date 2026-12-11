@@ -1509,6 +1509,9 @@ func canonicalRotationWebhookSecret(plaintext []byte) []byte {
 	return out
 }
 
+// monitorQueueDepth warns for each job whose queued runs reached its alert
+// threshold and records how many queued runs those jobs hold together. The
+// gauge has no job label: nothing bounds the number of jobs.
 func (r *Reaper) monitorQueueDepth(ctx context.Context) {
 	qdStore, ok := r.store.(QueueDepthMonitorStore)
 	if !ok {
@@ -1521,15 +1524,14 @@ func (r *Reaper) monitorQueueDepth(ctx context.Context) {
 		return
 	}
 
+	// Recorded when no job is over its threshold too, so an alert on the gauge clears.
+	if r.metrics != nil {
+		r.metrics.QueueDepthPerJob.Record(ctx, int64(lo.SumBy(depths, func(d store.QueueJobDepth) int { return d.QueuedCount })))
+	}
+
 	now := time.Now()
 	r.pruneAlertCooldowns(now)
 	for _, d := range depths {
-		if r.metrics != nil {
-			r.metrics.QueueDepthPerJob.Record(ctx, int64(d.QueuedCount), metric.WithAttributes(
-				attribute.String("job_id", d.JobID),
-			))
-		}
-
 		if lastAlert, exists := r.queueAlertCooldown[d.JobID]; exists && now.Sub(lastAlert) < time.Hour {
 			continue
 		}
