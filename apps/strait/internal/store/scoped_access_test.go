@@ -481,11 +481,11 @@ var platformAccess = map[string]int{
 	"internal/api/audit_emit.go auditWriterContext": 1,
 
 	// One transaction each.
-	"internal/events/export.go exportTimelines":                                                1,
+	"internal/events/export.go copyTimelinePage":                                               1,
 	"internal/events/export.go markExported":                                                   1,
 	"internal/events/export.go readExportBatch":                                                1,
 	"internal/events/relay.go checkBacklog":                                                    1,
-	"internal/events/relay.go pass":                                                            1,
+	"internal/events/relay.go publishBatch":                                                    1,
 	"internal/store/audit_record_purge.go PurgeRecordBatch":                                    1,
 	"internal/store/cost_counters.go ExpireCostReservations":                                   1,
 	"internal/store/api_keys.go ListJobsByOrg":                                                 1,
