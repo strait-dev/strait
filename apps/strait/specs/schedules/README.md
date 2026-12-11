@@ -71,7 +71,7 @@ minutes; up to 1 process death, 1 failed call and 1 lost leader session. Livenes
 | `Take` | `TakeDueSchedules`, `internal/store/schedules.go`, and `planSchedule`, `internal/scheduler/cron_plan.go` |
 | `Advance`, `JobClaim`, `JobCount`, `JobCommit` | one transaction: `MoveSchedules`, `ClaimCronFires` and `fireJobsInTx`, `internal/scheduler/cron_batch.go` |
 | `Fault`, `Defer` | the fire transaction rolls back and `MoveSchedules` puts the schedule off with `pending_since`, a compare-and-set on `next_fire_at` |
-| `WfClaim`, `WfRefused`, `WfExists`, `WfCount`, `WfKeep` | `startCronWorkflowRun` and `settleRefusedWorkflowFire`, `internal/scheduler/cron.go` |
+| `WfClaim`, `WfRefused`, `WfExists`, `WfCount`, `WfKeep` | `startCronWorkflowRun`, `workflowOverlapRejection`, `workflowFire.keep` and `settleRefusedWorkflowFire`, `internal/scheduler/cron.go` |
 | `WfTrigger` | `TriggerWorkflow`; `CreateWorkflowRunBootstrap`, `internal/store/workflow_runs.go`; `idx_workflow_runs_cron_fire_key` |
 | `WfAdvance` | `MoveSchedules` after the fire is decided |
 | `Finish` | an active run reaches a final state |

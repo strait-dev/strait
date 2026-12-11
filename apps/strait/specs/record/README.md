@@ -14,7 +14,7 @@ chain valid, and the verifier never reports an untouched chain as broken.
 |---|---|
 | `ReadHead` | `store.appendRecordEntries`: `lockRecordHeads` (`SELECT ... FOR UPDATE` on `record_heads`), then the batch's `seq` and hashes built in memory |
 | `Insert` | `store.insertRecordEntries`: one `INSERT INTO record_entries` for the batch |
-| `Commit` | `store.moveRecordHeads` and `store.publishRecordAppends`, then the commit of the caller's transaction. With `DirectModes = {TRUE}` it is `store.AppendAuditEventsUnannounced`: no event is written, and `Relay.pass` hands the stored entries to the drain after the pass commits |
+| `Commit` | `store.moveRecordHeads` and `store.publishRecordAppends`, then the commit of the caller's transaction. With `DirectModes = {TRUE}` it is `store.AppendAuditEventsUnannounced`: no event is written, and `Relay.afterCommit` hands the stored entries to the drain after the pass commits |
 | `Crash` | the process dies or the recorded change fails, and PostgreSQL rolls back |
 | `TrimStart`, `TrimCommit`, `TrimCrash` | `store.TrimRecordChain`: anchor, delete and `audit.retention_trimmed` entry in one transaction under the head lock |
 | `VerifyAtOnce` | `store.readRecordChain`: anchor, head and entries from one statement |

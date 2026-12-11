@@ -20,7 +20,7 @@ not safe to repeat: the transaction is what makes it happen once.
 |---|---|
 | `Finish` | the statement that moves a run to a final state, or inserts it in one, and writes its event: `runMovedOutboxEffect` and `runCreatedOutboxEffect`, `internal/store/run_sql.go` |
 | `TakeFence` | `OutboxListener.TakeFence` |
-| `List` | `Relay.pass`: `HoldOutboxFence`, then `ListPendingOutboxEvents` |
+| `List` | `Relay.publishBatch`: `HoldOutboxFence`, then `ListPendingOutboxEvents` |
 | `Commit` | `writeRows` calling `FoldJobRunStats`, then `MarkOutboxEvents`, committed together |
 | `Abort` | the pass's transaction rolling back: a crash, a lost session or a failed statement |
 | `FoldAlone` | not in the code: the fold as a write of its own, for `JobStatsBroken.cfg` |

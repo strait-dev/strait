@@ -115,18 +115,18 @@ Line numbers are at the commit above.
 | Action | Code |
 |---|---|
 | `Insert`, `End` | `InsertOutboxEvents`, `internal/store/event_outbox.go:114`, or a capture trigger, `migrations/000011_events_outbox.up.sql:131` to `240`; then the producer's commit or rollback |
-| `TryLead` | `internal/events/relay.go:138`; `internal/store/event_outbox_listener.go:70` |
-| `TakeFence` | `internal/events/relay.go:155`; `OutboxListener.TakeFence`, `internal/store/event_outbox_listener.go:83`; `AcquireOutboxFence`, `internal/store/event_outbox.go:163` |
-| `Notice` | `TakeFence` or `Wait` fails, `internal/events/relay.go:155` and `176` |
-| `Hold` | `holdFence`, `internal/events/relay.go:206`; `HoldOutboxFence`, `internal/store/event_outbox.go:176` |
+| `TryLead` | `Relay.awaitLeadership`, `internal/events/relay.go`; `internal/store/event_outbox_listener.go:70` |
+| `TakeFence` | `Relay.session`, `internal/events/relay.go`; `OutboxListener.TakeFence`, `internal/store/event_outbox_listener.go:83`; `AcquireOutboxFence`, `internal/store/event_outbox.go:163` |
+| `Notice` | `TakeFence` fails in `Relay.session` or `Wait` in `Relay.lead`, `internal/events/relay.go` |
+| `Hold` | `holdFence`, `internal/events/relay.go`; `HoldOutboxFence`, `internal/store/event_outbox.go:176` |
 | `List` | `ListPendingOutboxEvents`, `internal/store/event_outbox.go:196`; `admit` and `plan`, `internal/events/plan.go:87` and `112` |
-| `Bulk` | `write`: `writeRows` for every event under one savepoint, `internal/events/relay.go:318` |
-| `Fallback` | `writeApart` per event and the `blocked` aggregates, `internal/events/relay.go:314` to `360` |
-| `Broadcast` | `r.broadcast`, `internal/events/relay.go:293`; `internal/events/sinks.go:423` |
-| `Commit` | `MarkOutboxEvents`, `internal/events/relay.go:294`; `internal/store/event_outbox.go:262`. With analytics, an event the export would only mark (`exportsNothing`, `internal/events/export.go`) is marked exported in the same write; `NoRow` is those events |
-| `BackoffElapses` | `next_attempt_at` set by `failure`, `internal/events/relay.go:417` |
-| `ExportRead` | `export`, `internal/events/export.go:24`; the reading transaction of `exportPass`, `export.go:70` and `82` |
-| `ExportMark` | `insertAnalytics`, `internal/events/export.go:146`; the marking transaction, `export.go:119` to `135` |
+| `Bulk` | `write`: `writeRows` for every event under one savepoint, `internal/events/relay.go` |
+| `Fallback` | `writeApart` per event and the `blocked` aggregates, `internal/events/relay.go` |
+| `Broadcast` | `r.broadcast`, called by `Relay.publishBatch`, `internal/events/relay.go`; `internal/events/sinks.go:423` |
+| `Commit` | `MarkOutboxEvents`, called by `Relay.publishBatch`, `internal/events/relay.go`; `internal/store/event_outbox.go:262`. With analytics, an event the export would only mark (`exportsNothing`, `internal/events/export.go`) is marked exported in the same write; `NoRow` is those events |
+| `BackoffElapses` | `next_attempt_at` set by `failure`, `internal/events/relay.go` |
+| `ExportRead` | `export` and `exportBacklog`, `internal/events/export.go`; the reading transaction of `exportPass`, `readExportBatch` |
+| `ExportMark` | `insertAnalytics`, `internal/events/export.go`; the marking transaction, `markExported` |
 | `Applies` | `activityStreamOrder.admit`, `internal/api/activity_stream.go`; the client rule in `apps/docs/concepts/real-time.mdx` |
 | `SessionEnds` | `idle_session_timeout`, `internal/store/event_outbox_listener.go:61`, or a lost connection |
 | `TxEnds` | `idle_in_transaction_session_timeout`, `internal/store/pool.go:116`, or a lost connection |
