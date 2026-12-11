@@ -251,7 +251,8 @@ func comparePhases(path string, d *indexDoc, matrices []*Matrix) []Problem {
 	rows := map[string]int{}
 	covered := map[string]int{}
 	for _, m := range matrices {
-		for _, r := range m.Rows {
+		for i := range m.Rows {
+			r := &m.Rows[i]
 			rows[r.Phase]++
 			if r.Mark == markCovered {
 				covered[r.Phase]++
@@ -290,7 +291,8 @@ func comparePhases(path string, d *indexDoc, matrices []*Matrix) []Problem {
 
 func phaseCounts(rows []Row) map[string]int {
 	out := map[string]int{}
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		out[r.Phase]++
 	}
 	return out

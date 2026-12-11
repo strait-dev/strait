@@ -24,7 +24,8 @@ func (st *state) checkPhaseEnd() []Problem {
 	}
 	var out []Problem
 	for _, m := range st.matrices {
-		for _, r := range m.Rows {
+		for i := range m.Rows {
+			r := &m.Rows[i]
 			if r.Mark != markMissing && r.Mark != markPartial {
 				continue
 			}

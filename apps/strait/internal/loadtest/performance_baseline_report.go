@@ -402,7 +402,9 @@ func (r PerformanceBaselineReport) Markdown() string {
 		fmt.Fprintf(&b, "## Runtime\n\n")
 		fmt.Fprintf(&b, "| Path | Allocs/op | Bytes/op | Spans/op | Redis ops/op | Log lines/op |\n")
 		fmt.Fprintf(&b, "|---|---:|---:|---:|---:|---:|\n")
-		for _, metric := range sortedRuntime(r.Runtime) {
+		runtimeMetrics := sortedRuntime(r.Runtime)
+		for i := range runtimeMetrics {
+			metric := &runtimeMetrics[i]
 			fmt.Fprintf(&b, "| `%s` | %.2f | %.2f | %.2f | %.2f | %.2f |\n",
 				metric.Name,
 				metric.AllocsPerOp,
@@ -679,8 +681,9 @@ func transactionMap(values []TransactionMetric) map[string]TransactionMetric {
 
 func runtimeMap(values []RuntimeMetric) map[string]RuntimeMetric {
 	out := make(map[string]RuntimeMetric, len(values))
-	for _, value := range values {
-		out[value.Name] = value
+	for i := range values {
+		value := &values[i]
+		out[value.Name] = *value
 	}
 	return out
 }
@@ -764,13 +767,15 @@ func transactionNames(a, b []TransactionMetric) []string {
 func runtimeNames(a, b []RuntimeMetric) []string {
 	names := make([]string, 0, len(a)+len(b))
 	seen := make(map[string]bool, len(a)+len(b))
-	for _, value := range a {
+	for i := range a {
+		value := &a[i]
 		if !seen[value.Name] {
 			names = append(names, value.Name)
 			seen[value.Name] = true
 		}
 	}
-	for _, value := range b {
+	for i := range b {
+		value := &b[i]
 		if !seen[value.Name] {
 			names = append(names, value.Name)
 			seen[value.Name] = true

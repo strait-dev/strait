@@ -42,7 +42,8 @@ func claimRows(rows []domain.WebhookDelivery, claim domain.WebhookClaim, claimed
 	var taken []domain.WebhookDelivery
 	// pass takes the oldest rows that allowed admits, up to total in all.
 	pass := func(total int, allowed func(host string) bool) {
-		for _, row := range rows {
+		for i := range rows {
+			row := rows[i]
 			if len(taken) >= total || claimed[row.ID] {
 				continue
 			}

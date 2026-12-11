@@ -55,7 +55,8 @@ func ExportCSV(ctx context.Context, store CostStore, orgID string, period Export
 		return nil, fmt.Errorf("writing CSV header: %w", err)
 	}
 
-	for _, r := range records {
+	for i := range records {
+		r := &records[i]
 		row := []string{
 			r.PeriodDate.Format("2006-01-02"),
 			escapeCSVFormulaCell(r.ProjectID),

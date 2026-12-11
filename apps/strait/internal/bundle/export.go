@@ -79,7 +79,8 @@ func Export(in ExportInput) (*Bundle, error) {
 
 func exportJobs(jobs []domain.Job, envIDToSlug map[string]string) []JobSpec {
 	specs := make([]JobSpec, 0, len(jobs))
-	for _, j := range jobs {
+	for i := range jobs {
+		j := &jobs[i]
 		spec := JobSpec{
 			Slug:                      j.Slug,
 			Name:                      j.Name,
@@ -116,7 +117,8 @@ func exportJobs(jobs []domain.Job, envIDToSlug map[string]string) []JobSpec {
 
 func exportWorkflows(workflows []domain.Workflow, steps map[string][]domain.WorkflowStep, jobIDToSlug map[string]string) ([]WorkflowSpec, error) {
 	specs := make([]WorkflowSpec, 0, len(workflows))
-	for _, w := range workflows {
+	for at := range workflows {
+		w := &workflows[at]
 		spec := WorkflowSpec{
 			Slug:              w.Slug,
 			Name:              w.Name,
@@ -126,7 +128,8 @@ func exportWorkflows(workflows []domain.Workflow, steps map[string][]domain.Work
 
 		// Export steps with job slugs instead of IDs.
 		if wfSteps, ok := steps[w.ID]; ok {
-			for _, s := range wfSteps {
+			for i := range wfSteps {
+				s := &wfSteps[i]
 				stepSpec := WorkflowStepSpec{
 					StepRef:   s.StepRef,
 					DependsOn: s.DependsOn,
@@ -151,7 +154,8 @@ func exportWorkflows(workflows []domain.Workflow, steps map[string][]domain.Work
 
 func exportEnvironments(environments []domain.Environment) []EnvironmentSpec {
 	specs := make([]EnvironmentSpec, 0, len(environments))
-	for _, e := range environments {
+	for i := range environments {
+		e := &environments[i]
 		spec := EnvironmentSpec{
 			Name:       e.Name,
 			Slug:       e.Slug,
@@ -177,7 +181,8 @@ func exportEnvironments(environments []domain.Environment) []EnvironmentSpec {
 // the signing secret is never copied.
 func exportSubscriptions(subs []domain.WebhookSubscription) []WebhookSubscriptionSpec {
 	specs := make([]WebhookSubscriptionSpec, 0, len(subs))
-	for _, sub := range subs {
+	for i := range subs {
+		sub := &subs[i]
 		if !sub.Active {
 			continue
 		}

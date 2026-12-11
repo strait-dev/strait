@@ -76,7 +76,8 @@ func (b *Budgets) Approve(ctx context.Context, scope store.ProjectScope, runID s
 func (a BudgetApprover) passes(budgets []domain.CostBudget, held []string) ([]string, error) {
 	approved := slices.Clone(held)
 	organizationHolds := false
-	for _, budget := range budgets {
+	for i := range budgets {
+		budget := &budgets[i]
 		if !slices.Contains(approved, budget.ID) {
 			continue
 		}
@@ -153,8 +154,9 @@ func (b *Budgets) ReleaseHeld(ctx context.Context) (int, error) {
 			errs = append(errs, err)
 			break
 		}
-		for _, hold := range holds {
-			queued, err := b.releaseWithRoom(ctx, hold)
+		for i := range holds {
+			hold := &holds[i]
+			queued, err := b.releaseWithRoom(ctx, *hold)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("release held run %s: %w", hold.RunID, err))
 				continue
@@ -313,7 +315,8 @@ func (b *Budgets) usedUpBy(ctx context.Context, tx BudgetTx, scope store.Project
 	counters map[string]domain.CostUse, claim RunClaim,
 ) ([]budgetBreach, error) {
 	var used []budgetBreach
-	for _, a := range applied {
+	for i := range applied {
+		a := &applied[i]
 		budget := a.Budget
 		use, ok := counters[budget.ID]
 		if !ok {

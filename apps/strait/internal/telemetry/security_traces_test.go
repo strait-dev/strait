@@ -66,7 +66,8 @@ func secTracesText(event *sentry.Event) string {
 		var sb strings.Builder
 		for _, e := range event.Exception {
 			if e.Stacktrace != nil {
-				for _, f := range e.Stacktrace.Frames {
+				for i := range e.Stacktrace.Frames {
+					f := &e.Stacktrace.Frames[i]
 					fmt.Fprintf(&sb, "%#v", f.Vars)
 				}
 			}

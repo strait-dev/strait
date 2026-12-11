@@ -56,7 +56,8 @@ type budgetSpend struct {
 // action is the most restrictive action among the breached budgets, or "" for none.
 func (d budgetDecision) action() domain.CostBudgetAction {
 	var action domain.CostBudgetAction
-	for _, breach := range d.breaches {
+	for i := range d.breaches {
+		breach := &d.breaches[i]
 		if breach.budget.OnBreach.Rank() > action.Rank() {
 			action = breach.budget.OnBreach
 		}
@@ -66,7 +67,8 @@ func (d budgetDecision) action() domain.CostBudgetAction {
 
 func (d budgetDecision) budgetIDs() []string {
 	ids := make([]string, len(d.breaches))
-	for i, breach := range d.breaches {
+	for i := range d.breaches {
+		breach := &d.breaches[i]
 		ids[i] = breach.budget.ID
 	}
 	return ids
@@ -89,7 +91,8 @@ func (d budgetDecision) err() *BudgetError {
 	} else {
 		result = NewBudgetHeld(d.reason(), d.budgetIDs()...)
 	}
-	for _, breach := range d.breaches {
+	for i := range d.breaches {
+		breach := &d.breaches[i]
 		if breach.budget.OnBreach == action && breach.budget.Scope != domain.CostBudgetOrganization {
 			return result.WithAmounts(breach.budget.LimitMicroUSD,
 				saturatingAdd(breach.use.SpentMicroUSD, breach.use.ReservedMicroUSD))
@@ -120,8 +123,9 @@ type appliedBudget struct {
 func (b *Budgets) apply(set domain.CostBudgetSet, runID string) ([]appliedBudget, error) {
 	now := b.instant(set)
 	applied := make([]appliedBudget, 0, len(set.Budgets))
-	for _, budget := range set.Budgets {
-		a := appliedBudget{Budget: budget, key: runID}
+	for i := range set.Budgets {
+		budget := &set.Budgets[i]
+		a := appliedBudget{Budget: *budget, key: runID}
 		if budget.Period != domain.CostPeriodRun {
 			a.Timezone = set.ProjectTimezone
 			if budget.Scope == domain.CostBudgetOrganization {
@@ -140,7 +144,8 @@ func (b *Budgets) apply(set domain.CostBudgetSet, runID string) ([]appliedBudget
 
 func windowsOf(applied []appliedBudget) []domain.CostBudgetWindow {
 	windows := make([]domain.CostBudgetWindow, len(applied))
-	for i, a := range applied {
+	for i := range applied {
+		a := &applied[i]
 		windows[i] = a.CostBudgetWindow
 	}
 	return windows
@@ -191,7 +196,8 @@ func breachPeriodKey(window string, budget domain.CostBudget) string {
 // announce publishes each breach of a used-up budget once for its period. A budget that
 // only the estimate passes is announced only when it stops the run.
 func (b *Budgets) announce(ctx context.Context, tx BudgetTx, scope store.ProjectScope, runID string, breaches []budgetBreach) error {
-	for _, breach := range breaches {
+	for i := range breaches {
+		breach := &breaches[i]
 		if breach.estimated && breach.budget.OnBreach == domain.CostBudgetWarn {
 			continue
 		}
@@ -226,7 +232,8 @@ func (b *Budgets) reportThresholds(ctx context.Context, projectID string, spend 
 	if b.thresholds == nil {
 		return
 	}
-	for _, s := range spend {
+	for i := range spend {
+		s := &spend[i]
 		// An organization's amounts are not sent to one project's channels.
 		if s.budget.Scope == domain.CostBudgetOrganization || s.budget.LimitMicroUSD <= 0 {
 			continue

@@ -44,7 +44,8 @@ func (st *state) checkIDs(m *Matrix) []Problem {
 		}
 	}
 	first := map[string]int{}
-	for _, r := range m.Rows {
+	for i := range m.Rows {
+		r := &m.Rows[i]
 		if line, dup := first[r.ID]; dup {
 			out = append(out, Problem{Rule: RuleIDDuplicate, File: m.Path, Line: r.Line, Row: r.ID, Message: fmt.Sprintf("duplicate ID, first used on line %d", line)})
 			continue
@@ -77,7 +78,8 @@ func (st *state) assignPrefixes() []Problem {
 		st.prefixes[p] = true
 	}
 	for _, m := range st.matrices {
-		for _, r := range m.Rows {
+		for i := range m.Rows {
+			r := &m.Rows[i]
 			st.prefixes[idPrefix(r.ID)] = true
 		}
 		if m.Prefix == "" {
@@ -151,7 +153,8 @@ func checkSummary(m *Matrix) []Problem {
 
 func v2Counts(rows []Row) map[string]int {
 	out := map[string]int{}
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		out[r.V2]++
 	}
 	return out
@@ -160,7 +163,8 @@ func v2Counts(rows []Row) map[string]int {
 // checkRowFields checks the Phase, v2, and Status cells of every row.
 func (st *state) checkRowFields(m *Matrix) []Problem {
 	var out []Problem
-	for _, r := range m.Rows {
+	for i := range m.Rows {
+		r := &m.Rows[i]
 		add := func(rule, format string, args ...any) {
 			out = append(out, Problem{Rule: rule, File: m.Path, Line: r.Line, Row: r.ID, Message: fmt.Sprintf(format, args...)})
 		}
@@ -174,11 +178,11 @@ func (st *state) checkRowFields(m *Matrix) []Problem {
 		case "":
 			add(RuleRowFormat, "the Status cell %q does not start with one of the four status marks", r.Status)
 		case markPartial:
-			if !hasPartialNote(r) {
+			if !hasPartialNote(*r) {
 				add(RulePartialNote, `a partial row needs a note that names what is missing: text after the mark, or a "gap:" note in the Test cell`)
 			}
 		case markNA:
-			if !hasNAReason(r) {
+			if !hasNAReason(*r) {
 				add(RuleNAReason, `a not-applicable row needs a reason: text after the mark, or "unreachable:" or "not reachable" in the Expected cell`)
 			}
 		}
@@ -217,7 +221,8 @@ func hasNAReason(r Row) bool {
 // checkQuestions checks that every question ID a row names is defined.
 func (st *state) checkQuestions(m *Matrix) []Problem {
 	var out []Problem
-	for _, r := range m.Rows {
+	for i := range m.Rows {
+		r := &m.Rows[i]
 		seen := map[string]bool{}
 		for _, cell := range []string{r.Conditions, r.Expected, r.Status, r.Test} {
 			for _, q := range questionRe.FindAllString(cell, -1) {
@@ -236,8 +241,9 @@ func (st *state) checkQuestions(m *Matrix) []Problem {
 // cite in it.
 func (st *state) indexCitations() {
 	for _, m := range st.matrices {
-		for _, r := range m.Rows {
-			for _, c := range realCites(r) {
+		for i := range m.Rows {
+			r := &m.Rows[i]
+			for _, c := range realCites(*r) {
 				for _, line := range c.Lines {
 					st.citedLines[c.Path] = append(st.citedLines[c.Path], citedLine{RowID: r.ID, Line: line})
 				}
@@ -263,14 +269,15 @@ func realCites(r Row) []Cite {
 //nolint:cyclop,gocognit,gocyclo // one problem per way the document can be wrong
 func (st *state) checkProofs(m *Matrix) []Problem {
 	var out []Problem
-	for _, r := range m.Rows {
+	for i := range m.Rows {
+		r := &m.Rows[i]
 		if r.Mark != markCovered {
 			continue
 		}
 		add := func(rule, format string, args ...any) {
 			out = append(out, Problem{Rule: rule, File: m.Path, Line: r.Line, Row: r.ID, Message: fmt.Sprintf(format, args...)})
 		}
-		cites := realCites(r)
+		cites := realCites(*r)
 		if len(cites) == 0 {
 			add(RuleProof, "a covered row must name a Go test as file:line, and this Test cell names none")
 			continue
@@ -345,9 +352,10 @@ func (st *state) checkTestNames() []Problem {
 	rowFile := map[string]*Matrix{}
 	retired := map[string]bool{}
 	for _, m := range st.matrices {
-		for _, r := range m.Rows {
+		for i := range m.Rows {
+			r := &m.Rows[i]
 			if _, dup := rows[r.ID]; !dup {
-				rows[r.ID], rowFile[r.ID] = r, m
+				rows[r.ID], rowFile[r.ID] = *r, m
 			}
 		}
 		for _, r := range m.Retired {
@@ -453,8 +461,9 @@ func (st *state) checkNoneClaim(m *Matrix, sec *Section) []Problem {
 		return nil
 	}
 	files := map[string]bool{}
-	for _, r := range m.Rows {
-		for _, c := range realCites(r) {
+	for i := range m.Rows {
+		r := &m.Rows[i]
+		for _, c := range realCites(*r) {
 			files[c.Path] = true
 		}
 	}
@@ -506,7 +515,8 @@ func (st *state) checkNAApproval() []Problem {
 
 func (st *state) hasNARow() bool {
 	for _, m := range st.matrices {
-		for _, r := range m.Rows {
+		for i := range m.Rows {
+			r := &m.Rows[i]
 			if r.Mark == markNA {
 				return true
 			}

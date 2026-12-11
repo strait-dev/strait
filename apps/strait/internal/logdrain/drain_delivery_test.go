@@ -66,7 +66,8 @@ func (r *drainReceiver) snapshot() []drainRequest {
 func (r *drainReceiver) eventIDs() []string {
 	var ids []string
 	for _, req := range r.snapshot() {
-		for _, e := range req.events {
+		for i := range req.events {
+			e := &req.events[i]
 			ids = append(ids, e.ID)
 		}
 	}

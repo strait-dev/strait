@@ -112,8 +112,8 @@ func (s *claimStore) count(status string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
-	for _, row := range s.rows {
-		if row.Status == status {
+	for id := range s.rows {
+		if s.rows[id].Status == status {
 			n++
 		}
 	}

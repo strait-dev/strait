@@ -154,14 +154,15 @@ func (d *AnomalyDetector) detectForOrg(ctx context.Context, orgID string, today 
 
 	todayStr := today.Format("2006-01-02")
 	spend, reported := newDailyAmounts(), newDailyAmounts()
-	for _, r := range records {
+	for i := range records {
+		r := &records[i]
 		date := r.PeriodDate.Format("2006-01-02")
 		if date == todayStr {
 			spend.addToday(r.ProjectID, r.ComputeCostMicro)
 			reported.addToday(r.ProjectID, r.ReportedCostMicro)
 			continue
 		}
-		if !reportedOnly(r) {
+		if !reportedOnly(*r) {
 			spend.addDay(date, r.ComputeCostMicro)
 		}
 		reported.addDay(date, r.ReportedCostMicro)

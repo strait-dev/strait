@@ -69,7 +69,8 @@ func ComputeDiffWithSubscriptions(bundle *Bundle, existingJobSlugs, existingWork
 	}
 
 	// Jobs next (workflows depend on them).
-	for _, job := range bundle.Resources.Jobs {
+	for i := range bundle.Resources.Jobs {
+		job := &bundle.Resources.Jobs[i]
 		if existingJobSlugs[job.Slug] {
 			entries = append(entries, DiffEntry{
 				ResourceType: kindJob,

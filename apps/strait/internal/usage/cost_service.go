@@ -38,7 +38,8 @@ func (s *CostService) GetCostHistory(ctx context.Context, orgID string, from, to
 	}
 
 	dayMap := make(map[string]*CostHistoryEntry)
-	for _, r := range records {
+	for i := range records {
+		r := &records[i]
 		dateStr := r.PeriodDate.Format("2006-01-02")
 		if entry, ok := dayMap[dateStr]; ok {
 			entry.RunsCount += r.RunsCount

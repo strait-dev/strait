@@ -56,9 +56,10 @@ func (f *fakeCostStore) GetOrgCostForPeriod(_ context.Context, orgID string, fro
 		return nil, f.orgCostErr
 	}
 	var out []CostRecord
-	for _, r := range f.orgCost[orgID] {
+	for i := range f.orgCost[orgID] {
+		r := &f.orgCost[orgID][i]
 		if !r.PeriodDate.Before(from) && !r.PeriodDate.After(to) {
-			out = append(out, r)
+			out = append(out, *r)
 		}
 	}
 	return out, nil

@@ -97,7 +97,8 @@ func (m *memoryStore) ClaimLogDrains(
 		return cmp.Compare(served(a), served(b))
 	})
 	var claims []domain.LogDrainClaim
-	for _, d := range drains {
+	for i := range drains {
+		d := &drains[i]
 		if !d.Enabled || len(claims) == limit {
 			continue
 		}
@@ -124,7 +125,7 @@ func (m *memoryStore) ClaimLogDrains(
 		c.owner, c.servedAt = strconv.Itoa(m.claims), m.claims
 		m.cursors[d.ID] = c
 		claims = append(claims, domain.LogDrainClaim{
-			Drain: d, Token: c.owner, After: c.last, UpTo: c.upTo, Failures: c.failures,
+			Drain: *d, Token: c.owner, After: c.last, UpTo: c.upTo, Failures: c.failures,
 		})
 	}
 	return claims, nil
@@ -143,11 +144,12 @@ func (m *memoryStore) ListLogDrainBatch(
 		if row.projectID != claim.Drain.ProjectID || row.seq <= claim.After || row.seq > claim.UpTo {
 			continue
 		}
-		for _, event := range m.events[row.runID] {
+		for i := range m.events[row.runID] {
+			event := &m.events[row.runID][i]
 			if len(out) == limit {
 				return out, nil
 			}
-			out = append(out, domain.LogDrainEvent{Seq: row.seq, FedAt: time.Now(), Event: event})
+			out = append(out, domain.LogDrainEvent{Seq: row.seq, FedAt: time.Now(), Event: *event})
 		}
 	}
 	return out, nil
@@ -279,8 +281,9 @@ func drainDue(t *testing.T, w *Worker) {
 		if len(claims) == 0 {
 			return
 		}
-		for _, claim := range claims {
-			w.deliver(context.Background(), claim)
+		for i := range claims {
+			claim := &claims[i]
+			w.deliver(context.Background(), *claim)
 		}
 	}
 	require.NoError(t, errors.New("the drains never ran out of due work"))

@@ -588,8 +588,8 @@ func (e *Exporter) insertRunEvents(ctx context.Context, records []RunEventRecord
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*9)
 
-	for i, r := range records {
-		r = sanitizeRunEventRecord(r)
+	for i := range records {
+		r := sanitizeRunEventRecord(records[i])
 		placeholders[i] = row
 		args = append(args, r.EventID, r.RunID, r.ProjectID, r.JobID, r.EventType, r.Level, r.Message, r.Metadata, r.CreatedAt)
 	}
@@ -605,7 +605,8 @@ func (e *Exporter) insertRunAnalytics(ctx context.Context, records []RunAnalytic
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*16)
 
-	for i, r := range records {
+	for i := range records {
+		r := &records[i]
 		placeholders[i] = row
 		args = append(args, r.RunID, r.JobID, r.ProjectID, r.Status, r.ExecutionMode,
 			r.Attempt, r.DurationMs, r.QueueWaitMs, r.CostMicrousd, r.ComputeCostMicrousd, r.TriggeredBy,
@@ -651,7 +652,8 @@ func (e *Exporter) insertEventTriggerEvents(ctx context.Context, records []Event
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*9)
 
-	for i, r := range records {
+	for i := range records {
+		r := &records[i]
 		placeholders[i] = row
 		args = append(args, r.TriggerID, r.EventKey, r.ProjectID, r.SourceType,
 			r.Status, r.TimeoutSecs, r.WaitDurationMs, r.CreatedAt, r.ReceivedAt)
@@ -667,7 +669,8 @@ func (e *Exporter) insertWorkflowRunAnalytics(ctx context.Context, records []Wor
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*10)
 
-	for i, r := range records {
+	for i := range records {
+		r := &records[i]
 		placeholders[i] = row
 		args = append(args, r.WorkflowRunID, r.WorkflowID, r.ProjectID, r.Status, r.TriggeredBy,
 			r.StepCount, r.DurationMs, r.CreatedAt, r.StartedAt, r.FinishedAt)
@@ -683,7 +686,8 @@ func (e *Exporter) insertWorkflowStepAnalytics(ctx context.Context, records []Wo
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*12)
 
-	for i, r := range records {
+	for i := range records {
+		r := &records[i]
 		placeholders[i] = row
 		args = append(args, r.StepRunID, r.WorkflowRunID, r.WorkflowID, r.ProjectID, r.StepRef,
 			r.Status, r.DurationMs, r.Attempt, r.Error, r.CreatedAt, r.StartedAt, r.FinishedAt)
@@ -742,8 +746,8 @@ func (e *Exporter) insertWebhookDeliveryEvents(ctx context.Context, records []We
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*12)
 
-	for i, r := range records {
-		r = sanitizeWebhookDeliveryEventRecord(r)
+	for i := range records {
+		r := sanitizeWebhookDeliveryEventRecord(records[i])
 		placeholders[i] = row
 		args = append(args, r.DeliveryID, r.RunID, r.JobID, r.ProjectID, r.WebhookURL,
 			r.Status, r.Attempts, r.LastStatusCode, r.DurationMs, r.EventType, r.CreatedAt, r.DeliveredAt)

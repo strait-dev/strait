@@ -469,7 +469,8 @@ func parsePairs(line string, s *Summary, lineNo int) (map[string]int, int) {
 // dominantPrefix is the ID prefix most rows use, ties broken alphabetically.
 func dominantPrefix(rows []Row) string {
 	counts := map[string]int{}
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		if sm := idRe.FindStringSubmatch(r.ID); sm != nil {
 			counts[sm[1]]++
 		}
@@ -493,7 +494,8 @@ func idPrefix(id string) string {
 // statusCounts counts rows per status mark.
 func statusCounts(rows []Row) map[string]int {
 	c := make(map[string]int, len(statusMarks))
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		c[r.Mark]++
 	}
 	return c

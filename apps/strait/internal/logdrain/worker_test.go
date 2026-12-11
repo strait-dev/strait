@@ -33,7 +33,8 @@ func delivered(rec *drainReceiver, accepted func(call int, req drainRequest) boo
 		if !accepted(i+1, req) {
 			continue
 		}
-		for _, event := range req.events {
+		for i := range req.events {
+			event := &req.events[i]
 			counts[event.ID]++
 		}
 	}

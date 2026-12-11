@@ -39,7 +39,8 @@ type matrixSpec struct {
 }
 
 func (s matrixSpec) counts() (covered, partial, missing, na int) {
-	for _, r := range s.Rows {
+	for i := range s.Rows {
+		r := &s.Rows[i]
 		switch r.Mark {
 		case markCovered:
 			covered++
@@ -67,7 +68,8 @@ func (s matrixSpec) render() string {
 	denominator := len(s.Rows) - na
 	phases := make([]string, len(s.Rows))
 	v2s := make([]string, len(s.Rows))
-	for i, r := range s.Rows {
+	for i := range s.Rows {
+		r := &s.Rows[i]
 		phases[i], v2s[i] = r.Phase, r.V2
 	}
 	var b strings.Builder
@@ -79,7 +81,8 @@ func (s matrixSpec) render() string {
 	fmt.Fprintf(&b, "By phase: %s\n\nBy v2 change: %s\n\n", tally(phases), tally(v2s))
 	b.WriteString("## Dimensions\n\n| Dimension | Values | Source |\n|---|---|---|\n| d | v | s |\n\n")
 	b.WriteString("## Matrix\n\n| ID | Scenario | Conditions | Expected | Phase | v2 | Status | Test |\n|---|---|---|---|---|---|---|---|\n")
-	for _, r := range s.Rows {
+	for i := range s.Rows {
+		r := &s.Rows[i]
 		status := r.Mark
 		if r.Note != "" {
 			status += " " + r.Note
@@ -117,7 +120,8 @@ func renderIndex(specs []matrixSpec) string {
 		rows += len(s.Rows)
 		covered, partial, missing, na = covered+c, partial+p, missing+m, na+n
 		questions += len(s.Questions)
-		for _, r := range s.Rows {
+		for i := range s.Rows {
+			r := &s.Rows[i]
 			phaseRows[r.Phase]++
 			if r.Mark == markCovered {
 				phaseCovered[r.Phase]++
@@ -141,7 +145,8 @@ func renderIndex(specs []matrixSpec) string {
 	for _, s := range specs {
 		c, p, m, n := s.counts()
 		ph := map[string]int{}
-		for _, r := range s.Rows {
+		for i := range s.Rows {
+			r := &s.Rows[i]
 			ph[r.Phase]++
 		}
 		fmt.Fprintf(&b, "| [%s](%s.md) | %s | %d | %d | %d | %d | %d | %d%% | %d | %s |\n",

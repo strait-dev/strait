@@ -27,7 +27,8 @@ func GetProjectCosts(ctx context.Context, store CostStore, orgID string, from, t
 
 	projectMap := make(map[string]*ProjectCostEntry)
 
-	for _, r := range records {
+	for i := range records {
+		r := &records[i]
 		entry, ok := projectMap[r.ProjectID]
 		if !ok {
 			entry = &ProjectCostEntry{

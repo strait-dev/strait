@@ -216,8 +216,9 @@ func (b *Budgets) ListProjectBudgets(ctx context.Context, scope store.ProjectSco
 		return nil, err
 	}
 	statuses := make([]BudgetStatus, 0, len(budgets))
-	for _, budget := range budgets {
-		status := BudgetStatus{CostBudget: budget}
+	for i := range budgets {
+		budget := &budgets[i]
+		status := BudgetStatus{CostBudget: *budget}
 		if budget.Period != domain.CostPeriodRun {
 			set, err := b.data.CostBudgetsForJob(ctx, scope, budget.ScopeID)
 			if err != nil {
@@ -250,7 +251,8 @@ func (b *Budgets) ProjectMonth(ctx context.Context, scope store.ProjectScope) (*
 		return nil, 0, err
 	}
 	var month *domain.CostBudget
-	for i, budget := range budgets {
+	for i := range budgets {
+		budget := &budgets[i]
 		if budget.Scope == domain.CostBudgetProject && budget.Period == domain.CostPeriodMonth {
 			month = &budgets[i]
 		}

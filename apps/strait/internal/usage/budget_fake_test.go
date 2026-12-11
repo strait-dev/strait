@@ -126,7 +126,8 @@ func (f *fakeBudgetData) SumReportedRunCost(_ context.Context, _ store.ProjectSc
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var total int64
-	for key, charge := range f.charges {
+	for key := range f.charges {
+		charge := f.charges[key]
 		if charge.RunID == runID && strings.HasPrefix(key, keyPrefix) {
 			total = saturatingAdd(total, charge.AmountMicroUSD)
 		}
@@ -151,7 +152,8 @@ func (f *fakeBudgetData) ReserveCostBudgets(ctx context.Context, scope store.Pro
 		return domain.CostAdmissionCheck{}, err
 	}
 	check := domain.CostAdmissionCheck{Reserved: true}
-	for _, window := range admission.Budgets {
+	for i := range admission.Budgets {
+		window := &admission.Budgets[i]
 		budget := window.Budget
 		if budget.OnBreach != domain.CostBudgetBlock && slices.Contains(approved, budget.ID) {
 			continue
@@ -211,7 +213,8 @@ func (f *fakeBudgetData) SumCostUse(_ context.Context, _ store.ProjectScope, que
 		return f.use(query), nil
 	}
 	var use domain.CostUse
-	for _, charge := range f.charges {
+	for key := range f.charges {
+		charge := f.charges[key]
 		if query.RunID != "" && charge.RunID != query.RunID {
 			continue
 		}
@@ -447,7 +450,8 @@ func (f *fakeBudgetData) snapshot() func() {
 			*f.runs[id] = run
 		}
 		clear(f.holds)
-		for id, hold := range holds {
+		for id := range holds {
+			hold := holds[id]
 			f.holds[id] = &hold
 		}
 		f.reservations, f.charges, f.breaches = reservations, charges, breaches

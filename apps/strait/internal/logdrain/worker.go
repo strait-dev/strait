@@ -146,7 +146,9 @@ func (w *Worker) Run(ctx context.Context) {
 	defer sweep.Stop()
 
 	for running := true; running; {
-		for _, claim := range w.claim(ctx, w.concurrency-inFlight) {
+		claims := w.claim(ctx, w.concurrency-inFlight)
+		for i := range claims {
+			claim := claims[i]
 			inFlight++
 			sends.Go(func() {
 				defer func() { finished <- struct{}{} }()

@@ -65,7 +65,8 @@ func NewThresholdDeliverySink(store ThresholdDeliveryStore, logger *slog.Logger)
 		}
 
 		var errs []error
-		for _, ch := range channels {
+		for i := range channels {
+			ch := &channels[i]
 			d := &domain.NotificationDelivery{
 				ChannelID:   ch.ID,
 				ProjectID:   ev.ProjectID,
