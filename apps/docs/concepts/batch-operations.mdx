@@ -42,6 +42,8 @@ Strait creates a `BatchOperation` to track the group and individual runs for eac
 
 The request is all or nothing. When any item is refused, no run is created and the error names the item.
 
+Each item passes the same checks as a single trigger and gets a run built the same way: the same limits on `priority`, `concurrency_key`, `ttl_secs` and the payload size, the same expiry counted from when the run is due, and the same [job dependencies](/concepts/job-chaining). A run whose dependency is not met yet is created in the `waiting` state. The `Traceparent`, `Tracestate`, `Sentry-Trace` and `Baggage` headers of the request apply to every run of it.
+
 ## Tracking Progress
 
 Query the batch to see how many items have been processed:

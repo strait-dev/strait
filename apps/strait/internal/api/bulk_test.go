@@ -31,6 +31,7 @@ func testEnabledJob(id string) *domain.Job {
 func TestHandleBulkTrigger_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
@@ -135,6 +136,7 @@ func TestHandleBulkTrigger_WorkerModePropagatesExecutionModeAndQueue(t *testing.
 	job.Queue = "priority"
 
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			require.Equal(t, job.ID, id)
 
@@ -173,6 +175,7 @@ func TestHandleBulkTrigger_WithPayloads(t *testing.T) {
 	t.Parallel()
 	received := make([]json.RawMessage, 0, 3)
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
@@ -207,6 +210,7 @@ func TestHandleBulkTrigger_WithPayloads(t *testing.T) {
 func TestHandleBulkTrigger_WithScheduledAt(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
@@ -382,7 +386,9 @@ func TestHandleBulkTrigger_InvalidBody(t *testing.T) {
 func TestHandleBulkTrigger_EnqueueError(t *testing.T) {
 	t.Parallel()
 	call := 0
-	ms := &APIStoreMock{GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
+	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetJobFunc:                      func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
 	mq := &mockQueue{
 		enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
 			call++
@@ -405,7 +411,9 @@ func TestHandleBulkTrigger_EnqueueError(t *testing.T) {
 
 func TestHandleBulkTrigger_SingleItem_RUNS240(t *testing.T) {
 	t.Parallel()
-	ms := &APIStoreMock{GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
+	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetJobFunc:                      func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
 	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
 	srv := newTestServer(t, ms, mq, nil)
 

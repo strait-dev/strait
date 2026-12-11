@@ -158,19 +158,6 @@ func validateTriggerScheduledAt(scheduledAt *time.Time) error {
 	return nil
 }
 
-func validateTriggerTTLSecs(ttlSecs *int) error {
-	if ttlSecs == nil {
-		return nil
-	}
-	if *ttlSecs < 0 {
-		return errors.New("ttl_secs must be greater than or equal to 0")
-	}
-	if *ttlSecs > maxTriggerTTLSecs {
-		return errors.New("ttl_secs cannot exceed 30 days")
-	}
-	return nil
-}
-
 const canonicalEmptyPayloadHash = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
 
 func canonicalizePayload(payload json.RawMessage) (json.RawMessage, string, error) {

@@ -84,7 +84,7 @@ bun run generate:api-fields
 | `run_timeout_secs` | integer | No |  |
 | `scheduled_at` | string | No |  |
 | `tags` | object<string, string> | No |  |
-| `timeout_secs` | integer | No |  |
+| `timeout_secs` | integer | No | Attempt timeout of this run in seconds, in place of the job's. 0 keeps the job's. A value above the job's timeout_secs or the run timeout answers 400. |
 | `ttl_secs` | integer | No |  |
 | `version` | integer | No |  |
 

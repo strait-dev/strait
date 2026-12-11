@@ -150,6 +150,7 @@ func TestBulkTrigger_DailyCostBudgetCheckedOnceForNewBatch_RUNS243(t *testing.T)
 	var budgetChecks atomic.Int64
 	var enqueued atomic.Int64
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},

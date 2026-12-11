@@ -10,6 +10,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 )
 
@@ -30,6 +31,22 @@ type BulkTriggerItem struct {
 	TimeoutSecs    int               `json:"timeout_secs,omitempty" doc:"Attempt timeout of this run in seconds, in place of the job's. 0 keeps the job's. A value above the job's timeout_secs or the run timeout answers 400."`
 }
 
+// triggerRequest is the item as the single trigger reads it, so that both go
+// through the same checks and build the same run.
+func (item BulkTriggerItem) triggerRequest() TriggerRequest {
+	return TriggerRequest{
+		Payload:        item.Payload,
+		Tags:           item.Tags,
+		ScheduledAt:    item.ScheduledAt,
+		Priority:       item.Priority,
+		TTLSecs:        item.TTLSecs,
+		ConcurrencyKey: item.ConcurrencyKey,
+		MaxAttempts:    item.MaxAttempts,
+		RunTimeoutSecs: item.RunTimeoutSecs,
+		TimeoutSecs:    item.TimeoutSecs,
+	}
+}
+
 type BulkTriggerResult struct {
 	ID             string `json:"id"`
 	Status         string `json:"status"`
@@ -44,8 +61,12 @@ type BulkTriggerResponse struct {
 }
 
 type BulkTriggerJobInput struct {
-	JobID string `path:"jobID"`
-	Body  BulkTriggerRequest
+	JobID       string `path:"jobID"`
+	Traceparent string `header:"Traceparent" maxLength:"256"`
+	Tracestate  string `header:"Tracestate" maxLength:"8192"`
+	SentryTrace string `header:"Sentry-Trace" maxLength:"8192"`
+	Baggage     string `header:"Baggage" maxLength:"8192"`
+	Body        BulkTriggerRequest
 }
 
 type BulkTriggerJobOutput struct {
@@ -61,6 +82,16 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 	req := input.Body
 	if err := s.validateBulkTriggerRequest(req); err != nil {
 		return nil, err
+	}
+	// The trace headers belong to the request, so every run of it carries them.
+	trace := TriggerJobInput{
+		Traceparent: input.Traceparent,
+		Tracestate:  input.Tracestate,
+		SentryTrace: input.SentryTrace,
+		Baggage:     input.Baggage,
+	}
+	if err := validateTriggerTraceHeaders(&trace); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
 	}
 
 	batchID := uuid.Must(uuid.NewV7()).String()
@@ -79,6 +110,7 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 		CreatedBy: actorFromContext(ctx),
 	}
 	state := newBulkTriggerState(s, job, projectQuota, batchID, req.Items, now)
+	state.trace = trace
 	if err := s.withTriggerLimitGuard(ctx, job, projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
 		// Every item is written in one transaction: a refused item leaves none of
 		// the earlier ones behind.

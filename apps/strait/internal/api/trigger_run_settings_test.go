@@ -173,7 +173,7 @@ func TestTriggerAttemptTimeout(t *testing.T) {
 func TestBulkTriggerAttemptTimeout(t *testing.T) {
 	t.Parallel()
 	job := &domain.Job{ID: "job-1", ProjectID: "proj-1", TimeoutSecs: 30, RunTimeoutSecs: 20}
-	srv := &Server{}
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	for name, item := range map[string]BulkTriggerItem{
 		"above the job's timeout":           {TimeoutSecs: 31, RunTimeoutSecs: 100000},
@@ -193,7 +193,7 @@ func TestBulkTriggerAttemptTimeout(t *testing.T) {
 		t.Parallel()
 		item := BulkTriggerItem{TimeoutSecs: 15}
 		require.NoError(t, srv.validateBulkTriggerItem(job, item, 0))
-		run := newBulkTriggerRun(context.Background(), bulkTriggerRunRequest{job: job, item: item, now: time.Now()})
+		run := srv.newBulkTriggerRun(context.Background(), bulkTriggerRunRequest{job: job, item: item, now: time.Now()})
 		assert.Equal(t, 15, run.TimeoutSecsOverride)
 	})
 }

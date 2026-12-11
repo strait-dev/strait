@@ -109,6 +109,7 @@ func TestHandleBulkTriggerJob_EnqueueThrottledReturns429(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{
 				ID:          id,

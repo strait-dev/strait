@@ -182,4 +182,45 @@ func TestBulkTriggerRequestTx(t *testing.T) {
 			`SELECT count(*) FROM runs WHERE batch_id = $1`, out.Body.BatchID).Scan(&stored))
 		assert.Equal(t, 2, stored)
 	})
+
+	t.Run("TRIG-103 an item with an unmet dependency is stored waiting in the batch", func(t *testing.T) {
+		// The quota project writes on the admission guard's transaction, the other on the request's.
+		for name, quota := range map[string]bool{"request transaction": false, "guard transaction": true} {
+			t.Run(name, func(t *testing.T) {
+				project := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
+				require.NoError(t, st.CreateProject(ctx, &domain.Project{ID: project, OrgID: "org-bulk-trigger-tx", Name: "bulk dependency project"}))
+				if quota {
+					_, err := db.Pool.Exec(ctx, `INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, 10)`, project)
+					require.NoError(t, err)
+				}
+				upstreamSlug, downstreamSlug := "upstream", "downstream"
+				upstream := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &project, Slug: &upstreamSlug})
+				downstream := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &project, Slug: &downstreamSlug})
+				require.NoError(t, st.CreateJobDependency(ctx, &domain.JobDependency{
+					JobID: downstream.ID, DependsOnJobID: upstream.ID, Condition: "completed",
+				}))
+
+				out, status, err := bulkTriggerRequestTx(t, srv, project, downstream.ID, []BulkTriggerItem{
+					{Payload: []byte(`{"dependency_key":"order-1"}`)},
+					{Payload: []byte(`{"dependency_key":"order-2"}`), IdempotencyKey: "held-key"},
+				})
+				require.NoError(t, err)
+				require.Equal(t, http.StatusOK, status)
+				assert.Equal(t, 2, out.Body.Created)
+
+				var waiting int
+				require.NoError(t, db.Pool.QueryRow(ctx,
+					`SELECT count(*) FROM runs WHERE batch_id = $1 AND state = 'waiting' AND metadata->>'dependency_key' LIKE 'order-%'`,
+					out.Body.BatchID).Scan(&waiting))
+				assert.Equal(t, 2, waiting)
+
+				again, _, err := bulkTriggerRequestTx(t, srv, project, downstream.ID, []BulkTriggerItem{
+					{Payload: []byte(`{"dependency_key":"order-2"}`), IdempotencyKey: "held-key"},
+				})
+				require.NoError(t, err)
+				assert.True(t, again.Body.Results[0].IdempotencyHit, "the held run keeps its key")
+				assert.Equal(t, out.Body.Results[1].ID, again.Body.Results[0].ID)
+			})
+		}
+	})
 }

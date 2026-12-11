@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/config"
 	"strait/internal/domain"
 
 	"github.com/stretchr/testify/require"
@@ -40,14 +41,13 @@ func TestNewBulkTriggerRun_BuildsDelayedRun(t *testing.T) {
 		ConcurrencyKey: "customer-1",
 	}
 
-	run := newBulkTriggerRun(ctx, bulkTriggerRunRequest{
+	run := (&Server{config: &config.Config{}}).newBulkTriggerRun(ctx, bulkTriggerRunRequest{
 		job:         job,
 		item:        item,
 		payload:     json.RawMessage(`{"n":1}`),
 		batchID:     "batch-1",
 		now:         now,
 		scheduledAt: &scheduledAt,
-		expiresAt:   now.Add(2 * time.Hour),
 	})
 	require.NotEmpty(t, run.ID)
 	require.False(t, run.JobID !=
@@ -96,7 +96,7 @@ func TestNewBulkTriggerRun_BuildsDelayedRun(t *testing.T) {
 	require.False(t, run.ExpiresAt ==
 		nil ||
 		!run.ExpiresAt.
-			Equal(now.Add(2*time.Hour)),
+			Equal(scheduledAt.Add(120*time.Second)),
 	)
 	require.False(t, run.ExecutionMode !=
 		domain.ExecutionModeWorker ||
@@ -107,18 +107,15 @@ func TestNewBulkTriggerRun_BuildsDelayedRun(t *testing.T) {
 
 		run.ConcurrencyKey,
 	)
-	require.True(
-		t, maps.Equal(run.
-			Metadata,
-			job.DefaultRunMetadata,
-		))
+	require.Equal(t, "job-default", run.Metadata["source"])
+	require.Equal(t, bulkTriggerJobRoute, run.Metadata[domain.RunMetadataSentryRoute])
 }
 
 func TestNewBulkTriggerRun_BuildsQueuedRun(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
-	run := newBulkTriggerRun(context.Background(), bulkTriggerRunRequest{
+	run := (&Server{config: &config.Config{}}).newBulkTriggerRun(context.Background(), bulkTriggerRunRequest{
 		job: &domain.Job{
 			ID:          "job-bulk",
 			ProjectID:   "project-1",

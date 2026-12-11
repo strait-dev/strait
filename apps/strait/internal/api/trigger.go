@@ -39,14 +39,8 @@ type TriggerRequest struct {
 	Version int `json:"version,omitempty" validate:"omitempty,min=1"`
 }
 
-const (
-	maxTriggerTTLSecs = 30 * 24 * 60 * 60
-	maxRunTimeoutSecs = 30 * 24 * 60 * 60
-	// maxAttemptTimeoutSecs bounds the attempt timeout of a job, and so of its runs.
-	maxAttemptTimeoutSecs = 24 * 60 * 60
-	// maxRunAttempts bounds the attempt budget of a job or of one run.
-	maxRunAttempts = 100
-)
+// maxAttemptTimeoutSecs bounds the attempt timeout of a job, and so of its runs.
+const maxAttemptTimeoutSecs = 24 * 60 * 60
 
 type TriggerJobInput struct {
 	JobID             string `path:"jobID"`

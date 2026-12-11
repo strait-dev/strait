@@ -24509,6 +24509,38 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "Traceparent",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Tracestate",
+            "schema": {
+              "maxLength": 8192,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Sentry-Trace",
+            "schema": {
+              "maxLength": 8192,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Baggage",
+            "schema": {
+              "maxLength": 8192,
+              "type": "string"
+            }
           }
         ],
         "requestBody": {

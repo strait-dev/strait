@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -53,6 +54,8 @@ func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobIn
 }
 
 type immediateTriggerRunConfig struct {
+	// route names the endpoint in the run's metadata; empty is the single trigger.
+	route       string
 	scheduledAt *time.Time
 	expiresAt   time.Time
 	status      domain.RunStateName
@@ -71,7 +74,7 @@ func (s *Server) newImmediateTriggerRun(
 ) *domain.JobRun {
 	job := state.job
 	req := state.req
-	metadata := sentryRunMetadata(ctx, triggerJobRoute, nil)
+	metadata := sentryRunMetadata(ctx, cmp.Or(cfg.route, triggerJobRoute), nil)
 	if dependencyKey := extractDependencyKey(state.payload); dependencyKey != "" {
 		metadata["dependency_key"] = dependencyKey
 	}
@@ -144,21 +147,11 @@ func (s *Server) enqueueImmediateTriggerRun(
 			}
 		}
 		if initialStatus == domain.RunStateQueued {
-			satisfied, depErr := s.triggerDependenciesSatisfied(guardCtx, run)
+			held, depErr := s.holdForDependencies(guardCtx, run)
 			if depErr != nil {
-				return fmt.Errorf("evaluate job dependencies: %w", depErr)
+				return depErr
 			}
-			if !satisfied {
-				run.Status = domain.RunStateWaiting
-				result.waitingRun = true
-				if s.metrics != nil {
-					attrs := otelmetric.WithAttributes(
-						otelattr.String("project_id", run.ProjectID),
-						otelattr.String("job_id", run.JobID),
-					)
-					s.metrics.WorkflowDependencyWaits.Add(guardCtx, 1, attrs)
-				}
-			}
+			result.waitingRun = result.waitingRun || held
 		}
 		triggered, err := s.runTriggerer().Trigger(guardCtx, runs.TriggerRequest{
 			Run: run,
@@ -191,6 +184,27 @@ func (s *Server) admitWaitingRun(run *domain.JobRun) func(context.Context, store
 	return func(ctx context.Context, tx store.DBTX) error {
 		return s.runAdmission(ctx, tx, []*domain.JobRun{run})
 	}
+}
+
+// holdForDependencies makes a run that is due now wait while a job dependency
+// of it is unmet, and reports whether it did.
+func (s *Server) holdForDependencies(ctx context.Context, run *domain.JobRun) (bool, error) {
+	satisfied, err := s.triggerDependenciesSatisfied(ctx, run)
+	if err != nil {
+		return false, fmt.Errorf("evaluate job dependencies: %w", err)
+	}
+	if satisfied {
+		return false, nil
+	}
+	run.Status = domain.RunStateWaiting
+	if s.metrics != nil {
+		attrs := otelmetric.WithAttributes(
+			otelattr.String("project_id", run.ProjectID),
+			otelattr.String("job_id", run.JobID),
+		)
+		s.metrics.WorkflowDependencyWaits.Add(ctx, 1, attrs)
+	}
+	return true, nil
 }
 
 func (s *Server) triggerDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error) {

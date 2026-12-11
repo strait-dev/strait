@@ -66,6 +66,7 @@ func newServerWithPriorityLimit(t *testing.T, s APIStore, q *mockQueue, limit Di
 
 func bulkPriorityFixture() (*APIStoreMock, *mockQueue) {
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
@@ -114,7 +115,7 @@ func TestLimitSeam_BulkTrigger_PriorityRejectsSmuggledItem(t *testing.T) {
 	for i := range 99 {
 		items = append(items, map[string]any{"priority": 1, "idempotency_key": fmt.Sprintf("k-%d", i)})
 	}
-	items[50]["priority"] = 99
+	items[50]["priority"] = 9
 	bodyBytes, _ := json.Marshal(map[string]any{"items": items})
 
 	w := httptest.NewRecorder()
@@ -129,7 +130,7 @@ func TestLimitSeam_BulkTrigger_NilLimitAdmitsAnyPriority(t *testing.T) {
 	ms, mq := bulkPriorityFixture()
 	srv := newTestServer(t, ms, mq, nil)
 
-	body := `{"items":[{"priority":99},{"priority":100}]}`
+	body := `{"items":[{"priority":9},{"priority":10}]}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", body))
 	require.Equal(t, http.StatusCreated, w.Code)
@@ -183,7 +184,7 @@ func TestLimitSeam_BulkTrigger_PerItemErrorReferencesItemIndex(t *testing.T) {
 	ms, mq := bulkPriorityFixture()
 	srv := newServerWithPriorityLimit(t, ms, mq, limit)
 
-	body := `{"items":[{"priority":1},{"priority":2},{"priority":99}]}`
+	body := `{"items":[{"priority":1},{"priority":2},{"priority":9}]}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", body))
 	require.Equal(t, http.StatusPaymentRequired, w.Code)
@@ -196,6 +197,7 @@ func TestLimitSeam_BulkTrigger_IdempotencyHitSkipsGate_RUNS028(t *testing.T) {
 	existingRun := &domain.JobRun{ID: "existing-run", Status: domain.RunStateCompleted}
 	limit := &priorityRecordingLimit{maxPriority: 1}
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
@@ -209,9 +211,9 @@ func TestLimitSeam_BulkTrigger_IdempotencyHitSkipsGate_RUNS028(t *testing.T) {
 	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
 	srv := newServerWithPriorityLimit(t, ms, mq, limit)
 
-	// Item 0 is a cached idempotency hit with priority 99 and must not be
+	// Item 0 is a cached idempotency hit with priority 9 and must not be
 	// checked. Item 1 is fresh with priority 1 and must be checked and pass.
-	body := `{"items":[{"priority":99,"idempotency_key":"cached"},{"priority":1,"idempotency_key":"fresh"}]}`
+	body := `{"items":[{"priority":9,"idempotency_key":"cached"},{"priority":1,"idempotency_key":"fresh"}]}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", body))
 	require.Equal(t, http.StatusCreated, w.Code)

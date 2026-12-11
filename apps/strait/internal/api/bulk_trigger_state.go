@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"time"
 
 	"strait/internal/domain"
@@ -28,6 +26,7 @@ type bulkTriggerState struct {
 	job                *domain.Job
 	projectQuota       *store.ProjectQuota
 	batchID            string
+	trace              TriggerJobInput
 	now                time.Time
 	hasIdempotencyKey  bool
 	queuedRuns         int
@@ -101,8 +100,8 @@ func (b *bulkTriggerState) processItem(item BulkTriggerItem) error {
 	if hit, err := b.appendIdempotencyHit(item, itemIdx); err != nil || hit {
 		return err
 	}
-	if err := b.checkPriority(item, itemIdx); err != nil {
-		return err
+	if err := b.server.checkTriggerDispatchPriority(b.ctx, b.job.ProjectID, item.Priority); err != nil {
+		return bulkItemError(itemIdx, err)
 	}
 	if err := b.checkAdmissionLimits(); err != nil {
 		return err
@@ -114,19 +113,24 @@ func (b *bulkTriggerState) processItem(item BulkTriggerItem) error {
 		return err
 	}
 
-	scheduledAt, err := b.resolveScheduledAt(item)
+	scheduledAt, err := triggerScheduledAt(b.job, b.projectQuota, item.ScheduledAt, b.now)
 	if err != nil {
-		return err
+		return huma.Error400BadRequest(err.Error())
 	}
-	run := newBulkTriggerRun(b.ctx, bulkTriggerRunRequest{
+	run := b.server.newBulkTriggerRun(b.ctx, bulkTriggerRunRequest{
 		job:         b.job,
 		item:        item,
+		trace:       b.trace,
 		payload:     payload,
 		batchID:     b.batchID,
 		now:         b.now,
 		scheduledAt: scheduledAt,
-		expiresAt:   b.server.triggerExpiresAt(b.job, TriggerRequest{TTLSecs: item.TTLSecs}, scheduledAt, b.now),
 	})
+	if run.Status == domain.RunStateQueued {
+		if _, err := b.server.holdForDependencies(b.ctx, run); err != nil {
+			return internalError(fmt.Sprintf("failed to enqueue item %d", itemIdx), err)
+		}
+	}
 	handled, err := b.enqueueOrBufferRun(run, item, itemIdx)
 	if err != nil || handled {
 		return err
@@ -158,22 +162,6 @@ func (b *bulkTriggerState) appendIdempotencyHit(item BulkTriggerItem, itemIdx in
 		"item_index", itemIdx)
 	b.appendExistingRun(existingRun, true)
 	return true, nil
-}
-
-func (b *bulkTriggerState) checkPriority(item BulkTriggerItem, itemIdx int) error {
-	if item.Priority <= 0 || b.server.priorityLimit == nil {
-		return nil
-	}
-	if err := b.server.priorityLimit.CheckDispatchPriority(b.ctx, b.job.ProjectID, item.Priority); err != nil {
-		mapped := limitSeamError(fmt.Sprintf("dispatch_priority item %d", itemIdx), err)
-		var statusErr huma.StatusError
-		if errors.As(mapped, &statusErr) && statusErr.GetStatus() != http.StatusInternalServerError {
-			// Name the offending item so a caller submitting a large batch can find it.
-			return huma.NewError(statusErr.GetStatus(), fmt.Sprintf("item %d: %s", itemIdx, statusErr.Error()))
-		}
-		return mapped
-	}
-	return nil
 }
 
 func (b *bulkTriggerState) checkAdmissionLimits() error {
@@ -232,24 +220,10 @@ func (b *bulkTriggerState) checkDailyBudgetOnce() error {
 	return nil
 }
 
-func (b *bulkTriggerState) resolveScheduledAt(item BulkTriggerItem) (*time.Time, error) {
-	scheduledAt := item.ScheduledAt
-	if b.job.ExecutionWindowCron == "" {
-		return scheduledAt, nil
-	}
-	timezone := b.job.Timezone
-	if timezone == "" && b.projectQuota != nil {
-		timezone = b.projectQuota.Timezone
-	}
-	adjustedScheduledAt, err := alignToExecutionWindow(scheduledAt, b.now, b.job.ExecutionWindowCron, timezone)
-	if err != nil {
-		return nil, huma.Error400BadRequest("execution window validation failed: " + err.Error())
-	}
-	return adjustedScheduledAt, nil
-}
-
 func (b *bulkTriggerState) enqueueOrBufferRun(run *domain.JobRun, item BulkTriggerItem, itemIdx int) (bool, error) {
-	if !b.hasIdempotencyKey && b.tx == nil {
+	// A run held for a dependency is stored without the queue, so it cannot go
+	// in the batch that is enqueued at the end.
+	if run.Status != domain.RunStateWaiting && !b.hasIdempotencyKey && b.tx == nil {
 		if len(b.pendingRuns) == 0 {
 			if err := b.server.checkTriggerDeadLetterLimit(b.ctx, run.ProjectID, run.JobID); err != nil {
 				return false, err
@@ -258,7 +232,11 @@ func (b *bulkTriggerState) enqueueOrBufferRun(run *domain.JobRun, item BulkTrigg
 		b.pendingRuns = append(b.pendingRuns, run)
 		return false, nil
 	}
-	triggered, err := b.server.runTriggerer().Trigger(b.ctx, runs.TriggerRequest{Run: run, Tx: b.writeDB()})
+	triggered, err := b.server.runTriggerer().Trigger(b.ctx, runs.TriggerRequest{
+		Run:   run,
+		Tx:    b.writeDB(),
+		Admit: b.server.admitWaitingRun(run),
+	})
 	if err != nil {
 		return false, b.enqueueError(err, itemIdx)
 	}
