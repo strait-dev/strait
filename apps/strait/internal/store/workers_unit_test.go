@@ -411,11 +411,13 @@ func TestWorkerTaskLookupAndRecoveryUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "project_id = $2")
 				require.Contains(t, sql, "status = $3")
-				require.Equal(t, []any{"worker-1", "project-1", "assigned", 10, 5}, args)
+				require.Equal(t, []any{"worker-1", "0197aaaa-0000-7000-8000-000000000001", "assigned", 10, 5}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{workerTaskScanFn(now, false)}}, nil
 			},
 		}
-		got, err := New(db).ListWorkerTasksByWorker(context.Background(), "worker-1", "project-1", domain.WorkerTaskStatusAssigned, 10, 5)
+		scope, err := NewProjectScope("0197aaaa-0000-7000-8000-000000000001")
+		require.NoError(t, err)
+		got, err := New(db).ListWorkerTasksByWorkerScoped(context.Background(), scope, "worker-1", domain.WorkerTaskStatusAssigned, 10, 5)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "project-1", got[0].ProjectID)

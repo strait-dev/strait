@@ -753,19 +753,6 @@ func (q *Queries) GetOpenWorkerTaskByRunID(ctx context.Context, workerID, projec
 	return &t, nil
 }
 
-// ListWorkerTasksByWorker lists tasks assigned to a worker, scoped to a
-// project, optionally filtered by status. The project filter is defense in
-// depth: callers should already have verified the worker belongs to the
-// project, but matching on project_id at the SQL layer prevents any future
-// caller (or any future cross-project worker_id artifact) from leaking tasks
-// that happen to share a worker_id across projects.
-func (q *Queries) ListWorkerTasksByWorker(ctx context.Context, workerID, projectID string, status domain.WorkerTaskStatus, limit, offset int) ([]domain.WorkerTask, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkerTasksByWorker")
-	defer span.End()
-
-	return q.listWorkerTasks(ctx, workerID, projectID, "", status, limit, offset)
-}
-
 // ListWorkerTasksByWorkerScoped lists the tasks of one worker the scope can see,
 // newest first. A worker id can outlive the environment it was first registered
 // in, so an environment-bound scope filters the tasks as well as the worker.

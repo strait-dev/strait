@@ -33,7 +33,7 @@ var unscopedReads = map[string][]string{
 		"ListAPIKeysExpiringSoon", "ListAuditEventsDeadletterByProject",
 		"ListEnabledNotificationChannels",
 		"ListEnabledNotificationChannelsByProjectIDs", "ListQuarantinedOutbox",
-		"ListWebhookSubscriptions", "ListWorkerTasksByWorker", "ListWorkflowSnapshotsByWorkflow",
+		"ListWebhookSubscriptions", "ListWorkflowSnapshotsByWorkflow",
 	},
 	// A request that has a project reads these through their scoped forms.
 	// A request on the internal secret that named no project still reads by id,

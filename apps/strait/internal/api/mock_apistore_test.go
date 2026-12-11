@@ -658,9 +658,6 @@ var _ APIStore = &APIStoreMock{}
 //			ListWebhookSubscriptionsFunc: func(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error) {
 //				panic("mock out the ListWebhookSubscriptions method")
 //			},
-//			ListWorkerTasksByWorkerFunc: func(ctx context.Context, workerID string, projectID string, status domain.WorkerTaskStatus, limit int, offset int) ([]domain.WorkerTask, error) {
-//				panic("mock out the ListWorkerTasksByWorker method")
-//			},
 //			ListWorkersFunc: func(ctx context.Context, projectID string, queueName string, limit int, offset int) ([]domain.Worker, error) {
 //				panic("mock out the ListWorkers method")
 //			},
@@ -1562,9 +1559,6 @@ type APIStoreMock struct {
 
 	// ListWebhookSubscriptionsFunc mocks the ListWebhookSubscriptions method.
 	ListWebhookSubscriptionsFunc func(ctx context.Context, projectID string) ([]domain.WebhookSubscription, error)
-
-	// ListWorkerTasksByWorkerFunc mocks the ListWorkerTasksByWorker method.
-	ListWorkerTasksByWorkerFunc func(ctx context.Context, workerID string, projectID string, status domain.WorkerTaskStatus, limit int, offset int) ([]domain.WorkerTask, error)
 
 	// ListWorkersFunc mocks the ListWorkers method.
 	ListWorkersFunc func(ctx context.Context, projectID string, queueName string, limit int, offset int) ([]domain.Worker, error)
@@ -3807,21 +3801,6 @@ type APIStoreMock struct {
 			// ProjectID is the projectID argument value.
 			ProjectID string
 		}
-		// ListWorkerTasksByWorker holds details about calls to the ListWorkerTasksByWorker method.
-		ListWorkerTasksByWorker []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// WorkerID is the workerID argument value.
-			WorkerID string
-			// ProjectID is the projectID argument value.
-			ProjectID string
-			// Status is the status argument value.
-			Status domain.WorkerTaskStatus
-			// Limit is the limit argument value.
-			Limit int
-			// Offset is the offset argument value.
-			Offset int
-		}
 		// ListWorkers holds details about calls to the ListWorkers method.
 		ListWorkers []struct {
 			// Ctx is the ctx argument value.
@@ -4952,7 +4931,6 @@ type APIStoreMock struct {
 	lockListTagPolicies                             sync.RWMutex
 	lockListWebhookDeliveries                       sync.RWMutex
 	lockListWebhookSubscriptions                    sync.RWMutex
-	lockListWorkerTasksByWorker                     sync.RWMutex
 	lockListWorkers                                 sync.RWMutex
 	lockListWorkflowRunLabels                       sync.RWMutex
 	lockListWorkflowRuns                            sync.RWMutex
@@ -14386,62 +14364,6 @@ func (mock *APIStoreMock) ListWebhookSubscriptionsCalls() []struct {
 	mock.lockListWebhookSubscriptions.RLock()
 	calls = mock.calls.ListWebhookSubscriptions
 	mock.lockListWebhookSubscriptions.RUnlock()
-	return calls
-}
-
-// ListWorkerTasksByWorker calls ListWorkerTasksByWorkerFunc.
-func (mock *APIStoreMock) ListWorkerTasksByWorker(ctx context.Context, workerID string, projectID string, status domain.WorkerTaskStatus, limit int, offset int) ([]domain.WorkerTask, error) {
-	callInfo := struct {
-		Ctx       context.Context
-		WorkerID  string
-		ProjectID string
-		Status    domain.WorkerTaskStatus
-		Limit     int
-		Offset    int
-	}{
-		Ctx:       ctx,
-		WorkerID:  workerID,
-		ProjectID: projectID,
-		Status:    status,
-		Limit:     limit,
-		Offset:    offset,
-	}
-	mock.lockListWorkerTasksByWorker.Lock()
-	mock.calls.ListWorkerTasksByWorker = append(mock.calls.ListWorkerTasksByWorker, callInfo)
-	mock.lockListWorkerTasksByWorker.Unlock()
-	if mock.ListWorkerTasksByWorkerFunc == nil {
-		var (
-			workerTasksOut []domain.WorkerTask
-			errOut         error
-		)
-		return workerTasksOut, errOut
-	}
-	return mock.ListWorkerTasksByWorkerFunc(ctx, workerID, projectID, status, limit, offset)
-}
-
-// ListWorkerTasksByWorkerCalls gets all the calls that were made to ListWorkerTasksByWorker.
-// Check the length with:
-//
-//	len(mockedAPIStore.ListWorkerTasksByWorkerCalls())
-func (mock *APIStoreMock) ListWorkerTasksByWorkerCalls() []struct {
-	Ctx       context.Context
-	WorkerID  string
-	ProjectID string
-	Status    domain.WorkerTaskStatus
-	Limit     int
-	Offset    int
-} {
-	var calls []struct {
-		Ctx       context.Context
-		WorkerID  string
-		ProjectID string
-		Status    domain.WorkerTaskStatus
-		Limit     int
-		Offset    int
-	}
-	mock.lockListWorkerTasksByWorker.RLock()
-	calls = mock.calls.ListWorkerTasksByWorker
-	mock.lockListWorkerTasksByWorker.RUnlock()
 	return calls
 }
 

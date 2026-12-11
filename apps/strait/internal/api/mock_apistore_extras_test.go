@@ -518,8 +518,8 @@ func (mock *APIStoreMock) ListWorkersScoped(ctx context.Context, scope store.Ten
 	return mock.ListWorkers(ctx, scope.ProjectID(), queueName, limit, offset)
 }
 
-func (mock *APIStoreMock) ListWorkerTasksByWorkerScoped(ctx context.Context, scope store.TenantScope, workerID string, status domain.WorkerTaskStatus, limit, offset int) ([]domain.WorkerTask, error) {
-	return mock.ListWorkerTasksByWorker(ctx, workerID, scope.ProjectID(), status, limit, offset)
+func (mock *APIStoreMock) ListWorkerTasksByWorkerScoped(context.Context, store.TenantScope, string, domain.WorkerTaskStatus, int, int) ([]domain.WorkerTask, error) {
+	return nil, nil
 }
 
 func (mock *APIStoreMock) FinalizeDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error) {

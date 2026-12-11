@@ -15,13 +15,8 @@ import (
 )
 
 // TestIntegration_ListWorkerTasksByWorker_ProjectFilter pins the store-layer
-// project boundary: ListWorkerTasksByWorker scopes by project_id, so a
-// wrong-project query returns no rows even when the worker_id matches existing
-// task rows.
-//
-// Pre-fix the query joined only on worker_id, relying entirely on the
-// handler-layer GetWorker(project) check. Layered defense at the SQL boundary
-// prevents any future caller — or any future cross-project worker_id artifact
+// project boundary: a scope of another project returns no rows even when the
+// worker id matches existing task rows, whatever the handler checked first.
 func TestIntegration_ListWorkerTasksByWorker_ProjectFilter(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t, ctx)
@@ -46,12 +41,12 @@ func TestIntegration_ListWorkerTasksByWorker_ProjectFilter(t *testing.T) {
 	}
 
 	// Project A query returns both.
-	gotA, err := q.ListWorkerTasksByWorker(ctx, workerID, projectA, "", 100, 0)
+	gotA, err := q.ListWorkerTasksByWorkerScoped(ctx, testutil.AccessProjectScope(projectA), workerID, "", 100, 0)
 	require.NoError(t, err)
 	assert.Len(t, gotA, 2)
 
 	// Project B query returns zero, even though worker_id matches.
-	gotB, err := q.ListWorkerTasksByWorker(ctx, workerID, projectB, "", 100, 0)
+	gotB, err := q.ListWorkerTasksByWorkerScoped(ctx, testutil.AccessProjectScope(projectB), workerID, "", 100, 0)
 	require.NoError(t, err)
 	assert.Empty(t, gotB)
 }
