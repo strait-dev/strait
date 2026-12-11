@@ -193,6 +193,63 @@ func (s *Server) SetRunResultFinalizer(finalizer WorkerRunResultFinalizer) {
 	}
 }
 
+// Serve starts the gRPC listener and blocks until ctx is cancelled or an error occurs.
+// It also starts the liveness flush, log publisher, and sweep background loops.
+func (s *Server) Serve(ctx context.Context) error {
+	if !s.cfg.GRPCEnabled {
+		slog.Info("grpc server disabled via GRPC_ENABLED=false")
+		<-ctx.Done()
+		return nil
+	}
+
+	if err := validateGRPCPlaintextExposure(s.cfg); err != nil {
+		return err
+	}
+
+	addr := grpcListenAddress(s.cfg)
+	// The listener must open even when ctx is already over: Serve then stops
+	// it through GracefulStop.
+	ln, err := (&net.ListenConfig{}).Listen(context.WithoutCancel(ctx), "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("grpc listen %s: %w", addr, err)
+	}
+	slog.Info("grpc server listening", "addr", addr)
+
+	defer s.startStreamWork(ctx)()
+
+	// Serve returns only after everything it started has ended, so the caller can
+	// close the database and Redis behind it. The context is ended on every
+	// return, which also ends the loops and the stop watcher when Serve fails on
+	// its own.
+	ctx, cancel := context.WithCancel(ctx)
+	var bgWG, shutdownWG conc.WaitGroup
+	defer bgWG.Wait()
+	defer shutdownWG.Wait()
+	defer cancel()
+
+	for _, loop := range s.backgroundLoops() {
+		bgWG.Go(func() { loop(ctx) })
+	}
+
+	shutdownWG.Go(func() { s.stopWhenDone(ctx) })
+
+	// A context cancelled right after start can reach GracefulStop before
+	// Serve runs; Serve then returns ErrServerStopped, which is a clean stop.
+	if err := s.gs.Serve(ln); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		return fmt.Errorf("grpc serve: %w", err)
+	}
+	return nil
+}
+
+// grpcGracefulStopTimeout is how long open streams get to end before the server
+// closes them.
+const grpcGracefulStopTimeout = 30 * time.Second
+
+// GracefulStop stops the gRPC server gracefully.
+func (s *Server) GracefulStop() {
+	s.gs.GracefulStop()
+}
+
 func (s *Server) dbSyncInterval() time.Duration {
 	if s.cfg == nil {
 		return 0
@@ -283,58 +340,6 @@ func (s *Server) sentryMetadata() grpcSentryMetadata {
 	return meta
 }
 
-// Serve starts the gRPC listener and blocks until ctx is cancelled or an error occurs.
-// It also starts the liveness flush, log publisher, and sweep background loops.
-func (s *Server) Serve(ctx context.Context) error {
-	if !s.cfg.GRPCEnabled {
-		slog.Info("grpc server disabled via GRPC_ENABLED=false")
-		<-ctx.Done()
-		return nil
-	}
-
-	if err := validateGRPCPlaintextExposure(s.cfg); err != nil {
-		return err
-	}
-
-	addr := grpcListenAddress(s.cfg)
-	// The listener must open even when ctx is already over: Serve then stops
-	// it through GracefulStop.
-	ln, err := (&net.ListenConfig{}).Listen(context.WithoutCancel(ctx), "tcp", addr)
-	if err != nil {
-		return fmt.Errorf("grpc listen %s: %w", addr, err)
-	}
-	slog.Info("grpc server listening", "addr", addr)
-
-	defer s.startStreamWork(ctx)()
-
-	// Serve returns only after everything it started has ended, so the caller can
-	// close the database and Redis behind it. The context is ended on every
-	// return, which also ends the loops and the stop watcher when Serve fails on
-	// its own.
-	ctx, cancel := context.WithCancel(ctx)
-	var bgWG, shutdownWG conc.WaitGroup
-	defer bgWG.Wait()
-	defer shutdownWG.Wait()
-	defer cancel()
-
-	for _, loop := range s.backgroundLoops() {
-		bgWG.Go(func() { loop(ctx) })
-	}
-
-	shutdownWG.Go(func() { s.stopWhenDone(ctx) })
-
-	// A context cancelled right after start can reach GracefulStop before
-	// Serve runs; Serve then returns ErrServerStopped, which is a clean stop.
-	if err := s.gs.Serve(ln); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-		return fmt.Errorf("grpc serve: %w", err)
-	}
-	return nil
-}
-
-// grpcGracefulStopTimeout is how long open streams get to end before the server
-// closes them.
-const grpcGracefulStopTimeout = 30 * time.Second
-
 func (s *Server) runResultFinalizer() WorkerRunResultFinalizer {
 	v := s.runFinalizer.Load()
 	if v == nil {
@@ -342,11 +347,6 @@ func (s *Server) runResultFinalizer() WorkerRunResultFinalizer {
 	}
 	finalizer, _ := v.(WorkerRunResultFinalizer)
 	return finalizer
-}
-
-// GracefulStop stops the gRPC server gracefully.
-func (s *Server) GracefulStop() {
-	s.gs.GracefulStop()
 }
 
 func grpcListenAddress(cfg *config.Config) string {

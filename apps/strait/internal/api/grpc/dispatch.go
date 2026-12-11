@@ -94,6 +94,23 @@ func NewResultChannelRegistry() *ResultChannelRegistry {
 	}
 }
 
+// NewWorkerDispatcher creates a WorkerDispatcher. The resultChannels registry
+// must be shared with the workerService so TaskResult messages received on the
+// stream are routed to the waiting WorkerDispatch call.
+func NewWorkerDispatcher(
+	registry *ConnectionRegistry,
+	queries *store.Queries,
+	jwtSigningKey string,
+	resultChannels *ResultChannelRegistry,
+) *WorkerDispatcher {
+	return &WorkerDispatcher{
+		registry:       registry,
+		queries:        queries,
+		jwtSigningKey:  jwtSigningKey,
+		resultChannels: resultChannels,
+	}
+}
+
 func (d *WorkerDispatcher) WithSecretDecryptor(dec SecretDecryptor) *WorkerDispatcher {
 	d.secretDecryptor = dec
 	return d
@@ -127,20 +144,6 @@ func (r *ResultChannelRegistry) TryRegister(runID, projectID, workerID, assignme
 	}
 	r.byWorker[key][runID] = struct{}{}
 	return ch, true
-}
-
-// removeLocked drops the run's channel and its index entry. Caller holds r.mu.
-func (r *ResultChannelRegistry) removeLocked(runID string) {
-	entry, ok := r.channels[runID]
-	if !ok {
-		return
-	}
-	delete(r.channels, runID)
-	key := workerRegistryKey(entry.projectID, entry.workerID)
-	delete(r.byWorker[key], runID)
-	if len(r.byWorker[key]) == 0 {
-		delete(r.byWorker, key)
-	}
 }
 
 // DeregisterAssignment removes the channel for runID only when it still belongs
@@ -223,6 +226,20 @@ func (r *ResultChannelRegistry) SendAfterHandoff(
 	}
 }
 
+// removeLocked drops the run's channel and its index entry. Caller holds r.mu.
+func (r *ResultChannelRegistry) removeLocked(runID string) {
+	entry, ok := r.channels[runID]
+	if !ok {
+		return
+	}
+	delete(r.channels, runID)
+	key := workerRegistryKey(entry.projectID, entry.workerID)
+	delete(r.byWorker[key], runID)
+	if len(r.byWorker[key]) == 0 {
+		delete(r.byWorker, key)
+	}
+}
+
 func (r *ResultChannelRegistry) lockForRun(runID string) *sync.Mutex {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(runID))
@@ -247,23 +264,6 @@ func (e resultChannelEntry) matches(projectID, workerID string, result *workerv1
 var ErrNoWorkerAvailable = ErrNoWorkerForQueue
 
 const invalidWorkerOutputError = "worker returned invalid output_json"
-
-// NewWorkerDispatcher creates a WorkerDispatcher. The resultChannels registry
-// must be shared with the workerService so TaskResult messages received on the
-// stream are routed to the waiting WorkerDispatch call.
-func NewWorkerDispatcher(
-	registry *ConnectionRegistry,
-	queries *store.Queries,
-	jwtSigningKey string,
-	resultChannels *ResultChannelRegistry,
-) *WorkerDispatcher {
-	return &WorkerDispatcher{
-		registry:       registry,
-		queries:        queries,
-		jwtSigningKey:  jwtSigningKey,
-		resultChannels: resultChannels,
-	}
-}
 
 // WorkerDispatch assigns a run to the least-loaded active worker for the
 // run's queue and project. It:
@@ -494,21 +494,6 @@ func (t *dispatchTrace) finish(err error) {
 	logger.Debug("worker dispatch trace", args...)
 }
 
-func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, taskID, runID string) {
-	if d.queries == nil || taskID == "" {
-		return
-	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := d.queries.UpdateWorkerTaskStatus(cleanupCtx, taskID, domain.WorkerTaskStatusFailed); err != nil {
-		slog.Warn("worker dispatch: mark aborted task failed",
-			"task_id", taskID,
-			"run_id", runID,
-			"error", err,
-		)
-	}
-}
-
 // cancelTaskReason says why the server stopped waiting. The worker reads it, so
 // it is one of these fixed texts and never an error string.
 func cancelTaskReason(ctx context.Context) string {
@@ -527,6 +512,68 @@ const (
 	cancelReasonTimedOut    = "attempt timed out"
 	cancelReasonStopped     = "context cancelled"
 )
+
+// assignmentTimeoutSecs is how long the server waits for this attempt, in the whole seconds the
+// protocol carries: the workflow step's timeout or else the job's, cut short by what is left of
+// the run timeout. It is rounded up and is never zero.
+func assignmentTimeoutSecs(run *domain.JobRun, job *domain.Job, now time.Time) int32 {
+	timeout := time.Duration(cmp.Or(run.TimeoutSecsOverride, job.TimeoutSecs)) * time.Second
+	left := run.AttemptDeadline(now, timeout).Sub(now)
+	return int32(min(max(math.Ceil(left.Seconds()), 1), math.MaxInt32))
+}
+
+// taskResult is what the worker answered for one assignment. A success whose
+// output is not JSON is a failure.
+func taskResult(assignmentID string, r *workerv1.TaskResult) *workertask.Result {
+	if taskResultOutputInvalid(r.GetStatus(), r.GetOutputJson()) {
+		return &workertask.Result{AssignmentID: assignmentID, Status: "failed", Error: invalidWorkerOutputError}
+	}
+	return &workertask.Result{
+		AssignmentID: assignmentID,
+		Status:       r.GetStatus(),
+		Error:        r.GetErrorMessage(),
+		Output:       copyJSONBytes(r.GetOutputJson()),
+	}
+}
+
+func taskResultOutputInvalid(status string, output []byte) bool {
+	return taskResultStatusRequiresJSONOutput(status) && len(output) > 0 && !json.Valid(output)
+}
+
+func taskResultStatusRequiresJSONOutput(status string) bool {
+	switch status {
+	case "success", "completed":
+		return true
+	default:
+		return false
+	}
+}
+
+// CompleteWorkerTask closes the assignment of a result once the run holds it.
+func (d *WorkerDispatcher) CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error {
+	if result == nil || result.AssignmentID == "" || d.queries == nil {
+		return nil
+	}
+	if !isTerminalWorkerTaskCompletionStatus(status) {
+		return fmt.Errorf("worker dispatch: unsupported terminal worker task status %q", status)
+	}
+	return d.queries.UpdateWorkerTaskStatus(ctx, result.AssignmentID, status)
+}
+
+func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, taskID, runID string) {
+	if d.queries == nil || taskID == "" {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := d.queries.UpdateWorkerTaskStatus(cleanupCtx, taskID, domain.WorkerTaskStatusFailed); err != nil {
+		slog.Warn("worker dispatch: mark aborted task failed",
+			"task_id", taskID,
+			"run_id", runID,
+			"error", err,
+		)
+	}
+}
 
 // sendCancel queues a CancelTask message for the worker. It tries without
 // waiting first, then waits up to the cancel enqueue timeout for room in a full
@@ -573,15 +620,6 @@ func (d *WorkerDispatcher) withdrawCall(ctx context.Context, run *domain.JobRun)
 	if err != nil {
 		slog.Warn("worker dispatch: failed to withdraw a call that was not sent", "run_id", run.ID, "error", err)
 	}
-}
-
-// assignmentTimeoutSecs is how long the server waits for this attempt, in the whole seconds the
-// protocol carries: the workflow step's timeout or else the job's, cut short by what is left of
-// the run timeout. It is rounded up and is never zero.
-func assignmentTimeoutSecs(run *domain.JobRun, job *domain.Job, now time.Time) int32 {
-	timeout := time.Duration(cmp.Or(run.TimeoutSecsOverride, job.TimeoutSecs)) * time.Second
-	left := run.AttemptDeadline(now, timeout).Sub(now)
-	return int32(min(max(math.Ceil(left.Seconds()), 1), math.MaxInt32))
 }
 
 // buildAssignment constructs a TaskAssignment for the given run and job,
@@ -633,44 +671,6 @@ func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, 
 	}
 
 	return a, nil
-}
-
-// taskResult is what the worker answered for one assignment. A success whose
-// output is not JSON is a failure.
-func taskResult(assignmentID string, r *workerv1.TaskResult) *workertask.Result {
-	if taskResultOutputInvalid(r.GetStatus(), r.GetOutputJson()) {
-		return &workertask.Result{AssignmentID: assignmentID, Status: "failed", Error: invalidWorkerOutputError}
-	}
-	return &workertask.Result{
-		AssignmentID: assignmentID,
-		Status:       r.GetStatus(),
-		Error:        r.GetErrorMessage(),
-		Output:       copyJSONBytes(r.GetOutputJson()),
-	}
-}
-
-func taskResultOutputInvalid(status string, output []byte) bool {
-	return taskResultStatusRequiresJSONOutput(status) && len(output) > 0 && !json.Valid(output)
-}
-
-func taskResultStatusRequiresJSONOutput(status string) bool {
-	switch status {
-	case "success", "completed":
-		return true
-	default:
-		return false
-	}
-}
-
-// CompleteWorkerTask closes the assignment of a result once the run holds it.
-func (d *WorkerDispatcher) CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error {
-	if result == nil || result.AssignmentID == "" || d.queries == nil {
-		return nil
-	}
-	if !isTerminalWorkerTaskCompletionStatus(status) {
-		return fmt.Errorf("worker dispatch: unsupported terminal worker task status %q", status)
-	}
-	return d.queries.UpdateWorkerTaskStatus(ctx, result.AssignmentID, status)
 }
 
 func isTerminalWorkerTaskCompletionStatus(status domain.WorkerTaskStatus) bool {

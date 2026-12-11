@@ -227,60 +227,6 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	return nil
 }
 
-// addLocked puts a registration into the registry and its indexes. Caller holds
-// r.mu.
-func (r *ConnectionRegistry) addLocked(key string, w *ConnectedWorker) {
-	r.workers[key] = w
-	r.byToken[w.regToken] = w
-	r.projectStreams[w.ProjectID]++
-	if w.APIKeyID != "" {
-		r.byAPIKey[w.APIKeyID] = append(r.byAPIKey[w.APIKeyID], w)
-	}
-	for _, queue := range w.Queues {
-		pq := projectQueue{projectID: w.ProjectID, queue: queue}
-		if r.byQueue[pq] == nil {
-			r.byQueue[pq] = make(map[*ConnectedWorker]struct{})
-		}
-		r.byQueue[pq][w] = struct{}{}
-	}
-	r.addReadyLocked(w)
-}
-
-// removeLocked takes a registration out of the registry and its indexes. Caller
-// holds r.mu.
-func (r *ConnectionRegistry) removeLocked(w *ConnectedWorker) {
-	r.removeReadyLocked(w)
-	delete(r.workers, workerRegistryKey(w.ProjectID, w.WorkerID))
-	delete(r.byToken, w.regToken)
-	r.projectStreams[w.ProjectID]--
-	if r.projectStreams[w.ProjectID] <= 0 {
-		delete(r.projectStreams, w.ProjectID)
-	}
-	if w.APIKeyID != "" {
-		list := slices.DeleteFunc(r.byAPIKey[w.APIKeyID], func(entry *ConnectedWorker) bool { return entry == w })
-		if len(list) == 0 {
-			delete(r.byAPIKey, w.APIKeyID)
-		} else {
-			r.byAPIKey[w.APIKeyID] = list
-		}
-	}
-	for _, queue := range w.Queues {
-		pq := projectQueue{projectID: w.ProjectID, queue: queue}
-		delete(r.byQueue[pq], w)
-		if len(r.byQueue[pq]) == 0 {
-			delete(r.byQueue, pq)
-		}
-	}
-}
-
-func (r *ConnectionRegistry) projectStreamQuotaReachedLocked(projectID string, pending int) bool {
-	return r.maxStreamsPerProject > 0 && r.projectStreams[projectID]+pending >= r.maxStreamsPerProject
-}
-
-func (r *ConnectionRegistry) apiKeyStreamQuotaReachedLocked(apiKeyID string, pending int) bool {
-	return apiKeyID != "" && r.maxStreamsPerAPIKey > 0 && len(r.byAPIKey[apiKeyID])+pending >= r.maxStreamsPerAPIKey
-}
-
 // Deregister removes a worker from the registry and its indexes, but only if
 // the stored entry's token matches the supplied token.
 // This prevents a stale stream's deferred cleanup from evicting a live
@@ -335,42 +281,6 @@ func (r *ConnectionRegistry) AbortStream(projectID, workerID string, err error) 
 	return true
 }
 
-// abortRegistration is AbortStream for one registration: a stream that has
-// since reconnected is left alone.
-func (r *ConnectionRegistry) abortRegistration(projectID, workerID string, token uint64, err error) {
-	r.mu.RLock()
-	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
-	current := ok && w.regToken == token //nolint:nilaway // guarded by ok from the lookup above
-	r.mu.RUnlock()
-	if current {
-		r.AbortStream(projectID, workerID, err)
-	}
-}
-
-// runsOf returns the runs of the worker's live registration, or nil when the
-// worker is not registered on this replica.
-func (r *ConnectionRegistry) runsOf(projectID, workerID string) *streamRuns {
-	if r == nil {
-		return nil
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if w, ok := r.workers[workerRegistryKey(projectID, workerID)]; ok {
-		return w.runs
-	}
-	return nil
-}
-
-// recordHeartbeat notes in memory that the worker sent a heartbeat. The
-// liveness flush writes it.
-func (r *ConnectionRegistry) recordHeartbeat(projectID, workerID string, at time.Time) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if w, ok := r.workers[workerRegistryKey(projectID, workerID)]; ok {
-		w.live.heartbeatAt.Store(at.UnixNano())
-	}
-}
-
 // AbortSilentStreams ends every stream whose worker has sent nothing since
 // cutoff, and returns how many it ended. The stream's cleanup then marks the
 // worker offline and requeues its open calls, which are lost attempts that
@@ -422,33 +332,6 @@ type reservedStream struct {
 	sendCh   chan<- *workerv1.ServerMessage
 	handoff  *streamHandoff
 	runs     *streamRuns
-}
-
-// reserveStreamForQueue atomically picks the least-loaded active worker for the
-// queue and takes one of its slots, in one critical section, so N concurrent
-// dispatchers cannot all take the same last slot. The caller selects on
-// ctx.Done() when it sends on sendCh, and on any failure to deliver the work
-// calls IncrementProjectSlots to give the slot back.
-func (r *ConnectionRegistry) reserveStreamForQueue(projectID, queue, environmentID string) (reservedStream, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	best := r.pickLocked(projectID, queue, environmentID)
-	if best == nil {
-		return reservedStream{}, false
-	}
-	r.changeLocked(best, func() { best.SlotsAvailable-- })
-	return reservedStream{workerID: best.WorkerID, sendCh: best.SendCh, handoff: best.handoff, runs: best.runs}, true
-}
-
-// pickLocked returns the least-loaded active worker for the queue, or nil if
-// none qualify. Caller must hold r.mu (read or write).
-func (r *ConnectionRegistry) pickLocked(projectID, queue, environmentID string) *ConnectedWorker {
-	index := r.ready[projectQueue{projectID: projectID, queue: queue}]
-	if index == nil {
-		return nil
-	}
-	return index.leastLoaded(environmentID)
 }
 
 // readyWorkers is the workers of one project queue that are active and have a free slot.
@@ -507,38 +390,6 @@ func (x *readyWorkers) leastLoaded(environmentID string) *ConnectedWorker {
 		}
 	}
 	return nil
-}
-
-func (r *ConnectionRegistry) addReadyLocked(w *ConnectedWorker) {
-	for _, queue := range w.Queues {
-		pq := projectQueue{projectID: w.ProjectID, queue: queue}
-		if r.ready[pq] == nil {
-			r.ready[pq] = &readyWorkers{}
-		}
-		r.ready[pq].add(w)
-	}
-}
-
-func (r *ConnectionRegistry) removeReadyLocked(w *ConnectedWorker) {
-	for _, queue := range w.Queues {
-		pq := projectQueue{projectID: w.ProjectID, queue: queue}
-		index := r.ready[pq]
-		if index == nil {
-			continue
-		}
-		index.remove(w)
-		if index.empty() {
-			delete(r.ready, pq)
-		}
-	}
-}
-
-// changeLocked applies a change to the slots or status of a registered worker and keeps the
-// ready index in step with it. Caller holds r.mu for writing.
-func (r *ConnectionRegistry) changeLocked(w *ConnectedWorker, change func()) {
-	r.removeReadyLocked(w)
-	change()
-	r.addReadyLocked(w)
 }
 
 // IncrementProjectSlots increases a worker's available slots by one (called
@@ -606,4 +457,153 @@ func (r *ConnectionRegistry) SnapshotWorkerQueueAvailability() domain.WorkerQueu
 		Queues:         out,
 		SlotsAvailable: slotsAvailable,
 	}
+}
+
+// addLocked puts a registration into the registry and its indexes. Caller holds
+// r.mu.
+func (r *ConnectionRegistry) addLocked(key string, w *ConnectedWorker) {
+	r.workers[key] = w
+	r.byToken[w.regToken] = w
+	r.projectStreams[w.ProjectID]++
+	if w.APIKeyID != "" {
+		r.byAPIKey[w.APIKeyID] = append(r.byAPIKey[w.APIKeyID], w)
+	}
+	for _, queue := range w.Queues {
+		pq := projectQueue{projectID: w.ProjectID, queue: queue}
+		if r.byQueue[pq] == nil {
+			r.byQueue[pq] = make(map[*ConnectedWorker]struct{})
+		}
+		r.byQueue[pq][w] = struct{}{}
+	}
+	r.addReadyLocked(w)
+}
+
+// removeLocked takes a registration out of the registry and its indexes. Caller
+// holds r.mu.
+func (r *ConnectionRegistry) removeLocked(w *ConnectedWorker) {
+	r.removeReadyLocked(w)
+	delete(r.workers, workerRegistryKey(w.ProjectID, w.WorkerID))
+	delete(r.byToken, w.regToken)
+	r.projectStreams[w.ProjectID]--
+	if r.projectStreams[w.ProjectID] <= 0 {
+		delete(r.projectStreams, w.ProjectID)
+	}
+	if w.APIKeyID != "" {
+		list := slices.DeleteFunc(r.byAPIKey[w.APIKeyID], func(entry *ConnectedWorker) bool { return entry == w })
+		if len(list) == 0 {
+			delete(r.byAPIKey, w.APIKeyID)
+		} else {
+			r.byAPIKey[w.APIKeyID] = list
+		}
+	}
+	for _, queue := range w.Queues {
+		pq := projectQueue{projectID: w.ProjectID, queue: queue}
+		delete(r.byQueue[pq], w)
+		if len(r.byQueue[pq]) == 0 {
+			delete(r.byQueue, pq)
+		}
+	}
+}
+
+func (r *ConnectionRegistry) projectStreamQuotaReachedLocked(projectID string, pending int) bool {
+	return r.maxStreamsPerProject > 0 && r.projectStreams[projectID]+pending >= r.maxStreamsPerProject
+}
+
+func (r *ConnectionRegistry) apiKeyStreamQuotaReachedLocked(apiKeyID string, pending int) bool {
+	return apiKeyID != "" && r.maxStreamsPerAPIKey > 0 && len(r.byAPIKey[apiKeyID])+pending >= r.maxStreamsPerAPIKey
+}
+
+// abortRegistration is AbortStream for one registration: a stream that has
+// since reconnected is left alone.
+func (r *ConnectionRegistry) abortRegistration(projectID, workerID string, token uint64, err error) {
+	r.mu.RLock()
+	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
+	current := ok && w.regToken == token //nolint:nilaway // guarded by ok from the lookup above
+	r.mu.RUnlock()
+	if current {
+		r.AbortStream(projectID, workerID, err)
+	}
+}
+
+// runsOf returns the runs of the worker's live registration, or nil when the
+// worker is not registered on this replica.
+func (r *ConnectionRegistry) runsOf(projectID, workerID string) *streamRuns {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if w, ok := r.workers[workerRegistryKey(projectID, workerID)]; ok {
+		return w.runs
+	}
+	return nil
+}
+
+// recordHeartbeat notes in memory that the worker sent a heartbeat. The
+// liveness flush writes it.
+func (r *ConnectionRegistry) recordHeartbeat(projectID, workerID string, at time.Time) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if w, ok := r.workers[workerRegistryKey(projectID, workerID)]; ok {
+		w.live.heartbeatAt.Store(at.UnixNano())
+	}
+}
+
+// reserveStreamForQueue atomically picks the least-loaded active worker for the
+// queue and takes one of its slots, in one critical section, so N concurrent
+// dispatchers cannot all take the same last slot. The caller selects on
+// ctx.Done() when it sends on sendCh, and on any failure to deliver the work
+// calls IncrementProjectSlots to give the slot back.
+func (r *ConnectionRegistry) reserveStreamForQueue(projectID, queue, environmentID string) (reservedStream, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	best := r.pickLocked(projectID, queue, environmentID)
+	if best == nil {
+		return reservedStream{}, false
+	}
+	r.changeLocked(best, func() { best.SlotsAvailable-- })
+	return reservedStream{workerID: best.WorkerID, sendCh: best.SendCh, handoff: best.handoff, runs: best.runs}, true
+}
+
+// pickLocked returns the least-loaded active worker for the queue, or nil if
+// none qualify. Caller must hold r.mu (read or write).
+func (r *ConnectionRegistry) pickLocked(projectID, queue, environmentID string) *ConnectedWorker {
+	index := r.ready[projectQueue{projectID: projectID, queue: queue}]
+	if index == nil {
+		return nil
+	}
+	return index.leastLoaded(environmentID)
+}
+
+func (r *ConnectionRegistry) addReadyLocked(w *ConnectedWorker) {
+	for _, queue := range w.Queues {
+		pq := projectQueue{projectID: w.ProjectID, queue: queue}
+		if r.ready[pq] == nil {
+			r.ready[pq] = &readyWorkers{}
+		}
+		r.ready[pq].add(w)
+	}
+}
+
+func (r *ConnectionRegistry) removeReadyLocked(w *ConnectedWorker) {
+	for _, queue := range w.Queues {
+		pq := projectQueue{projectID: w.ProjectID, queue: queue}
+		index := r.ready[pq]
+		if index == nil {
+			continue
+		}
+		index.remove(w)
+		if index.empty() {
+			delete(r.ready, pq)
+		}
+	}
+}
+
+// changeLocked applies a change to the slots or status of a registered worker and keeps the
+// ready index in step with it. Caller holds r.mu for writing.
+func (r *ConnectionRegistry) changeLocked(w *ConnectedWorker, change func()) {
+	r.removeReadyLocked(w)
+	change()
+	r.addReadyLocked(w)
 }
