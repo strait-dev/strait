@@ -127,11 +127,11 @@ func listPackages(t *testing.T) []listedPackage {
 	decoder := json.NewDecoder(bytes.NewReader(out))
 	for {
 		var p listedPackage
-		if err := decoder.Decode(&p); errors.Is(err, io.EOF) {
+		err := decoder.Decode(&p) //nolint:musttag // go list -json writes the Go field names
+		if errors.Is(err, io.EOF) {
 			return packages
-		} else {
-			require.NoError(t, err)
 		}
+		require.NoError(t, err)
 		packages = append(packages, p)
 	}
 }
