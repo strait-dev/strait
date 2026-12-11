@@ -183,8 +183,12 @@ func dependentsByRef(steps []domain.WorkflowStep) map[string][]string {
 // descendants lists every ref downstream of ref, nearest first.
 func descendants(dependents map[string][]string, ref string) []string {
 	queue := slices.Clone(dependents[ref])
-	seen := make(map[string]struct{}, len(queue))
-	var refs []string
+	if len(queue) == 0 {
+		return nil
+	}
+	size := max(len(queue), len(dependents))
+	seen := make(map[string]struct{}, size)
+	refs := make([]string, 0, size)
 	for head := 0; head < len(queue); head++ {
 		next := queue[head]
 		if _, ok := seen[next]; ok {
