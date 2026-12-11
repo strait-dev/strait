@@ -59,6 +59,17 @@ func newSSRFSweepServer(t *testing.T, mutate func(*config.Config)) (*Server, *se
 	return srv, st
 }
 
+// ssrfSweepServe serves req with a one second deadline. A route that calls the
+// URL it accepted would otherwise wait for its client timeout on an address
+// nothing answers.
+func ssrfSweepServe(srv *Server, req *http.Request) *httptest.ResponseRecorder {
+	ctx, cancel := context.WithTimeout(req.Context(), time.Second)
+	defer cancel()
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req.WithContext(ctx))
+	return w
+}
+
 // ssrfSweepRefused asserts the request was refused for its URL and changed
 // nothing.
 func ssrfSweepRefused(t *testing.T, what string, st *secSweepStore, start int, w *httptest.ResponseRecorder) {
@@ -95,15 +106,11 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 				path, _ := secSweepPath(rt.Route)
 				for _, attack := range ssrfSweepUnsafeURLs {
 					start := st.callCount()
-					w := httptest.NewRecorder()
-					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-					srv.ServeHTTP(w, secSweepRequest(rt.Method, path, secSweepCaller, bodies.forcedBody(rt.Method, rt.Route, field, attack.url)).WithContext(ctx))
-					cancel()
+					w := ssrfSweepServe(srv, secSweepRequest(rt.Method, path, secSweepCaller, bodies.forcedBody(rt.Method, rt.Route, field, attack.url)))
 					ssrfSweepRefused(t, name+" with "+attack.name, st, start, w)
 				}
 
-				w := httptest.NewRecorder()
-				srv.ServeHTTP(w, secSweepRequest(rt.Method, path, secSweepCaller, bodies.forcedBody(rt.Method, rt.Route, field, ssrfSweepSafeURL)))
+				w := ssrfSweepServe(srv, secSweepRequest(rt.Method, path, secSweepCaller, bodies.forcedBody(rt.Method, rt.Route, field, ssrfSweepSafeURL)))
 				for _, marker := range []string{"ssrf", "private or internal", "url rejected", "must not point"} {
 					assert.NotContains(t, strings.ToLower(w.Body.String()), marker, "%s refused a public URL for its URL", name)
 				}

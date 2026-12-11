@@ -51,8 +51,7 @@ func TestSEC091_URLFieldsRefuseMetadataWithPrivateEndpointsAllowed(t *testing.T)
 					ssrfSweepRefused(t, name+" with "+attack.name, st, start, w)
 				}
 
-				w := httptest.NewRecorder()
-				srv.ServeHTTP(w, secSweepRequest(rt.Method, path, secSweepCaller, bodies.forcedBody(rt.Method, rt.Route, field, "https://10.0.0.5/hook")))
+				w := ssrfSweepServe(srv, secSweepRequest(rt.Method, path, secSweepCaller, bodies.forcedBody(rt.Method, rt.Route, field, "https://10.0.0.5/hook")))
 				for _, marker := range []string{"ssrf", "private or internal", "url rejected", "must not point"} {
 					assert.NotContains(t, strings.ToLower(w.Body.String()), marker, "%s refused a private URL with the switch on", name)
 				}

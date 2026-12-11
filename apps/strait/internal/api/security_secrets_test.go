@@ -314,6 +314,9 @@ func TestSecurityErrorBodies(t *testing.T) {
 	}
 
 	t.Run("SEC-043 a store error is not echoed in a 500 response", func(t *testing.T) {
+		// The failing store also fails the audit appends, which Close would
+		// otherwise retry until its drain budget runs out.
+		withShortRetries(t)
 		_, failures := run(t, func(st *secSweepStore) {
 			st.failWith = errors.New("pq: " + canary + " at /app/internal/store/jobs.go:88")
 		})

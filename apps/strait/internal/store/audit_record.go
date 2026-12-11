@@ -46,14 +46,16 @@ const (
 	recordKindAuditEvent = "audit_event"
 	// recordSubjectRun marks the subject whose id fills run_id.
 	recordSubjectRun = "run"
-	// recordHeadLockTimeout bounds the wait for a chain's head when the session
-	// sets no lock_timeout of its own.
-	recordHeadLockTimeout = "20s"
 
 	recordCanonicalPrefix  = "record:v1"
 	recordSignaturePrefix  = "record-signature:v1"
 	recordCheckpointPrefix = "record-checkpoint:v1"
 )
+
+// recordHeadLockTimeout bounds the wait for a chain's head when the session
+// sets no lock_timeout of its own. A variable so a test that runs into the
+// bound need not wait for it.
+var recordHeadLockTimeout = "20s"
 
 // RecordAppended is the payload of a RecordAppendedTopic event: the entries one
 // append added to the event's chain, as an inclusive range of seq.

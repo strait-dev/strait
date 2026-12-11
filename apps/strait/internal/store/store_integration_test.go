@@ -10029,9 +10029,12 @@ func TestRunWithAdvisoryLockReleasesAfterPanic(t *testing.T) {
 		})
 	}()
 
-	acquiredAfterPanic, err := q.TryAdvisoryLock(ctx, lockID)
-	require.NoError(t, err)
-	require.True(t, acquiredAfterPanic)
+	// The panic closes the lock's session, and the server frees the lock once the
+	// backend behind it has exited, which is after the close returns.
+	require.Eventually(t, func() bool {
+		acquired, err := q.TryAdvisoryLock(ctx, lockID)
+		return err == nil && acquired
+	}, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)

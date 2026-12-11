@@ -21,10 +21,9 @@ func TestHandleTestWebhook_TargetUnreachable_EVT147(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 	srv.config.AllowPrivateEndpoints = true
 
-	// 192.0.2.1 is RFC 5737 TEST-NET-1, guaranteed unreachable. The SSRF
-	// guard is bypassed above so the HTTP client attempts the connection
-	// and fails naturally, producing success:false.
-	body, _ := json.Marshal(map[string]string{"url": "https://192.0.2.1:443/webhook"})
+	// Nothing listens on port 1, so the connection is refused at once. An
+	// address that never answers would hold the test for the client timeout.
+	body, _ := json.Marshal(map[string]string{"url": "https://127.0.0.1:1/webhook"})
 	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/test", strings.NewReader(string(body)))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

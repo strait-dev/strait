@@ -318,7 +318,11 @@ func TestDB043ChainAppendsSerializeOnTheHeadLock(t *testing.T) {
 		<-holding
 
 		// This pool sets no lock_timeout, so the append bounds its own wait and
-		// gives up with a typed error.
+		// gives up with a typed error. The product bound is shortened here, after
+		// checking what it is.
+		bound := store.SetRecordHeadLockTimeoutForTest("500ms")
+		t.Cleanup(func() { store.SetRecordHeadLockTimeoutForTest(bound) })
+		require.Equal(t, "20s", bound)
 		started := time.Now()
 		appendErr := q.AppendAuditEvents(ctx, newEvent(project, 2))
 		elapsed := time.Since(started)

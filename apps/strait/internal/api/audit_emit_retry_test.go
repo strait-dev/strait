@@ -98,6 +98,15 @@ func withShortRetries(t *testing.T) {
 	})
 }
 
+// withShortDrainBudget lets a test that runs out Close's drain budget do so
+// quickly. Only for tests that do not run in parallel.
+func withShortDrainBudget(t *testing.T) {
+	t.Helper()
+	orig := auditAsyncShutdownTimeout
+	auditAsyncShutdownTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { auditAsyncShutdownTimeout = orig })
+}
+
 // TestDrainer_RetriesTransientErrors: store fails twice then succeeds.
 // Expectation: event is written exactly once, no deadletter writes.
 func TestDrainer_RetriesTransientErrors(t *testing.T) {

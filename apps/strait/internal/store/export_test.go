@@ -22,3 +22,11 @@ func RefuseNestedLeaderLockQuietly(t interface{ Cleanup(func()) }) {
 	panicOnNestedLeaderLock = func() bool { return false }
 	t.Cleanup(func() { panicOnNestedLeaderLock = was })
 }
+
+// SetRecordHeadLockTimeoutForTest replaces the bound on the wait for a chain
+// head and returns the one it replaced. Only for tests that do not run in
+// parallel. Test-only.
+func SetRecordHeadLockTimeoutForTest(bound string) (previous string) {
+	previous, recordHeadLockTimeout = recordHeadLockTimeout, bound
+	return previous
+}

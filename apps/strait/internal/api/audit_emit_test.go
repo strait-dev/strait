@@ -228,15 +228,15 @@ func TestEmitAuditEventAsync_StopsAcceptingAfterClose(t *testing.T) {
 
 // TestShutdown_CancelsInFlightDBWrites verifies that a pending DB write that
 // would otherwise block for 10s (the per-event timeout) is short-circuited
-// by stopAuditAsyncDrain's drainCancel call, so total shutdown stays within
-// the auditAsyncShutdownTimeout (5s) plus a small grace window.
+// by stopAuditAsyncDrain's drainCancel call, so Close returns without waiting
+// for that timeout.
 func TestShutdown_CancelsInFlightDBWrites(t *testing.T) {
 	withShortRetries(t)
+	withShortDrainBudget(t)
 
 	// Slow store: blocks on DB writes until the per-call ctx is cancelled.
 	// Without context propagation through stopAuditAsyncDrain, this would
-	// block for the full 10s per-event timeout — well beyond the 5s
-	// shutdown budget.
+	// block for the full 10s per-event timeout.
 	storeReady := make(chan struct{})
 	var firstCallOnce sync.Once
 	ms := &APIStoreMock{
@@ -268,11 +268,6 @@ func TestShutdown_CancelsInFlightDBWrites(t *testing.T) {
 	require.LessOrEqual(t, elapsed,
 		6*time.
 			Second)
-
-	// Budget: shutdown timeout (5s) + brief cancellation grace (500ms).
-	// Without context propagation we would see ~10s per the per-event
-	// timeout. A multi-attempt retry sequence with short delays could
-	// also push past 5s without proper cancellation.
 }
 
 // TestStartAuditAsyncDrain_PopulatesDrainCtx verifies the new drain

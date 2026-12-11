@@ -73,11 +73,10 @@ func TestJobCache_ExpiresAfterTTL(t *testing.T) {
 			"job-ttl",
 			job))
 
-	time.Sleep(3 * time.Second)
-
-	_, err := jobCache.Get(ctx, "job-ttl")
-	require.Error(t,
-		err)
+	require.Eventually(t, func() bool {
+		_, err := jobCache.Get(ctx, "job-ttl")
+		return err != nil
+	}, 10*time.Second, 20*time.Millisecond, "the entry never expired")
 }
 
 func TestJobCache_OverwriteUpdatesValue(t *testing.T) {
@@ -814,11 +813,11 @@ func TestJobCache_ResolveJobForRun_CacheExpiry(t *testing.T) {
 	_, _ = e.resolveJobForRun(ctx, run)
 	require.EqualValues(t, 1, dbCalls.Load())
 
-	time.Sleep(3 * time.Second)
-
 	// After TTL: cache miss, hits DB again.
-	_, _ = e.resolveJobForRun(ctx, run)
-	require.EqualValues(t, 2, dbCalls.Load())
+	require.Eventually(t, func() bool {
+		_, _ = e.resolveJobForRun(ctx, run)
+		return dbCalls.Load() == 2
+	}, 10*time.Second, 20*time.Millisecond, "the entry never expired")
 }
 
 func TestResolveJob_CacheHit(t *testing.T) {
@@ -921,9 +920,10 @@ func TestResolveJob_CacheExpiry(t *testing.T) {
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	_, _ = exec.resolveJobForRun(context.Background(), run)
-	time.Sleep(3 * time.Second)
-	_, _ = exec.resolveJobForRun(context.Background(), run)
-	assert.EqualValues(t, 2, getJobCalls.Load())
+	assert.Eventually(t, func() bool {
+		_, _ = exec.resolveJobForRun(context.Background(), run)
+		return getJobCalls.Load() == 2
+	}, 10*time.Second, 20*time.Millisecond, "the entry never expired")
 }
 
 func TestResolveJob_CacheDisabledWhenTTLZero(t *testing.T) {

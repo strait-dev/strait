@@ -48,8 +48,9 @@ const auditAsyncLinger = 20 * time.Millisecond
 const auditAsyncLingerBelow = 64
 
 // auditAsyncShutdownTimeout bounds how long Close() waits for the drainer
-// to flush pending events before abandoning them.
-const auditAsyncShutdownTimeout = 5 * time.Second
+// to flush pending events before abandoning them. A variable so tests that
+// run the budget out need not wait for it.
+var auditAsyncShutdownTimeout = 5 * time.Second
 
 // auditRetryDelays is the in-memory retry schedule for transient
 // append failures. The total budget is ~1.25 seconds per event,

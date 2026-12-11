@@ -771,12 +771,15 @@ func TestTimeoutHandlingWithSlowServer_EVT102(t *testing.T) {
 	st := mustStore(t)
 	mustClean(t, ctx)
 
+	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Sleep longer than the webhook timeout to force a context deadline exceeded.
-		time.Sleep(10 * time.Second)
+		// Answer only when the test is over, so the delivery runs into the
+		// webhook timeout.
+		<-release
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
+	defer close(release)
 
 	now := time.Now()
 	d := &domain.WebhookDelivery{

@@ -99,7 +99,7 @@ func TestEmitAuditEventAsync_NilChannelFallsBackSync(t *testing.T) {
 // leak. With the fix, parent.Done() unblocks the sleep immediately.
 func TestRetryInterruptedByShutdown(t *testing.T) {
 	// Override retry delays to something large enough that the retry sleep
-	// would outlast both the 5s shutdown timeout and the 500ms cancel grace
+	// would outlast both the shutdown budget and the 500ms cancel grace
 	// window if it were uninterruptible.
 	orig := auditRetryDelays
 	auditRetryDelays = []time.Duration{
@@ -108,6 +108,7 @@ func TestRetryInterruptedByShutdown(t *testing.T) {
 		10 * time.Second,
 	}
 	t.Cleanup(func() { auditRetryDelays = orig })
+	withShortDrainBudget(t)
 
 	// Store always fails on the first attempt so the drainer enters the retry
 	// sleep. On subsequent calls (from the deadletter path) it succeeds so the
@@ -144,10 +145,9 @@ func TestRetryInterruptedByShutdown(t *testing.T) {
 		require.Fail(t, "store call did not start within 2s")
 	}
 
-	// Close: shutdown timeout (5s) + drainCancel + 500ms grace window.
-	// Without the fix, the 10s retry sleep would cause the goroutine to
-	// outlast the grace window. With the fix, the select on parent.Done()
-	// wakes immediately, and Close returns within the 5.5s total budget.
+	// Close: drain budget, then drainCancel and a grace window, then a wait for
+	// the drainer to exit. A retry sleep that ignored drainCancel would hold
+	// Close for the 10s delays.
 	start := time.Now()
 	srv.Close()
 	elapsed := time.Since(start)
@@ -155,10 +155,4 @@ func TestRetryInterruptedByShutdown(t *testing.T) {
 		elapsed, 6*
 			time.Second,
 	)
-
-	// Budget: 5s timeout + 500ms grace + small scheduling slack.
-	// If the sleep were NOT interrupted, Close would return after 5.5s but
-	// the drainer goroutine would still be alive sleeping for 10s — that
-	// goroutine leak is the primary hazard fixed here. We assert timing to
-	// confirm Close does not block beyond the expected budget.
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sourcegraph/conc/pool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -117,10 +118,10 @@ func countingAppRolePool(tb testing.TB, db *testutil.TestDB, counter *statementC
 		_, err := conn.Exec(ctx, "SET ROLE strait_app")
 		return err
 	}
-	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	conns, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	require.NoError(tb, err)
-	tb.Cleanup(pool.Close)
-	return platformDefaultPool{store.NewScopedPool(pool, pool, false)}
+	tb.Cleanup(conns.Close)
+	return platformDefaultPool{store.NewScopedPool(conns, conns, false)}
 }
 
 // A send resumes its waits in transitions of a fixed number of round trips each, so its round
@@ -153,8 +154,8 @@ func newFanoutHarness(t *testing.T) *fanoutHarness {
 	require.NoError(t, db.CleanTables(ctx))
 
 	statements := &statementCounter{}
-	pool := countingAppRolePool(t, db, statements)
-	q := store.NewWithContextRouting(pool)
+	requests := countingAppRolePool(t, db, statements)
+	q := store.NewWithContextRouting(requests)
 	bucket := queue.NewBackpressure(db.Pool, queue.BackpressureConfig{
 		DefaultMaxTokens:    1000,
 		DefaultRefillPerSec: 500,
@@ -177,7 +178,7 @@ func newFanoutHarness(t *testing.T) *fanoutHarness {
 			JWTSigningKey:       testJWTSigningKey,
 		},
 		Store:            q,
-		TxPool:           pool,
+		TxPool:           requests,
 		Queue:            runQueue,
 		WorkflowEngine:   engine,
 		WorkflowCallback: callback,
@@ -230,14 +231,19 @@ func (h *fanoutHarness) newShape(t *testing.T, projectID string, job *domain.Job
 }
 
 // park triggers n workflow runs of the shape, each waiting on its own key under the batch prefix.
+// The runs are independent, so they are started side by side.
 func (h *fanoutHarness) park(t *testing.T, sh fanoutShape, batch string, n int) {
 	t.Helper()
+	starters := pool.New().WithContext(context.Background()).WithMaxGoroutines(8).WithFirstError()
 	for i := range n {
 		payload, err := json.Marshal(map[string]any{"run": fmt.Sprintf("%s-%06d", batch, i)})
 		require.NoError(t, err)
-		_, err = h.engine.TriggerWorkflow(context.Background(), sh.wf.ID, sh.projectID, payload, "test", nil, nil)
-		require.NoError(t, err)
+		starters.Go(func(ctx context.Context) error {
+			_, err := h.engine.TriggerWorkflow(ctx, sh.wf.ID, sh.projectID, payload, "test", nil, nil)
+			return err
+		})
 	}
+	require.NoError(t, starters.Wait())
 }
 
 func (h *fanoutHarness) count(t *testing.T, query string, args ...any) int {

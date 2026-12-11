@@ -169,10 +169,10 @@ func TestQuotaCache_TTLExpiry(t *testing.T) {
 	_, _ = c.Get(ctx, "p1")
 	require.EqualValues(t, 1, calls.Load())
 
-	time.Sleep(3 * time.Second)
-
-	_, _ = c.Get(ctx, "p1")
-	require.EqualValues(t, 2, calls.Load())
+	require.Eventually(t, func() bool {
+		_, _ = c.Get(ctx, "p1")
+		return calls.Load() == 2
+	}, 10*time.Second, 20*time.Millisecond, "the entry never expired")
 }
 
 func TestQuotaCache_PropagatesError(t *testing.T) {

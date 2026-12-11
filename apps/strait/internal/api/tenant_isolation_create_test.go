@@ -760,8 +760,9 @@ func TestTestWebhook_ErrorSanitized(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	srv.config.AllowPrivateEndpoints = true
 
-	// Use an unreachable host that will cause a connection error.
-	body := `{"url":"https://192.0.2.1:1/hook"}`
+	// Nothing listens on port 1, so the connection fails at once with an error
+	// that names the address, which the response must not carry.
+	body := `{"url":"https://127.0.0.1:1/hook"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhooks/test", body, "proj-A"))
 	require.Equal(t, http.StatusOK,
