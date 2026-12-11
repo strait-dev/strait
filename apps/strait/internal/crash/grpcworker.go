@@ -38,10 +38,10 @@ func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
 			Name: fmt.Sprintf("gateway-%d", i+1),
 			Mode: ModeAll,
 			Env: map[string]string{
-				"GRPC_ENABLED":         "true",
+				"GRPC_ENABLED":         trueValue,
 				"GRPC_BIND_ADDR":       "127.0.0.1",
 				"GRPC_PORT":            strconv.Itoa(port),
-				"GRPC_ALLOW_PLAINTEXT": "true",
+				"GRPC_ALLOW_PLAINTEXT": trueValue,
 			},
 		})
 		addrs = append(addrs, fmt.Sprintf("127.0.0.1:%d", port))

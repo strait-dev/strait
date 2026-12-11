@@ -17,6 +17,9 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
+// statusError is the status label of a reaper operation that failed.
+const statusError = "error"
+
 // The background deletes: finished runs and inbound events past their project's
 // retention, expired
 // keys, old ready-event rows, buffered triggers long past their fire time,
@@ -230,7 +233,7 @@ func (r *Retention) record(ctx context.Context, job string, deleted int64, err e
 	}
 	status := "success"
 	if err != nil {
-		status = "error"
+		status = statusError
 	}
 	m.ReaperOperations.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("operation", job), attribute.String("status", status)))

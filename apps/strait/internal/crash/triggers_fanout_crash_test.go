@@ -58,7 +58,7 @@ func TestTriggersFanoutKilledBetweenTargets(t *testing.T) {
 	}
 	// The middle subscription is the second target in either listing order.
 	gate, err := s.HoldRelayAt(ctx, RelayPoint{
-		table: "runs", timing: "AFTER INSERT", level: "ROW",
+		table: "runs", timing: "AFTER INSERT", level: triggerRowLevel,
 		when: fmt.Sprintf("WHEN (NEW.definition_id = '%s')", uuid.MustParse(jobs[1])),
 	})
 	require.NoError(t, err)

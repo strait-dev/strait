@@ -94,7 +94,7 @@ func (d *DeliverySinks) record(sink string, hits ...SinkHit) {
 func (d *DeliverySinks) serveWebhook(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	now := time.Now()
-	if r.Header.Get("X-Strait-Batch") == "true" {
+	if r.Header.Get("X-Strait-Batch") == trueValue {
 		var items []struct {
 			DeliveryID string `json:"delivery_id"`
 		}

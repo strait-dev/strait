@@ -26,6 +26,12 @@ import (
 	"strait/internal/events"
 )
 
+// The level and timing of the database triggers that hold a relay point.
+const (
+	triggerRowLevel    = "ROW"
+	triggerAfterUpdate = "AFTER UPDATE"
+)
+
 // feedBufferSize holds every update of a test, so a slow reader drops none.
 const feedBufferSize = 20_000
 
@@ -217,7 +223,7 @@ type RelayPoint struct {
 // are not appended, no live update is published and nothing is committed.
 func RelayAfterDeliveryRows(runID string) RelayPoint {
 	return RelayPoint{
-		table: "notification_deliveries", timing: "AFTER INSERT", level: "ROW",
+		table: "notification_deliveries", timing: "AFTER INSERT", level: triggerRowLevel,
 		when: fmt.Sprintf("WHEN (NEW.payload->>'run_id' = '%s')", uuid.MustParse(runID)),
 	}
 }

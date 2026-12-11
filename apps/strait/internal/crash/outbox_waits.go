@@ -20,7 +20,7 @@ import (
 // AtApprovalDecision holds the commit of the transaction that approves a step.
 func AtApprovalDecision() RelayPoint {
 	return RelayPoint{
-		table: "workflow_step_approvals", timing: "AFTER UPDATE", level: "ROW",
+		table: "workflow_step_approvals", timing: triggerAfterUpdate, level: triggerRowLevel,
 		when: "WHEN (NEW.status = 'approved')", atCommit: true,
 	}
 }
@@ -29,7 +29,7 @@ func AtApprovalDecision() RelayPoint {
 // with an address to notify.
 func AtWaitCreation() RelayPoint {
 	return RelayPoint{
-		table: "event_triggers", timing: "AFTER INSERT", level: "ROW",
+		table: "event_triggers", timing: "AFTER INSERT", level: triggerRowLevel,
 		when: "WHEN (NEW.notify_url IS NOT NULL)", atCommit: true,
 	}
 }
@@ -38,7 +38,7 @@ func AtWaitCreation() RelayPoint {
 // status.
 func AtWaitClosing(status string) RelayPoint {
 	return RelayPoint{
-		table: "event_triggers", timing: "AFTER UPDATE", level: "ROW",
+		table: "event_triggers", timing: triggerAfterUpdate, level: triggerRowLevel,
 		when: "WHEN (NEW.status = '" + status + "')", atCommit: true,
 	}
 }

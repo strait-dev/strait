@@ -28,6 +28,9 @@ import (
 	"strait/internal/testutil"
 )
 
+// trueValue is how a flag is set in a header or a process environment.
+const trueValue = "true"
+
 // Random bytes behind each hex value, which has twice as many characters.
 const (
 	encryptionKeyBytes = 16
@@ -314,7 +317,7 @@ func (s *Stack) baseEnv() map[string]string {
 		"STRAIT_ENV":                  "development",
 		"LOG_FORMAT":                  "json",
 		"LOG_LEVEL":                   "info",
-		"ALLOW_PRIVATE_ENDPOINTS":     "true",
+		"ALLOW_PRIVATE_ENDPOINTS":     trueValue,
 		"GRPC_ENABLED":                "false",
 		"RATE_LIMIT_REQUESTS":         "0",
 		"TRIGGER_RATE_LIMIT_REQUESTS": "0",
