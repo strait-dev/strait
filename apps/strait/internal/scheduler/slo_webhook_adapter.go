@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"time"
 
-	"github.com/google/uuid"
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
+	"strait/internal/fanout"
 	"strait/internal/store"
 )
 
@@ -53,30 +53,19 @@ func (a *SLOWebhookAdapter) NotifySLOBudgetWarning(ctx context.Context, projectI
 		return fmt.Errorf("list webhook subscriptions: %w", err)
 	}
 
-	for i := range subs {
-		sub := &subs[i]
-		if !sub.Active || !domain.SubscribedTo(sub.EventTypes, domain.WebhookEventSLOBudgetWarning) {
-			continue
-		}
-
-		now := time.Now().UTC()
-		delivery := &domain.WebhookDelivery{
-			ID:             uuid.Must(uuid.NewV7()).String(),
+	deliveries := lo.FilterMap(subs, func(sub domain.WebhookSubscription, _ int) (domain.WebhookDelivery, bool) {
+		return domain.WebhookDelivery{
 			SubscriptionID: sub.ID,
 			ProjectID:      projectID,
 			WebhookURL:     sub.WebhookURL,
 			Payload:        payload,
-			RetryPolicy:    domain.WebhookRetryPolicyExponential,
-			Status:         domain.WebhookStatusPending,
-			Attempts:       0,
-			MaxAttempts:    3,
-			NextRetryAt:    &now,
-		}
-
-		if err := a.store.CreateWebhookDelivery(ctx, delivery); err != nil {
+		}, sub.Active && domain.SubscribedTo(sub.EventTypes, domain.WebhookEventSLOBudgetWarning)
+	})
+	for i, err := range fanout.Webhooks(ctx, a.store, deliveries) {
+		if err != nil {
 			a.logger.Warn("failed to create slo budget webhook delivery",
 				"project_id", projectID,
-				"subscription_id", sub.ID,
+				"subscription_id", deliveries[i].SubscriptionID,
 				"error", err,
 			)
 			continue
@@ -84,8 +73,8 @@ func (a *SLOWebhookAdapter) NotifySLOBudgetWarning(ctx context.Context, projectI
 
 		a.logger.Info("enqueued slo budget warning webhook",
 			"project_id", projectID,
-			"subscription_id", sub.ID,
-			"delivery_id", delivery.ID,
+			"subscription_id", deliveries[i].SubscriptionID,
+			"delivery_id", deliveries[i].ID,
 		)
 	}
 

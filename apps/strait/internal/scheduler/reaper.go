@@ -18,6 +18,7 @@ import (
 	"strait/internal/crashpoint"
 	"strait/internal/deadletter"
 	"strait/internal/domain"
+	"strait/internal/fanout"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -624,21 +625,17 @@ func (r *Reaper) sendApprovalReminder(
 		return
 	}
 
-	for i := range channels {
-		ch := &channels[i]
-		if !ch.Receives(wfRun.EnvironmentID) {
-			continue
-		}
-		d := &domain.NotificationDelivery{
-			ChannelID:   ch.ID,
-			ProjectID:   wfRun.ProjectID,
-			EventType:   domain.NotificationEventApprovalReminder,
-			Payload:     payload,
-			Status:      "pending",
-			MaxAttempts: 3,
-		}
-		if err := r.store.CreateNotificationDelivery(ctx, d); err != nil {
-			slog.Warn("failed to create approval reminder delivery", "channel_id", ch.ID, "error", err)
+	deliveries := lo.FilterMap(channels, func(ch domain.NotificationChannel, _ int) (domain.NotificationDelivery, bool) {
+		return domain.NotificationDelivery{
+			ChannelID: ch.ID,
+			ProjectID: wfRun.ProjectID,
+			EventType: domain.NotificationEventApprovalReminder,
+			Payload:   payload,
+		}, ch.Receives(wfRun.EnvironmentID)
+	})
+	for i, err := range fanout.Notifications(ctx, r.store, deliveries) {
+		if err != nil {
+			slog.Warn("failed to create approval reminder delivery", "channel_id", deliveries[i].ChannelID, "error", err)
 		}
 	}
 

@@ -104,6 +104,6 @@ func TestSLOWebhookAdapter_SubscriptionMatch(t *testing.T) {
 		for _, d := range store.deliveries {
 			delivered = append(delivered, d.SubscriptionID)
 		}
-		require.Equal(t, []string{"named", "every", "both"}, delivered)
+		require.ElementsMatch(t, []string{"named", "every", "both"}, delivered)
 	})
 }

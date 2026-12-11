@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/fanout"
 	"strait/internal/insights"
 )
 
@@ -199,9 +200,6 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 		return
 	}
 
-	// Email only takes high and critical spikes; the other channels take every spike.
-	isHighOrCritical := alert.Severity == insights.AnomalySeverityHigh || alert.Severity == insights.AnomalySeverityCritical
-
 	// Bulk-fetch all channels for all projects in one query (eliminates N+1).
 	channelsByProject, chErr := am.store.ListEnabledNotificationChannelsByProjectIDs(ctx, projectIDs)
 	if chErr != nil {
@@ -210,9 +208,29 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 		return
 	}
 
+	deliveries := anomalyDeliveries(projectIDs, channelsByProject, alert)
+	for i, err := range fanout.Notifications(ctx, am.store, deliveries) {
+		if err != nil {
+			am.logger.Warn("anomaly monitor: failed to create notification delivery",
+				"channel_id", deliveries[i].ChannelID, "project_id", deliveries[i].ProjectID, "error", err)
+		}
+	}
+}
+
+// anomalyDeliveries names each channel that hears of the alert once, under the
+// first project that has it enabled.
+func anomalyDeliveries(
+	projectIDs []string,
+	channelsByProject map[string][]domain.NotificationChannel,
+	alert insights.AnomalyAlert,
+) []domain.NotificationDelivery {
+	// Email only takes high and critical spikes; the other channels take every spike.
+	isHighOrCritical := alert.Severity == insights.AnomalySeverityHigh || alert.Severity == insights.AnomalySeverityCritical
+
 	// Deduplicate channels across projects to prevent sending the same
 	// notification to a channel that's enabled on multiple projects.
 	seen := make(map[string]bool)
+	var deliveries []domain.NotificationDelivery
 	for _, projectID := range projectIDs {
 		channels := channelsByProject[projectID]
 		for i := range channels {
@@ -229,24 +247,15 @@ func (am *AnomalyMonitor) sendAnomalyNotification(ctx context.Context, orgID str
 				continue
 			}
 
-			am.createAnomalyDelivery(ctx, projectID, ch.ID, alert)
+			deliveries = append(deliveries, domain.NotificationDelivery{
+				ChannelID: ch.ID,
+				ProjectID: projectID,
+				EventType: domain.NotificationEventCostAnomaly,
+				Payload:   projectScopedAnomalyPayload(projectID, alert),
+			})
 		}
 	}
-}
-
-func (am *AnomalyMonitor) createAnomalyDelivery(ctx context.Context, projectID, channelID string, alert insights.AnomalyAlert) {
-	d := &domain.NotificationDelivery{
-		ChannelID:   channelID,
-		ProjectID:   projectID,
-		EventType:   domain.NotificationEventCostAnomaly,
-		Payload:     projectScopedAnomalyPayload(projectID, alert),
-		Status:      "pending",
-		MaxAttempts: 3,
-	}
-	if err := am.store.CreateNotificationDelivery(ctx, d); err != nil {
-		am.logger.Warn("anomaly monitor: failed to create notification delivery",
-			"channel_id", channelID, "project_id", projectID, "error", err)
-	}
+	return deliveries
 }
 
 func projectScopedAnomalyPayload(projectID string, alert insights.AnomalyAlert) json.RawMessage {
