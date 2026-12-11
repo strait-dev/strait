@@ -45,7 +45,7 @@ func AtWaitClosing(status string) RelayPoint {
 
 // SendEvent sends the event a wait is for.
 func (s *Stack) SendEvent(ctx context.Context, eventKey string) error {
-	status, err := s.post(ctx, "/v1/events/"+eventKey+"/send", "", map[string]any{"payload": map[string]any{"ok": true}}, nil)
+	status, err := s.post(ctx, "/v1/events/"+eventKey+"/send", "", map[string]any{bodyPayload: map[string]any{"ok": true}}, nil)
 	if err != nil {
 		return fmt.Errorf("send event %s: %w", eventKey, err)
 	}
@@ -74,11 +74,11 @@ func (s *Stack) CreateWaitPipeline(ctx context.Context, name, notifyURL string) 
 		return "", err
 	}
 	body := map[string]any{
-		"project_id": s.projectID,
-		"name":       name,
-		"slug":       name,
-		"steps": []map[string]any{{
-			"step_ref": "wait", "step_type": string(domain.WorkflowStepTypeWaitForEvent),
+		bodyProjectID: s.projectID,
+		bodyName:      name,
+		bodySlug:      name,
+		bodySteps: []map[string]any{{
+			bodyStepRef: "wait", "step_type": string(domain.WorkflowStepTypeWaitForEvent),
 			"event_key": name + "-key", "event_timeout_secs": 3600, "event_notify_url": notifyURL,
 		}},
 	}

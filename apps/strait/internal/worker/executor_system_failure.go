@@ -15,11 +15,11 @@ func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, 
 	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleSystemFailure")
 	defer span.End()
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run system failure", run, nil, map[string]any{
-		"failure_reason": string(domain.FailureReasonSystemError),
+		fieldFailureReason: string(domain.FailureReasonSystemError),
 	})
 
 	sentry.WithScope(func(scope *sentry.Scope) {
-		e.applyWorkerSentryScope(scope, run, map[string]any{"failure_reason": string(domain.FailureReasonSystemError)})
+		e.applyWorkerSentryScope(scope, run, map[string]any{fieldFailureReason: string(domain.FailureReasonSystemError)})
 		scope.SetLevel(sentry.LevelError)
 		scope.SetFingerprint([]string{"system_failure", reason})
 		sentry.CaptureMessage("system failure: " + reason)

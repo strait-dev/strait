@@ -63,9 +63,9 @@ func (s *Stack) CreateJobWith(ctx context.Context, spec JobSpec, opts JobOptions
 		endpoint = s.Endpoint.URL()
 	}
 	body := map[string]any{
-		"project_id":   s.projectID,
-		"name":         spec.Name,
-		"slug":         spec.Name,
+		bodyProjectID:  s.projectID,
+		bodyName:       spec.Name,
+		bodySlug:       spec.Name,
 		"endpoint_url": endpoint,
 		"max_attempts": spec.MaxAttempts,
 		"timeout_secs": spec.TimeoutSecs,
@@ -89,7 +89,7 @@ func (s *Stack) CreateJobWith(ctx context.Context, spec JobSpec, opts JobOptions
 // ends, so a trigger whose response was lost to a kill does not create a
 // second run.
 func (s *Stack) TriggerRun(ctx context.Context, jobID, key string) (string, error) {
-	return s.triggerJob(ctx, jobID, key, map[string]any{"payload": map[string]any{"key": key}})
+	return s.triggerJob(ctx, jobID, key, map[string]any{bodyPayload: map[string]any{bodyKey: key}})
 }
 
 // TriggerResult is the answer to one trigger request.
@@ -108,7 +108,7 @@ func (s *Stack) TriggerOnce(ctx context.Context, jobID, key string) (TriggerResu
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/jobs/"+jobID+"/trigger", key, map[string]any{"payload": map[string]any{"key": key}}, &out)
+	status, err := s.post(ctx, "/v1/jobs/"+jobID+"/trigger", key, map[string]any{bodyPayload: map[string]any{bodyKey: key}}, &out)
 	if status != 0 {
 		return TriggerResult{Status: status, RunID: out.ID}, nil
 	}

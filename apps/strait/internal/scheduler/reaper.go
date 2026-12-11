@@ -143,6 +143,15 @@ type ApprovalReminderStore interface {
 	ListApprovalsPastReminderPoint(ctx context.Context) ([]domain.WorkflowStepApproval, error)
 }
 
+// stalledActionReconcile is the default handling of a stalled workflow run.
+const stalledActionReconcile = "reconcile"
+
+// Keys of the run columns a reaper move writes.
+const (
+	runFieldError      = "error"
+	runFieldFinishedAt = "finished_at"
+)
+
 type Reaper struct {
 	store                      ReaperStore
 	interval                   time.Duration
@@ -201,7 +210,7 @@ func NewReaper(
 		retentionEnabled:      retentionEnabled,
 		workflowCallback:      workflowCallback,
 		logger:                slog.Default(),
-		stalledAction:         "reconcile",
+		stalledAction:         stalledActionReconcile,
 		dlqAlertCooldown:      make(map[string]time.Time),
 		queueAlertCooldown:    make(map[string]time.Time),
 		reminderSent:          make(map[string]time.Time),
@@ -248,15 +257,15 @@ func (r *Reaper) WithStalledThreshold(d time.Duration) *Reaper {
 
 func (r *Reaper) WithStalledAction(action string) *Reaper {
 	switch action {
-	case "", "log_only", "reconcile", "fail_workflow":
+	case "", "log_only", stalledActionReconcile, "fail_workflow":
 		if action == "" {
-			r.stalledAction = "reconcile"
+			r.stalledAction = stalledActionReconcile
 		} else {
 			r.stalledAction = action
 		}
 	default:
 		r.logger.Warn("invalid stalled action, using reconcile", "action", action)
-		r.stalledAction = "reconcile"
+		r.stalledAction = stalledActionReconcile
 	}
 	return r
 }
@@ -711,7 +720,7 @@ func (r *Reaper) reapStalledWorkflows(ctx context.Context) {
 			if err != nil {
 				slog.Error("failed to fail stalled workflow run", "workflow_run_id", run.ID, "error", err)
 			}
-		case "reconcile":
+		case stalledActionReconcile:
 			if r.workflowCallback == nil {
 				slog.Warn("stalled workflow reconcile requested without callback", "workflow_run_id", run.ID)
 				continue
@@ -801,7 +810,7 @@ func (r *Reaper) reapStale(ctx context.Context) {
 			continue
 		}
 		run.FailureReason = domain.FailureReasonCrash
-		run.Error, _ = move.Fields["error"].(string)
+		run.Error, _ = move.Fields[runFieldError].(string)
 		ended = append(ended, run)
 		slog.Warn("stale run ended after heartbeat loss", "run_id", run.ID, "job_id", run.JobID, "status", move.To)
 	}
@@ -871,11 +880,11 @@ func staleRunMove(run *domain.JobRun, to domain.RunStateName, fields map[string]
 // crash cannot leave one without the other.
 func requeueStaleMove(run *domain.JobRun, job *domain.Job) store.RunMove {
 	return staleRunMove(run, domain.RunStateQueued, map[string]any{
-		"attempt":       run.Attempt + 1,
-		"started_at":    nil,
-		"finished_at":   nil,
-		"next_retry_at": time.Now().Add(job.RetryRules().Delay(run.Attempt, mathrand.Float64())), //nolint:gosec // retry jitter needs no cryptographic randomness
-		"error":         "heartbeat lost; retry scheduled",
+		"attempt":          run.Attempt + 1,
+		"started_at":       nil,
+		runFieldFinishedAt: nil,
+		"next_retry_at":    time.Now().Add(job.RetryRules().Delay(run.Attempt, mathrand.Float64())), //nolint:gosec // retry jitter needs no cryptographic randomness
+		runFieldError:      "heartbeat lost; retry scheduled",
 	})
 }
 
@@ -906,9 +915,9 @@ func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun) []s
 			target, errMsg = deadletter.TurnedAway(errMsg)
 		}
 		moves[i] = staleRunMove(run, target, map[string]any{
-			"finished_at":    now,
-			"error":          errMsg,
-			"failure_reason": domain.FailureReasonCrash,
+			runFieldFinishedAt: now,
+			runFieldError:      errMsg,
+			"failure_reason":   domain.FailureReasonCrash,
 		})
 		if target == domain.RunStateDeadLetter {
 			moves[i].DeadLetterLimits = trim
@@ -934,7 +943,7 @@ func (r *Reaper) reapExpired(ctx context.Context) {
 	results := r.moveRuns(ctx, operation, lo.Map(runs, func(run domain.JobRun, _ int) store.RunMove {
 		return store.RunMove{
 			RunID: run.ID, From: run.Status, To: domain.RunStateExpired,
-			Fields: map[string]any{"finished_at": now, "error": "run expired"},
+			Fields: map[string]any{runFieldFinishedAt: now, runFieldError: "run expired"},
 		}
 	}))
 	var expired []*domain.JobRun

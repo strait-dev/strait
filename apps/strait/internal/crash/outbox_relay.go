@@ -594,7 +594,7 @@ func (p *RelayProject) Completed(runID string) events.Event {
 		AggregateType: "run",
 		AggregateID:   runID,
 		Payload: map[string]any{
-			"run_id": runID, "job_id": uuid.NewString(), "state": string(domain.RunStateCompleted), "attempt": 1,
+			"run_id": runID, bodyJobID: uuid.NewString(), "state": string(domain.RunStateCompleted), "attempt": 1,
 		},
 	}
 }

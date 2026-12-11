@@ -18,8 +18,8 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 	errMsg := err.Error()
 	reason := runFailureReason(err)
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run failed", run, job, map[string]any{
-		"failure_reason": string(reason),
-		"max_attempts":   policy.maxAttempts,
+		fieldFailureReason: string(reason),
+		fieldMaxAttempts:   policy.maxAttempts,
 	})
 	e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalFailure)
 
@@ -43,9 +43,9 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 
 	if transition.retry {
 		addWorkerRunBreadcrumb(ctx, "worker.retry", "run retry scheduled", run, job, map[string]any{
-			"attempt":        run.Attempt + 1,
-			"next_retry_at":  transition.retryAt.Format(time.RFC3339),
-			"failure_reason": string(reason),
+			fieldAttempt:       run.Attempt + 1,
+			fieldNextRetryAt:   transition.retryAt.Format(time.RFC3339),
+			fieldFailureReason: string(reason),
 		})
 		return e.requeueRunForRetry(ctx, run, job, transition.retryAt, transition.fields, execTrace, retryRequeueLogMessages{
 			updateFailure: "failed to re-enqueue run",
@@ -101,13 +101,13 @@ func (e *Executor) endFailedRun(
 // carries its final status and failure reason.
 func (e *Executor) captureExhaustedFailure(run *domain.JobRun, errMsg string, maxAttempts int) {
 	sentry.WithScope(func(scope *sentry.Scope) {
-		e.applyWorkerSentryScope(scope, run, map[string]any{"failure_reason": string(run.FailureReason)})
+		e.applyWorkerSentryScope(scope, run, map[string]any{fieldFailureReason: string(run.FailureReason)})
 		scope.SetLevel(sentry.LevelWarning)
 		scope.SetContext("failure", map[string]any{
-			"error_message":  errMsg,
-			"failure_reason": string(run.FailureReason),
-			"max_attempts":   maxAttempts,
-			"final_status":   string(run.Status),
+			"error_message":    errMsg,
+			fieldFailureReason: string(run.FailureReason),
+			fieldMaxAttempts:   maxAttempts,
+			"final_status":     string(run.Status),
 		})
 		if run.Status == domain.RunStateDeadLetter {
 			scope.SetFingerprint([]string{"run_dead_lettered", run.JobID})
@@ -126,11 +126,11 @@ func (e *Executor) deadLetterTarget(ctx context.Context, run *domain.JobRun, fie
 	if e.deadLetterTrim() != (domain.DLQLimits{}) {
 		return domain.RunStateDeadLetter
 	}
-	runError, _ := fields["error"].(string)
+	runError, _ := fields[fieldError].(string)
 	state, runError := e.deadLetterCap.Target(ctx,
 		deadletter.Run{ProjectID: run.ProjectID, JobID: run.JobID, RunID: run.ID}, runError)
 	if state != domain.RunStateDeadLetter {
-		fields["error"] = runError
+		fields[fieldError] = runError
 	}
 	return state
 }

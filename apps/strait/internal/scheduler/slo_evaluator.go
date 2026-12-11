@@ -14,6 +14,10 @@ import (
 	"strait/internal/store"
 )
 
+// payloadEventKey names the event in the body of a notification or webhook the
+// scheduler sends.
+const payloadEventKey = "event"
+
 // SLOEvaluator periodically evaluates all job SLOs and records results.
 type SLOEvaluator struct {
 	store          sloEvaluationStore
@@ -236,7 +240,7 @@ func (e *SLOEvaluator) warnBudget(ctx context.Context, slo domain.JobSLO, curren
 		return
 	}
 	alertPayload, marshalErr := json.Marshal(map[string]any{
-		"event":            domain.WebhookEventSLOBudgetWarning,
+		payloadEventKey:    domain.WebhookEventSLOBudgetWarning,
 		"slo_id":           slo.ID,
 		"job_id":           slo.JobID,
 		"metric":           slo.Metric,

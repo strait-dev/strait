@@ -89,30 +89,30 @@ func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline
 	}
 	finishDeps := []string{StepBranchTaken}
 	steps := []map[string]any{
-		{"step_ref": StepPrepare, "job_id": jobs[StepPrepare]},
+		{bodyStepRef: StepPrepare, bodyJobID: jobs[StepPrepare]},
 		{
-			"step_ref": StepBranchTaken, "job_id": jobs[StepBranchTaken], "depends_on": []string{StepPrepare},
-			"condition": map[string]any{"type": "step_status", "step_ref": StepPrepare, "status": string(domain.StepCompleted)},
+			bodyStepRef: StepBranchTaken, bodyJobID: jobs[StepBranchTaken], bodyDependsOn: []string{StepPrepare},
+			"condition": map[string]any{"type": "step_status", bodyStepRef: StepPrepare, "status": string(domain.StepCompleted)},
 		},
 		{
-			"step_ref": StepBranchSkipped, "job_id": jobs[StepBranchSkipped], "depends_on": []string{StepPrepare},
-			"condition": map[string]any{"type": "step_status", "step_ref": StepPrepare, "status": string(domain.StepFailed)},
+			bodyStepRef: StepBranchSkipped, bodyJobID: jobs[StepBranchSkipped], bodyDependsOn: []string{StepPrepare},
+			"condition": map[string]any{"type": "step_status", bodyStepRef: StepPrepare, "status": string(domain.StepFailed)},
 		},
 	}
 	if spec.Approval {
 		steps = append(steps, map[string]any{
-			"step_ref": StepApprove, "step_type": string(domain.WorkflowStepTypeApproval), "depends_on": []string{StepBranchTaken},
+			bodyStepRef: StepApprove, "step_type": string(domain.WorkflowStepTypeApproval), bodyDependsOn: []string{StepBranchTaken},
 			"approval_approvers": []string{PipelineApprover}, "approval_timeout_secs": 3600,
 		})
 		finishDeps = []string{StepApprove}
 	}
-	steps = append(steps, map[string]any{"step_ref": StepFinish, "job_id": jobs[StepFinish], "depends_on": finishDeps})
+	steps = append(steps, map[string]any{bodyStepRef: StepFinish, bodyJobID: jobs[StepFinish], bodyDependsOn: finishDeps})
 
 	body := map[string]any{
-		"project_id": s.projectID,
-		"name":       spec.Name,
-		"slug":       spec.Name,
-		"steps":      steps,
+		bodyProjectID: s.projectID,
+		bodyName:      spec.Name,
+		bodySlug:      spec.Name,
+		bodySteps:     steps,
 	}
 	var out struct {
 		ID string `json:"id"`
@@ -148,8 +148,8 @@ func (s *Stack) ensureProject(ctx context.Context) error {
 // restarts until ctx ends, so a lost response never makes a second run.
 func (s *Stack) TriggerPipeline(ctx context.Context, pipelineID, key string) (string, error) {
 	body := map[string]any{
-		"project_id": s.projectID,
-		"payload":    map[string]any{pipelineKeyField: key},
+		bodyProjectID: s.projectID,
+		bodyPayload:   map[string]any{pipelineKeyField: key},
 	}
 	return retryTrigger(ctx, fmt.Sprintf("trigger pipeline %s with key %s", pipelineID, key), func(ctx context.Context) (string, int, error) {
 		var out struct {

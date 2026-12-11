@@ -57,9 +57,9 @@ func (s *Stack) CreateAPIKey(ctx context.Context, name string, scopes []string) 
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	body := map[string]any{
-		"project_id": s.projectID,
-		"name":       name,
-		"scopes":     scopes,
+		bodyProjectID: s.projectID,
+		bodyName:      name,
+		"scopes":      scopes,
 		// A key needs a lifetime unless the project sets a maximum.
 		"expires_in_days": 1,
 	}

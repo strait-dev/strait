@@ -33,11 +33,11 @@ func (e *Executor) requeueWorkerModeRun(ctx context.Context, run *domain.JobRun,
 
 func queuedRunResetFields() map[string]any {
 	return map[string]any{
-		"error":         nil,
-		"finished_at":   nil,
-		"heartbeat_at":  nil,
-		"next_retry_at": nil,
-		"started_at":    nil,
+		fieldError:       nil,
+		fieldFinishedAt:  nil,
+		"heartbeat_at":   nil,
+		fieldNextRetryAt: nil,
+		fieldStartedAt:   nil,
 	}
 }
 

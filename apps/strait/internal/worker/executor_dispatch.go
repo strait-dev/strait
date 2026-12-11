@@ -185,7 +185,7 @@ func (e *Executor) transitionRunToRunning(ctx context.Context, run *domain.JobRu
 	}
 	if from != domain.RunStateRunning {
 		if err := e.store.UpdateRunStatus(ctx, run.ID, from, domain.RunStateRunning, map[string]any{
-			"started_at": time.Now(),
+			fieldStartedAt: time.Now(),
 		}); err != nil {
 			e.logger.Error(
 				"failed to transition to running",

@@ -102,7 +102,7 @@ func (s *Stack) ScheduleRuns(ctx context.Context, jobID string, due map[string]t
 func (s *Stack) triggerAt(ctx context.Context, jobID, key string, at time.Time) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	body := map[string]any{"payload": map[string]any{"key": key}, "scheduled_at": at.UTC().Format(time.RFC3339Nano)}
+	body := map[string]any{bodyPayload: map[string]any{bodyKey: key}, "scheduled_at": at.UTC().Format(time.RFC3339Nano)}
 	return s.triggerJob(ctx, jobID, key, body)
 }
 

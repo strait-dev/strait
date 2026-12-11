@@ -150,11 +150,11 @@ func (e *Executor) executeClaimed(ctx context.Context, run *domain.JobRun, claim
 // failPanickedRun reports a panic out of a run's execution and ends the run for it.
 func (e *Executor) failPanickedRun(ctx context.Context, run *domain.JobRun, recovered any) {
 	telemetry.AddSentryBreadcrumb(ctx, "worker.dispatch", "worker panic", map[string]any{
-		"run_id":         run.ID,
-		"job_id":         run.JobID,
-		"project_id":     run.ProjectID,
-		"attempt":        run.Attempt,
-		"execution_mode": string(run.ExecutionMode),
+		"run_id":           run.ID,
+		"job_id":           run.JobID,
+		fieldProjectID:     run.ProjectID,
+		fieldAttempt:       run.Attempt,
+		fieldExecutionMode: string(run.ExecutionMode),
 	})
 	hub := sentry.GetHubFromContext(ctx)
 	if hub == nil {
@@ -162,7 +162,7 @@ func (e *Executor) failPanickedRun(ctx context.Context, run *domain.JobRun, reco
 	}
 	hub.WithScope(func(scope *sentry.Scope) {
 		e.applyWorkerSentryScope(scope, run, map[string]any{
-			"execution_mode": string(run.ExecutionMode),
+			fieldExecutionMode: string(run.ExecutionMode),
 		})
 		scope.SetLevel(sentry.LevelFatal)
 		hub.Recover(recovered)

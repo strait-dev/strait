@@ -22,7 +22,7 @@ func (e *Executor) newSuccessfulRunTransition(
 	finished time.Time,
 ) successfulRunTransition {
 	fields := map[string]any{
-		"finished_at": finished,
+		fieldFinishedAt: finished,
 	}
 	if len(result) > 0 {
 		fields["result"] = result
@@ -59,10 +59,10 @@ func boostPriority(current, boost int) int {
 // failure reason: only a run that ends failed or dead_letter records one.
 func retryStatusFields(run *domain.JobRun, job *domain.Job, errMsg string) map[string]any {
 	fields := map[string]any{
-		"attempt":     run.Attempt + 1,
-		"error":       errMsg,
-		"started_at":  nil,
-		"finished_at": nil,
+		fieldAttempt:    run.Attempt + 1,
+		fieldError:      errMsg,
+		fieldStartedAt:  nil,
+		fieldFinishedAt: nil,
 	}
 	if job.RetryPriorityBoost > 0 {
 		fields["priority"] = boostPriority(run.Priority, job.RetryPriorityBoost)
@@ -72,9 +72,9 @@ func retryStatusFields(run *domain.JobRun, job *domain.Job, errMsg string) map[s
 
 func terminalStatusFields(finishedAt time.Time, errMsg string, reason domain.FailureReason) map[string]any {
 	return map[string]any{
-		"finished_at":    finishedAt,
-		"error":          errMsg,
-		"failure_reason": reason,
+		fieldFinishedAt:    finishedAt,
+		fieldError:         errMsg,
+		fieldFailureReason: reason,
 	}
 }
 

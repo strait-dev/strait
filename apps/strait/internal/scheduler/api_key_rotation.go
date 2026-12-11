@@ -242,7 +242,7 @@ func (r *Reaper) notifyRotationWebhookRequest(ctx context.Context, webhook apiKe
 	}
 
 	payload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // strings and a current time always marshal
-		"event":          "api_key.auto_rotated",
+		payloadEventKey:  "api_key.auto_rotated",
 		"old_key_id":     webhook.OldKeyID,
 		"new_key_id":     webhook.NewKeyID,
 		"new_key":        webhook.NewKey,

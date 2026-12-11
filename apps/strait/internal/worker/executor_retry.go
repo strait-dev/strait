@@ -39,7 +39,7 @@ func (e *Executor) requeueRunForRetry(
 	crashpoint.Hit(crashpoint.WorkerBeforeRetrySchedule)
 	// One write requeues the run and sets its retry time, so a crash cannot
 	// leave one without the other.
-	fields["next_retry_at"] = retryAt
+	fields[fieldNextRetryAt] = retryAt
 	if err := e.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, fields); err != nil {
 		e.logger.Error(
 			logs.updateFailure,
@@ -47,7 +47,7 @@ func (e *Executor) requeueRunForRetry(
 			"job_id", run.JobID,
 			"error", err,
 		)
-		errMsg, _ := fields["error"].(string)
+		errMsg, _ := fields[fieldError].(string)
 		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateFailed), Error: errMsg})
 		return false
 	}

@@ -26,6 +26,10 @@ var exitFunc = func(code int) { os.Exit(code) }
 
 var captureSchedulerCheckIn = sentry.CaptureCheckIn
 
+// componentKey labels a log line, breadcrumb or metric with the scheduler
+// component it is about.
+const componentKey = "component"
+
 // restartPolicy decides what a panic in a scheduler component costs.
 type restartPolicy struct {
 	// initialBackoff is the wait before the first restart. It doubles with each
@@ -91,7 +95,7 @@ func safeGoWithContext(ctx context.Context, meta sentrySchedulerMetadata, wg *co
 
 			if len(panics) >= policy.maxPanics {
 				slog.Error("scheduler component keeps panicking, crashing process",
-					"component", name, "panics", len(panics), "window", policy.window)
+					componentKey, name, "panics", len(panics), "window", policy.window)
 				recordComponentPanic(ctx, name, "crash_loop_exit")
 				exitFunc(1)
 				return
@@ -102,7 +106,7 @@ func safeGoWithContext(ctx context.Context, meta sentrySchedulerMetadata, wg *co
 
 			backoff := restartBackoff(policy.initialBackoff, policy.maxBackoff, len(panics))
 			slog.Warn("scheduler component restarting after panic",
-				"component", name, "backoff", backoff, "panics_in_window", len(panics))
+				componentKey, name, "backoff", backoff, "panics_in_window", len(panics))
 			recordComponentPanic(ctx, name, "restarted")
 			if !waitToRestart(ctx, backoff) {
 				return
@@ -158,7 +162,7 @@ func runComponentAttempt(parent context.Context, meta sentrySchedulerMetadata, n
 		}
 	}()
 	telemetry.AddSentryBreadcrumb(ctx, "scheduler.component", "scheduler component started", map[string]any{
-		"component": name,
+		componentKey: name,
 	})
 	defer func() {
 		r := recover()
@@ -169,11 +173,11 @@ func runComponentAttempt(parent context.Context, meta sentrySchedulerMetadata, n
 		checkInFinished = true
 		finishSchedulerLifecycleCheckIn(meta, name, checkInID, sentry.CheckInStatusError, time.Since(checkInStart))
 		telemetry.AddSentryBreadcrumb(ctx, "scheduler.component", "scheduler component panic", map[string]any{
-			"component": name,
-			"panic":     fmt.Sprintf("%v", r),
+			componentKey: name,
+			"panic":      fmt.Sprintf("%v", r),
 		})
 		slog.Error("scheduler component panicked",
-			"component", name,
+			componentKey, name,
 			"panic", fmt.Sprintf("%v", r),
 			"stack", string(debug.Stack()),
 		)
@@ -199,7 +203,7 @@ func recordComponentPanic(ctx context.Context, component, outcome string) {
 		return
 	}
 	qm.SchedulerComponentPanics.Add(context.WithoutCancel(ctx), 1, metric.WithAttributes(
-		attribute.String("component", component),
+		attribute.String(componentKey, component),
 		attribute.String("outcome", outcome),
 	))
 }
@@ -349,8 +353,8 @@ func applySchedulerSentryScope(scope *sentry.Scope, meta sentrySchedulerMetadata
 	})
 	telemetry.SetSentryTag(scope, telemetry.TagOperation, name)
 	scope.SetContext("scheduler.component", sentry.Context{
-		"component": name,
-		"panic":     fmt.Sprintf("%v", panicValue),
+		componentKey: name,
+		"panic":      fmt.Sprintf("%v", panicValue),
 	})
 }
 
@@ -425,14 +429,14 @@ func (t *componentTracker) waitWithTimeout(parent context.Context, timeout time.
 		}
 		timedOut++
 		slog.Error("scheduler component exceeded shutdown deadline",
-			"component", h.name,
+			componentKey, h.name,
 			"timeout", timeout,
 		)
 		if qm != nil && qm.SchedulerShutdownTimeouts != nil {
 			// parent, not ctx: ctx is already over, and an exporter may drop
 			// what is recorded on a cancelled context.
 			qm.SchedulerShutdownTimeouts.Add(parent, 1, metric.WithAttributes(
-				attribute.String("component", h.name),
+				attribute.String(componentKey, h.name),
 			))
 		}
 	}

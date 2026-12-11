@@ -24,10 +24,10 @@ func addWorkerRunBreadcrumb(ctx context.Context, category, message string, run *
 	}
 	data["run_id"] = run.ID
 	data["job_id"] = run.JobID
-	data["project_id"] = run.ProjectID
-	data["attempt"] = run.Attempt
+	data[fieldProjectID] = run.ProjectID
+	data[fieldAttempt] = run.Attempt
 	data["status"] = string(run.Status)
-	data["execution_mode"] = string(run.ExecutionMode)
+	data[fieldExecutionMode] = string(run.ExecutionMode)
 	if job != nil {
 		data["job_version"] = job.Version
 		data["environment_id"] = job.EnvironmentID
@@ -64,8 +64,8 @@ func applyRunSentryScope(scope *sentry.Scope, run *domain.JobRun) {
 		scope.SetUser(sentry.User{
 			ID: run.CreatedBy,
 			Data: map[string]string{
-				"actor_type": actorType,
-				"project_id": run.ProjectID,
+				"actor_type":   actorType,
+				fieldProjectID: run.ProjectID,
 			},
 		})
 	}
@@ -88,13 +88,13 @@ func applyRunSentryScope(scope *sentry.Scope, run *domain.JobRun) {
 	}
 	scope.SetContext("dispatch.request", requestContext)
 	scope.SetContext("run", sentry.Context{
-		"run_id":         run.ID,
-		"job_id":         run.JobID,
-		"project_id":     run.ProjectID,
-		"attempt":        run.Attempt,
-		"priority":       run.Priority,
-		"execution_mode": string(run.ExecutionMode),
-		"status":         string(run.Status),
+		"run_id":           run.ID,
+		"job_id":           run.JobID,
+		fieldProjectID:     run.ProjectID,
+		fieldAttempt:       run.Attempt,
+		"priority":         run.Priority,
+		fieldExecutionMode: string(run.ExecutionMode),
+		"status":           string(run.Status),
 	})
 }
 

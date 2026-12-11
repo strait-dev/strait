@@ -23,13 +23,13 @@ func (s *Stack) CreateChain(ctx context.Context, name string, steps int) (string
 	}
 	definition := make([]map[string]any, steps)
 	for i := range steps {
-		step := map[string]any{"step_ref": ChainStepRef(i), "job_id": jobID}
+		step := map[string]any{bodyStepRef: ChainStepRef(i), bodyJobID: jobID}
 		if i > 0 {
-			step["depends_on"] = []string{ChainStepRef(i - 1)}
+			step[bodyDependsOn] = []string{ChainStepRef(i - 1)}
 		}
 		definition[i] = step
 	}
-	body := map[string]any{"project_id": s.projectID, "name": name, "slug": name, "steps": definition}
+	body := map[string]any{bodyProjectID: s.projectID, bodyName: name, bodySlug: name, bodySteps: definition}
 	var out struct {
 		ID string `json:"id"`
 	}

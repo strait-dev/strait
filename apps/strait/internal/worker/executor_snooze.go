@@ -58,10 +58,10 @@ func (s snoozeTransitionState) exceeds(maxSnoozeCount int) bool {
 
 func (s snoozeTransitionState) fields() map[string]any {
 	return map[string]any{
-		"error":       s.reason,
-		"started_at":  nil,
-		"finished_at": nil,
-		"metadata":    map[string]string{"snooze_count": strconv.Itoa(s.count)},
+		fieldError:      s.reason,
+		fieldStartedAt:  nil,
+		fieldFinishedAt: nil,
+		"metadata":      map[string]string{"snooze_count": strconv.Itoa(s.count)},
 	}
 }
 
@@ -87,14 +87,14 @@ func (e *Executor) snoozeRun(ctx context.Context, run *domain.JobRun, reason str
 // expires at its start deadline.
 func (e *Executor) waitRun(ctx context.Context, run *domain.JobRun, reason string, retryAt *time.Time) {
 	e.moveToWaiting(ctx, run, map[string]any{
-		"error":       reason,
-		"started_at":  nil,
-		"finished_at": nil,
+		fieldError:      reason,
+		fieldStartedAt:  nil,
+		fieldFinishedAt: nil,
 	}, retryAt)
 }
 
 func (e *Executor) moveToWaiting(ctx context.Context, run *domain.JobRun, fields map[string]any, retryAt *time.Time) {
-	fields["next_retry_at"] = new(snoozeWakeAt(retryAt, time.Now()))
+	fields[fieldNextRetryAt] = new(snoozeWakeAt(retryAt, time.Now()))
 	// A start deadline that falls first wakes the run, so that it can expire.
 	fields["next_retry_before_expiry"] = true
 	err := e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, fields)

@@ -21,8 +21,8 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 		return
 	}
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run timed out", run, job, map[string]any{
-		"timeout_secs": policy.timeoutSecs,
-		"max_attempts": policy.maxAttempts,
+		"timeout_secs":   policy.timeoutSecs,
+		fieldMaxAttempts: policy.maxAttempts,
 	})
 	e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalTimeout)
 
@@ -78,8 +78,8 @@ func (e *Executor) captureExhaustedTimeout(run *domain.JobRun, policy executionP
 		e.applyWorkerSentryScope(scope, run, nil)
 		scope.SetLevel(sentry.LevelWarning)
 		scope.SetContext("timeout", map[string]any{
-			"timeout_secs": policy.timeoutSecs,
-			"max_attempts": policy.maxAttempts,
+			"timeout_secs":   policy.timeoutSecs,
+			fieldMaxAttempts: policy.maxAttempts,
 		})
 		scope.SetFingerprint([]string{"run_timed_out", run.JobID})
 		sentry.CaptureMessage("run timed out after all retries")

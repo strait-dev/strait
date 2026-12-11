@@ -81,10 +81,10 @@ func (e *Executor) deferRun(ctx context.Context, run *domain.JobRun) {
 	failures := admissionFailures(run) + 1
 	retryAt := time.Now().Add(admissionBackoff(failures))
 	if err := e.store.SnoozeRunWithLock(writeCtx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
-		"error":         admissionDeferredReason,
-		"started_at":    nil,
-		"finished_at":   nil,
-		"next_retry_at": &retryAt,
+		fieldError:       admissionDeferredReason,
+		fieldStartedAt:   nil,
+		fieldFinishedAt:  nil,
+		fieldNextRetryAt: &retryAt,
 		"metadata": map[string]string{
 			admissionFailuresKey:         strconv.Itoa(failures),
 			admissionFailedGenerationKey: strconv.FormatInt(run.ClaimGeneration, 10),

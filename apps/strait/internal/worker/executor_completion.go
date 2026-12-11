@@ -185,13 +185,13 @@ func runForTerminalWebhook(run *domain.JobRun, status domain.RunStateName, field
 	if result, ok := fields["result"].(json.RawMessage); ok {
 		webhookRun.Result = result
 	}
-	if errMsg, ok := fields["error"].(string); ok {
+	if errMsg, ok := fields[fieldError].(string); ok {
 		webhookRun.Error = errMsg
 	}
-	if reason, ok := fields["failure_reason"].(domain.FailureReason); ok {
+	if reason, ok := fields[fieldFailureReason].(domain.FailureReason); ok {
 		webhookRun.FailureReason = reason
 	}
-	if finishedAt, ok := fields["finished_at"].(time.Time); ok {
+	if finishedAt, ok := fields[fieldFinishedAt].(time.Time); ok {
 		webhookRun.FinishedAt = &finishedAt
 	}
 	return &webhookRun
