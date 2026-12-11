@@ -34,7 +34,7 @@ func main() {
 	os.Exit(exitCode(os.Args[1:], os.Stdout, os.Stderr, os.Create))
 }
 
-func exitCode(args []string, stdout io.Writer, stderr io.Writer, createFile createFileFunc) int {
+func exitCode(args []string, stdout, stderr io.Writer, createFile createFileFunc) int {
 	if err := run(args, stdout, createFile); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

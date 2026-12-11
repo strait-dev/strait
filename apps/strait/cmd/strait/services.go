@@ -370,13 +370,17 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	return events.NewRelay(relayCfg)
 }
 
+// defaultPermissionCacheTTL is the lifetime internal/api gives a permission
+// entry when PERMISSION_CACHE_TTL is unset.
+const defaultPermissionCacheTTL = 30 * time.Second
+
 // barrierTTLs are the namespaces whose staleness is a risk to access, each with
 // a barrier lifetime past the TTL of the tier that holds its entries. The tiers
 // are in internal/api, which falls back to the same defaults.
 func barrierTTLs(cfg *config.Config) map[string]time.Duration {
 	permission := cfg.PermissionCacheTTL
 	if permission <= 0 {
-		permission = 30 * time.Second
+		permission = defaultPermissionCacheTTL
 	}
 	return map[string]time.Duration{
 		"permission": max(2*permission, time.Minute),
@@ -889,13 +893,16 @@ type pubsubPinger interface {
 	Ping(ctx context.Context) error
 }
 
+// defaultPubsubReadyBudget bounds the wait for pubsub when the caller sets none.
+const defaultPubsubReadyBudget = 30 * time.Second
+
 func waitForPubsubReady(ctx context.Context, pub pubsub.Publisher, budget time.Duration) error {
 	pinger, ok := pub.(pubsubPinger)
 	if !ok {
 		return errors.New("grpc worker plane pubsub publisher does not support readiness ping")
 	}
 	if budget <= 0 {
-		budget = 30 * time.Second
+		budget = defaultPubsubReadyBudget
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -1125,9 +1132,9 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	}
 	// Deferred past sched.Stop, so a purge in flight keeps its connection.
 	defer closePurger()
-	schedOpts = append(schedOpts, scheduler.WithJobs(newRetention(deps, purger).Jobs()...))
-	schedOpts = append(schedOpts, scheduler.WithTimers(
-		workflow.NewTimerDriver(queries, deps.stepCallback, listenURL(cfg), slog.Default())))
+	schedOpts = append(schedOpts,
+		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
+		scheduler.WithTimers(workflow.NewTimerDriver(queries, deps.stepCallback, listenURL(cfg), slog.Default())))
 
 	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback)
 	schedOpts = append(schedOpts, scheduler.WithJobs(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{
@@ -1229,7 +1236,8 @@ var (
 	// The API looks for this one by type assertion, to receive the events of many
 	// waits at once.
 	_ interface {
-		ReceiveEvents(context.Context, store.TenantScope, []store.EventStepWait, json.RawMessage, time.Time, string) ([]store.EventStepWait, error)
+		ReceiveEvents(ctx context.Context, scope store.TenantScope, waits []store.EventStepWait,
+			payload json.RawMessage, receivedAt time.Time, sentBy string) ([]store.EventStepWait, error)
 	} = chainingStepCallback{}
 )
 
@@ -1255,9 +1263,9 @@ func (c chainingStepCallback) OnJobRunTerminal(ctx context.Context, run *domain.
 
 // OnJobRunsTerminal is OnJobRunTerminal for the runs one reaper pass ended. A
 // chain that is not started before ctx ends is left to the chain relay.
-func (c chainingStepCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
-	errs := []error{c.steps.OnJobRunsTerminal(ctx, runs)}
-	for _, run := range runs {
+func (c chainingStepCallback) OnJobRunsTerminal(ctx context.Context, ended []*domain.JobRun) error {
+	errs := []error{c.steps.OnJobRunsTerminal(ctx, ended)}
+	for _, run := range ended {
 		if ctx.Err() != nil {
 			break
 		}
