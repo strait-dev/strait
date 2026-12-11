@@ -881,44 +881,6 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	indegree := make(map[string]int, len(steps))
-	adj := make(map[string][]string, len(steps))
-	for _, st := range steps {
-		indegree[st.StepRef] = 0
-		adj[st.StepRef] = []string{}
-	}
-	for _, st := range steps {
-		for _, dep := range st.DependsOn {
-			adj[dep] = append(adj[dep], st.StepRef)
-			indegree[st.StepRef]++
-		}
-	}
-
-	queue := make([]string, 0, len(steps))
-	roots := make([]string, 0)
-	for ref, deg := range indegree {
-		if deg == 0 {
-			queue = append(queue, ref)
-			roots = append(roots, ref)
-		}
-	}
-	sort.Strings(queue)
-	sort.Strings(roots)
-
-	topo := make([]string, 0, len(steps))
-	for len(queue) > 0 {
-		ref := queue[0]
-		queue = queue[1:]
-		topo = append(topo, ref)
-		for _, dep := range adj[ref] {
-			indegree[dep]--
-			if indegree[dep] == 0 {
-				queue = append(queue, dep)
-			}
-		}
-		sort.Strings(queue)
-	}
-
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowPlanRequested, "workflow", workflowID, map[string]any{
 		"step_count":       len(steps),
 		"override_count":   len(req.StepOverrides),
@@ -929,8 +891,8 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 		"workflow_id":       workflowID,
 		"workflow_version":  wf.Version,
 		"step_count":        len(steps),
-		"roots":             roots,
-		"topological_order": topo,
+		"roots":             workflow.Roots(steps),
+		"topological_order": workflow.PlanOrder(steps),
 	}}, nil
 }
 
@@ -1009,34 +971,13 @@ func (s *Server) handleWorkflowGraph(ctx context.Context, input *WorkflowGraphIn
 		return nil, internalError("failed to list workflow steps", err)
 	}
 
-	adj := make(map[string][]string, len(steps))
-	indegree := make(map[string]int, len(steps))
-	for _, st := range steps {
-		adj[st.StepRef] = []string{}
-		indegree[st.StepRef] = 0
-	}
-	for _, st := range steps {
-		for _, dep := range st.DependsOn {
-			adj[dep] = append(adj[dep], st.StepRef)
-			indegree[st.StepRef]++
-		}
-	}
-
-	roots := make([]string, 0)
-	for ref, degree := range indegree {
-		if degree == 0 {
-			roots = append(roots, ref)
-		}
-		sort.Strings(adj[ref])
-	}
-	sort.Strings(roots)
-
-	resp := workflowGraphResponse{WorkflowID: workflowID, Roots: roots}
+	adjacency := workflow.Adjacency(steps)
+	resp := workflowGraphResponse{WorkflowID: workflowID, Roots: workflow.Roots(steps)}
 	if format == "dot" {
-		resp.DOT = buildWorkflowDOT(adj)
+		resp.DOT = buildWorkflowDOT(adjacency)
 		return &WorkflowGraphOutput{Body: resp}, nil
 	}
-	resp.Adjacency = adj
+	resp.Adjacency = adjacency
 	return &WorkflowGraphOutput{Body: resp}, nil
 }
 

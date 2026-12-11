@@ -536,7 +536,7 @@ func TestBuildTopologicalOrder_Deterministic(t *testing.T) {
 			steps[i], steps[j] = steps[j], steps[i]
 		})
 
-		order := buildTopologicalOrder(steps)
+		order := topoRefs(steps)
 		sorted := make([]string, len(order))
 		copy(sorted, order)
 		sort.Strings(sorted)
@@ -559,7 +559,7 @@ func TestBuildTopologicalOrder_DuplicateDependencyRefs(t *testing.T) {
 		{StepRef: "b", DependsOn: []string{"a", "a"}},
 	}
 
-	order := buildTopologicalOrder(steps)
+	order := topoRefs(steps)
 	require.Equal(t, "a,b",
 		strings.Join(order,
 			","))

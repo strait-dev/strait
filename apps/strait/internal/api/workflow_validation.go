@@ -12,6 +12,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/eventfilter"
 	"strait/internal/store"
+	"strait/internal/workflow"
 )
 
 func workflowStepsFromRequests(stepReqs []workflowStepRequest) []domain.WorkflowStep {
@@ -134,7 +135,10 @@ func (s *Server) validateWorkflowSteps(steps []workflowStepRequest) error {
 			return err
 		}
 	}
-	return validateWorkflowStepAcyclic(steps)
+	if !workflow.Acyclic(workflowStepsFromRequests(steps)) {
+		return errors.New("workflow has circular dependencies")
+	}
+	return nil
 }
 
 func workflowStepRefs(steps []workflowStepRequest) (map[string]bool, error) {
@@ -261,42 +265,6 @@ func validateWorkflowStepDependencies(step workflowStepRequest, knownRefs map[st
 		if !knownRefs[dep] {
 			return fmt.Errorf("step %q depends on unknown step %q", step.StepRef, dep)
 		}
-	}
-	return nil
-}
-
-func validateWorkflowStepAcyclic(steps []workflowStepRequest) error {
-	inDegree := make(map[string]int, len(steps))
-	adj := make(map[string][]string, len(steps))
-	for _, step := range steps {
-		if _, ok := inDegree[step.StepRef]; !ok {
-			inDegree[step.StepRef] = 0
-		}
-		for _, dep := range step.DependsOn {
-			adj[dep] = append(adj[dep], step.StepRef)
-			inDegree[step.StepRef]++
-		}
-	}
-	queue := make([]string, 0, len(steps))
-	for ref, deg := range inDegree {
-		if deg == 0 {
-			queue = append(queue, ref)
-		}
-	}
-	visited := 0
-	for len(queue) > 0 {
-		node := queue[0]
-		queue = queue[1:]
-		visited++
-		for _, next := range adj[node] {
-			inDegree[next]--
-			if inDegree[next] == 0 {
-				queue = append(queue, next)
-			}
-		}
-	}
-	if visited != len(steps) {
-		return errors.New("workflow has circular dependencies")
 	}
 	return nil
 }

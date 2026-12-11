@@ -554,7 +554,7 @@ func TestDependentStepRefs_OrderedChain(t *testing.T) {
 	t.Parallel()
 	steps := benchmarkSkipDependentChain(1000)
 
-	got := dependentStepRefs(steps, nil, "step-0500")
+	got := descendants(dependentsByRef(steps), "step-0500")
 	require.Len(t, got,
 		499)
 	require.Equal(t, "step-0501",
@@ -568,7 +568,7 @@ func TestDependentStepRefs_RootFanOut(t *testing.T) {
 	t.Parallel()
 	steps := benchmarkSkipDependentFanOut(1000)
 
-	got := dependentStepRefs(steps, nil, "root")
+	got := descendants(dependentsByRef(steps), "root")
 	require.Len(t, got,
 		999)
 	require.Equal(t, "step-0001",
@@ -585,7 +585,7 @@ func TestDependentStepRefs_UnorderedDAGFallsBack_PIPE014(t *testing.T) {
 		{StepRef: "root"},
 	}
 
-	got := dependentStepRefs(steps, nil, "root")
+	got := descendants(dependentsByRef(steps), "root")
 	want := []string{"child"}
 	require.True(t, slices.
 		Equal(got, want))

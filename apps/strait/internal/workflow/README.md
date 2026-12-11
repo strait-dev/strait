@@ -18,6 +18,11 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   completed, was canceled or compensated, a wait step, a running step, a step with an unfinished dependency
   and a step whose dependents already ran); `ReconcileWorkflowRun` repairs a run that stopped moving.
   `ReceiveEvents` resumes the waits of many steps for one event send.
+- The step graph (`dag.go`) is the one reader of `depends_on` order: `ValidateDAG` checks a definition,
+  `Acyclic` reports that every step can become ready, `PlanOrder` lists the refs as the engine starts them one
+  at a time (smallest ready ref first), `DependencyOrder` orders positions and ignores unknown dependencies,
+  and `Roots` and `Adjacency` describe the shape. Compensation does not use `PlanOrder`: it runs the
+  definition's own order backwards when every dependency is listed first, and a breadth-first order otherwise.
 - `OnJobRunsTerminal` is the reaper's batched hand-off: it calls `OnJobRunTerminal` for each run and joins
   the failures instead of stopping at the first.
 - `TimerDriver.Run` fires the `timers` table until its context ends, and retries failed step transitions.

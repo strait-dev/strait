@@ -1,169 +1,252 @@
 package workflow
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"slices"
 
 	"strait/internal/domain"
+
+	"github.com/samber/lo"
 )
+
+// This file is the step graph: every reader of depends_on orders and walks steps here.
+
+// stepGraph is the dependency graph of a list of steps, by position in the list. A dependency
+// listed twice is one edge, and a dependency that no step has is no edge.
+type stepGraph struct {
+	steps    []domain.WorkflowStep
+	index    map[string]int // position of the first step with each ref
+	children [][]int        // direct dependents of each step, in list order
+	waits    []int          // how many steps each step depends on
+	unknown  []bool         // the step names a dependency that no step has
+}
+
+func newStepGraph(steps []domain.WorkflowStep) *stepGraph {
+	g := &stepGraph{
+		steps:    steps,
+		index:    make(map[string]int, len(steps)),
+		children: make([][]int, len(steps)),
+		waits:    make([]int, len(steps)),
+		unknown:  make([]bool, len(steps)),
+	}
+	for i := range steps {
+		if _, ok := g.index[steps[i].StepRef]; !ok {
+			g.index[steps[i].StepRef] = i
+		}
+	}
+	for i := range steps {
+		for _, ref := range steps[i].DependsOn {
+			dep, ok := g.index[ref]
+			if !ok {
+				g.unknown[i] = true
+				continue
+			}
+			// Steps are added in list order, so a repeated dependency is the last child.
+			if kids := g.children[dep]; len(kids) > 0 && kids[len(kids)-1] == i {
+				continue
+			}
+			g.children[dep] = append(g.children[dep], i)
+			g.waits[i]++
+		}
+	}
+	return g
+}
+
+// walk is Kahn's algorithm over waits, which it consumes. Steps that become ready together
+// queue by ref; with smallestFirst the whole queue is kept by ref. Steps on a cycle, behind
+// one, or still waiting are left out.
+func (g *stepGraph) walk(waits []int, smallestFirst bool) []int {
+	byRef := func(a, b int) int { return cmp.Compare(g.steps[a].StepRef, g.steps[b].StepRef) }
+	order := make([]int, 0, len(g.steps))
+	for i, n := range waits {
+		if n == 0 {
+			order = append(order, i)
+		}
+	}
+	slices.SortFunc(order, byRef)
+	for head := 0; head < len(order); head++ {
+		added := len(order)
+		for _, child := range g.children[order[head]] {
+			if waits[child]--; waits[child] == 0 {
+				order = append(order, child)
+			}
+		}
+		if added == len(order) {
+			continue
+		}
+		if smallestFirst {
+			added = head + 1
+		}
+		slices.SortFunc(order[added:], byRef)
+	}
+	return order
+}
+
+// blockedWaits counts an unknown dependency as one that is never met.
+func (g *stepGraph) blockedWaits() []int {
+	waits := slices.Clone(g.waits)
+	for i, unknown := range g.unknown {
+		if unknown {
+			waits[i]++
+		}
+	}
+	return waits
+}
+
+// topoOrder lists the positions breadth first: roots, then what they unblock.
+func (g *stepGraph) topoOrder() []int {
+	return g.walk(g.blockedWaits(), false)
+}
+
+// listedAfterDependencies reports that every step comes after the steps it depends on.
+func (g *stepGraph) listedAfterDependencies() bool {
+	for i := range g.steps {
+		for _, ref := range g.steps[i].DependsOn {
+			if dep, ok := g.index[ref]; !ok || dep >= i {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Acyclic reports that every step can become ready: no cycle and no unknown dependency.
+func Acyclic(steps []domain.WorkflowStep) bool {
+	return len(newStepGraph(steps).topoOrder()) == len(steps)
+}
+
+// PlanOrder lists the step refs as the engine starts them one at a time: the smallest ready ref
+// next. Steps that cannot be ordered keep the order of the list.
+func PlanOrder(steps []domain.WorkflowStep) []string {
+	g := newStepGraph(steps)
+	order := g.walk(g.blockedWaits(), true)
+	refs := make([]string, len(steps))
+	for i := range steps {
+		if len(order) == len(steps) {
+			refs[i] = steps[order[i]].StepRef
+		} else {
+			refs[i] = steps[i].StepRef
+		}
+	}
+	return refs
+}
+
+// DependencyOrder lists the positions of steps, each after the dependencies that are in the list.
+// A dependency that no step has is ignored.
+func DependencyOrder(steps []domain.WorkflowStep) []int {
+	g := newStepGraph(steps)
+	return g.walk(slices.Clone(g.waits), false)
+}
+
+// Roots lists, sorted, the refs of the steps that depend on nothing.
+func Roots(steps []domain.WorkflowStep) []string {
+	roots := make([]string, 0)
+	for i := range steps {
+		if len(steps[i].DependsOn) == 0 {
+			roots = append(roots, steps[i].StepRef)
+		}
+	}
+	slices.Sort(roots)
+	return roots
+}
+
+// Adjacency maps every step ref to the sorted refs that depend on it. A dependency listed twice
+// is two edges, as the definition spells it.
+func Adjacency(steps []domain.WorkflowStep) map[string][]string {
+	adjacency := make(map[string][]string, len(steps))
+	for i := range steps {
+		adjacency[steps[i].StepRef] = []string{}
+	}
+	for i := range steps {
+		for _, dep := range steps[i].DependsOn {
+			adjacency[dep] = append(adjacency[dep], steps[i].StepRef)
+		}
+	}
+	for _, dependents := range adjacency {
+		slices.Sort(dependents)
+	}
+	return adjacency
+}
+
+// dependentsByRef maps each ref to the steps that depend on it directly, in list order.
+func dependentsByRef(steps []domain.WorkflowStep) map[string][]string {
+	dependents := make(map[string][]string, len(steps))
+	for i := range steps {
+		for _, dependency := range lo.Uniq(steps[i].DependsOn) {
+			dependents[dependency] = append(dependents[dependency], steps[i].StepRef)
+		}
+	}
+	return dependents
+}
+
+// descendants lists every ref downstream of ref, nearest first.
+func descendants(dependents map[string][]string, ref string) []string {
+	queue := slices.Clone(dependents[ref])
+	seen := make(map[string]struct{}, len(queue))
+	var refs []string
+	for head := 0; head < len(queue); head++ {
+		next := queue[head]
+		if _, ok := seen[next]; ok {
+			continue
+		}
+		seen[next] = struct{}{}
+		refs = append(refs, next)
+		queue = append(queue, dependents[next]...)
+	}
+	return refs
+}
 
 // ValidateDAG validates that workflow steps form a valid directed acyclic graph.
 // It checks for:
-// - Cycle detection using Kahn's algorithm (topological sort)
-// - All depends_on references exist in the step set
-// - No self-dependencies
+// - At least one step
 // - No duplicate step_refs
-// - At least one root step (step with no dependencies)
-// - At least one step total.
+// - No self-dependencies
+// - All depends_on references exist in the step set
+// - No cycle.
 func ValidateDAG(steps []domain.WorkflowStep) error {
 	if len(steps) == 0 {
 		return fmt.Errorf("workflow must have at least one step")
 	}
 
-	stepIndex := make(map[string]int, len(steps))
-	needsDepDedup := false
-	orderedDependencies := true
-
-	for i, s := range steps {
-		if _, exists := stepIndex[s.StepRef]; exists {
+	listed := make(map[string]struct{}, len(steps))
+	ordered := true
+	for _, s := range steps {
+		if _, exists := listed[s.StepRef]; exists {
 			return fmt.Errorf("duplicate step_ref: %q", s.StepRef)
 		}
-		needsDepDedup = needsDepDedup || len(s.DependsOn) > 1
-
 		for _, dep := range s.DependsOn {
 			if dep == s.StepRef {
 				return fmt.Errorf("step %q depends on itself", s.StepRef)
 			}
-			if _, exists := stepIndex[dep]; !exists {
-				orderedDependencies = false
+			if _, exists := listed[dep]; !exists {
+				ordered = false
 			}
 		}
-
-		stepIndex[s.StepRef] = i
+		listed[s.StepRef] = struct{}{}
 	}
-
-	if orderedDependencies {
+	// A definition that lists every dependency first has no unknown step and no cycle.
+	if ordered {
 		return nil
 	}
 
-	alreadyOrdered, err := validateDAGDependenciesAreOrdered(steps, stepIndex)
-	if err != nil {
-		return err
-	}
-	if alreadyOrdered {
-		return nil
-	}
-
-	inDegree := make([]int, len(steps))
-	childCounts := make([]int, len(steps))
-	var depSeen []int
-	if needsDepDedup {
-		depSeen = make([]int, len(steps))
-	}
-	totalEdges := 0
-
-	for stepIdx, s := range steps {
-		seenMarker := stepIdx + 1
+	for _, s := range steps {
 		for _, dep := range s.DependsOn {
-			depIdx, exists := stepIndex[dep]
-			if !exists {
+			if _, exists := listed[dep]; !exists {
 				return fmt.Errorf("step %q depends on unknown step %q", s.StepRef, dep)
 			}
-			if depIdx == stepIdx {
-				return fmt.Errorf("step %q depends on itself", s.StepRef)
-			}
-			if depSeen != nil {
-				if depSeen[depIdx] == seenMarker {
-					continue
-				}
-				depSeen[depIdx] = seenMarker
-			}
-
-			childCounts[depIdx]++
-			inDegree[stepIdx]++
-			totalEdges++
 		}
 	}
 
-	if totalEdges == 0 {
+	order := newStepGraph(steps).topoOrder()
+	if len(order) == len(steps) {
 		return nil
 	}
-
-	children := make([][]int, len(steps))
-	edgeStorage := make([]int, totalEdges)
-	offset := 0
-	for i, count := range childCounts {
-		children[i] = edgeStorage[offset : offset : offset+count]
-		offset += count
+	cyclic := lo.Map(steps, func(s domain.WorkflowStep, _ int) string { return s.StepRef })
+	for _, i := range order {
+		cyclic[i] = ""
 	}
-	for stepIdx, s := range steps {
-		seenMarker := len(steps) + stepIdx + 1
-		for _, dep := range s.DependsOn {
-			depIdx := stepIndex[dep]
-			if depSeen != nil {
-				if depSeen[depIdx] == seenMarker {
-					continue
-				}
-				depSeen[depIdx] = seenMarker
-			}
-			children[depIdx] = append(children[depIdx], stepIdx)
-		}
-	}
-
-	queue := childCounts[:0]
-	for i, degree := range inDegree {
-		if degree == 0 {
-			queue = append(queue, i)
-		}
-	}
-	initialRoots := len(queue)
-
-	visitedCount := 0
-	for i := 0; i < len(queue); i++ {
-		stepIdx := queue[i]
-		visitedCount++
-
-		for _, dependent := range children[stepIdx] {
-			inDegree[dependent]--
-			if inDegree[dependent] == 0 {
-				queue = append(queue, dependent)
-			}
-		}
-	}
-
-	if visitedCount != len(steps) {
-		unvisited := make([]string, 0, len(steps)-visitedCount)
-		for i := range steps {
-			if inDegree[i] > 0 {
-				unvisited = append(unvisited, steps[i].StepRef)
-			}
-		}
-		sort.Strings(unvisited)
-		return fmt.Errorf("cycle detected involving steps: %v", unvisited)
-	}
-
-	if initialRoots == 0 {
-		return fmt.Errorf("workflow must have at least one root step")
-	}
-
-	return nil
-}
-
-func validateDAGDependenciesAreOrdered(steps []domain.WorkflowStep, stepIndex map[string]int) (bool, error) {
-	alreadyOrdered := true
-	for stepIdx, s := range steps {
-		for _, dep := range s.DependsOn {
-			depIdx, exists := stepIndex[dep]
-			if !exists {
-				return false, fmt.Errorf("step %q depends on unknown step %q", s.StepRef, dep)
-			}
-			if depIdx == stepIdx {
-				return false, fmt.Errorf("step %q depends on itself", s.StepRef)
-			}
-			if depIdx > stepIdx {
-				alreadyOrdered = false
-			}
-		}
-	}
-	return alreadyOrdered, nil
+	cyclic = lo.Compact(cyclic)
+	slices.Sort(cyclic)
+	return fmt.Errorf("cycle detected involving steps: %v", cyclic)
 }

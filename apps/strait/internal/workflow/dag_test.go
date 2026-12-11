@@ -195,23 +195,32 @@ func BenchmarkValidateDAG_Chain1000(b *testing.B) {
 	}
 }
 
-func BenchmarkBuildTopologicalOrder(b *testing.B) {
+func BenchmarkTopoOrder(b *testing.B) {
 	steps := benchmarkDAGChain(100)
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = buildTopologicalOrder(steps)
+		_ = topoRefs(steps)
 	}
 }
 
-func BenchmarkBuildTopologicalOrder_Chain1000(b *testing.B) {
+func BenchmarkTopoOrder_Chain1000(b *testing.B) {
 	steps := benchmarkDAGChain(1000)
 	b.ReportAllocs()
 	for b.Loop() {
-		order := buildTopologicalOrder(steps)
+		order := topoRefs(steps)
 		if len(order) != len(steps) {
 			b.Fatalf("order length = %d, want %d", len(order), len(steps))
 		}
 	}
+}
+
+func topoRefs(steps []domain.WorkflowStep) []string {
+	order := newStepGraph(steps).topoOrder()
+	refs := make([]string, len(order))
+	for i, stepIdx := range order {
+		refs[i] = steps[stepIdx].StepRef
+	}
+	return refs
 }
 
 func benchmarkDAGChain(size int) []domain.WorkflowStep {

@@ -317,15 +317,15 @@ func TestMutationCoverage_TopologicalAndDependentHelperBranches(t *testing.T) {
 		{StepRef: "root"},
 		{StepRef: "blocked", DependsOn: []string{"missing"}},
 	}
-	order := buildTopologicalOrderIndexesWithStepIndex(steps, buildStepIndex(steps))
+	order := newStepGraph(steps).topoOrder()
 	assert.Equal(t, []int{1, 0}, order)
 
-	dependents := dependentStepRefsByMap([]domain.WorkflowStep{
+	dependents := descendants(dependentsByRef([]domain.WorkflowStep{
 		{StepRef: "root"},
 		{StepRef: "a", DependsOn: []string{"root"}},
 		{StepRef: "b", DependsOn: []string{"a"}},
 		{StepRef: "c", DependsOn: []string{"a", "b"}},
-	}, "root")
+	}), "root")
 	assert.ElementsMatch(t, []string{"a", "b", "c"}, dependents)
 }
 

@@ -234,16 +234,6 @@ func (wc *wfCtx) countedBy(stepRef string, status domain.StepRunStatus) []string
 	return wc.dependents[stepRef]
 }
 
-func dependentsByRef(steps []domain.WorkflowStep) map[string][]string {
-	dependents := make(map[string][]string, len(steps))
-	for i := range steps {
-		for _, dependency := range lo.Uniq(steps[i].DependsOn) {
-			dependents[dependency] = append(dependents[dependency], steps[i].StepRef)
-		}
-	}
-	return dependents
-}
-
 func (s *StepCallback) recordFinished(ctx context.Context, f *finishedStep) {
 	if f.from != f.step.Status {
 		from, step, kind := f.from, f.step, workflowStepKind(f.wc, &f.step)

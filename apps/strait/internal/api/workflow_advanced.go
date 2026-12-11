@@ -2,11 +2,11 @@ package api
 
 import (
 	"context"
-	"sort"
 
 	"strait/internal/access"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/workflow"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -109,49 +109,7 @@ func (s *Server) handleSimulateWorkflow(ctx context.Context, input *SimulateWork
 	if err != nil {
 		return nil, internalError("failed to load workflow steps", err)
 	}
-	// Topological sort via Kahn's algorithm for deterministic predicted order.
-	indegree := make(map[string]int, len(steps))
-	adj := make(map[string][]string, len(steps))
-	for _, st := range steps {
-		indegree[st.StepRef] = 0
-		adj[st.StepRef] = []string{}
-	}
-	for _, st := range steps {
-		for _, dep := range st.DependsOn {
-			adj[dep] = append(adj[dep], st.StepRef)
-			indegree[st.StepRef]++
-		}
-	}
-
-	queue := make([]string, 0, len(steps))
-	for ref, deg := range indegree {
-		if deg == 0 {
-			queue = append(queue, ref)
-		}
-	}
-	sort.Strings(queue)
-
-	order := make([]string, 0, len(steps))
-	for len(queue) > 0 {
-		ref := queue[0]
-		queue = queue[1:]
-		order = append(order, ref)
-		for _, dep := range adj[ref] {
-			indegree[dep]--
-			if indegree[dep] == 0 {
-				queue = append(queue, dep)
-			}
-		}
-		sort.Strings(queue)
-	}
-
-	// Fallback: if cycle detected (should not happen post-validation), use insertion order.
-	if len(order) != len(steps) {
-		order = order[:0]
-		for _, st := range steps {
-			order = append(order, st.StepRef)
-		}
-	}
+	order := workflow.PlanOrder(steps)
 
 	return &SimulateWorkflowOutput{
 		Body: map[string]any{"workflow_id": input.WorkflowID, "version": wf.Version, "predicted_order": order, "step_count": len(order)},
