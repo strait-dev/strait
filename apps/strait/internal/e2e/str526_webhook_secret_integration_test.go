@@ -340,24 +340,24 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 
 	select {
 	case msg := <-sendCh:
-		assignmentMsg, ok := msg.Payload.(*workerv1.ServerMessage_TaskAssignment)
+		assignmentMsg, ok := msg.GetPayload().(*workerv1.ServerMessage_TaskAssignment)
 		if !ok {
 			require.Failf(t, "test failure",
 
-				"message payload = %T, want task assignment", msg.Payload)
+				"message payload = %T, want task assignment", msg.GetPayload())
 		}
 		assignment := assignmentMsg.TaskAssignment
-		if assignment.HmacTimestamp == "" {
+		if assignment.GetHmacTimestamp() == "" {
 			require.Fail(t,
 
 				"missing hmac_timestamp")
 		}
-		if assignment.HmacSignature == "" {
+		if assignment.GetHmacSignature() == "" {
 			require.Fail(t,
 
 				"missing hmac_signature")
 		}
-		if got, want := assignment.HmacSignature, straitcrypto.SignRequest([]byte(secret), assignment.HmacTimestamp, assignment.RunId, assignment.PayloadJson); got != want {
+		if got, want := assignment.GetHmacSignature(), straitcrypto.SignRequest([]byte(secret), assignment.GetHmacTimestamp(), assignment.GetRunId(), assignment.GetPayloadJson()); got != want {
 			require.Failf(t, "test failure",
 
 				"hmac_signature = %q, want %q", got, want)
@@ -365,8 +365,8 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 		delivered, err := resultChannels.SendAfterHandoff(runID, projectID, workerID, &workerv1.TaskResult{
 			RunId:        runID,
 			Status:       "success",
-			AssignmentId: assignment.AssignmentId,
-			Attempt:      assignment.Attempt,
+			AssignmentId: assignment.GetAssignmentId(),
+			Attempt:      assignment.GetAttempt(),
 		}, deliverWithoutHandoff)
 		require.NoError(t, err)
 		require.True(t, delivered, "the result reaches the waiting dispatch")

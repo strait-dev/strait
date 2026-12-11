@@ -152,7 +152,7 @@ func run(ctx context.Context, cfg config) error {
 				return fmt.Errorf("send task result: %w", err)
 			}
 		case msg := <-inbound:
-			switch payload := msg.Payload.(type) {
+			switch payload := msg.GetPayload().(type) {
 			case *workerv1.ServerMessage_TaskAssignment:
 				assignment := payload.TaskAssignment
 				wg.Go(func() {

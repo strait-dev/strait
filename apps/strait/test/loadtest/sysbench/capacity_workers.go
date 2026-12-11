@@ -153,10 +153,10 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 			if a == nil {
 				continue
 			}
-			w.started.LoadOrStore(a.RunId, time.Now())
+			w.started.LoadOrStore(a.GetRunId(), time.Now())
 			send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{
-				RunId: a.RunId, Status: "success", OutputJson: []byte(`{"ok":true}`), DurationMs: 1,
-				AssignmentId: a.AssignmentId, Attempt: a.Attempt,
+				RunId: a.GetRunId(), Status: "success", OutputJson: []byte(`{"ok":true}`), DurationMs: 1,
+				AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(),
 			}}})
 		}
 	}()

@@ -445,8 +445,8 @@ func startWritesWorker(t *testing.T, addr, apiKey, queue string) {
 			}
 			if a := msg.GetTaskAssignment(); a != nil {
 				send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{
-					RunId: a.RunId, Status: "success", OutputJson: []byte(`{"ok":true}`), DurationMs: 1,
-					AssignmentId: a.AssignmentId, Attempt: a.Attempt,
+					RunId: a.GetRunId(), Status: "success", OutputJson: []byte(`{"ok":true}`), DurationMs: 1,
+					AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(),
 				}}})
 			}
 		}

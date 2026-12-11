@@ -348,7 +348,7 @@ func connectAndStream(
 			}
 
 		case msg := <-inbound:
-			switch p := msg.Payload.(type) {
+			switch p := msg.GetPayload().(type) {
 			case *workerv1.ServerMessage_TaskAssignment:
 				ta := p.TaskAssignment
 				dispatched.Add(1)
@@ -403,7 +403,7 @@ func simulateTask(ctx context.Context, cfg WorkerConfig, ta *workerv1.TaskAssign
 
 	select {
 	case <-ctx.Done():
-		return taskResultMsg(ta.RunId, "failed", "context cancelled", time.Since(start))
+		return taskResultMsg(ta.GetRunId(), "failed", "context cancelled", time.Since(start))
 	case <-time.After(workDuration):
 	}
 
@@ -414,7 +414,7 @@ func simulateTask(ctx context.Context, cfg WorkerConfig, ta *workerv1.TaskAssign
 		errMsg = "simulated failure (loadtest)"
 	}
 
-	return taskResultMsg(ta.RunId, taskStatus, errMsg, time.Since(start))
+	return taskResultMsg(ta.GetRunId(), taskStatus, errMsg, time.Since(start))
 }
 
 // taskResultMsg builds a WorkerMessage wrapping a TaskResult.
