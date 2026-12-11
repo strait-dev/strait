@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -316,7 +315,8 @@ func appendJSONKey(dst []byte, key string) []byte {
 	for i := 0; i < len(key); i++ {
 		c := key[i]
 		if c < 0x20 || c == '\\' || c == '"' || c >= utf8.RuneSelf {
-			return strconv.AppendQuote(dst, key)
+			quoted, _ := json.Marshal(key) // a string always marshals
+			return append(dst, quoted...)
 		}
 	}
 	dst = append(dst, '"')

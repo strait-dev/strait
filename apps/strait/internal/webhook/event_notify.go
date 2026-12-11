@@ -301,13 +301,11 @@ func (n *DeliveryWorker) maybeDecryptSecret(deliveryID, kind, secret string) str
 }
 
 func marshalDeliveryFallbackPayload(d *domain.WebhookDelivery) json.RawMessage {
-	out := make([]byte, 0, 36+len(d.EventTriggerID)+len(d.ID))
-	out = append(out, `{"trigger_id":`...)
-	out = strconv.AppendQuote(out, d.EventTriggerID)
-	out = append(out, `,"delivery_id":`...)
-	out = strconv.AppendQuote(out, d.ID)
-	out = append(out, '}')
-	return json.RawMessage(out)
+	out, _ := json.Marshal(struct { // two strings always marshal
+		TriggerID  string `json:"trigger_id"`
+		DeliveryID string `json:"delivery_id"`
+	}{TriggerID: d.EventTriggerID, DeliveryID: d.ID})
+	return out
 }
 
 // Wake asks the worker to claim now, for a caller that has just committed a

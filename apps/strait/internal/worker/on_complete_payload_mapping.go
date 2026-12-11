@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strconv"
 
 	"github.com/tidwall/gjson"
 )
@@ -38,7 +37,11 @@ func applyPayloadMapping(result json.RawMessage, mapping json.RawMessage) (json.
 			if fieldCount > 0 {
 				out = append(out, ',')
 			}
-			out = strconv.AppendQuote(out, paths[i].key)
+			key, err := json.Marshal(paths[i].key)
+			if err != nil {
+				return nil, fmt.Errorf("marshal mapped payload key: %w", err)
+			}
+			out = append(out, key...)
 			out = append(out, ':')
 			if val.Raw != "" {
 				out = append(out, val.Raw...)

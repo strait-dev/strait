@@ -166,11 +166,14 @@ func (s *Stack) AddDeliveryTargets(ctx context.Context, sinks *DeliverySinks) (D
 		s.ProjectID(), sinks.URL(SinkWebhook)).Scan(&t.SubscriptionID); err != nil {
 		return t, fmt.Errorf("add a webhook subscription: %w", err)
 	}
-	config := fmt.Sprintf(`{"url":%q,"secret":"notify_crash"}`, sinks.URL(SinkNotification))
+	config, err := json.Marshal(map[string]string{"url": sinks.URL(SinkNotification), "secret": "notify_crash"})
+	if err != nil {
+		return t, fmt.Errorf("marshal the notification channel config: %w", err)
+	}
 	if err := s.DB.QueryRow(ctx, `
 		INSERT INTO notification_channels (project_id, channel_type, name, config)
 		VALUES ($1, 'webhook', 'crash', $2) RETURNING id::text`,
-		s.ProjectID(), []byte(config)).Scan(&t.ChannelID); err != nil {
+		s.ProjectID(), config).Scan(&t.ChannelID); err != nil {
 		return t, fmt.Errorf("add a notification channel: %w", err)
 	}
 	return t, nil

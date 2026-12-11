@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"time"
 
 	"strait/internal/domain"
@@ -264,45 +263,28 @@ func eventTriggerChannel(triggerID string) string {
 	return "event_trigger:" + triggerID
 }
 
-func marshalTriggerStatusChangePayload(trigger *domain.EventTrigger, timestamp time.Time) ([]byte, error) {
-	out := make([]byte, 0, 192+
-		len(trigger.ID)+
-		len(trigger.EventKey)+
-		len(trigger.Status)+
-		len(trigger.ProjectID)+
-		len(trigger.EnvironmentID)+
-		len(trigger.SourceType)+
-		len(trigger.Error),
-	)
-	out = append(out, `{"id":`...)
-	out = strconv.AppendQuote(out, trigger.ID)
-	out = append(out, `,"event_key":`...)
-	out = strconv.AppendQuote(out, trigger.EventKey)
-	out = append(out, `,"status":`...)
-	out = strconv.AppendQuote(out, trigger.Status)
-	out = append(out, `,"project_id":`...)
-	out = strconv.AppendQuote(out, trigger.ProjectID)
-	out = append(out, `,"environment_id":`...)
-	out = strconv.AppendQuote(out, trigger.EnvironmentID)
-	out = append(out, `,"source_type":`...)
-	out = strconv.AppendQuote(out, trigger.SourceType)
-	out = append(out, `,"received_at":`...)
-	if trigger.ReceivedAt == nil {
-		out = append(out, "null"...)
-	} else {
-		out = appendTriggerStatusJSONTime(out, *trigger.ReceivedAt)
-	}
-	out = append(out, `,"error":`...)
-	out = strconv.AppendQuote(out, trigger.Error)
-	out = append(out, `,"timestamp":`...)
-	out = appendTriggerStatusJSONTime(out, timestamp)
-	out = append(out, '}')
-	return out, nil
+type triggerStatusChangePayload struct {
+	ID            string     `json:"id"`
+	EventKey      string     `json:"event_key"`
+	Status        string     `json:"status"`
+	ProjectID     string     `json:"project_id"`
+	EnvironmentID string     `json:"environment_id"`
+	SourceType    string     `json:"source_type"`
+	ReceivedAt    *time.Time `json:"received_at"`
+	Error         string     `json:"error"`
+	Timestamp     time.Time  `json:"timestamp"`
 }
 
-func appendTriggerStatusJSONTime(out []byte, timestamp time.Time) []byte {
-	out = append(out, '"')
-	out = timestamp.AppendFormat(out, time.RFC3339Nano)
-	out = append(out, '"')
-	return out
+func marshalTriggerStatusChangePayload(trigger *domain.EventTrigger, timestamp time.Time) ([]byte, error) {
+	return json.Marshal(triggerStatusChangePayload{
+		ID:            trigger.ID,
+		EventKey:      trigger.EventKey,
+		Status:        trigger.Status,
+		ProjectID:     trigger.ProjectID,
+		EnvironmentID: trigger.EnvironmentID,
+		SourceType:    trigger.SourceType,
+		ReceivedAt:    trigger.ReceivedAt,
+		Error:         trigger.Error,
+		Timestamp:     timestamp,
+	})
 }

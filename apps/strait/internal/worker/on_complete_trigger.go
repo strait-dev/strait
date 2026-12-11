@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"strconv"
 	"time"
 
 	"strait/internal/domain"
@@ -208,43 +207,15 @@ func isTerminalFailureStatus(status domain.RunStateName) bool {
 }
 
 func marshalOnFailurePayload(job *domain.Job, run *domain.JobRun, errMsg string) ([]byte, error) {
-	originalInput := []byte(run.Payload)
-	if originalInput == nil {
-		originalInput = []byte("null")
-	} else if !json.Valid(originalInput) {
-		return json.Marshal(onFailurePayload{
-			SourceJobID:   job.ID,
-			SourceRunID:   run.ID,
-			Error:         errMsg,
-			FailureReason: string(run.FailureReason),
-			Status:        string(run.Status),
-			Attempt:       run.Attempt,
-			OriginalInput: run.Payload,
-		})
-	}
-
-	const (
-		onFailurePayloadFixedBytes = 98
-		maxIntDecimalBytes         = 20
-	)
-	payload := make([]byte, 0,
-		onFailurePayloadFixedBytes+maxIntDecimalBytes+len(job.ID)+len(run.ID)+len(errMsg)+len(run.FailureReason)+len(run.Status)+len(originalInput))
-	payload = append(payload, `{"source_job_id":`...)
-	payload = strconv.AppendQuote(payload, job.ID)
-	payload = append(payload, `,"source_run_id":`...)
-	payload = strconv.AppendQuote(payload, run.ID)
-	payload = append(payload, `,"error":`...)
-	payload = strconv.AppendQuote(payload, errMsg)
-	payload = append(payload, `,"failure_reason":`...)
-	payload = strconv.AppendQuote(payload, string(run.FailureReason))
-	payload = append(payload, `,"status":`...)
-	payload = strconv.AppendQuote(payload, string(run.Status))
-	payload = append(payload, `,"attempt":`...)
-	payload = strconv.AppendInt(payload, int64(run.Attempt), 10)
-	payload = append(payload, `,"original_input":`...)
-	payload = append(payload, originalInput...)
-	payload = append(payload, '}')
-	return payload, nil
+	return json.Marshal(onFailurePayload{
+		SourceJobID:   job.ID,
+		SourceRunID:   run.ID,
+		Error:         errMsg,
+		FailureReason: string(run.FailureReason),
+		Status:        string(run.Status),
+		Attempt:       run.Attempt,
+		OriginalInput: run.Payload,
+	})
 }
 
 type onFailurePayload struct {

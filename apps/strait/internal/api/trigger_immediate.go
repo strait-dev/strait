@@ -247,31 +247,32 @@ func (s *Server) emitImmediateTriggerAudit(
 	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, "job", job.ID, details)
 }
 
+type immediateTriggerAuditRecord struct {
+	RunID              string `json:"run_id"`
+	Priority           int    `json:"priority"`
+	TriggeredBy        string `json:"triggered_by"`
+	ScheduledAt        string `json:"scheduled_at,omitempty"`
+	IdempotencyKeyHash string `json:"idempotency_key_hash,omitempty"`
+	Waiting            bool   `json:"waiting,omitempty"`
+}
+
 func immediateTriggerAuditDetailsJSON(
 	run *domain.JobRun,
 	scheduledAt *time.Time,
 	idempotencyKey string,
 	waitingRun bool,
 ) json.RawMessage {
-	details := make([]byte, 0, 160)
-	details = append(details, `{"run_id":`...)
-	details = strconv.AppendQuote(details, run.ID)
-	details = append(details, `,"priority":`...)
-	details = strconv.AppendInt(details, int64(run.Priority), 10)
-	details = append(details, `,"triggered_by":`...)
-	details = strconv.AppendQuote(details, run.TriggeredBy)
+	record := immediateTriggerAuditRecord{
+		RunID:              run.ID,
+		Priority:           run.Priority,
+		TriggeredBy:        run.TriggeredBy,
+		IdempotencyKeyHash: hashIdempotencyKey(idempotencyKey),
+		Waiting:            waitingRun,
+	}
 	if scheduledAt != nil {
-		details = append(details, `,"scheduled_at":`...)
-		details = strconv.AppendQuote(details, scheduledAt.Format(time.RFC3339Nano))
+		record.ScheduledAt = scheduledAt.Format(time.RFC3339Nano)
 	}
-	if idempotencyKeyHash := hashIdempotencyKey(idempotencyKey); idempotencyKeyHash != "" {
-		details = append(details, `,"idempotency_key_hash":`...)
-		details = strconv.AppendQuote(details, idempotencyKeyHash)
-	}
-	if waitingRun {
-		details = append(details, `,"waiting":true`...)
-	}
-	details = append(details, '}')
+	details, _ := json.Marshal(record) // strings, an int and a bool always marshal
 	return details
 }
 

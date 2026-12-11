@@ -3,6 +3,7 @@ package workflow
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -179,27 +180,22 @@ func stageNotificationBool(raw []byte, field string) (bool, error) {
 	}
 }
 
-func marshalStageNotificationPayload(workflowID, workflowRunID, stepRef, stepRunID, status string, triggeredAt time.Time) ([]byte, error) {
-	out := make([]byte, 0, 120+len(workflowID)+len(workflowRunID)+len(stepRef)+len(stepRunID)+len(status))
-	out = append(out, `{"workflow_id":`...)
-	out = strconv.AppendQuote(out, workflowID)
-	out = append(out, `,"workflow_run_id":`...)
-	out = strconv.AppendQuote(out, workflowRunID)
-	out = append(out, `,"step_ref":`...)
-	out = strconv.AppendQuote(out, stepRef)
-	out = append(out, `,"step_run_id":`...)
-	out = strconv.AppendQuote(out, stepRunID)
-	out = append(out, `,"status":`...)
-	out = strconv.AppendQuote(out, status)
-	out = append(out, `,"triggered_at":`...)
-	out = appendStageNotificationJSONTime(out, triggeredAt)
-	out = append(out, '}')
-	return out, nil
+type stageNotificationPayload struct {
+	WorkflowID    string `json:"workflow_id"`
+	WorkflowRunID string `json:"workflow_run_id"`
+	StepRef       string `json:"step_ref"`
+	StepRunID     string `json:"step_run_id"`
+	Status        string `json:"status"`
+	TriggeredAt   string `json:"triggered_at"`
 }
 
-func appendStageNotificationJSONTime(out []byte, triggeredAt time.Time) []byte {
-	out = append(out, '"')
-	out = triggeredAt.AppendFormat(out, time.RFC3339)
-	out = append(out, '"')
-	return out
+func marshalStageNotificationPayload(workflowID, workflowRunID, stepRef, stepRunID, status string, triggeredAt time.Time) ([]byte, error) {
+	return json.Marshal(stageNotificationPayload{
+		WorkflowID:    workflowID,
+		WorkflowRunID: workflowRunID,
+		StepRef:       stepRef,
+		StepRunID:     stepRunID,
+		Status:        status,
+		TriggeredAt:   triggeredAt.Format(time.RFC3339),
+	})
 }
