@@ -94,9 +94,11 @@ and deliveries, webhook deliveries, workers, worker tasks and the exports. A pro
 nothing, so its statements read as before.
 
 - A run is judged by `runs.environment_id`, never by its job's: a job that moves leaves its runs
-  where they were. A route that makes a new run of an old one (a replay) also reads the job in the
-  caller's scope, so a bound key needs both. Child, lineage and dead letter lists filter on the
-  run's column in SQL.
+  where they were. Child, lineage and dead letter lists filter on the run's column in SQL.
+- An action that runs an old run again (replay, reschedule, resume, restart, an event that wakes
+  its wait) uses the job as it is now, so it also checks the job's environment
+  (`requireRunJobReach`). A key that does not see the run gets `404`; one that sees it but not the
+  job gets `403`. Pipeline run actions answer the same way (`workflowRunActionError`).
 - A step run follows its job run. A pipeline run pinned to one environment can hold a step run of
   another once the step's job has moved, so `ListStepRunsByWorkflowRunScoped` leaves it out for a
   bound scope (`stepRunInEnvironment`).

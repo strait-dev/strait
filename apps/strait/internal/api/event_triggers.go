@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"time"
 
@@ -129,6 +130,10 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 	}
 	if match, err := eventfilter.Eval(trigger.FilterExpr, req.Payload); err != nil || !match {
 		return nil, huma.Error422UnprocessableEntity("payload does not match the wait's filter_expr")
+	}
+
+	if err := s.requireWaitJobReach(ctx, trigger); err != nil {
+		return nil, err
 	}
 
 	if err := s.deliverEventToWait(ctx, trigger, req.Payload, eventKey); err != nil {
@@ -627,6 +632,13 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 		}
 		if match, err := eventfilter.Eval(triggers[i].FilterExpr, req.Payload); err != nil || !match {
 			continue
+		}
+		if err := s.requireWaitJobReach(ctx, &triggers[i]); err != nil {
+			var refused huma.StatusError
+			if errors.As(err, &refused) && refused.GetStatus() < http.StatusInternalServerError {
+				continue
+			}
+			return nil, err
 		}
 		filtered = append(filtered, triggers[i])
 	}

@@ -69,12 +69,10 @@ func (s *Server) reachWorkflowRun(r *http.Request, runID string) error {
 	case err != nil:
 		return internalError("failed to get workflow run", err)
 	}
-	if r.Method == http.MethodGet {
-		err = s.startTargets().CheckWorkflowRunRead(ctx, accessActor(ctx), run)
-	} else {
-		err = s.startTargets().CheckWorkflowRun(ctx, accessActor(ctx), run)
+	if r.Method != http.MethodGet {
+		return s.requireRunEnvironment(ctx, run)
 	}
-	if err != nil {
+	if err := s.startTargets().CheckWorkflowRunRead(ctx, accessActor(ctx), run); err != nil {
 		return startEnvironmentError(err, "workflow run not found")
 	}
 	return nil

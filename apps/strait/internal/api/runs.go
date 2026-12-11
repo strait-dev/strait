@@ -798,6 +798,9 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
+		return nil, err
+	}
 
 	scope, err := requestScopeIn(ctx, run.ProjectID)
 	if err != nil {
@@ -959,6 +962,9 @@ func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*R
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
+		return nil, err
+	}
 
 	if run.Status != domain.RunStatePaused {
 		return nil, invalidRunState(run.Status, runOperationResume)
@@ -1000,6 +1006,9 @@ type restartRunRequest struct{}
 func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (*RestartRunOutput, error) {
 	run, err := s.getRunForAccess(ctx, input.RunID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
 		return nil, err
 	}
 

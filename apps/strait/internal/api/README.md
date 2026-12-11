@@ -124,6 +124,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 - A key bound to an environment may chain a batch job to another job of the same batch. The source is
   stored only when the batch creates the target: never with a job already under that slug
   (`job_batch_store.go`).
+- A route that runs an old run again calls `requireRunJobReach` after it has read the run: the job
+  runs as it is configured now, and may have moved to an environment the key does not reach.
 - Idempotency applies to mutating routes that carry the middleware; bodies over 16 MiB are streamed
   and never memoized. A non-2xx response releases the key, and so does a 2xx whose handler called
   `forgetIdempotentResult` because the server failed part of the work.

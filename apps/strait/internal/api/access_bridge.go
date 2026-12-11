@@ -166,9 +166,19 @@ func startEnvironmentError(err error, notFound string) error {
 func (s *Server) requireRunEnvironment(ctx context.Context, run *domain.WorkflowRun) error {
 	err := s.startTargets().CheckWorkflowRun(ctx, accessActor(ctx), run)
 	if err != nil {
-		return startEnvironmentError(err, "workflow run not found")
+		return workflowRunActionError(ctx, run, err)
 	}
 	return nil
+}
+
+// workflowRunActionError answers a refused action on a workflow run as the same
+// refusal of a job run is answered: 403 to a key that reads the run, which one
+// pinned to its environment is, and not found to any other.
+func workflowRunActionError(ctx context.Context, run *domain.WorkflowRun, err error) error {
+	if errors.Is(err, access.ErrForbidden) && run.EnvironmentID == environmentIDFromContext(ctx) {
+		return huma.Error403Forbidden("the workflow runs jobs outside this environment; use a project-wide key")
+	}
+	return startEnvironmentError(err, "workflow run not found")
 }
 
 // requireWorkflowEnvironment refuses an environment-scoped key that would change

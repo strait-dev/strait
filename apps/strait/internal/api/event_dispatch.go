@@ -585,6 +585,12 @@ func (s *Server) dispatchEventToWait(ctx context.Context, d *eventDispatch) (out
 	if !match {
 		return eventDispatchRejected(outcome, "filter_mismatch"), false
 	}
+	switch err := s.requireWaitJobReach(ctx, trigger); {
+	case errors.Is(err, errRunJobOutOfReach):
+		return eventDispatchRejected(outcome, eventDispatchEnvironmentDenied), true
+	case err != nil:
+		return eventDispatchError(d, outcome, "lookup_failed", err), false
+	}
 
 	err = s.inSavepoint(ctx, nil, func(txCtx context.Context, _ store.DBTX) error {
 		return s.deliverEventToWait(txCtx, trigger, d.event.Payload, d.eventKey)

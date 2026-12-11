@@ -91,4 +91,19 @@ func TestPinnedPipelineRunHidesStepRunsOfAnotherEnvironment(t *testing.T) {
 		assert.Contains(t, kept.Body.String(), "output-of-aa")
 		assert.NotContains(t, kept.Body.String(), "output-of-bb")
 	})
+
+	t.Run("PIPE-205 an action on a pinned run whose step job moved is refused with 403", func(t *testing.T) {
+		actions := []struct{ method, path string }{
+			{http.MethodDelete, ""},
+			{http.MethodPost, "/pause"},
+			{http.MethodPost, "/resume"},
+			{http.MethodPost, "/retry"},
+		}
+		for _, a := range actions {
+			p.send(t, a.method, "/v1/workflow-runs/"+other.ID+a.path, p.aa, nil, http.StatusForbidden)
+			p.send(t, a.method, "/v1/workflow-runs/"+other.ID+a.path, p.bb, nil, http.StatusNotFound)
+		}
+		assert.Equal(t, 1, p.count(t, `SELECT count(*) FROM workflow_runs WHERE id = $1 AND status = 'pending'`, other.ID))
+		p.send(t, http.MethodDelete, "/v1/workflow-runs/"+other.ID, p.project, nil, http.StatusOK)
+	})
 }

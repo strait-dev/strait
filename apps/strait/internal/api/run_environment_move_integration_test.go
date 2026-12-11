@@ -14,6 +14,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -220,16 +221,20 @@ func TestRunsKeepTheirEnvironmentWhenTheJobMoves(t *testing.T) {
 		}
 		for _, key := range []string{p.aa, p.bb} {
 			// aa sees the run and not the job; bb sees the job and not the run.
-			want := http.StatusBadRequest
+			want := http.StatusForbidden
 			if key == p.bb {
 				want = http.StatusNotFound
 			}
 			p.send(t, http.MethodPost, "/v1/runs/"+canceledOne+"/replay", key, nil, want)
 			p.send(t, http.MethodPost, "/v1/runs/"+deadID+"/dlq-replay", key, nil, want)
+			p.send(t, http.MethodPost, "/v1/admin/dlq/"+deadID+"/replay", key, nil, want)
 
 			bulk := p.bearer(http.MethodPost, "/v1/runs/bulk-replay", key, `{"run_ids":["`+canceledOne+`"]}`)
 			require.Equal(t, http.StatusOK, bulk.Code, bulk.Body.String())
 			assert.Contains(t, bulk.Body.String(), `"replayed":0`)
+			if key == p.aa {
+				assert.Contains(t, bulk.Body.String(), "the run's job is in another environment")
+			}
 
 			deadLetters := p.bearer(http.MethodPost, "/v1/runs/bulk-dlq-replay", key, `{"run_ids":["`+deadID+`"]}`)
 			assert.Equal(t, want, deadLetters.Code, deadLetters.Body.String())
@@ -241,5 +246,108 @@ func TestRunsKeepTheirEnvironmentWhenTheJobMoves(t *testing.T) {
 			"a replay is created in the job's environment")
 		p.send(t, http.MethodPost, "/v1/runs/"+deadID+"/dlq-replay", p.project, nil, http.StatusOK)
 		assert.Equal(t, 2, replays())
+	})
+}
+
+// An action that runs an old run again uses the job as it is now. After the job
+// moves from aa to bb, aa sees the run and is refused with 403, bb does not find
+// it, and a project-wide key acts on it. aa still acts on a run whose job stayed.
+func TestActionsOnARunAfterItsJobMoved(t *testing.T) {
+	ctx := context.Background()
+	p := newBoundProject(t, "acted-on")
+
+	job := func(slug string) string {
+		return p.send(t, http.MethodPost, "/v1/jobs", p.aa, map[string]any{
+			"project_id": p.id, "environment_id": p.aaID, "name": slug, "slug": slug, "endpoint_url": "https://example.com/run",
+		}, http.StatusCreated)
+	}
+	moves, stays := job("moves"), job("stays")
+	// run triggers a run of the job and puts it in state.
+	run := func(jobID string, state domain.RunStateName) string {
+		body := map[string]any{"payload": map[string]any{"owner": "aa"}}
+		if state == domain.RunStateScheduled {
+			body["scheduled_at"] = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+		}
+		id := p.send(t, http.MethodPost, "/v1/jobs/"+jobID+"/trigger", p.aa, body, http.StatusCreated)
+		_, err := p.db.Pool.Exec(ctx, `UPDATE runs SET state = $1 WHERE id = $2`, state, id)
+		require.NoError(t, err)
+		return id
+	}
+	// row is what an action on the run would change.
+	row := func(t *testing.T, id string) string {
+		t.Helper()
+		var got string
+		require.NoError(t, p.db.Pool.QueryRow(ctx,
+			`SELECT concat_ws(' ', state, scheduled_at, payload::text) FROM runs WHERE id = $1`, id).Scan(&got))
+		return got
+	}
+
+	later := map[string]any{"scheduled_at": time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339), "payload": map[string]any{"owner": "other"}}
+	actions := []struct {
+		name, action string
+		state        domain.RunStateName
+		body         any
+		moved, kept  string
+	}{
+		{name: "ACC-169 a reschedule needs the environment of the job as it is now", action: "reschedule", state: domain.RunStateScheduled, body: later},
+		{name: "ACC-170 a resume needs the environment of the job as it is now", action: "resume", state: domain.RunStatePaused},
+		{name: "ACC-171 a restart needs the environment of the job as it is now", action: "restart", state: domain.RunStatePaused},
+	}
+	for i := range actions {
+		actions[i].moved, actions[i].kept = run(moves, actions[i].state), run(stays, actions[i].state)
+	}
+	wait := func(jobID string) (runID, eventKey string) {
+		runID = run(jobID, domain.RunStateWaiting)
+		eventKey = "wait:" + runID
+		require.NoError(t, p.admin.CreateEventTrigger(ctx, &domain.EventTrigger{
+			ID: uuid.Must(uuid.NewV7()).String(), EventKey: eventKey, ProjectID: p.id, EnvironmentID: p.aaID,
+			SourceType: domain.EventSourceJobRun, JobRunID: runID, Status: domain.EventTriggerStatusWaiting,
+			TimeoutSecs: 300, RequestedAt: time.Now(), ExpiresAt: time.Now().Add(5 * time.Minute),
+		}))
+		return runID, eventKey
+	}
+	movedWaiting, movedKey := wait(moves)
+	keptWaiting, keptKey := wait(stays)
+	p.send(t, http.MethodPost, "/v1/event-sources", p.project, map[string]any{"project_id": p.id, "name": "wakes"}, http.StatusCreated)
+
+	p.moveJob(t, moves, p.bbID)
+
+	for _, a := range actions {
+		t.Run(a.name, func(t *testing.T) {
+			path := func(runID string) string { return "/v1/runs/" + runID + "/" + a.action }
+			before := row(t, a.moved)
+			p.send(t, http.MethodPost, path(a.moved), p.bb, a.body, http.StatusNotFound)
+			p.send(t, http.MethodPost, path(a.moved), p.aa, a.body, http.StatusForbidden)
+			assert.Equal(t, before, row(t, a.moved), "a refused action must change nothing")
+
+			p.send(t, http.MethodPost, path(a.kept), p.aa, a.body, http.StatusOK)
+			p.send(t, http.MethodPost, path(a.moved), p.project, a.body, http.StatusOK)
+			assert.NotEqual(t, before, row(t, a.moved))
+		})
+	}
+
+	t.Run("ACC-172 an event that wakes a run needs the environment of its job as it is now", func(t *testing.T) {
+		state := func(runID string) int {
+			return p.count(t, `SELECT count(*) FROM runs WHERE id = $1 AND state = 'waiting'`, runID)
+		}
+		body := map[string]any{"payload": map[string]any{"ok": true}}
+		p.send(t, http.MethodPost, "/v1/events/"+movedKey+"/send", p.bb, body, http.StatusNotFound)
+		p.send(t, http.MethodPost, "/v1/events/"+movedKey+"/send", p.aa, body, http.StatusForbidden)
+
+		dispatched := p.bearer(http.MethodPost, "/v1/events/dispatch", p.aa,
+			`{"source":"wakes","project_id":"`+p.id+`","event_key":"`+movedKey+`","payload":{"ok":true}}`)
+		assert.Contains(t, dispatched.Body.String(), eventDispatchEnvironmentDenied)
+		assert.Equal(t, 1, state(movedWaiting), "a refused event must leave the run waiting")
+
+		// By prefix aa wakes only the run whose job stayed.
+		byPrefix := p.bearer(http.MethodPost, "/v1/events/prefix/wait:/send", p.aa, `{"payload":{"ok":true}}`)
+		require.Equal(t, http.StatusOK, byPrefix.Code, byPrefix.Body.String())
+		assert.Contains(t, byPrefix.Body.String(), keptKey)
+		assert.NotContains(t, byPrefix.Body.String(), movedKey)
+		assert.Equal(t, 0, state(keptWaiting))
+		assert.Equal(t, 1, state(movedWaiting))
+
+		p.send(t, http.MethodPost, "/v1/events/"+movedKey+"/send", p.project, body, http.StatusOK)
+		assert.Equal(t, 0, state(movedWaiting))
 	})
 }

@@ -173,7 +173,7 @@ curl -X POST http://localhost:8080/v1/runs/run_abc123/replay \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
-A run in any finished state can be replayed. The new run is in the environment the job is in now, so a key bound to one [environment](/concepts/environments#what-a-key-reads) can replay only a run and a job that are both in it. By default the new run uses the job version the original ran. Add `?version=N` to run it on a newer version of the job.
+A run in any finished state can be replayed. The new run is in the environment the job is in now, so a key bound to one [environment](/concepts/environments#what-a-key-reads) can replay only a run and a job that are both in it. A run it reads whose job has moved elsewhere answers `403`. Rescheduling, resuming and restarting a run follow the same rule. By default the new run uses the job version the original ran. Add `?version=N` to run it on a newer version of the job.
 
 A `dead_letter` run replayed with `/dlq-replay` leaves the dead letter queue. A second dead-letter replay of it answers `409`.
 

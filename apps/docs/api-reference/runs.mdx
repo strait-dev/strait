@@ -91,6 +91,7 @@ The routes that list runs (`GET /v1/runs`, `GET /v1/runs/dlq`, `GET /v1/admin/dl
 |---|---|
 | `400` | Query, replay, or cancel request is invalid. |
 | `401` | API key missing or invalid. |
+| `403` | The key is scoped to an environment, reads the run, and the run's job is now in another one. Replay, reschedule, resume and restart need both. |
 | `404` | Run does not exist in this project. |
 | `409` | `invalid_run_state`: the run cannot be canceled, paused, resumed, or replayed from its current state. |
 
