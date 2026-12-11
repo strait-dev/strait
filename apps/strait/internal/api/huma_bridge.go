@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -116,6 +117,8 @@ func extractParams(r *http.Request, input any) error {
 		return nil
 	}
 	t := v.Type()
+	// URL.Query parses the whole query string on each call, so it is read once.
+	var query url.Values
 	for i := range t.NumField() {
 		field := t.Field(i)
 		fv := v.Field(i)
@@ -130,16 +133,19 @@ func extractParams(r *http.Request, input any) error {
 			}
 		}
 		if tag := field.Tag.Get("query"); tag != "" {
+			if query == nil {
+				query = r.URL.Query()
+			}
 			// Support []string fields for multi-value query params (e.g. statuses[]=a&statuses[]=b).
 			if fv.Kind() == reflect.Slice && fv.Type().Elem().Kind() == reflect.String {
-				vals := r.URL.Query()[tag]
+				vals := query[tag]
 				if len(vals) == 0 {
-					vals = r.URL.Query()[tag+"[]"]
+					vals = query[tag+"[]"]
 				}
 				if len(vals) > 0 {
 					fv.Set(reflect.ValueOf(vals))
 				}
-			} else if val := r.URL.Query().Get(tag); val != "" {
+			} else if val := query.Get(tag); val != "" {
 				if isIDField(tag) {
 					val = canonicalIDList(val)
 				}
@@ -311,6 +317,11 @@ func stripNullBytesFromStruct(v reflect.Value) {
 			stripNullBytesFromStruct(field)
 		}
 	case reflect.Slice, reflect.Array:
+		// A raw JSON payload is a byte slice of up to a megabyte, so a list that
+		// cannot hold a string is not walked.
+		if !canHoldStrings(v.Type().Elem().Kind()) {
+			return
+		}
 		for i := range v.Len() {
 			stripNullBytesFromStruct(v.Index(i))
 		}
@@ -334,6 +345,16 @@ func stripNullBytesFromStruct(v reflect.Value) {
 		}
 	default:
 		return
+	}
+}
+
+// canHoldStrings reports whether a value of the kind can be or contain a string.
+func canHoldStrings(kind reflect.Kind) bool {
+	switch kind {
+	case reflect.String, reflect.Struct, reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map, reflect.Interface:
+		return true
+	default:
+		return false
 	}
 }
 
