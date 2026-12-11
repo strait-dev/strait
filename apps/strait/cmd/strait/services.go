@@ -198,18 +198,22 @@ func connectPool(
 				"pgbouncer_mode", cfg.DBPgBouncerMode)
 		}
 
-		slog.Info("connected to postgres",
-			"application_name", poolConfig.ConnConfig.RuntimeParams["application_name"],
-			"max_conns", poolConfig.MaxConns,
-			"min_conns", poolConfig.MinConns,
-			"max_conn_lifetime", cfg.DBMaxConnLifetime,
-			"max_conn_idle_time", cfg.DBMaxConnIdleTime,
-			"health_check_period", cfg.DBHealthCheckPeriod,
-		)
+		logPoolConnected(cfg, poolConfig)
 		return dbPool, nil
 	}
 
 	return nil, fmt.Errorf("connect to postgres: failed after %d retries: %w", maxRetries, err)
+}
+
+func logPoolConnected(cfg *config.Config, poolConfig *pgxpool.Config) {
+	slog.Info("connected to postgres",
+		"application_name", poolConfig.ConnConfig.RuntimeParams["application_name"],
+		"max_conns", poolConfig.MaxConns,
+		"min_conns", poolConfig.MinConns,
+		"max_conn_lifetime", cfg.DBMaxConnLifetime,
+		"max_conn_idle_time", cfg.DBMaxConnIdleTime,
+		"health_check_period", cfg.DBHealthCheckPeriod,
+	)
 }
 
 // setQueryKeys gives queries the keys that open stored secrets and sign Record
@@ -633,6 +637,8 @@ func (s pgxPoolStatter) BackpressureStats() api.PoolBackpressureStats {
 }
 
 // startAPIServer starts the HTTP API server and its graceful shutdown goroutine.
+//
+//nolint:maintidx // wires every server dependency once, then its shutdown, in order
 func startAPIServer(deps apiServerDeps) {
 	g := deps.group
 	cfg := deps.config
@@ -1011,6 +1017,8 @@ func observeExecutor(deps workerRuntimeDeps, p *worker.Pool) {
 
 // startExecutor starts the executor, its pool, and the drain that stops them,
 // and returns the pool.
+//
+//nolint:maintidx // the start order of one executor and the drain that stops it
 func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 	g := deps.group
 	cfg := deps.config
@@ -1441,6 +1449,7 @@ func appendBackpressureSampler(opts []scheduler.SchedulerOption, deps workerRunt
 	return opts
 }
 
+//nolint:maintidx // wires every executor field once, in one flat list
 func buildExecutorConfig(
 	deps workerRuntimeDeps,
 	p *worker.Pool,
