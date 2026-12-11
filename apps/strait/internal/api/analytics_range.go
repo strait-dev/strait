@@ -40,7 +40,11 @@ func rangeAnalytics[T any](
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	span.SetAttributes(attrs...)
 
-	result, err := read(s.analytics(), ctx, projectIDFromContext(ctx), from, to)
+	backend, err := s.requireAnalytics()
+	if err != nil {
+		return zero, err
+	}
+	result, err := read(backend, ctx, projectIDFromContext(ctx), from, to)
 	if err != nil {
 		return zero, internalError("failed to get "+what, err)
 	}

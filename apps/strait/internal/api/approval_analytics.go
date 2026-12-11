@@ -37,7 +37,11 @@ func (s *Server) handleGetApprovalStats(ctx context.Context, input *ApprovalStat
 	if err != nil {
 		return nil, err
 	}
-	stats, sErr := s.analytics().GetApprovalStatsScoped(ctx, scope, from, to)
+	analytics, err := s.requireAnalytics()
+	if err != nil {
+		return nil, err
+	}
+	stats, sErr := analytics.GetApprovalStatsScoped(ctx, scope, from, to)
 	if sErr != nil {
 		return nil, internalError("failed to get approval stats", sErr)
 	}

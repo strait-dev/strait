@@ -38,7 +38,11 @@ func (s *Server) handleWorkflowStepDurations(ctx context.Context, input *Workflo
 		return nil, huma.Error404NotFound("workflow not found")
 	}
 	span.SetAttributes(attribute.String("workflow_id", input.WorkflowID), attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-	result, rErr := s.analytics().GetWorkflowStepDurations(ctx, projectID, input.WorkflowID, from, to)
+	backend, err := s.requireAnalytics()
+	if err != nil {
+		return nil, err
+	}
+	result, rErr := backend.GetWorkflowStepDurations(ctx, projectID, input.WorkflowID, from, to)
 	if rErr != nil {
 		return nil, internalError("failed to get workflow step durations", rErr)
 	}
@@ -65,7 +69,11 @@ func (s *Server) handleWorkflowCompletionRates(ctx context.Context, input *Workf
 		return nil, err
 	}
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
-	result, rErr := s.analytics().GetWorkflowCompletionRates(ctx, projectID, from, to, bucket)
+	backend, err := s.requireAnalytics()
+	if err != nil {
+		return nil, err
+	}
+	result, rErr := backend.GetWorkflowCompletionRates(ctx, projectID, from, to, bucket)
 	if rErr != nil {
 		return nil, internalError("failed to get workflow completion rates", rErr)
 	}
@@ -87,7 +95,11 @@ func (s *Server) handleWorkflowAnalyticsSummary(ctx context.Context, input *Work
 		return nil, err
 	}
 	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-	result, rErr := s.analytics().GetWorkflowSummary(ctx, projectID, from, to)
+	backend, err := s.requireAnalytics()
+	if err != nil {
+		return nil, err
+	}
+	result, rErr := backend.GetWorkflowSummary(ctx, projectID, from, to)
 	if rErr != nil {
 		return nil, internalError("failed to get workflow summary", rErr)
 	}

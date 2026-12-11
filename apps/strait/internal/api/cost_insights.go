@@ -36,7 +36,11 @@ func (s *Server) handleGetCostInsights(ctx context.Context, input *CostInsightsI
 	if err != nil {
 		return nil, err
 	}
-	outliers, oErr := s.analytics().GetCostOutliersScoped(ctx, scope, from, to, threshold)
+	backend, err := s.requireAnalytics()
+	if err != nil {
+		return nil, err
+	}
+	outliers, oErr := backend.GetCostOutliersScoped(ctx, scope, from, to, threshold)
 	if oErr != nil {
 		return nil, internalError("failed to get cost insights", oErr)
 	}

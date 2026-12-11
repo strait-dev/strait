@@ -36,7 +36,11 @@ func (s *Server) handleGetCostAnalytics(ctx context.Context, input *CostTimeRang
 	if err != nil {
 		return nil, err
 	}
-	analytics, aErr := s.analytics().GetCostAnalyticsScoped(ctx, scope, from, to)
+	backend, err := s.requireAnalytics()
+	if err != nil {
+		return nil, err
+	}
+	analytics, aErr := backend.GetCostAnalyticsScoped(ctx, scope, from, to)
 	if aErr != nil {
 		return nil, internalError("failed to get cost analytics", aErr)
 	}
@@ -64,7 +68,11 @@ func (s *Server) handleGetCostTrends(ctx context.Context, input *CostTrendsInput
 	if err != nil {
 		return nil, err
 	}
-	trends, tErr := s.analytics().GetCostTrendsScoped(ctx, scope, from, to)
+	backend, err := s.requireAnalytics()
+	if err != nil {
+		return nil, err
+	}
+	trends, tErr := backend.GetCostTrendsScoped(ctx, scope, from, to)
 	if tErr != nil {
 		return nil, internalError("failed to get cost trends", tErr)
 	}
@@ -100,7 +108,11 @@ func (s *Server) handleGetTopCosts(ctx context.Context, input *TopCostsInput) (*
 	if err != nil {
 		return nil, err
 	}
-	items, iErr := s.analytics().GetTopCostsScoped(ctx, scope, from, to, limit)
+	backend, err := s.requireAnalytics()
+	if err != nil {
+		return nil, err
+	}
+	items, iErr := backend.GetTopCostsScoped(ctx, scope, from, to, limit)
 	if iErr != nil {
 		return nil, internalError("failed to get top costs", iErr)
 	}
