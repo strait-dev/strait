@@ -3,6 +3,7 @@
 // Usage:
 //
 //	ciplan plan -event pull_request -payload event.json [-changed files.txt] [-integration shards.json] [-integration-race shards.json]
+//	        [-crash-shards file]
 //	ciplan integration-packages
 //	ciplan gate -plan "$PLAN" -needs "$NEEDS"
 //	ciplan release-head -pulls pulls.json -sha SHA -repo owner/name
@@ -20,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -58,11 +60,12 @@ type Plan struct {
 	// Blocked says why the gate fails whatever the jobs do.
 	Blocked string          `json:"blocked,omitempty"`
 	Run     map[string]bool `json:"run"`
-	Crash   Crash           `json:"crash"`
-	// Lint, Changed and Race are matrices over package sets.
-	Lint    []Group `json:"lint"`
-	Changed []Group `json:"changed"`
-	Race    []Group `json:"race"`
+	// Checks is which parts of the static job run.
+	Checks map[string]bool `json:"checks"`
+	Crash  Crash           `json:"crash"`
+	Load   Load            `json:"load"`
+	// Changed is the packages the go-changed job tests, space separated.
+	Changed string `json:"changed"`
 	// Integration and IntegrationRace are the shards testtimings planned.
 	Integration     json.RawMessage `json:"integration"`
 	IntegrationRace json.RawMessage `json:"integration_race"`
@@ -76,6 +79,7 @@ func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout
 	changed := flags.String("changed", "", "file listing the changed files; without it every fast check runs")
 	integration := flags.String("integration", "", "integration shards from testtimings plan")
 	race := flags.String("integration-race", "", "integration race shards from testtimings plan")
+	crash := flags.String("crash-shards", "", "crash shard list; by default the one of the repository")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -114,11 +118,17 @@ func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout
 	plan := Plan{
 		Blocked: selected.Blocked,
 		Run:     selected.Run,
+		Checks:  selected.Checks,
 		Crash:   selected.Crash,
-		Lint:    g.lintGroups(),
-		Changed: changedGroups(affected),
-		Race:    grouped(g.tested()),
+		Load:    selected.Load,
+		Changed: strings.Join(affected, " "),
 		Fuzz:    fuzzShards(targets),
+	}
+	if *crash == "" {
+		*crash = filepath.Join(*dir, "..", "..", ".github", "crash-shards.json")
+	}
+	if plan.Crash.Jobs, err = crashJobs(*crash, plan.Crash.Nightly); err != nil {
+		return err
 	}
 	for _, shards := range []struct {
 		file string
@@ -131,6 +141,9 @@ func planCommand(ctx context.Context, flags *flag.FlagSet, args []string, stdout
 		if err := readJSON(shards.file, shards.into); err != nil {
 			return err
 		}
+	}
+	if err := plan.withinBudget(); err != nil {
+		return err
 	}
 	return writeJSON(stdout, plan)
 }

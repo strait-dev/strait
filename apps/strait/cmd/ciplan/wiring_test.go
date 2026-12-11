@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -116,31 +117,63 @@ func TestCIRunsWhatThePlanNamesAndTheGateWaitsForIt(t *testing.T) {
 	})
 }
 
+type crashShard struct {
+	Name    string `json:"name"`
+	Job     int    `json:"job"`
+	Seconds int    `json:"seconds"`
+	Nightly bool   `json:"nightly"`
+}
+
 func TestTheCrashSuiteFitsItsRuns(t *testing.T) {
 	t.Parallel()
+	var shards []crashShard
+	require.NoError(t, json.Unmarshal([]byte(repoFile(t, ".github/crash-shards.json")), &shards))
+	require.NotEmpty(t, shards)
+	crash := repoFile(t, ".github/workflows/crash.yml")
 
-	t.Run("TOOL-086 no shard of a 200 kill run plans more than 12 minutes of tests", func(t *testing.T) {
+	t.Run("TOOL-086 no job of a 200 kill run plans more than 12 minutes of tests", func(t *testing.T) {
 		t.Parallel()
-		var shards []struct {
-			Name    string `json:"name"`
-			Seconds int    `json:"seconds"`
-			Nightly bool   `json:"nightly"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(repoFile(t, ".github/crash-shards.json")), &shards))
-		require.NotEmpty(t, shards)
+		lanes := regexp.MustCompile(`(?s)\n  workflow_call:.*?\n      lanes:.*?default: (\d+)\n`).FindStringSubmatch(crash)
+		require.NotNil(t, lanes)
+		count, err := strconv.Atoi(lanes[1])
+		require.NoError(t, err)
+
+		jobs := make(map[int][]int)
 		for _, shard := range shards {
 			assert.Positive(t, shard.Seconds, "%s needs its measured seconds", shard.Name)
+			jobs[shard.Job] = append(jobs[shard.Job], shard.Seconds)
+		}
+		for job, seconds := range jobs {
+			// As the job runs them: longest first, into the lane that is free.
+			slices.SortFunc(seconds, func(a, b int) int { return b - a })
+			busy := make([]int, count)
+			for _, s := range seconds {
+				free := slices.Index(busy, slices.Min(busy))
+				busy[free] += s
+			}
 			// The rest of the 15 minutes is the checkout, the caches and the build.
-			assert.LessOrEqual(t, shard.Seconds, 12*60, "%s: split it", shard.Name)
+			assert.LessOrEqual(t, slices.Max(busy), 12*60, "job %d: move a shard to another job", job)
 		}
 	})
 
-	t.Run("TOOL-086 a run by hand defaults to 1,000 strict kills", func(t *testing.T) {
+	t.Run("TOOL-086 a run by hand defaults to 1,000 strict kills, every job, one shard at a time", func(t *testing.T) {
 		t.Parallel()
-		crash := repoFile(t, ".github/workflows/crash.yml")
 		_, manual, found := strings.Cut(crash, "\n  workflow_dispatch:\n")
 		require.True(t, found)
-		assert.Regexp(t, `(?s)\A\s+inputs:\s+kills:.*?default: "1000"\s+strict:.*?default: true\s+nightly:.*?default: true`, manual)
+		numbers, err := crashJobs("../../../../.github/crash-shards.json", true)
+		require.NoError(t, err)
+		all, err := json.Marshal(numbers)
+		require.NoError(t, err)
+		assert.Regexp(t, `(?s)\A\s+inputs:\s+jobs:.*?default: "`+regexp.QuoteMeta(string(all))+
+			`"\s+lanes:.*?default: 1\s+kills:.*?default: "1000"\s+strict:.*?default: true\s+nightly:.*?default: true`, manual)
+	})
+
+	t.Run("TOOL-086 a shard with no job is refused", func(t *testing.T) {
+		t.Parallel()
+		file := filepath.Join(t.TempDir(), "shards.json")
+		require.NoError(t, os.WriteFile(file, []byte(`[{"name":"lost"}]`), 0o600))
+		_, err := crashJobs(file, false)
+		require.ErrorContains(t, err, "lost has no job number")
 	})
 }
 

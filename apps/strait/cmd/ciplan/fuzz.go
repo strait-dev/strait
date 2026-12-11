@@ -23,13 +23,24 @@ type Target struct {
 
 // FuzzShard is the targets of one fuzz job.
 type FuzzShard struct {
-	Name    string   `json:"name"`
+	Name string `json:"name"`
+	// Seconds is how long each target is fuzzed.
+	Seconds int      `json:"seconds"`
 	Targets []Target `json:"targets"`
 }
 
-// targetsPerShard keeps a fuzz job near ten minutes: it fuzzes two targets at a
-// time for 30 s each.
-const targetsPerShard = 36
+const (
+	// fuzzJobs is how many jobs share the fuzz tests.
+	fuzzJobs = 3
+	// fuzzAtOnce is how many targets a job fuzzes at a time, each with one
+	// worker, as .github/scripts/fuzz.sh does.
+	fuzzAtOnce = 4
+	// fuzzSeconds is how long a target is fuzzed.
+	fuzzSeconds = 30
+	// fuzzJobSeconds is the most a job spends fuzzing. Past it, every target
+	// gets less time, so that new targets never make the jobs longer.
+	fuzzJobSeconds = 10 * 60
+)
 
 // fuzzTargets finds every fuzz test of the module.
 func fuzzTargets(dir string) ([]Target, error) {
@@ -130,15 +141,15 @@ func fuzzShards(targets []Target) []FuzzShard {
 	if len(targets) == 0 {
 		return shards
 	}
-	count := (len(targets) + targetsPerShard - 1) / targetsPerShard
-	for i := range count {
-		shards = append(shards, FuzzShard{Name: fmt.Sprintf("fuzz-%d", i+1)})
-	}
-	// Dealing them out spreads the packages, so that no job compiles all of the
-	// largest one.
+	// Neighbors share a package, so each job builds few of them.
 	slices.SortStableFunc(targets, func(a, b Target) int { return strings.Compare(a.Package, b.Package) })
-	for i, target := range targets {
-		shards[i%count].Targets = append(shards[i%count].Targets, target)
+	size := (len(targets) + fuzzJobs - 1) / fuzzJobs
+	for chunk := range slices.Chunk(targets, size) {
+		shards = append(shards, FuzzShard{
+			Name:    fmt.Sprintf("fuzz-%d", len(shards)+1),
+			Seconds: min(fuzzSeconds, fuzzJobSeconds*fuzzAtOnce/len(chunk)),
+			Targets: chunk,
+		})
 	}
 	return shards
 }

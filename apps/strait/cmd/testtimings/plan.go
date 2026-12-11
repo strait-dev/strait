@@ -4,10 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
-	"path"
-	"regexp"
 	"slices"
-	"strings"
 )
 
 // unknownSeconds is the cost the plan gives a package with no timing yet.
@@ -17,125 +14,50 @@ const unknownSeconds = 30
 type Shard struct {
 	Name     string   `json:"name"`
 	Packages []string `json:"packages"`
-	// Run and Skip are the -run and -skip patterns of a part of a split
-	// package. The first part skips what the other parts run, so a test with no
-	// timing yet runs there.
-	Run     string  `json:"run,omitempty"`
-	Skip    string  `json:"skip,omitempty"`
+	// Seconds is the wall clock the tests of the shard are expected to take.
 	Seconds float64 `json:"seconds"`
 }
 
-// Plan splits the packages into shards of at most target seconds. A package
-// longer than the target is split by top-level test; the rest are packed
-// together. want lists the packages to run, and without it every timed package
-// runs. A shard is over the target only when one test is.
-func Plan(timed map[string]Package, want []string, target float64) []Shard {
+// Plan packs the packages into at most count shards, each running parallel
+// packages at once. The count is fixed, so that the number of CI jobs never
+// follows the timings. want lists the packages to run, and without it every
+// timed package runs.
+func Plan(timed map[string]Package, want []string, count, parallel int) []Shard {
 	if len(want) == 0 {
 		want = slices.Collect(maps.Keys(timed))
 	}
-	type whole struct {
-		name    string
-		seconds float64
-	}
-	var shards []Shard
-	var small []whole
-	for _, name := range slices.Sorted(slices.Values(want)) {
-		pkg, ok := timed[name]
-		switch {
-		case !ok:
-			small = append(small, whole{name, unknownSeconds})
-		case pkg.Seconds > target && len(pkg.Tests) > 1:
-			shards = append(shards, split(name, pkg, target)...)
-		default:
-			small = append(small, whole{name, pkg.Seconds})
+	seconds := make(map[string]float64, len(want))
+	for _, name := range want {
+		seconds[name] = unknownSeconds
+		if pkg, ok := timed[name]; ok {
+			seconds[name] = pkg.Seconds
 		}
 	}
-
-	// First fit, longest first.
-	slices.SortStableFunc(small, func(a, b whole) int { return cmp.Compare(b.seconds, a.seconds) })
-	var groups []Shard
-	for _, w := range small {
-		i := slices.IndexFunc(groups, func(g Shard) bool { return g.Seconds+w.seconds <= target })
-		if i < 0 {
-			groups = append(groups, Shard{Name: fmt.Sprintf("group-%d", len(groups)+1)})
-			i = len(groups) - 1
-		}
-		groups[i].Packages = append(groups[i].Packages, w.name)
-		groups[i].Seconds = tenths(groups[i].Seconds + w.seconds)
-	}
-	return append(shards, groups...)
-}
-
-// bin is the tests of one part of a split package.
-type bin struct {
-	tests []string
-	sum   float64
-}
-
-// split packs the tests of one package into the fewest parts that fit the
-// target, longest test first into the emptiest part.
-func split(name string, pkg Package, target float64) []Shard {
-	var sum float64
-	for _, seconds := range pkg.Tests {
-		sum += seconds
-	}
-	// What the binary spends outside its tests, which every part pays again.
-	overhead := max(0, pkg.Seconds-sum)
-	// Parallel tests overlap: their sum counts the same second more than once.
-	scale := 1.0
-	if sum > pkg.Seconds {
-		scale = pkg.Seconds / sum
-	}
-	tests := slices.SortedFunc(maps.Keys(pkg.Tests), func(a, b string) int {
-		return cmp.Or(cmp.Compare(pkg.Tests[b], pkg.Tests[a]), cmp.Compare(a, b))
+	longestFirst := slices.SortedFunc(maps.Keys(seconds), func(a, b string) int {
+		return cmp.Or(cmp.Compare(seconds[b], seconds[a]), cmp.Compare(a, b))
 	})
 
-	var bins []bin
-	for parts := 2; parts <= len(tests); parts++ {
-		bins = make([]bin, parts)
-		for _, test := range tests {
-			emptiest := 0
-			for i := range bins {
-				if bins[i].sum < bins[emptiest].sum {
-					emptiest = i
-				}
+	count = min(count, len(longestFirst))
+	shards := make([]Shard, count)
+	sums := make([]float64, count)
+	longest := make([]float64, count)
+	for i := range shards {
+		shards[i].Name = fmt.Sprintf("group-%d", i+1)
+	}
+	for _, name := range longestFirst {
+		emptiest := 0
+		for i := range sums {
+			if sums[i] < sums[emptiest] {
+				emptiest = i
 			}
-			bins[emptiest].tests = append(bins[emptiest].tests, test)
-			bins[emptiest].sum += pkg.Tests[test]
 		}
-		longest := slices.MaxFunc(bins, func(a, b bin) int { return cmp.Compare(a.sum, b.sum) })
-		// A part that holds one test cannot get shorter.
-		if overhead+scale*longest.sum <= target || len(longest.tests) == 1 {
-			break
-		}
+		shards[emptiest].Packages = append(shards[emptiest].Packages, name)
+		sums[emptiest] += seconds[name]
+		longest[emptiest] = max(longest[emptiest], seconds[name])
 	}
-
-	var elsewhere []string
-	for _, b := range bins[1:] {
-		elsewhere = append(elsewhere, b.tests...)
-	}
-	shards := make([]Shard, 0, len(bins))
-	for i, b := range bins {
-		shard := Shard{
-			Name:     fmt.Sprintf("%s-%d", path.Base(name), i+1),
-			Packages: []string{name},
-			Seconds:  tenths(overhead + scale*b.sum),
-		}
-		if i == 0 {
-			shard.Skip = exactly(elsewhere)
-		} else {
-			shard.Run = exactly(b.tests)
-		}
-		shards = append(shards, shard)
+	for i := range shards {
+		// A shard ends no sooner than its longest package.
+		shards[i].Seconds = tenths(max(longest[i], sums[i]/float64(parallel)))
 	}
 	return shards
-}
-
-// exactly is a pattern that matches these top-level tests and no other.
-func exactly(tests []string) string {
-	quoted := make([]string, len(tests))
-	for i, test := range slices.Sorted(slices.Values(tests)) {
-		quoted[i] = regexp.QuoteMeta(test)
-	}
-	return "^(" + strings.Join(quoted, "|") + ")$"
 }

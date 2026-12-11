@@ -100,12 +100,13 @@ golangci-lint run --timeout=10m ./...
   not exist (uncached, because root files are outside the module).
 - Touching TypeScript, JSON, or CSS: `bunx biome check .` from the repo root.
 - Touching `.github/`: also `.github/scripts/actionlint.sh` and `zizmor .github` from the repo root,
-  and `go test ./cmd/ciplan`.
+  and `go test ./cmd/ciplan ./cmd/testtimings`.
 
 CI runs fast checks on every pull request. A label adds a slow suite, which runs again on each push
-while the label stays: `ci:test` (unit, plain and race), `ci:integration`, `ci:e2e`, `ci:crash`
-(200 kills), `ci:load`, `ci:full` (all of them, integration race, and fuzzing). Branch protection
-requires only `ci-gate`. A phase exit runs the `Crash` workflow by hand, which defaults to 1,000
+while the label stays: `ci:test` (unit under the race detector), `ci:integration`, `ci:e2e`,
+`ci:crash` (200 kills), `ci:load`, `ci:full` (all of them, integration race, and fuzzing). A run
+starts at most 30 jobs, 8 for a pull request with no label: put new work in an existing job. Branch
+protection requires only `ci-gate`. A phase exit runs the `Crash` workflow by hand, which defaults to 1,000
 kills. Details: `apps/strait/docs/contributing/ci.md`.
 
 Lefthook is mandatory (`lefthook install`). The hooks scan for secrets, format, and check commit

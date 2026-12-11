@@ -109,9 +109,10 @@ through the root Makefile's `make test-load`.
 The `TestP0*` tests in `test/loadtest` are the engine's latency and throughput
 baseline: they start the real binary in `all` mode against test containers and
 measure trigger to start, timer wake, the throughput ceiling, and queue rates.
-`LOADTEST_TIER=quick` (default) is the short tier that
-`.github/workflows/p0-baseline.yml` runs for the `ci:load` label; the same
-workflow run by hand takes `LOADTEST_TIER=full`, the recorded baseline:
+`LOADTEST_TIER=quick` (default) is the short tier that the `capacity` job of
+`.github/workflows/loadtest.yml` runs for the `ci:load` label;
+`.github/workflows/p0-baseline.yml`, run by hand, also takes
+`LOADTEST_TIER=full`, the recorded baseline:
 
 ```bash
 LOADTEST_TIER=full STRAIT_TEST_FRESH_CONTAINER=1 \

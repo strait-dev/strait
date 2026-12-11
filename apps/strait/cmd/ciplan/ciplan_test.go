@@ -46,9 +46,20 @@ func planned(s selection) []string {
 	return jobs
 }
 
+func checked(s selection) []string {
+	var checks []string
+	for check, runs := range s.Checks {
+		if runs {
+			checks = append(checks, check)
+		}
+	}
+	slices.Sort(checks)
+	return checks
+}
+
 var (
-	suiteJobs = []string{"unit", "integration", "integration-race", "e2e", "crash", "load", "baseline", "fuzz", "trivyignore"}
-	fastGo    = []string{"go-lint", "go-security", "coverage"}
+	suiteJobs = []string{"unit", "integration", "integration-race", "e2e", "crash", "load", "fuzz"}
+	goJobs    = []string{"go-lint", "go-security"}
 )
 
 func TestAPullRequestRunsTheFastChecksOfItsPaths(t *testing.T) {
@@ -56,36 +67,41 @@ func TestAPullRequestRunsTheFastChecksOfItsPaths(t *testing.T) {
 	pr := pullRequest(t, "feature", false)
 	tests := map[string]struct {
 		changed []string
-		runs    []string
+		jobs    []string
+		checks  []string
 	}{
 		"a Go change": {
 			[]string{"apps/strait/internal/queue/claim.go"},
-			[]string{"commits", "coverage", "docs", "go-changed", "go-lint", "go-security", "secrets"},
+			[]string{"go-changed", "go-lint", "go-security", "static"},
+			[]string{"commits", "docs", "go", "secrets"},
 		},
 		"a dashboard change runs no Go job": {
 			[]string{"apps/app/src/main.tsx"},
-			[]string{"commits", "go-changed", "secrets", "typescript"},
+			[]string{"go-changed", "static"},
+			[]string{"commits", "secrets", "typescript"},
 		},
 		"a docs change": {
 			[]string{"AGENTS.md"},
-			[]string{"commits", "docs", "go-changed", "secrets"},
+			[]string{"go-changed", "static"},
+			[]string{"commits", "docs", "secrets"},
 		},
 		"a compose change": {
 			[]string{"docker-compose.base.yml"},
-			[]string{"commits", "compose", "coverage", "docs", "go-changed", "go-lint", "go-security", "secrets"},
+			[]string{"go-changed", "go-lint", "go-security", "static"},
+			[]string{"commits", "compose", "docs", "go", "secrets"},
 		},
 		"a CI change runs every fast check": {
 			[]string{".github/workflows/lint.yml"},
-			[]string{
-				"commits", "compose", "coverage", "docs", "go-changed", "go-lint", "go-security",
-				"secrets", "typescript", "workflows",
-			},
+			[]string{"go-changed", "go-lint", "go-security", "static"},
+			[]string{"commits", "compose", "docs", "go", "secrets", "typescript", "workflows"},
 		},
 	}
 	for name, tc := range tests {
 		t.Run("TOOL-080 "+name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.runs, planned(choose(pr, tc.changed, true, true)))
+			s := choose(pr, tc.changed, true, true)
+			assert.Equal(t, tc.jobs, planned(s))
+			assert.Equal(t, tc.checks, checked(s))
 		})
 	}
 
@@ -96,10 +112,11 @@ func TestAPullRequestRunsTheFastChecksOfItsPaths(t *testing.T) {
 	t.Run("TOOL-080 a push runs every fast check and warms the caches", func(t *testing.T) {
 		t.Parallel()
 		s := choose(event(t, "push", `{}`), nil, false, false)
-		for _, job := range append(slices.Clone(fastGo), "typescript", "docs", "compose", "workflows", "cache") {
+		for _, job := range append(slices.Clone(goJobs), "static", "cache") {
 			assert.True(t, s.Run[job], job)
 		}
-		for _, job := range append(slices.Clone(suiteJobs), "secrets", "commits", "go-changed") {
+		assert.Equal(t, []string{"compose", "docs", "go", "typescript", "workflows"}, checked(s))
+		for _, job := range append(slices.Clone(suiteJobs), "go-changed") {
 			assert.False(t, s.Run[job], job)
 		}
 	})
@@ -112,7 +129,7 @@ func TestLabelsAddSuites(t *testing.T) {
 		"ci:integration": {"integration"},
 		"ci:e2e":         {"e2e"},
 		"ci:crash":       {"crash"},
-		"ci:load":        {"baseline", "load"},
+		"ci:load":        {"load"},
 		"ci:full":        suiteJobs,
 	} {
 		t.Run("TOOL-080 "+label, func(t *testing.T) {
@@ -128,6 +145,11 @@ func TestLabelsAddSuites(t *testing.T) {
 		t.Parallel()
 		s := choose(pullRequest(t, "feature", false, "ci:crash"), nil, true, false)
 		assert.Equal(t, Crash{Kills: "200"}, s.Crash)
+	})
+	t.Run("TOOL-080 the load tests of internal/e2e run once", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, choose(pullRequest(t, "feature", false, "ci:load"), nil, true, false).Load.E2E)
+		assert.False(t, choose(pullRequest(t, "feature", false, "ci:full"), nil, true, false).Load.E2E)
 	})
 	t.Run("TOOL-080 the whole unit suite replaces the changed packages", func(t *testing.T) {
 		t.Parallel()
@@ -153,12 +175,16 @@ func TestTheReleasePullRequest(t *testing.T) {
 		for job, runs := range s.Run {
 			assert.Equal(t, job != "cache" && job != "go-changed", runs, job)
 		}
+		for check, runs := range s.Checks {
+			assert.True(t, runs, check)
+		}
 		assert.Equal(t, Crash{Kills: "200", Strict: true, Nightly: true}, s.Crash)
 	})
 	t.Run("TOOL-081 a draft release pull request runs nothing and cannot pass", func(t *testing.T) {
 		t.Parallel()
 		s := choose(pullRequest(t, head, true), []string{"CHANGELOG.md"}, true, true)
 		assert.Empty(t, planned(s))
+		assert.Empty(t, checked(s))
 		assert.NotEmpty(t, s.Blocked)
 	})
 	t.Run("TOOL-081 a fork cannot open a release pull request", func(t *testing.T) {
@@ -280,27 +306,6 @@ func TestAPullRequestTestsTheChangedPackagesAndTheirImporters(t *testing.T) {
 		})
 	}
 
-	t.Run("TOOL-083 every package with tests is in one group, new ones in rest", func(t *testing.T) {
-		t.Parallel()
-		got := make([]string, 0, len(g.tested()))
-		for _, group := range grouped(g.tested()) {
-			got = append(got, strings.Fields(group.Packages)...)
-		}
-		assert.ElementsMatch(t, g.tested(), got)
-		assert.Equal(t, restGroup, groupOf("strait/internal/brandnew"))
-	})
-	t.Run("TOOL-083 the lint shards cover every directory", func(t *testing.T) {
-		t.Parallel()
-		patterns := make([]string, 0, len(g.tagged))
-		for _, group := range g.lintGroups() {
-			patterns = append(patterns, strings.Fields(group.Packages)...)
-		}
-		for _, p := range g.tagged {
-			assert.True(t, slices.ContainsFunc(patterns, func(pattern string) bool {
-				return strings.HasPrefix("./"+p.Dir+"/", strings.TrimSuffix(pattern, "..."))
-			}), p.Dir)
-		}
-	})
 	t.Run("TOOL-083 the integration packages are those with a test only that build holds", func(t *testing.T) {
 		t.Parallel()
 		with := []goPackage{
@@ -334,15 +339,15 @@ func TestEveryFuzzTargetIsFuzzed(t *testing.T) {
 		_, err := fuzzTargets(dir)
 		require.ErrorContains(t, err, "no fuzz job builds")
 	})
-	t.Run("TOOL-085 every target of the repository is in one shard", func(t *testing.T) {
-		all, err := fuzzTargets("../..")
-		require.NoError(t, err)
-		require.NotEmpty(t, all)
-		count := len(all)
-
+	once := func(t *testing.T, targets []Target, seconds int) {
+		t.Helper()
+		count := len(targets)
 		seen := make(map[Target]int)
-		for _, shard := range fuzzShards(all) {
-			assert.LessOrEqual(t, len(shard.Targets), targetsPerShard, shard.Name)
+		shards := fuzzShards(targets)
+		assert.Len(t, shards, fuzzJobs)
+		for _, shard := range shards {
+			assert.Equal(t, seconds, shard.Seconds, shard.Name)
+			assert.LessOrEqual(t, len(shard.Targets)*shard.Seconds/fuzzAtOnce, fuzzJobSeconds, shard.Name)
 			for _, target := range shard.Targets {
 				seen[target]++
 			}
@@ -351,6 +356,19 @@ func TestEveryFuzzTargetIsFuzzed(t *testing.T) {
 		for target := range maps.Keys(seen) {
 			assert.Equal(t, 1, seen[target], target)
 		}
+	}
+	t.Run("TOOL-085 every target of the repository is fuzzed for 30 s in one shard", func(t *testing.T) {
+		all, err := fuzzTargets("../..")
+		require.NoError(t, err)
+		require.NotEmpty(t, all)
+		once(t, all, fuzzSeconds)
+	})
+	t.Run("TOOL-085 more targets get less time instead of longer jobs", func(t *testing.T) {
+		many := make([]Target, 600)
+		for i := range many {
+			many[i] = Target{Package: "./p", Name: fmt.Sprintf("Fuzz%d", i), Tags: "-"}
+		}
+		once(t, many, fuzzJobSeconds*fuzzAtOnce/200)
 	})
 }
 

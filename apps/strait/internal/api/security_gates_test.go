@@ -264,13 +264,25 @@ func TestSecurityCIGates(t *testing.T) {
 		assert.NotEmpty(t, callers, "ci.yml must run %s", name)
 	}
 
-	t.Run("SEC-085 the secret scan runs on every push and fails on a finding", func(t *testing.T) {
+	t.Run("SEC-085 the secret scan runs on every push and pull request and fails on a finding", func(t *testing.T) {
+		const script = ".github/scripts/gitleaks.sh"
 		wf, raw := load(t, "secret-scan.yml")
 		assert.True(t, runsOnChange(wf))
-		assert.Contains(t, raw, "gitleaks detect")
-		assert.Contains(t, raw, "--exit-code=1")
-		assert.Contains(t, raw, "--config=apps/strait/.gitleaks.toml")
+		assert.Contains(t, raw, "run: "+script)
 		noSoftFail(t, wf, "secret-scan.yml")
+
+		// A pull request runs the same script as one of the static checks.
+		static, raw := load(t, "static.yml")
+		runsOnPullRequests(t, "static.yml")
+		assert.Contains(t, raw, `"secrets=`+script+`"`)
+		noSoftFail(t, static, "static.yml")
+
+		scan, err := os.ReadFile(filepath.Join(root, ".github", "scripts", "gitleaks.sh"))
+		require.NoError(t, err)
+		assert.Contains(t, string(scan), "set -euo pipefail")
+		assert.Contains(t, string(scan), "gitleaks detect")
+		assert.Contains(t, string(scan), "--exit-code=1")
+		assert.Contains(t, string(scan), "--config=apps/strait/.gitleaks.toml")
 		cfg, err := os.Stat(filepath.Join(root, "apps", "strait", ".gitleaks.toml"))
 		require.NoError(t, err)
 		assert.NotZero(t, cfg.Size())
@@ -293,10 +305,10 @@ func TestSecurityCIGates(t *testing.T) {
 	})
 
 	t.Run("SEC-085 the workflow linter runs zizmor on pull requests", func(t *testing.T) {
-		wf, raw := load(t, "zizmor.yml")
-		runsOnPullRequests(t, "zizmor.yml")
+		wf, raw := load(t, "static.yml")
+		runsOnPullRequests(t, "static.yml")
 		assert.Contains(t, raw, "zizmorcore/zizmor-action")
-		noSoftFail(t, wf, "zizmor.yml")
+		noSoftFail(t, wf, "static.yml")
 	})
 
 	t.Run("SEC-085 the local hooks scan staged files and pushed commits for secrets", func(t *testing.T) {

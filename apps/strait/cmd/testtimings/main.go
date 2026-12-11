@@ -4,11 +4,11 @@
 // Usage:
 //
 //	testtimings record -suite integration -out ../../.github/test-timings.json run.jsonl...
-//	testtimings plan -suite integration -timings ../../.github/test-timings.json -target 8m [package...]
+//	testtimings plan -suite integration -timings ../../.github/test-timings.json -shards 3 -parallel 2 [package...]
 //
 // record reads the output of go test -json and writes the wall clock of every
-// package and top-level test. plan prints the shards a CI matrix runs, so that
-// none is longer than the target.
+// package and top-level test. plan prints the shards a CI matrix runs, packing
+// the packages into a fixed number of them.
 package main
 
 import (
@@ -19,7 +19,6 @@ import (
 	"io"
 	"os"
 	"runtime"
-	"time"
 )
 
 const usage = "usage: testtimings record|plan [flags] [args]"
@@ -78,6 +77,7 @@ func record(args []string) error {
 	if err != nil {
 		return fmt.Errorf("encode report: %w", err)
 	}
+	// #nosec G306 -- the report is a checked-in repository file
 	if err := os.WriteFile(*out, append(data, '\n'), 0o644); err != nil { //nolint:gosec // the report is a checked-in repository file
 		return fmt.Errorf("write report: %w", err)
 	}
@@ -112,12 +112,16 @@ func plan(args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("plan", flag.ContinueOnError)
 	suite := flags.String("suite", "", "suite to plan")
 	timings := flags.String("timings", "", "timing report to read")
-	target := flags.Duration("target", 8*time.Minute, "longest shard")
+	shards := flags.Int("shards", 1, "most shards to plan")
+	parallel := flags.Int("parallel", 1, "packages a shard tests at once, as go test -p")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *suite == "" || *timings == "" {
 		return errors.New("plan needs -suite and -timings")
+	}
+	if *shards < 1 || *parallel < 1 {
+		return errors.New("plan needs -shards and -parallel of at least 1")
 	}
 	report, err := loadReport(*timings)
 	if err != nil {
@@ -127,10 +131,9 @@ func plan(args []string, stdout io.Writer) error {
 	if !ok {
 		return fmt.Errorf("the report has no suite %q", *suite)
 	}
-	shards := Plan(recorded.Packages, flags.Args(), target.Seconds())
 	enc := json.NewEncoder(stdout)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(shards); err != nil {
+	if err := enc.Encode(Plan(recorded.Packages, flags.Args(), *shards, *parallel)); err != nil {
 		return fmt.Errorf("encode plan: %w", err)
 	}
 	return nil

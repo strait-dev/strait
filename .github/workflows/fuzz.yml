@@ -1,7 +1,8 @@
 name: Fuzz
 
 # Called by ci.yml for the ci:full label and the release pull request: every
-# fuzz test of the module for 30 s.
+# fuzz test of the module, split over three jobs that each fuzz four targets at a
+# time.
 
 on:
   workflow_call:
@@ -34,6 +35,7 @@ jobs:
         working-directory: apps/strait
         env:
           TARGETS: ${{ toJSON(matrix.shard.targets) }}
+          FUZZTIME: ${{ matrix.shard.seconds }}s
         run: ../../.github/scripts/fuzz.sh
 
       - name: Upload failing inputs

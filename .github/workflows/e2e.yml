@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
 
     env:
       DATABASE_URL: postgres://strait:strait@localhost:5432/strait_e2e_${{ github.run_id }}_${{ matrix.shard }}?sslmode=disable
@@ -54,7 +54,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: $/.github/actions/service-images
+      - id: images
+        uses: $/.github/actions/service-images
         with:
           start: "true"
 
@@ -134,7 +135,7 @@ jobs:
         run: |
           bunx playwright test \
             --config e2e/playwright.config.ts \
-            --shard=${{ matrix.shard }}/4
+            --shard=${{ matrix.shard }}/2
 
       - name: Print backend logs on failure
         if: failure()
@@ -161,19 +162,9 @@ jobs:
           PGPASSWORD=strait psql -h localhost -U strait -d strait -c \
             "DROP DATABASE IF EXISTS \"strait_e2e_${{ github.run_id }}_${{ matrix.shard }}\";" || true
 
-  app-image:
-    name: dashboard image
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - id: images
-        uses: $/.github/actions/service-images
-
+      # The first shard also builds the dashboard image and starts it.
       - name: Build and smoke Docker image
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         env:
           POSTGRES: ${{ steps.images.outputs.postgres }}
         run: |

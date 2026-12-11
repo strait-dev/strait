@@ -8,24 +8,57 @@ One workflow, [`ci.yml`](../../../../.github/workflows/ci.yml), does this. Its `
 the suite workflows, and the `ci-gate` job reports the result. **`ci-gate` is the only check
 branch protection requires.**
 
+## Job budget
+
+GitHub runs 20 jobs of the account at once, and every job pays for a runner start, a checkout and
+a cache restore. So a run puts more work into each job instead of starting more jobs.
+
+| Run | Jobs | Limit |
+|---|---|---|
+| A pull request with no label | 7 | 8 |
+| A push to `master` or `v2` | 10 | 30 |
+| `ci:test` | 7 | 30 |
+| `ci:integration` | 8 | 30 |
+| `ci:e2e` | 9 | 30 |
+| `ci:crash`, `ci:load` | 12 | 30 |
+| `ci:full`, the release pull request, a manual full run | 26 | 30 |
+
+The counts include `plan`, `ci-gate` and every matrix leg of every called workflow, for a change
+that reaches every fast check. `cmd/ciplan` refuses to print a plan of more than 30 jobs, and a
+test counts the jobs of each kind of run from the workflow files, so a new job or matrix leg means
+changing the numbers there and here. Before adding a job, look for one with room.
+
+A full run has 24 jobs after the plan, four more than run at once. `ci.yml` lists the suites first
+so that the four short fast checks are the ones that wait; keep long jobs above them.
+
+Two workflows run outside `ci.yml` and outside this count: `Secret Scan` on every push of any
+branch, and `React Doctor` on a pull request that touches the dashboard.
+
 ## Fast checks
 
-They run on every pull request and on pushes to `master` and `v2`, in under five minutes with
-warm caches. A pull request skips the ones whose files it does not touch.
+They run on every pull request and on pushes to `master` and `v2`, aiming at under five minutes
+with warm caches. A pull request skips the ones whose files it does not touch.
 
-| Check | Runs when the change touches |
-|---|---|
-| gitleaks (also on every push of any branch), commitlint | anything |
-| actionlint, zizmor | `.github/` |
-| golangci-lint in three package sets, gofumpt, `go mod tidy -diff`, `go build` and `go vet` for every tag set, `depguardcheck`, `migrationlint`, OpenAPI parity, buf lint | Go inputs: `apps/strait`, `packages/configs`, compose and env files |
-| govulncheck, gosec, license check | Go inputs |
-| `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
-| `coveragecheck` | Go inputs |
-| docs lint, README check | docs, READMEs, `AGENTS.md`, `CLAUDE.md`, or Go inputs |
-| Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
-| `docker compose config` | compose files and their env examples |
+| Job | Check | Runs when the change touches |
+|---|---|---|
+| `static checks` | gitleaks, commitlint | anything |
+| | actionlint, zizmor | `.github/` |
+| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, OpenAPI parity, buf lint, `coveragecheck` | Go inputs: `apps/strait`, `packages/configs`, compose and env files |
+| | docs lint, README check | docs, READMEs, `AGENTS.md`, `CLAUDE.md`, or Go inputs |
+| | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
+| | `docker compose config` | compose files and their env examples |
+| `golangci-lint` | the whole module, then the packages the `crash` tag changes | Go inputs |
+| `build and vet` | `go build` and `go vet` for every tag set | Go inputs |
+| `security` | govulncheck, gosec, license check | Go inputs |
+| `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
 
-A change under `.github/` runs all of them. Markdown alone starts no Go job.
+A change under `.github/` runs all of them. Markdown alone starts no Go job. The checks of
+`static checks` and `security` run at once
+([`parallel.sh`](../../../../.github/scripts/parallel.sh)), each in its own log group, and the job
+fails after all of them have reported.
+
+A change to a package that most of the module imports, such as `internal/domain`, is the slow
+case: the linter and the build jobs read almost everything again.
 
 ## Labels
 
@@ -34,14 +67,15 @@ while the label stays.
 
 | Label | Runs |
 |---|---|
-| `ci:test` | the whole unit suite, plain with coverage and with the race detector |
-| `ci:integration` | the integration suite in shards |
-| `ci:e2e` | the Playwright suite in four shards, and the dashboard image build and smoke test |
+| `ci:test` | the whole unit suite, once, with the race detector and coverage |
+| `ci:integration` | the integration suite |
+| `ci:e2e` | the Playwright suite in two shards, and the dashboard image build and smoke test |
 | `ci:crash` | the crash suite at 200 kills |
 | `ci:load` | the Vegeta tests, the quick validation, the `internal/e2e` load tests, and the quick P0 baseline |
 | `ci:full` | all of the above, the integration suite with the race detector, every fuzz test for 30 s, the production-lease crash shard, and the `.trivyignore` expiry report |
 
-Removing a label starts a new run without that suite.
+Removing a label starts a new run without that suite. When the integration suite runs, it already
+runs the `internal/e2e` load tests, so the load jobs skip them.
 
 ## Runs by hand
 
@@ -78,22 +112,33 @@ fails otherwise.
 
 ## Shards and timings
 
-- **Integration**: `cmd/testtimings plan` splits the packages by the times in
-  `.github/test-timings.json`, 8 minutes a shard (4 with the race detector). Measure again with
-  the commands in [`cmd/testtimings`](../../cmd/testtimings/README.md) when a shard runs long.
-- **Crash**: `.github/crash-shards.json` names the tests of each shard and the `seconds` they took
-  on 4 cores at 200 kills. A test fails when a shard passes 12 minutes; split it. The crash
-  workflow fails when a test is in no shard or in two
+The number of jobs of each suite is fixed; what changes with the code is how long they take.
+
+- **Integration**: `cmd/testtimings plan` packs the packages into one shard, and three with the
+  race detector, by the times in `.github/test-timings.json`. A shard tests two packages at once
+  (`go test -p 2`), so a test must not touch state another package sees: flush only its own Redis
+  database, filter `pg_stat_activity` by its own database. Measure again with the commands in
+  [`cmd/testtimings`](../../cmd/testtimings/README.md) when a shard runs long.
+- **Crash**: `.github/crash-shards.json` names the tests of each shard, the `seconds` they took
+  alone on 4 cores at 200 kills, and the `job` that runs it. A job runs two shards at once, each
+  with its own containers. A test fails when the shards of a job plan more than 12 minutes; move
+  or split one. The crash workflow fails when a test is in no shard or in two
   (`scripts/crash-shards.sh check ../../.github/crash-shards.json`).
-- **Unit, lint, fuzz**: `cmd/ciplan` groups the packages and deals out the fuzz tests. A new
-  package or fuzz test needs no change.
+- **Load**: the Vegeta tests attack for a fixed time, so four jobs each run two lanes at once. The
+  lanes are the `-run` patterns in `loadtest.yml`; a test fails when an attack test is in none or
+  in two. The capacity checks measure latency and throughput, so they have a job to themselves and
+  run one after another.
+- **Fuzz**: three jobs, four targets at once with one fuzzing worker each, 30 s a target. `cmd/ciplan`
+  deals the targets out, and gives each less time rather than let a job pass ten minutes of
+  fuzzing. A new fuzz test needs no change.
 
 ## Caches and images
 
 The [`setup-go`](../../../../.github/actions/setup-go/action.yml) action restores the module cache
 and one build cache per kind of build (`default`, `race`, `integration`, `crash`). Only pushes to
 `master` and `v2` save them, so a pull request restores its base's build output and cannot
-replace it.
+replace it. The linter keeps its own cache, saved by every run and restored from the newest one,
+because a cold lint of the module takes more than the fast checks have.
 
 The Postgres and Redis releases CI runs are named in one place,
 [`service-images`](../../../../.github/actions/service-images/action.yml).

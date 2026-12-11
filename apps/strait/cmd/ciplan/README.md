@@ -16,8 +16,9 @@ go run ./cmd/ciplan integration-packages
 ```
 
 - `plan` reads the event payload and, with `-changed`, the files of the pull request. It prints
-  which jobs run (`run`, keyed by job name), the crash settings, and the matrices for lint, unit,
-  integration and fuzz jobs. `blocked` says why the gate must fail whatever the jobs do.
+  which jobs run (`run`, keyed by job name), which static checks run (`checks`), the crash and load
+  settings, and the matrices of the crash, integration and fuzz jobs. `blocked` says why the gate
+  must fail whatever the jobs do.
 - `gate -plan -needs` is the `ci-gate` job: the plan against the results of the jobs it needs,
   as the workflow serializes them.
 - `release-head` and `release-gate` read GitHub REST answers for `publish-images.yml`: the tag
@@ -25,6 +26,9 @@ go run ./cmd/ciplan integration-packages
 
 ## Invariants and gotchas
 
+- A plan starts at most 30 jobs, and `plan` fails otherwise. `jobs.go` says how many jobs each key
+  of `run` starts; `budget_test.go` counts the same from the workflow files and compares. A new
+  job, matrix leg or called workflow changes both.
 - The gate fails closed. A planned job must succeed; skipped and cancelled count as failures.
 - Without `-changed` every fast check runs.
 - A test that reads files outside the module is listed in `readers` (`packages.go`), so that a
@@ -32,3 +36,5 @@ go run ./cmd/ciplan integration-packages
 - A fuzz test behind a build tag other than `integration` makes `plan` fail rather than skip it.
 - The tests in `wiring_test.go` read the workflows as text and expect job names indented by two
   spaces.
+- `scripts_test.go` runs the shell the folded jobs depend on (`parallel.sh`, `crash-job.sh`,
+  `lint-go.sh`).

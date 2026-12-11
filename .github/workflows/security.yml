@@ -24,67 +24,13 @@ jobs:
         working-directory: apps/strait
         run: make freshness
 
-  govulncheck:
+  security:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       GOVULNCHECK_VERSION: v1.11.0
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - uses: $/.github/actions/setup-go
-
-      - name: Cache govulncheck binary
-        id: cache-govulncheck
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/go/bin/govulncheck
-          key: govulncheck-${{ runner.os }}-${{ env.GOVULNCHECK_VERSION }}-go1.27.5
-
-      - name: Install govulncheck
-        if: steps.cache-govulncheck.outputs.cache-hit != 'true'
-        run: go install golang.org/x/vuln/cmd/govulncheck@${{ env.GOVULNCHECK_VERSION }}
-
-      - name: Run govulncheck
-        working-directory: apps/strait
-        run: govulncheck ./...
-
-  license-check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
       GO_LICENSES_VERSION: v2.0.1
-      GO_LICENSES_CACHE_VERSION: go1.27.5
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - uses: $/.github/actions/setup-go
-
-      - name: Cache go-licenses binary
-        id: cache-go-licenses
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/go/bin/go-licenses
-          key: go-licenses-${{ runner.os }}-${{ env.GO_LICENSES_VERSION }}-${{ env.GO_LICENSES_CACHE_VERSION }}
-
-      - name: Install go-licenses
-        if: steps.cache-go-licenses.outputs.cache-hit != 'true'
-        run: go install github.com/google/go-licenses/v2@${{ env.GO_LICENSES_VERSION }}
-
-      - name: Check licenses (MIT, BSD, ISC, Apache-2.0 only)
-        working-directory: apps/strait
-        run: ./scripts/check-licenses.sh
-
-  gosec:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
       GOSEC_VERSION: v2.30.0
-      GOSEC_CACHE_VERSION: go1.27.5
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -92,17 +38,30 @@ jobs:
 
       - uses: $/.github/actions/setup-go
 
-      - name: Cache gosec binary
-        id: cache-gosec
+      - name: Cache the security tools
+        id: tools
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ~/go/bin/gosec
-          key: gosec-${{ runner.os }}-${{ env.GOSEC_VERSION }}-${{ env.GOSEC_CACHE_VERSION }}
+          path: |
+            ~/go/bin/govulncheck
+            ~/go/bin/go-licenses
+            ~/go/bin/gosec
+          # The Go release is part of the key: a tool built by another one must
+          # not be reused.
+          key: security-tools-${{ runner.os }}-go1.27.5-${{ env.GOVULNCHECK_VERSION }}-${{ env.GO_LICENSES_VERSION }}-${{ env.GOSEC_VERSION }}
 
-      - name: Install gosec
-        if: steps.cache-gosec.outputs.cache-hit != 'true'
-        run: go install github.com/securego/gosec/v2/cmd/gosec@${{ env.GOSEC_VERSION }}
+      - name: Install the security tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@${{ env.GOVULNCHECK_VERSION }}
+          go install github.com/google/go-licenses/v2@${{ env.GO_LICENSES_VERSION }}
+          go install github.com/securego/gosec/v2/cmd/gosec@${{ env.GOSEC_VERSION }}
 
-      - name: Run gosec
+      # govulncheck, the license check (MIT, BSD, ISC, Apache-2.0 only) and gosec.
+      - name: Run govulncheck, the license check and gosec
         working-directory: apps/strait
-        run: gosec -exclude=G101,G104,G115,G117,G118,G204,G304,G404,G703,G704,G706 -exclude-dir=internal/api/grpc/proto ./...
+        run: |
+          ../../.github/scripts/parallel.sh \
+            "govulncheck=govulncheck ./..." \
+            "licenses=./scripts/check-licenses.sh" \
+            "gosec=gosec -exclude=G101,G104,G115,G117,G118,G204,G304,G404,G703,G704,G706 -exclude-dir=internal/api/grpc/proto ./..."

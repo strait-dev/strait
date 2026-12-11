@@ -1,8 +1,8 @@
 name: Test
 
-# Called by ci.yml. mode picks the jobs:
+# Called by ci.yml. mode picks the job:
 #   changed      unit tests of the changed packages and their importers
-#   unit         the whole unit suite, plain and with the race detector
+#   unit         the whole unit suite with the race detector and coverage
 #   integration  the integration suite on the shards testtimings planned
 
 on:
@@ -12,10 +12,14 @@ on:
         description: changed, unit or integration
         type: string
         required: true
-      shards:
-        description: JSON matrix of the mode
+      packages:
+        description: Packages of the changed mode, space separated
         type: string
-        required: true
+        default: ""
+      shards:
+        description: JSON matrix of the integration mode
+        type: string
+        default: "[]"
       race:
         description: Run the integration suite with the race detector
         type: boolean
@@ -27,13 +31,8 @@ permissions:
 jobs:
   changed:
     if: ${{ inputs.mode == 'changed' }}
-    name: changed (${{ matrix.shard.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(inputs.shards) }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -44,27 +43,31 @@ jobs:
       - name: Test the changed packages and their importers
         working-directory: apps/strait
         env:
-          PACKAGES: ${{ matrix.shard.packages }}
+          PACKAGES: ${{ inputs.packages }}
         run: |
           read -ra packages <<<"$PACKAGES"
           go test -shuffle=on -timeout=10m "${packages[@]}"
 
+  # One run covers the unit suite and the race detector: -race runs every test
+  # the plain build holds.
   unit:
     if: ${{ inputs.mode == 'unit' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
       - uses: $/.github/actions/setup-go
+        with:
+          cache: race
 
-      - name: Run unit tests
+      - name: Run unit tests with the race detector and coverage
         working-directory: apps/strait
         run: |
           set -o pipefail
-          go test -json -cover -shuffle=on -timeout=10m ./... \
+          go test -json -race -cover -shuffle=on -timeout=20m ./... \
             | tee unit-test.jsonl
 
       - name: Publish unit test summary
@@ -80,37 +83,11 @@ jobs:
           if-no-files-found: ignore
           path: apps/strait/unit-test.jsonl
 
-  race:
-    if: ${{ inputs.mode == 'unit' }}
-    name: race (${{ matrix.shard.name }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(inputs.shards) }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - uses: $/.github/actions/setup-go
-        with:
-          cache: race
-
-      - name: Run unit tests with the race detector
-        working-directory: apps/strait
-        env:
-          PACKAGES: ${{ matrix.shard.packages }}
-        run: |
-          read -ra packages <<<"$PACKAGES"
-          go test -race -shuffle=on -timeout=20m "${packages[@]}"
-
   integration:
     if: ${{ inputs.mode == 'integration' }}
     name: ${{ inputs.race && 'integration-race' || 'integration' }} (${{ matrix.shard.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -130,18 +107,17 @@ jobs:
 
       - uses: $/.github/actions/service-images
 
-      # -p 1 is how the timings the shards are planned from were measured.
+      # Two packages at a time share one Postgres and one Redis, each in its own
+      # databases.
       - name: Run integration tests (${{ matrix.shard.name }})
         working-directory: apps/strait
         env:
           PACKAGES: ${{ join(matrix.shard.packages, ' ') }}
-          RUN: ${{ matrix.shard.run }}
-          SKIP: ${{ matrix.shard.skip }}
           RACE: ${{ inputs.race }}
         run: |
           set -o pipefail
           read -ra packages <<<"$PACKAGES"
-          args=(-p 1 -json -tags=integration -timeout=20m -failfast -run "$RUN" -skip "$SKIP")
+          args=(-p 2 -json -tags=integration -timeout=20m -failfast)
           if [[ "$RACE" == true ]]; then
             args+=(-race)
           fi

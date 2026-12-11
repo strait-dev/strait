@@ -15,6 +15,24 @@ if [[ "$#" -eq 0 ]]; then
   set -- ./...
 fi
 
+# .golangci.yml sets how many packages are analyzed at once; a runner with more
+# cores overrides it.
+flags=()
+if [[ -n "${STRAIT_LINT_CONCURRENCY:-}" ]]; then
+  flags=(--concurrency "$STRAIT_LINT_CONCURRENCY")
+fi
+
+# The crash pass of a whole module run reads only the packages that hold a file
+# constrained by the crash tag: every other file is the same in both passes, and
+# linting the module twice doubles the time.
+crash_patterns() {
+  if [[ "$*" != ./... ]]; then
+    printf '%s\n' "$@"
+    return
+  fi
+  grep -rlE --include='*.go' '^//go:build (.*[^[:alnum:]_])?crash([^[:alnum:]_]|$)' . | xargs -n 1 dirname | sort -u
+}
+
 run_lint() {
   local name="$1"
   shift
@@ -23,7 +41,7 @@ run_lint() {
   mkdir -p "$GOLANGCI_LINT_CACHE"
 
   echo "==> golangci-lint: $name"
-  golangci-lint run "$@"
+  golangci-lint run ${flags[@]+"${flags[@]}"} "$@"
 }
 
 run_lint_parallel() {
@@ -48,14 +66,14 @@ run_lint_parallel() {
       mkdir -p "$GOLANGCI_LINT_CACHE"
 
       echo "==> golangci-lint: $name"
-      golangci-lint run "$@"
+      golangci-lint run ${flags[@]+"${flags[@]}"} "$@"
     ) >"$log" 2>&1 &
 
     pids+=("$!")
   }
 
   start_lint default "$tmpdir/default.log" "$@"
-  start_lint crash "$tmpdir/crash.log" --build-tags=crash "$@"
+  start_lint crash "$tmpdir/crash.log" --build-tags=crash "${crash[@]}"
 
   (
     while true; do
@@ -99,11 +117,16 @@ if [[ "$has_build_tags" == "true" ]]; then
   exit
 fi
 
+crash=()
+while IFS= read -r pattern; do
+  crash+=("$pattern")
+done < <(crash_patterns "$@")
+
 case "${STRAIT_LINT_CONTEXT:-all}" in
   all)
     if [[ "${STRAIT_LINT_PARALLEL:-1}" == "0" ]]; then
       run_lint default "$@"
-      run_lint crash --build-tags=crash "$@"
+      run_lint crash --build-tags=crash "${crash[@]}"
     else
       run_lint_parallel "$@"
     fi
@@ -112,7 +135,7 @@ case "${STRAIT_LINT_CONTEXT:-all}" in
     run_lint default "$@"
     ;;
   crash)
-    run_lint crash --build-tags=crash "$@"
+    run_lint crash --build-tags=crash "${crash[@]}"
     ;;
   *)
     echo "STRAIT_LINT_CONTEXT must be one of: all, default, crash" >&2

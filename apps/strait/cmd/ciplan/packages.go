@@ -128,7 +128,10 @@ var readers = []struct {
 	{isComposeInput, []string{"strait/cmd/strait", "strait/internal/config", "strait/internal/events"}},
 	{func(p string) bool { return oneOf(p, ".env.example") }, []string{"strait/internal/config", "strait/cmd/strait"}},
 	{under("apps/docs/"), []string{"strait/internal/api", "strait/internal/webhook"}},
-	{under(".github/"), []string{"strait/cmd/ciplan", "strait/cmd/testtimings", "strait/internal/docscheck"}},
+	{under(".github/"), []string{
+		"strait/cmd/ciplan", "strait/cmd/testtimings", "strait/internal/api", "strait/internal/docscheck",
+	}},
+	{under(moduleRoot+"/test/loadtest/", moduleRoot+"/scripts/"), []string{"strait/cmd/ciplan"}},
 	{func(p string) bool { return strings.HasSuffix(p, ".md") }, []string{"strait/internal/docscheck"}},
 	{
 		func(p string) bool { return oneOf(p, moduleRoot+"/.golangci.yml") },
@@ -196,99 +199,4 @@ func (g graph) affected(changed []string) []string {
 	maps.Copy(hit, extra)
 
 	return slices.DeleteFunc(g.tested(), func(name string) bool { return !hit[name] })
-}
-
-// Group is one job of a matrix over package sets. Packages is a space separated
-// list, which a workflow passes through an environment variable.
-type Group struct {
-	Name     string `json:"name"`
-	Packages string `json:"packages"`
-}
-
-// groups splits the module for the matrix jobs. A package under none of these
-// roots is in the last group, rest, so a new package is never left out.
-var groups = []struct {
-	name  string
-	roots []string
-}{
-	{"api", []string{"strait/internal/api"}},
-	{"engine", []string{
-		"strait/internal/queue", "strait/internal/runs", "strait/internal/scheduler",
-		"strait/internal/store", "strait/internal/worker", "strait/internal/workflow",
-	}},
-	{"cmd", []string{"strait/cmd"}},
-}
-
-const restGroup = "rest"
-
-func groupOf(importPath string) string {
-	for _, g := range groups {
-		for _, root := range g.roots {
-			if importPath == root || strings.HasPrefix(importPath, root+"/") {
-				return g.name
-			}
-		}
-	}
-	return restGroup
-}
-
-// grouped splits packages into the groups that have any, rest last.
-func grouped(packages []string) []Group {
-	members := make(map[string][]string)
-	for _, name := range packages {
-		g := groupOf(name)
-		members[g] = append(members[g], name)
-	}
-	names := make([]string, 0, len(groups)+1)
-	for _, g := range groups {
-		names = append(names, g.name)
-	}
-	var out []Group
-	for _, name := range append(names, restGroup) {
-		if len(members[name]) > 0 {
-			out = append(out, Group{Name: name, Packages: strings.Join(members[name], " ")})
-		}
-	}
-	return out
-}
-
-// fewPackages is the most packages one job tests without splitting them.
-const fewPackages = 20
-
-// changedGroups is the shards of the unit tests of a change.
-func changedGroups(packages []string) []Group {
-	if len(packages) == 0 {
-		return []Group{}
-	}
-	if len(packages) <= fewPackages {
-		return []Group{{Name: "all", Packages: strings.Join(packages, " ")}}
-	}
-	return grouped(packages)
-}
-
-// lintGroups is the golangci-lint shards: directory patterns rather than package
-// lists, so that a build context that excludes a whole package skips it.
-func (g graph) lintGroups() []Group {
-	members := make(map[string]map[string]bool)
-	for _, p := range slices.Concat(g.plain, g.tagged) {
-		group := groupOf(p.ImportPath)
-		parts := strings.Split(p.Dir, "/")
-		pattern := "./" + strings.Join(parts[:min(len(parts), 2)], "/") + "/..."
-		if p.Dir == "." {
-			pattern = "."
-		}
-		// cmd is too small for its own lint job.
-		if group == "cmd" {
-			group = restGroup
-		}
-		if members[group] == nil {
-			members[group] = make(map[string]bool)
-		}
-		members[group][pattern] = true
-	}
-	out := make([]Group, 0, len(members))
-	for _, name := range slices.Sorted(maps.Keys(members)) {
-		out = append(out, Group{Name: name, Packages: strings.Join(slices.Sorted(maps.Keys(members[name])), " ")})
-	}
-	return out
 }

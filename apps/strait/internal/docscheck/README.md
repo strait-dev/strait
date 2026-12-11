@@ -77,4 +77,4 @@ repository checks. Scenario ID prefix: `TOOL`.
 A change to the template changes `TemplateHeadings`, the template block in
 `apps/strait/docs/contributing/module-readme.md`, and every README that already passes. A new
 root document joins the list in `references_test.go` and the paths of
-`.github/workflows/docs.yml`.
+`readers` in `apps/strait/cmd/ciplan/packages.go`.

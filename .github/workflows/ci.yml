@@ -5,6 +5,10 @@ name: CI
 # (apps/strait/cmd/ciplan); apps/strait/docs/contributing/ci.md explains the flow
 # and the labels.
 #
+# A run starts at most 30 jobs, every matrix leg of the called workflows counted,
+# and a pull request that asks for no suite at most 8. The planner refuses a plan
+# over that, and a test counts the jobs of these files.
+#
 # Some events start no work: a label that is not a ci: label, and a draft change
 # on a pull request that is not the release one. Such a run must not cancel the
 # run that is checking the commit, nor report a ci-gate of its own, because the
@@ -30,6 +34,10 @@ permissions:
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}-${{ ((contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !startsWith(github.event.label.name, 'ci:')) || (contains(fromJSON('["ready_for_review","converted_to_draft"]'), github.event.action) && !startsWith(github.head_ref, 'release-please--'))) && github.run_id || 'checks' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# GitHub runs 20 jobs at once and, in practice, starts them in this order. A full
+# run has 24 after the plan, so the suites come first and the four short fast
+# checks are the ones that wait for a runner.
 
 jobs:
   plan:
@@ -58,11 +66,11 @@ jobs:
           timings=../../.github/test-timings.json
           packages="$(go run ./cmd/ciplan integration-packages)"
           mapfile -t packages <<<"$packages"
-          go run ./cmd/testtimings plan -suite integration -timings "$timings" -target 8m "${packages[@]}" \
-            >"$RUNNER_TEMP/integration.json"
-          # The race detector at least doubles the times, so its shards are half as long.
-          go run ./cmd/testtimings plan -suite integration -timings "$timings" -target 4m "${packages[@]}" \
-            >"$RUNNER_TEMP/integration-race.json"
+          go run ./cmd/testtimings plan -suite integration -timings "$timings" -shards 1 -parallel 2 \
+            "${packages[@]}" >"$RUNNER_TEMP/integration.json"
+          # The race detector at least doubles the times, so it gets more shards.
+          go run ./cmd/testtimings plan -suite integration -timings "$timings" -shards 3 -parallel 2 \
+            "${packages[@]}" >"$RUNNER_TEMP/integration-race.json"
 
           args=()
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -76,139 +84,36 @@ jobs:
           jq -r '"Planned: " + ([.run | to_entries[] | select(.value) | .key] | join(", "))' <<<"$plan" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Fast checks.
-
-  secrets:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['secrets'] }}
-    uses: $/.github/workflows/secret-scan.yml
-
-  commits:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['commits'] }}
-    permissions:
-      contents: read
-      pull-requests: read
-    uses: $/.github/workflows/commitlint.yml
-
-  workflows:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['workflows'] }}
-    permissions:
-      contents: read
-      actions: read # zizmor's online audits
-    uses: $/.github/workflows/zizmor.yml
-
-  compose:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['compose'] }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: Validate Docker Compose configs
-        run: |
-          set -euo pipefail
-          cp .env.selfhost.example .env.selfhost
-          docker compose \
-            -f docker-compose.base.yml \
-            -f apps/strait/docker-compose.yml \
-            --profile core \
-            --profile debug \
-            --profile observability \
-            config >/tmp/strait-dev-compose.yml
-          docker compose \
-            --env-file .env.selfhost \
-            -f docker-compose.base.yml \
-            -f docker-compose.selfhost.yml \
-            --profile core \
-            --profile dashboard \
-            --profile observability \
-            config >/tmp/strait-selfhost-compose.yml
-
-  go-lint:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['go-lint'] }}
-    uses: $/.github/workflows/lint.yml
-    with:
-      shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).lint) }}
-
-  go-security:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['go-security'] }}
-    uses: $/.github/workflows/security.yml
-
-  go-changed:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['go-changed'] }}
-    uses: $/.github/workflows/test.yml
-    with:
-      mode: changed
-      shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).changed) }}
-
-  typescript:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['typescript'] }}
-    uses: $/.github/workflows/typescript.yml
-    secrets:
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-
-  docs:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['docs'] }}
-    uses: $/.github/workflows/docs.yml
-
-  coverage:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['coverage'] }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      # The matrices live in the private plan repository. A fork gets no secrets,
-      # and a repository without the token cannot run the check.
-      HAS_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN != '' }}
-    steps:
-      - if: ${{ env.HAS_PLAN_TOKEN != 'true' }}
-        run: echo "::warning::coveragecheck did not run, the V2_PLAN_TOKEN secret is not available to this run"
-
-      - if: ${{ env.HAS_PLAN_TOKEN == 'true' }}
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - if: ${{ env.HAS_PLAN_TOKEN == 'true' }}
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          repository: strait-dev/strait-v2-plan
-          token: ${{ secrets.V2_PLAN_TOKEN }}
-          path: .v2-plan
-          # .github holds the CODEOWNERS the check reads.
-          sparse-checkout: |
-            .github
-            coverage
-            v2
-          persist-credentials: false
-
-      - if: ${{ env.HAS_PLAN_TOKEN == 'true' }}
-        uses: $/.github/actions/setup-go
-
-      - if: ${{ env.HAS_PLAN_TOKEN == 'true' }}
-        name: Check the coverage matrices against the tests
-        working-directory: apps/strait
-        run: go run ./cmd/coveragecheck -coverage ../../.v2-plan/coverage -src .
-
   # Suites, run by a ci: label, a manual input or the release pull request.
 
-  unit:
+  crash:
     needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['unit'] }}
-    uses: $/.github/workflows/test.yml
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['crash'] }}
+    uses: $/.github/workflows/crash.yml
     with:
-      mode: unit
-      shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).race) }}
+      jobs: ${{ toJSON(fromJSON(needs.plan.outputs.plan).crash.jobs) }}
+      kills: ${{ fromJSON(needs.plan.outputs.plan).crash.kills }}
+      strict: ${{ fromJSON(needs.plan.outputs.plan).crash.strict }}
+      nightly: ${{ fromJSON(needs.plan.outputs.plan).crash.nightly }}
+
+  load:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['load'] }}
+    uses: $/.github/workflows/loadtest.yml
+    with:
+      e2e: ${{ fromJSON(needs.plan.outputs.plan).load.e2e }}
+
+  fuzz:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['fuzz'] }}
+    uses: $/.github/workflows/fuzz.yml
+    with:
+      shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).fuzz) }}
+
+  e2e:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['e2e'] }}
+    uses: $/.github/workflows/e2e.yml
 
   integration:
     needs: plan
@@ -227,58 +132,46 @@ jobs:
       race: true
       shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).integration_race) }}
 
-  e2e:
+  unit:
     needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['e2e'] }}
-    uses: $/.github/workflows/e2e.yml
-
-  crash:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['crash'] }}
-    uses: $/.github/workflows/crash.yml
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['unit'] }}
+    uses: $/.github/workflows/test.yml
     with:
-      kills: ${{ fromJSON(needs.plan.outputs.plan).crash.kills }}
-      strict: ${{ fromJSON(needs.plan.outputs.plan).crash.strict }}
-      nightly: ${{ fromJSON(needs.plan.outputs.plan).crash.nightly }}
-      job_timeout_minutes: 30
-      go_test_timeout: 25m
+      mode: unit
 
-  load:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['load'] }}
-    uses: $/.github/workflows/loadtest.yml
+  # Fast checks.
 
-  baseline:
+  static:
     needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['baseline'] }}
-    uses: $/.github/workflows/p0-baseline.yml
-
-  fuzz:
-    needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['fuzz'] }}
-    uses: $/.github/workflows/fuzz.yml
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['static'] }}
+    permissions:
+      contents: read
+      pull-requests: read # commitlint
+      actions: read # zizmor's online audits
+    uses: $/.github/workflows/static.yml
     with:
-      shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).fuzz) }}
+      checks: ${{ toJSON(fromJSON(needs.plan.outputs.plan).checks) }}
+    secrets:
+      V2_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN }}
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
 
-  trivyignore:
+  go-lint:
     needs: plan
-    if: ${{ fromJSON(needs.plan.outputs.plan).run['trivyignore'] }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['go-lint'] }}
+    uses: $/.github/workflows/lint.yml
 
-      # A warning, not a failure: the weekly run that reported these is gone, and
-      # the release is when somebody reads them.
-      - name: Report expired .trivyignore entries
-        run: |
-          set -euo pipefail
-          if ! expired=$(.github/scripts/trivyignore-expired.sh .trivyignore); then
-            echo "::warning::.trivyignore has expired entries, see the job summary"
-            printf '## Expired .trivyignore entries\n\n%s\n' "$expired" >>"$GITHUB_STEP_SUMMARY"
-          fi
+  go-security:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['go-security'] }}
+    uses: $/.github/workflows/security.yml
+
+  go-changed:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['go-changed'] }}
+    uses: $/.github/workflows/test.yml
+    with:
+      mode: changed
+      packages: ${{ fromJSON(needs.plan.outputs.plan).changed }}
 
   # Pushes to master and v2 write the caches every other run restores.
 
@@ -311,22 +204,21 @@ jobs:
           set -euo pipefail
           case "$FLAVOR" in
             default)
+              # What the build and vet job and the static job build.
               go build ./...
               go vet ./...
               go vet -tags=loadtest,integration ./...
+              go vet -tags=integration,longtest ./...
+              go vet -tags=crash ./...
               go test -exec true ./...
               # The tools the static checks run from source.
               go run mvdan.cc/gofumpt@v0.12.0 --version
               go run github.com/bufbuild/buf/cmd/buf@v1.76.0 --version
               ;;
             race) go test -race -exec true ./... ;;
-            integration)
-              go vet -tags=integration,longtest ./...
-              go test -tags=integration -exec true ./...
-              ;;
+            integration) go test -tags=integration -exec true ./... ;;
             crash)
               go build -tags=crash ./...
-              go vet -tags=crash ./...
               go test -tags=crash -exec true ./internal/crash/...
               ;;
           esac
@@ -346,25 +238,17 @@ jobs:
     name: ${{ ((contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !startsWith(github.event.label.name, 'ci:')) || (contains(fromJSON('["ready_for_review","converted_to_draft"]'), github.event.action) && !startsWith(github.head_ref, 'release-please--'))) && 'ci-gate-ignored' || github.event_name == 'workflow_dispatch' && 'ci-gate-manual' || 'ci-gate' }}
     needs:
       - plan
-      - secrets
-      - commits
-      - workflows
-      - compose
+      - static
       - go-lint
       - go-security
       - go-changed
-      - typescript
-      - docs
-      - coverage
       - unit
       - integration
       - integration-race
       - e2e
       - crash
       - load
-      - baseline
       - fuzz
-      - trivyignore
       - cache
     # always(): a skipped required check counts as passed.
     if: ${{ always() }}

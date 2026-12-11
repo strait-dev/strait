@@ -2,6 +2,9 @@ name: Load Tests
 
 # Called by ci.yml for the ci:load label and the release pull request, and run by
 # hand from the Actions tab.
+#
+# The Vegeta tests spend a fixed time attacking, so each job runs two lanes at
+# once, each a go test with its own Postgres and Redis.
 on:
   workflow_call:
     inputs:
@@ -10,6 +13,10 @@ on:
         required: false
         default: "default"
         type: string
+      e2e:
+        description: "Run the internal/e2e load tests; the integration shards run them too"
+        required: true
+        type: boolean
   workflow_dispatch:
     inputs:
       volume_tier:
@@ -21,46 +28,37 @@ on:
           - default
           - large
           - extreme
-      vegeta_duration:
-        description: "Vegeta test duration override (e.g. 5s, 10s, 30s)"
+      e2e:
+        description: "Run the internal/e2e load tests"
         required: false
-        default: "10s"
-        type: string
+        default: true
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
-  # ---------------------------------------------------------------------------
-  # Vegeta HTTP load tests — split by domain, run in parallel via matrix
-  # ---------------------------------------------------------------------------
   vegeta:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - domain: jobs-triggers
-            run_filter: "^(TestJobs_|TestTriggers_)"
-            label: "Jobs and Triggers"
-          - domain: runs-workflows
-            run_filter: "^(TestRuns_|TestWorkflows_|TestWorkflowRuns_)"
-            label: "Runs and Workflows"
-          - domain: sdk-webhooks
-            run_filter: "^(TestSDK_|TestWebhook)"
-            label: "SDK and Webhooks"
-          - domain: rbac-envs-secrets
-            run_filter: "^(TestRBAC_|TestEnvironments_|TestSecrets_)"
-            label: "RBAC, Environments, and Secrets"
-          - domain: events-groups
-            run_filter: "^(TestEvents_|TestJobGroups_)"
-            label: "Events and Job Groups"
-          - domain: mixed-edge
-            run_filter: "^(TestMixed_|TestEdge_)"
-            label: "Mixed Workloads and Edge Cases"
+          - job: 1
+            first: "^TestJobs_"
+            second: "^(TestMixed_|TestJobGroups_)"
+          - job: 2
+            first: "^TestRuns_"
+            second: "^(TestEdge_|TestEnvironments_)"
+          - job: 3
+            first: "^(TestWorkflows_|TestWorkflowRuns_)"
+            second: "^(TestSDK_|TestEvents_|TestAnalytics_)"
+          - job: 4
+            first: "^(TestRBAC_|TestSecrets_)"
+            second: "^(TestTriggers_|TestWebhook)"
 
-    name: "vegeta / ${{ matrix.label }}"
+    name: vegeta (${{ matrix.job }})
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -68,42 +66,46 @@ jobs:
 
       - uses: $/.github/actions/setup-go
 
-      - name: Run ${{ matrix.label }} load tests
+      - name: Run two lanes of load tests
         working-directory: apps/strait
+        env:
+          FIRST: ${{ matrix.first }}
+          SECOND: ${{ matrix.second }}
         run: |
-          set -o pipefail
-          go test -json -tags "loadtest,integration" \
-            -timeout=25m -count=1 \
-            -run '${{ matrix.run_filter }}' \
-            ./test/loadtest/... 2>&1 | tee vegeta-${{ matrix.domain }}.jsonl
+          set -euo pipefail
+          # Build once, so that the lanes do not compile the same packages at once.
+          go test -c -tags "loadtest,integration" -o /dev/null ./test/loadtest/
+          lane='go test -json -tags "loadtest,integration" -timeout=25m -count=1 -run'
+          ../../.github/scripts/parallel.sh \
+            "first=$lane '$FIRST' ./test/loadtest/... >vegeta-first.jsonl 2>&1 || { cat vegeta-first.jsonl; exit 1; }" \
+            "second=$lane '$SECOND' ./test/loadtest/... >vegeta-second.jsonl 2>&1 || { cat vegeta-second.jsonl; exit 1; }"
 
-      - name: Generate summary
+      - name: Publish summaries
         if: always()
         working-directory: apps/strait
-        run: go run ./test/loadtest/cmd/summary -input vegeta-${{ matrix.domain }}.jsonl -output vegeta-${{ matrix.domain }}-summary.md -suite "vegeta-${{ matrix.domain }}"
-
-      - name: Publish summary
-        if: always()
-        working-directory: apps/strait
-        run: cat vegeta-${{ matrix.domain }}-summary.md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          JOB: ${{ matrix.job }}
+        run: |
+          for lane in first second; do
+            go run ./test/loadtest/cmd/summary -input "vegeta-$lane.jsonl" -output "vegeta-$lane-summary.md" -suite "vegeta-$JOB-$lane"
+            cat "vegeta-$lane-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: vegeta-${{ matrix.domain }}
+          name: vegeta-${{ matrix.job }}
           if-no-files-found: ignore
           path: |
-            apps/strait/vegeta-${{ matrix.domain }}.jsonl
-            apps/strait/vegeta-${{ matrix.domain }}-summary.md
+            apps/strait/vegeta-*.jsonl
+            apps/strait/vegeta-*-summary.md
 
-  # ---------------------------------------------------------------------------
-  # Quick validation — capacity framework smoke test
-  # ---------------------------------------------------------------------------
-  quick-validation:
+  # The capacity checks, one after another: each measures latency or throughput,
+  # so none shares the runner.
+  capacity:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    name: "capacity / Quick Validation"
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -115,7 +117,7 @@ jobs:
 
       - uses: $/.github/actions/setup-go
 
-      - name: Start Strait
+      - name: Quick validation of the capacity framework
         working-directory: apps/strait
         env:
           # sslmode=disable is only accepted outside production, which is the
@@ -129,138 +131,73 @@ jobs:
           ALLOW_PRIVATE_ENDPOINTS: "true"
           RATE_LIMIT_REQUESTS: "100000"
           TRIGGER_RATE_LIMIT_REQUESTS: "100000"
-        run: |
-          go run ./cmd/strait --mode all > strait-server.log 2>&1 &
-          for _ in $(seq 1 120); do
-            if curl -sf http://localhost:8080/health > /dev/null; then
-              echo "strait is up"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "strait did not become healthy within 120s"
-          cat strait-server.log
-          exit 1
-
-      - name: Run quick validation
-        working-directory: apps/strait
-        env:
           LOADTEST_QUICK: "true"
           LOADTEST_STRAIT_URL: http://localhost:8080
           LOADTEST_INTERNAL_SECRET: ci-loadtest-secret-that-is-32chars
           LOADTEST_DATABASE_URL: postgres://strait:strait@localhost:5432/strait?sslmode=disable
           LOADTEST_REDIS_URL: redis://localhost:6379
         run: |
-          set -o pipefail
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/strait" ./cmd/strait
+          "$RUNNER_TEMP/strait" --mode all > strait-server.log 2>&1 &
+          server=$!
+          # The baseline below measures this runner, so the server must not outlive
+          # this step.
+          trap 'kill "$server"; wait "$server" || true' EXIT
+          for _ in $(seq 1 120); do
+            if curl -sf http://localhost:8080/health > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          if ! curl -sf http://localhost:8080/health > /dev/null; then
+            echo "strait did not become healthy within 120s"
+            cat strait-server.log
+            exit 1
+          fi
           go test -json -tags=loadtest \
             -run "TestQuickValidation|TestTestServerEndpoints|TestErrorScenarios" \
             -timeout=18m -count=1 \
             ./internal/loadtest/... 2>&1 | tee quick-validation.jsonl
 
-      - name: Generate summary
-        if: always()
+      - name: Quick P0 baseline
+        if: ${{ !cancelled() }}
         working-directory: apps/strait
-        run: go run ./test/loadtest/cmd/summary -input quick-validation.jsonl -output quick-validation-summary.md -suite "quick-validation"
+        env:
+          LOADTEST_TIER: quick
+        run: ../../.github/scripts/p0-baseline.sh
 
-      - name: Publish summary
+      - name: Queue, store, pipeline, worker, webhook and workflow load tests
+        if: ${{ !cancelled() && inputs.e2e }}
+        working-directory: apps/strait
+        env:
+          LOADTEST_VOLUME_TIER: ${{ inputs.volume_tier }}
+        run: |
+          set -o pipefail
+          go test -json -tags=integration \
+            -run "^(TestLoadQueue_|TestLoadStore_|TestLoadRateLimit_|TestLoadPipeline_|TestLoadWorker_|TestLoadWebhook_|TestLoadWorkflow_)" \
+            -timeout=20m -count=1 \
+            ./internal/e2e/... 2>&1 | tee e2e-load.jsonl
+
+      - name: Publish summaries
         if: always()
         working-directory: apps/strait
-        run: cat quick-validation-summary.md >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          for suite in quick-validation e2e-load; do
+            [ -f "$suite.jsonl" ] || continue
+            go run ./test/loadtest/cmd/summary -input "$suite.jsonl" -output "$suite-summary.md" -suite "$suite"
+            cat "$suite-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: quick-validation
+          name: capacity
           if-no-files-found: ignore
           path: |
-            apps/strait/quick-validation.jsonl
-            apps/strait/quick-validation-summary.md
+            apps/strait/*.jsonl
+            apps/strait/*-summary.md
             apps/strait/strait-server.log
-
-  # ---------------------------------------------------------------------------
-  # Integration load tests — split into two parallel jobs
-  # ---------------------------------------------------------------------------
-  integration-queue-store:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    name: "integration / Queue, Store, Rate Limit"
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - uses: $/.github/actions/setup-go
-
-      - name: Run queue, store, and rate limit load tests
-        working-directory: apps/strait
-        env:
-          LOADTEST_VOLUME_TIER: ${{ inputs.volume_tier }}
-        run: |
-          set -o pipefail
-          go test -json -tags=integration \
-            -run "^(TestLoadQueue_|TestLoadStore_|TestLoadRateLimit_)" \
-            -timeout=20m -count=1 \
-            ./internal/e2e/... 2>&1 | tee integration-queue-store.jsonl
-
-      - name: Generate summary
-        if: always()
-        working-directory: apps/strait
-        run: go run ./test/loadtest/cmd/summary -input integration-queue-store.jsonl -output integration-queue-store-summary.md -suite integration-queue-store
-
-      - name: Publish summary
-        if: always()
-        working-directory: apps/strait
-        run: cat integration-queue-store-summary.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload artifacts
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: integration-queue-store
-          if-no-files-found: ignore
-          path: |
-            apps/strait/integration-queue-store.jsonl
-            apps/strait/integration-queue-store-summary.md
-
-  integration-pipeline:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    name: "integration / Pipeline, Worker, Webhook, Workflow"
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - uses: $/.github/actions/setup-go
-
-      - name: Run pipeline, worker, webhook, and workflow load tests
-        working-directory: apps/strait
-        env:
-          LOADTEST_VOLUME_TIER: ${{ inputs.volume_tier }}
-        run: |
-          set -o pipefail
-          go test -json -tags=integration \
-            -run "^(TestLoadPipeline_|TestLoadWorker_|TestLoadWebhook_|TestLoadWorkflow_)" \
-            -timeout=20m -count=1 \
-            ./internal/e2e/... 2>&1 | tee integration-pipeline.jsonl
-
-      - name: Generate summary
-        if: always()
-        working-directory: apps/strait
-        run: go run ./test/loadtest/cmd/summary -input integration-pipeline.jsonl -output integration-pipeline-summary.md -suite integration-pipeline
-
-      - name: Publish summary
-        if: always()
-        working-directory: apps/strait
-        run: cat integration-pipeline-summary.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload artifacts
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: integration-pipeline
-          if-no-files-found: ignore
-          path: |
-            apps/strait/integration-pipeline.jsonl
-            apps/strait/integration-pipeline-summary.md
+            apps/strait/p0-baseline.log
+            apps/strait/p0-results/

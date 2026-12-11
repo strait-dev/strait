@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"slices"
 	"strings"
 )
@@ -62,13 +63,23 @@ func (e Event) asks(suite string) bool {
 	return false
 }
 
-// selection is which jobs of ci.yml run and how the crash suite runs.
+// selection is which jobs of ci.yml run and how the suites run.
 type selection struct {
 	Blocked string
 	// Run holds every job of ci.yml but plan and ci-gate. A job that is true
 	// must succeed for the gate to pass.
-	Run   map[string]bool
-	Crash Crash
+	Run map[string]bool
+	// Checks holds every part of the static job.
+	Checks map[string]bool
+	Crash  Crash
+	Load   Load
+}
+
+// Load is how the load workflow runs when ci.yml calls it.
+type Load struct {
+	// E2E runs the load tests of internal/e2e. The integration shards run them
+	// too, so a run that has those does not run them twice.
+	E2E bool `json:"e2e"`
 }
 
 // Crash is how the crash workflow runs when ci.yml calls it.
@@ -78,6 +89,8 @@ type Crash struct {
 	Strict bool `json:"strict"`
 	// Nightly adds the shards marked nightly in .github/crash-shards.json.
 	Nightly bool `json:"nightly"`
+	// Jobs are the job numbers of that file the run starts.
+	Jobs []int `json:"jobs"`
 }
 
 // releaseKills is the kill count per test on a pull request, release included.
@@ -99,36 +112,43 @@ func choose(e Event, changed []string, known, changedTests bool) selection {
 	touches := func(match func(string) bool) bool { return everything || anyOf(changed, match) }
 
 	goCode := touches(isGoInput)
+	checks := map[string]bool{
+		"secrets":     pr,
+		"commits":     pr,
+		"workflows":   everything,
+		"compose":     touches(isComposeInput),
+		"go":          goCode,
+		"docs":        goCode || touches(isDocsInput),
+		"typescript":  touches(isTypeScriptInput),
+		"trivyignore": full,
+	}
 	run := map[string]bool{
-		"secrets":          pr,
-		"commits":          pr,
-		"workflows":        everything,
-		"compose":          touches(isComposeInput),
+		"static":           slices.Contains(slices.Collect(maps.Values(checks)), true),
 		"go-lint":          goCode,
 		"go-security":      goCode,
 		"go-changed":       pr && !suite("test") && changedTests,
-		"coverage":         goCode,
-		"typescript":       touches(isTypeScriptInput),
-		"docs":             goCode || touches(isDocsInput),
 		"unit":             suite("test"),
 		"integration":      suite("integration"),
 		"integration-race": full,
 		"e2e":              suite("e2e"),
 		"crash":            suite("crash"),
 		"load":             suite("load"),
-		"baseline":         suite("load"),
 		"fuzz":             full,
-		"trivyignore":      full,
 		"cache":            e.Name == "push",
 	}
 	s := selection{
-		Run:   run,
-		Crash: Crash{Kills: releaseKills, Strict: release, Nightly: full},
+		Run:    run,
+		Checks: checks,
+		Crash:  Crash{Kills: releaseKills, Strict: release, Nightly: full},
+		Load:   Load{E2E: !run["integration"]},
 	}
 	if release && e.PullRequest.Draft {
 		s.Blocked = draftRelease
 		for job := range run {
 			run[job] = false
+		}
+		for check := range checks {
+			checks[check] = false
 		}
 	}
 	return s
