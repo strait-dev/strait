@@ -222,6 +222,7 @@ func TestTheGate(t *testing.T) {
 		"a planned job cancelled":   {func(n map[string]need) { n["go-lint"] = need{"cancelled"} }, plan, "had to succeed"},
 		"an unplanned job failed":   {func(n map[string]need) { n["crash"] = need{"failure"} }, plan, "crash ended"},
 		"a failed plan job":         {func(n map[string]need) { n["plan"] = need{"failure"} }, Plan{}, "the plan job ended"},
+		"a skipped plan job":        {func(n map[string]need) { n["plan"] = need{"skipped"} }, Plan{}, "the plan job ended"},
 		"a job the gate leaves out": {func(n map[string]need) { delete(n, "crash") }, plan, "not a need"},
 		"a job the plan leaves out": {func(n map[string]need) { n["new"] = need{"success"} }, plan, "not in the plan"},
 		"a blocked pull request":    {func(map[string]need) {}, Plan{Blocked: "draft", Run: plan.Run}, "draft"},

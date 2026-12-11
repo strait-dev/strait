@@ -100,7 +100,25 @@ func TestCIRunsWhatThePlanNamesAndTheGateWaitsForIt(t *testing.T) {
 		assert.Contains(t, jobs[gateCheck],
 			"    name: ${{ "+ignored+" && 'ci-gate-ignored' || github.event_name == 'workflow_dispatch' && 'ci-gate-manual' || "+
 				"github.event_name == 'push' && 'ci-gate-push' || '"+gateCheck+"' }}\n")
-		assert.Equal(t, 3, strings.Count(ci, skip[1]))
+		assert.Equal(t, 4, strings.Count(ci, skip[1]))
+	})
+
+	t.Run("TOOL-151 ci-gate passes without checking only on an ignored event", func(t *testing.T) {
+		t.Parallel()
+		skip := regexp.MustCompile(`(?m)^ {4}if: \$\{\{ !\((.*)\) \}\}$`).FindStringSubmatch(jobs[planJob])
+		require.NotNil(t, skip)
+		gate := jobs[gateCheck]
+		assert.Contains(t, gate, "      IGNORED_EVENT: ${{ ("+skip[1]+") }}\n")
+		assert.NotContains(t, gate, "needs.plan.result", "a skipped plan job must not decide what the gate checks")
+		var conditions []string
+		for _, m := range regexp.MustCompile(`(?m)^ {6}- if: (.+)$`).FindAllStringSubmatch(gate, -1) {
+			conditions = append(conditions, m[1])
+		}
+		const checks, ignored = "${{ always() && env.IGNORED_EVENT != 'true' }}", "${{ env.IGNORED_EVENT == 'true' }}"
+		assert.Equal(t, []string{checks, checks, checks, ignored}, conditions)
+		_, steps, found := strings.Cut(gate, "\n    steps:\n")
+		require.True(t, found)
+		assert.Len(t, regexp.MustCompile(`(?m)^ {6}- `).FindAllString(steps, -1), len(conditions), "every step has a condition")
 	})
 
 	t.Run("TOOL-149 only a pull request run reports the required check", func(t *testing.T) {
