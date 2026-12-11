@@ -43,13 +43,15 @@ branch; `React Doctor` on a pull request, or a push to `master`, that touches `a
 They run on every pull request and on pushes to `master` and `v2`, aiming at under five minutes
 with warm caches. A pull request skips the ones whose files it does not touch. A push runs them for
 the whole repository, without the three that need a pull request: `changed packages`, gitleaks
-(`Secret Scan` runs it on a push) and commitlint. So a push runs no unit suite.
+(`Secret Scan` runs it on a push) and commitlint. So a push runs no unit suite, only the guards
+below.
 
 | Job | Check | Runs when the change touches |
 |---|---|---|
 | `static checks` | gitleaks, commitlint | anything in a pull request |
+| | the scan of every tracked file, Markdown and workflows included, for the removed change feed | anything, and every push |
 | | actionlint, zizmor | `.github/` |
-| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split and where crash tests live, OpenAPI parity, buf lint, nilaway, the tests of the load framework that need no running server | Go inputs: `apps/strait`, `packages/configs`, compose files, `.env.example`, `.env.selfhost.example`, the root `Makefile` and `packages/scripts/selfhost-init.sh`, but no `.md` file |
+| | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split and where crash tests live, OpenAPI parity, buf lint, nilaway, the tests of the load framework that need no running server, the guards | Go inputs: `apps/strait`, `packages/configs`, compose files, `.env.example`, `.env.selfhost.example`, the root `Makefile` and `packages/scripts/selfhost-init.sh`, but no `.md` file |
 | | docs lint, and the repository checks of `internal/docscheck` (READMEs, links, service image and Go releases, dependency policy, specs) | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |
 | | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
 | | `docker compose config` | compose files, `packages/configs` and `.env.selfhost.example` |
@@ -70,6 +72,12 @@ module that belongs to no package and is not listed there runs every unit test. 
 `static checks` and `security` run at once
 ([`parallel.sh`](../../../../.github/scripts/parallel.sh)), each in its own log group, and the job
 fails after all of them have reported.
+
+The guards are the unit tests that read the source or files of other packages, such as the store
+test that lists every function opening a platform scope anywhere in the module. No import leads
+from those files to the test, so `changed packages` would not run it when they change.
+[`guards.go`](../../cmd/ciplan/guards.go) lists them, `ciplan guards` runs them by name, and a test
+of `cmd/ciplan` fails when a test reads outside its package and is not listed there.
 
 A change to a package that most of the module imports, such as `internal/domain`, is the slow
 case: the linter and the build jobs read almost everything again.

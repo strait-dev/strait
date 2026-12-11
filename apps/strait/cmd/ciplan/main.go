@@ -5,11 +5,12 @@
 //	ciplan plan -event pull_request -payload event.json [-changed files.txt] [-integration shards.json] [-integration-race shards.json]
 //	        [-crash-shards file] [-merge-tree TREE -head-tree TREE]
 //	ciplan integration-packages
+//	ciplan guards [-repository]
 //	ciplan gate -plan "$PLAN" -needs "$NEEDS"
 //	ciplan release-head -pulls pulls.json -sha SHA -repo owner/name
 //	ciplan release-gate -runs runs.json -checks checks.json -ref BRANCH -repo owner/name -tagged tagged.json -head head.json
 //
-// plan, gate and the release checks serve .github/workflows; see
+// plan, guards, gate and the release checks serve .github/workflows; see
 // docs/contributing/ci.md.
 package main
 
@@ -25,7 +26,7 @@ import (
 	"strings"
 )
 
-const usage = "usage: ciplan plan|integration-packages|gate|release-head|release-gate [flags]"
+const usage = "usage: ciplan plan|integration-packages|guards|gate|release-head|release-gate [flags]"
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
@@ -44,6 +45,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return planCommand(ctx, flags, args[1:], stdout)
 	case "integration-packages":
 		return integrationCommand(ctx, flags, args[1:], stdout)
+	case "guards":
+		return guardsCommand(ctx, flags, args[1:], stdout)
 	case "gate":
 		return gateCommand(flags, args[1:], stdout)
 	case "release-head":

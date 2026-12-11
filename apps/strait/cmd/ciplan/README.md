@@ -13,6 +13,10 @@ go run ./cmd/ciplan plan -event push -payload <(echo '{}')
 
 # The packages that have integration tests, for testtimings plan.
 go run ./cmd/ciplan integration-packages
+
+# The tests that read other packages' files, and with -repository the scan of
+# every tracked file: the guards and repository checks of the static job.
+go run ./cmd/ciplan guards
 ```
 
 - `plan` reads the event payload and, with `-changed`, the files of the pull request. It prints
@@ -34,6 +38,9 @@ go run ./cmd/ciplan integration-packages
 - Without `-changed` every fast check runs.
 - A test that reads files outside the module is listed in `readers` (`packages.go`), so that a
   change to those files runs it. Add the entry with the test.
+- A unit test that reads the source or files of another package is listed in `guards.go`, and the
+  static job runs it on every Go change. `guards_test.go` finds such tests from their syntax (a path
+  that leaves the package, through a constant or helper too) and fails while one is not listed.
 - A fuzz test behind a build tag other than `integration` makes `plan` fail rather than skip it.
 - The tests in `wiring_test.go` read the workflows as text and expect job names indented by two
   spaces.

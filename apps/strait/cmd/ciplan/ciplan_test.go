@@ -75,27 +75,27 @@ func TestAPullRequestRunsTheFastChecksOfItsPaths(t *testing.T) {
 		"a Go change": {
 			[]string{"apps/strait/internal/queue/claim.go"},
 			[]string{"go-changed", "go-lint", "go-security", "static"},
-			[]string{"commits", "docs", "go", "secrets"},
+			[]string{"commits", "docs", "go", "repository", "secrets"},
 		},
 		"a dashboard change runs no Go job": {
 			[]string{"apps/app/src/main.tsx"},
 			[]string{"go-changed", "static"},
-			[]string{"commits", "secrets", "typescript"},
+			[]string{"commits", "repository", "secrets", "typescript"},
 		},
 		"a docs change": {
 			[]string{"AGENTS.md"},
 			[]string{"go-changed", "static"},
-			[]string{"commits", "docs", "secrets"},
+			[]string{"commits", "docs", "repository", "secrets"},
 		},
 		"a compose change": {
 			[]string{"docker-compose.base.yml"},
 			[]string{"go-changed", "go-lint", "go-security", "static"},
-			[]string{"commits", "compose", "docs", "go", "secrets"},
+			[]string{"commits", "compose", "docs", "go", "repository", "secrets"},
 		},
 		"a CI change runs every fast check": {
 			[]string{".github/workflows/lint.yml"},
 			[]string{"go-changed", "go-lint", "go-security", "static"},
-			[]string{"commits", "compose", "docs", "go", "secrets", "typescript", "workflows"},
+			[]string{"commits", "compose", "docs", "go", "repository", "secrets", "typescript", "workflows"},
 		},
 	}
 	for name, tc := range tests {
@@ -117,7 +117,7 @@ func TestAPullRequestRunsTheFastChecksOfItsPaths(t *testing.T) {
 		for _, job := range append(slices.Clone(goJobs), "static", "cache") {
 			assert.True(t, s.Run[job], job)
 		}
-		assert.Equal(t, []string{"compose", "docs", "go", "typescript", "workflows"}, checked(s))
+		assert.Equal(t, []string{"compose", "docs", "go", "repository", "typescript", "workflows"}, checked(s))
 		for _, job := range append(slices.Clone(suiteJobs), "go-changed") {
 			assert.False(t, s.Run[job], job)
 		}

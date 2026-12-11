@@ -34,7 +34,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - if: ${{ fromJSON(inputs.checks).go || fromJSON(inputs.checks).docs || fromJSON(inputs.checks).workflows }}
+      - if: ${{ fromJSON(inputs.checks).go || fromJSON(inputs.checks).docs || fromJSON(inputs.checks).workflows || fromJSON(inputs.checks).repository }}
         uses: $/.github/actions/setup-go
 
       - if: ${{ fromJSON(inputs.checks).typescript || fromJSON(inputs.checks).docs }}
@@ -110,6 +110,9 @@ jobs:
               # build; the crash jobs check the shards again against the binary.
               "crash-shards=cd apps/strait && go test -count=1 -run 'TestEveryCrashTestIsInOneShard|TestCrashTestsLiveWhereCIRunsThem' ./cmd/ciplan/"
               "openapi=cd apps/strait && go test -count=1 -timeout=10m -run 'OpenAPI' ./internal/api/"
+              # Tests that read the source of other packages, which no import
+              # leads to: the go-changed job would miss them.
+              "guards=cd apps/strait && go run ./cmd/ciplan guards"
               "buf=cd apps/strait && go run github.com/bufbuild/buf/cmd/buf@v1.76.0 lint"
               # The load framework's own tests build only with the tag. Those
               # skipped here drive a running server.
@@ -118,6 +121,9 @@ jobs:
               # that rules it out.
               "nilaway=cd apps/strait && go run go.uber.org/nilaway/cmd/nilaway@v0.0.0-20261207123437-be94db5d41cc -include-pkgs=strait -test=false ./..."
             )
+          fi
+          if want repository; then
+            checks+=("repository=cd apps/strait && go run ./cmd/ciplan guards -repository")
           fi
           if want docs; then
             checks+=(

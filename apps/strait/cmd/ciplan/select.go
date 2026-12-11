@@ -130,6 +130,9 @@ func choose(e Event, changed []string, known, changedTests bool) selection {
 		"docs":        goCode || touches(isDocsInput),
 		"typescript":  touches(isTypeScriptInput),
 		"trivyignore": full,
+		// The scan of every tracked file reads Markdown and workflows too, so it
+		// runs whatever changed.
+		"repository": true,
 	}
 	run := map[string]bool{
 		"static":      slices.Contains(slices.Collect(maps.Values(checks)), true),
