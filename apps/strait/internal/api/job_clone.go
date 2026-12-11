@@ -72,7 +72,7 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 		return nil, err
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionJobCloned, "job", clone.ID, map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionJobCloned, fieldJob, clone.ID, map[string]any{
 		"source_job_id": source.ID,
 		"new_name":      clone.Name,
 		"new_slug":      clone.Slug,

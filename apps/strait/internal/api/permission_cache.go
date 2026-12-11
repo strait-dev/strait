@@ -178,9 +178,9 @@ func (c *permissionCache) InvalidateWithVersionContext(ctx context.Context, proj
 		// replica may serve it from the shared cache until the outbox relay writes
 		// the barrier of the change's cache event, or the TTL ends.
 		slog.Error("permission cache: invalidation incomplete",
-			"project_id", projectID,
-			"user_id", userID,
-			"error", err,
+			fieldProjectID, projectID,
+			fieldUserID, userID,
+			fieldError, err,
 		)
 	}
 	c.untrackProjectKey(ctx, projectID, key)

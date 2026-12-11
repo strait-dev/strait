@@ -34,13 +34,13 @@ func (s *Server) handleDebounceTrigger(ctx context.Context, state *triggerReques
 	}); err != nil {
 		return nil, true, s.triggerLimitAPIError(err, "failed to upsert debounce pending")
 	}
-	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, "job", job.ID, map[string]any{
+	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, fieldJob, job.ID, map[string]any{
 		"debounced":         true,
 		"fire_at":           pending.FireAt,
-		"priority":          req.Priority,
+		fieldPriority:       req.Priority,
 		"debounce_key_hash": hashIdempotencyKey(req.DebounceKey),
-		"tag_keys":          tagKeys(req.Tags),
-		"triggered_by":      domain.TriggerDebounce,
+		fieldTagKeys:        tagKeys(req.Tags),
+		fieldTriggeredBy:    domain.TriggerDebounce,
 	})
 	return &TriggerJobOutput{Body: map[string]any{
 		"debounced": true,
@@ -90,14 +90,14 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 			now:   time.Now(),
 		})
 		if _, err := s.runTriggerer().Trigger(txCtx, runs.TriggerRequest{Run: batchRun, Tx: tx, Deferred: true}); err != nil {
-			slog.Error("batch immediate flush enqueue failed", "job_id", job.ID, "error", err)
+			slog.Error("batch immediate flush enqueue failed", fieldJobID, job.ID, fieldError, err)
 			return err
 		}
 		batchRunID = batchRun.ID
 		batchOutput = &TriggerJobOutput{Body: map[string]any{
-			"id":     batchRun.ID,
-			"status": string(batchRun.Status),
-			"batch":  true,
+			"id":        batchRun.ID,
+			fieldStatus: string(batchRun.Status),
+			fieldBatch:  true,
 		}}
 		return nil
 	}
@@ -111,25 +111,25 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 		return nil, true, s.triggerLimitAPIError(err, "failed to insert batch buffer item")
 	}
 	if batchOutput != nil {
-		s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, "job", job.ID, map[string]any{
-			"run_id":           batchRunID,
-			"batch":            true,
-			"priority":         req.Priority,
+		s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, fieldJob, job.ID, map[string]any{
+			fieldRunID:         batchRunID,
+			fieldBatch:         true,
+			fieldPriority:      req.Priority,
 			"batch_key_hash":   hashIdempotencyKey(req.BatchKey),
-			"tag_keys":         tagKeys(req.Tags),
-			"triggered_by":     "batch",
+			fieldTagKeys:       tagKeys(req.Tags),
+			fieldTriggeredBy:   fieldBatch,
 			"batch_max_size":   job.BatchMaxSize,
 			"batch_window_sec": job.BatchWindowSecs,
 		})
 		return batchOutput, true, nil
 	}
 
-	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, "job", job.ID, map[string]any{
+	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, fieldJob, job.ID, map[string]any{
 		"buffered":         true,
-		"priority":         req.Priority,
+		fieldPriority:      req.Priority,
 		"batch_key_hash":   hashIdempotencyKey(req.BatchKey),
-		"tag_keys":         tagKeys(req.Tags),
-		"triggered_by":     "batch_buffer",
+		fieldTagKeys:       tagKeys(req.Tags),
+		fieldTriggeredBy:   "batch_buffer",
 		"batch_window_sec": job.BatchWindowSecs,
 	})
 	return &TriggerJobOutput{Body: map[string]any{

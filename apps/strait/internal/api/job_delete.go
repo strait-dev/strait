@@ -48,10 +48,10 @@ func (s *Server) handleDeleteJob(ctx context.Context, input *DeleteJobInput) (*s
 	s.invalidateWorkerJobCache(ctx, input.JobID, time.Now().UnixNano())
 
 	slog.Info("job deleted",
-		"job_id", input.JobID,
+		fieldJobID, input.JobID,
 		"actor", actorFromContext(ctx),
-		"project_id", projectIDFromContext(ctx))
-	s.emitAuditEvent(ctx, domain.AuditActionJobDeleted, "job", input.JobID, nil)
+		fieldProjectID, projectIDFromContext(ctx))
+	s.emitAuditEvent(ctx, domain.AuditActionJobDeleted, fieldJob, input.JobID, nil)
 
 	return noBody[struct{}]()
 }

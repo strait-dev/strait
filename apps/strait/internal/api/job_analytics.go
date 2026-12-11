@@ -132,7 +132,7 @@ func historyOfJob(jobID, bucketParam string) rangeQuery[[]store.JobHistoryBucket
 	}
 	return func(ctx context.Context) (rangeRead[[]store.JobHistoryBucket], []attribute.KeyValue, error) {
 		read, attrs, err := byBucket(bucketParam, ofJob)(ctx)
-		return read, append(attrs, attribute.String("job_id", jobID)), err
+		return read, append(attrs, attribute.String(fieldJobID, jobID)), err
 	}
 }
 
@@ -162,6 +162,6 @@ func versionsOfJob(jobID string) rangeQuery[[]store.RunsByVersion] {
 		read := func(a AnalyticsStore, ctx context.Context, projectID string, from, to time.Time) ([]store.RunsByVersion, error) {
 			return a.GetRunsByVersion(ctx, projectID, jobID, from, to)
 		}
-		return read, []attribute.KeyValue{attribute.String("job_id", jobID)}, nil
+		return read, []attribute.KeyValue{attribute.String(fieldJobID, jobID)}, nil
 	}
 }

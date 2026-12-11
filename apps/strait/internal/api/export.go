@@ -46,9 +46,9 @@ func (s *Server) handleExportJobs(ctx context.Context, input *ExportJobsInput) (
 
 	s.writeJobExport(ctx, w, scope, format)
 
-	s.emitAuditEvent(ctx, domain.AuditActionJobsExported, "job", "", map[string]any{
-		"format":     format,
-		"project_id": projectID,
+	s.emitAuditEvent(ctx, domain.AuditActionJobsExported, fieldJob, "", map[string]any{
+		fieldFormat:    format,
+		fieldProjectID: projectID,
 	})
 
 	return nil, nil //nolint:nilnil // response has already been streamed to the Huma response writer
@@ -63,14 +63,14 @@ func (s *Server) writeJobExport(ctx context.Context, w http.ResponseWriter, scop
 			return write(job)
 		})
 	}
-	if format != "ndjson" {
-		setAttachmentHeaders(w, "application/json", "jobs.json")
+	if format != wordNDJSON {
+		setAttachmentHeaders(w, mediaTypeJSON, "jobs.json")
 		streamJSON(w, flusher, canFlush, stream)
 		return
 	}
 	setAttachmentHeaders(w, "application/x-ndjson", "jobs.ndjson")
 	if err := stream(ndjsonWriter(w)); err != nil {
-		slog.Error("export stream interrupted", "type", "jobs", "project_id", projectIDFromContext(ctx), "error", err)
+		slog.Error("export stream interrupted", "type", "jobs", fieldProjectID, projectIDFromContext(ctx), fieldError, err)
 	}
 }
 
@@ -129,10 +129,10 @@ func (s *Server) handleExportRuns(ctx context.Context, input *ExportRunsInput) (
 	s.writeRunExport(ctx, w, scope, from, to, format)
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunsExported, "run", "", map[string]any{
-		"format":     format,
-		"from":       input.From,
-		"to":         input.To,
-		"project_id": projectID,
+		fieldFormat:    format,
+		fieldFrom:      input.From,
+		"to":           input.To,
+		fieldProjectID: projectID,
 	})
 
 	return nil, nil //nolint:nilnil // response has already been streamed to the Huma response writer
@@ -165,13 +165,13 @@ func (s *Server) writeRunExport(ctx context.Context, w http.ResponseWriter, scop
 		return s.store.StreamRunsScoped(ctx, scope, from, to, write)
 	}
 	interrupted := func(err error) {
-		slog.Error("export stream interrupted", "type", "runs", "format", format, "project_id", projectIDFromContext(ctx), "error", err)
+		slog.Error("export stream interrupted", "type", "runs", fieldFormat, format, fieldProjectID, projectIDFromContext(ctx), fieldError, err)
 	}
 	switch format {
-	case "csv":
+	case wordCSV:
 		setAttachmentHeaders(w, "text/csv", "runs.csv")
 		cw := csv.NewWriter(w)
-		_ = cw.Write([]string{"id", "job_id", "status", "attempt", "triggered_by", "created_at", "started_at", "finished_at", "error"})
+		_ = cw.Write([]string{"id", fieldJobID, fieldStatus, "attempt", fieldTriggeredBy, fieldCreatedAt, fieldStartedAt, fieldFinishedAt, fieldError})
 		if err := stream(func(run *domain.JobRun) error { return cw.Write(runCSVRow(run)) }); err != nil {
 			interrupted(err)
 		}
@@ -179,14 +179,14 @@ func (s *Server) writeRunExport(ctx context.Context, w http.ResponseWriter, scop
 		if canFlush {
 			flusher.Flush()
 		}
-	case "ndjson":
+	case wordNDJSON:
 		setAttachmentHeaders(w, "application/x-ndjson", "runs.ndjson")
 		write := ndjsonWriter(w)
 		if err := stream(func(run *domain.JobRun) error { return write(run) }); err != nil {
 			interrupted(err)
 		}
 	default:
-		setAttachmentHeaders(w, "application/json", "runs.json")
+		setAttachmentHeaders(w, mediaTypeJSON, "runs.json")
 		streamJSON(w, flusher, canFlush, func(write func(any) error) error {
 			return stream(func(run *domain.JobRun) error { return write(run) })
 		})
@@ -235,7 +235,7 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 	flusher, canFlush := w.(http.Flusher)
 
 	switch format {
-	case "ndjson":
+	case wordNDJSON:
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Content-Disposition", "attachment; filename=workflows.ndjson")
 		enc := json.NewEncoder(w)
@@ -248,10 +248,10 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 			}
 			return nil
 		}); err != nil {
-			slog.Error("export stream interrupted", "type", "workflows", "project_id", projectID, "error", err)
+			slog.Error("export stream interrupted", "type", "workflows", fieldProjectID, projectID, fieldError, err)
 		}
 	default:
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", mediaTypeJSON)
 		w.Header().Set("Content-Disposition", "attachment; filename=workflows.json")
 		streamJSON(w, flusher, canFlush, func(write func(any) error) error {
 			return s.store.StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
@@ -260,9 +260,9 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 		})
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowsExported, "workflow", "", map[string]any{
-		"format":     format,
-		"project_id": projectID,
+	s.emitAuditEvent(ctx, domain.AuditActionWorkflowsExported, fieldWorkflow, "", map[string]any{
+		fieldFormat:    format,
+		fieldProjectID: projectID,
 	})
 
 	return nil, nil //nolint:nilnil // response has already been streamed to the Huma response writer
@@ -299,9 +299,9 @@ func normalizeExportFormat(format string, allowCSV bool, errorMessage string) (s
 	}
 
 	switch format {
-	case "json", "ndjson":
+	case "json", wordNDJSON:
 		return format, nil
-	case "csv":
+	case wordCSV:
 		if allowCSV {
 			return format, nil
 		}

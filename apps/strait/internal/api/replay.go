@@ -133,9 +133,9 @@ func (s *Server) replayDeadLetter(ctx context.Context, original, replay *domain.
 	}
 	if audit != nil {
 		details, err := json.Marshal(map[string]any{
-			"run_id": original.ID,
-			"before": map[string]any{"status": original.Status},
-			"after":  map[string]any{"replay_run_id": replay.ID},
+			fieldRunID:  original.ID,
+			fieldBefore: map[string]any{fieldStatus: original.Status},
+			fieldAfter:  map[string]any{"replay_run_id": replay.ID},
 		})
 		if err != nil {
 			return fmt.Errorf("marshal audit details: %w", err)

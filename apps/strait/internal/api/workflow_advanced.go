@@ -31,7 +31,7 @@ func (s *Server) handleUpsertWorkflowPolicy(ctx context.Context, input *UpsertWo
 	if err := requireProjectMatch(ctx, input.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("not found")
 	}
-	if actorType := actorTypeFromContext(ctx); (actorType == "api_key" || actorType == string(access.KindMachine)) && !isInternalCaller(ctx) {
+	if actorType := actorTypeFromContext(ctx); (actorType == fieldAPIKey || actorType == string(access.KindMachine)) && !isInternalCaller(ctx) {
 		return nil, huma.Error403Forbidden("workflow policy changes require an operator or user context")
 	}
 	if !isInternalCaller(ctx) && !s.hasProjectPermission(ctx, domain.ScopeRBACManage) {
@@ -48,7 +48,7 @@ func (s *Server) handleUpsertWorkflowPolicy(ctx context.Context, input *UpsertWo
 		return nil, internalError("failed to save workflow policy", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowPolicyUpserted, "workflow_policy", input.ProjectID, map[string]any{
-		"project_id":                  input.ProjectID,
+		fieldProjectID:                input.ProjectID,
 		"max_fan_out":                 input.Body.MaxFanOut,
 		"max_depth":                   input.Body.MaxDepth,
 		"forbidden_step_types":        input.Body.ForbiddenStepTypes,
@@ -112,6 +112,6 @@ func (s *Server) handleSimulateWorkflow(ctx context.Context, input *SimulateWork
 	order := workflow.PlanOrder(steps)
 
 	return &SimulateWorkflowOutput{
-		Body: map[string]any{"workflow_id": input.WorkflowID, "version": wf.Version, "predicted_order": order, "step_count": len(order)},
+		Body: map[string]any{fieldWorkflowID: input.WorkflowID, fieldVersion: wf.Version, "predicted_order": order, fieldStepCount: len(order)},
 	}, nil
 }

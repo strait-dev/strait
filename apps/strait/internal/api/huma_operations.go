@@ -59,7 +59,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Path:        "/v1/events/{eventKey}/stream",
 		Summary:     "Stream event trigger updates",
 		Description: "Opens an SSE stream for real-time updates on an event trigger.",
-		Tags:        []string{"Events"},
+		Tags:        []string{tagEvents},
 		Errors:      []int{401, 404, 500},
 	})
 
@@ -70,7 +70,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Path:        "/v1/runs/{runID}/stream",
 		Summary:     "Stream run updates",
 		Description: "Opens an SSE stream for real-time updates on a run's execution.",
-		Tags:        []string{"Runs"},
+		Tags:        []string{tagRuns},
 		Errors:      []int{401, 404, 500},
 	})
 
@@ -81,7 +81,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Path:        "/v1/runs/{runID}/stream/logs",
 		Summary:     "Stream run logs",
 		Description: "Opens an SSE stream of the log lines a worker sends for a run. Each line is an event named log whose data holds run_id, level, message and timestamp_unix_ms. Lines are forwarded as they arrive and are not replayed. A run in http execution mode sends none.",
-		Tags:        []string{"Runs"},
+		Tags:        []string{tagRuns},
 		Errors:      []int{401, 404, 500, 503},
 	})
 
@@ -93,7 +93,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		Path:        "/v1/runs/{runID}/stream/chunks",
 		Summary:     "Stream run chunks",
 		Description: "Opens an SSE stream of the output chunks published for a run. Chunks are forwarded as they are published and are not stored or replayed. A run in a terminal state answers 410.",
-		Tags:        []string{"Runs"},
+		Tags:        []string{tagRuns},
 		Errors:      []int{401, 404, 410, 500, 503},
 	})
 

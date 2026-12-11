@@ -90,7 +90,7 @@ func marshalSDKRunEventPayload(
 	timestamp time.Time,
 ) ([]byte, error) {
 	return json.Marshal(sdkRunEventPayload{
-		Type:      "event",
+		Type:      fieldEvent,
 		EventType: string(eventType),
 		RunID:     runID,
 		Level:     level,
@@ -116,10 +116,10 @@ func marshalSDKProgressEventPayload(
 	timestamp time.Time,
 ) ([]byte, error) {
 	return json.Marshal(sdkProgressEventPayload{
-		Type:      "event",
+		Type:      fieldEvent,
 		EventType: string(domain.EventProgress),
 		RunID:     runID,
-		Level:     "info",
+		Level:     wordInfo,
 		Message:   message,
 		Data: sdkProgressData{
 			Percent:    percent,

@@ -27,7 +27,7 @@ func (s *Server) requireWorkflowReach(next http.Handler) http.Handler {
 		if r.Method == http.MethodGet {
 			err = s.startTargets().CheckWorkflowRead(ctx, accessActor(ctx), id)
 		} else {
-			err = s.startTargets().CheckEnvironment(ctx, accessActor(ctx), "workflow", id)
+			err = s.startTargets().CheckEnvironment(ctx, accessActor(ctx), fieldWorkflow, id)
 		}
 		if err != nil {
 			writeAnswer(w, r, answerOf(startEnvironmentError(err, "workflow not found")), "workflow environment")

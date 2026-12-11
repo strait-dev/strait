@@ -39,10 +39,10 @@ func (s *Server) handleSDKResources(ctx context.Context, input *SDKResourcesInpu
 		return nil, huma.Error400BadRequest("cpu_percent must be between 0 and 100")
 	}
 	data, _ := marshalSDKResourceSampleData(req.MemoryMB, req.MemoryPercent, req.CPUPercent)
-	level := "info"
+	level := wordInfo
 	message := fmt.Sprintf("memory: %.1fMB (%.1f%%), cpu: %.1f%%", req.MemoryMB, req.MemoryPercent, req.CPUPercent)
 	if req.MemoryPercent >= memoryCriticalPercent {
-		level = "error"
+		level = fieldError
 		message = fmt.Sprintf("memory pressure critical: %.1fMB (%.1f%%)", req.MemoryMB, req.MemoryPercent)
 	} else if req.MemoryPercent >= memoryWarningPercent {
 		level = "warn"
@@ -56,5 +56,5 @@ func (s *Server) handleSDKResources(ctx context.Context, input *SDKResourcesInpu
 		}
 		return nil, internalError("failed to store resource sample", err)
 	}
-	return &SDKResourcesOutput{Body: map[string]string{"status": "ok"}}, nil
+	return &SDKResourcesOutput{Body: map[string]string{fieldStatus: "ok"}}, nil
 }

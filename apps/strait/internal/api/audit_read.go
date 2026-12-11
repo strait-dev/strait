@@ -46,7 +46,7 @@ func (s *Server) handleGetAuditEvent(ctx context.Context, input *GetAuditEventIn
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionAuditSingleRead, "audit", ev.ID, map[string]any{
-		"target_id": ev.ID,
+		fieldTargetID: ev.ID,
 	})
 
 	return &GetAuditEventOutput{Body: ev}, nil

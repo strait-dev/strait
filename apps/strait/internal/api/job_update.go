@@ -170,7 +170,7 @@ func (s *Server) applyJobEndpointUpdate(ctx context.Context, job *domain.Job, re
 		switch {
 		case req.WebhookSecret != nil && req.EndpointSigningSecret != nil && *req.WebhookSecret != *req.EndpointSigningSecret:
 			slog.Warn("both webhook_secret and endpoint_signing_secret supplied on job update; using webhook_secret",
-				"job_id", job.ID, "project_id", job.ProjectID)
+				fieldJobID, job.ID, fieldProjectID, job.ProjectID)
 			signingSecret = *req.WebhookSecret
 		case req.WebhookSecret != nil:
 			signingSecret = *req.WebhookSecret
@@ -470,10 +470,10 @@ func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req Upd
 
 	s.enqueueJobMetadata(job)
 
-	s.emitAuditEvent(ctx, domain.AuditActionJobUpdated, "job", job.ID, map[string]any{
-		"changes": sanitizedJobUpdateAuditChanges(req),
-		"name":    job.Name,
-		"slug":    job.Slug,
+	s.emitAuditEvent(ctx, domain.AuditActionJobUpdated, fieldJob, job.ID, map[string]any{
+		fieldChanges: sanitizedJobUpdateAuditChanges(req),
+		fieldName:    job.Name,
+		fieldSlug:    job.Slug,
 	})
 
 	return nil

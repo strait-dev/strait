@@ -88,9 +88,9 @@ func (s *Server) handleCreateDeploymentVersion(ctx context.Context, input *Creat
 		return nil, internalError("failed to create deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionCreated, "deployment_version", deployment.ID, map[string]any{
-		"environment": deployment.Environment,
-		"runtime":     deployment.Runtime,
-		"strategy":    string(deployment.Strategy),
+		fieldEnvironment: deployment.Environment,
+		"runtime":        deployment.Runtime,
+		"strategy":       string(deployment.Strategy),
 	})
 	return &CreateDeploymentVersionOutput{Body: deployment}, nil
 }
@@ -154,7 +154,7 @@ func (s *Server) handleFinalizeDeploymentVersion(ctx context.Context, input *Fin
 		return nil, internalError("failed to finalize deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionFinalized, "deployment_version", deployment.ID, map[string]any{
-		"environment": deployment.Environment,
+		fieldEnvironment: deployment.Environment,
 	})
 	return &FinalizeDeploymentVersionOutput{Body: deployment}, nil
 }
@@ -189,7 +189,7 @@ func (s *Server) handlePromoteDeploymentVersion(ctx context.Context, input *Prom
 		return nil, internalError("failed to promote deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionPromoted, "deployment_version", deployment.ID, map[string]any{ //nolint:nilaway // a nil error from the promotion means promoted was scanned
-		"environment": req.Environment,
+		fieldEnvironment: req.Environment,
 	})
 	return &PromoteDeploymentVersionOutput{Body: deployment}, nil
 }
@@ -224,7 +224,7 @@ func (s *Server) handleRollbackDeploymentVersion(ctx context.Context, input *Rol
 		return nil, internalError("failed to rollback deployment version", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionDeploymentVersionRolledBack, "deployment_version", deployment.ID, map[string]any{ //nolint:nilaway // a nil error from the promotion means promoted was scanned
-		"environment": req.Environment,
+		fieldEnvironment: req.Environment,
 	})
 	return &RollbackDeploymentVersionOutput{Body: deployment}, nil
 }

@@ -31,7 +31,7 @@ func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobIn
 	}
 	if result.keyHolder != nil {
 		slog.Info("idempotency conflict resolved",
-			"job_id", job.ID,
+			fieldJobID, job.ID,
 			"idempotency_key_hash", hashIdempotencyKey(state.idempotencyKey),
 			"winning_run_id", result.keyHolder.ID)
 		return nil, idempotencyResponse(result.keyHolder)
@@ -191,7 +191,7 @@ func (s *Server) triggerDependenciesSatisfied(ctx context.Context, run *domain.J
 		return false, fmt.Errorf("list job dependencies: %w", err)
 	}
 	if len(deps) == 0 {
-		s.recordTriggerDependencyGate(ctx, "skipped")
+		s.recordTriggerDependencyGate(ctx, wordSkipped)
 		return true, nil
 	}
 	s.recordTriggerDependencyGate(ctx, "evaluated")
@@ -214,7 +214,7 @@ func (s *Server) emitImmediateTriggerAudit(
 	waitingRun bool,
 ) {
 	details := immediateTriggerAuditDetails(run, scheduledAt, idempotencyKey, waitingRun)
-	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, "job", job.ID, details)
+	s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, fieldJob, job.ID, details)
 }
 
 func immediateTriggerAuditDetails(
@@ -224,9 +224,9 @@ func immediateTriggerAuditDetails(
 	waitingRun bool,
 ) map[string]any {
 	details := map[string]any{
-		"run_id":       run.ID,
-		"priority":     run.Priority,
-		"triggered_by": run.TriggeredBy,
+		fieldRunID:       run.ID,
+		fieldPriority:    run.Priority,
+		fieldTriggeredBy: run.TriggeredBy,
 	}
 	if scheduledAt != nil {
 		details["scheduled_at"] = scheduledAt
@@ -235,7 +235,7 @@ func immediateTriggerAuditDetails(
 		details["idempotency_key_hash"] = idempotencyKeyHash
 	}
 	if keys := tagKeys(run.Tags); len(keys) > 0 {
-		details["tag_keys"] = keys
+		details[fieldTagKeys] = keys
 	}
 	if waitingRun {
 		details["waiting"] = true

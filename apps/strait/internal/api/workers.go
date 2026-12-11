@@ -167,22 +167,22 @@ func (s *Server) handleDeleteWorker(ctx context.Context, input *DeleteWorkerInpu
 	channel := workerDisconnectChannel(projectID, input.WorkerID)
 	if pubErr := s.pubsub.Publish(ctx, channel, []byte(input.WorkerID)); pubErr != nil {
 		slog.Error("worker force-disconnect: publish failed",
-			"worker_id", input.WorkerID,
-			"error", pubErr,
+			fieldWorkerID, input.WorkerID,
+			fieldError, pubErr,
 		)
 		return nil, huma.Error503ServiceUnavailable("failed to broadcast disconnect signal")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkerForceDisconnected, "worker", input.WorkerID, map[string]any{
-		"worker_id": input.WorkerID,
-		"reason":    "operator_requested",
+		fieldWorkerID: input.WorkerID,
+		fieldReason:   "operator_requested",
 	})
 
 	if err := s.awaitDisconnectAck(ctx, ackSub, projectID, input.WorkerID); err != nil {
 		return nil, err
 	}
 
-	return &DeleteWorkerOutput{Body: map[string]string{"status": "disconnected"}}, nil
+	return &DeleteWorkerOutput{Body: map[string]string{fieldStatus: "disconnected"}}, nil
 }
 
 // subscribeDisconnectAck listens for the owning replica's answer before the
@@ -191,7 +191,7 @@ func (s *Server) handleDeleteWorker(ctx context.Context, input *DeleteWorkerInpu
 func (s *Server) subscribeDisconnectAck(ctx context.Context, projectID, workerID string) (*pubsub.Subscription, error) {
 	if s.pubsub == nil {
 		slog.Error("worker force-disconnect: pubsub publisher not configured",
-			"worker_id", workerID,
+			fieldWorkerID, workerID,
 		)
 		return nil, huma.Error503ServiceUnavailable("worker force-disconnect unavailable: pubsub not configured")
 	}
@@ -199,8 +199,8 @@ func (s *Server) subscribeDisconnectAck(ctx context.Context, projectID, workerID
 	ackSub, subErr := s.pubsub.Subscribe(ctx, ackChannel)
 	if subErr != nil || ackSub == nil {
 		slog.Error("worker force-disconnect: ack subscription failed",
-			"worker_id", workerID,
-			"error", subErr,
+			fieldWorkerID, workerID,
+			fieldError, subErr,
 		)
 		return nil, huma.Error503ServiceUnavailable("worker force-disconnect unavailable: ack subscription failed")
 	}
@@ -219,24 +219,24 @@ func (s *Server) awaitDisconnectAck(ctx context.Context, ackSub *pubsub.Subscrip
 				reason = "ack_channel_closed"
 			}
 			s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteTimeout, "worker", workerID, map[string]any{
-				"worker_id":  workerID,
-				"timeout_ms": ackTimeout.Milliseconds(),
-				"reason":     reason,
+				fieldWorkerID: workerID,
+				"timeout_ms":  ackTimeout.Milliseconds(),
+				fieldReason:   reason,
 			})
 			return disconnectPending(ackTimeout)
 		}
 		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteAcked, "worker", workerID, map[string]any{
-			"worker_id": workerID,
+			fieldWorkerID: workerID,
 		})
 		slog.Info("worker force-disconnect acknowledged",
-			"worker_id", workerID,
-			"project_id", projectID,
+			fieldWorkerID, workerID,
+			fieldProjectID, projectID,
 			"actor", actorFromContext(ctx),
 		)
 	case <-timer.C:
 		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteTimeout, "worker", workerID, map[string]any{
-			"worker_id":  workerID,
-			"timeout_ms": ackTimeout.Milliseconds(),
+			fieldWorkerID: workerID,
+			"timeout_ms":  ackTimeout.Milliseconds(),
 		})
 		return disconnectPending(ackTimeout)
 	case <-ctx.Done():

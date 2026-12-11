@@ -67,9 +67,9 @@ func (s *Server) handleCreateSSEToken(ctx context.Context, _ *CreateSSETokenInpu
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSSETokenCreated, "sse_token", projectID, map[string]any{
-		"expires_at":     expiresAt,
-		"scope_count":    len(scopes),
-		"environment_id": claims.EnvironmentID,
+		fieldExpiresAt:     expiresAt,
+		"scope_count":      len(scopes),
+		fieldEnvironmentID: claims.EnvironmentID,
 	})
 
 	out := &CreateSSETokenOutput{}

@@ -19,7 +19,7 @@ const (
 var statusMetricOptions = sync.OnceValue(func() []otelmetric.MeasurementOption {
 	options := make([]otelmetric.MeasurementOption, maxStatusMetricOption-minStatusMetricOption+1)
 	for status := minStatusMetricOption; status <= maxStatusMetricOption; status++ {
-		options[status-minStatusMetricOption] = otelmetric.WithAttributes(attribute.Int("status", status))
+		options[status-minStatusMetricOption] = otelmetric.WithAttributes(attribute.Int(fieldStatus, status))
 	}
 	return options
 })
@@ -28,7 +28,7 @@ var statusMetricOptions = sync.OnceValue(func() []otelmetric.MeasurementOption {
 // status outside 100 to 599 is built on the spot.
 func statusMetricOption(status int) otelmetric.MeasurementOption {
 	if status < minStatusMetricOption || status > maxStatusMetricOption {
-		return otelmetric.WithAttributes(attribute.Int("status", status))
+		return otelmetric.WithAttributes(attribute.Int(fieldStatus, status))
 	}
 	return statusMetricOptions()[status-minStatusMetricOption]
 }

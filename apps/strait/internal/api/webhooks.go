@@ -39,7 +39,7 @@ type TestWebhookOutput struct {
 func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput) (*TestWebhookOutput, error) {
 	req := input.Body
 	if err := s.validateURLWithTLS(ctx, req.URL, s.config.WebhookRequireTLS); err != nil {
-		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(req.URL), "error", err)
+		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(req.URL), fieldError, err)
 		return nil, huma.Error400BadRequest("invalid webhook URL")
 	}
 	httpReq, err := newTestWebhookRequest(ctx, req.URL, req.Secret)
@@ -55,13 +55,13 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 		// here; without this, an operator probing internal hosts (all rejected by
 		// the guard) would leave no trace in the audit trail.
 		s.emitAuditEvent(ctx, domain.AuditActionWebhookTested, "webhook", "", map[string]any{
-			"url_host": urlHost(req.URL),
-			"success":  false,
-			"error":    "connection_failed",
+			fieldURLHost: urlHost(req.URL),
+			fieldSuccess: false,
+			fieldError:   "connection_failed",
 		})
 		return &TestWebhookOutput{Body: map[string]any{
-			"success":    false,
-			"error":      "connection to webhook URL failed",
+			fieldSuccess: false,
+			fieldError:   "connection to webhook URL failed",
 			"latency_ms": latencyMs,
 		}}, nil
 	}
@@ -69,13 +69,13 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxTestResponseBytes))
 
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookTested, "webhook", "", map[string]any{
-		"url_host":    urlHost(req.URL),
+		fieldURLHost:  urlHost(req.URL),
 		"status_code": resp.StatusCode,
-		"success":     resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices,
+		fieldSuccess:  resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices,
 	})
 
 	return &TestWebhookOutput{Body: map[string]any{
-		"success":       resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices,
+		fieldSuccess:    resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices,
 		"status_code":   resp.StatusCode,
 		"latency_ms":    latencyMs,
 		"response_body": string(body),
@@ -92,7 +92,7 @@ func newTestWebhookRequest(ctx context.Context, target, secret string) (*http.Re
 	if err != nil {
 		return nil, err
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Content-Type", mediaTypeJSON)
 	httpReq.Header.Set("User-Agent", "Strait-Webhook-Test/1.0")
 	if secret != "" {
 		signTestWebhook(httpReq, secret, testPayload)
@@ -180,7 +180,7 @@ func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayW
 
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookDeliveryReplayed, "webhook", input.ID, map[string]any{
 		"original_delivery_id": input.ID,
-		"job_id":               original.JobID,
+		fieldJobID:             original.JobID,
 	})
 
 	return &ReplayWebhookDeliveryOutput{Body: sanitizeWebhookDeliveryResponsePtr(replay)}, nil

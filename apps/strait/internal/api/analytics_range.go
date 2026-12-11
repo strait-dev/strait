@@ -37,7 +37,7 @@ func rangeAnalytics[T any](
 	if err != nil {
 		return zero, err
 	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
+	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	span.SetAttributes(attrs...)
 
 	backend, err := s.requireAnalytics()

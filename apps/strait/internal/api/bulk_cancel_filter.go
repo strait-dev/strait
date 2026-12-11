@@ -56,15 +56,15 @@ func (s *Server) handleBulkCancelAll(ctx context.Context, input *BulkCancelAllIn
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkCancelledAll, "run", "", map[string]any{
-		"project_id":   projectID,
-		"canceled":     len(ids),
-		"job_id":       req.JobID,
-		"batch_id":     req.BatchID,
-		"triggered_by": req.TriggeredBy,
-		"status":       string(req.Status),
+		fieldProjectID:   projectID,
+		wordCanceled:     len(ids),
+		fieldJobID:       req.JobID,
+		"batch_id":       req.BatchID,
+		fieldTriggeredBy: req.TriggeredBy,
+		fieldStatus:      string(req.Status),
 	})
 
-	return &BulkCancelAllOutput{Body: map[string]any{"canceled": len(ids), "run_ids": ids}}, nil
+	return &BulkCancelAllOutput{Body: map[string]any{wordCanceled: len(ids), fieldRunIDs: ids}}, nil
 }
 
 // requireJobOrItsRuns admits a bound key that names a job of its environment, or

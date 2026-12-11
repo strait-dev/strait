@@ -99,9 +99,9 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvir
 		return nil, environmentAPIError(err, "create")
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentCreated, "environment", env.ID, map[string]any{
-		"name":          env.Name,
-		"slug":          env.Slug,
+	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentCreated, fieldEnvironment, env.ID, map[string]any{
+		fieldName:       env.Name,
+		fieldSlug:       env.Slug,
 		"parent_id":     env.ParentID,
 		"variable_keys": env.VariableKeys,
 	})
@@ -224,10 +224,10 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 		return nil, environmentAPIError(err, "update")
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentUpdated, "environment", env.ID, map[string]any{
-		"name":           env.Name,
-		"changed_fields": changedEnvironmentFields(&req),
-		"variable_keys":  env.VariableKeys,
+	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentUpdated, fieldEnvironment, env.ID, map[string]any{
+		fieldName:          env.Name,
+		fieldChangedFields: changedEnvironmentFields(&req),
+		"variable_keys":    env.VariableKeys,
 	})
 
 	return &UpdateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
@@ -297,10 +297,10 @@ func (s *Server) applyEnvironmentVariables(ctx context.Context, env *domain.Envi
 func changedEnvironmentFields(req *UpdateEnvironmentRequest) []string {
 	changed := []string{}
 	if req.Name != nil {
-		changed = append(changed, "name")
+		changed = append(changed, fieldName)
 	}
 	if req.Slug != nil {
-		changed = append(changed, "slug")
+		changed = append(changed, fieldSlug)
 	}
 	if req.ParentID != nil {
 		changed = append(changed, "parent_id")
@@ -381,9 +381,9 @@ func (s *Server) handleDeleteEnvironment(ctx context.Context, input *DeleteEnvir
 		return nil, environmentAPIError(err, "delete")
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentDeleted, "environment", input.EnvID, map[string]any{
-		"name": env.Name,
-		"slug": env.Slug,
+	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentDeleted, fieldEnvironment, input.EnvID, map[string]any{
+		fieldName: env.Name,
+		fieldSlug: env.Slug,
 	})
 
 	return noBody[struct{}]()
@@ -520,7 +520,7 @@ func (s *Server) setEnvironmentArchived(
 	if err != nil {
 		return nil, environmentAPIError(err, "archive")
 	}
-	s.emitAuditEvent(ctx, action, "environment", env.ID, map[string]any{"name": env.Name, "slug": env.Slug})
+	s.emitAuditEvent(ctx, action, fieldEnvironment, env.ID, map[string]any{fieldName: env.Name, fieldSlug: env.Slug})
 	return &ArchiveEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
 }
 
@@ -545,7 +545,7 @@ func environmentAPIError(err error, action string) error {
 	case errors.Is(err, projects.ErrParentDepthExceeded):
 		return huma.Error400BadRequest("environment inheritance is too deep")
 	case errors.Is(err, projects.ErrSealUnavailable):
-		slog.Error("sealing is unavailable", "action", action, "error", err)
+		slog.Error("sealing is unavailable", "action", action, fieldError, err)
 		return huma.Error503ServiceUnavailable("variables cannot be sealed right now")
 	}
 	return internalError("failed to "+action+" environment", err)

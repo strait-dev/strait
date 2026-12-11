@@ -99,7 +99,7 @@ func (s *Server) handleGetUsageMeters(ctx context.Context, input *GetUsageMeters
 	for _, meter := range usage.Meters() {
 		statuses, err := s.usageReader.Status(ctx, input.ProjectID, meter)
 		if err != nil {
-			return nil, usageReadError("status", err)
+			return nil, usageReadError(fieldStatus, err)
 		}
 		for _, st := range statuses {
 			body.Limits = append(body.Limits, UsageLimitStatus{

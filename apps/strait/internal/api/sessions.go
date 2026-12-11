@@ -31,7 +31,7 @@ func isOrganizationRoute(r *http.Request) bool {
 	case http.MethodPost:
 		return path == selfGrantPath || isHoldApprovalRoute(path)
 	case http.MethodGet:
-		return path == "/v1/api-keys" && r.URL.Query().Get("org_id") != ""
+		return path == routeAPIKeys && r.URL.Query().Get(fieldOrgID) != ""
 	}
 	return false
 }
@@ -99,11 +99,11 @@ func (s *Server) sessionAuth(next http.Handler) http.Handler {
 			return
 		}
 		if actor.RoleID == "" && !isOrganizationRoute(r) {
-			recordAuthDecision(r.Context(), "session", "failure")
+			recordAuthDecision(r.Context(), "session", fieldFailure)
 			respondError(w, r, http.StatusForbidden, "no access to project")
 			return
 		}
-		recordAuthDecision(r.Context(), "session", "success")
+		recordAuthDecision(r.Context(), "session", fieldSuccess)
 
 		ctx := context.WithValue(r.Context(), ctxActorIDKey, actor.ID)
 		ctx = context.WithValue(ctx, ctxActorTypeKey, string(access.KindUser))
@@ -117,13 +117,13 @@ func (s *Server) sessionAuth(next http.Handler) http.Handler {
 }
 
 func (s *Server) refuseSession(w http.ResponseWriter, r *http.Request, err error) {
-	decision := "failure"
+	decision := fieldFailure
 	switch {
 	case errors.Is(err, access.ErrLockedOut):
 		decision = "throttled"
 		recordAuthRateLimitThrottled(r.Context(), "session")
 	case errors.Is(err, access.ErrUnavailable):
-		slog.Warn("session authentication unavailable", "error", err)
+		slog.Warn("session authentication unavailable", fieldError, err)
 	}
 	recordAuthDecision(r.Context(), "session", decision)
 	respondAccessError(w, r, err)
@@ -144,7 +144,7 @@ func (s *Server) syncKnownActor(ctx context.Context, actorID, email, name string
 		defer cancel()
 		if err := s.actorSyncer.UpsertKnownActor(syncCtx2, actorID, email, name); err != nil {
 			s.actorSyncs.Forget(actorID)
-			slog.Warn("failed to sync actor", "actor_id", actorID, "error", err)
+			slog.Warn("failed to sync actor", "actor_id", actorID, fieldError, err)
 		}
 	})
 }

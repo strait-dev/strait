@@ -64,10 +64,10 @@ func (s *Server) handleCreateCanaryDeployment(ctx context.Context, input *Create
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionCanaryDeploymentCreated, "canary_deployment", canary.ID, map[string]any{
-		"workflow_id":    req.WorkflowID,
+		fieldWorkflowID:  req.WorkflowID,
 		"source_version": req.SourceVersion,
 		"target_version": req.TargetVersion,
-		"traffic_pct":    req.TrafficPct,
+		fieldTrafficPct:  req.TrafficPct,
 	})
 
 	return &CreateCanaryOutput{Body: canary}, nil
@@ -117,15 +117,15 @@ func (s *Server) handleUpdateCanaryDeployment(ctx context.Context, input *Update
 	canary.TrafficPct = input.Body.TrafficPct
 
 	if input.Body.TrafficPct >= 100 {
-		if err := s.store.CompleteCanaryDeployment(ctx, scope, input.WorkflowID, "completed"); err != nil {
+		if err := s.store.CompleteCanaryDeployment(ctx, scope, input.WorkflowID, wordCompleted); err != nil {
 			return nil, internalError("failed to complete canary deployment", err)
 		}
-		canary.Status = "completed"
+		canary.Status = wordCompleted
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionCanaryDeploymentUpdated, "canary_deployment", input.WorkflowID, map[string]any{
-		"workflow_id": input.WorkflowID,
-		"traffic_pct": input.Body.TrafficPct,
+		fieldWorkflowID: input.WorkflowID,
+		fieldTrafficPct: input.Body.TrafficPct,
 	})
 
 	return &UpdateCanaryOutput{Body: canary}, nil
@@ -156,13 +156,13 @@ func (s *Server) handleRollbackCanaryDeployment(ctx context.Context, input *Roll
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionCanaryDeploymentRolledBack, "canary_deployment", input.WorkflowID, map[string]any{
-		"workflow_id": input.WorkflowID,
+		fieldWorkflowID: input.WorkflowID,
 	})
 
 	return &RollbackCanaryOutput{Body: map[string]any{
-		"workflow_id": input.WorkflowID,
-		"traffic_pct": 0,
-		"status":      "rolled_back",
+		fieldWorkflowID: input.WorkflowID,
+		fieldTrafficPct: 0,
+		fieldStatus:     "rolled_back",
 	}}, nil
 }
 

@@ -35,16 +35,16 @@ func (d *WorkerDispatcher) requeueSupersededTask(ctx context.Context, run *domai
 	if err != nil {
 		slog.Warn("worker dispatch: requeue task of a replaced stream failed",
 			"run_id", run.ID,
-			"worker_id", workerID,
+			fieldWorkerID, workerID,
 			"task_id", taskID,
-			"error", err,
+			fieldError, err,
 		)
 		return false
 	}
 	if count > 0 {
 		slog.Info("worker dispatch: requeued task of a replaced stream",
 			"run_id", run.ID,
-			"worker_id", workerID,
+			fieldWorkerID, workerID,
 			"task_id", taskID,
 		)
 		enqueueRecoveredWorkerRuns(requeueCtx, queries, d.readyRunQueue, []string{run.ID}, "grpc worker reconnect")

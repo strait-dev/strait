@@ -158,14 +158,14 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 			return nil, internalError("failed to store the event", err)
 		}
 		slog.Error("event dispatch failed, event not accepted",
-			"source_id", source.ID, "project_id", source.ProjectID, "failed", d.failed, "error", err)
+			"source_id", source.ID, fieldProjectID, source.ProjectID, wordFailed, d.failed, fieldError, err)
 		return nil, huma.Error503ServiceUnavailable("failed to dispatch the event; retry")
 	}
 
 	details := map[string]any{
-		"source_name":  req.Source,
-		"dispatched":   d.started,
-		"payload_size": len(req.Payload),
+		"source_name":    req.Source,
+		"dispatched":     d.started,
+		fieldPayloadSize: len(req.Payload),
 	}
 	if len(d.refused) > 0 {
 		details["refused_targets"] = d.refused
@@ -182,8 +182,8 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 	if d.failed > 0 {
 		retryable := dedupeKey != ""
 		slog.Warn("event dispatch: a target failed",
-			"source_id", source.ID, "project_id", source.ProjectID, "event_id", d.event.ID,
-			"failed", d.failed, "redelivery_asked", retryable)
+			"source_id", source.ID, fieldProjectID, source.ProjectID, "event_id", d.event.ID,
+			wordFailed, d.failed, "redelivery_asked", retryable)
 		// Without a key or a signature a redelivery is a new event, which would
 		// start the targets that succeeded a second time.
 		if !retryable {
@@ -287,12 +287,12 @@ func publishEventDispatchRejections(ctx context.Context, tx store.DBTX, d *event
 			AggregateType: eventDispatchAggregateType,
 			AggregateID:   d.event.ID,
 			Payload: map[string]string{
-				"event_id":        d.event.ID,
-				"source_id":       d.source.ID,
-				"subscription_id": outcome.SubscriptionID,
-				"target_type":     outcome.TargetType,
-				"target_id":       outcome.TargetID,
-				"reason":          outcome.Reason,
+				"event_id":          d.event.ID,
+				"source_id":         d.source.ID,
+				fieldSubscriptionID: outcome.SubscriptionID,
+				fieldTargetType:     outcome.TargetType,
+				fieldTargetID:       outcome.TargetID,
+				fieldReason:         outcome.Reason,
 			},
 		})
 	}
@@ -339,7 +339,7 @@ func (s *Server) dispatchEventSubscription(
 	match, err := eventfilter.Eval(sub.FilterExpr, d.event.Payload)
 	if err != nil {
 		slog.Warn("event dispatch: filter evaluation failed",
-			"subscription_id", sub.ID, "source_id", d.source.ID, "project_id", d.source.ProjectID, "error", err)
+			fieldSubscriptionID, sub.ID, "source_id", d.source.ID, fieldProjectID, d.source.ProjectID, fieldError, err)
 		return eventDispatchRejected(outcome, "filter_error"), true
 	}
 	if !match {
@@ -350,18 +350,18 @@ func (s *Server) dispatchEventSubscription(
 			return eventDispatchError(d, outcome, "lookup_failed", err), true
 		}
 		slog.Warn("event dispatch: target not started for this caller",
-			"subscription_id", sub.ID, "target_id", sub.TargetID, "project_id", d.source.ProjectID, "error", err)
+			fieldSubscriptionID, sub.ID, fieldTargetID, sub.TargetID, fieldProjectID, d.source.ProjectID, fieldError, err)
 		d.refused = append(d.refused, map[string]string{
-			"subscription_id": sub.ID, "target_type": sub.TargetType, "target_id": sub.TargetID,
-			"reason": eventDispatchEnvironmentDenied,
+			fieldSubscriptionID: sub.ID, fieldTargetType: sub.TargetType, fieldTargetID: sub.TargetID,
+			fieldReason: eventDispatchEnvironmentDenied,
 		})
 		return outcome, false
 	}
 
 	switch sub.TargetType {
-	case "job":
+	case fieldJob:
 		return s.dispatchEventToJob(ctx, d, outcome), true
-	case "workflow":
+	case fieldWorkflow:
 		return s.dispatchEventToWorkflow(ctx, d, outcome), true
 	default:
 		return eventDispatchRejected(outcome, "unknown_target_type"), true
@@ -385,13 +385,13 @@ func eventDispatchRejected(outcome domain.InboundEventOutcome, reason string) do
 func eventDispatchError(d *eventDispatch, outcome domain.InboundEventOutcome, step string, err error) domain.InboundEventOutcome {
 	if reason, final := eventDispatchRejectReason(err); final {
 		slog.Info("event dispatch: target rejected the event",
-			"subscription_id", outcome.SubscriptionID, "target_id", outcome.TargetID,
-			"project_id", d.source.ProjectID, "reason", reason, "error", err)
+			fieldSubscriptionID, outcome.SubscriptionID, fieldTargetID, outcome.TargetID,
+			fieldProjectID, d.source.ProjectID, fieldReason, reason, fieldError, err)
 		return eventDispatchRejected(outcome, reason)
 	}
 	slog.Error("event dispatch: target failed",
-		"subscription_id", outcome.SubscriptionID, "target_id", outcome.TargetID,
-		"project_id", d.source.ProjectID, "step", step, "error", err)
+		fieldSubscriptionID, outcome.SubscriptionID, fieldTargetID, outcome.TargetID,
+		fieldProjectID, d.source.ProjectID, "step", step, fieldError, err)
 	outcome.Result, outcome.Reason = domain.InboundEventFailed, step
 	return outcome
 }
@@ -537,7 +537,7 @@ func (s *Server) dispatchEventToWorkflow(ctx context.Context, d *eventDispatch, 
 				return nil
 			}
 		}
-		run, err := s.workflowEngine.TriggerWorkflow(txCtx, outcome.TargetID, d.source.ProjectID, d.event.Payload, "event", nil, nil)
+		run, err := s.workflowEngine.TriggerWorkflow(txCtx, outcome.TargetID, d.source.ProjectID, d.event.Payload, fieldEvent, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -587,7 +587,7 @@ func (s *Server) dispatchEventToWait(ctx context.Context, d *eventDispatch) (out
 	match, err := eventfilter.Eval(trigger.FilterExpr, d.event.Payload)
 	if err != nil {
 		slog.Warn("event dispatch: wait filter evaluation failed",
-			"event_trigger_id", trigger.ID, "source_id", d.source.ID, "project_id", d.source.ProjectID, "error", err)
+			"event_trigger_id", trigger.ID, "source_id", d.source.ID, fieldProjectID, d.source.ProjectID, fieldError, err)
 		return eventDispatchRejected(outcome, "filter_error"), false
 	}
 	if !match {

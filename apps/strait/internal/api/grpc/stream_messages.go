@@ -382,7 +382,7 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 	kind := workerMessageKindOf(msg)
 	switch workerMessageRuleFor(workerStreamRegistered, kind) {
 	case workerMessageIgnore:
-		slog.Debug("grpc worker message ignored on an open stream", "worker_id", workerID, "message", string(kind))
+		slog.Debug("grpc worker message ignored on an open stream", fieldWorkerID, workerID, "message", string(kind))
 		return false, nil
 	case workerMessageRefuse:
 		return false, g.refuse(workerID, kind, &malformedWorkerMessageError{field: "payload", reason: "is not a message a registered worker may send"})
@@ -411,7 +411,7 @@ func (g *workerStreamGuard) dropLogLine(workerID string) {
 	g.logDrops++
 	if g.logDrops == 1 || g.logDrops%1000 == 0 {
 		slog.Warn("grpc worker log line rate limit exceeded; dropping lines",
-			"worker_id", workerID,
+			fieldWorkerID, workerID,
 			"dropped", g.logDrops,
 		)
 	}
@@ -436,9 +436,9 @@ func (g *workerStreamGuard) paceControlMessage(ctx context.Context, now time.Tim
 
 func (g *workerStreamGuard) refuse(workerID string, kind workerMessageKind, err error) error {
 	slog.Warn("grpc worker sent a malformed message",
-		"worker_id", workerID,
+		fieldWorkerID, workerID,
 		"message", string(kind),
-		"error", err,
+		fieldError, err,
 	)
 	if g.malformed.record(g.now()) {
 		return errTooManyMalformedMessages

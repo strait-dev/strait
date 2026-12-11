@@ -186,7 +186,7 @@ func (g *auditGroup) commit(ctx context.Context, batch []*auditRequest) {
 		recordWorkerAuditGroupCommit(ctx, len(batch), time.Since(start), nil)
 		return
 	}
-	slog.Warn("grpc audit group commit failed; appending by project", "events", len(batch), "error", err)
+	slog.Warn("grpc audit group commit failed; appending by project", "events", len(batch), fieldError, err)
 	failed := 0
 	for _, group := range byProject(batch) {
 		groupErr := g.appendBatch(ctx, group)

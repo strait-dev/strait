@@ -29,7 +29,7 @@ func (s *Server) newBatchFlushRun(ctx context.Context, request batchFlushRunRequ
 	return runs.NewRun(request.job, runs.Spec{
 		Run: domain.JobRun{
 			Payload:     batchPayload,
-			TriggeredBy: "batch",
+			TriggeredBy: fieldBatch,
 			Priority:    request.req.Priority,
 			CreatedBy:   actorFromContext(ctx),
 			Metadata:    metadata,

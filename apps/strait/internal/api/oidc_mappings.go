@@ -57,7 +57,7 @@ func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCM
 		return nil, err
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionOIDCMappingCreated, "oidc_mapping", mapping.ID, map[string]any{
-		"claim_name": mapping.ClaimName, "claim_value": mapping.ClaimValue, "role_id": mapping.RoleID, "scopes": granted,
+		"claim_name": mapping.ClaimName, "claim_value": mapping.ClaimValue, "role_id": mapping.RoleID, fieldScopes: granted,
 	})
 	return &CreateOIDCMappingOutput{Body: mapping}, nil
 }

@@ -147,8 +147,8 @@ func (s *Server) handleListDeadletter(ctx context.Context, input *ListDeadletter
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionDeadletterRead, "audit_deadletter", projectID, map[string]any{
-		"filter": redactDeadletterFilter(input.ProjectID, input.Limit, input.Cursor),
-		"count":  len(entries),
+		"filter":   redactDeadletterFilter(input.ProjectID, input.Limit, input.Cursor),
+		fieldCount: len(entries),
 	})
 
 	return &ListDeadletterOutput{Body: ListDeadletterResponse{Entries: entries, NextCursor: next}}, nil
@@ -225,7 +225,7 @@ func (s *Server) handleReplayDeadletter(ctx context.Context, input *ReplayDeadle
 	replayer, ok := s.store.(auditDeadletterAtomicReplayer)
 	if !ok {
 		slog.Error("audit deadletter replay requires an atomic replayer store",
-			"deadletter_id", input.ID, "project_id", projectID)
+			"deadletter_id", input.ID, fieldProjectID, projectID)
 		return nil, huma.Error500InternalServerError("audit deadletter replay is not supported")
 	}
 
@@ -294,7 +294,7 @@ func (s *Server) handleDropDeadletter(ctx context.Context, input *DropDeadletter
 	}
 	auditEvent, auditErr := s.buildAuditEvent(ctx, domain.AuditActionDeadletterDropped, "audit_deadletter", input.ID, map[string]any{
 		"deadletter_id": input.ID,
-		"reason":        reason,
+		fieldReason:     reason,
 	})
 	if auditErr != nil {
 		return nil, internalError("failed to build audit event", fmt.Errorf("deadletter %s: %w", input.ID, auditErr))

@@ -92,9 +92,9 @@ func (s *Server) handleCreateSecret(ctx context.Context, input *CreateSecretInpu
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretCreated, "secret", secret.ID, map[string]any{
-		"secret_key":  req.SecretKey,
-		"job_id":      req.JobID,
-		"environment": environmentID,
+		fieldSecretKey:   req.SecretKey,
+		fieldJobID:       req.JobID,
+		fieldEnvironment: environmentID,
 	})
 
 	return &CreateSecretOutput{Body: secret}, nil
@@ -168,9 +168,9 @@ func (s *Server) handleListSecrets(ctx context.Context, input *ListSecretsInput)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretListRead, "secret", "", map[string]any{
-		"count":       len(secrets),
-		"job_id":      input.JobID,
-		"environment": environment,
+		fieldCount:       len(secrets),
+		fieldJobID:       input.JobID,
+		fieldEnvironment: environment,
 	})
 
 	return &ListSecretsOutput{Body: paginatedResult(secrets, limit, func(s domain.JobSecret) string {
@@ -199,11 +199,11 @@ func (s *Server) handleGetSecret(ctx context.Context, input *GetSecretInput) (*G
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretRead, "secret", secret.ID, map[string]any{
-		"secret_id":   secret.ID,
-		"name":        secret.SecretKey,
-		"secret_key":  secret.SecretKey,
-		"job_id":      secret.JobID,
-		"environment": secret.Environment,
+		"secret_id":      secret.ID,
+		fieldName:        secret.SecretKey,
+		fieldSecretKey:   secret.SecretKey,
+		fieldJobID:       secret.JobID,
+		fieldEnvironment: secret.Environment,
 	})
 
 	return &GetSecretOutput{Body: secret}, nil
@@ -228,9 +228,9 @@ func (s *Server) handleDeleteSecret(ctx context.Context, input *DeleteSecretInpu
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionSecretDeleted, "secret", input.SecretID, map[string]any{
-		"secret_key":  secret.SecretKey,
-		"job_id":      secret.JobID,
-		"environment": secret.Environment,
+		fieldSecretKey:   secret.SecretKey,
+		fieldJobID:       secret.JobID,
+		fieldEnvironment: secret.Environment,
 	})
 
 	return noBody[struct{}]()
@@ -316,9 +316,9 @@ func (s *Server) handleUpdateSecret(ctx context.Context, input *UpdateSecretInpu
 		return nil, secretAPIError(err, "update")
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionSecretUpdated, "secret", secret.ID, map[string]any{
-		"secret_key":  secret.SecretKey,
-		"job_id":      secret.JobID,
-		"environment": secret.Environment,
+		fieldSecretKey:   secret.SecretKey,
+		fieldJobID:       secret.JobID,
+		fieldEnvironment: secret.Environment,
 	})
 	return &UpdateSecretOutput{Body: secret}, nil
 }
@@ -355,7 +355,7 @@ func secretAPIError(err error, action string) error {
 	case errors.Is(err, store.ErrJobNotFound):
 		return huma.Error404NotFound("job not found")
 	case errors.Is(err, projects.ErrSealUnavailable):
-		slog.Error("sealing is unavailable", "action", action, "error", err)
+		slog.Error("sealing is unavailable", "action", action, fieldError, err)
 		return huma.Error503ServiceUnavailable("secrets cannot be sealed right now")
 	}
 	return internalError("failed to "+action+" secret", err)

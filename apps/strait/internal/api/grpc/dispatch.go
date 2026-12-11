@@ -423,8 +423,8 @@ func (d *WorkerDispatcher) WorkerDispatch(
 			if !d.sendCancel(sendCh, run.ID, cancelTaskReason(ctx)) {
 				slog.Warn("worker dispatch: cancel could not be queued; closing the worker stream",
 					"run_id", run.ID,
-					"worker_id", workerID,
-					"project_id", run.ProjectID,
+					fieldWorkerID, workerID,
+					fieldProjectID, run.ProjectID,
 				)
 				d.registry.AbortStream(run.ProjectID, workerID, errCancelUndeliverable)
 			}
@@ -474,7 +474,7 @@ func (t *dispatchTrace) finish(err error) {
 	result := t.Result
 	if result == "" {
 		if err != nil {
-			result = "error"
+			result = fieldError
 		} else {
 			result = "success"
 		}
@@ -483,15 +483,15 @@ func (t *dispatchTrace) finish(err error) {
 		"run_id", t.RunID,
 		"job_id", t.JobID,
 		"queue", t.Queue,
-		"project_id", t.ProjectID,
-		"worker_id", t.WorkerID,
+		fieldProjectID, t.ProjectID,
+		fieldWorkerID, t.WorkerID,
 		"task_id", t.TaskID,
 		"decision", t.Decision,
 		"result", result,
 		"duration_ms", time.Since(t.Started).Milliseconds(),
 	}
 	if err != nil {
-		args = append(args, "error", err)
+		args = append(args, fieldError, err)
 	}
 	logger.Debug("worker dispatch trace", args...)
 }
@@ -528,7 +528,7 @@ func assignmentTimeoutSecs(run *domain.JobRun, job *domain.Job, now time.Time) i
 // output is not JSON is a failure.
 func taskResult(assignmentID string, r *workerv1.TaskResult) *workertask.Result {
 	if taskResultOutputInvalid(r.GetStatus(), r.GetOutputJson()) {
-		return &workertask.Result{AssignmentID: assignmentID, Status: "failed", Error: invalidWorkerOutputError}
+		return &workertask.Result{AssignmentID: assignmentID, Status: wordFailed, Error: invalidWorkerOutputError}
 	}
 	return &workertask.Result{
 		AssignmentID: assignmentID,
@@ -572,7 +572,7 @@ func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, t
 		slog.Warn("worker dispatch: mark aborted task failed",
 			"task_id", taskID,
 			"run_id", runID,
-			"error", err,
+			fieldError, err,
 		)
 	}
 }
@@ -620,7 +620,7 @@ func (d *WorkerDispatcher) withdrawCall(ctx context.Context, run *domain.JobRun)
 		err = d.queries.WithdrawCall(context.WithoutCancel(ctx), scope, run.ID, run.ClaimGeneration, store.CallWorker)
 	}
 	if err != nil {
-		slog.Warn("worker dispatch: failed to withdraw a call that was not sent", "run_id", run.ID, "error", err)
+		slog.Warn("worker dispatch: failed to withdraw a call that was not sent", "run_id", run.ID, fieldError, err)
 	}
 }
 

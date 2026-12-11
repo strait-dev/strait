@@ -88,7 +88,7 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 	if s.metrics != nil {
 		s.metrics.EventTriggersCreated.Add(ctx, 1, metric.WithAttributes(attribute.String("source_type", trigger.SourceType)))
 	}
-	return &SDKWaitForEventOutput{Body: map[string]any{"status": "waiting", "event_key": req.EventKey, "expires_at": expiresAt, "trigger_id": trigger.ID}}, nil
+	return &SDKWaitForEventOutput{Body: map[string]any{fieldStatus: "waiting", fieldEventKey: req.EventKey, fieldExpiresAt: expiresAt, "trigger_id": trigger.ID}}, nil
 }
 
 // runWaitEnvironment is the environment a wait of the run is recorded in: the environment

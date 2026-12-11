@@ -36,7 +36,7 @@ func (s *Server) triggerIdempotencyHit(ctx context.Context, job *domain.Job, ide
 
 	idempotencyKeyHash := hashIdempotencyKey(idempotencyKey)
 	slog.Info("idempotency hit",
-		"job_id", job.ID,
+		fieldJobID, job.ID,
 		"idempotency_key_hash", idempotencyKeyHash,
 		"existing_run_id", existingRun.ID,
 		"existing_run_status", existingRun.Status)

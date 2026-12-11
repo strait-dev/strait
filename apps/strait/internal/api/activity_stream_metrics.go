@@ -19,8 +19,8 @@ var (
 	activityResyncs     metric.Int64Counter
 	activityFlushFrames metric.Int64Histogram
 
-	resyncReconnectLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String("reason", resyncReconnect)))
-	resyncOverflowLabel  = metric.WithAttributeSet(attribute.NewSet(attribute.String("reason", resyncOverflow)))
+	resyncReconnectLabel = metric.WithAttributeSet(attribute.NewSet(attribute.String(fieldReason, resyncReconnect)))
+	resyncOverflowLabel  = metric.WithAttributeSet(attribute.NewSet(attribute.String(fieldReason, resyncOverflow)))
 )
 
 func initActivityStreamMetrics() {

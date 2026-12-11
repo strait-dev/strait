@@ -208,9 +208,9 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
-		recordAuthDecision(r.Context(), "jwt", "success")
+		recordAuthDecision(r.Context(), fieldJWT, fieldSuccess)
 		if claims.IssuedAt != nil {
-			recordAuthTokenAge(r.Context(), "jwt", claims.IssuedAt.Time)
+			recordAuthTokenAge(r.Context(), fieldJWT, claims.IssuedAt.Time)
 		}
 		ctx := withRunTokenIdentity(r.Context(), r, claims, projectID)
 		s.serveAuthenticated(next, w, r.WithContext(ctx))
@@ -218,7 +218,7 @@ func (s *Server) runTokenAuth(next http.Handler) http.Handler {
 }
 
 func refuseRunToken(w http.ResponseWriter, r *http.Request, status int, message string) {
-	recordAuthDecision(r.Context(), "jwt", "failure")
+	recordAuthDecision(r.Context(), fieldJWT, fieldFailure)
 	respondError(w, r, status, message)
 }
 
@@ -290,25 +290,25 @@ func (s *Server) admitRunToken(w http.ResponseWriter, r *http.Request, claims *s
 			refuseRunToken(w, r, http.StatusUnauthorized, "run token state lookup unavailable")
 			return "", false
 		}
-		recordAuthDecision(r.Context(), "jwt", "failure")
+		recordAuthDecision(r.Context(), fieldJWT, fieldFailure)
 		respondServerError(w, r, "failed to verify run status", statusErr)
 		return "", false
 	}
 	if current.State.IsFinal() {
-		recordAuthDecision(r.Context(), "jwt", "failure")
+		recordAuthDecision(r.Context(), fieldJWT, fieldFailure)
 		s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "terminal_run", issuerPresent)
 		respondError(w, r, http.StatusGone, "run has reached a terminal state")
 		return "", false
 	}
 	if runClaimSuperseded(current, claims.Attempt, claims.Claim) {
-		recordAuthDecision(r.Context(), "jwt", "failure")
+		recordAuthDecision(r.Context(), fieldJWT, fieldFailure)
 		s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "stale_claim", issuerPresent)
 		respondError(w, r, http.StatusConflict, staleRunClaimMessage)
 		return "", false
 	}
 	if claims.AssignmentID != "" {
 		if err := s.verifyRunTokenAssignment(store.ProjectScopedContext(r.Context(), projectID), subject, projectID, claims.AssignmentID); err != nil {
-			recordAuthDecision(r.Context(), "jwt", "failure")
+			recordAuthDecision(r.Context(), fieldJWT, fieldFailure)
 			s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, "assignment_mismatch", issuerPresent)
 			respondError(w, r, http.StatusUnauthorized, err.Error())
 			return "", false
@@ -349,8 +349,8 @@ func (s *Server) emitRunTokenRejectedAudit(ctx context.Context, runID, projectID
 	}
 	ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
 	s.emitAuditEventAsync(ctx, domain.AuditActionAuthRunTokenRejected, "run", runID, map[string]any{
-		"reason":         reason,
-		"run_id":         runID,
+		fieldReason:      reason,
+		fieldRunID:       runID,
 		"issuer_present": issuerPresent,
 	})
 }
@@ -496,7 +496,7 @@ func (s *Server) handleSDKProgress(ctx context.Context, input *SDKProgressInput)
 	if err != nil {
 		return nil, internalError("failed to marshal progress payload", err)
 	}
-	event := &domain.RunEvent{RunID: runID, Type: domain.EventProgress, Level: "info", Message: req.Message, Data: data}
+	event := &domain.RunEvent{RunID: runID, Type: domain.EventProgress, Level: wordInfo, Message: req.Message, Data: data}
 	eventErr := s.store.InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	if eventErr != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, eventErr); sdkErr != nil {
@@ -507,10 +507,10 @@ func (s *Server) handleSDKProgress(ctx context.Context, input *SDKProgressInput)
 	if s.pubsub != nil {
 		payload, err := marshalSDKProgressEventPayload(runID, req.Message, req.Percent, req.Step, req.ETASeconds, time.Now().UTC())
 		if err != nil {
-			slog.Warn("failed to marshal progress payload", "run_id", runID, "error", err)
+			slog.Warn("failed to marshal progress payload", fieldRunID, runID, fieldError, err)
 		} else {
 			if err := s.pubsub.Publish(ctx, apiRunPubSubChannel(runID), payload); err != nil {
-				slog.Warn("failed to publish progress event", "run_id", runID, "error", err)
+				slog.Warn("failed to publish progress event", fieldRunID, runID, fieldError, err)
 			}
 		}
 	}
@@ -575,7 +575,7 @@ func (s *Server) handleSDKHeartbeat(ctx context.Context, input *SDKRunIDInput) (
 		}
 		return nil, internalError("failed to update heartbeat", fmt.Errorf("run %s: %w", input.RunID, err))
 	}
-	return &SDKHeartbeatOutput{Body: map[string]string{"status": "ok"}}, nil
+	return &SDKHeartbeatOutput{Body: map[string]string{fieldStatus: "ok"}}, nil
 }
 
 type SDKCheckpointRequest struct {

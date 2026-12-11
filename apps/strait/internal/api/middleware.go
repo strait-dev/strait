@@ -94,7 +94,7 @@ func acceptsJSONResponse(accept string) bool {
 	if acceptsDefaultAPIResponseMediaType(accept) {
 		return true
 	}
-	if accept == "application/json" {
+	if accept == mediaTypeJSON {
 		return true
 	}
 	for accept != "" {
@@ -109,7 +109,7 @@ func acceptsJSONResponse(accept string) bool {
 			part = part[:semi]
 		}
 		switch strings.TrimSpace(part) {
-		case "application/json", "application/*", "application/x-ndjson", "text/csv", "*/*":
+		case mediaTypeJSON, "application/*", "application/x-ndjson", "text/csv", "*/*":
 			return true
 		}
 	}
@@ -143,7 +143,7 @@ func lacksJSONContentType(r *http.Request) bool {
 		return r.ContentLength > 0
 	}
 	mt, _, _ := strings.Cut(ct, ";")
-	return strings.TrimSpace(mt) != "application/json"
+	return strings.TrimSpace(mt) != mediaTypeJSON
 }
 
 // realIP extracts the client IP for rate-limit / lockout accounting.
@@ -273,9 +273,9 @@ func (s *Server) sseTokenAuth(next http.Handler) http.Handler {
 
 		// Try short-lived SSE JWT first (preferred path).
 		if claims := s.parseSSEToken(token); claims != nil {
-			recordAuthDecision(r.Context(), "jwt", "success")
+			recordAuthDecision(r.Context(), fieldJWT, fieldSuccess)
 			if claims.IssuedAt != nil {
-				recordAuthTokenAge(r.Context(), "jwt", claims.IssuedAt.Time)
+				recordAuthTokenAge(r.Context(), fieldJWT, claims.IssuedAt.Time)
 			}
 			ctx := context.WithValue(r.Context(), ctxProjectIDKey, claims.ProjectID)
 			ctx = bindEnvironment(ctx, claims.EnvironmentID)
@@ -513,23 +513,23 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 				pre.refused(r.Context(), s, err)
 			}
 			if errors.Is(err, access.ErrLockedOut) {
-				recordAuthDecision(r.Context(), "api_key", "throttled")
-				recordAuthRateLimitThrottled(r.Context(), "api_key")
+				recordAuthDecision(r.Context(), fieldAPIKey, "throttled")
+				recordAuthRateLimitThrottled(r.Context(), fieldAPIKey)
 			} else {
-				recordAuthDecision(r.Context(), "api_key", "failure")
+				recordAuthDecision(r.Context(), fieldAPIKey, fieldFailure)
 			}
 			respondAccessError(w, r, err)
 			return
 		}
-		recordAuthDecision(r.Context(), "api_key", "success")
-		recordAuthTokenAge(r.Context(), "api_key", apiKey.CreatedAt)
+		recordAuthDecision(r.Context(), fieldAPIKey, fieldSuccess)
+		recordAuthTokenAge(r.Context(), fieldAPIKey, apiKey.CreatedAt)
 
 		touchCtx := store.PlatformContext(context.WithoutCancel(r.Context()), store.PlatformCredential)
 		s.bgPool.Submit(func() {
 			ctx, cancel := context.WithTimeout(touchCtx, 2*time.Second)
 			defer cancel()
 			if err := s.store.TouchAPIKeyLastUsed(ctx, apiKey.ID); err != nil {
-				slog.Error("failed to touch api key last used", "key_id", apiKey.ID, "error", err)
+				slog.Error("failed to touch api key last used", "key_id", apiKey.ID, fieldError, err)
 			}
 		})
 
@@ -559,7 +559,7 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		// User-level actor context is only set via internal secret auth (see below)
 		// to prevent API key holders from impersonating users via X-Actor-Id headers.
 		ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:"+apiKey.ID)
-		ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
+		ctx = context.WithValue(ctx, ctxActorTypeKey, fieldAPIKey)
 
 		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
@@ -634,7 +634,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 		token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 		if token == "" {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC)
-			recordAuthDecision(r.Context(), "oidc", "failure")
+			recordAuthDecision(r.Context(), "oidc", fieldFailure)
 			respondError(w, r, http.StatusUnauthorized, "missing bearer token")
 			return
 		}
@@ -642,20 +642,20 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 		claims, err := s.oidcVerifier.verifyContext(r.Context(), token)
 		if errors.Is(err, access.ErrUnavailable) {
 			// The issuer's keys could not be fetched: not the caller's failure.
-			slog.Warn("oidc signing keys unavailable", "error", err)
-			recordAuthDecision(r.Context(), "oidc", "failure")
+			slog.Warn("oidc signing keys unavailable", fieldError, err)
+			recordAuthDecision(r.Context(), "oidc", fieldFailure)
 			respondAccessError(w, r, err)
 			return
 		}
 		if err != nil {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC)
-			recordAuthDecision(r.Context(), "oidc", "failure")
+			recordAuthDecision(r.Context(), "oidc", fieldFailure)
 			respondError(w, r, http.StatusUnauthorized, "invalid bearer token")
 			return
 		}
 
 		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC, check)
-		recordAuthDecision(r.Context(), "oidc", "success")
+		recordAuthDecision(r.Context(), "oidc", fieldSuccess)
 		if claims.IssuedAt != nil {
 			recordAuthTokenAge(r.Context(), "oidc", claims.IssuedAt.Time)
 		}
@@ -681,7 +681,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 			}
 			hasAccess, accessErr := s.store.UserHasProjectAccess(ctx, claims.Subject, projectID)
 			if accessErr != nil {
-				slog.Warn("failed to check project access", "user", claims.Subject, "project", projectID, "error", accessErr)
+				slog.Warn("failed to check project access", "user", claims.Subject, "project", projectID, fieldError, accessErr)
 				respondError(w, r, http.StatusForbidden, "unable to verify project access")
 				return
 			}
@@ -713,7 +713,7 @@ func (s *Server) serveMachine(next http.Handler, w http.ResponseWriter, r *http.
 	}, projectID)
 	if err != nil {
 		if errors.Is(err, access.ErrUnavailable) {
-			slog.Warn("failed to read claim mappings", "project", projectID, "error", err)
+			slog.Warn("failed to read claim mappings", "project", projectID, fieldError, err)
 		}
 		respondAccessError(w, r, err)
 		return
@@ -732,8 +732,8 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 		// Check if this IP is locked out from too many failed attempts.
 		check := s.authLimiter.CheckScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
 		if check.Blocked {
-			recordAuthDecision(r.Context(), "internal_secret", "throttled")
-			recordAuthRateLimitThrottled(r.Context(), "internal_secret")
+			recordAuthDecision(r.Context(), fieldInternalSecret, "throttled")
+			recordAuthRateLimitThrottled(r.Context(), fieldInternalSecret)
 			w.Header().Set(headerRetryAfter, strconv.Itoa(int(check.RetryAfter.Seconds())))
 			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
 			return
@@ -742,13 +742,13 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 		secret := internalSecretFromRequest(r)
 		if secret == "" || !crypto.ConstantTimeEqualString(secret, s.config.InternalSecret) {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
-			recordAuthDecision(r.Context(), "internal_secret", "failure")
+			recordAuthDecision(r.Context(), fieldInternalSecret, fieldFailure)
 			respondError(w, r, http.StatusUnauthorized, "invalid or missing internal secret")
 			return
 		}
 
 		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret, check)
-		recordAuthDecision(r.Context(), "internal_secret", "success")
+		recordAuthDecision(r.Context(), fieldInternalSecret, fieldSuccess)
 
 		ctx := r.Context()
 		// Mark the request as authenticated via internal secret. This flag is
@@ -761,7 +761,7 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 		// Check X-Project-Id header first, fall back to query param for backward compat.
 		if projectID := canonicalID(strings.TrimSpace(r.Header.Get("X-Project-Id"))); projectID != "" {
 			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
-		} else if projectID := canonicalID(r.URL.Query().Get("project_id")); projectID != "" {
+		} else if projectID := canonicalID(r.URL.Query().Get(fieldProjectID)); projectID != "" {
 			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
 		}
 
@@ -808,14 +808,14 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 		}
 
 		attrs := []slog.Attr{
-			slog.String("method", r.Method),
-			slog.String("path", r.URL.Path),
-			slog.Int("status", ww.Status()),
+			slog.String(fieldMethod, r.Method),
+			slog.String(fieldPath, r.URL.Path),
+			slog.Int(fieldStatus, ww.Status()),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.Int("bytes", ww.BytesWritten()),
 			slog.String("remote_addr", r.RemoteAddr),
 			slog.String("user_agent", r.UserAgent()),
-			slog.String("request_id", requestID),
+			slog.String(fieldRequestID, requestID),
 		}
 
 		// Include sanitized query parameters (omit auth-related keys).
@@ -1008,9 +1008,9 @@ func resourceFromRequest(r *http.Request) (resourceType, resourceID string) {
 	for i, key := range params.Keys {
 		switch key {
 		case "jobID":
-			return "job", params.Values[i]
+			return fieldJob, params.Values[i]
 		case "workflowID":
-			return "workflow", params.Values[i]
+			return fieldWorkflow, params.Values[i]
 		case "runID":
 			return "run", params.Values[i]
 		case "workflowRunID":
@@ -1022,7 +1022,7 @@ func resourceFromRequest(r *http.Request) (resourceType, resourceID string) {
 
 func (s *Server) resourceTags(ctx context.Context, resourceType, resourceID string) (map[string]string, bool) {
 	switch resourceType {
-	case "job":
+	case fieldJob:
 		job, err := s.tenantJob(ctx, resourceID)
 		if err != nil {
 			return nil, false
@@ -1034,7 +1034,7 @@ func (s *Server) resourceTags(ctx context.Context, resourceType, resourceID stri
 			return nil, false
 		}
 		return job.Tags, true
-	case "workflow":
+	case fieldWorkflow:
 		wf, err := s.tenantWorkflow(ctx, resourceID)
 		if err != nil {
 			return nil, false
@@ -1065,11 +1065,11 @@ func (s *Server) projectContextMiddleware(next http.Handler) http.Handler {
 		projectID := projectIDFromContext(r.Context())
 		if projectID != "" {
 			if err := setter.SetProjectContext(r.Context(), projectID); err != nil {
-				slog.Warn("failed to set project context for RLS", "project_id", projectID, "error", err)
+				slog.Warn("failed to set project context for RLS", fieldProjectID, projectID, fieldError, err)
 			}
 			defer func() { //nolint:contextcheck // the closure clears on the request context it set.
 				if err := setter.SetProjectContext(r.Context(), ""); err != nil {
-					slog.Warn("failed to clear project context for RLS", "error", err)
+					slog.Warn("failed to clear project context for RLS", fieldError, err)
 				}
 			}()
 		}
@@ -1139,7 +1139,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		admissionCancel()
 		if err != nil {
 			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
-				slog.Info("retryable RLS tx begin failure", "project_id", projectID, "error", err)
+				slog.Info("retryable RLS tx begin failure", fieldProjectID, projectID, fieldError, err)
 				respondDatabaseAdmission429(w, r)
 				return
 			}
@@ -1156,7 +1156,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			if err != nil {
 				rollbackDetached(ctx, tx, "after set_config error")
 				if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
-					slog.Info("retryable RLS project context failure", "project_id", projectID, "error", err)
+					slog.Info("retryable RLS project context failure", fieldProjectID, projectID, fieldError, err)
 					respondDatabaseAdmission429(w, r)
 					return
 				}
@@ -1212,7 +1212,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		if err != nil {
 			hooks.runRollback(context.Background())
 			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
-				slog.Info("retryable RLS tx commit failure", "project_id", projectID, "error", err)
+				slog.Info("retryable RLS tx commit failure", fieldProjectID, projectID, fieldError, err)
 				respondDatabaseAdmission429(w, r)
 				return
 			}
@@ -1259,7 +1259,7 @@ func (s *Server) serveProjectRead(w http.ResponseWriter, r *http.Request, next h
 	// A statement that got no connection may be missing from any response the
 	// handler built, so the caller is told to retry.
 	if reads.Saturated() && s.databaseAdmission429Enabled() {
-		slog.Info("retryable read: no database connection", "project_id", projectID)
+		slog.Info("retryable read: no database connection", fieldProjectID, projectID)
 		respondDatabaseAdmission429(w, r)
 		return
 	}
@@ -1286,12 +1286,12 @@ func (s *Server) refuseFailedRead(w http.ResponseWriter, r *http.Request, projec
 	}
 	if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
 		slog.InfoContext(ctx, "retryable read: ignored statement failure",
-			"project_id", projectID, "path", r.URL.Path, "error", err)
+			fieldProjectID, projectID, fieldPath, r.URL.Path, fieldError, err)
 		respondDatabaseAdmission429(w, r)
 		return
 	}
 	slog.ErrorContext(ctx, "read answered success over a failed statement",
-		"project_id", projectID, "path", r.URL.Path, "error", err)
+		fieldProjectID, projectID, fieldPath, r.URL.Path, fieldError, err)
 	// The cause is not read: whatever the statement was refused for, the fault is
 	// the handler that ignored it.
 	respondError(w, r, http.StatusInternalServerError, "failed to read")
@@ -1316,7 +1316,7 @@ func rollbackDetached(ctx context.Context, tx interface {
 	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txRollbackTimeout)
 	defer cancel()
 	if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
-		slog.Warn("failed to rollback RLS tx "+reason, "error", rbErr)
+		slog.Warn("failed to rollback RLS tx "+reason, fieldError, rbErr)
 	}
 }
 
@@ -1503,7 +1503,7 @@ func (s *Server) auditVerifyRateLimit(next http.Handler) http.Handler {
 		result, rlErr := s.rateLimiter.AllowStrict(ctx, key, auditVerifyRateLimitRequests, window)
 		if rlErr != nil {
 			slog.Error("audit verify rate limiter error, failing closed",
-				"key", key, "error", rlErr)
+				fieldKey, key, fieldError, rlErr)
 			respondError(w, r, http.StatusServiceUnavailable, "rate limit service unavailable")
 			return
 		}
@@ -1538,7 +1538,7 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 		projectID := projectIDFromContext(ctx)
 		base := s.resolveRateLimit(ctx, r, projectID, apiKeyIDFromContext(ctx))
 		if base.err != nil {
-			slog.Error("rate limit plan lookup failed, failing closed", "error", base.err)
+			slog.Error("rate limit plan lookup failed, failing closed", fieldError, base.err)
 			respondError(w, r, http.StatusServiceUnavailable, "rate limit plan unavailable")
 			return
 		}
@@ -1621,11 +1621,11 @@ var sensitiveQueryKeywords = [...]string{
 	"secret",
 	"password",
 	"token",
-	"key",
-	"auth",
+	fieldKey,
+	fieldAuth,
 	"credential",
 	"sig",
-	"jwt",
+	fieldJWT,
 	"bearer",
 	"hmac",
 	"nonce",

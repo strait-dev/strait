@@ -38,7 +38,7 @@ func (s *Server) setUsageHeaders(w http.ResponseWriter, r *http.Request) {
 	}
 	statuses, err := s.usageReader.Status(r.Context(), projectID, usage.MeterRuns)
 	if err != nil {
-		slog.Warn("usage headers skipped", "project_id", projectID, "error", err)
+		slog.Warn("usage headers skipped", fieldProjectID, projectID, fieldError, err)
 		return
 	}
 	tight, ok := usage.Tightest(statuses)

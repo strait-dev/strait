@@ -64,7 +64,7 @@ func (s *Server) holdApprover(ctx context.Context, scope store.ProjectScope) (us
 	actor := accessActor(ctx)
 	approver := usage.BudgetApprover{ID: actor.ID, Project: true, Organization: isInternalCaller(ctx)}
 	if approver.ID == "" {
-		approver.ID = "internal"
+		approver.ID = wordInternal
 	}
 	person := actor.Kind == access.KindUser
 	if !person && actor.OrgID == "" {
@@ -326,7 +326,7 @@ func (s *Server) handleUpdateProjectBudget(ctx context.Context, input *UpdatePro
 		"budget_microusd": req.BudgetMicro,
 		"action":          string(action),
 	})
-	return &UpdateProjectBudgetOutput{Body: map[string]string{"status": "updated"}}, nil
+	return &UpdateProjectBudgetOutput{Body: map[string]string{fieldStatus: "updated"}}, nil
 }
 
 func (s *Server) removeMonthlyBudget(ctx context.Context, scope store.ProjectScope) error {
@@ -405,7 +405,7 @@ func (s *Server) forgetDailyBudget(ctx context.Context, projectID string) {
 
 func (s *Server) auditCostBudget(ctx context.Context, budget domain.CostBudget) {
 	s.emitAuditEvent(ctx, domain.AuditActionCostBudgetUpdated, "cost_budget", budget.ID, map[string]any{
-		"scope":          string(budget.Scope),
+		fieldScope:       string(budget.Scope),
 		"period":         string(budget.Period),
 		"limit_microusd": budget.LimitMicroUSD,
 		"on_breach":      string(budget.OnBreach),
@@ -427,7 +427,7 @@ func (s *Server) handleDeleteCostBudget(ctx context.Context, input *DeleteCostBu
 	}
 	s.forgetDailyBudget(ctx, input.ProjectID)
 	s.emitAuditEvent(ctx, domain.AuditActionCostBudgetDeleted, "cost_budget", input.BudgetID, map[string]any{
-		"scope": "project",
+		fieldScope: "project",
 	})
 	return noBody[struct{}]()
 }
@@ -501,7 +501,7 @@ func (s *Server) handleDeleteOrgCostBudget(ctx context.Context, input *DeleteOrg
 		return nil, budgetAPIError(err, "delete organization cost budget")
 	}
 	s.emitAuditEvent(auditContextInOrg(ctx, scope), domain.AuditActionCostBudgetDeleted, "cost_budget", input.BudgetID, map[string]any{
-		"scope": "organization",
+		fieldScope: "organization",
 	})
 	return noBody[struct{}]()
 }
@@ -571,7 +571,7 @@ func (s *Server) handleApproveCostHold(ctx context.Context, input *ApproveCostHo
 		return nil, budgetAPIError(err, "approve held run")
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionCostHoldApproved, "run", input.RunID, map[string]any{
-		"project_id": input.ProjectID,
+		fieldProjectID: input.ProjectID,
 	})
-	return &ApproveCostHoldOutput{Body: map[string]string{"status": "approved"}}, nil
+	return &ApproveCostHoldOutput{Body: map[string]string{fieldStatus: fieldApproved}}, nil
 }

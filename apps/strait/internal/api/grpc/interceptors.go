@@ -75,7 +75,7 @@ func unaryLoggingInterceptor() grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		resp, err := handler(ctx, req)
 		if err != nil {
-			slog.Debug("grpc unary call error", "method", info.FullMethod, "error", err)
+			slog.Debug("grpc unary call error", "method", info.FullMethod, fieldError, err)
 		}
 		return resp, err
 	}
@@ -87,7 +87,7 @@ func streamLoggingInterceptor() grpc.StreamServerInterceptor {
 		slog.Debug("grpc stream connected", "method", info.FullMethod)
 		err := handler(srv, ss)
 		if err != nil {
-			slog.Debug("grpc stream closed with error", "method", info.FullMethod, "error", err)
+			slog.Debug("grpc stream closed with error", "method", info.FullMethod, fieldError, err)
 		}
 		return err
 	}

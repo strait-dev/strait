@@ -97,9 +97,9 @@ func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEvent
 		return nil, internalError("failed to create event source", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceCreated, "event_source", src.ID, map[string]any{
-		"name":                src.Name,
+		fieldName:             src.Name,
 		"signature_algorithm": src.SignatureAlgorithm,
-		"enabled":             src.Enabled,
+		fieldEnabled:          src.Enabled,
 	})
 	return &CreateEventSourceOutput{Body: src}, nil
 }
@@ -185,8 +185,8 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 		return nil, internalError("failed to update event source", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceUpdated, "event_source", input.SourceID, map[string]any{
-		"changed_fields": changedEventSourceFields(patch),
-		"secret_changed": req.SignatureSecret != nil,
+		fieldChangedFields: changedEventSourceFields(patch),
+		"secret_changed":   req.SignatureSecret != nil,
 	})
 	return noBody[struct{}]()
 }
@@ -196,7 +196,7 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 func eventSourceFieldPatch(req UpdateEventSourceRequest) map[string]any {
 	patch := make(map[string]any)
 	if req.Name != nil {
-		patch["name"] = *req.Name
+		patch[fieldName] = *req.Name
 	}
 	if req.Description != nil {
 		patch["description"] = *req.Description
@@ -205,7 +205,7 @@ func eventSourceFieldPatch(req UpdateEventSourceRequest) map[string]any {
 		patch["schema"] = *req.Schema
 	}
 	if req.Enabled != nil {
-		patch["enabled"] = *req.Enabled
+		patch[fieldEnabled] = *req.Enabled
 	}
 	if req.SignatureHeader != nil {
 		patch["signature_header"] = *req.SignatureHeader
@@ -316,10 +316,10 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 		return nil, internalError("failed to create event subscription", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSourceSubscribed, "event_source", input.SourceID, map[string]any{
-		"subscription_id": sub.ID,
-		"target_type":     req.TargetType,
-		"target_id":       req.TargetID,
-		"enabled":         enabled,
+		fieldSubscriptionID: sub.ID,
+		fieldTargetType:     req.TargetType,
+		fieldTargetID:       req.TargetID,
+		fieldEnabled:        enabled,
 	})
 	return &SubscribeToEventSourceOutput{Body: sub}, nil
 }
@@ -327,7 +327,7 @@ func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *Subscr
 //nolint:gocognit,cyclop // The tenant and environment checks of a target stay in one place.
 func (s *Server) validateEventSubscriptionTarget(ctx context.Context, targetType, targetID, projectID string) error {
 	switch targetType {
-	case "job":
+	case fieldJob:
 		job, err := s.tenantJob(ctx, targetID)
 		if err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
@@ -338,7 +338,7 @@ func (s *Server) validateEventSubscriptionTarget(ctx context.Context, targetType
 		if job == nil || job.ProjectID != projectID {
 			return huma.Error404NotFound("event subscription target not found")
 		}
-	case "workflow":
+	case fieldWorkflow:
 		wf, err := s.tenantWorkflow(ctx, targetID)
 		if err != nil {
 			if errors.Is(err, store.ErrWorkflowNotFound) {
@@ -435,9 +435,9 @@ func (s *Server) handleDeleteEventSubscription(ctx context.Context, input *Delet
 		return nil, internalError("failed to delete event subscription", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSubscriptionDeleted, "event_subscription", input.SubID, map[string]any{
-		"source_id":   input.SourceID,
-		"target_type": sub.TargetType,
-		"target_id":   sub.TargetID,
+		"source_id":     input.SourceID,
+		fieldTargetType: sub.TargetType,
+		fieldTargetID:   sub.TargetID,
 	})
 	return noBody[struct{}]()
 }
@@ -476,7 +476,7 @@ func (s *Server) loadDispatchEventSource(ctx context.Context, req DispatchEventR
 		}
 		// A store failure is not a missing source: answer with a retryable status
 		// so the sender keeps the event and tries again.
-		slog.Error("event dispatch: event source lookup failed", "project_id", req.ProjectID, "error", err)
+		slog.Error("event dispatch: event source lookup failed", fieldProjectID, req.ProjectID, fieldError, err)
 		return nil, huma.Error503ServiceUnavailable("event source lookup unavailable")
 	}
 	if !source.Enabled {
@@ -528,7 +528,7 @@ func (s *Server) verifyEventSourceSignature(ctx context.Context, source *domain.
 		return "", internalError("signature verification failed", fmt.Errorf("event source %s: %w", source.ID, err))
 	}
 	if err := webhook.ValidateSignature(source.SignatureAlgorithm, string(secret), payload, sigHeader); err != nil {
-		slog.Warn("event source signature validation failed", "source_id", source.ID, "error", err)
+		slog.Warn("event source signature validation failed", "source_id", source.ID, fieldError, err)
 		return "", huma.Error401Unauthorized("signature validation failed")
 	}
 	return s.claimEventSourceSignatureReplay(ctx, source, sigHeader)
@@ -551,7 +551,7 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 	key := eventSourceSignatureReplayKey(source.ID, source.SignatureAlgorithm, sigHeader)
 	scope, err := store.NewProjectScope(source.ProjectID)
 	if err != nil {
-		slog.Error("event source has no project", "source_id", source.ID, "error", err)
+		slog.Error("event source has no project", "source_id", source.ID, fieldError, err)
 		return "", huma.Error503ServiceUnavailable("signature replay guard unavailable")
 	}
 	status, _, _, _, err := s.store.TryAcquireIdempotencyKey(
@@ -562,7 +562,7 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 		eventSourceSignatureReplayTTL,
 	)
 	if err != nil {
-		slog.Error("event source signature replay guard failed", "source_id", source.ID, "error", err)
+		slog.Error("event source signature replay guard failed", "source_id", source.ID, fieldError, err)
 		return "", huma.Error503ServiceUnavailable("signature replay guard unavailable")
 	}
 	if status != store.IdempotencyAcquired {
@@ -581,11 +581,11 @@ func (s *Server) releaseEventSourceSignatureReplay(ctx context.Context, projectI
 	}
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
-		slog.Warn("failed to release event source signature replay key", "project_id", projectID, "error", err)
+		slog.Warn("failed to release event source signature replay key", fieldProjectID, projectID, fieldError, err)
 		return
 	}
 	if _, err := s.store.DeleteIdempotencyKey(store.ContextWithoutTx(ctx), scope, key); err != nil {
-		slog.Warn("failed to release event source signature replay key", "project_id", projectID, "error", err)
+		slog.Warn("failed to release event source signature replay key", fieldProjectID, projectID, fieldError, err)
 	}
 }
 

@@ -47,9 +47,9 @@ func (s *Server) requireAdminScope(ctx context.Context, scope string) error {
 
 func newDLQAuditEvent(ctx context.Context, projectID, action, runID string, before, after any) (*domain.AuditEvent, error) {
 	details := map[string]any{
-		"run_id": runID,
-		"before": before,
-		"after":  after,
+		fieldRunID:  runID,
+		fieldBefore: before,
+		fieldAfter:  after,
 	}
 	raw, err := json.Marshal(details)
 	if err != nil {
@@ -58,7 +58,7 @@ func newDLQAuditEvent(ctx context.Context, projectID, action, runID string, befo
 	actorID := actorFromContext(ctx)
 	actorType, _ := ctx.Value(ctxActorTypeKey).(string)
 	if actorType == "" {
-		actorType = "api_key"
+		actorType = fieldAPIKey
 	}
 	markRequestAudited(ctx)
 	return &domain.AuditEvent{
@@ -185,7 +185,7 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 
 	actorType, _ := ctx.Value(ctxActorTypeKey).(string)
 	if actorType == "" {
-		actorType = "api_key"
+		actorType = fieldAPIKey
 	}
 	markRequestAudited(ctx)
 	// The audit row commits with the replay, or neither does.
@@ -200,7 +200,7 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 		if !errors.Is(err, store.ErrRunConflict) {
 			slog.Error("dlq replay failed",
 				"action", "dlq.replay",
-				"run_id", input.RunID,
+				fieldRunID, input.RunID,
 				"actor_id", actorID,
 				"err", err,
 			)
@@ -210,8 +210,8 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 
 	slog.Info("dlq replay",
 		"action", "dlq.replay",
-		"run_id", input.RunID,
-		"project_id", run.ProjectID,
+		fieldRunID, input.RunID,
+		fieldProjectID, run.ProjectID,
 		"actor_id", actorID,
 	)
 
@@ -249,7 +249,7 @@ func (s *Server) handleAdminPurgeDLQ(ctx context.Context, input *AdminDLQRunInpu
 		name:  "purge",
 		apply: APIStore.PurgeDLQRun,
 		snapshots: func(original *domain.JobRun) (map[string]any, map[string]any) {
-			return map[string]any{"status": string(original.Status), "job_id": original.JobID}, map[string]any{"deleted": true}
+			return map[string]any{fieldStatus: string(original.Status), fieldJobID: original.JobID}, map[string]any{fieldDeleted: true}
 		},
 	})
 }
@@ -299,8 +299,8 @@ func (s *Server) changeDLQRun(ctx context.Context, runID string, change dlqChang
 
 	slog.Info("dlq "+change.name,
 		"action", action,
-		"run_id", runID,
-		"project_id", original.ProjectID,
+		fieldRunID, runID,
+		fieldProjectID, original.ProjectID,
 		"actor_id", actorID,
 	)
 	out := &AdminDLQAckOutput{}

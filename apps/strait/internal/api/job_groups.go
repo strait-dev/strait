@@ -44,8 +44,8 @@ func (s *Server) handleCreateJobGroup(ctx context.Context, input *CreateJobGroup
 		return nil, internalError("failed to create job group", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupCreated, "job_group", group.ID, map[string]any{
-		"name": group.Name,
-		"slug": group.Slug,
+		fieldName: group.Name,
+		fieldSlug: group.Slug,
 	})
 	return &CreateJobGroupOutput{Body: group}, nil
 }
@@ -142,8 +142,8 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 		return nil, internalError("failed to update job group", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupUpdated, "job_group", group.ID, map[string]any{
-		"changes": req,
-		"name":    group.Name,
+		fieldChanges: req,
+		fieldName:    group.Name,
 	})
 	return &UpdateJobGroupOutput{Body: group}, nil
 }
@@ -177,8 +177,8 @@ func (s *Server) handleDeleteJobGroup(ctx context.Context, input *DeleteJobGroup
 		return nil, internalError("failed to delete job group", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupDeleted, "job_group", input.GroupID, map[string]any{
-		"name": group.Name,
-		"slug": group.Slug,
+		fieldName: group.Name,
+		fieldSlug: group.Slug,
 	})
 	return noBody[struct{}]()
 }
@@ -231,7 +231,7 @@ func (s *Server) handlePauseAllJobsByGroup(ctx context.Context, input *PauseAllJ
 	}); err != nil {
 		return nil, err
 	}
-	return &PauseAllJobsByGroupOutput{Body: map[string]string{"status": "paused"}}, nil
+	return &PauseAllJobsByGroupOutput{Body: map[string]string{fieldStatus: "paused"}}, nil
 }
 
 type ResumeAllJobsByGroupInput struct {
@@ -245,7 +245,7 @@ func (s *Server) handleResumeAllJobsByGroup(ctx context.Context, input *ResumeAl
 	}); err != nil {
 		return nil, err
 	}
-	return &ResumeAllJobsByGroupOutput{Body: map[string]string{"status": "resumed"}}, nil
+	return &ResumeAllJobsByGroupOutput{Body: map[string]string{fieldStatus: "resumed"}}, nil
 }
 
 // jobGroupSwitch is a pause or a resume of every job in a group: the store
@@ -281,7 +281,7 @@ func (s *Server) switchJobGroup(ctx context.Context, groupID string, to jobGroup
 		return internalError(to.failure, err)
 	}
 	s.emitAuditEvent(ctx, to.action, "job_group", groupID, map[string]any{
-		"name": group.Name,
+		fieldName: group.Name,
 	})
 	return nil
 }

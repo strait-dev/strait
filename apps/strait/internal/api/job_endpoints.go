@@ -97,7 +97,7 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 			"url", httputil.RedactURLForLog(input.Body.EndpointURL),
 			"err", err.Error(),
 			"actor", actorFromContext(ctx),
-			"project_id", projectIDFromContext(ctx),
+			fieldProjectID, projectIDFromContext(ctx),
 		)
 		return nil, huma.Error400BadRequest("endpoint_url failed validation")
 	}
@@ -107,7 +107,7 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 				"url", httputil.RedactURLForLog(input.Body.FallbackEndpointURL),
 				"err", err.Error(),
 				"actor", actorFromContext(ctx),
-				"project_id", projectIDFromContext(ctx),
+				fieldProjectID, projectIDFromContext(ctx),
 			)
 			return nil, huma.Error400BadRequest("fallback_endpoint_url failed validation")
 		}
@@ -126,7 +126,7 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
 	}
-	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "set_job_endpoint.project_match", "handleSetJobEndpoint", "job", job.ID)
+	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "set_job_endpoint.project_match", "handleSetJobEndpoint", fieldJob, job.ID)
 	if err := s.requireSecretsWriteForSecretBearingEndpointChange(ctx, job, input.Body.EndpointURL, input.Body.FallbackEndpointURL); err != nil {
 		return nil, err
 	}
@@ -162,14 +162,14 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 	}
 
 	slog.Info("job endpoint set",
-		"job_id", input.JobID,
+		fieldJobID, input.JobID,
 		"endpoint_url_host", urlHost(input.Body.EndpointURL),
 		"rotated_signing_secret", input.Body.RotateSigningSecret,
 		"actor", actorFromContext(ctx),
-		"project_id", projectIDFromContext(ctx),
+		fieldProjectID, projectIDFromContext(ctx),
 	)
-	s.emitAuditEvent(ctx, domain.AuditActionEndpointSet, "job", input.JobID, map[string]any{
-		"job_id":                 input.JobID,
+	s.emitAuditEvent(ctx, domain.AuditActionEndpointSet, fieldJob, input.JobID, map[string]any{
+		fieldJobID:               input.JobID,
 		"endpoint_url_host":      urlHost(input.Body.EndpointURL),
 		"rotated_signing_secret": input.Body.RotateSigningSecret,
 	})
@@ -233,7 +233,7 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
 		return nil, huma.Error404NotFound("job not found")
 	}
-	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "verify_job_endpoint.project_match", "handleVerifyJobEndpoint", "job", job.ID)
+	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "verify_job_endpoint.project_match", "handleVerifyJobEndpoint", fieldJob, job.ID)
 	if job.EndpointURL == "" {
 		return nil, huma.Error400BadRequest("job has no endpoint_url configured")
 	}
@@ -245,7 +245,7 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 	if err != nil {
 		return nil, huma.Error400BadRequest("failed to build request: " + err.Error())
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Content-Type", mediaTypeJSON)
 	httpReq.Header.Set("User-Agent", "Strait-Endpoint-Verify/1.0")
 	httpReq.Header.Set("X-Strait-Timestamp", ts)
 	if job.EndpointSigningSecret != "" {
@@ -292,17 +292,17 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 	}
 
 	slog.Info("job endpoint verify",
-		"job_id", input.JobID,
+		fieldJobID, input.JobID,
 		"endpoint_url_host", urlHost(job.EndpointURL),
-		"success", success,
+		fieldSuccess, success,
 		"status_code", statusCode,
 		"actor", actorFromContext(ctx),
-		"project_id", projectIDFromContext(ctx),
+		fieldProjectID, projectIDFromContext(ctx),
 	)
-	s.emitAuditEvent(ctx, domain.AuditActionEndpointVerified, "job", input.JobID, map[string]any{
-		"job_id":            input.JobID,
+	s.emitAuditEvent(ctx, domain.AuditActionEndpointVerified, fieldJob, input.JobID, map[string]any{
+		fieldJobID:          input.JobID,
 		"endpoint_url_host": urlHost(job.EndpointURL),
-		"success":           success,
+		fieldSuccess:        success,
 	})
 
 	result := VerifyJobEndpointResult{

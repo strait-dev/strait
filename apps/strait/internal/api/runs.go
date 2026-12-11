@@ -180,8 +180,8 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 
 	for attempt := 1; ; attempt++ {
 		err := s.moveRunForRequest(ctx, run, run.Status, domain.RunStateCanceled, map[string]any{
-			"finished_at": time.Now(),
-			"error":       reason,
+			fieldFinishedAt: time.Now(),
+			fieldError:      reason,
 		})
 		if err == nil {
 			break
@@ -203,7 +203,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		canceledRun.Status = domain.RunStateCanceled
 		canceledRun.Error = reason
 		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &canceledRun); cbErr != nil {
-			slog.Error("workflow callback failed", "error", cbErr)
+			slog.Error("workflow callback failed", fieldError, cbErr)
 		}
 	}
 
@@ -222,10 +222,10 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunCancelled, "run", run.ID, map[string]any{
-		"job_id":            run.JobID,
-		"previous_status":   string(run.Status),
+		fieldJobID:          run.JobID,
+		fieldPreviousStatus: string(run.Status),
 		"children_canceled": canceledCount,
-		"reason":            reason,
+		fieldReason:         reason,
 	})
 
 	return &CancelRunOutput{Body: updatedRun}, nil
@@ -271,9 +271,9 @@ func (s *Server) handleGetRunDependencyStatus(ctx context.Context, input *GetRun
 	}
 
 	return &GetRunDependencyStatusOutput{Body: map[string]any{
-		"run_id":                 run.ID,
-		"job_id":                 run.JobID,
-		"status":                 string(run.Status),
+		fieldRunID:               run.ID,
+		fieldJobID:               run.JobID,
+		fieldStatus:              string(run.Status),
 		"dependencies":           deps,
 		"dependencies_satisfied": satisfied,
 	}}, nil
@@ -339,10 +339,10 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunReplayed, "run", replayRun.ID, map[string]any{
-		"original_run_id": input.RunID,
-		"job_id":          originalRun.JobID,
-		"from_checkpoint": input.FromCheckpoint,
-		"debug_mode":      replayRun.DebugMode,
+		fieldOriginalRunID: input.RunID,
+		fieldJobID:         originalRun.JobID,
+		"from_checkpoint":  input.FromCheckpoint,
+		"debug_mode":       replayRun.DebugMode,
 	})
 
 	return &ReplayRunOutput{Body: replayRun}, nil
@@ -415,8 +415,8 @@ func (s *Server) handleReplayDeadLetterRun(ctx context.Context, input *ReplayDea
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunReplayedDeadletter, "run", replayRun.ID, map[string]any{
-		"original_run_id": input.RunID,
-		"job_id":          original.JobID,
+		fieldOriginalRunID: input.RunID,
+		fieldJobID:         original.JobID,
 	})
 
 	return &ReplayDeadLetterRunOutput{Body: replayRun}, nil
@@ -518,7 +518,7 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 			var err error
 			replays[i], err = s.bulkReplayDeadLetterRun(itemCtx, runIDs[i])
 			return err
-		}, "run_id", runIDs[i])
+		}, fieldRunID, runIDs[i])
 	}
 
 	runs := make([]domain.JobRun, 0, len(runIDs))
@@ -545,12 +545,12 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkReplayedDeadletter, "run", "", map[string]any{
-		"count":      len(runs),
-		"project_id": projectIDFromContext(ctx),
-		"run_ids":    req.RunIDs,
+		fieldCount:     len(runs),
+		fieldProjectID: projectIDFromContext(ctx),
+		fieldRunIDs:    req.RunIDs,
 	})
 
-	return &BulkReplayDeadLetterRunsOutput{Body: map[string]any{"replayed": runs, "count": len(runs), "skipped": skipped}}, nil
+	return &BulkReplayDeadLetterRunsOutput{Body: map[string]any{fieldReplayed: runs, fieldCount: len(runs), wordSkipped: skipped}}, nil
 }
 
 // lockDeadLetterRuns locks the runs of a bulk replay before the first is
@@ -704,10 +704,10 @@ func (s *Server) handleSetDebugMode(ctx context.Context, input *SetDebugModeInpu
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunDebugModeSet, "run", input.RunID, map[string]any{
-		"enabled": input.Body.DebugMode,
+		fieldEnabled: input.Body.DebugMode,
 	})
 
-	return &SetDebugModeOutput{Body: map[string]string{"status": "ok"}}, nil
+	return &SetDebugModeOutput{Body: map[string]string{fieldStatus: "ok"}}, nil
 }
 
 // ListRunLineageInput is the typed input for listing run lineage.
@@ -774,7 +774,7 @@ func (s *Server) handleResetIdempotencyKey(ctx context.Context, input *ResetIdem
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunIdempotencyKeyReset, "run", input.RunID, nil)
 
-	return &ResetIdempotencyKeyOutput{Body: map[string]string{"status": "reset", "run_id": input.RunID}}, nil
+	return &ResetIdempotencyKeyOutput{Body: map[string]string{fieldStatus: "reset", fieldRunID: input.RunID}}, nil
 }
 
 // RescheduleRunRequest is the request body for rescheduling a run.
@@ -825,7 +825,7 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunRescheduled, "run", input.RunID, map[string]any{
-		"job_id":           run.JobID,
+		fieldJobID:         run.JobID,
 		"new_scheduled_at": req.ScheduledAt,
 		"payload_changed":  len(req.Payload) > 0,
 	})
@@ -870,27 +870,27 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 			var err error
 			replayRun, err = s.bulkReplayRun(itemCtx, runID)
 			return err
-		}, "run_id", runID)
+		}, fieldRunID, runID)
 		switch {
 		case failure == nil:
-			results = append(results, replayResult{OriginalRunID: runID, NewRunID: replayRun.ID, Status: "replayed"}) //nolint:nilaway // a nil failure means bulkReplayRun returned a run
+			results = append(results, replayResult{OriginalRunID: runID, NewRunID: replayRun.ID, Status: fieldReplayed}) //nolint:nilaway // a nil failure means bulkReplayRun returned a run
 			replayed++
 		case errors.Is(failure.err, errRunNotReplayable):
-			results = append(results, replayResult{OriginalRunID: runID, Status: "skipped", Error: failure.message})
+			results = append(results, replayResult{OriginalRunID: runID, Status: wordSkipped, Error: failure.message})
 		case errors.Is(failure.err, errReplayJobMissing), errors.Is(failure.err, errReplayJobDisabled):
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: "job not found or disabled"})
+			results = append(results, replayResult{OriginalRunID: runID, Status: wordFailed, Error: "job not found or disabled"})
 		default:
-			results = append(results, replayResult{OriginalRunID: runID, Status: "failed", Error: failure.message})
+			results = append(results, replayResult{OriginalRunID: runID, Status: wordFailed, Error: failure.message})
 		}
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkReplayed, "run", "", map[string]any{
-		"count":   replayed,
-		"total":   len(req.RunIDs),
-		"run_ids": req.RunIDs,
+		fieldCount:  replayed,
+		fieldTotal:  len(req.RunIDs),
+		fieldRunIDs: req.RunIDs,
 	})
 
-	return &BulkReplayRunsOutput{Body: map[string]any{"results": results, "total": len(req.RunIDs), "replayed": replayed}}, nil
+	return &BulkReplayRunsOutput{Body: map[string]any{fieldResults: results, fieldTotal: len(req.RunIDs), fieldReplayed: replayed}}, nil
 }
 
 // bulkReplayRun creates the replay of one run of a bulk replay.
@@ -936,7 +936,7 @@ func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*Pau
 	}
 
 	if err := s.moveRunForRequest(ctx, run, domain.RunStateRunning, domain.RunStatePaused, map[string]any{
-		"metadata": map[string]string{},
+		fieldMetadata: map[string]string{},
 	}); err != nil {
 		return nil, huma.Error409Conflict("failed to pause run")
 	}
@@ -947,7 +947,7 @@ func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*Pau
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunPaused, "run", run.ID, map[string]any{
-		"job_id": run.JobID,
+		fieldJobID: run.JobID,
 	})
 
 	return &PauseRunOutput{Body: updatedRun}, nil
@@ -977,9 +977,9 @@ func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*R
 	}
 
 	if err := s.moveRunForRequest(ctx, run, domain.RunStatePaused, domain.RunStateQueued, map[string]any{
-		"started_at":  nil,
-		"finished_at": nil,
-		"metadata":    map[string]string{},
+		fieldStartedAt:  nil,
+		fieldFinishedAt: nil,
+		fieldMetadata:   map[string]string{},
 	}); err != nil {
 		return nil, huma.Error409Conflict("failed to resume run")
 	}
@@ -990,7 +990,7 @@ func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*R
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunResumed, "run", run.ID, map[string]any{
-		"job_id": run.JobID,
+		fieldJobID: run.JobID,
 	})
 
 	return &ResumeRunOutput{Body: updatedRun}, nil
@@ -1023,9 +1023,9 @@ func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (
 	}
 
 	if err := s.moveRunForRequest(ctx, run, run.Status, domain.RunStateQueued, map[string]any{
-		"started_at":  nil,
-		"finished_at": nil,
-		"metadata":    map[string]string{},
+		fieldStartedAt:  nil,
+		fieldFinishedAt: nil,
+		fieldMetadata:   map[string]string{},
 	}); err != nil {
 		return nil, huma.Error409Conflict("failed to restart run")
 	}
@@ -1036,7 +1036,7 @@ func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunRestarted, "run", run.ID, map[string]any{
-		"job_id": run.JobID,
+		fieldJobID: run.JobID,
 	})
 
 	return &RestartRunOutput{Body: updatedRun}, nil

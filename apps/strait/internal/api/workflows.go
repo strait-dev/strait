@@ -222,12 +222,12 @@ func (s *Server) handleCreateWorkflow(ctx context.Context, input *CreateWorkflow
 		return nil, internalError("failed to create workflow", err)
 	}
 
-	s.emitAuditEvent(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionWorkflowCreated, "workflow", wf.ID, map[string]any{
-		"name":       wf.Name,
-		"slug":       wf.Slug,
-		"step_count": len(steps),
-		"enabled":    wf.Enabled,
-		"cron":       wf.Cron,
+	s.emitAuditEvent(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionWorkflowCreated, fieldWorkflow, wf.ID, map[string]any{
+		fieldName:      wf.Name,
+		fieldSlug:      wf.Slug,
+		fieldStepCount: len(steps),
+		fieldEnabled:   wf.Enabled,
+		"cron":         wf.Cron,
 	})
 
 	return &CreateWorkflowOutput{Body: workflowResponse{Workflow: wf, Steps: steps}}, nil
@@ -605,32 +605,32 @@ func (s *Server) emitWorkflowUpdatedAudit(
 	if state.previousVersionID != "" && state.previousVersion >= 1 {
 		count, countErr := s.store.CountActiveWorkflowRunsByVersion(ctx, wf.ID, state.previousVersionID)
 		if countErr != nil {
-			slog.Warn("failed to count active runs on previous version", "workflow_id", wf.ID, "version_id", state.previousVersionID, "error", countErr)
+			slog.Warn("failed to count active runs on previous version", fieldWorkflowID, wf.ID, "version_id", state.previousVersionID, fieldError, countErr)
 		}
 		if countErr == nil && count > 0 {
 			resp.ActiveRunsOnPreviousVersion = &count
 			resp.PreviousVersionID = state.previousVersionID
 		}
 		if req.BreakingChange != nil && *req.BreakingChange && countErr == nil && count > 0 {
-			s.emitAuditEvent(ctx, domain.AuditActionWorkflowUpdatedBreaking, "workflow", wf.ID, map[string]any{
+			s.emitAuditEvent(ctx, domain.AuditActionWorkflowUpdatedBreaking, fieldWorkflow, wf.ID, map[string]any{
 				"previous_version_id":             state.previousVersionID,
 				"active_runs_on_previous_version": count,
-				"new_version":                     wf.Version,
+				fieldNewVersion:                   wf.Version,
 			})
 		} else {
-			s.emitAuditEvent(ctx, domain.AuditActionWorkflowUpdated, "workflow", wf.ID, map[string]any{
-				"changes":             req,
-				"name":                wf.Name,
+			s.emitAuditEvent(ctx, domain.AuditActionWorkflowUpdated, fieldWorkflow, wf.ID, map[string]any{
+				fieldChanges:          req,
+				fieldName:             wf.Name,
 				"previous_version_id": state.previousVersionID,
-				"new_version":         wf.Version,
+				fieldNewVersion:       wf.Version,
 			})
 		}
 		return
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowUpdated, "workflow", wf.ID, map[string]any{
-		"changes":     req,
-		"name":        wf.Name,
-		"new_version": wf.Version,
+	s.emitAuditEvent(ctx, domain.AuditActionWorkflowUpdated, fieldWorkflow, wf.ID, map[string]any{
+		fieldChanges:    req,
+		fieldName:       wf.Name,
+		fieldNewVersion: wf.Version,
 	})
 }
 
@@ -669,9 +669,9 @@ func (s *Server) handleDeleteWorkflow(ctx context.Context, input *DeleteWorkflow
 		return nil, internalError("failed to delete workflow", err)
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowDeleted, "workflow", input.WorkflowID, map[string]any{
-		"name": wf.Name,
-		"slug": wf.Slug,
+	s.emitAuditEvent(ctx, domain.AuditActionWorkflowDeleted, fieldWorkflow, input.WorkflowID, map[string]any{
+		fieldName: wf.Name,
+		fieldSlug: wf.Slug,
 	})
 
 	return noBody[struct{}]()
@@ -706,7 +706,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
 	}
-	if err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), "workflow", workflowID); err != nil {
+	if err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), fieldWorkflow, workflowID); err != nil {
 		return nil, startEnvironmentError(err, "workflow not found")
 	}
 
@@ -767,10 +767,10 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 		}
 	}
 
-	s.emitAuditEventAsync(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionWorkflowTriggered, "workflow", workflowID, map[string]any{
-		"run_id":       run.ID,
-		"triggered_by": triggeredBy,
-		"tag_keys":     tagKeys(req.Tags),
+	s.emitAuditEventAsync(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionWorkflowTriggered, fieldWorkflow, workflowID, map[string]any{
+		fieldRunID:       run.ID,
+		fieldTriggeredBy: triggeredBy,
+		fieldTagKeys:     tagKeys(req.Tags),
 	})
 
 	return &TriggerWorkflowOutput{Body: run}, nil
@@ -832,11 +832,11 @@ func (s *Server) handleDryRunWorkflow(ctx context.Context, input *DryRunWorkflow
 
 // validDryRun records a dry run that passed and answers it.
 func (s *Server) validDryRun(ctx context.Context, workflowID, mode string, stepCount int) *DryRunWorkflowOutput {
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowDryRun, "workflow", workflowID, map[string]any{
-		"step_count": stepCount,
-		"mode":       mode,
+	s.emitAuditEvent(ctx, domain.AuditActionWorkflowDryRun, fieldWorkflow, workflowID, map[string]any{
+		fieldStepCount: stepCount,
+		"mode":         mode,
 	})
-	return &DryRunWorkflowOutput{Body: map[string]any{"valid": true, "step_count": stepCount}}
+	return &DryRunWorkflowOutput{Body: map[string]any{"valid": true, fieldStepCount: stepCount}}
 }
 
 // workflowStepEdges is what the DAG check reads of requested steps.
@@ -895,16 +895,16 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowPlanRequested, "workflow", workflowID, map[string]any{
-		"step_count":       len(steps),
+	s.emitAuditEvent(ctx, domain.AuditActionWorkflowPlanRequested, fieldWorkflow, workflowID, map[string]any{
+		fieldStepCount:     len(steps),
 		"override_count":   len(req.StepOverrides),
 		"workflow_version": wf.Version,
 	})
 
 	return &WorkflowPlanOutput{Body: map[string]any{
-		"workflow_id":       workflowID,
+		fieldWorkflowID:     workflowID,
 		"workflow_version":  wf.Version,
-		"step_count":        len(steps),
+		fieldStepCount:      len(steps),
 		"roots":             workflow.Roots(steps),
 		"topological_order": workflow.PlanOrder(steps),
 	}}, nil
@@ -1086,11 +1086,11 @@ func (s *Server) handleCloneWorkflow(ctx context.Context, input *CloneWorkflowIn
 		return nil, internalError("failed to clone workflow", err)
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowCloned, "workflow", newWf.ID, map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionWorkflowCloned, fieldWorkflow, newWf.ID, map[string]any{
 		"source_workflow_id": sourceID,
 		"new_name":           newWf.Name,
 		"new_slug":           newWf.Slug,
-		"step_count":         len(newSteps),
+		fieldStepCount:       len(newSteps),
 	})
 
 	return &CloneWorkflowOutput{Body: workflowResponse{Workflow: newWf, Steps: newSteps}}, nil

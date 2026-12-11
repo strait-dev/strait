@@ -99,7 +99,7 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 	}
 	if req.RotationWebhookURL != "" {
 		if err := s.outboundGuard().ValidateHTTPS(ctx, req.RotationWebhookURL); err != nil {
-			slog.Warn("rotation webhook URL rejected", "url", httputil.RedactURLForLog(req.RotationWebhookURL), "error", err)
+			slog.Warn("rotation webhook URL rejected", "url", httputil.RedactURLForLog(req.RotationWebhookURL), fieldError, err)
 			return nil, huma.Error400BadRequest("invalid rotation_webhook_url")
 		}
 	}
@@ -156,12 +156,12 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 		return nil, internalError("failed to create api key", err)
 	}
 	s.apiKeyCache.Set(ctx, key)
-	s.emitAuditEvent(auditContextWithProject(ctx, key.ProjectID), domain.AuditActionAPIKeyCreated, "api_key", key.ID, map[string]any{
-		"name":                      key.Name,
+	s.emitAuditEvent(auditContextWithProject(ctx, key.ProjectID), domain.AuditActionAPIKeyCreated, fieldAPIKey, key.ID, map[string]any{
+		fieldName:                   key.Name,
 		"key_prefix":                key.KeyPrefix,
-		"scopes":                    key.Scopes,
-		"expires_at":                key.ExpiresAt,
-		"environment_id":            key.EnvironmentID,
+		fieldScopes:                 key.Scopes,
+		fieldExpiresAt:              key.ExpiresAt,
+		fieldEnvironmentID:          key.EnvironmentID,
 		"rotation_interval_days":    req.RotationIntervalDays,
 		"rotation_webhook_url_host": urlHost(key.RotationWebhookURL),
 	})
@@ -199,7 +199,7 @@ func (s *Server) apiKeyExpiryFromProjectPolicy(ctx context.Context, projectID st
 	}
 	if requested == nil && maxLifetimeDays > 0 {
 		slog.Info("api key expiry auto-capped by project max_key_lifetime_days",
-			"project_id", projectID, "max_days", min(maxLifetimeDays, maxAPIKeyDurationDays))
+			fieldProjectID, projectID, "max_days", min(maxLifetimeDays, maxAPIKeyDurationDays))
 	}
 	return expiresAt, nil
 }
@@ -222,9 +222,9 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 	}
 	defer restoreRLS()
 	keys = filterAPIKeysForEnvironment(ctx, keys)
-	s.emitAuditEvent(ctx, domain.AuditActionAPIKeyListRead, "api_key", "", map[string]any{
-		"count":  len(keys),
-		"org_id": input.OrgID,
+	s.emitAuditEvent(ctx, domain.AuditActionAPIKeyListRead, fieldAPIKey, "", map[string]any{
+		fieldCount: len(keys),
+		fieldOrgID: input.OrgID,
 	})
 	return &ListAPIKeysOutput{Body: paginatedResult(keys, limit, func(k domain.APIKey) string { return rowCursor(k.CreatedAt, k.ID) })}, nil
 }
@@ -376,8 +376,8 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 		}
 		revoked, getErr := s.store.GetAPIKeyByID(ctx, scope, input.KeyID)
 		cacheVersion = apiKeyCacheVersionAfterMutation(key.CacheVersion, revoked, getErr)
-		slog.Info("api key revoked", "key_id", input.KeyID, "actor", actorFromContext(ctx), "project_id", projectIDFromContext(ctx))
-		s.emitAuditEvent(ctx, domain.AuditActionAPIKeyRevoked, "api_key", input.KeyID, nil)
+		slog.Info("api key revoked", "key_id", input.KeyID, "actor", actorFromContext(ctx), fieldProjectID, projectIDFromContext(ctx))
+		s.emitAuditEvent(ctx, domain.AuditActionAPIKeyRevoked, fieldAPIKey, input.KeyID, nil)
 	}
 	// A revoked key must stop authenticating everywhere, so the cached entry has
 	// to be cleared before success is reported. A retry of an already revoked
@@ -385,7 +385,7 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 	if err := s.apiKeyCache.InvalidateWithVersion(ctx, key.KeyHash, cacheVersion); err != nil {
 		slog.Error("api key revoke: cache entry not cleared",
 			"key_id", input.KeyID,
-			"error", err,
+			fieldError, err,
 		)
 		return nil, huma.Error503ServiceUnavailable("api key revoked but its cached entry could not be cleared; retry the request")
 	}
@@ -397,7 +397,7 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 		if pubErr := s.pubsub.Publish(ctx, revokeChannel, []byte(input.KeyID)); pubErr != nil {
 			slog.Error("api key revoke: broadcast publish failed",
 				"key_id", input.KeyID,
-				"error", pubErr,
+				fieldError, pubErr,
 			)
 			if s.config != nil && s.config.GRPCEnabled {
 				return nil, huma.Error503ServiceUnavailable("api key revoked but active worker stream broadcast failed")
@@ -405,7 +405,7 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 		}
 	}
 
-	return &RevokeAPIKeyOutput{Body: map[string]string{"status": "revoked"}}, nil
+	return &RevokeAPIKeyOutput{Body: map[string]string{fieldStatus: "revoked"}}, nil
 }
 
 type RotateAPIKeyInput struct {
@@ -508,7 +508,7 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 		// entry lasts at most the cache TTL.
 		slog.Error("api key rotate: old key cache entry not cleared",
 			"key_id", oldKey.ID,
-			"error", err,
+			fieldError, err,
 		)
 	}
 	if s.pubsub != nil && oldKey.ID != "" {
@@ -516,7 +516,7 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 		if pubErr := s.pubsub.Publish(ctx, expireChannel, []byte(graceExpiresAt.UTC().Format(time.RFC3339Nano))); pubErr != nil {
 			slog.Error("api key rotation expiry broadcast failed",
 				"key_id", oldKey.ID,
-				"error", pubErr,
+				fieldError, pubErr,
 			)
 			if s.config != nil && s.config.GRPCEnabled {
 				return nil, huma.Error503ServiceUnavailable("api key rotated but active worker stream expiry broadcast failed")
@@ -525,22 +525,22 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 	}
 	auditDetails := map[string]any{
 		"new_key_id":          newKey.ID,
-		"grace_expires_at":    graceExpiresAt,
+		fieldGraceExpiresAt:   graceExpiresAt,
 		"grace_period_minute": req.GracePeriodMinutes,
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionAPIKeyRotated, "api_key", input.KeyID, auditDetails)
+	s.emitAuditEvent(ctx, domain.AuditActionAPIKeyRotated, fieldAPIKey, input.KeyID, auditDetails)
 
 	body := map[string]any{
-		"old_key_id":       oldKey.ID,
-		"new_key_id":       newKey.ID,
-		"project_id":       newKey.ProjectID,
-		"name":             newKey.Name,
-		"key":              rawKey,
-		"key_prefix":       newKey.KeyPrefix,
-		"scopes":           newKey.Scopes,
-		"expires_at":       newKey.ExpiresAt,
-		"created_at":       newKey.CreatedAt,
-		"grace_expires_at": graceExpiresAt,
+		"old_key_id":        oldKey.ID,
+		"new_key_id":        newKey.ID,
+		fieldProjectID:      newKey.ProjectID,
+		fieldName:           newKey.Name,
+		fieldKey:            rawKey,
+		"key_prefix":        newKey.KeyPrefix,
+		fieldScopes:         newKey.Scopes,
+		fieldExpiresAt:      newKey.ExpiresAt,
+		fieldCreatedAt:      newKey.CreatedAt,
+		fieldGraceExpiresAt: graceExpiresAt,
 	}
 	return &RotateAPIKeyOutput{Body: body}, nil
 }
@@ -572,7 +572,7 @@ func (s *Server) requireOrgAPIKeyListAccess(ctx context.Context, orgID string) e
 func (s *Server) requireAPIKeyList(next http.Handler) http.Handler {
 	withPermission := s.requirePermission(domain.ScopeAPIKeysManage)(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		orgID := r.URL.Query().Get("org_id")
+		orgID := r.URL.Query().Get(fieldOrgID)
 		if orgID == "" || accessActor(r.Context()).Kind != access.KindUser {
 			withPermission.ServeHTTP(w, r)
 			return
@@ -604,7 +604,7 @@ func (s *Server) useOrgWideAPIKeyListContext(ctx context.Context) (context.Conte
 	return ctx, func() {
 		if projectID != "" {
 			if err := setter.SetProjectContext(ctx, projectID); err != nil {
-				slog.Warn("failed to restore project RLS context after org api key list", "project_id", projectID, "error", err)
+				slog.Warn("failed to restore project RLS context after org api key list", fieldProjectID, projectID, fieldError, err)
 			}
 		}
 	}, nil

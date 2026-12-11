@@ -39,13 +39,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "request-device-code", Method: http.MethodPost, Path: "/v1/cli/auth/device-code",
 		Summary: "Request a device authorization code", Description: "Initiates the device authorization flow by generating a device code and user code.",
-		Tags: []string{"CLI Auth"}, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagCLIAuth}, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleDeviceCode)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "poll-device-token", Method: http.MethodPost, Path: "/v1/cli/auth/token",
 		Summary: "Poll for device token", Description: "Polls for the authorization token after the user approves the device code.",
-		Tags: []string{"CLI Auth"}, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagCLIAuth}, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleDeviceToken)
 
 	// -- Organizations --
@@ -83,74 +83,74 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-secret", Method: http.MethodPost, Path: "/v1/secrets",
 		Summary: "Create a secret", Description: "Creates a new encrypted secret for use in job payloads. Without a job_id it is an environment variable, which needs jobs:write as well as secrets:write.",
-		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500, 503},
+		Tags: []string{tagSecrets}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500, 503},
 	}, s.handleCreateSecret)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-secrets", Method: http.MethodGet, Path: "/v1/secrets",
 		Summary: "List secrets", Description: "Returns all secrets in the current project. Values are redacted.",
-		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagSecrets}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListSecrets)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-secret", Method: http.MethodGet, Path: "/v1/secrets/{secretID}",
+		ID: "get-secret", Method: http.MethodGet, Path: routeSecretsSecretID,
 		Summary: "Get a secret", Description: "Returns metadata for a single secret. The encrypted and decrypted values are never included.",
-		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagSecrets}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetSecret)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "delete-secret", Method: http.MethodDelete, Path: "/v1/secrets/{secretID}",
+		ID: "delete-secret", Method: http.MethodDelete, Path: routeSecretsSecretID,
 		Summary: "Delete a secret", Description: "Permanently deletes a secret. An environment variable needs jobs:write as well as secrets:write.",
-		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+		Tags: []string{tagSecrets}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleDeleteSecret)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-secret", Method: http.MethodPatch, Path: "/v1/secrets/{secretID}",
+		ID: "update-secret", Method: http.MethodPatch, Path: routeSecretsSecretID,
 		Summary: "Replace a secret value", Description: "Seals a new value for an existing secret. The value is never returned. An environment variable needs jobs:write as well as secrets:write.",
-		Tags: []string{"Secrets"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500, 503},
+		Tags: []string{tagSecrets}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500, 503},
 	}, s.handleUpdateSecret)
 
 	// -- Usage cost, budgets, and anomalies --
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-usage-history", Method: http.MethodGet, Path: "/v1/usage/history",
 		Summary: "Get usage history", Description: "Returns the daily run cost for an organization over a date range. reported_cost_microusd is what runs reported they spent themselves, kept apart from the run cost. It needs an organization key that is not bound to an environment, or the management secret.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetUsageHistory)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-project-costs", Method: http.MethodGet, Path: "/v1/usage/projects",
 		Summary: "Get project costs", Description: "Returns the run cost of each project in an organization over a date range. reported_cost_microusd is what runs reported they spent themselves, kept apart from the run cost. It needs an organization key that is not bound to an environment, or the management secret.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetProjectCosts)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-anomaly-alerts", Method: http.MethodGet, Path: "/v1/usage/anomalies",
 		Summary: "Get anomaly alerts", Description: "Returns cost spike alerts for an organization based on its configured thresholds. An alert of kind spend is about the run cost; one of kind reported_cost is about what runs reported they spent themselves. The two are judged separately and can both be present. It needs an organization key that is not bound to an environment, or the management secret.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetAnomalyAlerts)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "export-usage", Method: http.MethodGet, Path: "/v1/usage/export",
 		Summary: "Export usage data", Description: "Exports the daily run cost of an organization as CSV with the columns date, project, runs, orchestration_cost_usd, total_usd, and reported_cost_usd. reported_cost_usd is what runs reported they spent themselves and is not part of total_usd. It needs an organization key that is not bound to an environment, or the management secret.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 413, 500, 501},
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: []int{400, 401, 403, 413, 500, 501},
 	}, s.handleExportUsage)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-usage-meters", Method: http.MethodGet, Path: "/v1/usage/meters",
 		Summary: "Get usage meters", Description: "Returns a project's meter totals and daily amounts over a UTC date range, and where it stands against its configured limits.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501, 503},
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501, 503},
 	}, s.handleGetUsageMeters)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-project-budget", Method: http.MethodGet, Path: "/v1/project-budget",
 		Summary: "Get project budget", Description: "Returns the project's monthly cost budget and this month's spend. The month begins in the project's timezone. monthly_budget_microusd is -1 when there is no budget. budget_action is reject, notify, or hold. Breaking change: a budget stored as block now reads back as reject.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetProjectBudget)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-project-budget", Method: http.MethodPut, Path: "/v1/project-budget",
 		Summary: "Update project budget", Description: "Sets or removes the project's monthly cost budget. The action is block, hold, or warn; reject and notify are accepted as block and warn. Breaking changes: only a budget_microusd of -1 removes the budget, and any other negative value is rejected with 400; a budget_microusd of 0 allows nothing, so with reject it refuses every run; block reads back as reject.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleUpdateProjectBudget)
 
 	registerCostBudgetOps(api, s)
@@ -158,13 +158,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-anomaly-config", Method: http.MethodGet, Path: "/v1/anomaly-config",
 		Summary: "Get anomaly detection config", Description: "Returns the cost spike thresholds of an organization and the smallest daily amount that can raise an alert. It needs an organization key that is not bound to an environment, or the management secret.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501},
 	}, s.handleGetAnomalyConfig)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-anomaly-config", Method: http.MethodPut, Path: "/v1/anomaly-config",
 		Summary: "Update anomaly detection config", Description: "Sets the cost spike thresholds of an organization and, optionally, the smallest daily amount that can raise an alert. It needs an organization key that is not bound to an environment, or the management secret. An X-Project-Id sent with the management secret must name a project of the organization.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 501},
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 501},
 	}, s.handleUpdateAnomalyConfig)
 
 	// -- Projects --
@@ -220,127 +220,127 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-job", Method: http.MethodPost, Path: "/v1/jobs",
 		Summary: "Create a job", Description: "Creates a new job with the specified endpoint and configuration.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleCreateJob)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-jobs", Method: http.MethodGet, Path: "/v1/jobs",
 		Summary: "List jobs", Description: "Returns a paginated list of jobs in the current project.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListJobs)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "batch-create-jobs", Method: http.MethodPost, Path: "/v1/jobs/batch",
 		Summary: "Batch create jobs", Description: "Creates multiple jobs in a single request.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleBatchCreateJobs)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "batch-enable-jobs", Method: http.MethodPost, Path: "/v1/jobs/batch-enable",
 		Summary: "Batch enable jobs", Description: "Enables multiple jobs in a single request.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleBatchEnableJobs)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "batch-disable-jobs", Method: http.MethodPost, Path: "/v1/jobs/batch-disable",
 		Summary: "Batch disable jobs", Description: "Disables multiple jobs in a single request.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleBatchDisableJobs)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-job", Method: http.MethodGet, Path: "/v1/jobs/{jobID}",
+		ID: "get-job", Method: http.MethodGet, Path: routeJobsJobID,
 		Summary: "Get a job", Description: "Returns details of a specific job.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetJob)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-job", Method: http.MethodPatch, Path: "/v1/jobs/{jobID}",
+		ID: "update-job", Method: http.MethodPatch, Path: routeJobsJobID,
 		Summary: "Update a job", Description: "Updates an existing job's configuration.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleUpdateJob)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "delete-job", Method: http.MethodDelete, Path: "/v1/jobs/{jobID}",
+		ID: "delete-job", Method: http.MethodDelete, Path: routeJobsJobID,
 		Summary: "Delete a job", Description: "Permanently deletes a job and all its associated data.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleDeleteJob)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "trigger-job", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/trigger",
 		Summary: "Trigger a job", Description: "Triggers immediate execution of a job.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleTriggerJob)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-trigger-job", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/trigger/bulk",
 		Summary: "Bulk trigger a job", Description: "Triggers multiple executions of a job with different payloads.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleBulkTriggerJob)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-job-dependency", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/dependencies",
 		Summary: "Create a job dependency", Description: "Creates a dependency relationship between two jobs.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleCreateJobDependency)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-job-dependencies", Method: http.MethodGet, Path: "/v1/jobs/{jobID}/dependencies",
 		Summary: "List job dependencies", Description: "Returns all dependencies for a specific job.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListJobDependencies)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-job-dependency", Method: http.MethodDelete, Path: "/v1/jobs/{jobID}/dependencies/{depID}",
 		Summary: "Delete a job dependency", Description: "Removes a dependency relationship between two jobs.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleDeleteJobDependency)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-job-versions", Method: http.MethodGet, Path: "/v1/jobs/{jobID}/versions",
 		Summary: "List job versions", Description: "Returns all versions of a job definition showing configuration history.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListJobVersions)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-job-version", Method: http.MethodGet, Path: "/v1/jobs/{jobID}/versions/{versionID}",
 		Summary: "Get a job version", Description: "Returns details of a specific job version.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetJobVersion)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "clone-job", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/clone",
 		Summary: "Clone a job", Description: "Creates a copy of an existing job with a new name.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleCloneJob)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-job-health", Method: http.MethodGet, Path: "/v1/jobs/{jobID}/health",
 		Summary: "Get job health", Description: "Returns health metrics for a job including success rate and latency.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetJobHealth)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "pause-job", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/pause",
 		Summary: "Pause a job", Description: "Pauses a job, preventing new runs from being dequeued while preserving queue state.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handlePauseJob)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "resume-job", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/resume",
 		Summary: "Resume a job", Description: "Resumes a paused job, allowing queued runs to be dequeued immediately.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleResumeJob)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "set-job-endpoint", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/endpoint",
 		Summary: "Set job endpoint", Description: "Sets the HTTP endpoint URL for a job and generates a fresh HMAC signing secret. SSRF-safe: private/loopback addresses are rejected at registration time.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleSetJobEndpoint)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "verify-job-endpoint", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/endpoint/verify",
 		Summary: "Verify job endpoint", Description: "Sends a signed HMAC test ping to the job's configured endpoint URL and returns the outcome.",
-		Tags: []string{"Jobs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 429, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 429, 500},
 	}, s.handleVerifyJobEndpoint)
 
 	// -- Job Groups --
@@ -357,19 +357,19 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleListJobGroups)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-job-group", Method: http.MethodGet, Path: "/v1/job-groups/{groupID}",
+		ID: "get-job-group", Method: http.MethodGet, Path: routeJobGroupsGroupID,
 		Summary: "Get a job group", Description: "Returns details of a specific job group.",
 		Tags: []string{tagJobGroups}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetJobGroup)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-job-group", Method: http.MethodPatch, Path: "/v1/job-groups/{groupID}",
+		ID: "update-job-group", Method: http.MethodPatch, Path: routeJobGroupsGroupID,
 		Summary: "Update a job group", Description: "Updates an existing job group's name or configuration.",
 		Tags: []string{tagJobGroups}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleUpdateJobGroup)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "delete-job-group", Method: http.MethodDelete, Path: "/v1/job-groups/{groupID}",
+		ID: "delete-job-group", Method: http.MethodDelete, Path: routeJobGroupsGroupID,
 		Summary: "Delete a job group", Description: "Permanently deletes a job group. Jobs in the group are not deleted.",
 		Tags: []string{tagJobGroups}, Security: bearerSecurity, Errors: []int{401, 404, 500},
 	}, s.handleDeleteJobGroup)
@@ -412,19 +412,19 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleListEnvironments)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-environment", Method: http.MethodGet, Path: "/v1/environments/{envID}",
+		ID: "get-environment", Method: http.MethodGet, Path: routeEnvironmentsEnvID,
 		Summary: "Get an environment", Description: "Returns details of a specific environment.",
 		Tags: []string{tagEnvironments}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetEnvironment)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-environment", Method: http.MethodPatch, Path: "/v1/environments/{envID}",
+		ID: "update-environment", Method: http.MethodPatch, Path: routeEnvironmentsEnvID,
 		Summary: "Update an environment", Description: "Updates an existing environment's configuration.",
 		Tags: []string{tagEnvironments}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleUpdateEnvironment)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "delete-environment", Method: http.MethodDelete, Path: "/v1/environments/{envID}",
+		ID: "delete-environment", Method: http.MethodDelete, Path: routeEnvironmentsEnvID,
 		Summary: "Delete an environment", Description: "Permanently deletes an environment.",
 		Tags: []string{tagEnvironments}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
 	}, s.handleDeleteEnvironment)
@@ -451,200 +451,200 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "admin-list-dlq", Method: http.MethodGet, Path: "/v1/admin/dlq",
 		Summary: "List dead-letter runs (admin)", Description: "Admin-only paginated listing of dead-letter runs with optional job_id and masked filters.",
-		Tags: []string{"Admin DLQ"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+		Tags: []string{tagAdminDLQ}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleAdminListDLQ)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "admin-replay-dlq", Method: http.MethodPost, Path: "/v1/admin/dlq/{run_id}/replay",
 		Summary: "Replay a dead-letter run (admin)", Description: "Re-enqueues a dead-letter run via the admin path and records an audit event. Requires the dlq:replay scope.",
-		Tags: []string{"Admin DLQ"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
+		Tags: []string{tagAdminDLQ}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleAdminReplayDLQ)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "admin-unmask-dlq", Method: http.MethodPost, Path: "/v1/admin/dlq/{run_id}/unmask",
 		Summary: "Unmask a dead-letter run (admin)", Description: "Clears visible_until on a dead-letter run so it is no longer hidden by the age-out masker. Requires the dlq:replay scope.",
-		Tags: []string{"Admin DLQ"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
+		Tags: []string{tagAdminDLQ}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleAdminUnmaskDLQ)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "admin-purge-dlq", Method: http.MethodPost, Path: "/v1/admin/dlq/{run_id}/purge",
 		Summary: "Purge a dead-letter run (admin)", Description: "Hard-deletes a dead-letter run. Requires the dlq:purge scope.",
-		Tags: []string{"Admin DLQ"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
+		Tags: []string{tagAdminDLQ}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleAdminPurgeDLQ)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "admin-list-outbox", Method: http.MethodGet, Path: "/v1/admin/outbox",
 		Summary: "List quarantined outbox rows (admin)", Description: "Read-only paginated listing of terminal outbox rows that were quarantined after enqueue promotion failed.",
-		Tags: []string{"Admin Outbox"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503},
+		Tags: []string{tagAdminOutbox}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503},
 	}, s.handleAdminListOutbox)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "admin-get-outbox", Method: http.MethodGet, Path: "/v1/admin/outbox/{outbox_id}",
 		Summary: "Get a quarantined outbox row (admin)", Description: "Returns one quarantined outbox row including the stored terminal error text.",
-		Tags: []string{"Admin Outbox"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503},
+		Tags: []string{tagAdminOutbox}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503},
 	}, s.handleAdminGetOutbox)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "admin-retry-outbox", Method: http.MethodPost, Path: "/v1/admin/outbox/{outbox_id}/retry",
 		Summary: "Retry a quarantined outbox row (admin)", Description: "Creates a fresh retry clone from a quarantined outbox row and records an audit event. Requires the outbox:retry scope.",
-		Tags: []string{"Admin Outbox"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 503},
+		Tags: []string{tagAdminOutbox}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 503},
 	}, s.handleAdminRetryOutbox)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "admin-purge-outbox", Method: http.MethodPost, Path: "/v1/admin/outbox/{outbox_id}/purge",
 		Summary: "Purge a quarantined outbox row (admin)", Description: "Hard-deletes a quarantined outbox row and records an audit event. Requires the outbox:purge scope.",
-		Tags: []string{"Admin Outbox"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 503},
+		Tags: []string{tagAdminOutbox}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 503},
 	}, s.handleAdminPurgeOutbox)
 
 	// -- Runs --
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-runs", Method: http.MethodGet, Path: "/v1/runs",
 		Summary: "List runs", Description: "Returns a paginated list of job runs.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListRuns)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-dead-letter-runs", Method: http.MethodGet, Path: "/v1/runs/dlq",
 		Summary: "List dead-letter queue runs", Description: "Returns runs that have exhausted all retry attempts.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListDeadLetterRuns)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-replay-dead-letter-runs", Method: http.MethodPost, Path: "/v1/runs/bulk-dlq-replay",
 		Summary: "Bulk replay dead-letter runs", Description: "Replays multiple runs from the dead-letter queue.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleBulkReplayDeadLetterRuns)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-cancel-runs", Method: http.MethodPost, Path: "/v1/runs/bulk-cancel",
 		Summary: "Bulk cancel runs", Description: "Cancels multiple runs matching the provided IDs.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleBulkCancelRuns)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-cancel-all-runs", Method: http.MethodPost, Path: "/v1/runs/bulk-cancel-all",
 		Summary: "Bulk cancel all active runs", Description: "Cancels all active runs in the current project.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleBulkCancelAll)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-replay-runs", Method: http.MethodPost, Path: "/v1/runs/bulk-replay",
 		Summary: "Bulk replay runs", Description: "Replays multiple runs matching the provided IDs.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleBulkReplayRuns)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-run", Method: http.MethodGet, Path: "/v1/runs/{runID}",
 		Summary: "Get a run", Description: "Returns details of a specific job run.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{401, 404, 500},
 	}, s.handleGetRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "cancel-run", Method: http.MethodDelete, Path: "/v1/runs/{runID}",
 		Summary: "Cancel a run", Description: "Cancels a queued or executing run.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleCancelRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "replay-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/replay",
 		Summary: "Replay a run", Description: "Creates a new run with the same configuration as the original.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleReplayRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "replay-dead-letter-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/dlq-replay",
 		Summary: "Replay a dead-letter run", Description: "Replays a single run from the dead-letter queue.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleReplayDeadLetterRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-child-runs", Method: http.MethodGet, Path: "/v1/runs/{runID}/children",
 		Summary: "List child runs", Description: "Returns all child runs spawned by the specified run.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListChildRuns)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-run-events", Method: http.MethodGet, Path: "/v1/runs/{runID}/events",
 		Summary: "List run events", Description: "Returns the event log for a specific run.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListRunEvents)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-run-checkpoints", Method: http.MethodGet, Path: "/v1/runs/{runID}/checkpoints",
 		Summary: "List run checkpoints", Description: "Returns all checkpoints saved during a run's execution.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListRunCheckpoints)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-run-outputs", Method: http.MethodGet, Path: "/v1/runs/{runID}/outputs",
 		Summary: "List run outputs", Description: "Returns all structured outputs produced by a run.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListRunOutputs)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-debug-bundle", Method: http.MethodGet, Path: "/v1/runs/{runID}/debug-bundle",
 		Summary: "Get debug bundle", Description: "Returns a comprehensive debug bundle with all run data for troubleshooting.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetDebugBundle)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "set-debug-mode", Method: http.MethodPost, Path: "/v1/runs/{runID}/debug",
 		Summary: "Set debug mode", Description: "Enables or disables debug mode for a run, increasing log verbosity.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleSetDebugMode)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-run-lineage", Method: http.MethodGet, Path: "/v1/runs/{runID}/lineage",
 		Summary: "List run lineage", Description: "Returns the parent-child lineage tree for a run.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListRunLineage)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-run-dependency-status", Method: http.MethodGet, Path: "/v1/runs/{runID}/dependency-status",
 		Summary: "Get run dependency status", Description: "Returns the status of all dependencies for a run.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetRunDependencyStatus)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "reset-idempotency-key", Method: http.MethodDelete, Path: "/v1/runs/{runID}/idempotency-key",
 		Summary: "Reset idempotency key", Description: "Clears the idempotency key for a run, allowing re-triggering.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{401, 404, 500},
 	}, s.handleResetIdempotencyKey)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "reschedule-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/reschedule",
 		Summary: "Reschedule a run", Description: "Reschedules a queued run to execute at a different time.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleRescheduleRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "pause-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/pause",
 		Summary: "Pause a run", Description: "Pauses an executing run at the next safe checkpoint.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handlePauseRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "resume-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/resume",
 		Summary: "Resume a run", Description: "Resumes a paused run from its last checkpoint.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleResumeRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "restart-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/restart",
 		Summary: "Restart a run", Description: "Restarts a run from the beginning, discarding current progress.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleRestartRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-run-state", Method: http.MethodGet, Path: "/v1/runs/{runID}/state",
 		Summary: "List run state", Description: "Returns all key-value pairs in the run's state store.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListRunState)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-run-resources", Method: http.MethodGet, Path: "/v1/runs/{runID}/resources",
 		Summary: "List run resources", Description: "Returns resource utilization snapshots for a run.",
-		Tags: []string{"Runs"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListRunResources)
 
 	// -- Batch Operations --
@@ -664,25 +664,25 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-workers", Method: http.MethodGet, Path: "/v1/workers",
 		Summary: "List workers", Description: "Returns a paginated list of connected and recently-seen workers for the current project.",
-		Tags: []string{"Workers"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagWorkers}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleListWorkers)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-worker", Method: http.MethodGet, Path: "/v1/workers/{workerID}",
 		Summary: "Get a worker", Description: "Returns details of a specific worker. Returns 404 for workers in other projects to avoid existence leaks.",
-		Tags: []string{"Workers"}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+		Tags: []string{tagWorkers}, Security: bearerSecurity, Errors: []int{401, 404, 500},
 	}, s.handleGetWorker)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "force-disconnect-worker", Method: http.MethodDelete, Path: "/v1/workers/{workerID}",
 		Summary: "Force-disconnect a worker", Description: "Publishes a disconnect signal to the owning replica and waits for worker-plane acknowledgement. Returns 503 with Retry-After if the disconnect is still pending. Returns 404 for workers in other projects.",
-		Tags: []string{"Workers"}, Security: bearerSecurity, Errors: []int{401, 404, 500, 503},
+		Tags: []string{tagWorkers}, Security: bearerSecurity, Errors: []int{401, 404, 500, 503},
 	}, s.handleDeleteWorker)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-worker-tasks", Method: http.MethodGet, Path: "/v1/workers/{workerID}/tasks",
 		Summary: "List worker tasks", Description: "Returns a paginated list of run tasks assigned to a specific worker.",
-		Tags: []string{"Workers"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagWorkers}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListWorkerTasks)
 
 	// -- Webhooks (legacy top-level routes) --
@@ -794,19 +794,19 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleListNotificationChannels)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-notification-channel", Method: http.MethodGet, Path: "/v1/notification-channels/{channelID}",
+		ID: "get-notification-channel", Method: http.MethodGet, Path: routeNotificationChannelsChannelID,
 		Summary: "Get a notification channel", Description: "Returns details of a specific notification channel.",
 		Tags: []string{tagNotifications}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetNotificationChannel)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-notification-channel", Method: http.MethodPatch, Path: "/v1/notification-channels/{channelID}",
+		ID: "update-notification-channel", Method: http.MethodPatch, Path: routeNotificationChannelsChannelID,
 		Summary: "Update a notification channel", Description: "Updates an existing notification channel's configuration.",
 		Tags: []string{tagNotifications}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleUpdateNotificationChannel)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "delete-notification-channel", Method: http.MethodDelete, Path: "/v1/notification-channels/{channelID}",
+		ID: "delete-notification-channel", Method: http.MethodDelete, Path: routeNotificationChannelsChannelID,
 		Summary: "Delete a notification channel", Description: "Permanently deletes a notification channel.",
 		Tags: []string{tagNotifications}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleDeleteNotificationChannel)
@@ -831,32 +831,32 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleCreateLogDrain)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-log-drain", Method: http.MethodGet, Path: "/v1/log-drains/{drainID}",
+		ID: "get-log-drain", Method: http.MethodGet, Path: routeLogDrainsDrainID,
 		Summary: "Get a log drain", Description: "Returns details of a specific log drain.",
 		Tags: []string{tagLogDrains}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetLogDrain)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-log-drain", Method: http.MethodPatch, Path: "/v1/log-drains/{drainID}",
+		ID: "update-log-drain", Method: http.MethodPatch, Path: routeLogDrainsDrainID,
 		Summary: "Update a log drain", Description: "Updates an existing log drain's configuration. Requires a project-wide API key.",
 		Tags: []string{tagLogDrains}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleUpdateLogDrain)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "delete-log-drain", Method: http.MethodDelete, Path: "/v1/log-drains/{drainID}",
+		ID: "delete-log-drain", Method: http.MethodDelete, Path: routeLogDrainsDrainID,
 		Summary: "Delete a log drain", Description: "Permanently deletes a log drain. Requires a project-wide API key.",
 		Tags: []string{tagLogDrains}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleDeleteLogDrain)
 
 	// -- API Keys --
 	RegisterTypedOp(api, OpMeta{
-		ID: "create-api-key", Method: http.MethodPost, Path: "/v1/api-keys",
+		ID: "create-api-key", Method: http.MethodPost, Path: routeAPIKeys,
 		Summary: "Create an API key", Description: "Creates a new API key for authenticating with the API.",
 		Tags: []string{tagAPIKeys}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleCreateAPIKey)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "list-api-keys", Method: http.MethodGet, Path: "/v1/api-keys",
+		ID: "list-api-keys", Method: http.MethodGet, Path: routeAPIKeys,
 		Summary: "List API keys", Description: "Returns the API keys of the current project, or with org_id the keys of an organization. An organization's keys are listed by one of its keys, by the internal secret, or by a signed-in owner or admin, with or without a role in the project.",
 		Tags: []string{tagAPIKeys}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleListAPIKeys)
@@ -883,7 +883,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "approve-device-code", Method: http.MethodPost, Path: "/v1/cli/device-codes/approve",
 		Summary: "Approve a device code", Description: "Approves a pending device code, authorizing the CLI session.",
-		Tags: []string{"CLI Auth"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagCLIAuth}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleApproveDeviceCode)
 
 	// -- Stats --
@@ -1085,31 +1085,31 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-role", Method: http.MethodPost, Path: "/v1/roles",
 		Summary: "Create a role", Description: "Creates a new custom role with the specified permissions.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleCreateRole)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-roles", Method: http.MethodGet, Path: "/v1/roles",
 		Summary: "List roles", Description: "Returns all roles defined in the current project.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListRoles)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-role", Method: http.MethodGet, Path: "/v1/roles/{roleID}",
+		ID: "get-role", Method: http.MethodGet, Path: routeRolesRoleID,
 		Summary: "Get a role", Description: "Returns details of a specific role including its permissions.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetRole)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-role", Method: http.MethodPatch, Path: "/v1/roles/{roleID}",
+		ID: "update-role", Method: http.MethodPatch, Path: routeRolesRoleID,
 		Summary: "Update a role", Description: "Updates an existing role's name or permissions.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleUpdateRole)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "delete-role", Method: http.MethodDelete, Path: "/v1/roles/{roleID}",
+		ID: "delete-role", Method: http.MethodDelete, Path: routeRolesRoleID,
 		Summary: "Delete a role", Description: "Permanently deletes a custom role. Members with this role lose its permissions.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleDeleteRole)
 
 	// -- Sessions --
@@ -1123,185 +1123,185 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "assign-member", Method: http.MethodPost, Path: "/v1/members",
 		Summary: "Assign a member to a role", Description: "Assigns a user to a role in the current project.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleAssignMember)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-assign-members", Method: http.MethodPost, Path: "/v1/members/bulk",
 		Summary: "Bulk assign members", Description: "Assigns multiple users to roles in a single operation.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleBulkAssignMembers)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "self-grant-role", Method: http.MethodPost, Path: "/v1/members/self-grant",
 		Summary: "Grant yourself a project role", Description: "Gives the calling person a role in the current project. Only an owner of the project's organization may call it, and the grant is audited in the same transaction.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500},
 	}, s.handleSelfGrantRole)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-oidc-mapping", Method: http.MethodPost, Path: "/v1/oidc-mappings",
 		Summary: "Create an OIDC claim mapping", Description: "Lets machine tokens of the trusted OIDC issuer that carry a claim value into the current project, with the permissions of a role. Requires rbac:manage.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 422, 429, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 422, 429, 500},
 	}, s.handleCreateOIDCMapping)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-oidc-mappings", Method: http.MethodGet, Path: "/v1/oidc-mappings",
 		Summary: "List OIDC claim mappings", Description: "Lists the claim mappings of the current project. Requires rbac:manage.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
 	}, s.handleListOIDCMappings)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-oidc-mapping", Method: http.MethodDelete, Path: "/v1/oidc-mappings/{mappingID}",
 		Summary: "Delete an OIDC claim mapping", Description: "Removes a claim mapping. The tokens it admitted are refused on their next request. Requires rbac:manage.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleDeleteOIDCMapping)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-members", Method: http.MethodGet, Path: "/v1/members",
 		Summary: "List members", Description: "Returns all members and their roles in the current project.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListMembers)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "remove-member", Method: http.MethodDelete, Path: "/v1/members/{userID}",
 		Summary: "Remove a member", Description: "Removes a user's role assignment from the current project.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleRemoveMember)
 
 	// -- RBAC: Seed Roles --
 	RegisterTypedOp(api, OpMeta{
 		ID: "seed-system-roles", Method: http.MethodPost, Path: "/v1/seed-roles",
 		Summary: "Seed system roles", Description: "Creates the default system roles (admin, editor, viewer) if they do not exist.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleSeedSystemRoles)
 
 	// -- Audit --
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-audit-events", Method: http.MethodGet, Path: "/v1/audit-events",
 		Summary: "List audit events", Description: "Returns a paginated list of audit events for the current project.",
-		Tags: []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListAuditEvents)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "export-audit-events", Method: http.MethodGet, Path: "/v1/audit-events/export",
 		Summary: "Export audit events", Description: "Exports audit events in chain order as CSV, JSON or NDJSON, with their hashes and signatures. A response cut short by the row cap ends with a marker whose next value continues the export.",
-		Tags: []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleExportAuditEvents)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-audit-event", Method: http.MethodGet, Path: "/v1/audit-events/{id}",
 		Summary: "Get an audit event", Description: "Returns a single audit event scoped to the current project. The read itself is audited.",
-		Tags: []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetAuditEvent)
 
 	// -- Data Export --
 	RegisterTypedOp(api, OpMeta{
 		ID: "export-jobs", Method: http.MethodGet, Path: "/v1/export/jobs",
 		Summary: "Export jobs", Description: "Streams all job definitions for the current project as JSON or NDJSON.",
-		Tags: []string{"Export"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagExport}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleExportJobs)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "export-runs", Method: http.MethodGet, Path: "/v1/export/runs",
 		Summary: "Export runs", Description: "Streams run history for the current project within a time window as JSON, NDJSON, or CSV.",
-		Tags: []string{"Export"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagExport}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleExportRuns)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "export-workflows", Method: http.MethodGet, Path: "/v1/export/workflows",
 		Summary: "Export workflows", Description: "Streams all workflow definitions for the current project as JSON or NDJSON.",
-		Tags: []string{"Export"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagExport}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleExportWorkflows)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "verify-audit-chain", Method: http.MethodGet, Path: "/v1/audit-events/verify",
 		Summary: "Verify audit chain", Description: "Verifies the integrity of the audit event hash chain.",
-		Tags: []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleVerifyAuditChain)
 
 	// -- Audit deadletter (admin) --
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-audit-deadletter", Method: http.MethodGet, Path: "/v1/audit/deadletter",
 		Summary: "List audit deadletter entries", Description: "Returns a paginated list of audit events that failed to persist to the chain and are awaiting reclamation. Admin-only.",
-		Tags: []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+		Tags: []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
 	}, s.handleListDeadletter)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "replay-audit-deadletter", Method: http.MethodPost, Path: "/v1/audit/deadletter/{id}/replay",
 		Summary: "Replay an audit deadletter entry", Description: "Moves a deadletter entry into the primary audit chain and removes it from the DLQ on success. Admin-only.",
-		Tags: []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+		Tags: []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleReplayDeadletter)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "drop-audit-deadletter", Method: http.MethodDelete, Path: "/v1/audit/deadletter/{id}",
 		Summary: "Drop an audit deadletter entry", Description: "Permanently deletes a deadletter entry, accepting data loss. Admin-only. The drop itself is audited.",
-		Tags: []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+		Tags: []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleDropDeadletter)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-audit-export-cap", Method: http.MethodPut, Path: "/v1/projects/{id}/quotas/audit-export-cap",
 		Summary:     "Update audit export row cap",
 		Description: "Sets the per-project row cap applied to audit export streams. 0 re-inherits the server default. Admin-only, audited.",
-		Tags:        []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+		Tags:        []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
 	}, s.handleUpdateAuditExportCap)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-audit-retention", Method: http.MethodGet, Path: "/v1/projects/{id}/audit/retention",
 		Summary:     "Get audit retention",
 		Description: "Returns the audit retention window in effect for the project (days), 0 when no event is removed. inherited_from_default is true when the deployment default decides the window. Admin-only.",
-		Tags:        []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+		Tags:        []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
 	}, s.handleGetAuditRetention)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "set-audit-retention", Method: http.MethodPut, Path: "/v1/projects/{id}/audit/retention",
 		Summary:     "Update audit retention",
 		Description: "Sets the record retention of the project settings (days). 0 keeps every event; any other value must be at least 365, and one shorter than the deployment default does not shorten it. Admin-only, audited.",
-		Tags:        []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+		Tags:        []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
 	}, s.handleSetAuditRetention)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "rotate-audit-signing-key", Method: http.MethodPost, Path: "/v1/projects/{id}/audit/rotate-key",
 		Summary:     "Rotate the audit signing key",
 		Description: "Rotates the per-project HMAC signing key for the audit chain. Stores the new per-epoch key encrypted and emits an is_anchor=TRUE audit.key_rotated event under the new key. Admin-only.",
-		Tags:        []string{"Audit"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+		Tags:        []string{tagAudit}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
 	}, s.handleRotateAuditSigningKey)
 
 	// -- RBAC: Resource Policies --
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-resource-policy", Method: http.MethodPost, Path: "/v1/resource-policies",
 		Summary: "Create a resource policy", Description: "Creates a policy restricting access to specific resources by role.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleCreateResourcePolicy)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-resource-policies", Method: http.MethodGet, Path: "/v1/resource-policies",
 		Summary: "List resource policies", Description: "Returns all resource policies in the current project.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListResourcePolicies)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-resource-policy", Method: http.MethodDelete, Path: "/v1/resource-policies/{policyID}",
 		Summary: "Delete a resource policy", Description: "Permanently deletes a resource policy.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleDeleteResourcePolicy)
 
 	// -- RBAC: Tag Policies --
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-tag-policy", Method: http.MethodPost, Path: "/v1/tag-policies",
 		Summary: "Create a tag policy", Description: "Creates a policy restricting access based on resource tags.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleCreateTagPolicy)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-tag-policies", Method: http.MethodGet, Path: "/v1/tag-policies",
 		Summary: "List tag policies", Description: "Returns all tag policies in the current project.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListTagPolicies)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-tag-policy", Method: http.MethodDelete, Path: "/v1/tag-policies/{policyID}",
 		Summary: "Delete a tag policy", Description: "Permanently deletes a tag policy.",
-		Tags: []string{"RBAC"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleDeleteTagPolicy)
 
 	// -- Workflow Policies --
@@ -1331,19 +1331,19 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleListWorkflows)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}",
+		ID: "get-workflow", Method: http.MethodGet, Path: routeWorkflowsWorkflowID,
 		Summary: "Get a workflow", Description: "Returns details of a specific workflow including its step definitions.",
 		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetWorkflow)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-workflow", Method: http.MethodPatch, Path: "/v1/workflows/{workflowID}",
+		ID: "update-workflow", Method: http.MethodPatch, Path: routeWorkflowsWorkflowID,
 		Summary: "Update a workflow", Description: "Updates an existing workflow's configuration and step definitions. Set breaking_change to true to acknowledge a breaking update; an audit event is emitted when active runs exist on the previous version.",
 		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleUpdateWorkflow)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "delete-workflow", Method: http.MethodDelete, Path: "/v1/workflows/{workflowID}",
+		ID: "delete-workflow", Method: http.MethodDelete, Path: routeWorkflowsWorkflowID,
 		Summary: "Delete a workflow", Description: "Permanently deletes a workflow and all its associated runs.",
 		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleDeleteWorkflow)
@@ -1471,19 +1471,19 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleCreateEventSource)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-event-source", Method: http.MethodGet, Path: "/v1/event-sources/{sourceID}",
+		ID: "get-event-source", Method: http.MethodGet, Path: routeEventSourcesSourceID,
 		Summary: "Get an event source", Description: "Returns details of a specific event source.",
 		Tags: []string{tagEventSources}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetEventSource)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-event-source", Method: http.MethodPatch, Path: "/v1/event-sources/{sourceID}",
+		ID: "update-event-source", Method: http.MethodPatch, Path: routeEventSourcesSourceID,
 		Summary: "Update an event source", Description: "Updates an existing event source's configuration.",
 		Tags: []string{tagEventSources}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleUpdateEventSource)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "delete-event-source", Method: http.MethodDelete, Path: "/v1/event-sources/{sourceID}",
+		ID: "delete-event-source", Method: http.MethodDelete, Path: routeEventSourcesSourceID,
 		Summary: "Delete an event source", Description: "Permanently deletes an event source and its subscriptions.",
 		Tags: []string{tagEventSources}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleDeleteEventSource)
@@ -1523,7 +1523,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "dispatch-event", Method: http.MethodPost, Path: "/v1/events/dispatch",
 		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and workflows of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.",
-		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
 	}, s.handleDispatchEvent)
 	// A 503 for a failed target has the body of a 200, not of an error.
 	//nolint:nilaway // the route and its responses are registered just above, at startup
@@ -1532,49 +1532,49 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	dispatchResponses["503"].Description = "A target failed on an event that has a dedupe key or a signature: the body says what each target did, and the targets that succeeded stay done. When the event could not be stored the body is an error and nothing was started. Send the same event again in both cases."
 	//nolint:nilaway // the route and its responses are registered just above, at startup
 	for _, media := range dispatchResponses["503"].Content {
-		media.Schema = &huma.Schema{OneOf: []*huma.Schema{dispatchResponses["200"].Content["application/json"].Schema, media.Schema}}
+		media.Schema = &huma.Schema{OneOf: []*huma.Schema{dispatchResponses["200"].Content[mediaTypeJSON].Schema, media.Schema}}
 	}
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-event-triggers", Method: http.MethodGet, Path: "/v1/events",
 		Summary: "List event triggers", Description: "Returns a paginated list of event triggers in the current project.",
-		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListEventTriggers)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-event-trigger-stats", Method: http.MethodGet, Path: "/v1/events/stats",
 		Summary: "Get event trigger statistics", Description: "Returns aggregate statistics about event triggers.",
-		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetEventTriggerStats)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "purge-event-triggers", Method: http.MethodPost, Path: "/v1/events/purge",
 		Summary: "Purge event triggers", Description: "Purges completed or expired event triggers.",
-		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handlePurgeEventTriggers)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event-by-prefix", Method: http.MethodPost, Path: "/v1/events/prefix/{prefix}/send",
 		Summary: "Send event by prefix", Description: "Sends an event to all triggers matching the given key prefix.",
-		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleSendEventByPrefix)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-event-trigger", Method: http.MethodGet, Path: "/v1/events/{eventKey}",
 		Summary: "Get an event trigger", Description: "Returns details of a specific event trigger by its key.",
-		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetEventTrigger)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "cancel-event-trigger", Method: http.MethodDelete, Path: "/v1/events/{eventKey}",
 		Summary: "Cancel an event trigger", Description: "Cancels a waiting event trigger.",
-		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleCancelEventTrigger)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event", Method: http.MethodPost, Path: "/v1/events/{eventKey}/send",
 		Summary: "Send an event", Description: "Sends a payload to an event trigger, resolving it.",
-		Tags: []string{"Events"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500},
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500},
 	}, s.handleSendEvent)
 
 	// -- Workflow Dead Letters --
@@ -1754,19 +1754,19 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleGetCanaryStatus)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "create-job-canary", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/canary",
+		ID: "create-job-canary", Method: http.MethodPost, Path: routeJobsJobIDCanary,
 		Summary: "Create job canary", Description: "Splits the new runs of a job between an older version and its current one. A run lands on the same side every time for the same idempotency key.",
 		Tags: []string{tagCanaryDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleCreateJobCanary)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-job-canary", Method: http.MethodGet, Path: "/v1/jobs/{jobID}/canary",
+		ID: "get-job-canary", Method: http.MethodGet, Path: routeJobsJobIDCanary,
 		Summary: "Get job canary", Description: "Returns the newest canary of a job, running or ended.",
 		Tags: []string{tagCanaryDeployments}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
 	}, s.handleGetJobCanary)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-job-canary", Method: http.MethodPatch, Path: "/v1/jobs/{jobID}/canary",
+		ID: "update-job-canary", Method: http.MethodPatch, Path: routeJobsJobIDCanary,
 		Summary: "Update job canary traffic", Description: "Moves the split of a job's running canary. At 100 percent the canary is completed.",
 		Tags: []string{tagCanaryDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleUpdateJobCanary)
@@ -1781,151 +1781,151 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-get-payload", Method: http.MethodGet, Path: "/sdk/v1/runs/{runID}/payload",
 		Summary: "Get run payload", Description: "Returns the payload for a run so the SDK can begin execution.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleSDKGetPayload)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-log", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/log",
 		Summary: "Send a log entry", Description: "Sends a structured log entry from the running job to Strait.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKLog)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-events", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/events",
 		Summary: "Send a batch of log entries", Description: "Sends up to 500 log entries from the running job in one request. The run's timeline keeps 10,000 events; the response counts the ones that did not fit.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 409, 410, 422, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 409, 410, 422, 500},
 	}, s.handleSDKEvents)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-progress", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/progress",
 		Summary: "Report execution progress", Description: "Reports execution progress as a percentage for monitoring.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKProgress)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-annotate", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/annotate",
 		Summary: "Annotate a run", Description: "Attaches metadata annotations to a run for search and filtering.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleSDKAnnotate)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-heartbeat", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/heartbeat",
 		Summary: "Send a heartbeat", Description: "Sends a heartbeat to indicate the run is still actively executing.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKHeartbeat)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-checkpoint", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/checkpoint",
 		Summary: "Save a checkpoint", Description: "Saves a checkpoint so the run can resume from this point on retry.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleSDKCheckpoint)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-output", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/output",
 		Summary: "Record an output", Description: "Records a structured output produced by the run.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKOutput)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-complete", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/complete",
 		Summary: "Mark run as complete", Description: "Marks the run as successfully completed with optional result data.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 413, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 413, 500},
 	}, s.handleSDKComplete)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-fail", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/fail",
 		Summary: "Mark run as failed", Description: "Marks the run as failed with an error message and optional details.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleSDKFail)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-report-cost", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/cost",
 		Summary: "Report run cost", Description: "Records what this execution of the run has cost so far, as a total, and applies the run's per-run cost budgets to everything it has spent. When stop is true a budget was passed: a block budget ends a running run as non-retryable, and a hold budget pauses it. A report that would take the run past the project's max_reported_cost_per_run_microusd is rejected with 400 and the code run_cost_cap_exceeded, and records nothing.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 410, 422, 500, 501},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 410, 422, 500, 501},
 	}, s.handleSDKCost)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-spawn", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/spawn",
 		Summary: "Spawn a child run", Description: "Spawns a child run from within the current run for fan-out patterns. The child passes the same limits as a trigger, and a disabled or paused job refuses it. The project settings max_child_runs and max_lineage_depth bound how many runs a run starts and how deep its chain goes.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500},
 	}, s.handleSDKSpawn)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-continue", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/continue",
 		Summary: "Continue execution", Description: "Signals that the run should continue with a new execution step. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleSDKContinue)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-wait-for-event", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/wait-for-event",
 		Summary: "Wait for an external event", Description: "Pauses the run until an external event with the specified key is received.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleSDKWaitForEvent)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-set-state", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/state",
 		Summary: "Set run state", Description: "Sets a key-value pair in the run's state store.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKSetState)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-list-state", Method: http.MethodGet, Path: "/sdk/v1/runs/{runID}/state",
 		Summary: "List run state", Description: "Returns all key-value pairs in the run's state store.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKListState)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-get-state", Method: http.MethodGet, Path: "/sdk/v1/runs/{runID}/state/{key}",
 		Summary: "Get a state value", Description: "Returns a specific value from the run's state store by key.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleSDKGetState)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-delete-state", Method: http.MethodDelete, Path: "/sdk/v1/runs/{runID}/state/{key}",
 		Summary: "Delete a state value", Description: "Removes a key-value pair from the run's state store.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKDeleteState)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-stream-chunk", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/stream",
 		Summary: "Send a stream chunk", Description: "Sends a streaming chunk for real-time output from runs.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKStreamChunk)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-resources", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/resources",
 		Summary: "Report resource utilization", Description: "Reports CPU, memory, and other resource utilization during execution.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKResources)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-resource-snapshot", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/resource-snapshot",
 		Summary: "Save a resource snapshot", Description: "Saves a point-in-time snapshot of resource utilization.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKResourceSnapshot)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "sdk-set-memory", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/memory/{key}",
+		ID: "sdk-set-memory", Method: http.MethodPost, Path: routeSDKRunsRunIDMemoryKey,
 		Summary: "Set a memory value", Description: "Stores a value in persistent memory that survives across run attempts.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleSDKSetMemory)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "sdk-get-memory", Method: http.MethodGet, Path: "/sdk/v1/runs/{runID}/memory/{key}",
+		ID: "sdk-get-memory", Method: http.MethodGet, Path: routeSDKRunsRunIDMemoryKey,
 		Summary: "Get a memory value", Description: "Retrieves a value from persistent memory by key.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleSDKGetMemory)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-list-memory", Method: http.MethodGet, Path: "/sdk/v1/runs/{runID}/memory",
 		Summary: "List memory entries", Description: "Returns all key-value pairs in persistent memory for the run's job.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleSDKListMemory)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "sdk-delete-memory", Method: http.MethodDelete, Path: "/sdk/v1/runs/{runID}/memory/{key}",
+		ID: "sdk-delete-memory", Method: http.MethodDelete, Path: routeSDKRunsRunIDMemoryKey,
 		Summary: "Delete a memory value", Description: "Removes a key-value pair from persistent memory.",
-		Tags: []string{"SDK"}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleSDKDeleteMemory)
 }
 
@@ -1934,17 +1934,17 @@ func registerCostBudgetOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-cost-budgets", Method: http.MethodGet, Path: "/v1/cost-budgets",
 		Summary: "List cost budgets", Description: "Returns the project's and its jobs' cost budgets with what each has spent in its current period.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: errs,
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: errs,
 	}, s.handleListCostBudgets)
 	RegisterTypedOp(api, OpMeta{
 		ID: "put-cost-budget", Method: http.MethodPut, Path: "/v1/cost-budgets",
 		Summary: "Set a cost budget", Description: "Creates the project or job budget for a period, or changes its limit and action.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: errs,
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: errs,
 	}, s.handlePutCostBudget)
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-cost-budget", Method: http.MethodDelete, Path: "/v1/cost-budgets/{budgetID}",
 		Summary: "Delete a cost budget", Description: "Removes a project or job budget.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: errs,
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: errs,
 	}, s.handleDeleteCostBudget)
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-org-cost-budgets", Method: http.MethodGet, Path: "/v1/organizations/{orgID}/cost-budgets",
@@ -1969,11 +1969,11 @@ func registerCostBudgetOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-cost-holds", Method: http.MethodGet, Path: "/v1/cost-holds",
 		Summary: "List held runs", Description: "Returns the project's runs that cost budgets paused for a person.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: errs,
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: errs,
 	}, s.handleListCostHolds)
 	RegisterTypedOp(api, OpMeta{
 		ID: "approve-cost-hold", Method: http.MethodPost, Path: "/v1/cost-holds/{runID}/approve",
 		Summary: "Approve a held run", Description: "Lets a held run pass the budgets that hold it and queues it. Budgets that block still apply. A project or job budget needs projects:manage in the project; an organization budget needs an organization key or a signed-in owner or admin of the organization.",
-		Tags: []string{"Usage"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 501},
+		Tags: []string{tagUsage}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 501},
 	}, s.handleApproveCostHold)
 }

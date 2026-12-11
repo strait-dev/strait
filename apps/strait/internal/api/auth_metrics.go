@@ -99,33 +99,33 @@ func (m authRuntimeMetrics) recordTokenAge(ctx context.Context, kind string, iss
 
 func (m authRuntimeMetrics) recordRateLimitThrottled(ctx context.Context, scope string) {
 	m.throttled.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("scope", normalizeAuthThrottleScope(scope)),
+		attribute.String(fieldScope, normalizeAuthThrottleScope(scope)),
 	))
 }
 
 func normalizeAuthKind(kind string) string {
 	switch kind {
-	case "api_key", "jwt", "oidc", "internal_secret":
+	case fieldAPIKey, fieldJWT, "oidc", fieldInternalSecret:
 		return kind
 	default:
-		return "unknown"
+		return wordUnknown
 	}
 }
 
 func normalizeAuthOutcome(outcome string) string {
 	switch outcome {
-	case "success", "failure", "throttled":
+	case fieldSuccess, fieldFailure, "throttled":
 		return outcome
 	default:
-		return "failure"
+		return fieldFailure
 	}
 }
 
 func normalizeAuthThrottleScope(scope string) string {
 	switch scope {
-	case "api_key", "jwt", "oidc", "internal_secret", "auth":
+	case fieldAPIKey, fieldJWT, "oidc", fieldInternalSecret, fieldAuth:
 		return scope
 	default:
-		return "auth"
+		return fieldAuth
 	}
 }

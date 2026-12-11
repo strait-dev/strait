@@ -132,7 +132,7 @@ func (s *Server) projectStateChanged(ctx context.Context, projectID string) {
 		publishCtx, cancel := context.WithTimeout(ctx, projectStatePublishTimeout)
 		defer cancel()
 		if err := s.cacheBus.PublishInvalidate(publishCtx, domain.ProjectStateCacheNamespace, projectID, 0); err != nil {
-			slog.Warn("publish project state invalidation", "project_id", projectID, "error", err)
+			slog.Warn("publish project state invalidation", fieldProjectID, projectID, fieldError, err)
 		}
 	}
 	// Inside a request transaction another request still reads the old state

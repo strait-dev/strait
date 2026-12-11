@@ -68,16 +68,16 @@ func applyHTTPSentryScope(scope *sentry.Scope, r *http.Request, meta sentryHTTPM
 		scope.SetUser(sentry.User{
 			ID: actorID,
 			Data: map[string]string{
-				"actor_type": actorTypeFromContext(r.Context()),
-				"project_id": projectIDFromContext(r.Context()),
+				"actor_type":   actorTypeFromContext(r.Context()),
+				fieldProjectID: projectIDFromContext(r.Context()),
 			},
 		})
 	}
 	scope.SetContext("http.request", sentry.Context{
-		"method":     r.Method,
-		"path":       r.URL.Path,
-		"route":      chiRoutePattern(r),
-		"request_id": requestIDFromContext(r.Context()),
+		fieldMethod:    r.Method,
+		fieldPath:      r.URL.Path,
+		"route":        chiRoutePattern(r),
+		fieldRequestID: requestIDFromContext(r.Context()),
 	})
 }
 

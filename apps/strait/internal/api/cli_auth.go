@@ -112,17 +112,17 @@ func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput)
 	row, err := s.store.GetDeviceCodeByDeviceCode(ctx, req.DeviceCode)
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceCodeNotFound) {
-			return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{"error": "expired_token"}}
+			return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: wordExpiredToken}}
 		}
 		return nil, internalError("failed to look up device code", err)
 	}
 	if time.Now().After(row.ExpiresAt) {
-		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{"error": "expired_token"}}
+		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: wordExpiredToken}}
 	}
 	switch row.Status {
 	case "pending":
-		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{"error": "authorization_pending"}}
-	case "approved":
+		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: "authorization_pending"}}
+	case fieldApproved:
 		rawKey := row.RawAPIKey
 		projectID := row.ProjectID
 		_, exchangeErr := s.store.ExchangeDeviceCode(ctx, req.DeviceCode)
@@ -131,18 +131,18 @@ func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput)
 			// atomic exchange must report expired_token, not the misleading
 			// token_already_exchanged.
 			if errors.Is(exchangeErr, store.ErrDeviceCodeExpired) {
-				return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{"error": "expired_token"}}
+				return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: wordExpiredToken}}
 			}
 			if errors.Is(exchangeErr, store.ErrDeviceCodeNotFound) {
-				return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{"error": "token_already_exchanged"}}
+				return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: "token_already_exchanged"}}
 			}
 			return nil, internalError("failed to exchange device code", exchangeErr)
 		}
 		return &DeviceTokenOutput{Body: deviceTokenResponse{APIKey: rawKey, ProjectID: projectID, Scopes: row.Scopes}}, nil
 	case "used":
-		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{"error": "token_already_exchanged"}}
+		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: "token_already_exchanged"}}
 	default:
-		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{"error": "expired_token"}}
+		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: wordExpiredToken}}
 	}
 }
 
@@ -206,9 +206,9 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 	// device code, which would silently bypass our compliance trail
 	// for credential issuance.
 	auditEvent, auditErr := s.buildAuditEvent(ctx, domain.AuditActionDeviceCodeApproved, "device_code", row.ID, map[string]any{
-		"user_code":  row.UserCode,
-		"api_key_id": apiKey.ID,
-		"project_id": req.ProjectID,
+		"user_code":    row.UserCode,
+		"api_key_id":   apiKey.ID,
+		fieldProjectID: req.ProjectID,
 	})
 	if auditErr != nil {
 		// Refuse to issue credentials without an audit row. Approving
@@ -236,9 +236,9 @@ func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDevi
 		}
 		return nil, internalError("failed to approve device code", err)
 	}
-	slog.Info("device code approved", "device_code_id", row.ID, "user_code", row.UserCode, "api_key_id", apiKey.ID, "project_id", req.ProjectID, "actor", actorFromContext(ctx))
+	slog.Info("device code approved", "device_code_id", row.ID, "user_code", row.UserCode, "api_key_id", apiKey.ID, fieldProjectID, req.ProjectID, "actor", actorFromContext(ctx))
 
-	return &ApproveDeviceCodeOutput{Body: map[string]string{"status": "approved"}}, nil
+	return &ApproveDeviceCodeOutput{Body: map[string]string{fieldStatus: fieldApproved}}, nil
 }
 
 func (s *Server) cliAPIKeyExpiry(ctx context.Context, projectID string) (*time.Time, error) {

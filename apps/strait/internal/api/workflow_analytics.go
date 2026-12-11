@@ -37,7 +37,7 @@ func (s *Server) handleWorkflowStepDurations(ctx context.Context, input *Workflo
 	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("workflow not found")
 	}
-	span.SetAttributes(attribute.String("workflow_id", input.WorkflowID), attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
+	span.SetAttributes(attribute.String(fieldWorkflowID, input.WorkflowID), attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	backend, err := s.requireAnalytics()
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func (s *Server) handleWorkflowCompletionRates(ctx context.Context, input *Workf
 	if err != nil {
 		return nil, err
 	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
+	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
 	backend, err := s.requireAnalytics()
 	if err != nil {
 		return nil, err
@@ -94,7 +94,7 @@ func (s *Server) handleWorkflowAnalyticsSummary(ctx context.Context, input *Work
 	if err != nil {
 		return nil, err
 	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
+	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 	backend, err := s.requireAnalytics()
 	if err != nil {
 		return nil, err

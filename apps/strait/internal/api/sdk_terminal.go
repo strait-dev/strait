@@ -45,7 +45,7 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 		return nil, err
 	}
 	now := time.Now()
-	fields := map[string]any{"finished_at": now}
+	fields := map[string]any{fieldFinishedAt: now}
 	if len(req.Result) > 0 {
 		fields["result"] = req.Result
 	}
@@ -84,7 +84,7 @@ func (s *Server) checkRunResultSchema(ctx context.Context, jobID string, result 
 }
 
 func (s *Server) completeRunError(ctx context.Context, runID string, err error) error {
-	slog.Error("failed to complete run", "run_id", runID, "error", err)
+	slog.Error("failed to complete run", fieldRunID, runID, fieldError, err)
 	if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 		return sdkErr
 	}
@@ -101,7 +101,7 @@ func (s *Server) notifyWorkflowOfCompletion(ctx context.Context, runID string, r
 	completedRun := *run
 	completedRun.Status = domain.RunStateCompleted
 	if err := s.workflowCallback.OnJobRunTerminal(ctx, &completedRun); err != nil {
-		slog.Error("workflow callback failed", "run_id", runID, "error", err)
+		slog.Error("workflow callback failed", fieldRunID, runID, fieldError, err)
 	}
 }
 
@@ -126,13 +126,13 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 	}
 	now := time.Now()
 	failFields := map[string]any{
-		"finished_at":    now,
-		"error":          req.Error,
+		fieldFinishedAt:  now,
+		fieldError:       req.Error,
 		"failure_reason": domain.FailureReasonJobError,
 	}
 	err = s.store.UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateFailed, failFields, runTokenAttemptFromContext(ctx))
 	if err != nil {
-		slog.Error("failed to fail run", "run_id", runID, "error", err)
+		slog.Error("failed to fail run", fieldRunID, runID, fieldError, err)
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
@@ -147,7 +147,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		failedRun.Error = req.Error
 		failedRun.FailureReason = domain.FailureReasonJobError
 		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &failedRun); cbErr != nil {
-			slog.Error("workflow callback failed", "run_id", runID, "error", cbErr)
+			slog.Error("workflow callback failed", fieldRunID, runID, fieldError, cbErr)
 		}
 	}
 	updatedRun, err := s.tenantRun(ctx, runID)
@@ -259,7 +259,7 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 			TimeoutSecs:   awaitTimeoutSecs,
 			RequestedAt:   now,
 			ExpiresAt:     now.Add(time.Duration(awaitTimeoutSecs) * time.Second),
-			TriggerType:   "event",
+			TriggerType:   fieldEvent,
 		}
 	}
 	err = s.createChildRun(ctx, childRun{
@@ -278,12 +278,12 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		))
 	}
 	resp := map[string]any{
-		"id":            run.ID,
-		"job_id":        run.JobID,
-		"project_id":    run.ProjectID,
-		"status":        string(run.Status),
-		"parent_run_id": run.ParentRunID,
-		"triggered_by":  run.TriggeredBy,
+		"id":             run.ID,
+		fieldJobID:       run.JobID,
+		fieldProjectID:   run.ProjectID,
+		fieldStatus:      string(run.Status),
+		"parent_run_id":  run.ParentRunID,
+		fieldTriggeredBy: run.TriggeredBy,
 	}
 	if wait != nil {
 		resp["await_completion"] = true

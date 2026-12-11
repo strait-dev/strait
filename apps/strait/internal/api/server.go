@@ -894,7 +894,7 @@ func NewServer(deps ServerDeps) *Server {
 func oidcVerifierOrDisabled(cfg *config.Config) *oidcVerifier {
 	verifier, err := newOIDCVerifier(cfg)
 	if err != nil {
-		slog.Warn("failed to initialize OIDC verifier; disabling OIDC auth", "error", err)
+		slog.Warn("failed to initialize OIDC verifier; disabling OIDC auth", fieldError, err)
 		return &oidcVerifier{enabled: false}
 	}
 	return verifier
@@ -1232,7 +1232,7 @@ func (s *Server) dbBackpressure(next http.Handler) http.Handler {
 func (s *Server) shedForDatabase(w http.ResponseWriter, r *http.Request, class dbAdmissionClass, verdict dbAdmissionVerdict) {
 	if s.metrics != nil && s.metrics.DBBackpressureShed != nil {
 		s.metrics.DBBackpressureShed.Add(r.Context(), 1, metric.WithAttributes(
-			attribute.String("reason", string(verdict.Reason)),
+			attribute.String(fieldReason, string(verdict.Reason)),
 			attribute.String("class", class.String()),
 		))
 	}
@@ -1287,9 +1287,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	)
 
 	resp := map[string]any{
-		"status":    "ok",
-		"version":   s.version,
-		"timestamp": time.Now().UTC().Format(time.RFC3339),
+		fieldStatus:  "ok",
+		fieldVersion: s.version,
+		"timestamp":  time.Now().UTC().Format(time.RFC3339),
 	}
 
 	// Detailed subsystem checks are only exposed to authenticated internal callers.
@@ -1303,7 +1303,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		result, sampled := s.healthSampler.Last()
 
 		if sampled && result.Status != health.StatusUp {
-			resp["status"] = string(result.Status)
+			resp[fieldStatus] = string(result.Status)
 		}
 
 		if isInternal {
@@ -1330,7 +1330,7 @@ func (s *Server) handleHealthReady(w http.ResponseWriter, r *http.Request) {
 		crypto.ConstantTimeEqualString(secret, s.config.InternalSecret)
 
 	if s.healthSampler == nil {
-		respondJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+		respondJSON(w, http.StatusOK, map[string]string{fieldStatus: "ready"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.healthSampler.Timeout())
@@ -1341,18 +1341,18 @@ func (s *Server) handleHealthReady(w http.ResponseWriter, r *http.Request) {
 			respondJSON(w, http.StatusServiceUnavailable, result)
 			return
 		}
-		respondJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready"})
+		respondJSON(w, http.StatusServiceUnavailable, map[string]string{fieldStatus: "not_ready"})
 		return
 	}
 	if isInternal {
 		respondJSON(w, http.StatusOK, result)
 		return
 	}
-	respondJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	respondJSON(w, http.StatusOK, map[string]string{fieldStatus: "ready"})
 }
 
 func respondJSON(w http.ResponseWriter, status int, data any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", mediaTypeJSON)
 	w.WriteHeader(status)
 	if data != nil {
 		if err := json.NewEncoder(w).Encode(data); err != nil {
@@ -1539,7 +1539,7 @@ func (s *Server) handleAPIReference(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOpenAPISpec(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", mediaTypeJSON)
 	w.Header().Set("Vary", "Accept-Encoding")
 	if acceptsGzip(r.Header.Get("Accept-Encoding")) && len(s.cachedOpenAPISpecGzip) > 0 {
 		w.Header().Set("Content-Encoding", "gzip")
@@ -1585,7 +1585,7 @@ func (s *Server) handleOAuthProtectedResource(w http.ResponseWriter, _ *http.Req
 	}
 
 	scopes := []string{
-		"openid", "profile", "email", "offline_access",
+		"openid", fieldProfile, "email", "offline_access",
 		"jobs:read", "jobs:write", "jobs:trigger",
 		"runs:read", "runs:write",
 		"workflows:read", "workflows:write", "workflows:trigger",

@@ -36,7 +36,7 @@ func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJob
 	}
 	condition := req.Condition
 	if condition == "" {
-		condition = "completed"
+		condition = wordCompleted
 	}
 	if !isValidDependencyCondition(condition) {
 		return nil, huma.Error400BadRequest("condition must be one of: completed, failed, any")
@@ -51,7 +51,7 @@ func (s *Server) handleCreateJobDependency(ctx context.Context, input *CreateJob
 	}
 	s.refreshJobDependencyCacheAfterMutation(ctx, scope, jobID)
 	s.emitAuditEvent(ctx, domain.AuditActionJobDependencyCreated, "job_dependency", dep.ID, map[string]any{
-		"job_id":            jobID,
+		fieldJobID:          jobID,
 		"depends_on_job_id": req.DependsOnJobID,
 		"condition":         condition,
 	})
@@ -203,7 +203,7 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 	}
 	s.refreshJobDependencyCacheAfterMutation(ctx, cacheScope, input.JobID)
 	s.emitAuditEvent(ctx, domain.AuditActionJobDependencyDeleted, "job_dependency", input.DepID, map[string]any{
-		"job_id":            input.JobID,
+		fieldJobID:          input.JobID,
 		"depends_on_job_id": dep.DependsOnJobID,
 	})
 	return noBody[struct{}]()
@@ -211,7 +211,7 @@ func (s *Server) handleDeleteJobDependency(ctx context.Context, input *DeleteJob
 
 func isValidDependencyCondition(condition string) bool {
 	switch condition {
-	case "completed", "failed", "any":
+	case wordCompleted, wordFailed, "any":
 		return true
 	default:
 		return false

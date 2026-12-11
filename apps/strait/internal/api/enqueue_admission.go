@@ -106,9 +106,9 @@ func (s *Server) admitEnqueueBeforeTx(w http.ResponseWriter, r *http.Request, pr
 			return ctx, false
 		}
 	}
-	s.recordEnqueueAdmission(ctx, "error")
+	s.recordEnqueueAdmission(ctx, fieldError)
 	if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
-		slog.Info("retryable enqueue admission failure", "project_id", projectID, "error", err)
+		slog.Info("retryable enqueue admission failure", fieldProjectID, projectID, fieldError, err)
 		respondDatabaseAdmission429(w, r)
 		return ctx, false
 	}

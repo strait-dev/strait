@@ -89,13 +89,13 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 	// rather than silently pass it through. A downed rate-limit service
 	// must not open the door for a compromised key to bulk-export the log.
 	if s.rateLimiter == nil {
-		slog.Error("audit export rate limiter is not configured; denying request", "project_id", projectID)
+		slog.Error("audit export rate limiter is not configured; denying request", fieldProjectID, projectID)
 		return nil, huma.Error503ServiceUnavailable("rate limit service unavailable, please retry")
 	}
 	rlKey := "audit_export:" + projectID
 	result, rlErr := s.rateLimiter.AllowStrict(ctx, rlKey, maxExportsPerProjectPerHour, time.Hour)
 	if rlErr != nil {
-		slog.Error("audit export rate limit check failed, denying request", "project_id", projectID, "error", rlErr)
+		slog.Error("audit export rate limit check failed, denying request", fieldProjectID, projectID, fieldError, rlErr)
 		return nil, huma.Error503ServiceUnavailable("rate limit service unavailable, please retry")
 	}
 	if !result.Allowed {
@@ -139,18 +139,18 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 	}
 
 	auditDetails := map[string]any{
-		"from":                 input.From,
+		fieldFrom:              input.From,
 		"to":                   input.To,
-		"format":               format,
+		fieldFormat:            format,
 		"filter_actor":         input.ActorID,
 		"filter_resource_type": input.ResourceType,
 		"cursor":               input.Cursor,
 	}
 	if err := s.createRequiredAuditEvent(ctx, domain.AuditActionAuditExported, "audit", projectID, auditDetails); err != nil {
-		slog.Warn("failed to create required audit export event", "project_id", projectID, "error", err)
+		slog.Warn("failed to create required audit export event", fieldProjectID, projectID, fieldError, err)
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "required_write_failed")))
+				metric.WithAttributes(attribute.String(fieldReason, "required_write_failed")))
 		}
 		return nil, internalError("failed to record audit export", err)
 	}
@@ -199,7 +199,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 		w.Header().Set("X-Audit-Signature", "sha256="+sig)
 		setExportFormatHeaders(w, format)
 		if _, werr := w.Write(buf.Bytes()); werr != nil {
-			slog.Warn("audit export write error", "err", werr, "project_id", projectID)
+			slog.Warn("audit export write error", "err", werr, fieldProjectID, projectID)
 		}
 		s.emitExportCappedIfNeeded(ctx, written, projectID, rowCap)
 		return noBody[ExportAuditEventsOutput]()
@@ -215,7 +215,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 		// enough context to correlate a truncated payload report with the
 		// server-side failure.
 		slog.Warn("audit export stream error after headers",
-			"err", err, "project_id", projectID, "format", format,
+			"err", err, fieldProjectID, projectID, fieldFormat, format,
 			"rows_written", written.Count)
 	}
 	s.emitExportCappedIfNeeded(ctx, written, projectID, rowCap)
@@ -243,14 +243,14 @@ func (s *Server) emitExportCappedIfNeeded(ctx context.Context, page record.Expor
 // for the chosen export format.
 func setExportFormatHeaders(w http.ResponseWriter, format string) {
 	switch format {
-	case "csv":
+	case wordCSV:
 		w.Header().Set("Content-Type", "text/csv")
 		w.Header().Set("Content-Disposition", "attachment; filename=audit-events.csv")
-	case "ndjson":
+	case wordNDJSON:
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Content-Disposition", "attachment; filename=audit-events.ndjson")
 	default:
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", mediaTypeJSON)
 		w.Header().Set("Content-Disposition", "attachment; filename=audit-events.json")
 	}
 }
@@ -258,9 +258,9 @@ func setExportFormatHeaders(w http.ResponseWriter, format string) {
 // streamAuditByFormat dispatches to the correct per-format streaming writer.
 func (s *Server) streamAuditByFormat(ctx context.Context, format string, out io.Writer, flusher http.Flusher, canFlush bool, projectID string, page record.ExportRequest) (record.ExportPage, error) {
 	switch format {
-	case "csv":
+	case wordCSV:
 		return s.streamAuditCSV(ctx, out, flusher, canFlush, projectID, page)
-	case "ndjson":
+	case wordNDJSON:
 		return s.streamAuditNDJSON(ctx, out, flusher, canFlush, projectID, page)
 	default:
 		return s.streamAuditJSON(ctx, out, flusher, canFlush, projectID, page)
@@ -288,7 +288,7 @@ const exportFlushInterval = 1000
 
 func (s *Server) streamAuditCSV(ctx context.Context, w io.Writer, flusher http.Flusher, canFlush bool, projectID string, page record.ExportRequest) (record.ExportPage, error) {
 	cw := csv.NewWriter(w)
-	header := []string{"id", "project_id", "actor_id", "actor_type", "action", "resource_type", "resource_id", "details", "created_at", "remote_ip", "user_agent", "request_id", "trace_id", "schema_version", "seq", "previous_hash", "entry_hash", "signature"}
+	header := []string{"id", fieldProjectID, "actor_id", "actor_type", "action", fieldResourceType, "resource_id", "details", fieldCreatedAt, "remote_ip", "user_agent", fieldRequestID, "trace_id", "schema_version", "seq", "previous_hash", "entry_hash", "signature"}
 	if err := cw.Write(header); err != nil {
 		return record.ExportPage{}, fmt.Errorf("write csv header: %w", err)
 	}

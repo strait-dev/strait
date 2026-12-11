@@ -177,8 +177,8 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "delivery not found", "failed to retry delivery")
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookDeliveryRetried, "webhook_delivery", deliveryID, map[string]any{
-		"subscription_id": d.SubscriptionID,
-		"previous_status": d.Status,
+		fieldSubscriptionID: d.SubscriptionID,
+		fieldPreviousStatus: d.Status,
 	})
 	return &RetryWebhookDeliveryOutput{Body: sanitizeWebhookDeliveryResponsePtr(retried)}, nil
 }

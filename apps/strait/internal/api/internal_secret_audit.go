@@ -56,9 +56,9 @@ func (s *Server) recordManagementRequest(r *http.Request, status int, audited bo
 		// Metrics scrapes and debug pages reach no tenant's data.
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			slog.Info("management secret read",
-				"method", r.Method, "route", route, "path", r.URL.Path, "status", status,
-				"project_id", projectIDFromContext(ctx), "actor_id", actorFromContext(ctx),
-				"request_id", requestIDFromContext(ctx))
+				fieldMethod, r.Method, "route", route, fieldPath, r.URL.Path, fieldStatus, status,
+				fieldProjectID, projectIDFromContext(ctx), "actor_id", actorFromContext(ctx),
+				fieldRequestID, requestIDFromContext(ctx))
 		}
 		return
 	}
@@ -77,10 +77,10 @@ func (s *Server) recordManagementRequest(r *http.Request, status int, audited bo
 	}
 	ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
 	s.emitAuditEventAsync(ctx, domain.AuditActionInternalSecretWrite, "route", route, map[string]any{
-		"method": r.Method,
-		"route":  route,
-		"path":   r.URL.Path,
-		"status": status,
+		fieldMethod: r.Method,
+		"route":     route,
+		fieldPath:   r.URL.Path,
+		fieldStatus: status,
 	})
 }
 
@@ -152,5 +152,5 @@ func bypassCallerLabel(ctx context.Context) string {
 	if id := actorFromContext(ctx); id != "" {
 		return id
 	}
-	return "internal_secret"
+	return fieldInternalSecret
 }

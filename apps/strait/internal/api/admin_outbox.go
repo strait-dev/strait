@@ -295,10 +295,10 @@ func adminOutboxRow(row store.QuarantinedOutboxRow) AdminOutboxRow {
 func outboxAuditSnapshot(row store.QuarantinedOutboxRow) map[string]any {
 	snapshot := map[string]any{
 		"id":                      row.ID,
-		"project_id":              row.ProjectID,
-		"job_id":                  row.JobID,
-		"priority":                row.Priority,
-		"created_at":              row.CreatedAt,
+		fieldProjectID:            row.ProjectID,
+		fieldJobID:                row.JobID,
+		fieldPriority:             row.Priority,
+		fieldCreatedAt:            row.CreatedAt,
 		"consumed_at":             row.ConsumedAt,
 		"payload_bytes":           len(row.Payload),
 		"metadata_bytes":          len(row.Metadata),
@@ -331,8 +331,8 @@ var errOutboxAdminStoreUnavailable = errors.New("outbox admin store unavailable"
 func (s *Server) newOutboxAuditEvent(ctx context.Context, projectID, action, outboxID string, before, after any) (*domain.AuditEvent, error) {
 	details := map[string]any{
 		"outbox_id": outboxID,
-		"before":    before,
-		"after":     after,
+		fieldBefore: before,
+		fieldAfter:  after,
 	}
 	raw, err := s.marshalAndCapDetails(ctx, action, details)
 	if err != nil {
@@ -342,7 +342,7 @@ func (s *Server) newOutboxAuditEvent(ctx context.Context, projectID, action, out
 	actorID := actorFromContext(ctx)
 	actorType, _ := ctx.Value(ctxActorTypeKey).(string)
 	if actorType == "" {
-		actorType = "api_key"
+		actorType = fieldAPIKey
 	}
 
 	markRequestAudited(ctx)

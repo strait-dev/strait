@@ -53,12 +53,12 @@ func (s *Server) handleBulkCancelWorkflowRuns(ctx context.Context, input *BulkCa
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunBulkCancelled, "workflow_run", "", map[string]any{
-		"count":            len(canceled),
-		"total":            len(req.WorkflowRunIDs),
-		"workflow_run_ids": canceled,
+		fieldCount:          len(canceled),
+		fieldTotal:          len(req.WorkflowRunIDs),
+		fieldWorkflowRunIDs: canceled,
 	})
 
-	return &BulkCancelWorkflowRunsOutput{Body: map[string]any{"canceled": len(canceled), "workflow_run_ids": canceled}}, nil
+	return &BulkCancelWorkflowRunsOutput{Body: map[string]any{wordCanceled: len(canceled), fieldWorkflowRunIDs: canceled}}, nil
 }
 
 // runsInEnvironment keeps the runs an environment-scoped key may act on. A run
@@ -138,22 +138,22 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 			var err error
 			_, newRun, err = s.retryWorkflowRun(itemCtx, wrID)
 			return err
-		}, "workflow_run_id", wrID)
+		}, fieldWorkflowRunID, wrID)
 		if failure != nil {
-			results[i] = replayResult{OriginalRunID: wrID, Status: "failed", Error: failure.message}
+			results[i] = replayResult{OriginalRunID: wrID, Status: wordFailed, Error: failure.message}
 			continue
 		}
-		results[i] = replayResult{OriginalRunID: wrID, NewRunID: newRun.ID, Status: "replayed"} //nolint:nilaway // a nil failure means the replay returned a run
+		results[i] = replayResult{OriginalRunID: wrID, NewRunID: newRun.ID, Status: fieldReplayed} //nolint:nilaway // a nil failure means the replay returned a run
 		replayed++
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunBulkReplayed, "workflow_run", "", map[string]any{
-		"count":            replayed,
-		"total":            len(req.WorkflowRunIDs),
-		"workflow_run_ids": req.WorkflowRunIDs,
+		fieldCount:          replayed,
+		fieldTotal:          len(req.WorkflowRunIDs),
+		fieldWorkflowRunIDs: req.WorkflowRunIDs,
 	})
 
-	return &BulkReplayWorkflowRunsOutput{Body: map[string]any{"results": results, "total": len(req.WorkflowRunIDs), "replayed": replayed}}, nil
+	return &BulkReplayWorkflowRunsOutput{Body: map[string]any{fieldResults: results, fieldTotal: len(req.WorkflowRunIDs), fieldReplayed: replayed}}, nil
 }
 
 // replayOrder is the order a bulk replay takes its items in, as indexes of ids:

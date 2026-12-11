@@ -14,7 +14,7 @@ import (
 	"strait/internal/pubsub"
 )
 
-var eventTriggerStatusFramePrefix = sseDataFramePrefix("status")
+var eventTriggerStatusFramePrefix = sseDataFramePrefix(fieldStatus)
 
 func writeEventTriggerStatusFrame(w io.Writer, msg []byte) error {
 	return writeSSEDataFrame(w, eventTriggerStatusFramePrefix, msg)
@@ -262,13 +262,13 @@ func (s *Server) publishTriggerStatusChange(ctx context.Context, trigger *domain
 
 	payload, err := marshalTriggerStatusChangePayload(trigger, time.Now().UTC())
 	if err != nil {
-		slog.Warn("failed to marshal trigger status payload", "trigger_id", trigger.ID, "error", err)
+		slog.Warn("failed to marshal trigger status payload", "trigger_id", trigger.ID, fieldError, err)
 		return
 	}
 
 	channel := eventTriggerChannel(trigger.ID)
 	if err := s.pubsub.Publish(ctx, channel, payload); err != nil {
-		slog.Warn("failed to publish trigger status change", "trigger_id", trigger.ID, "channel", channel, "error", err)
+		slog.Warn("failed to publish trigger status change", "trigger_id", trigger.ID, "channel", channel, fieldError, err)
 	}
 }
 

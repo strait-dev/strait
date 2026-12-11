@@ -65,12 +65,12 @@ func (s *Server) handlePauseJob(ctx context.Context, input *PauseJobInput) (*Pau
 		}
 
 		slog.Info("job paused",
-			"job_id", input.JobID,
-			"reason", input.Body.Reason,
+			fieldJobID, input.JobID,
+			fieldReason, input.Body.Reason,
 			"actor", actorFromContext(ctx),
-			"project_id", projectIDFromContext(ctx))
-		s.emitAuditEvent(ctx, domain.AuditActionJobPaused, "job", input.JobID, map[string]any{
-			"reason": input.Body.Reason,
+			fieldProjectID, projectIDFromContext(ctx))
+		s.emitAuditEvent(ctx, domain.AuditActionJobPaused, fieldJob, input.JobID, map[string]any{
+			fieldReason: input.Body.Reason,
 		})
 	}
 
@@ -123,10 +123,10 @@ func (s *Server) handleResumeJob(ctx context.Context, input *ResumeJobInput) (*R
 		}
 
 		slog.Info("job resumed",
-			"job_id", input.JobID,
+			fieldJobID, input.JobID,
 			"actor", actorFromContext(ctx),
-			"project_id", projectIDFromContext(ctx))
-		s.emitAuditEvent(ctx, domain.AuditActionJobResumed, "job", input.JobID, nil)
+			fieldProjectID, projectIDFromContext(ctx))
+		s.emitAuditEvent(ctx, domain.AuditActionJobResumed, fieldJob, input.JobID, nil)
 	}
 
 	updated, err := s.tenantJob(ctx, input.JobID)

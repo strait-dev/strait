@@ -198,7 +198,7 @@ func (s *Server) appendAuditBatch(events []*domain.AuditEvent) (appended bool) {
 	if err := record.Append(ctx, s.store, events...); err != nil {
 		slog.Warn("audit batch write failed, writing one event at a time",
 			"events", len(events),
-			"error", err)
+			fieldError, err)
 		return false
 	}
 	if s.metrics != nil && s.metrics.AuditEventsEmitted != nil {
@@ -213,13 +213,13 @@ func (s *Server) processAuditAsyncEvent(ev *domain.AuditEvent) {
 		if r := recover(); r != nil {
 			slog.Error("audit drainer panic recovered",
 				"action", ev.Action,
-				"resource_type", ev.ResourceType,
+				fieldResourceType, ev.ResourceType,
 				"resource_id", ev.ResourceID,
 				"panic", r,
 				"stack", string(debug.Stack()))
 			if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 				s.metrics.AuditEventsDropped.Add(context.Background(), 1,
-					metric.WithAttributes(attribute.String("reason", "panic")))
+					metric.WithAttributes(attribute.String(fieldReason, "panic")))
 			}
 		}
 	}()
@@ -258,18 +258,18 @@ func (s *Server) appendAuditWithRetry(parent context.Context, ev *domain.AuditEv
 		// The id was given at enqueue, so finding it in the Record means an
 		// earlier try committed although it reported an error.
 		if err == nil || errors.Is(err, record.ErrEntryExists) {
-			s.countAuditRetry(attempt, "success")
+			s.countAuditRetry(attempt, fieldSuccess)
 			s.countAuditEmitted()
 			return nil
 		}
 		lastErr = err
-		s.countAuditRetry(attempt, "failed")
+		s.countAuditRetry(attempt, wordFailed)
 		slog.Warn("audit event write attempt failed",
 			"action", ev.Action,
-			"resource_type", ev.ResourceType,
+			fieldResourceType, ev.ResourceType,
 			"resource_id", ev.ResourceID,
 			"attempt", attempt+1,
-			"error", err)
+			fieldError, err)
 	}
 	return lastErr
 }
@@ -308,28 +308,28 @@ func (s *Server) spillAuditEvent(parent context.Context, ev *domain.AuditEvent, 
 	if dlqErr := s.store.CreateAuditEventDeadletter(ctx, ev, cause.Error(), len(auditRetryDelays)); dlqErr != nil {
 		slog.Error("audit event deadletter write ALSO failed — event lost",
 			"action", ev.Action,
-			"resource_type", ev.ResourceType,
+			fieldResourceType, ev.ResourceType,
 			"resource_id", ev.ResourceID,
-			"project_id", ev.ProjectID,
+			fieldProjectID, ev.ProjectID,
 			"actor_id", ev.ActorID,
 			"details", string(ev.Details),
 			"primary_error", cause.Error(),
 			"deadletter_error", dlqErr)
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(context.Background(), 1,
-				metric.WithAttributes(attribute.String("reason", "deadletter_failed")))
+				metric.WithAttributes(attribute.String(fieldReason, "deadletter_failed")))
 		}
 		return
 	}
 	slog.Warn("audit event spilled to deadletter table",
 		"action", ev.Action,
-		"resource_type", ev.ResourceType,
+		fieldResourceType, ev.ResourceType,
 		"resource_id", ev.ResourceID,
 		"retry_count", len(auditRetryDelays),
 		"primary_error", cause.Error())
 	if s.metrics != nil && s.metrics.AuditEventsDeadlettered != nil {
 		s.metrics.AuditEventsDeadlettered.Add(context.Background(), 1,
-			metric.WithAttributes(attribute.String("reason", "write_failed")))
+			metric.WithAttributes(attribute.String(fieldReason, "write_failed")))
 	}
 }
 
@@ -500,7 +500,7 @@ func (s *Server) validateActorForEmit(ctx context.Context, action string) (actor
 	// internal path (empty type, "internal", "sse_token"). Explicit
 	// "user" or "api_key" with empty actor ID is a middleware bug.
 	switch actorType {
-	case "", "internal", "sse_token":
+	case "", wordInternal, "sse_token":
 		return actorID, actorType, true
 	}
 	slog.Error("audit emit rejected: missing actor on authenticated request",
@@ -508,7 +508,7 @@ func (s *Server) validateActorForEmit(ctx context.Context, action string) (actor
 		"actor_type", actorType)
 	if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 		s.metrics.AuditEventsDropped.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("reason", "missing_actor")))
+			metric.WithAttributes(attribute.String(fieldReason, "missing_actor")))
 	}
 	return "", "", false
 }
@@ -564,7 +564,7 @@ func (s *Server) enqueueAuditEventAsync(ctx context.Context, ev *domain.AuditEve
 		s.auditAsyncMu.RUnlock()
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "backpressure_degraded")))
+				metric.WithAttributes(attribute.String(fieldReason, "backpressure_degraded")))
 		}
 		s.appendAuditSync(ctx, ev, "backpressure_degraded")
 		return
@@ -576,11 +576,11 @@ func (s *Server) enqueueAuditEventAsync(ctx context.Context, ev *domain.AuditEve
 		s.auditAsyncMu.RUnlock()
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "buffer_full")))
+				metric.WithAttributes(attribute.String(fieldReason, "buffer_full")))
 		}
 		slog.Warn("audit async buffer full, dropping event",
 			"action", ev.Action,
-			"resource_type", ev.ResourceType,
+			fieldResourceType, ev.ResourceType,
 			"resource_id", ev.ResourceID)
 	}
 }
@@ -598,13 +598,13 @@ func (s *Server) appendAuditSync(ctx context.Context, ev *domain.AuditEvent, rea
 	syncCtx, syncCancel := context.WithTimeout(auditWriterContext(), auditSyncWriteTimeout)
 	syncErr := record.Append(syncCtx, s.store, ev)
 	syncCancel()
-	outcome := "success"
+	outcome := fieldSuccess
 	if syncErr != nil {
-		outcome = "failure"
-		slog.Warn("sync audit write failed", "reason", reason, "action", ev.Action, "error", syncErr)
+		outcome = fieldFailure
+		slog.Warn("sync audit write failed", fieldReason, reason, "action", ev.Action, fieldError, syncErr)
 		if reason != "backpressure_degraded" && s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", reason)))
+				metric.WithAttributes(attribute.String(fieldReason, reason)))
 		}
 	} else if s.metrics != nil && s.metrics.AuditEventsEmitted != nil {
 		s.metrics.AuditEventsEmitted.Add(ctx, 1,
@@ -623,10 +623,10 @@ func (s *Server) knownAuditAction(ctx context.Context, action, resourceType, res
 		return true
 	}
 	slog.Error("audit event with an unknown action rejected",
-		"action", action, "resource_type", resourceType, "resource_id", resourceID)
+		"action", action, fieldResourceType, resourceType, "resource_id", resourceID)
 	if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 		s.metrics.AuditEventsDropped.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("reason", "unknown_action")))
+			metric.WithAttributes(attribute.String(fieldReason, "unknown_action")))
 	}
 	return false
 }

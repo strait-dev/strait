@@ -85,7 +85,7 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 		return nil, err
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionCreated, "webhook_subscription", sub.ID, map[string]any{
-		"url_host":    urlHost(req.WebhookURL),
+		fieldURLHost:  urlHost(req.WebhookURL),
 		"event_types": req.EventTypes,
 		"active":      active,
 	})
@@ -160,7 +160,7 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 		return nil, internalError("failed to delete webhook subscription", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionDeleted, "webhook_subscription", input.ID, map[string]any{
-		"url_host":    urlHost(sub.WebhookURL),
+		fieldURLHost:  urlHost(sub.WebhookURL),
 		"event_types": sub.EventTypes,
 	})
 	return noBody[struct{}]()
@@ -227,7 +227,7 @@ func (s *Server) handleRotateWebhookSecret(ctx context.Context, input *RotateWeb
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionRotateSecret, "webhook_subscription", input.ID, map[string]any{
-		"grace_expires_at":     graceExpiresAt,
+		fieldGraceExpiresAt:    graceExpiresAt,
 		"grace_period_minutes": graceMins,
 	})
 

@@ -90,13 +90,13 @@ func (s *Server) costReportOutcome(ctx context.Context, runID string, err error,
 func (s *Server) afterBudgetStop(ctx context.Context, runID string) {
 	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
-		slog.Error("failed to read run stopped by a budget", "run_id", runID, "error", err)
+		slog.Error("failed to read run stopped by a budget", fieldRunID, runID, fieldError, err)
 		return
 	}
 	if run.Status.IsFinal() {
 		if s.workflowCallback != nil {
 			if err := s.workflowCallback.OnJobRunTerminal(ctx, run); err != nil {
-				slog.Error("workflow callback failed", "run_id", runID, "error", err)
+				slog.Error("workflow callback failed", fieldRunID, runID, fieldError, err)
 			}
 		}
 	}

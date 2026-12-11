@@ -76,14 +76,14 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		return nil, err
 	}
 
-	s.emitAuditEvent(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobCreated, "job", job.ID, map[string]any{
-		"name":           job.Name,
-		"slug":           job.Slug,
-		"cron":           job.Cron,
-		"execution_mode": string(job.ExecutionMode),
-		"group_id":       job.GroupID,
-		"environment_id": job.EnvironmentID,
-		"enabled":        job.Enabled,
+	s.emitAuditEvent(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobCreated, fieldJob, job.ID, map[string]any{
+		fieldName:          job.Name,
+		fieldSlug:          job.Slug,
+		"cron":             job.Cron,
+		"execution_mode":   string(job.ExecutionMode),
+		"group_id":         job.GroupID,
+		fieldEnvironmentID: job.EnvironmentID,
+		fieldEnabled:       job.Enabled,
 	})
 
 	return &CreateJobOutput{Body: job}, nil
@@ -236,7 +236,7 @@ func (s *Server) resolveCreateJobSigningSecret(req *CreateJobRequest) (string, e
 	if req.WebhookSecret != "" {
 		if signingSecret != "" && signingSecret != req.WebhookSecret {
 			slog.Warn("both webhook_secret and endpoint_signing_secret supplied on job create; using webhook_secret",
-				"project_id", req.ProjectID, "slug", req.Slug)
+				fieldProjectID, req.ProjectID, fieldSlug, req.Slug)
 		}
 		signingSecret = req.WebhookSecret
 	}

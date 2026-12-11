@@ -19,7 +19,7 @@ type SDKStreamChunkOutput struct{ Body map[string]string }
 
 func (s *Server) handleSDKStreamChunk(ctx context.Context, input *SDKStreamChunkInput) (*SDKStreamChunkOutput, error) {
 	if s.pubsub == nil {
-		return &SDKStreamChunkOutput{Body: map[string]string{"status": "ok"}}, nil
+		return &SDKStreamChunkOutput{Body: map[string]string{fieldStatus: "ok"}}, nil
 	}
 	if err := s.ensureSDKRunActive(ctx, input.RunID); err != nil {
 		return nil, err
@@ -33,7 +33,7 @@ func (s *Server) handleSDKStreamChunk(ctx context.Context, input *SDKStreamChunk
 		return nil, internalError("failed to marshal chunk", err)
 	}
 	if err := s.pubsub.Publish(ctx, "run_stream:"+input.RunID, payload); err != nil {
-		slog.Warn("failed to publish stream chunk", "run_id", input.RunID, "error", err)
+		slog.Warn("failed to publish stream chunk", fieldRunID, input.RunID, fieldError, err)
 	}
-	return &SDKStreamChunkOutput{Body: map[string]string{"status": "ok"}}, nil
+	return &SDKStreamChunkOutput{Body: map[string]string{fieldStatus: "ok"}}, nil
 }

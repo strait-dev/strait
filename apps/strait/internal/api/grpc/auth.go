@@ -97,7 +97,7 @@ func resolveAPIKeyFromContextWithLimitAndResolver(ctx context.Context, resolver 
 func grpcPeerIP(ctx context.Context) string {
 	p, ok := peer.FromContext(ctx)
 	if !grpcPeerHasAddress(ok, p) {
-		return "unknown"
+		return wordUnknown
 	}
 	addr := p.Addr.String() //nolint:nilaway // grpcPeerHasAddress has checked p.Addr
 	host, _, err := net.SplitHostPort(addr)
@@ -107,7 +107,7 @@ func grpcPeerIP(ctx context.Context) string {
 	if addr != "" {
 		return addr
 	}
-	return "unknown"
+	return wordUnknown
 }
 
 func grpcPeerHasAddress(ok bool, p *peer.Peer) bool {
@@ -157,7 +157,7 @@ func resolveAPIKeyFromContextWithResolver(ctx context.Context, resolver apiKeyRe
 		// The store could not answer. Fail closed with a retryable status so
 		// a healthy worker backs off and reconnects, instead of an
 		// unauthenticated answer it would treat as a permanent refusal.
-		slog.Warn("grpc worker auth lookup failed", "error", err)
+		slog.Warn("grpc worker auth lookup failed", fieldError, err)
 		return nil, status.Error(codes.Unavailable, "authentication temporarily unavailable; retry")
 	}
 	if apiKey == nil {

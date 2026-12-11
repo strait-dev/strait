@@ -68,9 +68,9 @@ func (s *Server) handleReplayWorkflowDeadLetter(ctx context.Context, input *Repl
 		return nil, internalError("failed to replay workflow dead letter", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowDeadLetterReplayed, "workflow_dead_letter", letter.ID, map[string]any{
-		"kind":            letter.Kind,
-		"subject_id":      letter.SubjectID,
-		"workflow_run_id": letter.WorkflowRunID,
+		"kind":             letter.Kind,
+		"subject_id":       letter.SubjectID,
+		fieldWorkflowRunID: letter.WorkflowRunID,
 	})
 	return &ReplayWorkflowDeadLetterOutput{Body: letter}, nil
 }

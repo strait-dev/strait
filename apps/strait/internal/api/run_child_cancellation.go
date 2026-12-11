@@ -37,7 +37,7 @@ func (s *Server) cancelChildRunsRecursive(ctx context.Context, scope store.Proje
 
 		canceled, err := s.store.CancelChildRunsByParentIDsScoped(ctx, scope, parentIDs, now, "parent run canceled")
 		if err != nil {
-			slog.Error("failed to bulk cancel child runs", "depth", depth, "parent_count", len(parentIDs), "error", err)
+			slog.Error("failed to bulk cancel child runs", "depth", depth, "parent_count", len(parentIDs), fieldError, err)
 			break
 		}
 		if canceled == 0 {

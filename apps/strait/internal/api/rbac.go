@@ -26,7 +26,7 @@ func (s *Server) validateCallerCanGrantPermissions(ctx context.Context, requeste
 	actor := accessActor(ctx)
 	held, err := s.heldPermissions(ctx, actor)
 	if err != nil {
-		slog.Warn("failed to load caller permissions for escalation check", "error", err)
+		slog.Warn("failed to load caller permissions for escalation check", fieldError, err)
 		return huma.Error403Forbidden("unable to verify caller permissions")
 	}
 	if err := access.CanGrant(actor, held, requested); err != nil {
@@ -292,7 +292,7 @@ func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, reso
 	}
 	detailsJSON, err := s.marshalAndCapDetails(ctx, action, details)
 	if err != nil {
-		slog.Warn("failed to marshal audit event details", "action", action, "error", err)
+		slog.Warn("failed to marshal audit event details", "action", action, fieldError, err)
 		return nil, errAuditDetailsMarshal
 	}
 	return s.auditEventFromContext(ctx, actorID, actorType, action, resourceType, resourceID, detailsJSON), nil
@@ -308,7 +308,7 @@ func (s *Server) buildOrDropAuditEvent(ctx context.Context, action, resourceType
 	if err != nil {
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "details_marshal_failed")))
+				metric.WithAttributes(attribute.String(fieldReason, "details_marshal_failed")))
 		}
 		return nil
 	}
@@ -321,10 +321,10 @@ func (s *Server) emitAuditEvent(ctx context.Context, action, resourceType, resou
 		return
 	}
 	if err := record.Append(ctx, s.store, ev); err != nil {
-		slog.Warn("failed to create audit event", "action", action, "resource_type", resourceType, "resource_id", resourceID, "error", err)
+		slog.Warn("failed to create audit event", "action", action, fieldResourceType, resourceType, "resource_id", resourceID, fieldError, err)
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
-				metric.WithAttributes(attribute.String("reason", "sync_write_failed")))
+				metric.WithAttributes(attribute.String(fieldReason, "sync_write_failed")))
 		}
 	}
 }
@@ -373,7 +373,7 @@ func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (
 		}
 		return nil, internalError("failed to create role", err)
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionRoleCreated, "role", role.ID, map[string]any{"name": role.Name, "description": role.Description, "permissions": role.Permissions, "parent_role": role.ParentRoleID, "project_id": role.ProjectID, "is_system": role.IsSystem, "change_source": "rbac_api"})
+	s.emitAuditEvent(ctx, domain.AuditActionRoleCreated, "role", role.ID, map[string]any{fieldName: role.Name, "description": role.Description, "permissions": role.Permissions, "parent_role": role.ParentRoleID, fieldProjectID: role.ProjectID, "is_system": role.IsSystem, "change_source": "rbac_api"})
 	return &CreateRoleOutput{Body: role}, nil
 }
 
@@ -507,7 +507,7 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 		return nil, err
 	}
 	s.invalidatePermissionCacheForUsers(previousRole.ProjectID, affectedUsers)
-	s.emitAuditEvent(ctx, domain.AuditActionRoleUpdated, "role", roleID, map[string]any{"changes": map[string]any{"before": previousRole, "after": updated}})
+	s.emitAuditEvent(ctx, domain.AuditActionRoleUpdated, "role", roleID, map[string]any{fieldChanges: map[string]any{fieldBefore: previousRole, fieldAfter: updated}})
 	return &UpdateRoleOutput{Body: updated}, nil
 }
 
@@ -571,7 +571,7 @@ func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (
 		return nil, internalError("failed to delete role", err)
 	}
 	s.invalidatePermissionCacheForUsers(role.ProjectID, affectedUsers)
-	slog.Info("role deleted", "role_id", input.RoleID, "actor", actorFromContext(ctx), "project_id", projectIDFromContext(ctx))
+	slog.Info("role deleted", "role_id", input.RoleID, "actor", actorFromContext(ctx), fieldProjectID, projectIDFromContext(ctx))
 	s.emitAuditEvent(ctx, domain.AuditActionRoleDeleted, "role", input.RoleID, nil)
 	return noBody[struct{}]()
 }
@@ -629,7 +629,7 @@ func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInpu
 		return nil, err
 	}
 	s.invalidatePermissionCacheForUser(ctx, m.ProjectID, m.UserID)
-	s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", m.RoleID, map[string]any{"user_id": m.UserID, "project_id": m.ProjectID})
+	s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", m.RoleID, map[string]any{fieldUserID: m.UserID, fieldProjectID: m.ProjectID})
 	return &AssignMemberOutput{Body: m}, nil
 }
 
@@ -659,7 +659,7 @@ func (s *Server) handleSelfGrantRole(ctx context.Context, input *SelfGrantRoleIn
 		return nil, internalError("failed to verify role", err)
 	}
 	member := &domain.ProjectMemberRole{ProjectID: projectID, UserID: actor.ID, RoleID: roleID, GrantedBy: actor.ID}
-	event, err := s.buildAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", roleID, map[string]any{"user_id": actor.ID, "project_id": projectID})
+	event, err := s.buildAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", roleID, map[string]any{fieldUserID: actor.ID, fieldProjectID: projectID})
 	if err != nil || event == nil {
 		return nil, internalError("failed to build audit event", err)
 	}
@@ -703,11 +703,11 @@ func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignM
 		}
 		result := bulkAssignMemberResult{UserID: item.UserID, RoleID: item.RoleID, Status: "assigned"}
 		if reason != "" {
-			result.Status, result.Error = "error", reason
+			result.Status, result.Error = fieldError, reason
 		}
 		results = append(results, result)
 	}
-	return &BulkAssignMembersOutput{Body: map[string]any{"results": results, "total": len(results)}}, nil
+	return &BulkAssignMembersOutput{Body: map[string]any{fieldResults: results, fieldTotal: len(results)}}, nil
 }
 
 // assignBulkMember assigns one item. It returns why the item was refused, or ""
@@ -743,7 +743,7 @@ func (s *Server) assignBulkMember(ctx context.Context, scope store.ProjectScope,
 		return failure.message, nil
 	}
 	s.invalidatePermissionCacheForUser(ctx, projectID, item.UserID)
-	s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", item.RoleID, map[string]any{"user_id": item.UserID, "project_id": projectID, "bulk": true})
+	s.emitAuditEvent(ctx, domain.AuditActionPermissionGranted, "role", item.RoleID, map[string]any{fieldUserID: item.UserID, fieldProjectID: projectID, "bulk": true})
 	return "", nil
 }
 
@@ -855,14 +855,14 @@ func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInpu
 		return nil, internalError("failed to remove member", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, projectID, userID)
-	slog.Info("member removed", "user_id", userID, "actor", actorFromContext(ctx), "project_id", projectID)
+	slog.Info("member removed", fieldUserID, userID, "actor", actorFromContext(ctx), fieldProjectID, projectID)
 	resourceID := userID
 	roleID := ""
 	if memberRole != nil && memberRole.RoleID != "" {
 		roleID = memberRole.RoleID
 		resourceID = memberRole.RoleID
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionPermissionRevoked, "role", resourceID, map[string]any{"user_id": userID, "project_id": projectID, "role_id": roleID})
+	s.emitAuditEvent(ctx, domain.AuditActionPermissionRevoked, "role", resourceID, map[string]any{fieldUserID: userID, fieldProjectID: projectID, "role_id": roleID})
 	return noBody[struct{}]()
 }
 
@@ -896,7 +896,7 @@ func (s *Server) handleSeedSystemRoles(ctx context.Context, _ *SeedSystemRolesIn
 		}
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionRoleSystemSeeded, "role", projectID, map[string]any{
-		"project_id":     projectID,
+		fieldProjectID:   projectID,
 		"system_roles":   roleNames,
 		"roles_returned": len(roles),
 	})
@@ -934,7 +934,7 @@ func (s *Server) handleCreateResourcePolicy(ctx context.Context, input *CreateRe
 		return nil, internalError("failed to create resource policy", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, req.ProjectID, req.UserID)
-	s.emitAuditEvent(ctx, domain.AuditActionResourcePolicyCreated, "resource_policy", policy.ID, map[string]any{"resource_type": req.ResourceType, "resource_id": req.ResourceID, "user_id": req.UserID, "actions": req.Actions})
+	s.emitAuditEvent(ctx, domain.AuditActionResourcePolicyCreated, "resource_policy", policy.ID, map[string]any{fieldResourceType: req.ResourceType, "resource_id": req.ResourceID, fieldUserID: req.UserID, "actions": req.Actions})
 	return &CreateResourcePolicyOutput{Body: policy}, nil
 }
 
@@ -980,7 +980,7 @@ func (s *Server) handleDeleteResourcePolicy(ctx context.Context, input *DeleteRe
 	if projectID != "" && userID != "" {
 		s.invalidatePermissionCacheForUser(ctx, projectID, userID)
 	}
-	slog.Info("resource policy deleted", "policy_id", input.PolicyID, "actor", actorFromContext(ctx), "affected_user", userID, "project_id", projectID)
+	slog.Info("resource policy deleted", "policy_id", input.PolicyID, "actor", actorFromContext(ctx), "affected_user", userID, fieldProjectID, projectID)
 	s.emitAuditEvent(ctx, domain.AuditActionResourcePolicyDeleted, "resource_policy", input.PolicyID, map[string]any{"affected_user": userID})
 	return noBody[struct{}]()
 }
@@ -1019,7 +1019,7 @@ func (s *Server) handleCreateTagPolicy(ctx context.Context, input *CreateTagPoli
 		return nil, internalError("failed to create tag policy", err)
 	}
 	s.invalidatePermissionCacheForUser(ctx, req.ProjectID, req.UserID)
-	s.emitAuditEvent(ctx, domain.AuditActionTagPolicyCreated, "tag_policy", policy.ID, map[string]any{"tag_key": req.TagKey, "tag_value": req.TagValue, "resource_type": req.ResourceType, "user_id": req.UserID, "actions": req.Actions})
+	s.emitAuditEvent(ctx, domain.AuditActionTagPolicyCreated, "tag_policy", policy.ID, map[string]any{"tag_key": req.TagKey, "tag_value": req.TagValue, fieldResourceType: req.ResourceType, fieldUserID: req.UserID, "actions": req.Actions})
 	return &CreateTagPolicyOutput{Body: policy}, nil
 }
 
@@ -1112,7 +1112,7 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 		return nil, internalError("failed to list audit events", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionAuditListRead, "audit", projectID, map[string]any{
-		"count":        len(events),
+		fieldCount:     len(events),
 		"filter_actor": input.ActorID,
 		"filter_rtype": input.ResourceType,
 		"filter_rid":   input.ResourceID,
@@ -1123,7 +1123,7 @@ func (s *Server) handleListAuditEvents(ctx context.Context, input *ListAuditEven
 // parseAuditListWindow reads the window of an audit listing: 90 days at most,
 // ending now unless the request says otherwise.
 func parseAuditListWindow(fromParam, toParam string) (from, to *time.Time, err error) {
-	if from, err = parseAuditTime("from", fromParam); err != nil {
+	if from, err = parseAuditTime(fieldFrom, fromParam); err != nil {
 		return nil, nil, err
 	}
 	if to, err = parseAuditTime("to", toParam); err != nil {
@@ -1199,7 +1199,7 @@ func (s *Server) handleVerifyAuditChain(ctx context.Context, input *VerifyAuditC
 		s.metrics.AuditChainVerifyTotal.Add(ctx, 1)
 	}
 	if err != nil {
-		slog.Error("failed to verify audit chain", "project_id", projectID, "error", err)
+		slog.Error("failed to verify audit chain", fieldProjectID, projectID, fieldError, err)
 		s.countAuditChainFailure(ctx, "verifier_error")
 		return nil, internalError("failed to verify audit chain", err)
 	}
@@ -1218,6 +1218,6 @@ func (s *Server) handleVerifyAuditChain(ctx context.Context, input *VerifyAuditC
 
 func (s *Server) countAuditChainFailure(ctx context.Context, reason string) {
 	if s.metrics != nil && s.metrics.AuditChainVerifyFailed != nil {
-		s.metrics.AuditChainVerifyFailed.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
+		s.metrics.AuditChainVerifyFailed.Add(ctx, 1, metric.WithAttributes(attribute.String(fieldReason, reason)))
 	}
 }

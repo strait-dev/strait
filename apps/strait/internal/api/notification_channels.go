@@ -153,9 +153,9 @@ func (s *Server) handleCreateNotificationChannel(ctx context.Context, input *Cre
 		return nil, internalError("failed to create notification channel", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelCreated, "notification_channel", ch.ID, map[string]any{
-		"name":         ch.Name,
+		fieldName:      ch.Name,
 		"channel_type": ch.ChannelType,
-		"enabled":      ch.Enabled,
+		fieldEnabled:   ch.Enabled,
 	})
 	return &CreateNotificationChannelOutput{Body: redactNotificationChannel(ch)}, nil
 }
@@ -250,9 +250,9 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 		return nil, internalError("failed to update notification channel", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelUpdated, "notification_channel", ch.ID, map[string]any{
-		"name":           ch.Name,
-		"channel_type":   ch.ChannelType,
-		"changed_fields": changedChannelFields(&req),
+		fieldName:          ch.Name,
+		"channel_type":     ch.ChannelType,
+		fieldChangedFields: changedChannelFields(&req),
 	})
 	return &UpdateNotificationChannelOutput{Body: redactNotificationChannel(ch)}, nil
 }
@@ -260,7 +260,7 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 func changedChannelFields(req *UpdateNotificationChannelRequest) []string {
 	changed := make([]string, 0, 4)
 	if req.Name != nil {
-		changed = append(changed, "name")
+		changed = append(changed, fieldName)
 	}
 	if req.ChannelType != nil {
 		changed = append(changed, "channel_type")
@@ -269,7 +269,7 @@ func changedChannelFields(req *UpdateNotificationChannelRequest) []string {
 		changed = append(changed, "config")
 	}
 	if req.Enabled != nil {
-		changed = append(changed, "enabled")
+		changed = append(changed, fieldEnabled)
 	}
 	return changed
 }

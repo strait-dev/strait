@@ -84,8 +84,8 @@ func (a errorAnswer) log(ctx context.Context, op string, attrs ...any) {
 		level, message = slog.LevelError, "request failed"
 	}
 	attrs = append([]any{
-		"status", a.status, "message", op, "project_id", projectIDFromContext(ctx),
-		"request_id", chimw.GetReqID(ctx), "error", a.cause,
+		fieldStatus, a.status, "message", op, fieldProjectID, projectIDFromContext(ctx),
+		fieldRequestID, chimw.GetReqID(ctx), fieldError, a.cause,
 	}, attrs...)
 	slog.Log(ctx, level, message, attrs...)
 }

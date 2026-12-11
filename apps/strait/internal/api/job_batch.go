@@ -127,10 +127,10 @@ func (s *Server) auditBatchCreate(ctx context.Context, resp BatchCreateJobsRespo
 	byProject := lo.PartitionBy(resp.Created, func(job domain.Job) string { return job.ProjectID })
 	for _, jobs := range byProject {
 		ids := lo.Map(jobs, func(job domain.Job, _ int) string { return job.ID })
-		s.emitAuditEvent(auditContextWithProject(ctx, jobs[0].ProjectID), domain.AuditActionJobBatchCreated, "job", "", map[string]any{
-			"count":   len(ids),
-			"job_ids": ids,
-			"errors":  len(resp.Errors),
+		s.emitAuditEvent(auditContextWithProject(ctx, jobs[0].ProjectID), domain.AuditActionJobBatchCreated, fieldJob, "", map[string]any{
+			fieldCount: len(ids),
+			"job_ids":  ids,
+			"errors":   len(resp.Errors),
 		})
 	}
 }
@@ -196,7 +196,7 @@ func (s *Server) switchJobs(ctx context.Context, requested []string, to jobSwitc
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
 	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAudit(ctx, to.bypass, to.handler, "job", "")
+		s.emitInternalSecretBypassAudit(ctx, to.bypass, to.handler, fieldJob, "")
 	}
 
 	ids, err := s.filterBatchJobIDsForCaller(ctx, requested)
@@ -212,9 +212,9 @@ func (s *Server) switchJobs(ctx context.Context, requested []string, to jobSwitc
 		return nil, internalError(to.failure, err)
 	}
 
-	s.emitAuditEvent(ctx, to.action, "job", "", map[string]any{
-		"count":   updated,
-		"job_ids": ids,
+	s.emitAuditEvent(ctx, to.action, fieldJob, "", map[string]any{
+		fieldCount: updated,
+		"job_ids":  ids,
 	})
 
 	return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: updated}}, nil

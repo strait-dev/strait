@@ -96,7 +96,7 @@ func sweepOnce(
 	lost, err := q.RecoverStaleWorkerTasksExceptRefs(recoverCtx, cutoff, "worker heartbeat expired before reporting result", connectedWorkers)
 	recoverCancel()
 	if err != nil {
-		slog.Warn("grpc sweep: recover stale worker tasks failed", "error", err)
+		slog.Warn("grpc sweep: recover stale worker tasks failed", fieldError, err)
 		return
 	}
 	if lost.Tasks > 0 {
@@ -107,7 +107,7 @@ func sweepOnce(
 	n, err := q.EvictStaleWorkersExceptRefs(evictCtx, cutoff, connectedWorkers)
 	evictCancel()
 	if err != nil {
-		slog.Warn("grpc sweep: evict stale workers failed", "error", err)
+		slog.Warn("grpc sweep: evict stale workers failed", fieldError, err)
 		return
 	}
 	if n > 0 {
@@ -118,7 +118,7 @@ func sweepOnce(
 	deleted, err := q.DeleteStaleOfflineWorkers(deleteCtx, deleteCutoff)
 	deleteCancel()
 	if err != nil {
-		slog.Warn("grpc sweep: delete stale offline workers failed", "error", err)
+		slog.Warn("grpc sweep: delete stale offline workers failed", fieldError, err)
 		return
 	}
 	if deleted > 0 {
@@ -145,7 +145,7 @@ func recoverDurableResultHandoffs(
 	tasks, err := q.ClaimRecoverableWorkerTaskResults(claimCtx, cutoff, 100)
 	claimCancel()
 	if err != nil {
-		slog.Warn("grpc sweep: claim recoverable worker results failed", "error", err)
+		slog.Warn("grpc sweep: claim recoverable worker results failed", fieldError, err)
 		return
 	}
 	for i := range tasks {
@@ -159,7 +159,7 @@ func recoverDurableResultHandoffs(
 func recoverResultHandoff(ctx context.Context, q workerResultRecoveryQueries, runFinalizer WorkerRunResultFinalizer, task domain.WorkerTask) {
 	if task.Result == nil {
 		if resetErr := q.ResetWorkerTaskFinalizingToResultReceived(ctx, task.ID); resetErr != nil {
-			slog.Warn("grpc sweep: reset malformed worker result claim failed", "task_id", task.ID, "error", resetErr)
+			slog.Warn("grpc sweep: reset malformed worker result claim failed", "task_id", task.ID, fieldError, resetErr)
 		}
 		return
 	}
@@ -168,10 +168,10 @@ func recoverResultHandoff(ctx context.Context, q workerResultRecoveryQueries, ru
 		slog.Warn("grpc sweep: finalize recoverable worker result failed",
 			"task_id", task.ID,
 			"run_id", task.RunID,
-			"error", err,
+			fieldError, err,
 		)
 		if resetErr := q.ResetWorkerTaskFinalizingToResultReceived(ctx, task.ID); resetErr != nil {
-			slog.Warn("grpc sweep: reset worker result recovery claim failed", "task_id", task.ID, "error", resetErr)
+			slog.Warn("grpc sweep: reset worker result recovery claim failed", "task_id", task.ID, fieldError, resetErr)
 		}
 		return
 	}
@@ -180,7 +180,7 @@ func recoverResultHandoff(ctx context.Context, q workerResultRecoveryQueries, ru
 			"task_id", task.ID,
 			"run_id", task.RunID,
 			"status", taskStatus,
-			"error", err,
+			fieldError, err,
 		)
 	}
 }

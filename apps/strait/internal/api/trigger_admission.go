@@ -42,7 +42,7 @@ func (s *Server) recordTriggerAdmissionGuard(ctx context.Context, path string) {
 	if s.metrics == nil || s.metrics.TriggerAdmissionGuard == nil {
 		return
 	}
-	s.metrics.TriggerAdmissionGuard.Add(ctx, 1, otelmetric.WithAttributes(otelattr.String("path", path)))
+	s.metrics.TriggerAdmissionGuard.Add(ctx, 1, otelmetric.WithAttributes(otelattr.String(fieldPath, path)))
 }
 
 func jobHasRateLimit(job *domain.Job) bool {

@@ -143,7 +143,7 @@ func extractParams(r *http.Request, input any) error {
 // bindFieldParams sets one input field from the parameters its tags name. query
 // is filled the first time a field asks for it.
 func bindFieldParams(r *http.Request, tags reflect.StructTag, fv reflect.Value, query *url.Values) error {
-	if tag := tags.Get("path"); tag != "" {
+	if tag := tags.Get(fieldPath); tag != "" {
 		if err := setParamField(fv, chi.URLParam(r, tag)); err != nil {
 			return fmt.Errorf("path param %q: %w", tag, err)
 		}

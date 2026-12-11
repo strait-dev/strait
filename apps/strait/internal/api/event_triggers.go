@@ -166,12 +166,12 @@ func (s *Server) deliverEventToWait(ctx context.Context, trigger *domain.EventTr
 		if trigger.SourceType == domain.EventSourceJobRun {
 			return receiveEventAPIError(err, "failed to enqueue resumed run")
 		}
-		slog.Error("event received but failed to resume workflow", "event_key", eventKey, "trigger_id", trigger.ID, "error", err)
+		slog.Error("event received but failed to resume workflow", fieldEventKey, eventKey, "trigger_id", trigger.ID, fieldError, err)
 	}
 
 	sentBy := senderIdentity(ctx)
 	if err := s.store.SetEventTriggerSentBy(ctx, scope, trigger.ID, sentBy); err != nil {
-		slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, "error", err)
+		slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, fieldError, err)
 	}
 	trigger.SentBy = sentBy
 	s.publishTriggerStatusChange(ctx, trigger)
@@ -181,9 +181,9 @@ func (s *Server) deliverEventToWait(ctx context.Context, trigger *domain.EventTr
 		s.metrics.EventTriggerWaitDuration.Record(ctx, now.Sub(trigger.RequestedAt).Seconds(), attrs)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSent, "event_trigger", trigger.ID, map[string]any{
-		"event_key":    eventKey,
-		"source_type":  trigger.SourceType,
-		"payload_size": len(payload),
+		fieldEventKey:    eventKey,
+		"source_type":    trigger.SourceType,
+		fieldPayloadSize: len(payload),
 	})
 	return nil
 }
@@ -393,8 +393,8 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 	switch trigger.SourceType {
 	case domain.EventSourceWorkflowStep:
 		if trigger.WorkflowStepRunID != "" {
-			if stepErr := s.store.UpdateStepRunStatusScoped(ctx, projectScope, trigger.WorkflowStepRunID, domain.StepFailed, map[string]any{"finished_at": now, "error": "event trigger canceled by user"}); stepErr != nil {
-				slog.Error("failed to fail step after trigger cancel", "step_run_id", trigger.WorkflowStepRunID, "error", stepErr)
+			if stepErr := s.store.UpdateStepRunStatusScoped(ctx, projectScope, trigger.WorkflowStepRunID, domain.StepFailed, map[string]any{fieldFinishedAt: now, fieldError: "event trigger canceled by user"}); stepErr != nil {
+				slog.Error("failed to fail step after trigger cancel", "step_run_id", trigger.WorkflowStepRunID, fieldError, stepErr)
 			} else if trigger.WorkflowRunID != "" && s.workflowCallback != nil {
 				s.workflowCallback.OnStepFailed(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)
 			}
@@ -406,7 +406,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 				return nil, scopeErr
 			}
 			if runErr := s.store.UpdateRunStatusScoped(ctx, scope, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateCanceled, nil); runErr != nil {
-				slog.Error("failed to cancel job run after trigger cancel", "job_run_id", trigger.JobRunID, "error", runErr)
+				slog.Error("failed to cancel job run after trigger cancel", "job_run_id", trigger.JobRunID, fieldError, runErr)
 			}
 		}
 	}
@@ -415,7 +415,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 		s.metrics.EventTriggersTimedOut.Add(ctx, 1, attrs)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventTriggerCancelled, "event_trigger", trigger.ID, map[string]any{
-		"event_key":   input.EventKey,
+		fieldEventKey: input.EventKey,
 		"source_type": trigger.SourceType,
 	})
 	return &CancelEventTriggerOutput{Body: trigger}, nil
@@ -602,7 +602,7 @@ func senderIdentity(ctx context.Context) string {
 	if pid := projectIDFromContext(ctx); pid != "" {
 		return "api-key:" + pid
 	}
-	return "internal"
+	return wordInternal
 }
 
 type SendEventByPrefixInput struct {
@@ -674,9 +674,9 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 		}
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSentByPrefix, "event_trigger", "", map[string]any{
-		"prefix":        prefix,
-		"trigger_count": len(resolved),
-		"payload_size":  len(req.Payload),
+		"prefix":         prefix,
+		"trigger_count":  len(resolved),
+		fieldPayloadSize: len(req.Payload),
 	})
 	return &SendEventByPrefixOutput{Body: map[string]any{"resolved": len(resolved), "triggers": resolved}}, nil
 }
@@ -747,19 +747,19 @@ func (s *Server) receiveEventTriggers(
 		}
 		if err := s.receiveEventTrigger(ctx, scope, trigger, payload, now); err != nil {
 			if !eventNoLongerExpected(err) {
-				slog.Error("failed to receive event by prefix", "trigger_id", trigger.ID, "source_type", trigger.SourceType, "error", err)
+				slog.Error("failed to receive event by prefix", "trigger_id", trigger.ID, "source_type", trigger.SourceType, fieldError, err)
 			}
 			continue
 		}
 		received[trigger.ID] = true
 		if err := s.store.SetEventTriggerSentBy(ctx, scope, trigger.ID, sentBy); err != nil {
-			slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, "error", err)
+			slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, fieldError, err)
 		}
 	}
 	if len(others) > 0 {
 		marked, err := s.store.BatchReceiveEventTriggers(ctx, scope, others, payload, now, sentBy)
 		if err != nil {
-			slog.Error("batch receive failed", "trigger_count", len(others), "error", err)
+			slog.Error("batch receive failed", "trigger_count", len(others), fieldError, err)
 		}
 		for _, id := range marked {
 			received[id] = true
@@ -776,7 +776,7 @@ func (s *Server) receiveEventTriggers(
 		trigger.SentBy = sentBy
 		if !batched[trigger.ID] {
 			if err := s.resumeEventSource(ctx, trigger); err != nil {
-				slog.Error("failed to resume event source by prefix", "trigger_id", trigger.ID, "project_id", trigger.ProjectID, "event_key", trigger.EventKey, "error", err)
+				slog.Error("failed to resume event source by prefix", "trigger_id", trigger.ID, fieldProjectID, trigger.ProjectID, fieldEventKey, trigger.EventKey, fieldError, err)
 			}
 		}
 		s.publishTriggerStatusChange(ctx, trigger)
@@ -791,10 +791,10 @@ func (s *Server) receiveEventTriggers(
 func logBatchReceiveFailure(ctx context.Context, err error, unresumed int) {
 	if errors.Is(err, queue.ErrEnqueueThrottled) {
 		slog.WarnContext(ctx, "event send resumed part of its waits: project is over its enqueue rate",
-			"unresumed", unresumed, "error", err)
+			"unresumed", unresumed, fieldError, err)
 		return
 	}
-	slog.ErrorContext(ctx, "failed to resume event waits by prefix", "unresumed", unresumed, "error", err)
+	slog.ErrorContext(ctx, "failed to resume event waits by prefix", "unresumed", unresumed, fieldError, err)
 }
 
 type purgeEventTriggersRequest struct {
@@ -842,8 +842,8 @@ func (s *Server) handlePurgeEventTriggers(ctx context.Context, input *PurgeEvent
 		return nil, internalError("failed to purge triggers", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventTriggerPurged, "event_trigger", "", map[string]any{
-		"deleted":         deleted,
+		fieldDeleted:      deleted,
 		"older_than_days": req.OlderThanDays,
 	})
-	return &PurgeEventTriggersOutput{Body: map[string]any{"deleted": deleted}}, nil
+	return &PurgeEventTriggersOutput{Body: map[string]any{fieldDeleted: deleted}}, nil
 }

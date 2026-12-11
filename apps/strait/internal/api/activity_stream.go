@@ -214,7 +214,7 @@ func (s *Server) subscribeActivityFeeds(ctx context.Context, projectID string) (
 	for i, ch := range activityStreamChannels(projectID) {
 		sub, err := s.pubsub.Subscribe(ctx, ch)
 		if err != nil {
-			slog.Warn("activity stream: subscribe failed", "channel", ch, "project_id", projectID, "error", err)
+			slog.Warn("activity stream: subscribe failed", "channel", ch, fieldProjectID, projectID, fieldError, err)
 			return feeds, false
 		}
 		feeds[i] = sub
@@ -290,7 +290,7 @@ func (a *activityStream) wait(ctx context.Context, done <-chan struct{}, keepali
 		return a.take(msg, ok)
 	case <-keepalive:
 		if err := a.response.send(writeActivityStreamKeepalive); err != nil {
-			slog.Debug("activity stream: keepalive write failed", "project_id", a.projectID, "error", err)
+			slog.Debug("activity stream: keepalive write failed", fieldProjectID, a.projectID, fieldError, err)
 			return false
 		}
 	}
@@ -353,7 +353,7 @@ func (a *activityStream) flush(ctx context.Context) bool {
 		return nil
 	})
 	if err != nil {
-		slog.Debug("activity stream: write failed", "project_id", a.projectID, "error", err)
+		slog.Debug("activity stream: write failed", fieldProjectID, a.projectID, fieldError, err)
 		return false
 	}
 	return true

@@ -69,10 +69,10 @@ func (s *Server) handleCreateProject(ctx context.Context, input *CreateProjectIn
 	}
 
 	s.emitAuditEvent(auditContextWithProject(ctx, project.ID), domain.AuditActionProjectCreated, "project", project.ID, map[string]any{
-		"name":    project.Name,
-		"org_id":  project.OrgID,
-		"slug":    project.Slug,
-		"revived": revived,
+		fieldName:  project.Name,
+		fieldOrgID: project.OrgID,
+		fieldSlug:  project.Slug,
+		"revived":  revived,
 	})
 
 	return &CreateProjectOutput{Body: project}, nil
@@ -285,8 +285,8 @@ func (s *Server) recordOrgRemoval(ctx context.Context, org store.OrgScope, userI
 	for _, projectID := range org.ProjectIDs() {
 		s.invalidatePermissionCacheForUser(ctx, projectID, userID)
 		s.emitAuditEvent(auditContextWithProject(ctx, projectID), domain.AuditActionPermissionRevoked, "role", "", map[string]any{
-			"user_id":    userID,
-			"project_id": projectID,
+			fieldUserID:    userID,
+			fieldProjectID: projectID,
 		})
 	}
 }

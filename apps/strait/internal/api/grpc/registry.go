@@ -347,7 +347,7 @@ type readyWorkers struct {
 
 // readyFree is the bucket a worker belongs in, or 0 when it takes no dispatch.
 func readyFree(w *ConnectedWorker) int {
-	if w.Status != "active" || w.SlotsAvailable <= 0 {
+	if w.Status != wordActive || w.SlotsAvailable <= 0 {
 		return 0
 	}
 	return int(w.SlotsAvailable)
@@ -436,7 +436,7 @@ func (r *ConnectionRegistry) SnapshotWorkerQueueAvailability() domain.WorkerQueu
 	seen := make(map[domain.WorkerQueueRef]struct{})
 	slotsAvailable := 0
 	for _, w := range r.workers {
-		if w.Status != "active" || w.SlotsAvailable <= 0 {
+		if w.Status != wordActive || w.SlotsAvailable <= 0 {
 			continue
 		}
 		slotsAvailable += int(w.SlotsAvailable)

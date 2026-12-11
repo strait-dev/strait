@@ -193,7 +193,7 @@ func (l *workerLiveness) flushRows(ctx context.Context, workers []ConnectedWorke
 	if err != nil {
 		// Nothing is marked as stored, so the next flush writes it again.
 		recordWorkerLivenessFlush(ctx, len(rows), err)
-		slog.WarnContext(ctx, "grpc liveness: flush failed", "workers", len(rows), "error", err)
+		slog.WarnContext(ctx, "grpc liveness: flush failed", "workers", len(rows), fieldError, err)
 		return
 	}
 	recordWorkerLivenessFlush(ctx, len(rows), nil)
@@ -243,7 +243,7 @@ func (l *workerLiveness) markStored(ctx context.Context, due []livenessWrite, wr
 func (l *workerLiveness) restoreRow(ctx context.Context, w ConnectedWorker, now time.Time) {
 	if err := l.store.RegisterWorker(ctx, workerRow(w)); err != nil {
 		slog.WarnContext(ctx, "grpc liveness: restore worker row failed",
-			"worker_id", w.WorkerID, "project_id", w.ProjectID, "error", err)
+			fieldWorkerID, w.WorkerID, fieldProjectID, w.ProjectID, fieldError, err)
 		return
 	}
 	w.live.storedSeenAt = now
@@ -311,16 +311,16 @@ func (l *workerLiveness) settleRenewals(ctx context.Context, due []ConnectedWork
 		default:
 			recordWorkerConnectionRenewalFailure(ctx, "lease_ended")
 			slog.WarnContext(ctx, "grpc worker connection reservation ran out; closing stream",
-				"worker_id", w.WorkerID,
-				"project_id", w.ProjectID,
-				"error", errs[i],
+				fieldWorkerID, w.WorkerID,
+				fieldProjectID, w.ProjectID,
+				fieldError, errs[i],
 			)
 			l.registry.abortRegistration(w.ProjectID, w.WorkerID, w.regToken, errWorkerConnectionRenewalFailed)
 		}
 	}
 	if tolerated > 0 {
 		slog.WarnContext(ctx, "grpc worker connection reservation renewal failed; retrying while the lease runs",
-			"streams", tolerated, "error", toleratedErr)
+			"streams", tolerated, fieldError, toleratedErr)
 	}
 	return lapse
 }

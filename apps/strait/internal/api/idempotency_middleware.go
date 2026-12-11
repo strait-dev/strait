@@ -166,9 +166,9 @@ func (s *Server) runIdempotencyCleanup(parentCtx context.Context, scope store.Pr
 	if _, err := s.store.DeleteIdempotencyKey(cleanupCtx, scope, compositeKey); err != nil {
 		slog.Warn("idempotency cleanup failed; pending row may block retries until TTL",
 			"idempotency_key_hash", keyHash,
-			"project_id", scope.ProjectID(),
+			fieldProjectID, scope.ProjectID(),
 			"ttl", idempotencyKeyTTL,
-			"error", err)
+			fieldError, err)
 	}
 }
 
@@ -184,8 +184,8 @@ func (s *Server) runIdempotencyCleanupInRequestTx(parentCtx context.Context, sco
 	if _, err := s.store.DeleteIdempotencyKey(ctx, scope, compositeKey); err != nil {
 		slog.Warn("idempotency release failed inside the request transaction",
 			"idempotency_key_hash", keyHash,
-			"project_id", scope.ProjectID(),
-			"error", err)
+			fieldProjectID, scope.ProjectID(),
+			fieldError, err)
 	}
 }
 
@@ -284,8 +284,8 @@ func (s *Server) serveUnderKey(w http.ResponseWriter, r *http.Request, next http
 	if err != nil {
 		slog.Error("idempotency key acquire failed",
 			"idempotency_key_hash", key.keyHash,
-			"project_id", key.projectID,
-			"error", err)
+			fieldProjectID, key.projectID,
+			fieldError, err)
 		if !s.idempotencyFailOpen() {
 			respondError(w, r, http.StatusServiceUnavailable,
 				"idempotency store unavailable; retry later")
@@ -302,7 +302,7 @@ func (s *Server) serveUnderKey(w http.ResponseWriter, r *http.Request, next http
 	case store.IdempotencyMismatch:
 		slog.Warn("idempotency key reused with a different request",
 			"idempotency_key_hash", key.keyHash,
-			"project_id", key.projectID)
+			fieldProjectID, key.projectID)
 		respondError(w, r, http.StatusUnprocessableEntity,
 			"idempotency key reused with a different request")
 
@@ -316,8 +316,8 @@ func (s *Server) serveUnderKey(w http.ResponseWriter, r *http.Request, next http
 	default:
 		slog.Error("idempotency store returned unrecognized status; falling through",
 			"idempotency_key_hash", key.keyHash,
-			"project_id", key.projectID,
-			"status", status)
+			fieldProjectID, key.projectID,
+			fieldStatus, status)
 		next.ServeHTTP(w, r)
 	}
 }
@@ -338,7 +338,7 @@ func idempotencyActor(ctx context.Context) (string, bool) {
 	if !isInternalCaller(ctx) {
 		return "", false
 	}
-	return "internal", true
+	return wordInternal, true
 }
 
 func respondUnreadBody(w http.ResponseWriter, r *http.Request, err error) {
@@ -360,7 +360,7 @@ func replayIdempotentResponse(w http.ResponseWriter, respStatus int, respHeaders
 			dst[k] = append([]string(nil), vals...)
 		}
 	} else {
-		dst.Set("Content-Type", "application/json")
+		dst.Set("Content-Type", mediaTypeJSON)
 	}
 	dst.Set("Idempotency-Replayed", "true")
 	w.WriteHeader(respStatus)
@@ -403,7 +403,7 @@ func (s *Server) serveAcquiredKey(w http.ResponseWriter, r *http.Request, next h
 	if cw.overflow {
 		slog.Warn("idempotency response exceeds cap; dropping cache entry",
 			"idempotency_key_hash", key.keyHash,
-			"project_id", key.projectID,
+			fieldProjectID, key.projectID,
 			"cap_bytes", maxIdempotencyResponseBytes)
 		release()
 		return
@@ -462,8 +462,8 @@ func (s *Server) completeKeyInRequestTx(r *http.Request, key acquiredKey, cw *ca
 	); completeErr != nil {
 		slog.Error("idempotency key complete failed",
 			"idempotency_key_hash", key.keyHash,
-			"project_id", key.projectID,
-			"error", completeErr)
+			fieldProjectID, key.projectID,
+			fieldError, completeErr)
 		release()
 		return
 	}
@@ -491,8 +491,8 @@ func (s *Server) completeKeyDetached(r *http.Request, key acquiredKey, cw *captu
 	if completeErr := s.store.CompleteIdempotencyKey(completeCtx, key.scope, key.compositeKey, cw.statusCode, cw.headers, cw.body.Bytes()); completeErr != nil {
 		slog.Error("idempotency key complete failed",
 			"idempotency_key_hash", key.keyHash,
-			"project_id", key.projectID,
-			"error", completeErr)
+			fieldProjectID, key.projectID,
+			fieldError, completeErr)
 		// Drop the pending row so retries are not blocked by
 		// 409 until TTL expires; replay cache is sacrificed.
 		cleanup()

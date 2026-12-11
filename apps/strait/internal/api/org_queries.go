@@ -29,9 +29,9 @@ func validateOrgIDForInternalCaller(ctx context.Context, orgID, op string) error
 	}
 	slog.Info("org_queries internal-secret listing",
 		"op", op,
-		"org_id", orgID,
+		fieldOrgID, orgID,
 		"actor", actorFromContext(ctx),
-		"request_id", requestIDFromContext(ctx),
+		fieldRequestID, requestIDFromContext(ctx),
 	)
 	return nil
 }

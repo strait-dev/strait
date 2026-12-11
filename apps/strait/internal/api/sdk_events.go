@@ -37,7 +37,7 @@ func (s *Server) handleSDKEvents(ctx context.Context, input *SDKEventsInput) (*S
 	runID := input.RunID
 	batches, ok := s.store.(sdkEventBatchStore)
 	if !ok {
-		slog.Error("sdk events: the store cannot write event batches", "run_id", runID)
+		slog.Error("sdk events: the store cannot write event batches", fieldRunID, runID)
 		return nil, huma.Error500InternalServerError("failed to insert events")
 	}
 	events := make([]*domain.RunEvent, len(input.Body.Events))
@@ -68,7 +68,7 @@ func sdkLogEvent(runID string, req SDKLogRequest) *domain.RunEvent {
 		event.Type = domain.EventLog
 	}
 	if event.Level == "" {
-		event.Level = "info"
+		event.Level = wordInfo
 	}
 	if len(event.Data) == 0 {
 		event.Data = json.RawMessage(`{}`)
@@ -87,12 +87,12 @@ func (s *Server) publishSDKLogEvents(ctx context.Context, runID string, events [
 	for _, event := range events {
 		payload, err := marshalSDKRunEventPayload(event.Type, runID, event.Level, event.Message, event.Data, now)
 		if err != nil {
-			slog.Warn("failed to marshal event payload", "run_id", runID, "error", err)
+			slog.Warn("failed to marshal event payload", fieldRunID, runID, fieldError, err)
 			continue
 		}
 		messages = append(messages, pubsub.PubSubMessage{Channel: apiRunPubSubChannel(runID), Data: payload})
 	}
 	if err := s.pubsub.PublishBatch(ctx, messages); err != nil {
-		slog.Warn("failed to publish events", "run_id", runID, "events", len(messages), "error", err)
+		slog.Warn("failed to publish events", fieldRunID, runID, "events", len(messages), fieldError, err)
 	}
 }

@@ -212,7 +212,7 @@ func (p *logPublisher) publish(ctx context.Context, batch []pubsub.PubSubMessage
 	defer cancel()
 	if err := p.pub.PublishBatch(ctx, batch); err != nil {
 		recordWorkerLogLines(ctx, logLineFailed, len(batch))
-		slog.Warn("grpc log line publish failed", "lines", len(batch), "error", err)
+		slog.Warn("grpc log line publish failed", "lines", len(batch), fieldError, err)
 		return
 	}
 	recordWorkerLogLines(ctx, logLinePublished, len(batch))

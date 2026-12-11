@@ -77,10 +77,10 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkCancelled, "run", "", map[string]any{
-		"total":    len(req.RunIDs),
-		"canceled": canceled,
-		"skipped":  selection.skipped,
-		"failed":   selection.failed,
+		fieldTotal:   len(req.RunIDs),
+		wordCanceled: canceled,
+		wordSkipped:  selection.skipped,
+		wordFailed:   selection.failed,
 	})
 
 	return &BulkCancelRunsOutput{
@@ -132,12 +132,12 @@ func (s *Server) cancelChildrenOfSelectedRuns(ctx context.Context, ids []string,
 	for _, projectID := range slices.Sorted(maps.Keys(byProject)) {
 		scope, err := requestProjectScope(projectID)
 		if err != nil {
-			slog.Error("failed to cancel child runs in bulk", "error", err)
+			slog.Error("failed to cancel child runs in bulk", fieldError, err)
 			continue
 		}
 		canceled, err := s.store.CancelChildRunsByParentIDsScoped(ctx, scope, byProject[projectID], finishedAt, "parent run canceled (bulk)")
 		if err != nil {
-			slog.Error("failed to cancel child runs in bulk", "project_id", projectID, "error", err)
+			slog.Error("failed to cancel child runs in bulk", fieldProjectID, projectID, fieldError, err)
 			continue
 		}
 		if canceled > 0 {
@@ -161,11 +161,11 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 	for _, runID := range runIDs {
 		run, ok := runsMap[runID]
 		if !ok || run == nil {
-			selection.appendFailure(runID, "failed", "run not found")
+			selection.appendFailure(runID, wordFailed, "run not found")
 			continue
 		}
 		if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-			selection.appendFailure(runID, "failed", "run not found")
+			selection.appendFailure(runID, wordFailed, "run not found")
 			continue
 		}
 		if run.Status.IsFinal() {
@@ -212,14 +212,14 @@ func (s *Server) reportMissedBulkCancels(ctx context.Context, selection *bulkCan
 	}
 	current, err := s.readBulkRuns(ctx, missed)
 	if err != nil {
-		slog.Warn("bulk cancel: could not read the runs that were not canceled", "error", err)
+		slog.Warn("bulk cancel: could not read the runs that were not canceled", fieldError, err)
 	}
 	for _, id := range missed {
 		if run := current[id]; run != nil && run.Status.IsFinal() {
 			selection.appendSkipped(id, run.Status)
 			continue
 		}
-		selection.appendFailure(id, "failed", "failed to cancel (status may have changed)")
+		selection.appendFailure(id, wordFailed, "failed to cancel (status may have changed)")
 	}
 }
 

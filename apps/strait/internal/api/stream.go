@@ -199,7 +199,7 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 	}
 
 	if s.pubsub == nil {
-		slog.Error("pubsub not configured", "run_id", runID, "channel", opts.channel)
+		slog.Error("pubsub not configured", fieldRunID, runID, "channel", opts.channel)
 		writeSSEErrorEvent(w, flusher, runID, "streaming not available", "failed to write SSE error")
 		return
 	}
@@ -210,7 +210,7 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 	channel := fmt.Sprintf(opts.channel, runID)
 	sub, err := s.pubsub.Subscribe(ctx, channel)
 	if err != nil {
-		slog.Error("failed to subscribe", "run_id", runID, "channel", channel, "error", err)
+		slog.Error("failed to subscribe", fieldRunID, runID, "channel", channel, fieldError, err)
 		writeSSEErrorEvent(w, flusher, runID, "failed to subscribe", "failed to write SSE subscribe error")
 		return
 	}
@@ -244,7 +244,7 @@ func (s *Server) admitRunStream(w http.ResponseWriter, r *http.Request, runID st
 // writeSSEErrorEvent ends an opened stream with why it cannot go on.
 func writeSSEErrorEvent(w http.ResponseWriter, flusher http.Flusher, runID, message, failure string) {
 	if _, err := fmt.Fprintf(w, "event: error\ndata: {\"error\":\"%s\"}\n\n", message); err != nil {
-		slog.Warn(failure, "run_id", runID, "error", err)
+		slog.Warn(failure, fieldRunID, runID, fieldError, err)
 	}
 	flusher.Flush()
 }
@@ -303,7 +303,7 @@ func (f runStreamFeed) forward(msg []byte) bool {
 		return true
 	}
 	if err := f.response.send(func(w io.Writer) error { return writeSSEDataFrame(w, f.prefix, msg) }); err != nil {
-		slog.Debug("failed to write SSE data", "run_id", f.runID, "channel", f.channel, "error", err)
+		slog.Debug("failed to write SSE data", fieldRunID, f.runID, "channel", f.channel, fieldError, err)
 		return false
 	}
 	return true
@@ -311,7 +311,7 @@ func (f runStreamFeed) forward(msg []byte) bool {
 
 func (f runStreamFeed) keepAlive() bool {
 	if err := f.response.send(writeSSEKeepaliveFrame); err != nil {
-		slog.Debug("failed to write SSE keepalive", "run_id", f.runID, "channel", f.channel, "error", err)
+		slog.Debug("failed to write SSE keepalive", fieldRunID, f.runID, "channel", f.channel, fieldError, err)
 		return false
 	}
 	return true

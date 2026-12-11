@@ -125,7 +125,7 @@ func recordWorkerLogLines(ctx context.Context, result logLineResult, lines int) 
 func recordWorkerLivenessFlush(ctx context.Context, rows int, err error) {
 	result := "ok"
 	if err != nil {
-		result = "error"
+		result = fieldError
 	}
 	grpcMetrics.livenessFlushes.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 	grpcMetrics.livenessRows.Add(ctx, int64(rows))
@@ -133,7 +133,7 @@ func recordWorkerLivenessFlush(ctx context.Context, rows int, err error) {
 
 func recordWorkerStreamsOpen(ctx context.Context, queues []string, delta int64) {
 	if len(queues) == 0 {
-		queues = []string{"default"}
+		queues = []string{wordDefault}
 	}
 	for _, queue := range queues {
 		grpcMetrics.streamsOpen.Add(ctx, delta, metric.WithAttributes(attribute.String("queue_kind", workerQueueMetricKind(queue))))
@@ -141,15 +141,15 @@ func recordWorkerStreamsOpen(ctx context.Context, queues []string, delta int64) 
 }
 
 func workerQueueMetricKind(queue string) string {
-	if queue == "" || queue == "default" {
-		return "default"
+	if queue == "" || queue == wordDefault {
+		return wordDefault
 	}
 	return "custom"
 }
 
 func recordWorkerStreamDisconnect(ctx context.Context, reason string) {
 	if reason == "" {
-		reason = "unknown"
+		reason = wordUnknown
 	}
 	grpcMetrics.streamDisconnects.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 }

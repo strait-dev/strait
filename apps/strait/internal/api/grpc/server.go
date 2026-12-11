@@ -143,7 +143,7 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 		registry:       NewConnectionRegistry(),
 		resultChannels: NewResultChannelRegistry(),
 		apiKeyResolver: queryAPIKeyResolver(queries),
-		version:        "unknown",
+		version:        wordUnknown,
 	}
 	for _, opt := range opts {
 		if opt != nil {

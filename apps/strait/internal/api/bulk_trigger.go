@@ -133,11 +133,11 @@ func (s *Server) finishBulkTrigger(ctx context.Context, job *domain.Job, batchID
 		return err
 	}
 	if err := s.store.FinalizeBatchOperation(ctx, scope, batchID, created); err != nil {
-		slog.Error("failed to finalize batch operation", "batch_id", batchID, "error", err)
+		slog.Error("failed to finalize batch operation", "batch_id", batchID, fieldError, err)
 	}
-	s.emitAuditEventAsync(ctx, domain.AuditActionJobBulkTriggered, "job", job.ID, map[string]any{
+	s.emitAuditEventAsync(ctx, domain.AuditActionJobBulkTriggered, fieldJob, job.ID, map[string]any{
 		"batch_id": batchID,
-		"total":    total,
+		fieldTotal: total,
 		"created":  created,
 	})
 	return nil

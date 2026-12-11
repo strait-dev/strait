@@ -207,11 +207,11 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 		return nil, internalError("failed to create log drain", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionLogDrainCreated, "log_drain", drain.ID, map[string]any{
-		"name":          drain.Name,
+		fieldName:       drain.Name,
 		"drain_type":    drain.DrainType,
 		"endpoint_host": urlHost(drain.EndpointURL),
 		"auth_type":     drain.AuthType,
-		"enabled":       drain.Enabled,
+		fieldEnabled:    drain.Enabled,
 	})
 	return &CreateLogDrainOutput{Body: redactLogDrainAuth(drain)}, nil
 }
@@ -293,9 +293,9 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 	// The auth config is redacted from the entry.
 	changedFields := slices.DeleteFunc(slices.Collect(maps.Keys(patch)), func(k string) bool { return k == "auth_config" })
 	s.emitAuditEvent(ctx, domain.AuditActionLogDrainUpdated, "log_drain", drainID, map[string]any{
-		"name":                drain.Name,
+		fieldName:             drain.Name,
 		"endpoint_host":       urlHost(drain.EndpointURL),
-		"changed_fields":      changedFields,
+		fieldChangedFields:    changedFields,
 		"auth_config_changed": req.AuthConfig != nil,
 	})
 	return &UpdateLogDrainOutput{Body: redactLogDrainAuth(drain)}, nil
@@ -305,7 +305,7 @@ func (s *Server) handleUpdateLogDrain(ctx context.Context, input *UpdateLogDrain
 func (s *Server) logDrainPatch(ctx context.Context, scope store.ProjectScope, drainID string, req *UpdateLogDrainRequest) (map[string]any, error) {
 	patch := make(map[string]any)
 	if req.Name != nil {
-		patch["name"] = *req.Name
+		patch[fieldName] = *req.Name
 	}
 	if req.EndpointURL != nil {
 		if err := s.validateLogDrainURL(ctx, *req.EndpointURL); err != nil {
@@ -331,7 +331,7 @@ func (s *Server) logDrainPatch(ctx context.Context, scope store.ProjectScope, dr
 		patch["level_filter"] = levels
 	}
 	if req.Enabled != nil {
-		patch["enabled"] = *req.Enabled
+		patch[fieldEnabled] = *req.Enabled
 	}
 	if len(patch) == 0 {
 		return nil, huma.Error400BadRequest("no fields to update")

@@ -52,7 +52,7 @@ func writeAnswer(w http.ResponseWriter, r *http.Request, answer errorAnswer, op 
 	if r != nil {
 		ctx, path = r.Context(), r.URL.Path
 	}
-	answer.log(ctx, op, "path", path)
+	answer.log(ctx, op, fieldPath, path)
 	respondError(w, r, answer.status, answer.body)
 }
 

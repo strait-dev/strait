@@ -47,7 +47,7 @@ func scopedCostRead[T any](
 	if err != nil {
 		return zero, err
 	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
+	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
 
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
@@ -102,7 +102,7 @@ func (s *Server) handleGetTopCosts(ctx context.Context, input *TopCostsInput) (*
 	if limit < 1 || limit > 100 {
 		return nil, huma.Error400BadRequest("limit must be between 1 and 100")
 	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
+	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.Int("limit", limit))
 
 	scope, err := requestProjectScope(projectID)
 	if err != nil {

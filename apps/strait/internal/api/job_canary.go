@@ -105,10 +105,10 @@ func (s *Server) handleCreateJobCanary(ctx context.Context, input *CreateJobCana
 		return nil, jobCanaryError(err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobCanaryCreated, "canary_deployment", canary.ID, map[string]any{
-		"job_id":         job.ID,
+		fieldJobID:       job.ID,
 		"source_version": req.SourceVersion,
 		"target_version": req.TargetVersion,
-		"traffic_pct":    req.TrafficPct,
+		fieldTrafficPct:  req.TrafficPct,
 	})
 	return &JobCanaryOutput{Body: canary}, nil
 }
@@ -135,8 +135,8 @@ func (s *Server) handleUpdateJobCanary(ctx context.Context, input *UpdateJobCana
 		return nil, jobCanaryError(err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobCanaryUpdated, "canary_deployment", canary.ID, map[string]any{
-		"job_id":      job.ID,
-		"traffic_pct": input.Body.TrafficPct,
+		fieldJobID:      job.ID,
+		fieldTrafficPct: input.Body.TrafficPct,
 	})
 	return &JobCanaryOutput{Body: canary}, nil
 }
@@ -151,7 +151,7 @@ func (s *Server) handleRollbackJobCanary(ctx context.Context, input *JobCanaryIn
 		return nil, jobCanaryError(err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobCanaryRolledBack, "canary_deployment", canary.ID, map[string]any{
-		"job_id": job.ID,
+		fieldJobID: job.ID,
 	})
 	return &JobCanaryOutput{Body: canary}, nil
 }

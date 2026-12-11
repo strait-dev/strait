@@ -191,7 +191,7 @@ func workflowRunActionError(ctx context.Context, run *domain.WorkflowRun, err er
 // requireWorkflowEnvironment refuses an environment-scoped key that would change
 // a workflow reaching outside its environment.
 func (s *Server) requireWorkflowEnvironment(ctx context.Context, workflowID string) error {
-	err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), "workflow", workflowID)
+	err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), fieldWorkflow, workflowID)
 	if err != nil {
 		return startEnvironmentError(err, "workflow not found")
 	}

@@ -190,8 +190,8 @@ func (s *Server) handleCancelWorkflowRun(ctx context.Context, input *CancelWorkf
 		return nil, internalError("failed to get updated workflow run", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunCancelled, "workflow_run", run.ID, map[string]any{
-		"workflow_id":     run.WorkflowID,
-		"previous_status": string(run.Status),
+		fieldWorkflowID:     run.WorkflowID,
+		fieldPreviousStatus: string(run.Status),
 	})
 
 	return &CancelWorkflowRunOutput{Body: updatedRun}, nil
@@ -236,7 +236,7 @@ func (s *Server) handlePauseWorkflowRun(ctx context.Context, input *PauseWorkflo
 
 	// Mark affected job runs so resume knows to re-dispatch them (non-fatal).
 	if _, markErr := s.store.MarkJobRunsPausedByWorkflowRun(ctx, run.ID); markErr != nil {
-		slog.Warn("failed to mark job runs paused", "workflow_run_id", run.ID, "error", markErr)
+		slog.Warn("failed to mark job runs paused", fieldWorkflowRunID, run.ID, fieldError, markErr)
 	}
 
 	updatedRun, err := s.tenantWorkflowRun(ctx, run.ID)
@@ -244,7 +244,7 @@ func (s *Server) handlePauseWorkflowRun(ctx context.Context, input *PauseWorkflo
 		return nil, internalError("failed to get updated workflow run", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunPaused, "workflow_run", run.ID, map[string]any{
-		"workflow_id": run.WorkflowID,
+		fieldWorkflowID: run.WorkflowID,
 	})
 
 	return &PauseWorkflowRunOutput{Body: updatedRun}, nil
@@ -286,7 +286,7 @@ func (s *Server) handleResumeWorkflowRun(ctx context.Context, input *ResumeWorkf
 		return nil, internalError("failed to get updated workflow run", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunResumed, "workflow_run", run.ID, map[string]any{
-		"workflow_id": run.WorkflowID,
+		fieldWorkflowID: run.WorkflowID,
 	})
 
 	return &ResumeWorkflowRunOutput{Body: updatedRun}, nil
@@ -419,14 +419,14 @@ func (s *Server) handleApproveWorkflowStep(ctx context.Context, input *ApproveWo
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepApproved, "workflow_step", stepRun.ID, map[string]any{
-		"workflow_run_id": input.WorkflowRunID,
-		"step_ref":        input.StepRef,
-		"approver":        approver,
+		fieldWorkflowRunID: input.WorkflowRunID,
+		fieldStepRef:       input.StepRef,
+		"approver":         approver,
 	})
 
 	return &ApproveWorkflowStepOutput{Body: map[string]any{
-		"step_run": stepRun,
-		"approval": approval,
+		fieldStepRun: stepRun,
+		"approval":   approval,
 	}}, nil
 }
 
@@ -461,12 +461,12 @@ func (s *Server) handleSkipWorkflowStep(ctx context.Context, input *SkipWorkflow
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepSkipped, "workflow_step", stepRun.ID, map[string]any{
-		"workflow_run_id": input.WorkflowRunID,
-		"step_ref":        input.StepRef,
-		"reason":          input.Body.Reason,
+		fieldWorkflowRunID: input.WorkflowRunID,
+		fieldStepRef:       input.StepRef,
+		fieldReason:        input.Body.Reason,
 	})
 
-	return &SkipWorkflowStepOutput{Body: map[string]any{"step_run": stepRun}}, nil
+	return &SkipWorkflowStepOutput{Body: map[string]any{fieldStepRun: stepRun}}, nil
 }
 
 type ForceCompleteWorkflowStepInput struct {
@@ -500,11 +500,11 @@ func (s *Server) handleForceCompleteWorkflowStep(ctx context.Context, input *For
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepForceCompleted, "workflow_step", stepRun.ID, map[string]any{
-		"workflow_run_id": input.WorkflowRunID,
-		"step_ref":        input.StepRef,
+		fieldWorkflowRunID: input.WorkflowRunID,
+		fieldStepRef:       input.StepRef,
 	})
 
-	return &ForceCompleteWorkflowStepOutput{Body: map[string]any{"step_run": stepRun}}, nil
+	return &ForceCompleteWorkflowStepOutput{Body: map[string]any{fieldStepRun: stepRun}}, nil
 }
 
 type RetryWorkflowRunInput struct {
@@ -523,8 +523,8 @@ func (s *Server) handleRetryWorkflowRun(ctx context.Context, input *RetryWorkflo
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunRetried, "workflow_run", newRun.ID, map[string]any{
-		"original_run_id": input.WorkflowRunID,
-		"workflow_id":     run.WorkflowID,
+		fieldOriginalRunID: input.WorkflowRunID,
+		fieldWorkflowID:    run.WorkflowID,
 	})
 
 	return &RetryWorkflowRunOutput{Body: newRun}, nil
@@ -613,9 +613,9 @@ func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkfl
 	criticalPath, estimatedDurationMS, estimatedRemainingMS := estimateWorkflowCriticalPath(steps, runByRef, now)
 
 	return &GetWorkflowRunGraphOutput{Body: map[string]any{
-		"workflow_run_id":            run.ID,
-		"workflow_id":                run.WorkflowID,
-		"version":                    run.WorkflowVersion,
+		fieldWorkflowRunID:           run.ID,
+		fieldWorkflowID:              run.WorkflowID,
+		fieldVersion:                 run.WorkflowVersion,
 		"nodes":                      nodes,
 		"edges":                      edges,
 		"roots":                      roots,
@@ -646,7 +646,7 @@ func workflowRunGraph(steps []domain.WorkflowStep, runByRef map[string]domain.Wo
 			}
 		}
 		for _, dep := range st.DependsOn {
-			edges = append(edges, map[string]string{"from": dep, "to": st.StepRef})
+			edges = append(edges, map[string]string{fieldFrom: dep, "to": st.StepRef})
 		}
 	}
 	sort.Strings(roots)
@@ -745,11 +745,11 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 	updated, _ := s.store.GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepRetried, "workflow_step", stepRun.ID, map[string]any{
-		"workflow_run_id": input.WorkflowRunID,
-		"step_ref":        input.StepRef,
+		fieldWorkflowRunID: input.WorkflowRunID,
+		fieldStepRef:       input.StepRef,
 	})
 
-	return &RetryWorkflowStepOutput{Body: map[string]any{"step_run": updated}}, nil
+	return &RetryWorkflowStepOutput{Body: map[string]any{fieldStepRun: updated}}, nil
 }
 
 type ReplayWorkflowSubtreeInput struct {

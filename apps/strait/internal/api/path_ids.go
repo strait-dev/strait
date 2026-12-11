@@ -17,7 +17,7 @@ import (
 // Every parameter of a route path is a uuid key unless it is named here, so a
 // route added later is checked without being told. These are text: a key, a
 // reference, and ids a caller, the sign-in service or a worker chooses.
-var textPathParams = []string{"eventKey", "prefix", "key", "stepRef", "orgID", "userID", "workerID", "fromVersionID", "toVersionID"}
+var textPathParams = []string{"eventKey", "prefix", fieldKey, "stepRef", "orgID", "userID", "workerID", "fromVersionID", "toVersionID"}
 
 // isTextPathParam reports whether the parameter takes any text. A workflow
 // version is addressed by text; a job version of the same name is a UUID.
@@ -104,8 +104,8 @@ func postgresUUID(value string) (string, bool) {
 // key unless it is named here. These are text: ids a caller, the sign-in service
 // or a worker chooses, and a trace id, which only looks like a UUID.
 var textIDFields = []string{
-	"org_id", "organization_id", "user_id", "actor_id", "subject_id", "worker_id", "session_ids",
-	"stream_id", "request_id", "trace_id", "external_account_id",
+	fieldOrgID, "organization_id", fieldUserID, "actor_id", "subject_id", fieldWorkerID, "session_ids",
+	"stream_id", fieldRequestID, "trace_id", "external_account_id",
 }
 
 func isIDField(name string) bool {

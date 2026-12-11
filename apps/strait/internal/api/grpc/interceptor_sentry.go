@@ -111,17 +111,17 @@ func configureGRPCSentryScope(ctx context.Context, meta grpcSentryMetadata, tags
 			scope.SetUser(sentry.User{
 				ID: "apikey:" + apiKeyID,
 				Data: map[string]string{
-					"actor_type": "api_key",
-					"project_id": grpcProjectIDFromContext(ctx),
+					"actor_type":   "api_key",
+					fieldProjectID: grpcProjectIDFromContext(ctx),
 				},
 			})
 		}
 		scope.SetContext("grpc.request", sentry.Context{
 			"service":        tags[telemetry.TagService],
 			"rpc":            tags[telemetry.TagRPC],
-			"project_id":     grpcProjectIDFromContext(ctx),
+			fieldProjectID:   grpcProjectIDFromContext(ctx),
 			"api_key_id":     grpcAPIKeyIDFromContext(ctx),
-			"worker_id":      tags[telemetry.TagWorkerID],
+			fieldWorkerID:    tags[telemetry.TagWorkerID],
 			"environment_id": grpcEnvironmentIDFromContext(ctx),
 		})
 	})

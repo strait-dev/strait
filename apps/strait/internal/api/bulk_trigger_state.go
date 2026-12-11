@@ -154,7 +154,7 @@ func (b *bulkTriggerState) appendIdempotencyHit(item BulkTriggerItem, itemIdx in
 		return false, nil
 	}
 	slog.Info("idempotency hit",
-		"job_id", b.job.ID,
+		fieldJobID, b.job.ID,
 		"idempotency_key_hash", hashIdempotencyKey(item.IdempotencyKey),
 		"existing_run_id", existingRun.ID,
 		"existing_run_status", existingRun.Status,
@@ -241,7 +241,7 @@ func (b *bulkTriggerState) enqueueOrBufferRun(run *domain.JobRun, item BulkTrigg
 	}
 	if triggered.Existing {
 		slog.Info("idempotency conflict resolved",
-			"job_id", run.JobID,
+			fieldJobID, run.JobID,
 			"idempotency_key_hash", hashIdempotencyKey(item.IdempotencyKey),
 			"winning_run_id", triggered.Run.ID,
 			"item_index", itemIdx)

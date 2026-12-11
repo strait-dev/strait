@@ -36,7 +36,7 @@ func (s *Server) validateCallerOrgAccess(ctx context.Context, orgID string) erro
 		return internalError("failed to check organization access", fmt.Errorf("resolve active project org: %w", err))
 	}
 	if project == nil || project.OrgID != orgID {
-		slog.Warn("org access refused", "project_id", projectID)
+		slog.Warn("org access refused", fieldProjectID, projectID)
 		return huma.Error403Forbidden("org_id does not match the caller's organization")
 	}
 	return nil
@@ -198,7 +198,7 @@ func (s *Server) handleExportUsage(ctx context.Context, input *ExportUsageInput)
 	}
 	format := input.Format
 	if format == "" {
-		format = "csv"
+		format = wordCSV
 	}
 
 	// Retrieve the raw response writer for binary output.
@@ -208,7 +208,7 @@ func (s *Server) handleExportUsage(ctx context.Context, input *ExportUsageInput)
 	}
 
 	switch format {
-	case "csv":
+	case wordCSV:
 		csvData, csvErr := s.costService.ExportCostCSV(organizationReadContext(ctx), orgID, from, to)
 		if csvErr != nil {
 			if errors.Is(csvErr, usage.ErrUsageExportTooLarge) {
@@ -225,9 +225,9 @@ func (s *Server) handleExportUsage(ctx context.Context, input *ExportUsageInput)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionUsageExported, "usage", orgID, map[string]any{
-		"format": format,
-		"from":   input.From,
-		"to":     input.To,
+		fieldFormat: format,
+		fieldFrom:   input.From,
+		"to":        input.To,
 	})
 
 	// Return nil to signal that the response was already written.
@@ -331,5 +331,5 @@ func (s *Server) handleUpdateAnomalyConfig(ctx context.Context, input *UpdateAno
 		details["min_amount_microusd"] = *input.Body.MinAmount
 	}
 	s.emitAuditEvent(auditCtx, domain.AuditActionAnomalyConfigUpdated, "org", orgID, details)
-	return &UpdateAnomalyConfigOutput{Body: map[string]string{"status": "updated"}}, nil
+	return &UpdateAnomalyConfigOutput{Body: map[string]string{fieldStatus: "updated"}}, nil
 }
