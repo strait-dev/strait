@@ -226,32 +226,11 @@ type PauseAllJobsByGroupInput struct {
 type PauseAllJobsByGroupOutput struct{ Body map[string]string }
 
 func (s *Server) handlePauseAllJobsByGroup(ctx context.Context, input *PauseAllJobsByGroupInput) (*PauseAllJobsByGroupOutput, error) {
-	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
+	if err := s.switchJobGroup(ctx, input.GroupID, jobGroupSwitch{
+		apply: s.store.PauseJobsByGroup, action: domain.AuditActionJobGroupPausedAll, failure: "failed to pause jobs in group",
+	}); err != nil {
 		return nil, err
 	}
-	scope, err := requestProjectScope(projectIDFromContext(ctx))
-	if err != nil {
-		return nil, err
-	}
-	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
-	if err != nil {
-		if errors.Is(err, store.ErrJobGroupNotFound) {
-			return nil, huma.Error404NotFound("job group not found")
-		}
-		return nil, internalError("failed to get job group", err)
-	}
-	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job group not found")
-	}
-	if err := s.store.PauseJobsByGroup(ctx, scope, input.GroupID); err != nil {
-		if errors.Is(err, store.ErrJobGroupNotFound) {
-			return nil, huma.Error404NotFound("job group not found")
-		}
-		return nil, internalError("failed to pause jobs in group", err)
-	}
-	s.emitAuditEvent(ctx, domain.AuditActionJobGroupPausedAll, "job_group", input.GroupID, map[string]any{
-		"name": group.Name,
-	})
 	return &PauseAllJobsByGroupOutput{Body: map[string]string{"status": "paused"}}, nil
 }
 
@@ -261,33 +240,50 @@ type ResumeAllJobsByGroupInput struct {
 type ResumeAllJobsByGroupOutput struct{ Body map[string]string }
 
 func (s *Server) handleResumeAllJobsByGroup(ctx context.Context, input *ResumeAllJobsByGroupInput) (*ResumeAllJobsByGroupOutput, error) {
-	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
+	if err := s.switchJobGroup(ctx, input.GroupID, jobGroupSwitch{
+		apply: s.store.ResumeJobsByGroup, action: domain.AuditActionJobGroupResumedAll, failure: "failed to resume jobs in group",
+	}); err != nil {
 		return nil, err
+	}
+	return &ResumeAllJobsByGroupOutput{Body: map[string]string{"status": "resumed"}}, nil
+}
+
+// jobGroupSwitch is a pause or a resume of every job in a group: the store
+// write, what it records and what a failed write is called.
+type jobGroupSwitch struct {
+	apply   func(context.Context, store.ProjectScope, string) error
+	action  string
+	failure string
+}
+
+func (s *Server) switchJobGroup(ctx context.Context, groupID string, to jobGroupSwitch) error {
+	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
+		return err
 	}
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
-		return nil, err
+		return err
 	}
-	group, err := s.store.GetJobGroup(ctx, scope, input.GroupID)
+	group, err := s.store.GetJobGroup(ctx, scope, groupID)
 	if err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
-			return nil, huma.Error404NotFound("job group not found")
+			return huma.Error404NotFound("job group not found")
 		}
-		return nil, internalError("failed to get job group", err)
+		return internalError("failed to get job group", err)
 	}
 	if err := requireProjectMatch(ctx, group.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job group not found")
+		return huma.Error404NotFound("job group not found")
 	}
-	if err := s.store.ResumeJobsByGroup(ctx, scope, input.GroupID); err != nil {
+	if err := to.apply(ctx, scope, groupID); err != nil {
 		if errors.Is(err, store.ErrJobGroupNotFound) {
-			return nil, huma.Error404NotFound("job group not found")
+			return huma.Error404NotFound("job group not found")
 		}
-		return nil, internalError("failed to resume jobs in group", err)
+		return internalError(to.failure, err)
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionJobGroupResumedAll, "job_group", input.GroupID, map[string]any{
+	s.emitAuditEvent(ctx, to.action, "job_group", groupID, map[string]any{
 		"name": group.Name,
 	})
-	return &ResumeAllJobsByGroupOutput{Body: map[string]string{"status": "resumed"}}, nil
+	return nil
 }
 
 type GetJobGroupStatsInput struct {

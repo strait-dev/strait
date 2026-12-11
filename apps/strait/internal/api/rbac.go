@@ -171,60 +171,44 @@ func usersWithAffectedRoles(ctx context.Context, s *Server, projectID string, af
 }
 
 func (s *Server) listAllProjectRolesForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectRole, error) {
-	scope, err := store.NewProjectScope(projectID)
-	if err != nil {
-		return nil, err
-	}
-	var (
-		out    []domain.ProjectRole
-		cursor *domain.PageCursor
-	)
-	for {
-		roles, err := s.store.ListProjectRolesScoped(ctx, scope, maxPageLimit+1, cursor)
-		if err != nil {
-			return nil, err
-		}
-		if len(roles) == 0 {
-			return out, nil
-		}
-		page := roles
-		hasMore := len(roles) > maxPageLimit
-		if hasMore {
-			page = roles[:maxPageLimit]
-		}
-		if cursor == nil && !hasMore {
-			return page, nil
-		}
-		out = append(out, page...)
-		if !hasMore {
-			return out, nil
-		}
-		last := page[len(page)-1]
-		cursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
-	}
+	return listAllPages(ctx, projectID, s.store.ListProjectRolesScoped, func(r *domain.ProjectRole) domain.PageCursor {
+		return domain.NewPageCursor(r.CreatedAt, r.ID)
+	})
 }
 
 func (s *Server) listAllProjectMembersForInvalidation(ctx context.Context, projectID string) ([]domain.ProjectMemberRole, error) {
+	return listAllPages(ctx, projectID, s.store.ListProjectMembersScoped, func(m *domain.ProjectMemberRole) domain.PageCursor {
+		return domain.NewPageCursor(m.CreatedAt, m.ID)
+	})
+}
+
+// listAllPages reads every row of a project's listing, a page at a time.
+func listAllPages[T any](
+	ctx context.Context,
+	projectID string,
+	list func(context.Context, store.ProjectScope, int, *domain.PageCursor) ([]T, error),
+	after func(*T) domain.PageCursor,
+) ([]T, error) {
 	scope, err := store.NewProjectScope(projectID)
 	if err != nil {
 		return nil, err
 	}
 	var (
-		out    []domain.ProjectMemberRole
+		out    []T
 		cursor *domain.PageCursor
 	)
 	for {
-		members, err := s.store.ListProjectMembersScoped(ctx, scope, maxPageLimit+1, cursor)
+		rows, err := list(ctx, scope, maxPageLimit+1, cursor)
 		if err != nil {
 			return nil, err
 		}
-		if len(members) == 0 {
+		if len(rows) == 0 {
 			return out, nil
 		}
-		page := members
-		hasMore := len(members) > maxPageLimit
+		page := rows
+		hasMore := len(rows) > maxPageLimit
 		if hasMore {
-			page = members[:maxPageLimit]
+			page = rows[:maxPageLimit]
 		}
 		if cursor == nil && !hasMore {
 			return page, nil
@@ -233,8 +217,7 @@ func (s *Server) listAllProjectMembersForInvalidation(ctx context.Context, proje
 		if !hasMore {
 			return out, nil
 		}
-		last := page[len(page)-1]
-		cursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
+		cursor = new(after(&page[len(page)-1]))
 	}
 }
 

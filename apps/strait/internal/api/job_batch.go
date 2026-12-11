@@ -146,45 +146,13 @@ type BatchUpdateResultOutput struct {
 }
 
 func (s *Server) handleBatchEnableJobs(ctx context.Context, input *BatchEnableJobsInput) (*BatchUpdateResultOutput, error) {
-	req := input.Body
-
-	if len(req.IDs) == 0 {
-		return nil, huma.Error400BadRequest("ids array is required and must not be empty")
-	}
-	if len(req.IDs) > maxBatchSize {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("too many ids in batch (max %d)", maxBatchSize))
-	}
-	if err := s.checkIDList(req.IDs); err != nil {
-		return nil, err
-	}
-
-	projectID := projectIDFromContext(ctx)
-	if projectID == "" && !isInternalCaller(ctx) {
-		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
-	}
-	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAudit(ctx, "batch_enable_jobs.project_match", "handleBatchEnableJobs", "job", "")
-	}
-
-	ids, err := s.filterBatchJobIDsForCaller(ctx, req.IDs)
-	if err != nil {
-		return nil, err
-	}
-	if len(ids) == 0 {
-		return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: 0}}, nil
-	}
-
-	updated, err := s.setJobsEnabled(ctx, ids, true)
-	if err != nil {
-		return nil, internalError("failed to enable jobs", err)
-	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionJobBatchEnabled, "job", "", map[string]any{
-		"count":   updated,
-		"job_ids": ids,
+	return s.switchJobs(ctx, input.Body.IDs, jobSwitch{
+		enabled: true,
+		bypass:  "batch_enable_jobs.project_match",
+		handler: "handleBatchEnableJobs",
+		failure: "failed to enable jobs",
+		action:  domain.AuditActionJobBatchEnabled,
 	})
-
-	return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: updated}}, nil
 }
 
 // BatchDisableJobsInput is the typed input for batch disabling jobs.
@@ -193,15 +161,33 @@ type BatchDisableJobsInput struct {
 }
 
 func (s *Server) handleBatchDisableJobs(ctx context.Context, input *BatchDisableJobsInput) (*BatchUpdateResultOutput, error) {
-	req := input.Body
+	return s.switchJobs(ctx, input.Body.IDs, jobSwitch{
+		enabled: false,
+		bypass:  "batch_disable_jobs.project_match",
+		handler: "handleBatchDisableJobs",
+		failure: "failed to disable jobs",
+		action:  domain.AuditActionJobBatchDisabled,
+	})
+}
 
-	if len(req.IDs) == 0 {
+// jobSwitch is one direction of a batch enable or disable: the state it writes
+// and the names its audit entries and failures carry.
+type jobSwitch struct {
+	enabled bool
+	bypass  string
+	handler string
+	failure string
+	action  string
+}
+
+func (s *Server) switchJobs(ctx context.Context, requested []string, to jobSwitch) (*BatchUpdateResultOutput, error) {
+	if len(requested) == 0 {
 		return nil, huma.Error400BadRequest("ids array is required and must not be empty")
 	}
-	if len(req.IDs) > maxBatchSize {
+	if len(requested) > maxBatchSize {
 		return nil, huma.Error400BadRequest(fmt.Sprintf("too many ids in batch (max %d)", maxBatchSize))
 	}
-	if err := s.checkIDList(req.IDs); err != nil {
+	if err := s.checkIDList(requested); err != nil {
 		return nil, err
 	}
 
@@ -210,10 +196,10 @@ func (s *Server) handleBatchDisableJobs(ctx context.Context, input *BatchDisable
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
 	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAudit(ctx, "batch_disable_jobs.project_match", "handleBatchDisableJobs", "job", "")
+		s.emitInternalSecretBypassAudit(ctx, to.bypass, to.handler, "job", "")
 	}
 
-	ids, err := s.filterBatchJobIDsForCaller(ctx, req.IDs)
+	ids, err := s.filterBatchJobIDsForCaller(ctx, requested)
 	if err != nil {
 		return nil, err
 	}
@@ -221,12 +207,12 @@ func (s *Server) handleBatchDisableJobs(ctx context.Context, input *BatchDisable
 		return &BatchUpdateResultOutput{Body: BatchUpdateResult{Updated: 0}}, nil
 	}
 
-	updated, err := s.setJobsEnabled(ctx, ids, false)
+	updated, err := s.setJobsEnabled(ctx, ids, to.enabled)
 	if err != nil {
-		return nil, internalError("failed to disable jobs", err)
+		return nil, internalError(to.failure, err)
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionJobBatchDisabled, "job", "", map[string]any{
+	s.emitAuditEvent(ctx, to.action, "job", "", map[string]any{
 		"count":   updated,
 		"job_ids": ids,
 	})
