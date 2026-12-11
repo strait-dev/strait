@@ -461,7 +461,9 @@ func TestDBBackpressureMiddlewareGate(t *testing.T) {
 		handler := srv.dbBackpressure(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
-			w.(http.Flusher).Flush()
+			if flusher, ok := w.(http.Flusher); assert.True(t, ok) {
+				flusher.Flush()
+			}
 			entered <- struct{}{}
 			<-stop
 		}))

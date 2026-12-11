@@ -769,7 +769,7 @@ func (s *Server) releaseSSEConn(projectID string) {
 // creating one if it does not exist.
 func (s *Server) projectSSECounter(projectID string) *atomic.Int64 {
 	val, _ := s.sseProjectConns.LoadOrStore(projectID, &atomic.Int64{})
-	return val.(*atomic.Int64)
+	return val.(*atomic.Int64) //nolint:forcetypeassert // LoadOrStore above is the only writer of this map.
 }
 
 func atomicIncrementBelow(counter *atomic.Int64, limit int64) bool {

@@ -369,7 +369,7 @@ func TestRunLifecycle_CompletionWithHugeResult(t *testing.T) {
 		&parsed,
 	))
 	require.Len(t,
-		parsed["data"].(string), 10*1024*
+		mustBe[string](t, parsed["data"]), 10*1024*
 			1024)
 }
 

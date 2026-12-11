@@ -33,7 +33,7 @@ func TestHandleSDKResources_ValidPayload_InfoLevel(t *testing.T) {
 	TypedHandler(srv, http.StatusCreated, srv.handleSDKResources)(w, req)
 	require.Equal(t, 201, w.Code)
 
-	ev := captured.Load().(*domain.RunEvent)
+	ev := mustBe[*domain.RunEvent](t, captured.Load())
 	assert.Equal(
 		t, domain.EventType("resource_sample"),
 		ev.Type,
@@ -61,7 +61,7 @@ func TestHandleSDKResources_MemoryWarn80_RUNS252(t *testing.T) {
 	TypedHandler(srv, http.StatusCreated, srv.handleSDKResources)(w, req)
 	require.Equal(t, 201, w.Code)
 
-	ev := captured.Load().(*domain.RunEvent)
+	ev := mustBe[*domain.RunEvent](t, captured.Load())
 	assert.Equal(
 		t, "warn", ev.Level,
 	)
@@ -87,7 +87,7 @@ func TestHandleSDKResources_MemoryCritical90(t *testing.T) {
 	TypedHandler(srv, http.StatusCreated, srv.handleSDKResources)(w, req)
 	require.Equal(t, 201, w.Code)
 
-	ev := captured.Load().(*domain.RunEvent)
+	ev := mustBe[*domain.RunEvent](t, captured.Load())
 	assert.Equal(
 		t, "error", ev.Level,
 	)

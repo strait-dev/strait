@@ -231,7 +231,7 @@ func TestScanAndRedact_RedactsJWT(t *testing.T) {
 		"token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456",
 	}
 	out, shapes := scanAndRedact(in)
-	m := out.(map[string]any)
+	m := mustBe[map[string]any](t, out)
 	if got, _ := m["token"].(string); got != "[redacted:jwt_like]" {
 		assert.Failf(t, "test failure",
 
@@ -252,7 +252,7 @@ func TestScanAndRedact_RedactsPEM(t *testing.T) {
 		"note": "leaked key: -----BEGIN RSA PRIVATE KEY-----\nfoo\n-----END RSA PRIVATE KEY-----",
 	}
 	out, shapes := scanAndRedact(in)
-	m := out.(map[string]any)
+	m := mustBe[map[string]any](t, out)
 	got, _ := m["note"].(string)
 	assert.NotEqual(t, in["note"],
 		got)
@@ -279,9 +279,9 @@ func TestScanAndRedact_RedactsNestedWithoutMutatingInput(t *testing.T) {
 		shapes[0] !=
 			"bearer_token",
 	)
-	require.Equal(t, secret, in["meta"].(map[string]any)["nested"].([]any)[1])
+	require.Equal(t, secret, mustBe[[]any](t, mustBe[map[string]any](t, in["meta"])["nested"])[1])
 
-	got := out.(map[string]any)["meta"].(map[string]any)["nested"].([]any)[1]
+	got := mustBe[[]any](t, mustBe[map[string]any](t, mustBe[map[string]any](t, out)["meta"])["nested"])[1]
 	require.Equal(t, "[redacted:bearer_token]",
 
 		got)
@@ -348,7 +348,7 @@ func TestMarshalAndCapDetails_EmitsRedactedMetric(t *testing.T) {
 	// (bearer_token, stripe_secret_key).
 	wantShapes := map[string]bool{"bearer_token": true, "stripe_secret_key": true}
 	for _, sh := range shapes {
-		delete(wantShapes, sh.(string))
+		delete(wantShapes, mustBe[string](t, sh))
 	}
 	assert.Empty(t, wantShapes)
 }

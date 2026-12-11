@@ -355,7 +355,7 @@ func TestHandleBulkAssignMembers_BlocksCrossProjectRole(t *testing.T) {
 	}}})
 	require.NoError(t, err)
 
-	results := out.Body.(map[string]any)["results"].([]bulkAssignMemberResult)
+	results := mustBe[[]bulkAssignMemberResult](t, mustBe[map[string]any](t, out.Body)["results"])
 	require.False(t, results[0].Status !=
 		"error" ||
 		results[0].Error !=

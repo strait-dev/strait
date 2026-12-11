@@ -57,7 +57,7 @@ func TestPublishedPayloads_ValidJSONForAnyText(t *testing.T) {
 		require.NoError(t, err)
 		got := decode(t, raw)
 		assert.Equal(t, goOnlyEscapes, got["message"])
-		assert.Equal(t, goOnlyEscapes, got["data"].(map[string]any)["step"])
+		assert.Equal(t, goOnlyEscapes, mustBe[map[string]any](t, got["data"])["step"])
 	})
 
 	t.Run("RUNS-308 trigger audit details", func(t *testing.T) {

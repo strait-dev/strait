@@ -40,7 +40,8 @@ func dispatchOneRun(t *testing.T, deliver func(rc *ResultChannelRegistry, result
 	var assignment *workerv1.TaskAssignment
 	select {
 	case msg := <-sendCh:
-		assignment = msg.GetPayload().(*workerv1.ServerMessage_TaskAssignment).TaskAssignment
+		assignment = msg.GetTaskAssignment()
+		require.NotNil(t, assignment)
 	case <-ctx.Done():
 		require.Fail(t, "timed out waiting for the task assignment")
 	}

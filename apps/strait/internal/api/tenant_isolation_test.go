@@ -1064,7 +1064,7 @@ func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectJobSubscription(t *
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 0, int(resp["dispatched"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 }
 
 func TestTenantIsolation_DispatchEvent_SkipsNilJobSubscription(t *testing.T) {
@@ -1105,7 +1105,7 @@ func TestTenantIsolation_DispatchEvent_SkipsNilJobSubscription(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 0, int(resp["dispatched"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 }
 
 func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectWorkflowSubscription(t *testing.T) {
@@ -1146,7 +1146,7 @@ func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectWorkflowSubscriptio
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 0, int(resp["dispatched"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 }
 
 // TestTenantIsolation_GetWebhookDelivery_CrossProject verifies that getting a

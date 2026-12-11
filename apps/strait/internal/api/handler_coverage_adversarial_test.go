@@ -710,7 +710,7 @@ func TestHandlerBulkReplayWorkflowRuns_HappyPath(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(), &resp))
-	require.Equal(t, 2, int(resp["replayed"].(float64)))
+	require.Equal(t, 2, int(mustBe[float64](t, resp["replayed"])))
 }
 
 func TestHandlerBulkReplayWorkflowRuns_EmptyIDs(t *testing.T) {
@@ -764,8 +764,8 @@ func TestHandlerBulkReplayWorkflowRuns_PartialFailure(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(), &resp))
-	require.Equal(t, 2, int(resp["replayed"].(float64)))
-	require.Equal(t, 3, int(resp["total"].(float64)))
+	require.Equal(t, 2, int(mustBe[float64](t, resp["replayed"])))
+	require.Equal(t, 3, int(mustBe[float64](t, resp["total"])))
 }
 
 func TestHandlerBulkReplayWorkflowRuns_MalformedJSON(t *testing.T) {

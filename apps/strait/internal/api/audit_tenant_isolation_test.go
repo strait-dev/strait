@@ -39,7 +39,7 @@ func TestAuditList_CrossTenantIsolation_ACC138(t *testing.T) {
 	srv.ServeHTTP(w, req)
 	assert.Equal(
 		t, "proj-a",
-		storeProjectID.Load().(string))
+		mustBe[string](t, storeProjectID.Load()))
 
 	// The store must have been called with proj-a (from the context),
 	// not anything the URL might have attempted to inject.
@@ -72,7 +72,7 @@ func TestAuditList_InjectsFiltersParameterized(t *testing.T) {
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 
-	got := storeResourceID.Load().(string)
+	got := mustBe[string](t, storeResourceID.Load())
 	assert.Equal(
 		t, payload,
 		got)
@@ -101,7 +101,7 @@ func TestAuditExport_CrossTenantIsolation(t *testing.T) {
 	srv.ServeHTTP(w, req)
 	assert.Equal(
 		t, "proj-export",
-		streamProject.Load().(string))
+		mustBe[string](t, streamProject.Load()))
 }
 
 // TestAuditVerify_CrossTenantIsolation verifies the verify path uses
@@ -124,5 +124,5 @@ func TestAuditVerify_CrossTenantIsolation(t *testing.T) {
 	srv.ServeHTTP(w, req)
 	assert.Equal(
 		t, "proj-verify",
-		verifyProject.Load().(string))
+		mustBe[string](t, verifyProject.Load()))
 }

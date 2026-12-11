@@ -1015,7 +1015,7 @@ func TestEventDispatch_SkipsPausedJob_TRIG079(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 0, int(resp["dispatched"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 }
 
 func TestEventDispatch_EnqueuesWhenNotPaused(t *testing.T) {

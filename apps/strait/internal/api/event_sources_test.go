@@ -399,7 +399,7 @@ func TestHandleDispatchEvent_Success(t *testing.T) {
 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Equal(t, 1, int(resp["dispatched"].(float64)))
+	require.Equal(t, 1, int(mustBe[float64](t, resp["dispatched"])))
 }
 
 func TestHandleDispatchEvent_TargetJobUnavailableSkipsDispatch(t *testing.T) {
@@ -454,7 +454,7 @@ func TestHandleDispatchEvent_TargetJobUnavailableSkipsDispatch(t *testing.T) {
 
 			var resp map[string]any
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-			require.Equal(t, 0, int(resp["dispatched"].(float64)))
+			require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 		})
 	}
 }

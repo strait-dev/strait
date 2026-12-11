@@ -87,7 +87,7 @@ func TestRunEnvironmentScope_MutatingHandlersRejectEnvironmentMismatch(t *testin
 		{
 			name: "resume",
 			call: func(s *Server, ctx context.Context) error {
-				ms := s.store.(*APIStoreMock)
+				ms := mustBe[*APIStoreMock](t, s.store)
 				ms.GetRunFunc = func(_ context.Context, runID string) (*domain.JobRun, error) {
 					return &domain.JobRun{ID: runID, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStatePaused}, nil
 				}

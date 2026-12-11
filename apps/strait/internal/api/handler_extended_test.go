@@ -475,7 +475,7 @@ func openAPIPathParams(t *testing.T, spec map[string]any, path, method string) [
 	for _, p := range params {
 		pm, _ := p.(map[string]any)
 		if pm["in"] == "path" {
-			names = append(names, pm["name"].(string))
+			names = append(names, mustBe[string](t, pm["name"]))
 		}
 	}
 	return names

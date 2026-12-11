@@ -1406,12 +1406,12 @@ func TestIdempotency_BulkTriggerPerItemIdempotencyHit(t *testing.T) {
 
 	var resp map[string]any
 	mustUnmarshal(t, w.Body.Bytes(), &resp)
-	results := resp["results"].([]any)
+	results := mustBe[[]any](t, resp["results"])
 	require.Len(t,
 		results, 2)
 
 	// First item: idempotency hit returns cached run
-	first := results[0].(map[string]any)
+	first := mustBe[map[string]any](t, results[0])
 	assert.Equal(
 		t, "run-existing",
 		first["id"])
@@ -1425,7 +1425,7 @@ func TestIdempotency_BulkTriggerPerItemIdempotencyHit(t *testing.T) {
 			"first item: expected idempotency_hit=true, got %v", first["idempotency_hit"])
 	}
 	// Second item (miss/new) should have idempotency_hit=false
-	second := results[1].(map[string]any)
+	second := mustBe[map[string]any](t, results[1])
 	if hit, ok := second["idempotency_hit"].(bool); !ok || hit {
 		assert.Failf(t, "test failure",
 
@@ -1465,8 +1465,8 @@ func TestIdempotency_BulkTriggerConflictRetry_RUNS242(t *testing.T) {
 
 	var resp map[string]any
 	mustUnmarshal(t, w.Body.Bytes(), &resp)
-	results := resp["results"].([]any)
-	first := results[0].(map[string]any)
+	results := mustBe[[]any](t, resp["results"])
+	first := mustBe[map[string]any](t, results[0])
 	assert.Equal(
 		t, "run-winner",
 		first["id"])
@@ -2324,12 +2324,12 @@ func TestIdempotency_BulkSameKeyTwiceInOneRequest(t *testing.T) {
 
 	var resp map[string]any
 	mustUnmarshal(t, w.Body.Bytes(), &resp)
-	results := resp["results"].([]any)
+	results := mustBe[[]any](t, resp["results"])
 	require.Len(t,
 		results, 2)
 
-	first := results[0].(map[string]any)
-	second := results[1].(map[string]any)
+	first := mustBe[map[string]any](t, results[0])
+	second := mustBe[map[string]any](t, results[1])
 	require.Equal(t, second["id"],
 		first["id"])
 

@@ -526,7 +526,7 @@ func TestHandleUpdateWorkflow_ActiveRunsReportedWithoutBreakingFlag_PIPE024(t *t
 	count, ok := resp["active_runs_on_previous_version"]
 	require.True(
 		t, ok)
-	require.Equal(t, 5, int(count.(float64)))
+	require.Equal(t, 5, int(mustBe[float64](t, count)))
 	require.Equal(t, "v-old", resp["previous_version_id"])
 	require.True(
 		t, auditCalled)
@@ -573,7 +573,7 @@ func TestHandleUpdateWorkflow_BreakingChangeEmitsAudit(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(), &resp))
-	require.Equal(t, 5, int(resp["active_runs_on_previous_version"].(float64)))
+	require.Equal(t, 5, int(mustBe[float64](t, resp["active_runs_on_previous_version"])))
 	require.True(
 		t, auditCalled)
 	require.Equal(t, "workflow.updated_breaking",
@@ -616,7 +616,7 @@ func TestHandleUpdateWorkflow_BreakingChangeFalseEmitsGenericAudit(t *testing.T)
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(), &resp))
-	require.Equal(t, 5, int(resp["active_runs_on_previous_version"].(float64)))
+	require.Equal(t, 5, int(mustBe[float64](t, resp["active_runs_on_previous_version"])))
 	require.Equal(t, "workflow.updated",
 		capturedAction,
 	)
@@ -783,10 +783,10 @@ func TestHandleGetActiveVersions_ReturnsVersionBreakdown_PIPE025(t *testing.T) {
 	require.False(t, !ok || len(versions) !=
 		2)
 
-	first := versions[0].(map[string]any)
+	first := mustBe[map[string]any](t, versions[0])
 	require.Equal(t, "v-2", first["version_id"])
-	require.Equal(t, 9, int(first["total"].(float64)))
-	require.Equal(t, 5, int(first["running"].(float64)))
+	require.Equal(t, 9, int(mustBe[float64](t, first["total"])))
+	require.Equal(t, 5, int(mustBe[float64](t, first["running"])))
 }
 
 func TestHandleGetActiveVersions_Empty(t *testing.T) {
@@ -1858,10 +1858,10 @@ func TestHandleGetWorkflowRunGraph_CriticalPathEstimate(t *testing.T) {
 		"c" || pathRaw[1] !=
 		"d")
 
-	estimateMS := int64(payload["critical_path_estimate_ms"].(float64))
+	estimateMS := int64(mustBe[float64](t, payload["critical_path_estimate_ms"]))
 	require.EqualValues(t, 23_000, estimateMS)
 
-	remainingMS := int64(payload["critical_path_remaining_ms"].(float64))
+	remainingMS := int64(mustBe[float64](t, payload["critical_path_remaining_ms"]))
 	require.False(t, remainingMS <
 		20_000 ||
 		remainingMS >

@@ -76,8 +76,8 @@ func TestListDeadletter_ReturnsEntriesForOwnProject(t *testing.T) {
 	out, err := srv.handleListDeadletter(adminCtx("proj-a"), &ListDeadletterInput{})
 	require.NoError(t, err)
 	assert.Equal(
-		t, "proj-a", listProject.
-			Load().(string))
+		t, "proj-a", mustBe[string](t, listProject.
+			Load()))
 	assert.Len(t,
 		out.Body.Entries,
 		2)

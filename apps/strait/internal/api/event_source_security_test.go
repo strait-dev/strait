@@ -428,7 +428,7 @@ func TestEventSource_SubscriptionFilterBypass(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 
-	dispatched := int(resp["dispatched"].(float64))
+	dispatched := int(mustBe[float64](t, resp["dispatched"]))
 	require.Equal(t, 0, dispatched)
 	require.EqualValues(t, 0, enqueued.
 		Load())

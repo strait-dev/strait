@@ -336,7 +336,7 @@ func TestRunsTriggerDebounceFirstTrigger(t *testing.T) {
 		var body map[string]any
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 		assert.Equal(t, true, body["debounced"])
-		fireAt, err := time.Parse(time.RFC3339Nano, body["fire_at"].(string))
+		fireAt, err := time.Parse(time.RFC3339Nano, mustBe[string](t, body["fire_at"]))
 		require.NoError(t, err)
 		assert.WithinDuration(t, pending.FireAt, fireAt, time.Second, "the caller learns the stored fire time")
 	})

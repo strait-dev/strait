@@ -141,7 +141,7 @@ func trigDispatched(t *testing.T, w *httptest.ResponseRecorder) int {
 	t.Helper()
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	return int(resp["dispatched"].(float64))
+	return int(mustBe[float64](t, resp["dispatched"]))
 }
 
 func TestTRIG061_StripeTimestampWindowAtTheAPI(t *testing.T) {

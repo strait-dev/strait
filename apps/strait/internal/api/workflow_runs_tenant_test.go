@@ -497,7 +497,7 @@ func TestTenantIsolation_BulkReplayWorkflowRuns_OwnProject(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 1, int(resp["replayed"].(float64)))
+	require.Equal(t, 1, int(mustBe[float64](t, resp["replayed"])))
 }
 
 func TestTenantIsolation_BulkReplayWorkflowRuns_CrossProject(t *testing.T) {
@@ -517,7 +517,7 @@ func TestTenantIsolation_BulkReplayWorkflowRuns_CrossProject(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 0, int(resp["replayed"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["replayed"])))
 
 	// Cross-project run should NOT be replayed.
 }

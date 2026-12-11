@@ -164,7 +164,7 @@ func TestUsageHeaders(t *testing.T) {
 	t.Run("REST-114 a project with a run limit sees the limit and what is left", func(t *testing.T) {
 		t.Parallel()
 		ts := newUsageRLServer(t, `{"projects":{"p1":{"runs_per_day":10,"runs_per_month":100}}}`, nil)
-		require.NoError(t, ts.server.usageReader.(*usage.Service).Record(t.Context(), nil, "p1", usage.MeterRuns, 7))
+		require.NoError(t, mustBe[*usage.Service](t, ts.server.usageReader).Record(t.Context(), nil, "p1", usage.MeterRuns, 7))
 
 		rr := httptest.NewRecorder()
 		ts.handler.ServeHTTP(rr, projectRequest("p1", "", nil))

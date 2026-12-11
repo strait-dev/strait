@@ -589,7 +589,7 @@ func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(rr.Body.
 		Bytes(), &resp))
-	require.InDelta(t, 2, resp["resolved"].(float64), 1e-9)
+	require.InDelta(t, 2, mustBe[float64](t, resp["resolved"]), 1e-9)
 }
 
 func TestHandleSendEventByPrefix_NoMatches(t *testing.T) {
@@ -615,7 +615,7 @@ func TestHandleSendEventByPrefix_NoMatches(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(rr.Body.
 		Bytes(), &resp))
-	require.InDelta(t, 0, resp["resolved"].(float64), 1e-9)
+	require.InDelta(t, 0, mustBe[float64](t, resp["resolved"]), 1e-9)
 }
 
 func TestHandleSendEvent_ProjectScoping_Forbidden(t *testing.T) {

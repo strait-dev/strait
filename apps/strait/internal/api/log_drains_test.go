@@ -329,7 +329,7 @@ func TestHandleBulkReplayRuns_Success_RUNS183(t *testing.T) {
 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Equal(t, 1, int(resp["replayed"].(float64)))
+	require.Equal(t, 1, int(mustBe[float64](t, resp["replayed"])))
 }
 
 func TestHandleBulkReplayRuns_NotReplayable(t *testing.T) {
@@ -353,8 +353,8 @@ func TestHandleBulkReplayRuns_NotReplayable(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 
-	results := resp["results"].([]any)
-	first := results[0].(map[string]any)
+	results := mustBe[[]any](t, resp["results"])
+	first := mustBe[map[string]any](t, results[0])
 	require.Equal(t, "skipped", first["status"])
 }
 
@@ -387,12 +387,12 @@ func TestHandleBulkReplayRuns_NilJobReturnsItemFailure_RUNS184(t *testing.T) {
 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Equal(t, 0, int(resp["replayed"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["replayed"])))
 
-	results := resp["results"].([]any)
+	results := mustBe[[]any](t, resp["results"])
 	require.Len(t, results, 1)
 
-	result := results[0].(map[string]any)
+	result := mustBe[map[string]any](t, results[0])
 	require.Equal(t, "failed", result["status"])
 	require.Equal(t, "job not found or disabled", result["error"])
 }

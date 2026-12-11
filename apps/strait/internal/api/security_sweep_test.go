@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -646,7 +647,11 @@ func (b *secSweepBodies) value(schema map[string]any, depth int) any {
 		}
 		if b.secretFields {
 			for name, p := range props {
-				pm := b.resolve(p.(map[string]any))
+				schema, ok := p.(map[string]any)
+				if !ok {
+					panic(fmt.Sprintf("property %s has no schema object", name))
+				}
+				pm := b.resolve(schema)
 				if !secSweepSecretProp.MatchString(name) {
 					continue
 				}
