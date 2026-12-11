@@ -47,6 +47,16 @@ const (
 	scopeProject = "per_project"
 )
 
+// RefusesTrigger reports whether a new run of the job is refused. Only the Reject
+// policy refuses, so under any other nothing is counted.
+func (l Limits) RefusesTrigger(ctx context.Context, counter Counter, projectID, jobID string) (bool, error) {
+	if l.Policy != Reject {
+		return false, nil
+	}
+	scope, _, err := l.full(ctx, counter, projectID, jobID)
+	return scope != "", err
+}
+
 // full returns the scope of the cap that is full and its depth, or an empty scope
 // while there is room.
 func (l Limits) full(ctx context.Context, counter Counter, projectID, jobID string) (string, int, error) {
@@ -69,16 +79,6 @@ func (l Limits) full(ctx context.Context, counter Counter, projectID, jobID stri
 		}
 	}
 	return "", 0, nil
-}
-
-// RefusesTrigger reports whether a new run of the job is refused. Only the Reject
-// policy refuses, so under any other nothing is counted.
-func (l Limits) RefusesTrigger(ctx context.Context, counter Counter, projectID, jobID string) (bool, error) {
-	if l.Policy != Reject {
-		return false, nil
-	}
-	scope, _, err := l.full(ctx, counter, projectID, jobID)
-	return scope != "", err
 }
 
 // Run names a run that has no attempt left.

@@ -37,17 +37,6 @@ func newClaimStore() *claimStore {
 	return &claimStore{rows: map[string]domain.WebhookDelivery{}, claimed: map[string]bool{}}
 }
 
-func (s *claimStore) add(id, url string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	due := time.Now().Add(-time.Second)
-	s.order = append(s.order, id)
-	s.rows[id] = domain.WebhookDelivery{
-		ID: id, WebhookURL: url, ProjectID: "p1", Status: domain.WebhookStatusPending,
-		MaxAttempts: 5, NextRetryAt: &due, Payload: []byte(`{}`),
-	}
-}
-
 func (s *claimStore) GetWebhookSubscriptionSecrets(context.Context, string) (string, string, *time.Time, error) {
 	return "signing-secret", "", nil, nil
 }
@@ -100,6 +89,17 @@ func (s *claimStore) UpdateClaimedWebhookDeliveries(_ context.Context, deliverie
 		written = append(written, d.ID)
 	}
 	return written, nil
+}
+
+func (s *claimStore) add(id, url string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	due := time.Now().Add(-time.Second)
+	s.order = append(s.order, id)
+	s.rows[id] = domain.WebhookDelivery{
+		ID: id, WebhookURL: url, ProjectID: "p1", Status: domain.WebhookStatusPending,
+		MaxAttempts: 5, NextRetryAt: &due, Payload: []byte(`{}`),
+	}
 }
 
 func (s *claimStore) row(id string) domain.WebhookDelivery {

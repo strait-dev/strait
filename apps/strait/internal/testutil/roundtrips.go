@@ -84,16 +84,6 @@ func (r *RoundTrips) SetConfigs() int64 {
 	return r.setConfigs
 }
 
-func (r *RoundTrips) countStatement(sql string) {
-	r.statements++
-	if strings.EqualFold(strings.TrimSpace(sql), "commit") {
-		r.commits++
-	}
-	if strings.Contains(sql, "set_config(") {
-		r.setConfigs++
-	}
-}
-
 // Count returns the round trips counted since the last Reset.
 func (r *RoundTrips) Count() int64 {
 	r.mu.Lock()
@@ -127,14 +117,6 @@ func (r *RoundTrips) Report(b *testing.B, ops int) {
 	trips, held := r.Locked()
 	b.ReportMetric(float64(trips)/float64(ops), "lock-rt/op")
 	b.ReportMetric(float64(held.Microseconds())/1000/float64(ops), "lock-ms/op")
-}
-
-func (r *RoundTrips) counts(ctx context.Context) bool {
-	if !r.ScopedOnly {
-		return true
-	}
-	scoped, _ := ctx.Value(roundTripScopeKey{}).(*RoundTrips)
-	return scoped == r
 }
 
 // TraceQueryStart implements pgx.QueryTracer.
@@ -201,6 +183,24 @@ func (r *RoundTrips) TraceCopyFromStart(ctx context.Context, conn *pgx.Conn, _ p
 
 // TraceCopyFromEnd implements pgx.CopyFromTracer.
 func (r *RoundTrips) TraceCopyFromEnd(context.Context, *pgx.Conn, pgx.TraceCopyFromEndData) {}
+
+func (r *RoundTrips) countStatement(sql string) {
+	r.statements++
+	if strings.EqualFold(strings.TrimSpace(sql), "commit") {
+		r.commits++
+	}
+	if strings.Contains(sql, "set_config(") {
+		r.setConfigs++
+	}
+}
+
+func (r *RoundTrips) counts(ctx context.Context) bool {
+	if !r.ScopedOnly {
+		return true
+	}
+	scoped, _ := ctx.Value(roundTripScopeKey{}).(*RoundTrips)
+	return scoped == r
+}
 
 func (r *RoundTrips) countOne(ctx context.Context, conn *pgx.Conn) {
 	if !r.counts(ctx) {

@@ -33,20 +33,6 @@ func newDLQModel(start map[domain.DLQScope]int) *dlqModel {
 	return m
 }
 
-func (m *dlqModel) enter(scope domain.DLQScope, runID string) {
-	m.visible[scope] = append(m.visible[scope], runID)
-}
-
-func (m *dlqModel) projectDepth(projectID string) int {
-	depth := 0
-	for scope, runs := range m.visible {
-		if scope.ProjectID == projectID {
-			depth += len(runs)
-		}
-	}
-	return depth
-}
-
 func (m *dlqModel) DLQDepth(_ context.Context, projectID, jobID string) (int, error) {
 	m.reads++
 	return len(m.visible[domain.DLQScope{ProjectID: projectID, JobID: jobID}]), m.err
@@ -76,6 +62,20 @@ func (m *dlqModel) MaskOldestDLQRow(_ context.Context, projectID, jobID string) 
 	id := m.visible[scope][0]
 	m.visible[scope] = m.visible[scope][1:]
 	return id, m.err
+}
+
+func (m *dlqModel) enter(scope domain.DLQScope, runID string) {
+	m.visible[scope] = append(m.visible[scope], runID)
+}
+
+func (m *dlqModel) projectDepth(projectID string) int {
+	depth := 0
+	for scope, runs := range m.visible {
+		if scope.ProjectID == projectID {
+			depth += len(runs)
+		}
+	}
+	return depth
 }
 
 func (m *dlqModel) rows() []string {

@@ -662,28 +662,21 @@ func isDeadlock(err error) bool {
 // after it is a loop that never stops, and the truncate runs anyway so that its error can name it.
 const quietSessionsTimeout = 10 * time.Second
 
-// waitForQuietSessions returns once no other session of the database is running a statement or
-// holds a transaction open.
-func (tdb *TestDB) waitForQuietSessions(ctx context.Context) error {
-	const busy = `
-		SELECT count(*) FROM pg_stat_activity
-		WHERE datname = current_database() AND pid <> pg_backend_pid()
-		  AND backend_type = 'client backend'
-		  AND state IN ('active', 'idle in transaction', 'idle in transaction (aborted)')`
-	deadline := time.Now().Add(quietSessionsTimeout)
-	for {
-		var n int
-		if err := tdb.Pool.QueryRow(ctx, busy).Scan(&n); err != nil {
-			return fmt.Errorf("wait for quiet sessions: %w", err)
-		}
-		if n == 0 || time.Now().After(deadline) {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("wait for quiet sessions: %w", ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
+func (tdb *TestDB) Cleanup(ctx context.Context) {
+	if tdb == nil {
+		return
+	}
+
+	if tdb.Pool != nil {
+		tdb.Pool.Close()
+	}
+
+	if tdb.cleanup != nil {
+		_ = tdb.cleanup(ctx)
+	}
+
+	if tdb.Container != nil {
+		_ = tdb.Container.Terminate(ctx)
 	}
 }
 
@@ -786,6 +779,34 @@ var cleanedTables = []string{
 	"workflow_policies",
 }
 
+// waitForQuietSessions returns once no other session of the database is running a statement or
+// holds a transaction open.
+func (tdb *TestDB) waitForQuietSessions(ctx context.Context) error {
+	const busy = `
+		SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND pid <> pg_backend_pid()
+		  AND backend_type = 'client backend'
+		  AND state IN ('active', 'idle in transaction', 'idle in transaction (aborted)')`
+	deadline := time.Now().Add(quietSessionsTimeout)
+	for {
+		var n int
+		if err := tdb.Pool.QueryRow(ctx, busy).Scan(&n); err != nil {
+			return fmt.Errorf("wait for quiet sessions: %w", err)
+		}
+		if n == 0 || time.Now().After(deadline) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for quiet sessions: %w", ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// pgqueTruncateChunk is how many queue tables one truncate statement names.
+const pgqueTruncateChunk = 50
+
 // truncateWritten empties the cleaned tables that hold something. A TRUNCATE
 // costs a new file per table and index whether or not the table has rows, and a
 // test writes a handful of the tables. A table with no pages, in itself and in
@@ -812,9 +833,6 @@ func (tdb *TestDB) truncateWritten(ctx context.Context) error {
 	}
 	return nil
 }
-
-// pgqueTruncateChunk is how many queue tables one truncate statement names.
-const pgqueTruncateChunk = 50
 
 func (tdb *TestDB) cleanPgQueTables(ctx context.Context) error {
 	rows, err := tdb.Pool.Query(ctx, `
@@ -870,22 +888,4 @@ func (tdb *TestDB) resetConsumers(ctx context.Context) error {
 		return fmt.Errorf("reset pgque consumers: %w", err)
 	}
 	return nil
-}
-
-func (tdb *TestDB) Cleanup(ctx context.Context) {
-	if tdb == nil {
-		return
-	}
-
-	if tdb.Pool != nil {
-		tdb.Pool.Close()
-	}
-
-	if tdb.cleanup != nil {
-		_ = tdb.cleanup(ctx)
-	}
-
-	if tdb.Container != nil {
-		_ = tdb.Container.Terminate(ctx)
-	}
 }

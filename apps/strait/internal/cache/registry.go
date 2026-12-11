@@ -95,16 +95,6 @@ func (r *Registry) Register(namespace string, handler NamespaceHandler) {
 	r.handlers[namespace] = handler
 }
 
-func (r *Registry) canRegister(namespace string, handler NamespaceHandler) bool {
-	if r == nil {
-		return false
-	}
-	if namespace == "" {
-		return false
-	}
-	return handler != nil
-}
-
 func (r *Registry) RegisteredNamespaces() []string {
 	if r == nil {
 		return nil
@@ -153,6 +143,16 @@ func (r *Registry) Handle(ctx context.Context, data []byte) {
 		return
 	}
 	r.dispatchBusMessage(ctx, msg)
+}
+
+func (r *Registry) canRegister(namespace string, handler NamespaceHandler) bool {
+	if r == nil {
+		return false
+	}
+	if namespace == "" {
+		return false
+	}
+	return handler != nil
 }
 
 func (r *Registry) decodeBusMessage(data []byte) (BusMessage, bool) {

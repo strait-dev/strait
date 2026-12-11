@@ -58,18 +58,6 @@ func countKey(projectID string, meter Meter, w Window) string {
 	return fmt.Sprintf("usage:count:%s:%s:%s:%s", projectID, meter, w.Period, w.Start.Format("20060102"))
 }
 
-func (c *Counts) generation(projectID string) uint64 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.gen[projectID]
-}
-
-func (c *Counts) bump(projectID string) {
-	c.mu.Lock()
-	c.gen[projectID]++
-	c.mu.Unlock()
-}
-
 // Used returns the cached count for the window, or loads it once for every concurrent
 // caller and caches it. A cache backend error is not an error for the caller: the load
 // runs and the answer is not cached.
@@ -133,6 +121,18 @@ func (c *Counts) Set(ctx context.Context, projectID string, meter Meter, w Windo
 		return fmt.Errorf("set usage count: %w", err)
 	}
 	return nil
+}
+
+func (c *Counts) generation(projectID string) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.gen[projectID]
+}
+
+func (c *Counts) bump(projectID string) {
+	c.mu.Lock()
+	c.gen[projectID]++
+	c.mu.Unlock()
 }
 
 // MemoryCache is the in-process CacheBackend.

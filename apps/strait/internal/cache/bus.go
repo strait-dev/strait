@@ -98,27 +98,48 @@ func (b *Bus) PublishUpdate(ctx context.Context, namespace, key string, version 
 	})
 }
 
-func (b *Bus) publish(ctx context.Context, msg BusMessage) error {
-	if !b.canPublish() {
+// Run applies the invalidations of other nodes until ctx ends. It subscribes
+// again whenever it has no subscription, and drops the local caches each time
+// messages may have been lost.
+func (b *Bus) Run(ctx context.Context, registry *Registry) error {
+	if !b.canSubscribe(registry) {
+		<-ctx.Done()
 		return nil
 	}
-	msg.Origin = b.origin
-	msg.SentAt = time.Now().UTC()
-	data, err := marshalBusMessage(msg)
-	if err != nil {
-		return fmt.Errorf("marshal cachebus message: %w", err)
+	delay := busRetryFloor
+	failing := false
+	for ctx.Err() == nil {
+		sub, err := b.publisher.Subscribe(ctx, b.channel)
+		switch {
+		case err != nil || sub == nil:
+			// Once per outage, not once per attempt.
+			if !failing && ctx.Err() == nil {
+				b.logger.WarnContext(ctx, "cachebus subscribe failed; local caches rely on their TTL until it succeeds",
+					"channel", b.channel,
+					"error", err,
+				)
+			}
+			failing = true
+		default:
+			if failing {
+				b.logger.InfoContext(ctx, "cachebus subscribed again", "channel", b.channel)
+				failing = false
+			}
+			// Nothing published while there was no subscription will arrive.
+			flushAfterGap(ctx, registry, "subscribed")
+			started := time.Now()
+			b.consume(ctx, sub, registry)
+			sub.Close()
+			if time.Since(started) > busRetryCeiling {
+				delay = busRetryFloor
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, busRetryCeiling)
 	}
-	if err := b.publisher.Publish(ctx, b.channel, data); err != nil {
-		b.logger.Warn("cachebus publish failed; continuing without cross-replica fast invalidation",
-			"channel", b.channel,
-			"namespace", msg.Namespace,
-			"action", msg.Action,
-			"error", err,
-		)
-		recordCacheFailOpen(ctx, msg.Namespace, "cachebus_publish")
-		return nil
-	}
-	recordCacheBusEvent(ctx, string(msg.Action), msg.Namespace, "publish", msg.SentAt)
 	return nil
 }
 
@@ -234,48 +255,27 @@ const (
 	busRetryCeiling = 5 * time.Second
 )
 
-// Run applies the invalidations of other nodes until ctx ends. It subscribes
-// again whenever it has no subscription, and drops the local caches each time
-// messages may have been lost.
-func (b *Bus) Run(ctx context.Context, registry *Registry) error {
-	if !b.canSubscribe(registry) {
-		<-ctx.Done()
+func (b *Bus) publish(ctx context.Context, msg BusMessage) error {
+	if !b.canPublish() {
 		return nil
 	}
-	delay := busRetryFloor
-	failing := false
-	for ctx.Err() == nil {
-		sub, err := b.publisher.Subscribe(ctx, b.channel)
-		switch {
-		case err != nil || sub == nil:
-			// Once per outage, not once per attempt.
-			if !failing && ctx.Err() == nil {
-				b.logger.WarnContext(ctx, "cachebus subscribe failed; local caches rely on their TTL until it succeeds",
-					"channel", b.channel,
-					"error", err,
-				)
-			}
-			failing = true
-		default:
-			if failing {
-				b.logger.InfoContext(ctx, "cachebus subscribed again", "channel", b.channel)
-				failing = false
-			}
-			// Nothing published while there was no subscription will arrive.
-			flushAfterGap(ctx, registry, "subscribed")
-			started := time.Now()
-			b.consume(ctx, sub, registry)
-			sub.Close()
-			if time.Since(started) > busRetryCeiling {
-				delay = busRetryFloor
-			}
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(delay):
-		}
-		delay = min(2*delay, busRetryCeiling)
+	msg.Origin = b.origin
+	msg.SentAt = time.Now().UTC()
+	data, err := marshalBusMessage(msg)
+	if err != nil {
+		return fmt.Errorf("marshal cachebus message: %w", err)
 	}
+	if err := b.publisher.Publish(ctx, b.channel, data); err != nil {
+		b.logger.Warn("cachebus publish failed; continuing without cross-replica fast invalidation",
+			"channel", b.channel,
+			"namespace", msg.Namespace,
+			"action", msg.Action,
+			"error", err,
+		)
+		recordCacheFailOpen(ctx, msg.Namespace, "cachebus_publish")
+		return nil
+	}
+	recordCacheBusEvent(ctx, string(msg.Action), msg.Namespace, "publish", msg.SentAt)
 	return nil
 }
 

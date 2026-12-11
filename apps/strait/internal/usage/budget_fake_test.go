@@ -71,26 +71,6 @@ func newFakeBudgetData(budgets ...domain.CostBudget) *fakeBudgetData {
 	}
 }
 
-// spends makes every budget see the same recorded spend.
-func (f *fakeBudgetData) spends(microUSD int64) *fakeBudgetData {
-	f.use = func(domain.CostUseQuery) domain.CostUse { return domain.CostUse{SpentMicroUSD: microUSD} }
-	return f
-}
-
-// claim adds a running run and returns its claim.
-func (f *fakeBudgetData) claim(runID string) RunClaim {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.runs[runID] = &fakeBudgetRun{state: domain.RunStateRunning, generation: 1, attempt: 1, jobID: "job-1"}
-	return RunClaim{ProjectID: "proj-1", JobID: "job-1", RunID: runID, Generation: 1, State: domain.RunStateRunning}
-}
-
-func (f *fakeBudgetData) state(runID string) domain.RunStateName {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.runs[runID].state
-}
-
 func (f *fakeBudgetData) InBudgetTx(ctx context.Context, fn func(context.Context, BudgetTx) error) error {
 	if f.txErr != nil {
 		return f.txErr
@@ -101,32 +81,6 @@ func (f *fakeBudgetData) InBudgetTx(ctx context.Context, fn func(context.Context
 		restore()
 	}
 	return err
-}
-
-func (f *fakeBudgetData) snapshot() func() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	runs := map[string]fakeBudgetRun{}
-	for id, run := range f.runs {
-		runs[id] = *run
-	}
-	holds := map[string]fakeBudgetHold{}
-	for id, hold := range f.holds {
-		holds[id] = *hold
-	}
-	reservations, charges, breaches := maps.Clone(f.reservations), maps.Clone(f.charges), maps.Clone(f.breaches)
-	return func() {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		for id, run := range runs {
-			*f.runs[id] = run
-		}
-		clear(f.holds)
-		for id, hold := range holds {
-			f.holds[id] = &hold
-		}
-		f.reservations, f.charges, f.breaches = reservations, charges, breaches
-	}
 }
 
 func (f *fakeBudgetData) CostBudgetsForJob(_ context.Context, _ store.ProjectScope, jobID string) (domain.CostBudgetSet, error) {
@@ -345,12 +299,6 @@ func (f *fakeBudgetData) CloseCostHold(_ context.Context, _ store.ProjectScope, 
 	return true, nil
 }
 
-func (f *fakeBudgetData) read(hold *fakeBudgetHold) domain.CostHold {
-	out := hold.CostHold
-	out.RunState, out.RunGeneration = f.runs[hold.RunID].state, f.runs[hold.RunID].generation
-	return out
-}
-
 func (f *fakeBudgetData) GetCostHold(_ context.Context, _ store.ProjectScope, runID string) (domain.CostHold, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -458,4 +406,56 @@ func (f *fakeBudgetData) UpsertOrgCostBudget(_ context.Context, scope store.OrgS
 func (f *fakeBudgetData) SetOrgCostTimezone(_ context.Context, _ store.OrgScope, timezone string) error {
 	f.set.OrgTimezone = timezone
 	return nil
+}
+
+// spends makes every budget see the same recorded spend.
+func (f *fakeBudgetData) spends(microUSD int64) *fakeBudgetData {
+	f.use = func(domain.CostUseQuery) domain.CostUse { return domain.CostUse{SpentMicroUSD: microUSD} }
+	return f
+}
+
+// claim adds a running run and returns its claim.
+func (f *fakeBudgetData) claim(runID string) RunClaim {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs[runID] = &fakeBudgetRun{state: domain.RunStateRunning, generation: 1, attempt: 1, jobID: "job-1"}
+	return RunClaim{ProjectID: "proj-1", JobID: "job-1", RunID: runID, Generation: 1, State: domain.RunStateRunning}
+}
+
+func (f *fakeBudgetData) state(runID string) domain.RunStateName {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.runs[runID].state
+}
+
+func (f *fakeBudgetData) snapshot() func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	runs := map[string]fakeBudgetRun{}
+	for id, run := range f.runs {
+		runs[id] = *run
+	}
+	holds := map[string]fakeBudgetHold{}
+	for id, hold := range f.holds {
+		holds[id] = *hold
+	}
+	reservations, charges, breaches := maps.Clone(f.reservations), maps.Clone(f.charges), maps.Clone(f.breaches)
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for id, run := range runs {
+			*f.runs[id] = run
+		}
+		clear(f.holds)
+		for id, hold := range holds {
+			f.holds[id] = &hold
+		}
+		f.reservations, f.charges, f.breaches = reservations, charges, breaches
+	}
+}
+
+func (f *fakeBudgetData) read(hold *fakeBudgetHold) domain.CostHold {
+	out := hold.CostHold
+	out.RunState, out.RunGeneration = f.runs[hold.RunID].state, f.runs[hold.RunID].generation
+	return out
 }

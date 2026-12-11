@@ -119,6 +119,11 @@ type DeliveryWorker struct {
 	runStarted            atomic.Bool
 }
 
+// NewEventNotifier creates a new event notifier.
+func NewEventNotifier(store DeliveryStore, logger *slog.Logger, opts ...DeliveryWorkerOption) *DeliveryWorker {
+	return NewDeliveryWorker(store, logger, opts...)
+}
+
 type EventNotifier = DeliveryWorker
 
 type DeliveryWorkerOption func(*DeliveryWorker)
@@ -242,74 +247,6 @@ func NewDeliveryWorker(store DeliveryStore, logger *slog.Logger, opts ...Deliver
 	return w
 }
 
-func (n *DeliveryWorker) rebuildHTTPClient() {
-	// Per-request timeout via context; see attemptDelivery. Redirect following
-	// is disabled to keep the SSRF guard intact on every hop.
-	transport := newDefaultDeliveryTransport(httputil.AllowPrivate(n.allowPrivateEndpoints))
-	if n.httpTransportTuned {
-		transport = httputil.NewExternalTransport(httputil.AllowPrivate(n.allowPrivateEndpoints))
-	}
-	if n.httpIdleConnTimeout > 0 {
-		transport.IdleConnTimeout = n.httpIdleConnTimeout
-	}
-	if n.httpMaxIdleConns > 0 {
-		transport.MaxIdleConns = n.httpMaxIdleConns
-	}
-	if n.httpMaxIdleConnsHost > 0 {
-		transport.MaxIdleConnsPerHost = n.httpMaxIdleConnsHost
-	}
-	// The node runs up to hostConcurrency requests at once against one endpoint.
-	// A transport that keeps fewer idle connections to a host closes the rest when
-	// a burst ends and dials them again for the next, paying a TCP and TLS
-	// handshake on every call past the limit.
-	if n.hostConcurrency > transport.MaxIdleConnsPerHost {
-		transport.MaxIdleConnsPerHost = n.hostConcurrency
-	}
-	if transport.MaxIdleConns > 0 && transport.MaxIdleConns < transport.MaxIdleConnsPerHost {
-		transport.MaxIdleConns = transport.MaxIdleConnsPerHost
-	}
-	n.client = &http.Client{
-		Timeout:       n.httpTimeout,
-		Transport:     transport,
-		CheckRedirect: noFollowRedirects,
-	}
-}
-
-// NewEventNotifier creates a new event notifier.
-func NewEventNotifier(store DeliveryStore, logger *slog.Logger, opts ...DeliveryWorkerOption) *DeliveryWorker {
-	return NewDeliveryWorker(store, logger, opts...)
-}
-
-// maybeDecryptSecret attempts to decrypt a webhook signing secret if a
-// decryptor is wired. Returns the plaintext on success; returns the raw
-// value with a warning log if decryption fails or no decryptor is set
-// (the latter is the legitimate operating mode when STRAIT_ENCRYPTION_KEY
-// is not configured).
-func (n *DeliveryWorker) maybeDecryptSecret(deliveryID, kind, secret string) string {
-	if secret == "" || n.secretDecryptor == nil {
-		return secret
-	}
-	ciphertext, decodeErr := base64.StdEncoding.DecodeString(secret)
-	if decodeErr != nil {
-		ciphertext = []byte(secret)
-	}
-	plain, err := n.secretDecryptor.Decrypt(ciphertext)
-	if err != nil {
-		n.logger.Warn("failed to decrypt webhook signing secret; subscriber will not be able to verify signature",
-			"delivery_id", deliveryID, "secret_kind", kind, "error", err)
-		return secret
-	}
-	return string(plain)
-}
-
-func marshalDeliveryFallbackPayload(d *domain.WebhookDelivery) json.RawMessage {
-	out, _ := json.Marshal(struct { //nolint:errchkjson // two strings always marshal
-		TriggerID  string `json:"trigger_id"`
-		DeliveryID string `json:"delivery_id"`
-	}{TriggerID: d.EventTriggerID, DeliveryID: d.ID})
-	return out
-}
-
 // Wake asks the worker to claim now, for a caller that has just committed a
 // delivery. It never blocks, and calls made while the worker is busy fold into
 // one claim.
@@ -368,13 +305,12 @@ func (n *DeliveryWorker) RunWorker(ctx context.Context, pollInterval time.Durati
 	}
 }
 
-func (n *DeliveryWorker) stopping() bool {
-	select {
-	case <-n.stop:
-		return true
-	default:
-		return false
-	}
+func marshalDeliveryFallbackPayload(d *domain.WebhookDelivery) json.RawMessage {
+	out, _ := json.Marshal(struct { //nolint:errchkjson // two strings always marshal
+		TriggerID  string `json:"trigger_id"`
+		DeliveryID string `json:"delivery_id"`
+	}{TriggerID: d.EventTriggerID, DeliveryID: d.ID})
+	return out
 }
 
 // Shutdown stops claiming and waits for the open requests. When ctx ends first
@@ -400,6 +336,70 @@ func (n *DeliveryWorker) Shutdown(ctx context.Context) error {
 	case <-time.After(abortGrace):
 	}
 	return ctx.Err()
+}
+
+func (n *DeliveryWorker) rebuildHTTPClient() {
+	// Per-request timeout via context; see attemptDelivery. Redirect following
+	// is disabled to keep the SSRF guard intact on every hop.
+	transport := newDefaultDeliveryTransport(httputil.AllowPrivate(n.allowPrivateEndpoints))
+	if n.httpTransportTuned {
+		transport = httputil.NewExternalTransport(httputil.AllowPrivate(n.allowPrivateEndpoints))
+	}
+	if n.httpIdleConnTimeout > 0 {
+		transport.IdleConnTimeout = n.httpIdleConnTimeout
+	}
+	if n.httpMaxIdleConns > 0 {
+		transport.MaxIdleConns = n.httpMaxIdleConns
+	}
+	if n.httpMaxIdleConnsHost > 0 {
+		transport.MaxIdleConnsPerHost = n.httpMaxIdleConnsHost
+	}
+	// The node runs up to hostConcurrency requests at once against one endpoint.
+	// A transport that keeps fewer idle connections to a host closes the rest when
+	// a burst ends and dials them again for the next, paying a TCP and TLS
+	// handshake on every call past the limit.
+	if n.hostConcurrency > transport.MaxIdleConnsPerHost {
+		transport.MaxIdleConnsPerHost = n.hostConcurrency
+	}
+	if transport.MaxIdleConns > 0 && transport.MaxIdleConns < transport.MaxIdleConnsPerHost {
+		transport.MaxIdleConns = transport.MaxIdleConnsPerHost
+	}
+	n.client = &http.Client{
+		Timeout:       n.httpTimeout,
+		Transport:     transport,
+		CheckRedirect: noFollowRedirects,
+	}
+}
+
+// maybeDecryptSecret attempts to decrypt a webhook signing secret if a
+// decryptor is wired. Returns the plaintext on success; returns the raw
+// value with a warning log if decryption fails or no decryptor is set
+// (the latter is the legitimate operating mode when STRAIT_ENCRYPTION_KEY
+// is not configured).
+func (n *DeliveryWorker) maybeDecryptSecret(deliveryID, kind, secret string) string {
+	if secret == "" || n.secretDecryptor == nil {
+		return secret
+	}
+	ciphertext, decodeErr := base64.StdEncoding.DecodeString(secret)
+	if decodeErr != nil {
+		ciphertext = []byte(secret)
+	}
+	plain, err := n.secretDecryptor.Decrypt(ciphertext)
+	if err != nil {
+		n.logger.Warn("failed to decrypt webhook signing secret; subscriber will not be able to verify signature",
+			"delivery_id", deliveryID, "secret_kind", kind, "error", err)
+		return secret
+	}
+	return string(plain)
+}
+
+func (n *DeliveryWorker) stopping() bool {
+	select {
+	case <-n.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 func hasSignedDelivery(deliveries []domain.WebhookDelivery) bool {

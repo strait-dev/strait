@@ -103,6 +103,28 @@ func walkFiles(root string, fn func(path string) error) error {
 	return nil
 }
 
+// CheckSymbols returns one message for every code span in content that reads as
+// a Go name and that the index cannot find. An empty result means every name
+// exists.
+func (idx *Index) CheckSymbols(content string) []string {
+	var problems []string
+	for _, m := range codeSpan.FindAllStringSubmatch(prose(content), -1) {
+		span := m[1]
+		parts := symbolSpan.FindStringSubmatch(span)
+		if len(parts) == 0 || !namesGo(parts[1]) || idx.outside[parts[1]] {
+			continue
+		}
+		chain, wildcard := parts[1], parts[2] == "*"
+		if wildcard && idx.hasPrefix(chain) || !wildcard && idx.has(chain) {
+			continue
+		}
+		if msg := fmt.Sprintf("names %#q, which is not in the code", span); !slices.Contains(problems, msg) {
+			problems = append(problems, msg)
+		}
+	}
+	return problems
+}
+
 func (idx *Index) add(file *ast.File) {
 	pkg := strings.TrimSuffix(file.Name.Name, "_test")
 	if idx.packages[pkg] == nil {
@@ -159,39 +181,6 @@ func (idx *Index) member(typ, name string) {
 	}
 	idx.members[typ][name] = true
 	idx.names[name] = true
-}
-
-// addFields records the members of a type, which a package also answers to, so
-// that store.Method finds a method of a store type.
-func (idx *Index) addFields(pkg, typ string, expr ast.Expr) {
-	var list *ast.FieldList
-	switch t := expr.(type) {
-	case *ast.StructType:
-		list = t.Fields
-	case *ast.InterfaceType:
-		list = t.Methods
-	case *ast.Ident, *ast.SelectorExpr:
-		// A defined or aliased type: it carries the members of the other.
-		idx.embedded[typ] = append(idx.embedded[typ], typeName(t))
-		return
-	default:
-		return
-	}
-	for _, field := range list.List {
-		if len(field.Names) == 0 {
-			name := typeName(field.Type)
-			idx.embedded[typ] = append(idx.embedded[typ], name)
-			idx.member(typ, name)
-			continue
-		}
-		for _, name := range field.Names {
-			idx.member(typ, name.Name)
-			idx.packages[pkg][name.Name] = true
-		}
-		if nested, ok := field.Type.(*ast.StructType); ok {
-			idx.addFields(pkg, field.Names[0].Name, nested)
-		}
-	}
 }
 
 // typeName returns the bare name of a type expression, without package,
@@ -278,26 +267,37 @@ func namesGo(chain string) bool {
 	return strings.ContainsFunc(chain, unicode.IsUpper) && strings.ContainsFunc(chain, unicode.IsLower)
 }
 
-// CheckSymbols returns one message for every code span in content that reads as
-// a Go name and that the index cannot find. An empty result means every name
-// exists.
-func (idx *Index) CheckSymbols(content string) []string {
-	var problems []string
-	for _, m := range codeSpan.FindAllStringSubmatch(prose(content), -1) {
-		span := m[1]
-		parts := symbolSpan.FindStringSubmatch(span)
-		if len(parts) == 0 || !namesGo(parts[1]) || idx.outside[parts[1]] {
+// addFields records the members of a type, which a package also answers to, so
+// that store.Method finds a method of a store type.
+func (idx *Index) addFields(pkg, typ string, expr ast.Expr) {
+	var list *ast.FieldList
+	switch t := expr.(type) {
+	case *ast.StructType:
+		list = t.Fields
+	case *ast.InterfaceType:
+		list = t.Methods
+	case *ast.Ident, *ast.SelectorExpr:
+		// A defined or aliased type: it carries the members of the other.
+		idx.embedded[typ] = append(idx.embedded[typ], typeName(t))
+		return
+	default:
+		return
+	}
+	for _, field := range list.List {
+		if len(field.Names) == 0 {
+			name := typeName(field.Type)
+			idx.embedded[typ] = append(idx.embedded[typ], name)
+			idx.member(typ, name)
 			continue
 		}
-		chain, wildcard := parts[1], parts[2] == "*"
-		if wildcard && idx.hasPrefix(chain) || !wildcard && idx.has(chain) {
-			continue
+		for _, name := range field.Names {
+			idx.member(typ, name.Name)
+			idx.packages[pkg][name.Name] = true
 		}
-		if msg := fmt.Sprintf("names %#q, which is not in the code", span); !slices.Contains(problems, msg) {
-			problems = append(problems, msg)
+		if nested, ok := field.Type.(*ast.StructType); ok {
+			idx.addFields(pkg, field.Names[0].Name, nested)
 		}
 	}
-	return problems
 }
 
 // has resolves a name, a pkg.Name, a Type.Member or a variable.member chain.

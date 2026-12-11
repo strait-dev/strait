@@ -61,17 +61,17 @@ func SetupTestClickHouse(ctx context.Context) (*TestClickHouse, error) {
 	return ch, nil
 }
 
-func (ch *TestClickHouse) abandon(ctx context.Context, cause error) error {
-	if err := ch.Terminate(ctx); err != nil {
-		return fmt.Errorf("%w (and %w)", cause, err)
-	}
-	return cause
-}
-
 // Terminate stops the server.
 func (ch *TestClickHouse) Terminate(ctx context.Context) error {
 	if err := ch.container.Terminate(ctx); err != nil {
 		return fmt.Errorf("terminate clickhouse container: %w", err)
 	}
 	return nil
+}
+
+func (ch *TestClickHouse) abandon(ctx context.Context, cause error) error {
+	if err := ch.Terminate(ctx); err != nil {
+		return fmt.Errorf("%w (and %w)", cause, err)
+	}
+	return cause
 }

@@ -116,16 +116,6 @@ func (a *AuthLimiter) RecordFailureScoped(ctx context.Context, ip, scope string)
 	a.mergeIfDue(ctx)
 }
 
-// recordLocal counts a failure in process because Redis could not take it.
-func (a *AuthLimiter) recordLocal(ctx context.Context, scope, ip string) {
-	recordAuthLockoutFallback(ctx, authFallbackRecord)
-	key := authFailKey(scope, ip)
-	count := a.fallback.record(key, authFailWindow())
-	if threshold, ok := a.thresholdForCount(count); ok {
-		a.fallback.block(key, threshold.Lockout)
-	}
-}
-
 // IsBlocked checks whether the IP is currently locked out due to excessive
 // failed auth attempts. Returns the lockout duration if blocked.
 func (a *AuthLimiter) IsBlocked(ctx context.Context, ip string) (bool, time.Duration) {
@@ -170,6 +160,16 @@ func (a *AuthLimiter) ResetScoped(ctx context.Context, ip, scope string) {
 	}
 	a.fallback.clear(authFailKey(scope, ip))
 	a.client.Del(redisadapter.With(ctx, redisadapter.AuthLockout), authFailKey(scope, ip), authBlockKey(scope, ip))
+}
+
+// recordLocal counts a failure in process because Redis could not take it.
+func (a *AuthLimiter) recordLocal(ctx context.Context, scope, ip string) {
+	recordAuthLockoutFallback(ctx, authFallbackRecord)
+	key := authFailKey(scope, ip)
+	count := a.fallback.record(key, authFailWindow())
+	if threshold, ok := a.thresholdForCount(count); ok {
+		a.fallback.block(key, threshold.Lockout)
+	}
 }
 
 func (a *AuthLimiter) isActive() bool {

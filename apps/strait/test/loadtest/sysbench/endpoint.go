@@ -54,10 +54,6 @@ func startEndpoint(keepBodies bool) (*endpoint, error) {
 	return e, nil
 }
 
-func (e *endpoint) close(ctx context.Context) {
-	_ = e.srv.Shutdown(ctx)
-}
-
 // ServeHTTP records the call and answers after the delay in the path.
 func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	arrived := time.Now()
@@ -105,6 +101,10 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"ok":true}`))
+}
+
+func (e *endpoint) close(ctx context.Context) {
+	_ = e.srv.Shutdown(ctx)
 }
 
 // parsePath reads /delay/<ms>/<tag>.

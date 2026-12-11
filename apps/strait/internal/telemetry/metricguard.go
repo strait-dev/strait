@@ -35,13 +35,6 @@ func newGuardedMeter(inner metric.Meter) metric.Meter {
 	return &guardedMeter{Meter: inner, rejected: rejected}
 }
 
-func (g *guardedMeter) reject(ctx context.Context, reason string) {
-	if g.rejected == nil {
-		return
-	}
-	g.rejected.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
-}
-
 func (g *guardedMeter) Int64Counter(name string, opts ...metric.Int64CounterOption) (metric.Int64Counter, error) {
 	c, err := g.Meter.Int64Counter(name, opts...)
 	if err != nil {
@@ -64,6 +57,13 @@ func (g *guardedMeter) Float64Histogram(name string, opts ...metric.Float64Histo
 		return h, err
 	}
 	return guardedFloat64Histogram{Float64Histogram: h, g: g}, nil
+}
+
+func (g *guardedMeter) reject(ctx context.Context, reason string) {
+	if g.rejected == nil {
+		return
+	}
+	g.rejected.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 }
 
 type guardedInt64Counter struct {

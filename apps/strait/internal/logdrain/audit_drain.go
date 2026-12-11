@@ -470,34 +470,6 @@ func (d *AuditSIEMDrain) Stop(ctx context.Context) {
 	d.drainRemainingToSubDLQ() //nolint:contextcheck // runs on shutdown, after ctx is cancelled
 }
 
-func (d *AuditSIEMDrain) drainRemainingToSubDLQ() {
-	if d.ch == nil {
-		return
-	}
-	var abandoned int
-	for {
-		select {
-		case ev, ok := <-d.ch:
-			if !ok {
-				goto done
-			}
-			d.subDLQ.add(ev, "shutdown_timeout")
-			abandoned++
-		default:
-			goto done
-		}
-	}
-done:
-	if abandoned > 0 {
-		d.logger.Warn("audit SIEM drain: events moved to sub-DLQ on shutdown timeout",
-			"count", abandoned)
-		if d.failedCount != nil {
-			d.failedCount.Add(context.Background(), int64(abandoned),
-				metric.WithAttributes(attribute.String("reason", "shutdown_timeout")))
-		}
-	}
-}
-
 // FlushNow forwards every event currently buffered in the drain channel as
 // a single batch using ForwardBatch. Intended to be called synchronously
 // during shutdown after the upstream drainer has stopped feeding new events
@@ -535,6 +507,93 @@ flush:
 	flushCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	return d.ForwardBatch(flushCtx, batch)
+}
+
+// ForwardBatch sends a slice of audit events to the SIEM endpoint as NDJSON.
+// The call is wrapped in a retry policy (3 attempts, exponential backoff with
+// full jitter, 5xx/network only) and a circuit breaker (opens after 5
+// consecutive failures for 30s, with a single half-open probe). Terminal 4xx
+// responses are NOT retried and the batch is recorded in the SIEM sub-DLQ.
+func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.AuditEvent) error {
+	if d == nil || len(events) == 0 {
+		return nil
+	}
+
+	// Serialize the batch once; every retry resends the same bytes.
+	payload, err := encodeNDJSONBatch(events)
+	if err != nil {
+		return err
+	}
+
+	doOnce := func() (*http.Response, error) {
+		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint, bytes.NewReader(payload))
+		if rerr != nil {
+			return nil, fmt.Errorf("%w: request construction failed for %s", errRequestConstruct, d.endpointSanitized)
+		}
+		req.Header.Set("Content-Type", "application/x-ndjson")
+		req.Header.Set("User-Agent", "Strait-Audit-SIEM/1.0")
+		if d.authToken != "" {
+			req.Header.Set("Authorization", "Bearer "+d.authToken)
+		}
+		resp, herr := d.client.Do(req)
+		if herr != nil {
+			return nil, herr
+		}
+		// Drain and close immediately — we only care about the status code.
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			return resp, &terminalStatusError{status: resp.StatusCode}
+		}
+		if resp.StatusCode >= 500 {
+			return resp, &retryableStatusError{status: resp.StatusCode}
+		}
+		return resp, nil
+	}
+
+	//nolint:bodyclose // doOnce drains and closes every response it returns
+	_, execErr := failsafe.With[*http.Response](d.breaker, d.retryPolicy).
+		WithContext(ctx).
+		GetWithExecution(func(_ failsafe.Execution[*http.Response]) (*http.Response, error) {
+			return doOnce()
+		})
+
+	if execErr != nil {
+		d.recordFailure(ctx, events, execErr)
+		return execErr
+	}
+	d.recordSuccess(ctx, len(events))
+	d.logger.Info("audit events forwarded to SIEM",
+		"count", len(events), "endpoint", d.endpointSanitized)
+	return nil
+}
+
+func (d *AuditSIEMDrain) drainRemainingToSubDLQ() {
+	if d.ch == nil {
+		return
+	}
+	var abandoned int
+	for {
+		select {
+		case ev, ok := <-d.ch:
+			if !ok {
+				goto done
+			}
+			d.subDLQ.add(ev, "shutdown_timeout")
+			abandoned++
+		default:
+			goto done
+		}
+	}
+done:
+	if abandoned > 0 {
+		d.logger.Warn("audit SIEM drain: events moved to sub-DLQ on shutdown timeout",
+			"count", abandoned)
+		if d.failedCount != nil {
+			d.failedCount.Add(context.Background(), int64(abandoned),
+				metric.WithAttributes(attribute.String("reason", "shutdown_timeout")))
+		}
+	}
 }
 
 // run reads from the channel and flushes whenever the batch is full or the
@@ -633,65 +692,6 @@ func (d *AuditSIEMDrain) run(ctx context.Context) {
 			}
 		}
 	}
-}
-
-// ForwardBatch sends a slice of audit events to the SIEM endpoint as NDJSON.
-// The call is wrapped in a retry policy (3 attempts, exponential backoff with
-// full jitter, 5xx/network only) and a circuit breaker (opens after 5
-// consecutive failures for 30s, with a single half-open probe). Terminal 4xx
-// responses are NOT retried and the batch is recorded in the SIEM sub-DLQ.
-func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.AuditEvent) error {
-	if d == nil || len(events) == 0 {
-		return nil
-	}
-
-	// Serialize the batch once; every retry resends the same bytes.
-	payload, err := encodeNDJSONBatch(events)
-	if err != nil {
-		return err
-	}
-
-	doOnce := func() (*http.Response, error) {
-		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint, bytes.NewReader(payload))
-		if rerr != nil {
-			return nil, fmt.Errorf("%w: request construction failed for %s", errRequestConstruct, d.endpointSanitized)
-		}
-		req.Header.Set("Content-Type", "application/x-ndjson")
-		req.Header.Set("User-Agent", "Strait-Audit-SIEM/1.0")
-		if d.authToken != "" {
-			req.Header.Set("Authorization", "Bearer "+d.authToken)
-		}
-		resp, herr := d.client.Do(req)
-		if herr != nil {
-			return nil, herr
-		}
-		// Drain and close immediately — we only care about the status code.
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-			return resp, &terminalStatusError{status: resp.StatusCode}
-		}
-		if resp.StatusCode >= 500 {
-			return resp, &retryableStatusError{status: resp.StatusCode}
-		}
-		return resp, nil
-	}
-
-	//nolint:bodyclose // doOnce drains and closes every response it returns
-	_, execErr := failsafe.With[*http.Response](d.breaker, d.retryPolicy).
-		WithContext(ctx).
-		GetWithExecution(func(_ failsafe.Execution[*http.Response]) (*http.Response, error) {
-			return doOnce()
-		})
-
-	if execErr != nil {
-		d.recordFailure(ctx, events, execErr)
-		return execErr
-	}
-	d.recordSuccess(ctx, len(events))
-	d.logger.Info("audit events forwarded to SIEM",
-		"count", len(events), "endpoint", d.endpointSanitized)
-	return nil
 }
 
 // sanitizeSIEMEndpoint returns a log-safe representation of the

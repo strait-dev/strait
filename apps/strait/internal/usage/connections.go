@@ -72,27 +72,6 @@ func (c *ConnectionLimiter) ReserveConnection(ctx context.Context, projectID, re
 	return func() { c.release(context.WithoutCancel(ctx), projectID, reservationID) }, nil
 }
 
-// judge turns the outcome of a reservation into whether a slot is held and what the caller
-// is refused with. Warn mode refuses nothing: it logs the failed check or the breach.
-func (c *ConnectionLimiter) judge(projectID string, limit, used int64, granted bool, err error) (held bool, refused error) {
-	warnOnly := c.svc.Mode() == ModeWarn
-	switch {
-	case err != nil && warnOnly:
-		c.svc.logger.Warn("worker connection check failed, allowing in warn mode", "error", err)
-		return false, nil
-	case err != nil:
-		return false, degraded("reserve worker connection", err)
-	case granted:
-		return true, nil
-	}
-	breach := &OverLimitError{ProjectID: projectID, Kind: string(LimitWorkers), Limit: limit, Used: used}
-	if warnOnly {
-		c.svc.warn(breach)
-		return false, nil
-	}
-	return false, breach
-}
-
 // RenewConnections extends the leases of existing reservations in one pipelined call and
 // returns one error per reservation, in order. A reservation that expired and cannot be
 // taken again because its project is full returns *OverLimitError.
@@ -147,6 +126,27 @@ func (c *ConnectionLimiter) RenewConnections(ctx context.Context, refs []domain.
 		_, errs[r.index] = c.judge(refs[r.index].ProjectID, r.limit, used, granted, err)
 	}
 	return errs
+}
+
+// judge turns the outcome of a reservation into whether a slot is held and what the caller
+// is refused with. Warn mode refuses nothing: it logs the failed check or the breach.
+func (c *ConnectionLimiter) judge(projectID string, limit, used int64, granted bool, err error) (held bool, refused error) {
+	warnOnly := c.svc.Mode() == ModeWarn
+	switch {
+	case err != nil && warnOnly:
+		c.svc.logger.Warn("worker connection check failed, allowing in warn mode", "error", err)
+		return false, nil
+	case err != nil:
+		return false, degraded("reserve worker connection", err)
+	case granted:
+		return true, nil
+	}
+	breach := &OverLimitError{ProjectID: projectID, Kind: string(LimitWorkers), Limit: limit, Used: used}
+	if warnOnly {
+		c.svc.warn(breach)
+		return false, nil
+	}
+	return false, breach
 }
 
 func (c *ConnectionLimiter) reserve(ctx context.Context, projectID, id string, lease time.Duration, limit int64) (used int64, granted bool, err error) {

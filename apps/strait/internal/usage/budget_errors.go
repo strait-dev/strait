@@ -61,16 +61,9 @@ type BudgetError struct {
 	SpendMicro int64
 }
 
-// WithAmounts records the budget and the spend that caused the refusal.
-func (e *BudgetError) WithAmounts(limitMicro, spendMicro int64) *BudgetError {
-	e.LimitMicro = limitMicro
-	e.SpendMicro = spendMicro
-	return e
-}
-
-// NewBudgetExhausted returns the error for a block budget that is used up.
-func NewBudgetExhausted(reason string, budgetIDs ...string) *BudgetError {
-	return &BudgetError{kind: ErrBudgetExhausted, code: CodeBudgetExhausted, BudgetIDs: budgetIDs, Reason: reason}
+// NewBudgetInvalid returns the error for a budget definition that is rejected.
+func NewBudgetInvalid(reason string) *BudgetError {
+	return &BudgetError{kind: ErrBudgetInvalid, code: CodeBudgetInvalid, Reason: reason}
 }
 
 // NewBudgetHeld returns the error for a hold budget that holds the call for a person.
@@ -78,9 +71,16 @@ func NewBudgetHeld(reason string, budgetIDs ...string) *BudgetError {
 	return &BudgetError{kind: ErrBudgetHeld, code: CodeBudgetHeld, BudgetIDs: budgetIDs, Reason: reason}
 }
 
-// NewBudgetInvalid returns the error for a budget definition that is rejected.
-func NewBudgetInvalid(reason string) *BudgetError {
-	return &BudgetError{kind: ErrBudgetInvalid, code: CodeBudgetInvalid, Reason: reason}
+// NewBudgetExhausted returns the error for a block budget that is used up.
+func NewBudgetExhausted(reason string, budgetIDs ...string) *BudgetError {
+	return &BudgetError{kind: ErrBudgetExhausted, code: CodeBudgetExhausted, BudgetIDs: budgetIDs, Reason: reason}
+}
+
+// WithAmounts records the budget and the spend that caused the refusal.
+func (e *BudgetError) WithAmounts(limitMicro, spendMicro int64) *BudgetError {
+	e.LimitMicro = limitMicro
+	e.SpendMicro = spendMicro
+	return e
 }
 
 // Error implements error.

@@ -313,6 +313,22 @@ func (a allowedImport) pattern() string {
 	return a.path + "$"
 }
 
+// Permits reports whether the rules alone let the unit import imp. Imports from
+// outside the module are permitted, except the database driver and, for a pure
+// unit, the standard library packages that do I/O.
+func (u Unit) Permits(imp string) bool {
+	switch {
+	case imp == modulePath || strings.HasPrefix(imp, modulePath+"/"):
+		return slices.ContainsFunc(u.allowed(), func(a allowedImport) bool { return a.matches(imp) })
+	case strings.HasPrefix(imp, pgxPrefix):
+		return u.Driver
+	case u.Pure:
+		return !slices.ContainsFunc(impureStdlib(), func(a allowedImport) bool { return a.matches(imp) })
+	default:
+		return true
+	}
+}
+
 // allowed returns what the unit may import by the rules alone, without the
 // allow-list.
 func (u Unit) allowed() []allowedImport {
@@ -332,22 +348,6 @@ func (u Unit) allowed() []allowedImport {
 	}
 	slices.SortFunc(out, func(a, b allowedImport) int { return strings.Compare(a.pattern(), b.pattern()) })
 	return slices.Compact(out)
-}
-
-// Permits reports whether the rules alone let the unit import imp. Imports from
-// outside the module are permitted, except the database driver and, for a pure
-// unit, the standard library packages that do I/O.
-func (u Unit) Permits(imp string) bool {
-	switch {
-	case imp == modulePath || strings.HasPrefix(imp, modulePath+"/"):
-		return slices.ContainsFunc(u.allowed(), func(a allowedImport) bool { return a.matches(imp) })
-	case strings.HasPrefix(imp, pgxPrefix):
-		return u.Driver
-	case u.Pure:
-		return !slices.ContainsFunc(impureStdlib(), func(a allowedImport) bool { return a.matches(imp) })
-	default:
-		return true
-	}
 }
 
 // impureStdlib are the standard library packages a pure unit may not import.

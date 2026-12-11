@@ -78,54 +78,6 @@ func testDrain(id, projectID, endpoint string) domain.LogDrain {
 	return domain.LogDrain{ID: id, ProjectID: projectID, EndpointURL: endpoint, Enabled: true}
 }
 
-// feedRun appends a finished run with the given number of events.
-func (m *memoryStore) feedRun(projectID, runID string, events int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, known := m.events[runID]; !known {
-		rows := make([]domain.RunEvent, 0, events)
-		for i := range events {
-			rows = append(rows, domain.RunEvent{ID: fmt.Sprintf("%s/%05d", runID, i), RunID: runID, Message: "line"})
-		}
-		m.events[runID] = rows
-	}
-	m.nextSeq++
-	m.feed = append(m.feed, memoryFeedRow{seq: m.nextSeq, projectID: projectID, runID: runID})
-}
-
-func (m *memoryStore) feedRuns(projectID string, runs int) {
-	for i := range runs {
-		m.feedRun(projectID, fmt.Sprintf("%s-run-%04d", projectID, i), 1)
-	}
-}
-
-func (m *memoryStore) cursor(drainID string) memoryCursor {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if c := m.cursors[drainID]; c != nil {
-		return *c
-	}
-	return memoryCursor{}
-}
-
-// makeDue ends every backoff.
-func (m *memoryStore) makeDue() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, c := range m.cursors {
-		c.nextAt = time.Time{}
-	}
-}
-
-// expireLeases ends every lease, as time passing does after a crash.
-func (m *memoryStore) expireLeases() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, c := range m.cursors {
-		c.owner = ""
-	}
-}
-
 func (m *memoryStore) ClaimLogDrains(
 	_ context.Context, _ store.SystemScope, limit, batchRuns int, _ time.Duration,
 ) ([]domain.LogDrainClaim, error) {
@@ -201,13 +153,6 @@ func (m *memoryStore) ListLogDrainBatch(
 	return out, nil
 }
 
-func (m *memoryStore) held(claim domain.LogDrainClaim) *memoryCursor {
-	if c := m.cursors[claim.Drain.ID]; c != nil && c.owner == claim.Token {
-		return c
-	}
-	return nil
-}
-
 func (m *memoryStore) PinLogDrainBatch(_ context.Context, claim domain.LogDrainClaim, upTo int64) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -268,6 +213,61 @@ func (m *memoryStore) SweepLogDrainFeed(context.Context, store.SystemScope, time
 		return domain.LogDrainSweep{}, err
 	}
 	return domain.LogDrainSweep{Expired: m.expired}, nil
+}
+
+// feedRun appends a finished run with the given number of events.
+func (m *memoryStore) feedRun(projectID, runID string, events int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, known := m.events[runID]; !known {
+		rows := make([]domain.RunEvent, 0, events)
+		for i := range events {
+			rows = append(rows, domain.RunEvent{ID: fmt.Sprintf("%s/%05d", runID, i), RunID: runID, Message: "line"})
+		}
+		m.events[runID] = rows
+	}
+	m.nextSeq++
+	m.feed = append(m.feed, memoryFeedRow{seq: m.nextSeq, projectID: projectID, runID: runID})
+}
+
+func (m *memoryStore) feedRuns(projectID string, runs int) {
+	for i := range runs {
+		m.feedRun(projectID, fmt.Sprintf("%s-run-%04d", projectID, i), 1)
+	}
+}
+
+func (m *memoryStore) cursor(drainID string) memoryCursor {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c := m.cursors[drainID]; c != nil {
+		return *c
+	}
+	return memoryCursor{}
+}
+
+// makeDue ends every backoff.
+func (m *memoryStore) makeDue() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range m.cursors {
+		c.nextAt = time.Time{}
+	}
+}
+
+// expireLeases ends every lease, as time passing does after a crash.
+func (m *memoryStore) expireLeases() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range m.cursors {
+		c.owner = ""
+	}
+}
+
+func (m *memoryStore) held(claim domain.LogDrainClaim) *memoryCursor {
+	if c := m.cursors[claim.Drain.ID]; c != nil && c.owner == claim.Token {
+		return c
+	}
+	return nil
 }
 
 // drainDue sends everything that is due, as Run does, but on the caller's

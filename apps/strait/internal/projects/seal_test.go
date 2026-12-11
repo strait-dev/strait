@@ -107,6 +107,20 @@ type scriptedKeys struct {
 	calls int
 }
 
+func (s *scriptedKeys) NewDataKey(ctx context.Context, scope crypto.KeyScope) (crypto.DataKey, error) {
+	if err := s.next(ctx); err != nil {
+		return crypto.DataKey{}, err
+	}
+	return s.KeyProvider.NewDataKey(ctx, scope)
+}
+
+func (s *scriptedKeys) UnwrapDataKey(ctx context.Context, scope crypto.KeyScope, w crypto.WrappedKey) (crypto.Secret, error) {
+	if err := s.next(ctx); err != nil {
+		return crypto.Secret{}, err
+	}
+	return s.KeyProvider.UnwrapDataKey(ctx, scope, w)
+}
+
 func (s *scriptedKeys) next(ctx context.Context) error {
 	s.mu.Lock()
 	s.calls++
@@ -121,20 +135,6 @@ func (s *scriptedKeys) next(ctx context.Context) error {
 		return fmt.Errorf("%w: %w", crypto.ErrKeyStoreTimeout, ctx.Err())
 	}
 	return err
-}
-
-func (s *scriptedKeys) NewDataKey(ctx context.Context, scope crypto.KeyScope) (crypto.DataKey, error) {
-	if err := s.next(ctx); err != nil {
-		return crypto.DataKey{}, err
-	}
-	return s.KeyProvider.NewDataKey(ctx, scope)
-}
-
-func (s *scriptedKeys) UnwrapDataKey(ctx context.Context, scope crypto.KeyScope, w crypto.WrappedKey) (crypto.Secret, error) {
-	if err := s.next(ctx); err != nil {
-		return crypto.Secret{}, err
-	}
-	return s.KeyProvider.UnwrapDataKey(ctx, scope, w)
 }
 
 func (s *scriptedKeys) callCount() int {

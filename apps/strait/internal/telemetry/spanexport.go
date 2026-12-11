@@ -144,6 +144,45 @@ func (p *BoundedSpanProcessor) ExportErrors() int64 { return p.errorsTotal.Load(
 // QueueLen returns how many spans wait for export.
 func (p *BoundedSpanProcessor) QueueLen() int { return len(p.queue) }
 
+// ForceFlush exports everything queued now.
+func (p *BoundedSpanProcessor) ForceFlush(ctx context.Context) error {
+	batch := make([]sdktrace.ReadOnlySpan, 0, len(p.queue))
+	for {
+		select {
+		case span := <-p.queue:
+			batch = append(batch, span)
+			continue
+		default:
+		}
+		break
+	}
+	if len(batch) == 0 {
+		return nil
+	}
+	return p.exporter.ExportSpans(ctx, batch)
+}
+
+// Shutdown stops the loop, flushes within the context deadline (or a fixed
+// bound when it has none) and shuts the exporter down.
+func (p *BoundedSpanProcessor) Shutdown(ctx context.Context) error {
+	var err error
+	p.stopOnce.Do(func() {
+		close(p.stop)
+		p.wg.Wait()
+		p.logDrops()
+		flushCtx := ctx
+		if _, ok := ctx.Deadline(); !ok {
+			var cancel context.CancelFunc
+			flushCtx, cancel = context.WithTimeout(ctx, spanShutdownDrainWait)
+			defer cancel()
+		}
+		flushErr := p.ForceFlush(flushCtx)
+		shutErr := p.exporter.Shutdown(flushCtx)
+		err = errors.Join(p.finalErr, flushErr, shutErr)
+	})
+	return err
+}
+
 func (p *BoundedSpanProcessor) recordDrop(n int64) {
 	p.droppedTotal.Add(n)
 	p.pendingLog.Add(n)
@@ -208,44 +247,5 @@ func (p *BoundedSpanProcessor) export(batch []sdktrace.ReadOnlySpan) error {
 			p.exportErrs.Add(context.Background(), 1)
 		}
 	}
-	return err
-}
-
-// ForceFlush exports everything queued now.
-func (p *BoundedSpanProcessor) ForceFlush(ctx context.Context) error {
-	batch := make([]sdktrace.ReadOnlySpan, 0, len(p.queue))
-	for {
-		select {
-		case span := <-p.queue:
-			batch = append(batch, span)
-			continue
-		default:
-		}
-		break
-	}
-	if len(batch) == 0 {
-		return nil
-	}
-	return p.exporter.ExportSpans(ctx, batch)
-}
-
-// Shutdown stops the loop, flushes within the context deadline (or a fixed
-// bound when it has none) and shuts the exporter down.
-func (p *BoundedSpanProcessor) Shutdown(ctx context.Context) error {
-	var err error
-	p.stopOnce.Do(func() {
-		close(p.stop)
-		p.wg.Wait()
-		p.logDrops()
-		flushCtx := ctx
-		if _, ok := ctx.Deadline(); !ok {
-			var cancel context.CancelFunc
-			flushCtx, cancel = context.WithTimeout(ctx, spanShutdownDrainWait)
-			defer cancel()
-		}
-		flushErr := p.ForceFlush(flushCtx)
-		shutErr := p.exporter.Shutdown(flushCtx)
-		err = errors.Join(p.finalErr, flushErr, shutErr)
-	})
 	return err
 }

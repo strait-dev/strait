@@ -86,16 +86,6 @@ func New(opts Options) (*Service, error) {
 	return s, nil
 }
 
-// txOrDB returns tx, or the service's own connection when the caller has no transaction.
-// Without a transaction the lock is released as soon as the statement ends, so a caller
-// that needs the check and its write to be atomic must pass its transaction.
-func (s *Service) txOrDB(tx DBTX) DBTX {
-	if tx == nil {
-		return s.db
-	}
-	return tx
-}
-
 // Mode returns the enforcement mode.
 func (s *Service) Mode() Mode { return s.mode }
 
@@ -103,6 +93,26 @@ func (s *Service) Mode() Mode { return s.mode }
 // when the project has no such limit (USE-Q15).
 func (s *Service) Limit(projectID string, key LimitKey) (int64, bool) {
 	return s.limits.Lookup(projectID, key)
+}
+
+// Record adds amount to the project's meter in the caller's transaction, with no limit
+// check. Use it for usage that already happened, such as cost. A zero amount does nothing.
+// A store failure returns a *DegradedError.
+func (s *Service) Record(ctx context.Context, tx DBTX, projectID string, meter Meter, amount int64) error {
+	if err := validateAmount(meter, amount); err != nil {
+		return err
+	}
+	if amount == 0 {
+		return nil
+	}
+	if projectID == "" {
+		return errors.New("usage: project id is required")
+	}
+	tx = s.txOrDB(tx)
+	if err := s.store.Add(ctx, tx, projectID, meter, s.now(), amount); err != nil {
+		return degraded("record "+string(meter), err)
+	}
+	return nil
 }
 
 // Receipt is returned by Admit. Call Applied after the caller's transaction commits so
@@ -136,47 +146,6 @@ func (p periodLimit) windowName() string {
 		return p.window.Start.Format("2006-01")
 	}
 	return p.window.Start.Format(time.DateOnly)
-}
-
-func (s *Service) periodLimits(projectID string, meter Meter, now time.Time) []periodLimit {
-	var out []periodLimit
-	for _, p := range []Period{PeriodDay, PeriodMonth} {
-		key := MeterLimitKey(meter, p)
-		if limit, ok := s.limits.Lookup(projectID, key); ok {
-			out = append(out, periodLimit{key: key, window: WindowAt(p, now), limit: limit})
-		}
-	}
-	return out
-}
-
-func validateAmount(meter Meter, amount int64) error {
-	if !meter.Valid() {
-		return fmt.Errorf("usage: unknown meter %q", string(meter))
-	}
-	if amount < 0 {
-		return fmt.Errorf("usage: negative amount %d for meter %s", amount, meter)
-	}
-	return nil
-}
-
-// Record adds amount to the project's meter in the caller's transaction, with no limit
-// check. Use it for usage that already happened, such as cost. A zero amount does nothing.
-// A store failure returns a *DegradedError.
-func (s *Service) Record(ctx context.Context, tx DBTX, projectID string, meter Meter, amount int64) error {
-	if err := validateAmount(meter, amount); err != nil {
-		return err
-	}
-	if amount == 0 {
-		return nil
-	}
-	if projectID == "" {
-		return errors.New("usage: project id is required")
-	}
-	tx = s.txOrDB(tx)
-	if err := s.store.Add(ctx, tx, projectID, meter, s.now(), amount); err != nil {
-		return degraded("record "+string(meter), err)
-	}
-	return nil
 }
 
 // Admit checks the project's limits for meter and, when they allow it, records amount, as
@@ -238,6 +207,106 @@ func (s *Service) Admit(ctx context.Context, tx DBTX, projectID string, meter Me
 		}
 	}
 	return receipt, nil
+}
+
+func validateAmount(meter Meter, amount int64) error {
+	if !meter.Valid() {
+		return fmt.Errorf("usage: unknown meter %q", string(meter))
+	}
+	if amount < 0 {
+		return fmt.Errorf("usage: negative amount %d for meter %s", amount, meter)
+	}
+	return nil
+}
+
+// AdmitRun counts one run on the runs meter. Whatever its kind, a run counts once: a child
+// run (step.invoke), a replay, a scheduled, batch, or event-triggered run, and a run that
+// later ends in dead_letter all count. Retries (Attempt above 1) and idempotent repeats
+// count nothing and are never refused, because their run was already admitted. Steps and
+// activities have no entry point here, so they cannot count. A run refused by a limit is
+// not counted (USE-008).
+func (s *Service) AdmitRun(ctx context.Context, tx DBTX, run RunMeta) (Receipt, error) {
+	if run.Kind == "" {
+		return Receipt{}, errors.New("usage: run kind is required")
+	}
+	if run.Attempt > 1 || run.Repeat {
+		return Receipt{}, nil
+	}
+	return s.Admit(ctx, tx, run.ProjectID, MeterRuns, 1)
+}
+
+// AdmitResource checks a counted-resource limit (jobs, environments, members, log drains,
+// channels, cron schedules, workers, event triggers) before the caller inserts one more row, in the
+// caller's transaction. count must count the project's current rows with the same
+// transaction. A lock serializes the count and the insert for the project and resource,
+// so two creates at limit minus one see exactly one succeed (USE-043).
+//
+// At or above the limit returns *OverLimitError, so lowering a limit below current usage
+// leaves existing rows alone and refuses new ones (USE-125). A lock or count failure fails
+// closed with *DegradedError and the caller writes no row (USE-044). Disabled mode skips
+// the check.
+//
+// The create that takes the last place publishes usage.limit_reached in the caller's
+// transaction. Without one nothing is published, because the row may never be written.
+func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, key LimitKey, count func(context.Context) (int64, error)) error {
+	if projectID == "" {
+		return errors.New("usage: project id is required")
+	}
+	if !isResourceKey(key) {
+		return fmt.Errorf("usage: %q is not a counted resource", string(key))
+	}
+	if s.mode == ModeDisabled {
+		return nil
+	}
+	limit, ok := s.limits.Lookup(projectID, key)
+	if !ok {
+		return nil
+	}
+	callerTx := tx != nil
+	tx = s.txOrDB(tx)
+
+	if err := s.store.Lock(ctx, tx, resourceLockKey(projectID, key)); err != nil {
+		return s.checkFailed("lock", err)
+	}
+	used, err := count(ctx)
+	if err != nil {
+		return s.checkFailed("count "+string(key), err)
+	}
+	if used < limit {
+		if callerTx && used == limit-1 {
+			if err := s.store.LimitReached(ctx, tx, projectID, key, "", limit); err != nil {
+				return degraded("announce "+string(key), err)
+			}
+		}
+		return nil
+	}
+	breach := &OverLimitError{ProjectID: projectID, Kind: string(key), Limit: limit, Used: used}
+	if s.mode == ModeWarn {
+		s.warn(breach)
+		return nil
+	}
+	return breach
+}
+
+// txOrDB returns tx, or the service's own connection when the caller has no transaction.
+// Without a transaction the lock is released as soon as the statement ends, so a caller
+// that needs the check and its write to be atomic must pass its transaction.
+func (s *Service) txOrDB(tx DBTX) DBTX {
+	if tx == nil {
+		return s.db
+	}
+	return tx
+}
+
+func (s *Service) periodLimits(projectID string, meter Meter, now time.Time) []periodLimit {
+	var out []periodLimit
+	for _, p := range []Period{PeriodDay, PeriodMonth} {
+		key := MeterLimitKey(meter, p)
+		if limit, ok := s.limits.Lookup(projectID, key); ok {
+			out = append(out, periodLimit{key: key, window: WindowAt(p, now), limit: limit})
+		}
+	}
+	return out
 }
 
 // check reports a breach, or the limits that this amount uses up.
@@ -331,24 +400,6 @@ func (s *Service) countedToDecide(ctx context.Context, tx DBTX, projectID string
 	return counts, nil
 }
 
-// checkFailed applies USE-Q8: a hard limit that cannot be checked fails closed.
-func (s *Service) checkFailed(op string, err error) error {
-	if s.mode == ModeWarn {
-		s.logger.Warn("usage limit check failed, allowing in warn mode", "op", op, "error", err)
-		return nil
-	}
-	return degraded(op, err)
-}
-
-func (s *Service) warn(breach *OverLimitError) {
-	s.logger.Warn("usage limit exceeded, allowing in warn mode",
-		"project_id", breach.ProjectID, "limit_key", breach.Kind,
-		"limit", breach.Limit, "used", breach.Used)
-	if s.onBreach != nil {
-		s.onBreach(breach)
-	}
-}
-
 // RunKind is what started a run. Every kind counts once (USE-Q4).
 type RunKind string
 
@@ -374,73 +425,22 @@ type RunMeta struct {
 	Repeat bool
 }
 
-// AdmitRun counts one run on the runs meter. Whatever its kind, a run counts once: a child
-// run (step.invoke), a replay, a scheduled, batch, or event-triggered run, and a run that
-// later ends in dead_letter all count. Retries (Attempt above 1) and idempotent repeats
-// count nothing and are never refused, because their run was already admitted. Steps and
-// activities have no entry point here, so they cannot count. A run refused by a limit is
-// not counted (USE-008).
-func (s *Service) AdmitRun(ctx context.Context, tx DBTX, run RunMeta) (Receipt, error) {
-	if run.Kind == "" {
-		return Receipt{}, errors.New("usage: run kind is required")
+// checkFailed applies USE-Q8: a hard limit that cannot be checked fails closed.
+func (s *Service) checkFailed(op string, err error) error {
+	if s.mode == ModeWarn {
+		s.logger.Warn("usage limit check failed, allowing in warn mode", "op", op, "error", err)
+		return nil
 	}
-	if run.Attempt > 1 || run.Repeat {
-		return Receipt{}, nil
-	}
-	return s.Admit(ctx, tx, run.ProjectID, MeterRuns, 1)
+	return degraded(op, err)
 }
 
-// AdmitResource checks a counted-resource limit (jobs, environments, members, log drains,
-// channels, cron schedules, workers, event triggers) before the caller inserts one more row, in the
-// caller's transaction. count must count the project's current rows with the same
-// transaction. A lock serializes the count and the insert for the project and resource,
-// so two creates at limit minus one see exactly one succeed (USE-043).
-//
-// At or above the limit returns *OverLimitError, so lowering a limit below current usage
-// leaves existing rows alone and refuses new ones (USE-125). A lock or count failure fails
-// closed with *DegradedError and the caller writes no row (USE-044). Disabled mode skips
-// the check.
-//
-// The create that takes the last place publishes usage.limit_reached in the caller's
-// transaction. Without one nothing is published, because the row may never be written.
-func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, key LimitKey, count func(context.Context) (int64, error)) error {
-	if projectID == "" {
-		return errors.New("usage: project id is required")
+func (s *Service) warn(breach *OverLimitError) {
+	s.logger.Warn("usage limit exceeded, allowing in warn mode",
+		"project_id", breach.ProjectID, "limit_key", breach.Kind,
+		"limit", breach.Limit, "used", breach.Used)
+	if s.onBreach != nil {
+		s.onBreach(breach)
 	}
-	if !isResourceKey(key) {
-		return fmt.Errorf("usage: %q is not a counted resource", string(key))
-	}
-	if s.mode == ModeDisabled {
-		return nil
-	}
-	limit, ok := s.limits.Lookup(projectID, key)
-	if !ok {
-		return nil
-	}
-	callerTx := tx != nil
-	tx = s.txOrDB(tx)
-
-	if err := s.store.Lock(ctx, tx, resourceLockKey(projectID, key)); err != nil {
-		return s.checkFailed("lock", err)
-	}
-	used, err := count(ctx)
-	if err != nil {
-		return s.checkFailed("count "+string(key), err)
-	}
-	if used < limit {
-		if callerTx && used == limit-1 {
-			if err := s.store.LimitReached(ctx, tx, projectID, key, "", limit); err != nil {
-				return degraded("announce "+string(key), err)
-			}
-		}
-		return nil
-	}
-	breach := &OverLimitError{ProjectID: projectID, Kind: string(key), Limit: limit, Used: used}
-	if s.mode == ModeWarn {
-		s.warn(breach)
-		return nil
-	}
-	return breach
 }
 
 // resourceLockKey is the advisory lock a create of a counted resource takes.

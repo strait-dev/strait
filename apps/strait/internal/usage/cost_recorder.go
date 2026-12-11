@@ -111,35 +111,6 @@ func (r *RunCostRecorder) RecordRunCost(ctx context.Context, projectID, runID st
 	return r.recordRunCost(ctx, projectID, runID, workerMode, true)
 }
 
-func (r *RunCostRecorder) recordRunCost(ctx context.Context, projectID, runID string, workerMode, viaRedis bool) error {
-	if r == nil || projectID == "" {
-		return nil
-	}
-	var orgID string
-	if _, resolves := r.store.(projectOrgStore); !resolves {
-		var err error
-		if orgID, err = r.store.GetProjectOrgID(ctx, projectID); err != nil {
-			return fmt.Errorf("resolving org for run cost (project=%s run=%s): %w", projectID, runID, err)
-		}
-	}
-	if workerMode {
-		return r.record(ctx, orgID, projectID, runID, WorkerCostPerRunMicrousd, "worker", viaRedis)
-	}
-	return r.record(ctx, orgID, projectID, runID, HTTPCostPerRunMicrousd, "http", viaRedis)
-}
-
-// owedCostStore lists the finished runs whose cost no process has recorded.
-type owedCostStore interface {
-	ListOwedRunCosts(ctx context.Context, system store.SystemScope, grace time.Duration, limit int) ([]store.OwedRunCost, error)
-}
-
-const (
-	// owedCostGrace is how long a debt belongs to the process that is writing it: longer than
-	// its retries, which take about a second.
-	owedCostGrace = 30 * time.Second
-	owedCostBatch = 200
-)
-
 // SweepOwed records the cost of the runs that finished and were not charged, because the
 // process that moved them was killed before it wrote the cost. It returns how many it recorded.
 // Any number of nodes may run it: the ledger refuses a second row of a run, and the write that
@@ -185,6 +156,35 @@ func (r *RunCostRecorder) SweepOwed(ctx context.Context) (int, error) {
 	}
 	span.SetAttributes(attribute.Int("recorded", swept))
 	return swept, nil
+}
+
+// owedCostStore lists the finished runs whose cost no process has recorded.
+type owedCostStore interface {
+	ListOwedRunCosts(ctx context.Context, system store.SystemScope, grace time.Duration, limit int) ([]store.OwedRunCost, error)
+}
+
+const (
+	// owedCostGrace is how long a debt belongs to the process that is writing it: longer than
+	// its retries, which take about a second.
+	owedCostGrace = 30 * time.Second
+	owedCostBatch = 200
+)
+
+func (r *RunCostRecorder) recordRunCost(ctx context.Context, projectID, runID string, workerMode, viaRedis bool) error {
+	if r == nil || projectID == "" {
+		return nil
+	}
+	var orgID string
+	if _, resolves := r.store.(projectOrgStore); !resolves {
+		var err error
+		if orgID, err = r.store.GetProjectOrgID(ctx, projectID); err != nil {
+			return fmt.Errorf("resolving org for run cost (project=%s run=%s): %w", projectID, runID, err)
+		}
+	}
+	if workerMode {
+		return r.record(ctx, orgID, projectID, runID, WorkerCostPerRunMicrousd, "worker", viaRedis)
+	}
+	return r.record(ctx, orgID, projectID, runID, HTTPCostPerRunMicrousd, "http", viaRedis)
 }
 
 // record writes one run's cost. viaRedis asks the Redis claim first, which spares the database

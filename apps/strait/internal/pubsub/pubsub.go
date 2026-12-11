@@ -25,6 +25,22 @@ type Subscription struct {
 	cancel      context.CancelFunc
 }
 
+// NewSubscriptionWithGaps is NewSubscription for a publisher that can report
+// lost messages.
+func NewSubscriptionWithGaps(
+	ch <-chan []byte,
+	reconnected, overflowed <-chan struct{},
+	cancel context.CancelFunc,
+) *Subscription {
+	return &Subscription{Ch: ch, reconnected: reconnected, overflowed: overflowed, cancel: cancel}
+}
+
+// NewSubscription creates a Subscription with a channel and cancel function. It
+// never reports a gap.
+func NewSubscription(ch <-chan []byte, cancel context.CancelFunc) *Subscription {
+	return &Subscription{Ch: ch, cancel: cancel}
+}
+
 func (s *Subscription) Close() {
 	s.cancel()
 }
@@ -36,19 +52,3 @@ func (s *Subscription) Reconnected() <-chan struct{} { return s.reconnected }
 // Overflowed receives after the oldest unread messages were dropped because the
 // subscriber fell behind.
 func (s *Subscription) Overflowed() <-chan struct{} { return s.overflowed }
-
-// NewSubscription creates a Subscription with a channel and cancel function. It
-// never reports a gap.
-func NewSubscription(ch <-chan []byte, cancel context.CancelFunc) *Subscription {
-	return &Subscription{Ch: ch, cancel: cancel}
-}
-
-// NewSubscriptionWithGaps is NewSubscription for a publisher that can report
-// lost messages.
-func NewSubscriptionWithGaps(
-	ch <-chan []byte,
-	reconnected, overflowed <-chan struct{},
-	cancel context.CancelFunc,
-) *Subscription {
-	return &Subscription{Ch: ch, reconnected: reconnected, overflowed: overflowed, cancel: cancel}
-}

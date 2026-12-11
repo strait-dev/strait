@@ -180,16 +180,6 @@ func (h *AuditEmitHarness) Emit(ev *domain.AuditEvent) {
 	}
 }
 
-func (h *AuditEmitHarness) recordLatency(d time.Duration) {
-	h.latMu.Lock()
-	h.latBuf[h.latNext] = d
-	h.latNext = (h.latNext + 1) % h.latCap
-	if h.latSize < h.latCap {
-		h.latSize++
-	}
-	h.latMu.Unlock()
-}
-
 // LatencyPercentile returns the approximate latency at the given
 // percentile (0 < p <= 100) across the currently retained samples.
 func (h *AuditEmitHarness) LatencyPercentile(p float64) time.Duration {
@@ -228,16 +218,6 @@ func (h *AuditEmitHarness) Counters() AuditEmitCounters {
 	}
 }
 
-// AuditEmitCounters is the snapshot returned by Counters.
-type AuditEmitCounters struct {
-	Emitted      int64
-	Persisted    int64
-	Deadlettered int64
-	Dropped      int64
-	DLQFailed    int64
-	PeakQueue    int64
-}
-
 // WaitDrain blocks until the internal channel is empty or timeout
 // elapses. Returns true if the channel drained.
 func (h *AuditEmitHarness) WaitDrain(timeout time.Duration) bool {
@@ -249,6 +229,26 @@ func (h *AuditEmitHarness) WaitDrain(timeout time.Duration) bool {
 		time.Sleep(5 * time.Millisecond)
 	}
 	return len(h.ch) == 0 && h.inFlight.Load() == 0
+}
+
+// AuditEmitCounters is the snapshot returned by Counters.
+type AuditEmitCounters struct {
+	Emitted      int64
+	Persisted    int64
+	Deadlettered int64
+	Dropped      int64
+	DLQFailed    int64
+	PeakQueue    int64
+}
+
+func (h *AuditEmitHarness) recordLatency(d time.Duration) {
+	h.latMu.Lock()
+	h.latBuf[h.latNext] = d
+	h.latNext = (h.latNext + 1) % h.latCap
+	if h.latSize < h.latCap {
+		h.latSize++
+	}
+	h.latMu.Unlock()
 }
 
 func (h *AuditEmitHarness) drain() {

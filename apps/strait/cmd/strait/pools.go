@@ -81,6 +81,13 @@ func connectDatabasePools(
 	return pools, nil
 }
 
+// Close closes every pool, the last one opened first.
+func (p *databasePools) Close() {
+	for _, opened := range slices.Backward(p.opened) {
+		opened.pool.Close()
+	}
+}
+
 // scope gives each path its way to the database. A request sends what spans
 // projects to the background pool; the other paths keep it on their own.
 func (p *databasePools) scope(plan store.PoolPlan) {
@@ -89,16 +96,6 @@ func (p *databasePools) scope(plan store.PoolPlan) {
 	p.backgroundDB = store.NewScopedPool(p.background, p.background, plan.Background.SpansProjects())
 	p.analyticsDB = store.NewScopedPool(p.analytics, p.analytics, plan.Analytics.SpansProjects())
 	p.serviceDB = store.NewScopedPool(p.api, p.api, plan.API.SpansProjects())
-}
-
-// checkScopes refuses to start on a pool whose sessions have the wrong scope.
-func (p *databasePools) checkScopes(ctx context.Context) error {
-	for _, opened := range p.opened {
-		if err := store.CheckPoolScope(ctx, opened.class, opened.pool); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // goPlatform runs a background service on g with a context that spans projects
@@ -117,11 +114,14 @@ func (m monitoredAuditCounter) CountAuditEventsDeadletter(ctx context.Context) (
 	return m.queries.CountAuditEventsDeadletter(store.PlatformContext(ctx, store.PlatformMonitoring))
 }
 
-// Close closes every pool, the last one opened first.
-func (p *databasePools) Close() {
-	for _, opened := range slices.Backward(p.opened) {
-		opened.pool.Close()
+// checkScopes refuses to start on a pool whose sessions have the wrong scope.
+func (p *databasePools) checkScopes(ctx context.Context) error {
+	for _, opened := range p.opened {
+		if err := store.CheckPoolScope(ctx, opened.class, opened.pool); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // newPoolTuners returns the tuning advice loop of every pool.
