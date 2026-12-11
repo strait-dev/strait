@@ -10,15 +10,14 @@ on:
   # Scans the PR's changed files and posts a sticky summary comment listing only the new issues introduced relative to the merge base of the target branch.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["apps/app/**", "packages/**"]
   # Scans `master` on every push to track the health-score trend and catch regressions that slipped past PR review.
   push:
     branches: ["master"]
+    paths: ["apps/app/**", "packages/**"]
 
 permissions:
   contents: read
-  pull-requests: write
-  issues: write
-  statuses: write
 
 # Cancels any in-flight scan for the same PR (or branch, on push) the moment a new commit arrives, so reviewers only ever see the latest run.
 concurrency:
@@ -28,6 +27,10 @@ concurrency:
 jobs:
   react-doctor:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # the summary and inline comments of a pull request
+      statuses: write # the commit status with the score
     steps:
       # fetch-depth: 0 gives React Doctor the full git history it needs to find the merge base with the target branch. Without it a shallow checkout has no merge base, so PR runs can't compare against the base and fall back to reporting every issue in the changed files (pre-existing ones included) instead of only the ones the PR introduced.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

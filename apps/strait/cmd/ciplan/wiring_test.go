@@ -282,6 +282,27 @@ func TestNothingRunsOnItsOwn(t *testing.T) {
 	})
 }
 
+func TestReactDoctorKeepsToTheDashboard(t *testing.T) {
+	t.Parallel()
+	doctor := repoFile(t, ".github/workflows/react-doctor.yml")
+
+	t.Run("TOOL-156 only a change to the dashboard or its packages starts it", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 2, strings.Count(doctor, `    paths: ["apps/app/**", "packages/**"]`+"\n"),
+			"both the pull request and the push trigger filter paths")
+	})
+
+	t.Run("TOOL-156 it holds no permission its action does not use", func(t *testing.T) {
+		t.Parallel()
+		var writes []string
+		for _, m := range regexp.MustCompile(`(?m)^\s+([\w-]+): write\b`).FindAllStringSubmatch(doctor, -1) {
+			writes = append(writes, m[1])
+		}
+		assert.Equal(t, []string{"pull-requests", "statuses"}, writes)
+		assert.Contains(t, doctor, "\npermissions:\n  contents: read\n\n")
+	})
+}
+
 func TestFreshnessRunsOnlyByHand(t *testing.T) {
 	t.Parallel()
 	security := repoFile(t, ".github/workflows/security.yml")
