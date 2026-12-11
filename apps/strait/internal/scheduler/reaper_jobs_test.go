@@ -15,6 +15,7 @@ import (
 // passRecordingStore notes the first read of each reaper pass.
 type passRecordingStore struct {
 	*mockReaperStore
+
 	passes []string
 }
 

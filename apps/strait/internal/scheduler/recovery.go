@@ -87,15 +87,7 @@ func safeGoWithContext(ctx context.Context, meta sentrySchedulerMetadata, wg *co
 				return
 			}
 
-			now := time.Now()
-			kept := panics[:0]
-			for _, at := range panics {
-				if now.Sub(at) < policy.window {
-					kept = append(kept, at)
-				}
-			}
-			kept = append(kept, now)
-			panics = kept
+			panics = panicsWithin(panics, time.Now(), policy.window)
 
 			if len(panics) >= policy.maxPanics {
 				slog.Error("scheduler component keeps panicking, crashing process",
@@ -108,22 +100,47 @@ func safeGoWithContext(ctx context.Context, meta sentrySchedulerMetadata, wg *co
 				return
 			}
 
-			backoff := policy.initialBackoff << (len(panics) - 1)
-			if backoff <= 0 || backoff > policy.maxBackoff {
-				backoff = policy.maxBackoff
-			}
+			backoff := restartBackoff(policy.initialBackoff, policy.maxBackoff, len(panics))
 			slog.Warn("scheduler component restarting after panic",
 				"component", name, "backoff", backoff, "panics_in_window", len(panics))
 			recordComponentPanic(ctx, name, "restarted")
-			timer := time.NewTimer(backoff)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
+			if !waitToRestart(ctx, backoff) {
 				return
-			case <-timer.C:
 			}
 		}
 	})
+}
+
+// panicsWithin adds a panic at now to the earlier ones still inside the window.
+func panicsWithin(panics []time.Time, now time.Time, window time.Duration) []time.Time {
+	kept := panics[:0]
+	for _, at := range panics {
+		if now.Sub(at) < window {
+			kept = append(kept, at)
+		}
+	}
+	return append(kept, now)
+}
+
+// restartBackoff doubles initial for each earlier panic, up to limit.
+func restartBackoff(initial, limit time.Duration, panics int) time.Duration {
+	backoff := initial << (panics - 1)
+	if backoff <= 0 || backoff > limit {
+		return limit
+	}
+	return backoff
+}
+
+// waitToRestart waits out the backoff and reports false if ctx ended first.
+func waitToRestart(ctx context.Context, backoff time.Duration) bool {
+	timer := time.NewTimer(backoff)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // runComponentAttempt runs fn once and reports whether it panicked.

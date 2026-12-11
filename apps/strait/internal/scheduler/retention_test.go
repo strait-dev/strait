@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -450,11 +451,11 @@ func TestRetention_Records(t *testing.T) {
 					sum, ok := m.Data.(metricdata.Sum[int64])
 					require.True(t, ok)
 					for _, point := range sum.DataPoints {
-						key := m.Name
+						key := []string{m.Name}
 						for _, attr := range point.Attributes.ToSlice() {
-							key += " " + string(attr.Key) + "=" + attr.Value.AsString()
+							key = append(key, string(attr.Key)+"="+attr.Value.AsString())
 						}
-						got[key] = point.Value
+						got[strings.Join(key, " ")] = point.Value
 					}
 				}
 			}

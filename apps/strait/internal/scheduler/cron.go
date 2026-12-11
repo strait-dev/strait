@@ -221,6 +221,8 @@ func isCronAdmissionLimitError(err error) bool {
 
 // startCronWorkflowRun fires one workflow schedule time and reports whether it
 // is decided: it has its run, or it was refused for good.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // the fire claim, admission and its keep or drop stay in one function so the durability order reads top to bottom
 func (cs *CronScheduler) startCronWorkflowRun(ctx context.Context, workflow domain.Workflow, fire cronFire, now time.Time) bool {
 	ctx, span := otel.Tracer("strait").Start(ctx, "cron.TriggerWorkflow")
 	defer span.End()

@@ -30,27 +30,28 @@ type Job struct {
 // Run makes a pass every Interval until ctx ends. A failed pass is logged and
 // the next one still runs.
 func (j Job) Run(ctx context.Context) {
-	if j.Interval <= 0 {
-		j.Interval = time.Second
+	job := j
+	if job.Interval <= 0 {
+		job.Interval = time.Second
 	}
-	j.Logger = cmp.Or(j.Logger, slog.Default())
-	j.Logger.Info("scheduler job started", "job", j.Name, "interval", j.Interval)
-	ticker := time.NewTicker(j.Interval)
+	job.Logger = cmp.Or(job.Logger, slog.Default())
+	job.Logger.Info("scheduler job started", "job", job.Name, "interval", job.Interval)
+	ticker := time.NewTicker(job.Interval)
 	defer ticker.Stop()
 
-	if j.AtStart {
-		j.cycle(ctx)
+	if job.AtStart {
+		job.cycle(ctx)
 	}
 	for {
 		select {
 		case <-ctx.Done():
-			j.Logger.Info("scheduler job stopping", "job", j.Name)
+			job.Logger.Info("scheduler job stopping", "job", job.Name)
 			return
 		case scheduledAt := <-ticker.C:
 			startedAt := time.Now()
-			j.cycle(ctx)
-			if j.Loop != "" {
-				recordSchedulerLoop(ctx, j.Loop, scheduledAt, startedAt, j.Interval, "tick", 1)
+			job.cycle(ctx)
+			if job.Loop != "" {
+				recordSchedulerLoop(ctx, job.Loop, scheduledAt, startedAt, job.Interval, "tick", 1)
 			}
 		}
 	}

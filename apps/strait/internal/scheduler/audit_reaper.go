@@ -93,7 +93,7 @@ func (r *Reaper) recordReclaimerAbandoned(ctx context.Context, n int) {
 
 // recordDeadletterAged increments the DLQ retention drop counter. The counter
 // has no project label; the caller's log line names the project.
-func (r *Reaper) recordDeadletterAged(ctx context.Context, projectID string, n int64) {
+func (r *Reaper) recordDeadletterAged(ctx context.Context, n int64) {
 	if r.metrics == nil || n <= 0 {
 		return
 	}
@@ -140,7 +140,7 @@ func (r *Reaper) reapDeadletter(ctx context.Context) {
 		r.logger.Info("aged out audit deadletter rows",
 			"project_id", projectID, "dropped", n,
 			"max_age_days", r.auditDLQMaxAgeDays, "cutoff", cutoff)
-		r.recordDeadletterAged(ctx, projectID, n)
+		r.recordDeadletterAged(ctx, n)
 	}
 	r.recordOperation(ctx, "audit_dlq_retention", "ok")
 }

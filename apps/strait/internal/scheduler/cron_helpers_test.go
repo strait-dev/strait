@@ -37,8 +37,7 @@ func (cs *CronScheduler) fireJobSlot(ctx context.Context, job domain.Job, fire c
 	}
 	err := fireOnce()
 	// A batch sets up a missing queue route outside its transaction and runs again.
-	var unprepared *queue.UnpreparedRoutesError
-	if errors.As(err, &unprepared) {
+	if unprepared, ok := errors.AsType[*queue.UnpreparedRoutesError](err); ok {
 		if err = cs.queue.PrepareRoutes(ctx, unprepared.RouteKeys); err == nil {
 			err = fireOnce()
 		}

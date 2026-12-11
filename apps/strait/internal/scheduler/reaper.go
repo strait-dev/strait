@@ -498,8 +498,34 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 		return
 	}
 
-	workflowRuns := make(map[string]*domain.WorkflowRun)
+	workflowRuns, projectIDs := r.approvalReminderRuns(ctx, approvals)
 	channelsByProject := make(map[string][]domain.NotificationChannel)
+	if len(projectIDs) > 0 {
+		bulkChannels, chBulkErr := r.store.ListEnabledNotificationChannelsByProjectIDs(ctx, projectIDs)
+		if chBulkErr != nil {
+			slog.Warn("failed to bulk-list notification channels for approval reminders", "error", chBulkErr)
+		} else {
+			maps.Copy(channelsByProject, bulkChannels)
+		}
+	}
+
+	for _, approval := range approvals {
+		if _, sent := r.reminderSent[approval.ID]; sent {
+			continue
+		}
+		wfRun := workflowRuns[approval.WorkflowRunID]
+		if wfRun == nil {
+			continue
+		}
+		r.sendApprovalReminder(ctx, approval, wfRun, channelsByProject, now)
+	}
+}
+
+// approvalReminderRuns reads the workflow runs of the approvals still to be
+// reminded, and the projects of those runs. A run that cannot be read is left
+// out.
+func (r *Reaper) approvalReminderRuns(ctx context.Context, approvals []domain.WorkflowStepApproval) (map[string]*domain.WorkflowRun, []string) {
+	workflowRuns := make(map[string]*domain.WorkflowRun)
 	projectIDs := make([]string, 0, len(approvals))
 	seenProjectIDs := make(map[string]struct{})
 	for _, approval := range approvals {
@@ -527,80 +553,76 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 			projectIDs = append(projectIDs, wfRun.ProjectID)
 		}
 	}
+	return workflowRuns, projectIDs
+}
 
-	if len(projectIDs) > 0 {
-		bulkChannels, chBulkErr := r.store.ListEnabledNotificationChannelsByProjectIDs(ctx, projectIDs)
-		if chBulkErr != nil {
-			slog.Warn("failed to bulk-list notification channels for approval reminders", "error", chBulkErr)
-		} else {
-			maps.Copy(channelsByProject, bulkChannels)
+// approvalReminderPayload is the body of one approval reminder.
+func approvalReminderPayload(approval domain.WorkflowStepApproval, wfRun *domain.WorkflowRun) (json.RawMessage, error) {
+	var timeRemainingSecs float64
+	if approval.ExpiresAt != nil {
+		timeRemainingSecs = time.Until(*approval.ExpiresAt).Seconds()
+	}
+	return json.Marshal(struct {
+		ApprovalID        string  `json:"approval_id"`
+		WorkflowRunID     string  `json:"workflow_run_id"`
+		WorkflowID        string  `json:"workflow_id"`
+		StepRunID         string  `json:"step_run_id"`
+		TimeRemainingSecs float64 `json:"time_remaining_secs"`
+	}{
+		ApprovalID:        approval.ID,
+		WorkflowRunID:     approval.WorkflowRunID,
+		WorkflowID:        wfRun.WorkflowID,
+		StepRunID:         approval.WorkflowStepRunID,
+		TimeRemainingSecs: timeRemainingSecs,
+	})
+}
+
+// sendApprovalReminder queues one reminder on each channel that receives the
+// run's environment and remembers the approval until it expires.
+func (r *Reaper) sendApprovalReminder(
+	ctx context.Context,
+	approval domain.WorkflowStepApproval,
+	wfRun *domain.WorkflowRun,
+	channelsByProject map[string][]domain.NotificationChannel,
+	now time.Time,
+) {
+	channels, ok := channelsByProject[wfRun.ProjectID]
+	if !ok {
+		var chErr error
+		channels, chErr = r.store.ListEnabledNotificationChannels(ctx, wfRun.ProjectID)
+		if chErr != nil {
+			slog.Warn("failed to list notification channels for approval reminder", "error", chErr)
+			return
+		}
+		channelsByProject[wfRun.ProjectID] = channels
+	}
+
+	payload, marshalErr := approvalReminderPayload(approval, wfRun)
+	if marshalErr != nil {
+		return
+	}
+
+	for _, ch := range channels {
+		if !ch.Receives(wfRun.EnvironmentID) {
+			continue
+		}
+		d := &domain.NotificationDelivery{
+			ChannelID:   ch.ID,
+			ProjectID:   wfRun.ProjectID,
+			EventType:   domain.NotificationEventApprovalReminder,
+			Payload:     payload,
+			Status:      "pending",
+			MaxAttempts: 3,
+		}
+		if err := r.store.CreateNotificationDelivery(ctx, d); err != nil {
+			slog.Warn("failed to create approval reminder delivery", "channel_id", ch.ID, "error", err)
 		}
 	}
 
-	for _, approval := range approvals {
-		if _, sent := r.reminderSent[approval.ID]; sent {
-			continue
-		}
-		wfRun := workflowRuns[approval.WorkflowRunID]
-		if wfRun == nil {
-			continue
-		}
-
-		var timeRemainingSecs float64
-		if approval.ExpiresAt != nil {
-			timeRemainingSecs = time.Until(*approval.ExpiresAt).Seconds()
-		}
-
-		channels, ok := channelsByProject[wfRun.ProjectID]
-		if !ok {
-			var chErr error
-			channels, chErr = r.store.ListEnabledNotificationChannels(ctx, wfRun.ProjectID)
-			if chErr != nil {
-				slog.Warn("failed to list notification channels for approval reminder", "error", chErr)
-				continue
-			}
-			channelsByProject[wfRun.ProjectID] = channels
-		}
-
-		payload, marshalErr := json.Marshal(struct {
-			ApprovalID        string  `json:"approval_id"`
-			WorkflowRunID     string  `json:"workflow_run_id"`
-			WorkflowID        string  `json:"workflow_id"`
-			StepRunID         string  `json:"step_run_id"`
-			TimeRemainingSecs float64 `json:"time_remaining_secs"`
-		}{
-			ApprovalID:        approval.ID,
-			WorkflowRunID:     approval.WorkflowRunID,
-			WorkflowID:        wfRun.WorkflowID,
-			StepRunID:         approval.WorkflowStepRunID,
-			TimeRemainingSecs: timeRemainingSecs,
-		})
-		if marshalErr != nil {
-			continue
-		}
-
-		for _, ch := range channels {
-			if !ch.Receives(wfRun.EnvironmentID) {
-				continue
-			}
-			d := &domain.NotificationDelivery{
-				ChannelID:   ch.ID,
-				ProjectID:   wfRun.ProjectID,
-				EventType:   domain.NotificationEventApprovalReminder,
-				Payload:     payload,
-				Status:      "pending",
-				MaxAttempts: 3,
-			}
-			if err := r.store.CreateNotificationDelivery(ctx, d); err != nil {
-				slog.Warn("failed to create approval reminder delivery", "channel_id", ch.ID, "error", err)
-			}
-		}
-
-		if approval.ExpiresAt != nil {
-			r.reminderSent[approval.ID] = *approval.ExpiresAt
-		} else {
-			r.reminderSent[approval.ID] = now.Add(time.Hour)
-		}
+	if approval.ExpiresAt != nil {
+		r.reminderSent[approval.ID] = *approval.ExpiresAt
+	} else {
+		r.reminderSent[approval.ID] = now.Add(time.Hour)
 	}
 }
 
@@ -608,6 +630,8 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 // step run or job run is still 'waiting'. This happens when the process crashes
 // between the trigger status update and the step/run completion. The 30-second
 // grace period in the query prevents interfering with in-flight operations.
+//
+//nolint:gocognit // crash recovery of received triggers stays whole
 func (r *Reaper) reapInconsistentEventTriggers(ctx context.Context) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapInconsistentEventTriggers")
 	defer span.End()
@@ -646,6 +670,7 @@ func (r *Reaper) reapInconsistentEventTriggers(ctx context.Context) {
 	}
 }
 
+//nolint:gocognit // stalled run recovery finalizes runs and stays whole
 func (r *Reaper) reapStalledWorkflows(ctx context.Context) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapStalledWorkflows")
 	defer span.End()
@@ -707,6 +732,7 @@ func (r *Reaper) reapOldEventTriggers(ctx context.Context) {
 	})
 }
 
+//nolint:gocognit,maintidx // lease recovery stays whole: the moves and their results are matched by index
 func (r *Reaper) reapStale(ctx context.Context) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapStale")
 	defer span.End()

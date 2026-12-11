@@ -27,6 +27,8 @@ func (e *abandonedTaskError) Error() string { return e.message }
 // runFailureReason maps a failed call to the reason the run records. Which
 // answers are worth another attempt is decided by
 // dispatch.TargetRejectedError.Retryable.
+//
+//nolint:cyclop // one ordered table of failure classes: the order of the cases is the rule
 func runFailureReason(err error) domain.FailureReason {
 	var rejected *dispatch.TargetRejectedError
 	var answered *domain.EndpointError

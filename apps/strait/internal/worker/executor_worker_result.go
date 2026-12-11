@@ -57,9 +57,9 @@ func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, runID, status, e
 	taskStatus, transitioned := e.applyWorkerRunResult(ctx, run, job, policy, runResult)
 	if !transitioned {
 		if !runResult.Succeeded() {
-			return "", fmt.Errorf("worker failure finalization did not transition run")
+			return "", errors.New("worker failure finalization did not transition run")
 		}
-		return "", fmt.Errorf("worker success finalization did not transition run")
+		return "", errors.New("worker success finalization did not transition run")
 	}
 
 	return taskStatus, nil

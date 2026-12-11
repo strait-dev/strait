@@ -360,7 +360,7 @@ func (cs *CronScheduler) fireJobsInTx(ctx context.Context, tx store.DBTX, fires 
 	if err := cs.createCronRuns(ctx, tx, starting); err != nil {
 		return err
 	}
-	return cs.cancelReplaced(ctx, tx, starting)
+	return cs.cancelReplaced(ctx, starting)
 }
 
 // claimCronJobFires claims the fire keys and returns the fires this transaction
@@ -427,6 +427,8 @@ var _ runs.AdmissionStore = (*cronLimits)(nil)
 
 // readCronLimits reads the limits of the fires, in one statement per kind of
 // limit.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // usage admission reads stay whole: one block per kind of limit
 func (cs *CronScheduler) readCronLimits(ctx context.Context, fires []*cronJobFire) (*cronLimits, error) {
 	limits := &cronLimits{
 		store:  cs.store,
@@ -649,7 +651,7 @@ func (cs *CronScheduler) createCronRuns(ctx context.Context, tx store.DBTX, fire
 
 // cancelReplaced applies cancel_running after the new runs are written. A failed
 // cancel keeps the new run.
-func (cs *CronScheduler) cancelReplaced(ctx context.Context, tx store.DBTX, fires []*cronJobFire) error {
+func (cs *CronScheduler) cancelReplaced(ctx context.Context, fires []*cronJobFire) error {
 	replacing := lo.Filter(fires, func(f *cronJobFire, _ int) bool {
 		return f.job.CronOverlapPolicy == domain.OverlapPolicyCancelRunning
 	})

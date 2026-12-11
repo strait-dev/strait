@@ -100,6 +100,7 @@ func TestExecuteWorkerMode_ZeroTimeoutGuard_WRK181(t *testing.T) {
 
 type deadlineRecordingDispatcher struct {
 	*fakeWorkerDispatcher
+
 	errAtEntry  error
 	deadline    time.Time
 	hasDeadline bool

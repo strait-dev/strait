@@ -61,6 +61,7 @@ func (r *Reaper) WithAllowPrivateEndpoints(allow bool) *Reaper {
 	return r
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // API key rotation stays whole: the order of validate, create, deliver, mark and revoke is the guarantee
 func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 	rotateStore := r.store
 	keys, err := rotateStore.ListAPIKeysDueRotation(ctx)
@@ -169,7 +170,7 @@ func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
 		r.logger.Info("auto-rotated api key", "old_key_id", oldKey.ID, "new_key_id", newKey.ID)
 
 		// Record audit event.
-		details, _ := json.Marshal(map[string]any{
+		details, _ := json.Marshal(map[string]any{ //nolint:errchkjson // two strings and a current time always marshal
 			"old_key_id":       oldKey.ID,
 			"new_key_id":       newKey.ID,
 			"grace_expires_at": graceExpiresAt,
@@ -240,7 +241,7 @@ func (r *Reaper) notifyRotationWebhookRequest(ctx context.Context, webhook apiKe
 		return err
 	}
 
-	payload, _ := json.Marshal(map[string]any{
+	payload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // strings and a current time always marshal
 		"event":          "api_key.auto_rotated",
 		"old_key_id":     webhook.OldKeyID,
 		"new_key_id":     webhook.NewKeyID,

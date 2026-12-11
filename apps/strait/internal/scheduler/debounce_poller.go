@@ -88,6 +88,8 @@ func (p *DebouncePoller) fireDue(ctx context.Context, item domain.DebouncePendin
 
 // settleFailedFire decides what happens to a pending trigger whose transaction
 // rolled back. It runs outside that transaction.
+//
+//nolint:nestif // usage admission and the durability of a rolled back fire stay in one place
 func (p *DebouncePoller) settleFailedFire(ctx context.Context, d domain.DebouncePending, fireErr error) {
 	var rejected string
 	if errors.Is(fireErr, usage.ErrOverLimit) {
