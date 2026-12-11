@@ -2,10 +2,13 @@ package worker
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+
+	"github.com/samber/lo"
 )
 
 // workerQueueDequeuer claims worker-mode runs for specific queues.
@@ -24,18 +27,14 @@ type workerQueueAvailabilitySnapshotter interface {
 	SnapshotWorkerQueueAvailability() domain.WorkerQueueAvailability
 }
 
-// dequeueRuns fetches up to capacity runs from the queue.
-// In fair-share mode it round-robins across partitions; otherwise it performs
-// a two-pass dequeue: HTTP-eligible runs first, then worker-eligible runs.
+// dequeueRuns fetches up to capacity runs from the queue in two passes: the
+// HTTP-eligible runs first, then the worker-eligible ones. In fair-share mode
+// the HTTP pass round-robins across the partitions and both passes claim only
+// their projects' runs.
 func (e *Executor) dequeueRuns(ctx context.Context, capacity int) ([]domain.JobRun, int, error) {
-	if len(e.partitionCycle) > 0 {
-		runs, err := e.dequeueAcrossPartitions(ctx, capacity)
-		return runs, capacity, err
-	}
-
 	// Pass 1: HTTP-eligible runs (any replica can dispatch these).
 	claimed := newClaimedRunBatch(capacity)
-	runs, err := e.queue.DequeueN(ctx, claimed.remaining())
+	runs, err := e.dequeueHTTPRuns(ctx, claimed.remaining())
 	if err != nil {
 		return nil, capacity, err
 	}
@@ -49,6 +48,24 @@ func (e *Executor) dequeueRuns(ctx context.Context, capacity int) ([]domain.JobR
 		requested = len(runs) + workerRequested
 	}
 	return claimed.runs, requested, nil
+}
+
+func (e *Executor) dequeueHTTPRuns(ctx context.Context, n int) ([]domain.JobRun, error) {
+	if len(e.partitionCycle) > 0 {
+		return e.dequeueAcrossPartitions(ctx, n)
+	}
+	return e.queue.DequeueN(ctx, n)
+}
+
+// partitionWorkerQueues drops the queues of projects outside this executor's
+// partitions.
+func (e *Executor) partitionWorkerQueues(queues []domain.WorkerQueueRef) []domain.WorkerQueueRef {
+	if len(e.partitionCycle) == 0 {
+		return queues
+	}
+	return lo.Filter(queues, func(ref domain.WorkerQueueRef, _ int) bool {
+		return slices.Contains(e.partitionCycle, ref.ProjectID)
+	})
 }
 
 // appendWorkerRuns dequeues worker-mode runs and appends them to runs when
@@ -66,6 +83,7 @@ func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatc
 	} else {
 		workerQueues = e.queueSnapshotter.SnapshotWorkerQueues()
 	}
+	workerQueues = e.partitionWorkerQueues(workerQueues)
 	if len(workerQueues) == 0 {
 		return 0
 	}
