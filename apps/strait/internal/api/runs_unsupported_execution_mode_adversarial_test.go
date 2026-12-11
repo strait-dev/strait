@@ -39,7 +39,7 @@ func TestCreateJob_UnsupportedExecutionMode_Rejected(t *testing.T) {
 	require.Contains(
 		t, w.Body.String(), "execution_mode")
 
-	// The oneof validation tag rejects unrecognised execution modes with a validation_error.
+	// The oneof validation tag rejects unrecognized execution modes with a validation_error.
 }
 
 // TestUpdateJob_UnsupportedExecutionMode_Rejected asserts that unsupported
@@ -74,5 +74,5 @@ func TestUpdateJob_UnsupportedExecutionMode_Rejected(t *testing.T) {
 	require.Contains(
 		t, w.Body.String(), "execution_mode")
 
-	// The oneof validation tag rejects unrecognised execution modes with a validation_error.
+	// The oneof validation tag rejects unrecognized execution modes with a validation_error.
 }

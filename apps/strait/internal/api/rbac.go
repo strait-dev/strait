@@ -304,7 +304,7 @@ func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, reso
 // buildOrDropAuditEvent builds the event for a caller that cannot return an
 // error: a fire-and-forget emitter. It returns nil when there is nothing to
 // write. A rejected action or actor is dropped by buildAuditEvent; details that
-// cannot be marshalled are counted here as a drop with a reason of their own,
+// cannot be marshaled are counted here as a drop with a reason of their own,
 // so a dashboard tells a marshal bug from a store outage.
 func (s *Server) buildOrDropAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) *domain.AuditEvent {
 	ev, err := s.buildAuditEvent(ctx, action, resourceType, resourceID, details)

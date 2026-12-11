@@ -65,7 +65,7 @@ func checkAttemptTimeout(field string, job *domain.Job, timeoutSecs, runTimeoutS
 	return nil
 }
 
-// A schedule recognises its own fires by what it writes on their runs, so a
+// A schedule recognizes its own fires by what it writes on their runs, so a
 // caller who could write the same would stop a scheduled run from starting.
 const (
 	triggerScheduleTagPrefix = "cron_"

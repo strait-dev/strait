@@ -316,7 +316,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 
 		clock := &fakeClock{now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
 		flooder := newWorkerStreamGuardWithClock(nil, clock.Now)
-		neighbour := newWorkerStreamGuardWithClock(nil, clock.Now)
+		neighbor := newWorkerStreamGuardWithClock(nil, clock.Now)
 
 		accepted := 0
 		for range 10 * workerLogLinesBurst {
@@ -328,7 +328,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		}
 		assert.Equal(t, workerLogLinesBurst, accepted, "only the burst passes at one instant; the rest is dropped")
 
-		handle, err := neighbour.admit(t.Context(), "neighbour", logLineMessage("run-2"))
+		handle, err := neighbor.admit(t.Context(), "neighbor", logLineMessage("run-2"))
 		require.NoError(t, err)
 		assert.True(t, handle, "another worker's stream has its own bucket")
 

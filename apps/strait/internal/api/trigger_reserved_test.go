@@ -13,7 +13,7 @@ import (
 	"strait/internal/domain"
 )
 
-// A schedule recognises its fires by the source, tags and key it writes, so no
+// A schedule recognizes its fires by the source, tags and key it writes, so no
 // caller may write them.
 func TestTrigger_RefusesWhatASchedulerWrites(t *testing.T) {
 	t.Parallel()

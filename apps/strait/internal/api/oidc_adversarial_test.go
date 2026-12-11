@@ -59,7 +59,7 @@ func TestOIDCVerify_ExpiredToken(t *testing.T) {
 		err)
 }
 
-// TestOIDCVerify_ExpiryBoundary_ACC075 checks behaviour around the 30-second leeway.
+// TestOIDCVerify_ExpiryBoundary_ACC075 checks behavior around the 30-second leeway.
 // A token expired 1s ago is within the 30s window and should be accepted.
 // A token expired 31s ago is outside the window and should be rejected.
 func TestOIDCVerify_ExpiryBoundary_ACC075(t *testing.T) {

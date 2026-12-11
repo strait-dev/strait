@@ -72,7 +72,7 @@ func TestHandleStraitJSONSchema_IsValidJSON(t *testing.T) {
 }
 
 // TestHandleStraitJSONSchema_HasRequiredTopLevelKeys verifies the schema
-// contains the fields required for JSON Schema tooling to recognise it.
+// contains the fields required for JSON Schema tooling to recognize it.
 func TestHandleStraitJSONSchema_HasRequiredTopLevelKeys(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
