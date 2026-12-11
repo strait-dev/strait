@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -32,7 +33,7 @@ func TestDeliverySecretGraceEdge(t *testing.T) {
 	} {
 		t.Run("PROJ-055 previous secret header at "+tc.name, func(t *testing.T) {
 			t.Parallel()
-			req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", http.NoBody)
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "https://example.com/hook", http.NoBody)
 			applyDeliverySignatureHeaders(req, d, body, "1700000000", secrets, tc.now)
 
 			assert.NotEmpty(t, req.Header.Get("X-Strait-Signature"), "the current secret always signs")
@@ -50,7 +51,7 @@ func TestDeliverySecretGraceEdge(t *testing.T) {
 
 	t.Run("PROJ-055 a previous secret with no grace end is never sent", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodPost, "https://example.com/hook", http.NoBody)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "https://example.com/hook", http.NoBody)
 		applyDeliverySignatureHeaders(req, d, body, "1700000000",
 			deliverySigningSecrets{current: "new-secret", previous: "old-secret"}, graceEnd)
 		assert.Empty(t, req.Header.Get("X-Strait-Signature-Old"))

@@ -942,7 +942,7 @@ func BenchmarkComputeIdempotencyKey(b *testing.B) {
 func TestApplyDeliveryMetadataHeaders(t *testing.T) {
 	t.Parallel()
 
-	req, err := http.NewRequest(http.MethodPost, "https://example.com/hooks", http.NoBody)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://example.com/hooks", http.NoBody)
 	require.NoError(t, err)
 
 	applyDeliveryMetadataHeaders(req, &domain.WebhookDelivery{
@@ -976,7 +976,7 @@ func BenchmarkApplyDeliveryMetadataHeaders(b *testing.B) {
 	b.ResetTimer()
 
 	for range b.N {
-		req, err := http.NewRequest(http.MethodPost, "https://example.com/hooks", http.NoBody)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://example.com/hooks", http.NoBody)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -3663,7 +3663,7 @@ func TestAttemptBatchDelivery_ConnectionError_RetriesAll(t *testing.T) {
 
 	// Edge case: server immediately closes connection.
 	// Use a listener that immediately closes connections.
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	concWG.Go(func() {

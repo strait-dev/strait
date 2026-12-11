@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -211,7 +212,7 @@ func TestPrometheusRules_Promtool(t *testing.T) {
 	_, err = tmp.Write(raw)
 	require.NoError(t, err)
 	_ = tmp.Close()
-	cmd := exec.Command(bin, "check", "rules", tmp.Name())
+	cmd := exec.CommandContext(context.Background(), bin, "check", "rules", tmp.Name())
 	out, err := cmd.CombinedOutput()
 	require.NoErrorf(t, err, "%s", out)
 }

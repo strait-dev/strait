@@ -238,7 +238,7 @@ type server struct {
 }
 
 func freePort() (int, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, fmt.Errorf("find a free port: %w", err)
 	}
@@ -281,7 +281,7 @@ func startServer(ctx context.Context, bin, label, database, logDir string, extra
 	if err != nil {
 		return nil, fmt.Errorf("create server log: %w", err)
 	}
-	cmd := exec.Command(bin)
+	cmd := exec.CommandContext(context.Background(), bin)
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := cmd.Start(); err != nil {
@@ -306,7 +306,12 @@ func startServer(ctx context.Context, bin, label, database, logDir string, extra
 			return nil, fmt.Errorf("wait for %s: %w", label, ctx.Err())
 		default:
 		}
-		resp, err := client.Get(s.URL + "/health")
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL+"/health", http.NoBody)
+		if err != nil {
+			s.stop()
+			return nil, fmt.Errorf("build the health request for %s: %w", label, err)
+		}
+		resp, err := client.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {

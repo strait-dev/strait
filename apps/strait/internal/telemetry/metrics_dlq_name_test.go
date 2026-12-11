@@ -21,7 +21,7 @@ func TestDLQDepthGauge_ExportedName(t *testing.T) {
 
 		m.DLQDepth.Record(context.Background(), 3)
 		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", http.NoBody))
+		handler.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", http.NoBody))
 
 		assert.Contains(t, recorder.Body.String(), "\nstrait_dlq_depth{")
 	})

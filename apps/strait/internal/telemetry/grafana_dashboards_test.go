@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -222,7 +223,7 @@ func TestGrafanaSmokeScriptSyntax(t *testing.T) {
 			require.Failf(t, "script is not executable", "%s mode %s", filepath.Base(script), info.Mode())
 		}
 
-		cmd := exec.Command("bash", "-n", script)
+		cmd := exec.CommandContext(context.Background(), "bash", "-n", script)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			require.NoErrorf(t, err, "bash -n %s failed: %s", filepath.Base(script), out)
 		}

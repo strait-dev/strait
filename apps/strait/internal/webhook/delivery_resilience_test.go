@@ -304,7 +304,7 @@ func TestWebhookResilience_ValidHTTPThenGarbage_EVT105(t *testing.T) {
 	defer concWG.Wait()
 	t.Parallel()
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	defer ln.Close()

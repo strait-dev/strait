@@ -30,7 +30,7 @@ func TestEVT277_UnspecifiedAddressIsNeverDialable(t *testing.T) {
 	named := mustAllowlist(t, "collector.internal")
 
 	t.Run("EVT-277 a listed name that resolves to the unspecified address never reaches a listener on loopback", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "[::1]:0")
+		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "[::1]:0")
 		if err != nil {
 			t.Skipf("no IPv6 loopback in this environment: %v", err)
 		}

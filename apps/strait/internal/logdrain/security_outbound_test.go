@@ -30,7 +30,10 @@ func TestSecurityOutboundDrains(t *testing.T) {
 
 		require.NotNil(t, prod.CheckRedirect, "the production client must set a redirect policy")
 		c := &http.Client{Transport: http.DefaultTransport, CheckRedirect: prod.CheckRedirect, Timeout: 5 * time.Second}
-		resp, err := c.Post(front.URL, "application/json", nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, front.URL, http.NoBody)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.Do(req)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 

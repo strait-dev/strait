@@ -476,7 +476,7 @@ func TestDISP052_TLSNameStaysTheHostname(t *testing.T) {
 	}
 
 	t.Run("DISP-052 the certificate is verified against the hostname and Host stays the hostname", func(t *testing.T) {
-		resp, err := newClient().Get("https://example.com/")
+		resp, err := getResponse(t, newClient(), "https://example.com/")
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 
@@ -486,7 +486,7 @@ func TestDISP052_TLSNameStaysTheHostname(t *testing.T) {
 	})
 
 	t.Run("DISP-052 a certificate that does not cover the hostname fails even though the IP is vetted", func(t *testing.T) {
-		_, err := newClient().Get("https://not-in-the-certificate.example.org/")
+		err := getError(t, newClient(), "https://not-in-the-certificate.example.org/")
 		require.Error(t, err)
 		var hostErr x509.HostnameError
 		assert.ErrorAs(t, err, &hostErr, "want a hostname mismatch")
@@ -497,7 +497,7 @@ func TestDISP052_TLSNameStaysTheHostname(t *testing.T) {
 		// verify against the IP the guard resolved it to.
 		setLookup(t, func(string) ([]string, error) { return []string{"127.0.0.1"}, nil })
 		client := newClient()
-		_, err := client.Get("https://ip-only.example.org/")
+		err := getError(t, client, "https://ip-only.example.org/")
 		require.Error(t, err)
 	})
 }
@@ -576,7 +576,7 @@ func TestDISP056_NoProxyEnvironment(t *testing.T) {
 
 	t.Run("DISP-056 HTTP_PROXY and HTTPS_PROXY do not reroute a call", func(t *testing.T) {
 		var proxyConns atomic.Int32
-		proxy, err := net.Listen("tcp", "127.0.0.1:0")
+		proxy, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		defer proxy.Close()
 		go func() {
@@ -614,7 +614,7 @@ func TestDISP056_NoProxyEnvironment(t *testing.T) {
 		}
 		client := &http.Client{Transport: newExternalTransport(nil, toTarget), Timeout: 5 * time.Second}
 
-		resp, err := client.Get("http://customer.example.com/hook")
+		resp, err := getResponse(t, client, "http://customer.example.com/hook")
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 
@@ -637,7 +637,7 @@ func TestDISP057_AllowPrivateIsExplicit(t *testing.T) {
 		t.Parallel()
 
 		client := &http.Client{Transport: NewExternalTransport(Strict()), Timeout: 5 * time.Second}
-		_, err := client.Get(local.URL)
+		err := getError(t, client, local.URL)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "ssrf: blocked private dial address")
 		assert.Zero(t, hits.Load())
@@ -647,7 +647,7 @@ func TestDISP057_AllowPrivateIsExplicit(t *testing.T) {
 		t.Parallel()
 
 		client := &http.Client{Transport: NewExternalTransport(AllowPrivate(true)), Timeout: 5 * time.Second}
-		resp, err := client.Get(local.URL)
+		resp, err := getResponse(t, client, local.URL)
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		assert.Equal(t, int32(1), hits.Load())

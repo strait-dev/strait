@@ -202,7 +202,7 @@ func TestSecuritySweepAllowPrivate(t *testing.T) {
 		assert.Contains(t, err.Error(), "ssrf:")
 
 		client := &http.Client{Transport: NewExternalTransport(Strict()), Timeout: 2 * time.Second}
-		resp, err := client.Get(srv.URL)
+		resp, err := getResponse(t, client, srv.URL)
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
@@ -218,7 +218,7 @@ func TestSecuritySweepAllowPrivate(t *testing.T) {
 		_ = conn.Close()
 
 		client := &http.Client{Transport: NewExternalTransport(AllowPrivate(true)), Timeout: 2 * time.Second}
-		resp, err := client.Get(srv.URL)
+		resp, err := getResponse(t, client, srv.URL)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusOK, resp.StatusCode)

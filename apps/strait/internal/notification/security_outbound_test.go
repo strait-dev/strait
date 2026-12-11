@@ -86,7 +86,9 @@ func TestSecurityOutboundNotification(t *testing.T) {
 			require.NotNil(t, prod.CheckRedirect, "the production client must set a redirect policy")
 			probe := &http.Client{Transport: http.DefaultTransport, CheckRedirect: prod.CheckRedirect}
 
-			resp, err := probe.Get(frontURL)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, frontURL, http.NoBody)
+			require.NoError(t, err)
+			resp, err := probe.Do(req)
 			require.NoError(t, err)
 			defer resp.Body.Close()
 			assert.Equal(t, http.StatusFound, resp.StatusCode)

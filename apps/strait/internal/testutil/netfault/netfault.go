@@ -3,6 +3,7 @@
 package netfault
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"sync"
@@ -40,7 +41,7 @@ type link struct {
 
 // New starts a proxy on a loopback port that forwards to target.
 func New(target string) (*Proxy, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("netfault listen: %w", err)
 	}
@@ -95,7 +96,7 @@ func (p *Proxy) accept() {
 		if err != nil {
 			return
 		}
-		server, err := net.Dial("tcp", p.target)
+		server, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", p.target)
 		if err != nil {
 			_ = client.Close()
 			continue

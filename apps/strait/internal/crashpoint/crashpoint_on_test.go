@@ -4,6 +4,7 @@ package crashpoint
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"syscall"
@@ -70,7 +71,7 @@ func TestMain(m *testing.M) {
 
 func runHelper(t *testing.T, spec string, point Point) (*exec.ExitError, string) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^$") //nolint:gosec // re-runs this test binary
+	cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^$") //nolint:gosec // re-runs this test binary
 	cmd.Env = append(os.Environ(), helperEnv+"="+string(point), EnvVar+"="+spec)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

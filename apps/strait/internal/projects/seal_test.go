@@ -690,11 +690,11 @@ func TestSealingLeaksNothing(t *testing.T) {
 	require.Error(t, batchErr)
 
 	output := logged.String() + sealErr.Error() + openErr.Error() + batchErr.Error()
-	var outputSb679 strings.Builder
+	var spanText strings.Builder
 	for _, span := range recorder.Ended() {
-		outputSb679.WriteString(fmt.Sprintf("%v %v %v", span.Attributes(), span.Events(), span.Status()))
+		fmt.Fprintf(&spanText, "%v %v %v", span.Attributes(), span.Events(), span.Status())
 	}
-	output += outputSb679.String()
+	output += spanText.String()
 	t.Run("CRY-035 logs, errors and spans never hold the plaintext or the envelope", func(t *testing.T) {
 		require.NotEmpty(t, recorder.Ended())
 		assert.NotContains(t, output, canary)

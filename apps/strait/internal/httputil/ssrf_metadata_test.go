@@ -336,7 +336,7 @@ func TestSEC090_AllowPrivateStillReachesEveryOtherDestination(t *testing.T) {
 		setLookup(t, func(string) ([]string, error) { return []string{"::1", "127.0.0.1"}, nil })
 
 		client := &http.Client{Transport: NewExternalTransport(open), Timeout: 5 * time.Second}
-		resp, err := client.Get("http://localhost:" + u.Port())
+		resp, err := getResponse(t, client, "http://localhost:"+u.Port())
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
