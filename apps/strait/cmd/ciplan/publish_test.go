@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -61,4 +62,33 @@ func TestRuntimeImagesPublishOnlyFromTheirTag(t *testing.T) {
 		assert.Contains(t, build, "push: ${{ needs.resolve-tag.outputs.push == 'true' }}\n")
 		assert.Contains(t, build, "${{ needs.resolve-tag.outputs.push == 'true' && format('{0}/{1}/runtime-{2}:latest', ")
 	})
+}
+
+// A tag is what users pull, so none may point at an image that was not scanned
+// and signed, and a release is built from the tagged files alone.
+func TestReleaseImagesAreTaggedAfterTheyAreChecked(t *testing.T) {
+	t.Parallel()
+	jobs := jobBlocks(t, repoFile(t, ".github/workflows/publish-images.yml"))
+
+	for _, job := range []string{"api", "strait-app"} {
+		t.Run("TOOL-172 the "+job+" job", func(t *testing.T) {
+			t.Parallel()
+			text := jobs[job]
+			assert.Contains(t, text, "push-by-digest=true,name-canonical=true,push=true\n")
+			assert.NotContains(t, text, "\n          tags: ${{ steps.meta.outputs.tags }}", "the build tags nothing")
+			assert.NotContains(t, text, "type=gha", "no cache is read or written")
+			assert.Contains(t, text, "no-cache: true\n")
+			at := func(part string) int {
+				i := strings.Index(text, part)
+				require.GreaterOrEqual(t, i, 0, part)
+				return i
+			}
+			tag := at("docker buildx imagetools create")
+			assert.Greater(t, tag, at("Scan pushed image with Trivy (amd64)"))
+			assert.Greater(t, tag, at("Scan pushed image with Trivy (arm64)"))
+			assert.Greater(t, tag, at("cosign verify"))
+			assert.Equal(t, 1, strings.Count(text, "imagetools create"))
+			assert.Contains(t, text, `if [[ "$got" != "$DIGEST" ]]; then`)
+		})
+	}
 }

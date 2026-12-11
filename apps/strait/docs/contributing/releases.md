@@ -15,8 +15,9 @@ by hand.
 3. Merging it creates the `vX.Y.Z` tag and a GitHub Release.
 4. The tag push triggers `Publish Docker Images`. It first checks that the tagged commit is the
    merge of a release pull request whose `ci-gate` passed and holds the same files as the head that
-   gate checked, then builds, scans (Trivy), signs (cosign keyless), and publishes the API image and
-   the strait-app image to GHCR.
+   gate checked. For the API image and the strait-app image it then builds without a cache, pushes
+   to GHCR by digest, scans (Trivy), signs (cosign keyless), and only then tags the image with the
+   version and `latest`. An image that fails the scan is never tagged.
 
 Every push to `master` returns the open release pull request to draft and merges `master` into its
 branch ([`release-pr.sh`](../../../../.github/scripts/release-pr.sh)), whether or not

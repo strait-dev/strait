@@ -99,6 +99,8 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest
 
+      # Pushed by digest and built without a cache: no tag points at the image
+      # until it is scanned and signed, and nothing but the tagged files is in it.
       - name: Build and push (multi-arch)
         id: build
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
@@ -106,13 +108,11 @@ jobs:
           context: apps/strait
           file: apps/strait/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=${{ env.REGISTRY }}/strait-dev/strait,push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           sbom: true
           provenance: mode=max
-          cache-from: type=gha,scope=strait-api
-          cache-to: type=gha,mode=max,scope=strait-api
+          no-cache: true
           build-args: |
             VERSION=${{ github.ref_name }}
             COMMIT=${{ github.sha }}
@@ -192,15 +192,35 @@ jobs:
       # image signatures, not attestation predicates, so the recursive
       # cosign verify above is the full gate we need.
 
+      - name: Tag the scanned and signed image
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          IMAGE: ${{ env.REGISTRY }}/strait-dev/strait
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          args=()
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            args+=(--tag "$tag")
+          done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+
+      # Each tag must name the digest the signature is on.
       - name: Verify pushed tags are pullable from GHCR
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
           while IFS= read -r tag; do
             [ -z "$tag" ] && continue
             echo "Verifying $tag..."
-            docker buildx imagetools inspect "$tag" > /dev/null
+            got="$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')"
+            if [[ "$got" != "$DIGEST" ]]; then
+              echo "::error::$tag is $got, not the signed $DIGEST"
+              exit 1
+            fi
           done <<< "$TAGS"
 
   strait-app:
@@ -247,6 +267,8 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=latest
 
+      # Pushed by digest and built without a cache: no tag points at the image
+      # until it is scanned and signed, and nothing but the tagged files is in it.
       - name: Build and push (multi-arch)
         id: build
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
@@ -257,13 +279,11 @@ jobs:
           context: .
           file: apps/app/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=${{ env.REGISTRY }}/strait-dev/strait-app,push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           sbom: true
           provenance: mode=max
-          cache-from: type=gha,scope=strait-app
-          cache-to: type=gha,mode=max,scope=strait-app
+          no-cache: true
           build-args: |
             VERSION=${{ github.ref_name }}
             COMMIT=${{ github.sha }}
@@ -319,15 +339,35 @@ jobs:
             --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
             "${REGISTRY}/strait-dev/strait-app@${DIGEST}"
 
+      - name: Tag the scanned and signed image
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          IMAGE: ${{ env.REGISTRY }}/strait-dev/strait-app
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          args=()
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            args+=(--tag "$tag")
+          done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
+
+      # Each tag must name the digest the signature is on.
       - name: Verify pushed tags are pullable from GHCR
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
           while IFS= read -r tag; do
             [ -z "$tag" ] && continue
             echo "Verifying $tag..."
-            docker buildx imagetools inspect "$tag" > /dev/null
+            got="$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')"
+            if [[ "$got" != "$DIGEST" ]]; then
+              echo "::error::$tag is $got, not the signed $DIGEST"
+              exit 1
+            fi
           done <<< "$TAGS"
 
   release-gate:
