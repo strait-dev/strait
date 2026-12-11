@@ -129,14 +129,6 @@ func WithSentryRuntime(mode, region, version string) SchedulerOption {
 	}
 }
 
-// WithSentryCheckIns enables Sentry monitor check-ins for tracked scheduler components.
-func WithSentryCheckIns(enabled bool, monitorPrefix string) SchedulerOption {
-	return func(s *Scheduler) {
-		s.tracker.sentry.checkInsEnabled = enabled
-		s.tracker.sentry.checkInMonitorPrefix = monitorPrefix
-	}
-}
-
 // WithSchedulerMetrics attaches telemetry metrics to the reaper and the
 // schedule leader.
 func WithSchedulerMetrics(m *telemetry.Metrics) SchedulerOption {

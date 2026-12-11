@@ -280,25 +280,16 @@ func schedulerMonitorConfig(interval time.Duration) *sentry.MonitorConfig {
 	if interval <= 0 {
 		return nil
 	}
+	// Rounded up, so a positive interval is at least one minute.
 	minutes := int64(interval / time.Minute)
 	if interval%time.Minute != 0 {
 		minutes++
 	}
-	if minutes < 1 {
-		minutes = 1
-	}
 	return &sentry.MonitorConfig{
 		Schedule:      sentry.IntervalSchedule(minutes, sentry.MonitorScheduleUnitMinute),
-		CheckInMargin: maxInt64(1, minutes),
-		MaxRuntime:    maxInt64(1, minutes),
+		CheckInMargin: minutes,
+		MaxRuntime:    minutes,
 	}
-}
-
-func maxInt64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 func schedulerCheckInSlug(meta sentrySchedulerMetadata, component string) string {
@@ -372,22 +363,15 @@ func (t *componentTracker) track(ctx context.Context, wg *conc.WaitGroup, name s
 	})
 }
 
-// waitWithTimeout blocks until every tracked component finishes or the
-// single shared deadline elapses. Components still running past the
-// deadline are logged at Error and counted on
-// strait.scheduler.shutdown_timeouts_total. Returns the number of
-// components that timed out.
+// waitWithTimeout blocks until every tracked component finishes or the single
+// shared deadline elapses. Components still running past the deadline are logged
+// at Error and counted on strait.scheduler.shutdown_timeouts_total. It returns
+// how many there were.
 //
-// Waits run concurrently under one deadline: if N components each can
-// take up to `timeout` to drain, total wall-clock is ~timeout, not
-// N*timeout. This keeps scheduler shutdown within the configured shutdown
-// deadline even when several components are slow to unwind.
-//
-// Uses context.WithTimeout rather than a shared time.After channel
-// because a time.After value can only be consumed once: if any watcher
-// goroutine drains it first, the outer select can no longer observe
-// the deadline and blocks forever on finished. A Done() channel,
-// being close-based, is safely broadcast to every receiver.
+// One deadline covers every wait, so the total is about timeout however many
+// components are slow, which keeps the scheduler inside the shutdown deadline.
+// The deadline is a context because its Done channel stays closed: every wait
+// after it elapses returns at once.
 func (t *componentTracker) waitWithTimeout(parent context.Context, timeout time.Duration) int {
 	t.mu.Lock()
 	handles := make([]componentHandle, len(t.items))
@@ -407,53 +391,35 @@ func (t *componentTracker) waitWithTimeout(parent context.Context, timeout time.
 	}
 
 	ctx, cancel := context.WithTimeout(parent, timeout)
-	var waiterWG conc.WaitGroup
-	defer waiterWG.Wait()
 	defer cancel()
-
-	finished := make(chan int, len(handles))
-	for i, h := range handles {
-		waiterWG.Go(func() {
-			select {
-			case <-h.done:
-				finished <- i
-			case <-ctx.Done():
-				return
-			}
-		})
-	}
-
-	done := make(map[int]struct{}, len(handles))
-	for len(done) < len(handles) {
+	for _, h := range handles {
 		select {
-		case idx := <-finished:
-			done[idx] = struct{}{}
+		case <-h.done:
 		case <-ctx.Done():
-			// Deadline hit: log everything still unfinished and count.
-			timedOut := 0
-			for i, h := range handles {
-				if _, ok := done[i]; ok {
-					continue
-				}
-				timedOut++
-				slog.Error("scheduler component exceeded shutdown deadline",
-					"component", h.name,
-					"timeout", timeout,
-				)
-				if qm != nil && qm.SchedulerShutdownTimeouts != nil {
-					// Use parent rather than ctx because ctx is already
-					// cancelled by the timeout; the metric SDK may still
-					// propagate the attributes but downstream exporters
-					// often honour ctx.Err() and drop cancelled records.
-					qm.SchedulerShutdownTimeouts.Add(parent, 1, metric.WithAttributes(
-						attribute.String("component", h.name),
-					))
-				}
-			}
-			return timedOut
 		}
 	}
-	return 0
+
+	timedOut := 0
+	for _, h := range handles {
+		select {
+		case <-h.done:
+			continue
+		default:
+		}
+		timedOut++
+		slog.Error("scheduler component exceeded shutdown deadline",
+			"component", h.name,
+			"timeout", timeout,
+		)
+		if qm != nil && qm.SchedulerShutdownTimeouts != nil {
+			// parent, not ctx: ctx is already over, and an exporter may drop
+			// what is recorded on a cancelled context.
+			qm.SchedulerShutdownTimeouts.Add(parent, 1, metric.WithAttributes(
+				attribute.String("component", h.name),
+			))
+		}
+	}
+	return timedOut
 }
 
 func defaultComponentShutdownTimeout() time.Duration {
