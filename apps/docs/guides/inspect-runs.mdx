@@ -62,7 +62,7 @@ curl -sS "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/events" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-Use events to answer when the run was claimed, when an attempt started, what the job handler reported, and why a terminal state was reached.
+Use events to answer what the job handler reported, why an attempt was retried, and why a terminal state was reached. The run's `started_at` says when it started; a run in [debug mode](/concepts/debug-bundles) also has an event for the start of each attempt.
 
 Expected result: events show the timeline of the run.
 

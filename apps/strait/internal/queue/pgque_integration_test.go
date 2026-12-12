@@ -79,6 +79,41 @@ func TestPgQue_ConstructsQueue(t *testing.T) {
 		mustPgQueQueue(t))
 }
 
+// A claim says on the timeline that it happened only when the run is in debug mode; the attempt it
+// opens says so for every run.
+func TestPgQueClaimWritesItsTimelineEventInDebugModeOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		debug  bool
+		events int
+	}{
+		{name: "RUNS-412 a claim writes no timeline row", events: 0},
+		{name: "RUNS-412 a claim of a run in debug mode writes its event", debug: true, events: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			mustClean(t, ctx)
+			job := mustCreateJob(t, ctx, mustStore(t), testutil.ID("project-claim-timeline"))
+			q := mustPgQueQueue(t)
+			run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID, DebugMode: tc.debug}
+			require.NoError(t, q.Enqueue(ctx, run))
+			require.NoError(t, q.ForceTick(ctx, "http"))
+
+			claimed, err := q.DequeueN(ctx, 1)
+			require.NoError(t, err)
+			require.Len(t, claimed, 1)
+
+			assertCurrentGenerationActiveClaim(t, ctx, run.ID)
+			assert.Equal(t, tc.events, pgQueMoveEvents(t, ctx, []string{run.ID}, domain.RunStateQueued, domain.RunStateRunning))
+			var counts int
+			require.NoError(t, testDB.Pool.QueryRow(ctx,
+				`SELECT count(*) FROM run_timeline_counts WHERE run_id = $1`, run.ID).Scan(&counts))
+			assert.Equal(t, tc.events, counts)
+		})
+	}
+}
+
 func TestPgQue_EnqueueInTxRollbackLeavesNoClaimableEvent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

@@ -21,15 +21,19 @@ import (
 // age of its heartbeat alone.
 const RunNoLease = "NULL::interval"
 
-// A move counts against the run's timeline cap: the first 10,000 events are kept, the next one is
-// replaced by a single timeline_truncated row and later ones are only counted. A cancel keeps why
-// it happened on its event.
-// The level of a state change follows its outcome, so a log drain that filters
-// out info still receives the runs that did not succeed.
-const runTimelineEffect = `
+// runTimelineEffect writes the timeline event of each move that which, a condition on the moved run
+// m, selects. A move counts against the run's timeline cap: the first 10,000 events are kept, the
+// next one is replaced by a single timeline_truncated row and later ones are only counted. The move
+// that ends a run is always kept and not counted, because a run ends once: a run that goes around,
+// through retries, waits or a replay, is counted on its way back. A cancel keeps why it happened on
+// its event. The level of a state change follows its outcome, so a log drain that filters out info
+// still receives the runs that did not succeed.
+func runTimelineEffect(which string) string {
+	return `
 run_counted AS (
 	INSERT INTO run_timeline_counts AS c (run_id, events)
-	SELECT m.id, 1 FROM changed m WHERE m.from_state IS DISTINCT FROM m.state
+	SELECT m.id, 1 FROM changed m
+	WHERE m.from_state IS DISTINCT FROM m.state AND m.state IN ` + runUnfinishedStates + ` AND ` + which + `
 	ON CONFLICT (run_id) DO UPDATE SET
 		events = LEAST(c.events + 1, 10001),
 		dropped = c.dropped + (c.events >= 10000)::int
@@ -38,13 +42,13 @@ run_counted AS (
 run_timeline AS (
 	INSERT INTO run_events (run_id, type, level, message, data)
 	SELECT m.id,
-	       CASE WHEN n.events <= 10000 THEN 'state_changed' ELSE 'timeline_truncated' END,
+	       CASE WHEN n.events > 10000 THEN 'timeline_truncated' ELSE 'state_changed' END,
 	       CASE WHEN n.events > 10000 THEN 'info'
 	            WHEN m.state IN ('failed', 'timed_out', 'dead_letter') THEN 'error'
 	            WHEN m.state = 'canceled' THEN 'warn'
 	            ELSE 'info' END,
-	       CASE WHEN n.events <= 10000 THEN 'run moved to ' || m.state
-	            ELSE 'timeline is full; later events are dropped' END,
+	       CASE WHEN n.events > 10000 THEN 'timeline is full; later events are dropped'
+	            ELSE 'run moved to ' || m.state END,
 	       jsonb_build_object('from', m.from_state, 'to', m.state, 'attempt', m.attempt,
 	                          'failure_reason', m.failure_reason)
 	       || CASE WHEN m.next_retry_at IS NULL THEN '{}'::jsonb
@@ -52,9 +56,11 @@ run_timeline AS (
 	       || CASE WHEN m.state = 'canceled' AND m.error IS NOT NULL
 	               THEN jsonb_build_object('reason', m.error) ELSE '{}'::jsonb END
 	FROM changed m
-	JOIN run_counted n ON n.run_id = m.id
-	WHERE n.events <= 10000 OR n.dropped = 1
+	LEFT JOIN run_counted n ON n.run_id = m.id
+	WHERE m.from_state IS DISTINCT FROM m.state AND ` + which + `
+	  AND (n.run_id IS NULL OR n.events <= 10000 OR n.dropped = 1)
 )`
+}
 
 // Outbox rows hold ids, states and times only: inputs, outputs, errors, tags and metadata stay on
 // the run. The insert has no RETURNING and no conflict target, which row level security on the
@@ -251,7 +257,7 @@ func RunMoveEffects(lease string) string { return runMoveEffects(lease, true) }
 func runMoveEffects(lease string, intoRunning bool) string {
 	effects := []string{
 		runChildEndEffect,
-		runTimelineEffect,
+		runTimelineEffect("true"),
 		runMovedOutboxEffect,
 		runSlotReleaseEffect,
 	}
@@ -272,10 +278,13 @@ func runMoveEffects(lease string, intoRunning bool) string {
 // the CTE wrote a row. The effects a move into running cannot trigger are left out: it ends no
 // child, releases no slot, closes no attempt or event wait, chains and times nothing, because
 // each of those is guarded by a state the run has just left or has not reached.
+//
+// The timeline of a run says when it was claimed only in debug mode. The attempt the claim opens
+// says the same of every run, and the event cost each claim two more rows.
 func RunClaimEffects(lease string) string {
 	return "," + strings.Join([]string{
 		"changed AS NOT MATERIALIZED (SELECT * FROM moved)",
-		runTimelineEffect,
+		runTimelineEffect("m.debug_mode"),
 		runMovedOutboxEffect,
 		runSlotTakeEffect,
 		runAttemptOpenEffect(lease, "now()"),

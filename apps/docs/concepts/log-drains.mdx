@@ -148,7 +148,7 @@ The event carries no project, job, or attempt field. Look the run up by `run_id`
 
 ### State moves
 
-A drain also receives the entry Strait writes to a run's timeline each time the run changes state, along with what the run logged. These entries have `type` `state_changed`, a message such as `run moved to completed`, and `data` with `from`, `to`, and `attempt`. To keep only what your code logged, drop entries of that type at your endpoint.
+A drain also receives the entry Strait writes to a run's timeline each time the run changes state, along with what the run logged. The start of an attempt has an entry only when the run is in debug mode. These entries have `type` `state_changed`, a message such as `run moved to completed`, and `data` with `from`, `to`, and `attempt`. To keep only what your code logged, drop entries of that type at your endpoint.
 
 | The run moved to | Level of the entry |
 | :--- | :--- |

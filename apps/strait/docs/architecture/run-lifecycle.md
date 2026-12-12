@@ -66,8 +66,8 @@ A run is one row in `runs`, and `runs.state` is its state.
 | `run_attempts` | One row per attempt: the claim generation that opened it, its last heartbeat, the length of its lease, and its outcome. |
 | `run_slots` | One row per `running` run. Concurrency limits count these rows. |
 | `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
-| `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. |
-| `run_timeline_counts` | How many events the timeline has been given and how many it dropped. |
+| `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. A claim writes its event only for a run in debug mode: `run_attempts` holds when each attempt started. |
+| `run_timeline_counts` | How many events count against the timeline's cap and how many it dropped. Claims outside debug mode and the move that ends a run are not counted. |
 | `run_chains` | One row per run that ended with a job or workflow to chain to and whose chain has not started yet (see [Job chaining](#job-chaining)). |
 | `run_child_waits` | For a run that started others: how many it has spawned or continued into, how many of its waits for children are open, and the claim generation they belong to. |
 
@@ -89,7 +89,8 @@ every 5 seconds, `store.ListHeldRuns`). An event wait that expires is marked `ti
 transaction that ends the run it holds (the timer leader, `TimerDriver.timeOutWaits`), so a crash
 leaves both, with their timer, for the next leader. Every transaction that writes both a run and one of its waits locks the run's row
 first. A move that changes nothing returns a conflict. A run keeps its first 10,000 timeline events; one
-`timeline_truncated` event follows them and later ones are only counted.
+`timeline_truncated` event follows them and later ones are only counted, except the move that ends the
+run, which is always written.
 
 Many runs can move in one statement (`store.MoveRuns`). Each keeps its own conditions, so a run
 that moved on fails alone and the others move. The executor writes the runs that finish at about
@@ -144,15 +145,15 @@ transactions, rows and WAL bytes per run). The row counts are inserts plus updat
 | Trigger | One statement inserts the `queued` run with its `run.created` outbox event (`runInsertEffects`); the queue's ready event is written by the trigger gate in `internal/queue` | `runs` 1, `event_outbox` 1, ready event 1 | The run, its announcement and its queue entry are written together or not at all. | Done for the run. The gate is the trigger transaction work. |
 | Usage and cost | Usage counters and the cost ledger, in their own transactions | `usage_daily`, `usage_lease_stripes`, `billing_cost_events` about 1 each | Limits and cost reporting. | Owned by the cost work. |
 | Trigger | The audit entry of the trigger, appended by the API drainer in its own transaction | `record_entries` 1, `record_heads` 1 (updated), `record.appended` 0.6 (batched) | The Record chain is written outside the request, in batches. | Batched by the drainer and by the chain allocation work. |
-| Claim and start | One statement moves `queued` to `running` and opens the attempt, takes the slot, writes the timeline event and the count, and publishes `run.state_changed` | `runs` 1 (updated), `run_attempts` 1, `run_slots` 1, `run_events` 1, `run_timeline_counts` 1 (inserted), `event_outbox` 1 | A claim is the start: there is no separate start move. | Done. |
+| Claim and start | One statement moves `queued` to `running` and opens the attempt, takes the slot, and publishes `run.state_changed` | `runs` 1 (updated), `run_attempts` 1, `run_slots` 1, `event_outbox` 1 | A claim is the start: there is no separate start move. The timeline event is written only in debug mode. | Done. |
 | Queue | PgQue receive, acknowledge and tick transactions, shared by the batch they carry | about 4 transactions per run, no run row | The queue is its own log. | Not here. |
-| Complete | The executor's batch statement moves `running` to `completed` and closes the attempt, frees the slot, writes the timeline event and the count, and publishes `run.state_changed` | `runs` 1 (updated), `run_attempts` 1 (updated, HOT), `run_slots` 1 (deleted), `run_events` 1, `run_timeline_counts` 1 (updated, HOT), `event_outbox` 1 | Runs that finish together share one statement. | Done. |
+| Complete | The executor's batch statement moves `running` to `completed` and closes the attempt, frees the slot, writes the timeline event, and publishes `run.state_changed` | `runs` 1 (updated), `run_attempts` 1 (updated, HOT), `run_slots` 1 (deleted), `run_events` 1, `event_outbox` 1 | Runs that finish together share one statement. | Done. |
 | Relay | One pass reads the batch and writes its sink rows, the run's audit entries in one append (which writes no `record.appended` event of its own), `run_stats`, and one mark of every event | `event_outbox` 1 update per event, `record_entries` 2, `record_heads` 1, `run_stats` 1 (HOT) | Every event is written once and marked once. | A pass after a burst that read less than a batch is not repeated. |
 
 One run costs three outbox events of its own (`run.created` and two `run.state_changed`), plus a share
 of the `record.appended` events that carry the API's audit entries to a log drain. The relay's own
 entries do not write one. A run update is a claim and a completion: a start is never a third write.
-The `run_timeline_counts` row is the one table here that the moves could drop. It keeps the cap of 10,000
+A run that logs nothing and is tried once has no `run_timeline_counts` row. The row keeps the cap of 10,000
 events exact between moves and logged events (the logged ones lock the run and do not write it), and
 counting the moves on `runs` instead would make the check at the cap read two counters from different
 snapshots, so it is left as it is.

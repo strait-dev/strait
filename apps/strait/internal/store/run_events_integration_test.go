@@ -56,6 +56,23 @@ func TestRunTimelineCap(t *testing.T) {
 		assert.Equal(t, 3, timelineDropped(t, ctx, run.ID), "the truncation row stands for the first of them")
 	})
 
+	t.Run("RUNS-413 the move that ends a run is kept past the cap and not counted", func(t *testing.T) {
+		mustClean(t, ctx)
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-413"))
+		run := mustCreateRun(t, ctx, q, job)
+		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+		seedTimelineCount(t, ctx, run.ID, 10000)
+		require.NoError(t, q.InsertEvent(ctx, logEvents(run.ID, 1)[0]))
+		require.Equal(t, 1, timelineDropped(t, ctx, run.ID))
+
+		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateDeadLetter,
+			map[string]any{"failure_reason": domain.FailureReasonJobError}))
+
+		assert.Equal(t, []string{"run moved to running", "timeline is full; later events are dropped",
+			"run moved to dead_letter"}, runTimelineMessages(t, ctx, run.ID))
+		assert.Equal(t, 1, timelineDropped(t, ctx, run.ID))
+	})
+
 	running := func(t *testing.T, name string) *domain.JobRun {
 		t.Helper()
 		mustClean(t, ctx)

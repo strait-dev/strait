@@ -136,7 +136,7 @@ See [Real-Time Streaming](/concepts/real-time) for browser authentication and ev
 
 ## Run Timeline
 
-Every state change, log entry, and progress report of a run is an event on its timeline. A timeline keeps 10,000 events. The next one is replaced by a single `timeline_truncated` event, and later events are not stored. Live subscribers still receive logged events past that point, and the run itself is not affected.
+Every state change, log entry, and progress report of a run is an event on its timeline. The start of an attempt is on the timeline only when the run is in [debug mode](/concepts/debug-bundles); the run's `started_at` says when it started for every run. A timeline keeps 10,000 events. The next one is replaced by a single `timeline_truncated` event, and later events are not stored, except the one that ends the run. Live subscribers still receive logged events past that point, and the run itself is not affected.
 
 A job that logs often can send up to 500 entries in one request with its run token. The entries keep the order they have in the request.
 

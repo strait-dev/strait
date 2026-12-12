@@ -441,6 +441,7 @@ func finishedRunWithRows(t *testing.T, ctx context.Context, q *store.Queries, jo
 	sweepExec(t, ctx, `INSERT INTO run_slots (run_id, project_id, definition_id, queue_name)
 		SELECT id, project_id, definition_id, 'default' FROM runs WHERE id = $1 ON CONFLICT DO NOTHING`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_events (run_id, type) VALUES ($1, 'log')`, run.ID)
+	sweepExec(t, ctx, `INSERT INTO run_timeline_counts (run_id, events) VALUES ($1, 1)`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_checkpoints (run_id, sequence, state) VALUES ($1, 1, '{}')`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_child_waits (run_id) VALUES ($1)`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_chains (run_id, project_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, run.ID, job.ProjectID)
