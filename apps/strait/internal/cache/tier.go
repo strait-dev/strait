@@ -210,14 +210,10 @@ func (t *Tier[K, V]) GetConsistent(
 		}
 	}
 	flight := tierSingleflightKey(t.name, key, minVersion, false) + "\x00" + strconv.FormatUint(t.flushes.Load(), 10)
-	entry, err, _ := t.loadGroup.Do(flight, func() (any, error) {
+	entry, err := LoadOnce(ctx, &t.loadGroup, flight, func(ctx context.Context) (cacheEntry[V], error) {
 		return t.loadThroughL2(ctx, key, minVersion, loader)
 	})
-	if err != nil {
-		var zero V
-		return zero, err
-	}
-	return t.valueFromEntry(entry.(cacheEntry[V]), nil) //nolint:forcetypeassert // the flight only returns cacheEntry[V]
+	return t.valueFromEntry(entry, err)
 }
 
 func (t *Tier[K, V]) Set(ctx context.Context, key K, value V, version int64) error {

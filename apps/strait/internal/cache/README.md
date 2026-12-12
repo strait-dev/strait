@@ -17,6 +17,7 @@ each process, an optional shared L2 in Redis, and a bus that tells other nodes w
 - `Registry`: maps a bus namespace to a `NamespaceHandler`. `Handle` applies one message;
   `FlushLocal` flushes every handler.
 - `Bus`: `PublishInvalidate`, `PublishUpdate`, and `Run`, which blocks until its context ends.
+- `LoadOnce`: one load for the callers that ask for a key while it runs, for caches outside a `Tier`.
 - `ErrCacheMiss`, `ErrStaleVersion`.
 
 A handler registered with a `Registry` must flush everything it holds when `FlushLocal` runs.
@@ -72,6 +73,8 @@ No tables. Redis keys under the namespace of each L2, and one pub/sub channel,
   A namespace it was not given a TTL for is skipped.
 - The API key and permission tiers of `api` turn the L1 off when there is an L2, so a revocation
   there does not depend on the bus.
+- A shared load runs on the context of the caller that started it. `LoadOnce` starts it again for
+  the others when that caller gives up, so a canceled request fails only itself.
 - A queued read bypasses the singleflight of `GetConsistentVersioned`: sharing a read made before a
   caller started could hand it an entry older than a revocation it already saw.
 - `strait_cachebus_flushes_total` counts flushes by reason.

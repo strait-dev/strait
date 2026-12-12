@@ -32,6 +32,9 @@ type CacheBackend interface {
 // recorded usage dies before it updates the cache.
 const DefaultCountTTL = 30 * time.Second
 
+// countLoadTimeout bounds one shared load, which does not end with its first caller.
+const countLoadTimeout = 5 * time.Second
+
 // Counts caches per-window usage counts for the cheap pre-check and for the usage headers.
 // It never decides a limit: admission always reads Postgres under a lock. It has three
 // guards: one load per key for many callers (singleflight), a short TTL, and a generation
@@ -68,6 +71,9 @@ func (c *Counts) Used(ctx context.Context, projectID string, meter Meter, w Wind
 	}
 
 	res, err, _ := c.group.Do(key, func() (any, error) {
+		// Other callers wait for this load, so the first one giving up must not end it.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), countLoadTimeout)
+		defer cancel()
 		gen := c.generation(projectID)
 		v, err := load(ctx)
 		if err != nil {

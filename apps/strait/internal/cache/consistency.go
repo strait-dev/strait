@@ -38,19 +38,18 @@ func (t *Tier[K, V]) GetConsistentVersioned(
 	}
 
 	flight := tierSingleflightKey(t.name, key, minVersion, true) + "\x00" + strconv.FormatUint(t.flushes.Load(), 10)
-	entry, err, _ := t.loadGroup.Do(flight, func() (any, error) {
+	entry, err := LoadOnce(ctx, &t.loadGroup, flight, func(ctx context.Context) (cacheEntry[V], error) {
 		return t.loadVersionedThroughL2(ctx, key, minVersion, loader)
 	})
 	if err != nil {
 		var zero Versioned[V]
 		return zero, err
 	}
-	cacheEntry := entry.(cacheEntry[V]) //nolint:forcetypeassert // the flight only returns cacheEntry[V]
-	if cacheEntry.Negative {
+	if entry.Negative {
 		var zero V
-		return Versioned[V]{Value: zero, Version: cacheEntry.Version}, nil
+		return Versioned[V]{Value: zero, Version: entry.Version}, nil
 	}
-	return Versioned[V]{Value: t.clone(cacheEntry.Value), Version: cacheEntry.Version}, nil
+	return Versioned[V]{Value: t.clone(entry.Value), Version: entry.Version}, nil
 }
 
 func (t *Tier[K, V]) WriteThrough(
