@@ -1,8 +1,12 @@
 package grpc
 
 import (
+	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -78,4 +82,41 @@ func TestResultChannelRegistryAbortWorker(t *testing.T) {
 		_, ok = r.TryRegister("run-1", "proj-1", "worker-3", "assign-3", 3)
 		assert.True(t, ok)
 	})
+}
+
+// A result is written to the database under the lock of its run. Runs that shared
+// a lock waited for each other's write, for as long as that took.
+func TestResultHandoffHoldsNoOtherRun_WRK214(t *testing.T) {
+	t.Parallel()
+	const others = 1000
+	r := NewResultChannelRegistry()
+	_, ok := r.TryRegister("run-held", "proj-1", "worker-1", "assign-held", 1)
+	require.True(t, ok)
+	writing, finish := make(chan struct{}), make(chan struct{})
+	var wg conc.WaitGroup
+	wg.Go(func() {
+		sent, err := r.SendAfterHandoff("run-held", "proj-1", "worker-1",
+			&workerv1.TaskResult{RunId: "run-held", AssignmentId: "assign-held", Attempt: 1}, func() (bool, error) {
+				close(writing)
+				<-finish
+				return true, nil
+			})
+		assert.True(t, sent && err == nil, "the result was not delivered: %v", err)
+	})
+	<-writing
+
+	var registered atomic.Int64
+	for i := range others {
+		wg.Go(func() {
+			id := strconv.Itoa(i)
+			if _, ok := r.TryRegister("run-"+id, "proj-1", "worker-2", "assign-"+id, 1); ok {
+				registered.Add(1)
+			}
+		})
+	}
+	assert.Eventually(t, func() bool { return registered.Load() == others }, time.Second, time.Millisecond)
+	t.Logf("%d of %d dispatches registered during the write", registered.Load(), others)
+	close(finish)
+	wg.Wait()
+	assert.Empty(t, r.runLocks, "a lock is dropped with its last holder")
 }

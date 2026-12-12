@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"log/slog"
 	"math"
 	"strconv"
@@ -76,7 +75,16 @@ type ResultChannelRegistry struct {
 	// byWorker indexes the waiting runs by project and worker, so a disconnect
 	// does not scan every run in flight.
 	byWorker map[string]map[string]struct{}
-	runLocks [256]sync.Mutex
+	// runLocks holds the lock of each run that has a holder or a waiter. A result is
+	// written to the database under it, so no two runs share one.
+	runLocks map[string]*resultRunLock
+}
+
+// resultRunLock is the lock of one run. users counts its holder and its waiters.
+type resultRunLock struct {
+	sync.Mutex
+
+	users int
 }
 
 type resultChannelEntry struct {
@@ -98,6 +106,7 @@ var ErrWorkerTaskRequeued = errors.New("worker disconnected and its task was req
 func NewResultChannelRegistry() *ResultChannelRegistry {
 	return &ResultChannelRegistry{
 		channels: make(map[string]resultChannelEntry),
+		runLocks: make(map[string]*resultRunLock),
 		byWorker: make(map[string]map[string]struct{}),
 	}
 }
@@ -130,9 +139,7 @@ func (d *WorkerDispatcher) WithSecretDecryptor(dec SecretDecryptor) *WorkerDispa
 // dispatcher.
 func (r *ResultChannelRegistry) TryRegister(runID, projectID, workerID, assignmentID string, attempt int) (chan *workerv1.TaskResult, bool) {
 	ch := make(chan *workerv1.TaskResult, 1)
-	lock := r.lockForRun(runID)
-	lock.Lock()
-	defer lock.Unlock()
+	defer r.lockRun(runID)()
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -158,9 +165,7 @@ func (r *ResultChannelRegistry) TryRegister(runID, projectID, workerID, assignme
 // to the given assignment. A dispatcher whose wait was aborted by a disconnect
 // must not remove the channel of the dispatch that replaced it.
 func (r *ResultChannelRegistry) DeregisterAssignment(runID, assignmentID string) {
-	lock := r.lockForRun(runID)
-	lock.Lock()
-	defer lock.Unlock()
+	defer r.lockRun(runID)()
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -183,15 +188,14 @@ func (r *ResultChannelRegistry) AbortWorker(projectID, workerID string) []string
 	r.mu.Unlock()
 
 	for _, runID := range runIDs {
-		lock := r.lockForRun(runID)
-		lock.Lock()
+		unlock := r.lockRun(runID)
 		r.mu.Lock()
 		if entry, ok := r.channels[runID]; ok && entry.workerID == workerID && entry.projectID == projectID {
 			r.removeLocked(runID)
 			close(entry.ch)
 		}
 		r.mu.Unlock()
-		lock.Unlock()
+		unlock()
 	}
 	return runIDs
 }
@@ -207,9 +211,7 @@ func (r *ResultChannelRegistry) SendAfterHandoff(
 	result *workerv1.TaskResult,
 	handoff func() (bool, error),
 ) (bool, error) {
-	lock := r.lockForRun(runID)
-	lock.Lock()
-	defer lock.Unlock()
+	defer r.lockRun(runID)()
 
 	r.mu.Lock()
 	entry, ok := r.channels[runID]
@@ -248,10 +250,27 @@ func (r *ResultChannelRegistry) removeLocked(runID string) {
 	}
 }
 
-func (r *ResultChannelRegistry) lockForRun(runID string) *sync.Mutex {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(runID))
-	return &r.runLocks[h.Sum32()%uint32(len(r.runLocks))]
+// lockRun takes the lock of a run and returns what releases it.
+func (r *ResultChannelRegistry) lockRun(runID string) (unlock func()) {
+	r.mu.Lock()
+	lock := r.runLocks[runID]
+	if lock == nil {
+		lock = &resultRunLock{}
+		r.runLocks[runID] = lock
+	}
+	lock.users++
+	r.mu.Unlock()
+
+	lock.Lock()
+	return func() {
+		lock.Unlock()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		lock.users--
+		if lock.users == 0 {
+			delete(r.runLocks, runID)
+		}
+	}
 }
 
 func (e resultChannelEntry) matches(projectID, workerID string, result *workerv1.TaskResult) bool {
