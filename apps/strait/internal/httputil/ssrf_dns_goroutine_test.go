@@ -136,9 +136,16 @@ func TestAGuardedLookupReturnsWhatLookupHostDoes(t *testing.T) {
 		require.NoError(t, err, host)
 		got, err := lookupHostContext(t.Context(), host)
 		require.NoError(t, err, host)
-		require.Len(t, got, len(want), host)
-		for i := range want {
-			assert.True(t, net.ParseIP(want[i]).Equal(net.ParseIP(got[i])), "%s: %s and %s", host, want[i], got[i])
-		}
+		// In any order: the guard judges all of them, and the system decides which comes first.
+		assert.ElementsMatch(t, parsedIPs(want), parsedIPs(got), host)
 	}
+}
+
+// parsedIPs writes every address one way, so that two spellings of it are equal.
+func parsedIPs(addrs []string) []string {
+	out := make([]string, 0, len(addrs))
+	for _, addr := range addrs {
+		out = append(out, net.ParseIP(addr).String())
+	}
+	return out
 }
