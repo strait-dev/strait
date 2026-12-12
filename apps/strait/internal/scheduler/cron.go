@@ -102,6 +102,9 @@ type CronScheduler struct {
 	batchSize int
 	// fireWorkers is how many fire transactions run at once; zero means one.
 	fireWorkers int
+	// fireSlots holds one token for each fire transaction or workflow start that
+	// runs, so that both together stay inside fireWorkers.
+	fireSlots chan struct{}
 }
 
 // NewCronScheduler creates a new cron-based job and workflow scheduler.
@@ -111,6 +114,7 @@ func NewCronScheduler(s CronStore, q CronQueue, workflowTrigger WorkflowTrigger)
 		queue:           q,
 		workflowTrigger: workflowTrigger,
 		now:             time.Now,
+		fireSlots:       make(chan struct{}, 1),
 	}
 }
 
@@ -123,9 +127,10 @@ func (cs *CronScheduler) WithAdvisoryLocker(locker AdvisoryLocker) *CronSchedule
 
 // WithFireWorkers sets how many fire transactions the leader runs at once. Each
 // worker owns the projects of one shard, so two workers never fire for the same
-// project.
+// project. A workflow start counts as a fire transaction.
 func (cs *CronScheduler) WithFireWorkers(n int) *CronScheduler {
 	cs.fireWorkers = n
+	cs.fireSlots = make(chan struct{}, cs.workers())
 	return cs
 }
 

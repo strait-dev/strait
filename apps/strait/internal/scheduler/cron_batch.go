@@ -30,8 +30,6 @@ import (
 const (
 	// cronBatchSize is how many due schedules one transaction takes.
 	cronBatchSize = 200
-	// cronWorkflowParallelism bounds the workflow runs started at once.
-	cronWorkflowParallelism = 8
 )
 
 // cronLeaderScope is what the leader reads under: it fires the schedules of
@@ -121,6 +119,17 @@ func (cs *CronScheduler) workers() int {
 	return max(cs.fireWorkers, 1)
 }
 
+// takeFireSlot waits for one of the connections the fire workers may hold. The
+// caller gives it back, and holds no other while it waits.
+func (cs *CronScheduler) takeFireSlot(ctx context.Context) (release func(), err error) {
+	select {
+	case cs.fireSlots <- struct{}{}:
+		return func() { <-cs.fireSlots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // FireDue takes one batch of due schedules and fires them. It returns how many
 // it took.
 func (cs *CronScheduler) FireDue(ctx context.Context) (int, error) {
@@ -182,6 +191,11 @@ func (cs *CronScheduler) runFireTx(
 	ctx context.Context,
 	take func(context.Context) (store.DueSchedules, error),
 ) (batch cronBatch, err error) {
+	release, err := cs.takeFireSlot(ctx)
+	if err != nil {
+		return batch, err
+	}
+	defer release()
 	err = cs.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
 		due, err := take(txCtx)
 		if err != nil {
@@ -314,12 +328,16 @@ func (cs *CronScheduler) fireWorkflows(ctx context.Context, batch cronBatch) {
 	if len(batch.workflows) == 0 {
 		return
 	}
-	workers := pool.NewWithResults[store.ScheduleMove]().WithMaxGoroutines(cronWorkflowParallelism)
+	workers := pool.NewWithResults[store.ScheduleMove]().WithMaxGoroutines(cs.workers())
 	for i := range batch.workflows {
 		scheduled := &batch.workflows[i]
 		workers.Go(func() store.ScheduleMove {
-			if cs.startCronWorkflowRun(ctx, scheduled.workflow, scheduled.fire, batch.now) {
-				return advancedSchedule(scheduled.schedule, scheduled.next)
+			release, err := cs.takeFireSlot(ctx)
+			if err == nil {
+				defer release()
+				if cs.startCronWorkflowRun(ctx, scheduled.workflow, scheduled.fire, batch.now) {
+					return advancedSchedule(scheduled.schedule, scheduled.next)
+				}
 			}
 			cronMetrics.deferred.Add(ctx, 1)
 			return deferredSchedule(scheduled.schedule, batch.now, scheduled.next)

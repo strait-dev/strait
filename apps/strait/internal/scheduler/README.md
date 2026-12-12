@@ -68,7 +68,9 @@ tables to decide moves.
    time, claims each fire's idempotency key, admits against the project run quota, and writes the
    job runs. `CRON_FIRE_WORKERS` workers each own a shard of projects so two never contend for one
    project's admission lock ([specs/cron-shards](../../specs/cron-shards/README.md),
-   [specs/schedules](../../specs/schedules/README.md)). A leader holds the lock for one 30 s term
+   [specs/schedules](../../specs/schedules/README.md)). Workflow schedules start their runs after the
+   batch commits; the starts and the fire transactions of all workers share `CRON_FIRE_WORKERS` slots, so
+   cron never holds more background connections than that. A leader holds the lock for one 30 s term
    and asks again.
 3. **Reaper** (`reaper.go`). Three jobs (`Reaper.Jobs`), each on one node at a time. `reaper`
    recovers runs: stale runs (heartbeat lost) are requeued with backoff or ended with failure reason
