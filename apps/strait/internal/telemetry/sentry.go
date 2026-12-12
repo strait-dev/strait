@@ -436,8 +436,7 @@ func isKnownNotFound(err error) bool {
 		errors.Is(err, store.ErrWorkflowRunNotFound) ||
 		errors.Is(err, store.ErrWorkflowStepRunNotFound) ||
 		errors.Is(err, store.ErrWorkerNotFound) ||
-		errors.Is(err, store.ErrWebhookSubscriptionNotFound) ||
-		errors.Is(err, store.ErrOutboxRowNotFound)
+		errors.Is(err, store.ErrWebhookSubscriptionNotFound)
 }
 
 func sanitizeSentryEvent(event *sentry.Event) {

@@ -104,7 +104,6 @@ func TestNewScenarioRegistry(t *testing.T) {
 	for _, want := range []string{
 		"backpressure_ceiling",
 		"circuit_breaker_chaos",
-		"outbox_burst",
 		"partition_cycle_matrix",
 	} {
 		assert.True(t, names[want])

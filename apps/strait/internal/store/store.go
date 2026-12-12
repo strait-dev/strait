@@ -47,8 +47,6 @@ var (
 	ErrStepNotWaiting                   = errors.New("workflow step is not waiting for an event")
 	ErrStepAwaitsApproval               = errors.New("workflow step is waiting for an approval")
 	ErrRunLocked                        = errors.New("run row locked by another transaction")
-	ErrOutboxRowNotFound                = errors.New("outbox row not found")
-	ErrOutboxRowConflict                = errors.New("outbox row conflict")
 	ErrWorkflowNotFound                 = errors.New("workflow not found")
 	ErrWorkflowStepNotFound             = errors.New("workflow step not found")
 	ErrWorkflowRunNotFound              = errors.New("workflow run not found")

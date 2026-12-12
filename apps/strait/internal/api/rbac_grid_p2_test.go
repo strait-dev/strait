@@ -28,7 +28,6 @@ var rbacGridWant = map[string][]string{
 		domain.ScopeSecretsRead, domain.ScopeStatsRead,
 		domain.ScopeProjectsRead, domain.ScopeProjectsWrite,
 		domain.ScopeDLQRead, domain.ScopeDLQReplay,
-		domain.ScopeOutboxRead, domain.ScopeOutboxRetry, domain.ScopeOutboxPurge,
 	},
 	"viewer": {
 		domain.ScopeJobsRead, domain.ScopeRunsRead, domain.ScopeWorkflowsRead, domain.ScopeStatsRead,

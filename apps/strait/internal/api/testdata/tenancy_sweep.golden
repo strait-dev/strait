@@ -65,8 +65,6 @@ GET /sdk/v1/runs/{runID}/memory/{key} | run token | 403 token does not match run
 GET /sdk/v1/runs/{runID}/payload | run token | 403 token does not match run ID
 GET /sdk/v1/runs/{runID}/state | run token | 403 token does not match run ID
 GET /sdk/v1/runs/{runID}/state/{key} | run token | 403 token does not match run ID
-GET /v1/admin/outbox/{outbox_id} | key | 404 outbox row not found
-GET /v1/admin/outbox/{outbox_id} | internal | 404 outbox row not found
 GET /v1/analytics/jobs/{jobID}/history | key | 200 []
 GET /v1/analytics/jobs/{jobID}/history | internal | 200 []
 GET /v1/analytics/workflows/{workflowID}/step-durations | key | 404 workflow not found
@@ -256,10 +254,6 @@ POST /v1/admin/dlq/{run_id}/replay | key | 404 run not found
 POST /v1/admin/dlq/{run_id}/replay | internal | 404 run not found
 POST /v1/admin/dlq/{run_id}/unmask | key | 404 run not found
 POST /v1/admin/dlq/{run_id}/unmask | internal | 404 run not found
-POST /v1/admin/outbox/{outbox_id}/purge | key | 404 outbox row not found
-POST /v1/admin/outbox/{outbox_id}/purge | internal | 404 outbox row not found
-POST /v1/admin/outbox/{outbox_id}/retry | key | 404 outbox row not found
-POST /v1/admin/outbox/{outbox_id}/retry | internal | 404 outbox row not found
 POST /v1/api-keys/{keyID}/rotate | key | 404 api key not found
 POST /v1/api-keys/{keyID}/rotate | internal | 404 api key not found
 POST /v1/audit/deadletter/{id}/replay | key | 403 admin access required

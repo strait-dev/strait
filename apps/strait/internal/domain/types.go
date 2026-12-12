@@ -179,7 +179,6 @@ var SystemRolePermissions = map[string][]string{
 		ScopeSecretsRead, ScopeStatsRead,
 		ScopeProjectsRead, ScopeProjectsWrite,
 		ScopeDLQRead, ScopeDLQReplay,
-		ScopeOutboxRead, ScopeOutboxRetry, ScopeOutboxPurge,
 	},
 	"viewer": {
 		ScopeJobsRead, ScopeRunsRead, ScopeWorkflowsRead, ScopeStatsRead,

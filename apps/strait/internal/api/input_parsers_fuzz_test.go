@@ -33,31 +33,3 @@ func FuzzTOOL105CanonicalUUID(f *testing.F) {
 		assert.Equal(t, canonical, again)
 	})
 }
-
-// FuzzTOOL106OutboxCursor: a cursor the outbox list accepts names a row that
-// its next page can be asked for again.
-func FuzzTOOL106OutboxCursor(f *testing.F) {
-	for _, seed := range []string{"2026-12-07T13:30:00.123456Z|0198f1a2", "|", "x|y", "2026-12-07T13:30:00Z|", "", " ", "0000-01-01T00:00:00+23:59|a|b"} {
-		f.Add(seed)
-	}
-	f.Fuzz(func(t *testing.T, cursor string) {
-		consumedAt, id, err := parseOutboxCursor(cursor)
-		if err != nil {
-			var invalid *paginationError
-			require.ErrorAs(t, err, &invalid)
-			return
-		}
-		if consumedAt == nil {
-			assert.Empty(t, id)
-			return
-		}
-		if year := consumedAt.UTC().Year(); year < 0 || year > 9999 {
-			return
-		}
-		againAt, againID, err := parseOutboxCursor(formatOutboxCursor(*consumedAt, id))
-		require.NoError(t, err)
-		require.NotNil(t, againAt)
-		assert.True(t, againAt.Equal(*consumedAt))
-		assert.Equal(t, id, againID)
-	})
-}

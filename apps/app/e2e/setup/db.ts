@@ -237,7 +237,6 @@ export async function ensureProjectRbacExists(
         "stats:read",
         "projects:read",
         "dlq:read",
-        "outbox:read",
       ],
     ]
   );

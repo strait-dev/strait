@@ -127,14 +127,14 @@ var isolationUnscoped = map[string]string{
 	"run_stats":               "phase 6",
 	"deployment_versions":     "phase 6",
 
-	// Written only by the statements that move a run, or by the outbox
-	// archiver, which works across projects. No query lists them for a caller.
+	// Written only by the statements that move a run, or by the enqueue outbox
+	// retention, which works across projects. No query lists them for a caller.
 	"run_attempts":           "run moves",
 	"run_slots":              "run moves",
 	"run_cost_owed":          "run moves and the cost sweep",
 	"run_parked":             "claims and releases",
 	"run_chains":             "chain relay",
-	"enqueue_outbox_history": "outbox archiver",
+	"enqueue_outbox_history": "outbox retention",
 
 	// Written for one project and read by the event relay, which works across
 	// projects under a system scope. No query lists them for a caller.
@@ -822,27 +822,14 @@ func isolationTriggerKey(t *testing.T, ctx context.Context, q *store.Queries, ow
 	}
 }
 
+// isolationEnqueueOutbox has no operation: no statement of the store reads or
+// writes the table for a caller. Its row still proves the policy.
 func isolationEnqueueOutbox(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
 	t.Helper()
 	job := mustCreateJob(t, ctx, q, owner.ProjectID())
 	id := newID()
-	writeQuarantinedOutboxRow(t, ctx, owner.ProjectID(), job.ID, id, time.Now(), "isolation")
-	return isolationRow{
-		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			_, err := q.GetQuarantinedOutbox(ctx, scope.ProjectID(), id)
-			return isolationSeen(err, store.ErrOutboxRowNotFound)
-		},
-		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			listed, err := q.ListQuarantinedOutbox(ctx, scope.ProjectID(), 10, nil, "")
-			return slices.ContainsFunc(listed, func(r store.QuarantinedOutboxRow) bool { return r.ID == id }), err
-		},
-		remove: func(ctx context.Context, scope store.ProjectScope) error {
-			_, err := q.PurgeQuarantinedOutbox(ctx, scope.ProjectID(), id)
-			return isolationRefused(err, store.ErrOutboxRowNotFound)
-		},
-		where: `id = $1`,
-		args:  []any{id},
-	}
+	writeConsumedOutboxRow(t, ctx, owner.ProjectID(), job.ID, id, time.Now(), "isolation")
+	return isolationRow{where: `id = $1`, args: []any{id}}
 }
 
 func isolationEventSource(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {

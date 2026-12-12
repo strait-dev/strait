@@ -29,8 +29,6 @@ type QueueMetrics struct {
 	PartitionDequeueLag           metric.Float64Histogram
 	ClaimToStart                  metric.Float64Histogram
 	CircuitStateTransitions       metric.Int64Counter
-	OutboxLag                     metric.Float64Histogram
-	OutboxQuarantinedTotal        metric.Int64Counter
 	BackpressureTokensAvailable   metric.Int64Gauge
 	EventChannelDropped           metric.Int64Counter
 	RetryAttempts                 metric.Float64Histogram
@@ -42,11 +40,6 @@ type QueueMetrics struct {
 	SchedulerComponentPanics      metric.Int64Counter
 	IndexDeadItems                metric.Int64Gauge
 	ClaimDuration                 metric.Float64Histogram
-	OutboxClaimDepth              metric.Int64Gauge
-	OutboxOldestReadyAge          metric.Float64Gauge
-	OutboxExpiredLeases           metric.Int64Gauge
-	OutboxClaimTableDeadTuples    metric.Int64Gauge
-	OutboxClaimTableLiveTuples    metric.Int64Gauge
 	PgQueBackgroundErrors         metric.Int64Counter
 	PgQueReturnedEvents           metric.Int64Counter
 	ParkedRunsTotal               metric.Int64Counter
@@ -196,23 +189,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("circuit state transitions counter: %w", err)
-	}
-	outboxLag, err := meter.Float64Histogram(
-		"strait_queue_outbox_lag_seconds",
-		metric.WithDescription("Age of an outbox row at the time the flusher promoted it"),
-		metric.WithUnit("s"),
-		metric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 5, 10, 30, 60, 300, 900),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("outbox lag histogram: %w", err)
-	}
-	outboxQuarantinedTotal, err := meter.Int64Counter(
-		"strait_queue_outbox_quarantined_total",
-		metric.WithDescription("Terminal outbox rows quarantined after enqueue promotion failed"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("outbox quarantined counter: %w", err)
 	}
 	backpressureTokens, err := meter.Int64Gauge(
 		"strait_queue_backpressure_tokens_available",
@@ -370,8 +346,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 		PartitionDequeueLag:         partitionDequeueLag,
 		ClaimToStart:                claimToStart,
 		CircuitStateTransitions:     circuitTransitions,
-		OutboxLag:                   outboxLag,
-		OutboxQuarantinedTotal:      outboxQuarantinedTotal,
 		BackpressureTokensAvailable: backpressureTokens,
 		EventChannelDropped:         eventChannelDropped,
 		RetryAttempts:               retryAttempts,
@@ -397,7 +371,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	return m, nil
 }
 
-//nolint:maintidx // one registration per instrument in a flat list
 func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	var err error
 	m.QueueDepthByStatus, err = meter.Int64Gauge(
@@ -431,42 +404,6 @@ func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	)
 	if err != nil {
 		return fmt.Errorf("claim duration histogram: %w", err)
-	}
-	m.OutboxClaimDepth, err = meter.Int64Gauge(
-		"strait_outbox_claim_depth",
-		metric.WithDescription("Outbox claim-log depth grouped by claim status"),
-	)
-	if err != nil {
-		return fmt.Errorf("outbox claim depth gauge: %w", err)
-	}
-	m.OutboxOldestReadyAge, err = meter.Float64Gauge(
-		"strait_outbox_oldest_ready_age_seconds",
-		metric.WithDescription("Age in seconds of the oldest ready outbox claim-log row"),
-		metric.WithUnit("s"),
-	)
-	if err != nil {
-		return fmt.Errorf("outbox oldest ready age gauge: %w", err)
-	}
-	m.OutboxExpiredLeases, err = meter.Int64Gauge(
-		"strait_outbox_expired_leases",
-		metric.WithDescription("Outbox claim-log leases past lease_expires_at"),
-	)
-	if err != nil {
-		return fmt.Errorf("outbox expired leases gauge: %w", err)
-	}
-	m.OutboxClaimTableDeadTuples, err = meter.Int64Gauge(
-		"strait_outbox_claim_table_dead_tuples",
-		metric.WithDescription("Dead tuple count in outbox_claims"),
-	)
-	if err != nil {
-		return fmt.Errorf("outbox claim table dead tuples gauge: %w", err)
-	}
-	m.OutboxClaimTableLiveTuples, err = meter.Int64Gauge(
-		"strait_outbox_claim_table_live_tuples",
-		metric.WithDescription("Live tuple count in outbox_claims"),
-	)
-	if err != nil {
-		return fmt.Errorf("outbox claim table live tuples gauge: %w", err)
 	}
 	return nil
 }

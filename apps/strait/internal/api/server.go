@@ -195,11 +195,10 @@ const (
 )
 
 type Server struct {
-	router           chi.Router
-	store            APIStore
-	outboxAdminStore outboxAdminStore
-	analyticsStore   AnalyticsStore
-	queue            queue.Queue
+	router         chi.Router
+	store          APIStore
+	analyticsStore AnalyticsStore
+	queue          queue.Queue
 	// enqueueAdmitter takes a project's enqueue token before the request
 	// transaction begins. Nil when the queue has no token bucket.
 	enqueueAdmitter enqueueAdmitter
@@ -403,7 +402,6 @@ func NewServer(deps ServerDeps) *Server {
 	srv := &Server{
 		streamsDone:        make(chan struct{}),
 		store:              deps.Store,
-		outboxAdminStore:   resolveOutboxAdminStore(deps.Store),
 		analyticsStore:     deps.AnalyticsStore,
 		logDrainAllow:      deps.LogDrainAllowlist,
 		queue:              deps.Queue,

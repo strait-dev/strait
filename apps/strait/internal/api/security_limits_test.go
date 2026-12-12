@@ -375,12 +375,6 @@ var secListLimitCaps = map[string]int64{
 	"GET /v1/runs/{runID}/resources": 1000,
 }
 
-// secListUnconfigured names list routes the sweep server answers with 503
-// because the service behind them is not wired into it.
-var secListUnconfigured = map[string]string{
-	"GET /v1/admin/outbox/": "the outbox reader is not part of the sweep server",
-}
-
 // TestSecurityListLimits asks every list route for far more rows than the
 // cap allows.
 //
@@ -405,9 +399,7 @@ func TestSecurityListLimits(t *testing.T) {
 			start := st.callCount()
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, secSweepRequest(rt.Method, path+"?limit=1000000000", secSweepOwner, ""))
-			if _, ok := secListUnconfigured[secSweepName(rt)]; !ok {
-				assert.Less(t, w.Code, 500, "%s", secSweepName(rt))
-			}
+			assert.Less(t, w.Code, 500, "%s", secSweepName(rt))
 
 			bound := int64(maxPageLimit + 1)
 			if limit, ok := secListLimitCaps[secSweepName(rt)]; ok {

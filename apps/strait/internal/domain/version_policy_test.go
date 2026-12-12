@@ -2,7 +2,6 @@ package domain
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -97,19 +96,6 @@ func TestSystemRolePermissions_OnlyAdminManagesRBAC_ACC151(t *testing.T) {
 
 	for name, permissions := range SystemRolePermissions {
 		assert.Equal(t, name == "admin", HasScope(permissions, ScopeRBACManage), name)
-	}
-}
-
-func TestSystemRolePermissions_OperatorHasOutboxMutationScopes(t *testing.T) {
-	t.Parallel()
-
-	operatorPerms := SystemRolePermissions["operator"]
-	for _, scope := range []string{ScopeOutboxRead, ScopeOutboxRetry, ScopeOutboxPurge} {
-		require.True(t, slices.
-			Contains(
-				operatorPerms,
-
-				scope))
 	}
 }
 

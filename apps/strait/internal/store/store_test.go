@@ -35,7 +35,6 @@ func TestSentinelErrors(t *testing.T) {
 		{"ErrJobNotFound", ErrJobNotFound, "job not found"},
 		{"ErrRunNotFound", ErrRunNotFound, "run not found"},
 		{"ErrRunConflict", ErrRunConflict, "run status update conflict"},
-		{"ErrOutboxRowConflict", ErrOutboxRowConflict, "outbox row conflict"},
 		{"ErrEventTriggerConflict", ErrEventTriggerConflict, "event trigger status update conflict"},
 	}
 
@@ -52,7 +51,7 @@ func TestSentinelErrors(t *testing.T) {
 
 func TestSentinelErrors_Wrapping(t *testing.T) {
 	t.Parallel()
-	sentinels := []error{ErrJobNotFound, ErrRunNotFound, ErrRunConflict, ErrOutboxRowConflict}
+	sentinels := []error{ErrJobNotFound, ErrRunNotFound, ErrRunConflict}
 	for _, sentinel := range sentinels {
 		t.Run(sentinel.Error(), func(t *testing.T) {
 			t.Parallel()
@@ -69,8 +68,6 @@ func TestSentinelErrors_NotEqual(t *testing.T) {
 		ErrJobNotFound, ErrRunNotFound)
 	require.NotErrorIs(t,
 		ErrRunNotFound, ErrRunConflict)
-	assert.NotErrorIs(t,
-		ErrOutboxRowNotFound, ErrOutboxRowConflict)
 }
 
 func TestCreateRun_NonIdempotentUsesFastInsert(t *testing.T) {

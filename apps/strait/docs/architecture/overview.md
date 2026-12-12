@@ -50,8 +50,7 @@ and queue samplers.
    job-state, idempotency key and dead-letter rules.
 2. **Persist and enqueue.** `queue.Queue.Enqueue` (or `EnqueueInTx` inside the caller's
    transaction) writes the `runs` row and, when the run is ready, a PgQue ready event in
-   the same transaction (`internal/queue/pgque_enqueue.go`). Future enqueues go through the
-   enqueue outbox (`internal/queue/outbox.go`).
+   the same transaction (`internal/queue/pgque_enqueue.go`).
 3. **Wake and claim.** After the commit the writing node notifies `strait_queue_wake`
    ([`internal/wake`](../../internal/wake/README.md)). In `worker` mode the executor wakes on it
    (`queue.NewQueueNotifier`) or on its poll interval, then claims up to its free capacity
@@ -127,7 +126,7 @@ itself; check there first.
 | `worker/` | Dequeue loop, executor pool, endpoint guards, retries, graceful drain |
 | `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
 | `workflow/` | Pipeline engine: step progression, conditions, undo (compensation), durable waits |
-| `queue/` | PgQue enqueue and claim, the enqueue outbox, backpressure, the executors' listener |
+| `queue/` | PgQue enqueue and claim, backpressure, the executors' listener |
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |
 | `store/` | Raw `pgx/v5` data access, one file per table area |
 | `domain/` | Types, run and pipeline FSMs, execution modes |

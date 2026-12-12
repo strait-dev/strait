@@ -61,7 +61,6 @@ func TestValidateScopes_AllConstants(t *testing.T) {
 		ScopeProjectsRead, ScopeProjectsWrite, ScopeProjectsManage,
 		ScopeWorkersConnect,
 		ScopeDLQRead, ScopeDLQReplay, ScopeDLQPurge,
-		ScopeOutboxRead, ScopeOutboxRetry, ScopeOutboxPurge,
 	}
 	for _, scope := range allScopes {
 		require.NoError(t,

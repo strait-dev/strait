@@ -347,35 +347,6 @@ groups:
             configured shutdown deadline in the past hour. Risks in-flight
             work loss on the next restart.
 
-      - alert: StraitOutboxLagHigh
-        expr: histogram_quantile(0.99, sum(rate(strait_queue_outbox_lag_seconds_bucket[5m])) by (le)) > 60
-        for: 10m
-        labels:
-          app: strait
-          owner: platform
-          severity: warning
-        annotations:
-          summary: Outbox flush lag p99 exceeds 60s
-          description: |
-            The 99th percentile outbox row age at flush time is above 60
-            seconds for 10 minutes. Webhook and event-trigger
-            propagation is lagging behind run completion.
-
-      - alert: StraitOutboxQuarantinedRowsAppeared
-        expr: increase(strait_queue_outbox_quarantined_total[15m]) > 0
-        for: 5m
-        labels:
-          app: strait
-          owner: platform
-          severity: warning
-        annotations:
-          summary: Outbox rows were quarantined
-          description: |
-            At least one outbox row was terminalized and quarantined in the
-            last 15 minutes. Event promotion for those rows will not retry
-            until an operator inspects the stored error and fixes the
-            underlying cause.
-
       - alert: StraitHeartbeatReclaimsSurge
         expr: sum(rate(strait_queue_heartbeat_reclaims_total[5m])) > 1
         for: 10m

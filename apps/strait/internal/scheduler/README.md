@@ -52,9 +52,9 @@ goes through `internal/runs`, never through the store directly.
 ## Data
 
 Owns no table. It writes through the store: `runs` and their attempts, `schedules`, the debounce and
-batch buffers, the pending chain rows, parked and gated runs, the outbox and its history partitions,
-audit dead letters, API key rotation, and the retention deletes. It reads `jobs` and the pipeline
-tables to decide moves.
+batch buffers, the pending chain rows, parked and gated runs, audit dead letters, API key rotation, and
+the retention deletes, which also empty the enqueue outbox that nothing writes anymore, and its history
+partitions. It reads `jobs` and the pipeline tables to decide moves.
 
 ## How it works
 

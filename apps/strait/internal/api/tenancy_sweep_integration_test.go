@@ -73,11 +73,10 @@ func newTenancySweep(t *testing.T) *tenancySweep {
 	_, err := api.db.Pool.Exec(ctx, `UPDATE project_member_roles SET user_id = 'mine' WHERE project_id = $1`, s.mine)
 	require.NoError(t, err)
 	// What the seeds leave out of the rows the routes read: versions are named by
-	// their version id, and the outbox routes read quarantined rows.
+	// their version id.
 	for _, query := range []string{
 		`UPDATE job_versions SET version_id = gen_random_uuid()`,
 		`UPDATE workflow_versions SET version_id = gen_random_uuid()`,
-		`UPDATE enqueue_outbox SET consumed_at = now(), error = 'quarantined'`,
 	} {
 		_, err := api.db.Pool.Exec(ctx, query)
 		require.NoError(t, err, query)
@@ -114,7 +113,7 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 		"tagPolicy": "tag_policies", "jobVersion": "job_versions", "workflow": "workflows",
 		"workflowRun": "workflow_runs", "workflowVersion": "workflow_versions", "deployment": "deployment_versions",
 		"source": "event_sources", "deadLetter": "workflow_dead_letters", "auditDeadLetter": "audit_events_deadletter",
-		"outbox": "enqueue_outbox", "auditEvent": "record_entries",
+		"auditEvent": "record_entries",
 	} {
 		column := "id"
 		if table == "job_versions" || table == "workflow_versions" {
@@ -178,7 +177,7 @@ func (s *tenancySweep) tenancyRoute(pattern, param string, ids map[string]string
 		"drainID": "drain", "keyID": "apiKey", "roleID": "role", "mappingID": "mapping", "userID": "member",
 		"workflowID": "workflow", "deploymentID": "deployment", "sourceID": "source", "subID": "sub",
 		"depID": "dependency", "eventKey": "eventKey", "prefix": "eventKey", "deadLetterID": "deadLetter",
-		"workflowRunID": "workflowRun", "stepRef": "stepRef", "outbox_id": "outbox", "key": "stateKey",
+		"workflowRunID": "workflowRun", "stepRef": "stepRef", "key": "stateKey",
 	}
 	if name, ok := names[param]; ok {
 		return ids[name]

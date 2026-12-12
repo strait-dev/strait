@@ -107,3 +107,23 @@ func (q *Queries) EnsureOutboxHistoryPartitions(ctx context.Context, monthsAhead
 	}
 	return nil
 }
+
+// PurgeQuarantinedOutboxOlderThan drops the rows that were set aside with an error.
+func (q *Queries) PurgeQuarantinedOutboxOlderThan(ctx context.Context, cutoff time.Time, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.PurgeQuarantinedOutboxOlderThan")
+	defer span.End()
+
+	tag, err := q.db.Exec(ctx, `
+		DELETE FROM enqueue_outbox
+		WHERE id IN (
+			SELECT id FROM enqueue_outbox
+			WHERE consumed_at IS NOT NULL
+			  AND error IS NOT NULL AND error <> ''
+			  AND consumed_at < $1
+			LIMIT $2
+		)`, cutoff, limit)
+	if err != nil {
+		return 0, fmt.Errorf("purge stale quarantined outbox: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}

@@ -1389,16 +1389,6 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 		scheduler.NewDependencyRelease(queries, scheduler.DependencyReleaseConfig{
 			Logger: slog.Default(),
 		}).WithAdvisoryLocker(queries).Job(),
-		scheduler.NewOutboxFlusher(db, deps.queue, scheduler.OutboxFlusherConfig{
-			Interval:  time.Second,
-			BatchSize: 500,
-			Logger:    slog.Default(),
-		}).Job(),
-		scheduler.NewOutboxArchiver(queries, scheduler.OutboxArchiverConfig{
-			Interval:  time.Second,
-			BatchSize: 500,
-			Logger:    slog.Default(),
-		}).Job(),
 		scheduler.NewPlanDriftMonitor(queries, scheduler.PlanDriftMonitorConfig{
 			Queries:  scheduler.DefaultWatchedQueries(),
 			Interval: 24 * time.Hour,

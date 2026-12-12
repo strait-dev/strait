@@ -66,7 +66,6 @@ func TestNilIDIsNeverFound(t *testing.T) {
 		{"GetLogDrainScoped", store.ErrLogDrainNotFound, func() (any, error) { return q.GetLogDrainScoped(ctx, p, nilID) }},
 		{"GetNotificationChannel", store.ErrNotificationChannelNotFound, func() (any, error) { return q.GetNotificationChannel(ctx, nilID, project) }},
 		{"GetProjectRole", store.ErrRoleNotFound, func() (any, error) { return q.GetProjectRole(ctx, p, nilID) }},
-		{"GetQuarantinedOutbox", store.ErrOutboxRowNotFound, func() (any, error) { return q.GetQuarantinedOutbox(ctx, project, nilID) }},
 		{"GetResolvedEnvironmentVariables", store.ErrEnvironmentNotFound, func() (any, error) { return q.GetResolvedEnvironmentVariables(ctx, p, nilID) }},
 		{"GetRun", store.ErrRunNotFound, func() (any, error) { return q.GetRun(ctx, nilID) }},
 		{"GetRunEnvironmentID", store.ErrRunNotFound, func() (any, error) { return q.GetRunEnvironmentID(ctx, p, nilID) }},

@@ -12,13 +12,13 @@ import (
 	"strait/internal/config"
 )
 
-// The route limits are fixed numbers in the route table, for example 10 outbox mutations a minute
+// The route limits are fixed numbers in the route table, for example 10 API key changes a minute
 // per address. A test backend that serves a whole suite from one address scales them with
 // RouteRateLimitMultiplier; the unset value keeps them as they are.
 func TestRouteRateLimitMultiplier(t *testing.T) {
 	t.Parallel()
 
-	const path = "/v1/admin/outbox/ob-1/retry" // 10 requests a minute
+	const path = "/v1/api-keys/0198f1a2-0000-7000-8000-000000000001/rotate" // 10 requests a minute
 	requestsUntilLimited := func(t *testing.T, multiplier, attempts int) int {
 		t.Helper()
 		srv := NewServer(ServerDeps{

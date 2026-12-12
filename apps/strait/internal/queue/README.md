@@ -41,7 +41,7 @@ The API, the worker, the scheduler, the workflow engine and `cmd/strait` call it
   `RequeuePausedJobRuns` (`RequeuePausedJobRunsInTx` on a transaction the caller holds),
   `HealthSampler.Run`, and the `QueueNotifier` that turns a wake into a poll.
 - **Errors:** `ErrEnqueueThrottled` (`AsThrottled`), `ErrEnqueueTerminal` (`AsTerminalEnqueue`),
-  `ErrCircuitOpen` (the `DBCircuit` a poller wraps its claim in), `ErrOutboxJobNotFound`.
+  `ErrCircuitOpen` (the `DBCircuit` a poller wraps its claim in).
 
 The database handle of a consumer must send batches (`pgxpool.Pool` does): a claim is one batch. A tick
 must run in another transaction than the send it should see.
@@ -65,7 +65,7 @@ Imports `store`, `domain`, `dbscan`, `usage`, `wake` and `crashpoint`. Imported 
 ## Data
 
 Writes `runs`, `run_attempts`, `run_slots`, `run_parked`, `strait_pgque_ready_events`,
-`strait_pgque_routes`, `enqueue_outbox` and `project_rate_limits`, and reads `jobs` and the endpoint
+`strait_pgque_routes` and `project_rate_limits`, and reads `jobs` and the endpoint
 circuit and health tables. The `pgque` schema is the vendored SQL installed by migration
 `000001_extensions_pgque`; Strait's own functions over it (`pgque.nack_many`, `queue_receive`,
 `queue_release_parked`, `queue_purge_dead_letter`) are at the end of that file and in `000025`.
@@ -262,7 +262,7 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
   `strait_queue_parked_swept_total` (a steady rate means releases are being missed),
   `strait_queue_pgque_returned_events_total` by `reason` (`not_claimable`, `invalid`; any `invalid` is a
   payload this binary cannot read), `strait_queue_notify_ping_failures_total`,
-  `strait_queue_notify_catchup_wakes_total`, `strait_queue_outbox_lag_seconds`.
+  `strait_queue_notify_catchup_wakes_total`.
 
 ### Tuning
 

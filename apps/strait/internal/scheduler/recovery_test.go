@@ -185,7 +185,7 @@ func TestRunSchedulerCycleCheckInWithError_CapturesFailedCycle(t *testing.T) {
 			checkInsEnabled:      true,
 			checkInMonitorPrefix: "strait",
 		},
-		component: "outbox_flusher",
+		component: "batch_flusher",
 	})
 	err := runSchedulerCycleCheckInWithError(ctx, time.Minute, func() error {
 		return errors.New("flush failed")
@@ -198,7 +198,7 @@ func TestRunSchedulerCycleCheckInWithError_CapturesFailedCycle(t *testing.T) {
 
 		got[1].Status,
 	)
-	require.Equal(t, "strait-outbox-flusher-cycle",
+	require.Equal(t, "strait-batch-flusher-cycle",
 
 		got[1].
 			MonitorSlug,

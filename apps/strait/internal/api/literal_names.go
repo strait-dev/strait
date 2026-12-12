@@ -91,7 +91,6 @@ const (
 	routeSecretsSecretID               = "/v1/secrets/{secretID}" //nolint:gosec // A name, not a credential.
 	routeWorkflowsWorkflowID           = "/v1/workflows/{workflowID}"
 	tagAdminDLQ                        = "Admin DLQ"
-	tagAdminOutbox                     = "Admin Outbox"
 	tagAudit                           = "Audit"
 	tagCLIAuth                         = "CLI Auth"
 	tagEvents                          = "Events"

@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
-	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -125,14 +124,8 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 		}}))
 		check(t, "batch_buffer", "batch_operations", "debounce_pending", "job_memory", "job_slos", "job_stats_hourly", "run_stats", "job_versions")
 
-		tx, err := testDB.Pool.Begin(ctx)
-		require.NoError(t, err)
-		defer func() { _ = tx.Rollback(ctx) }()
-		entries := []queue.OutboxEntry{{ProjectID: projectID, JobID: job.ID}}
-		require.NoError(t, queue.WriteOutboxInTx(ctx, tx, entries))
-		require.NoError(t, tx.Commit(ctx))
+		writeConsumedOutboxRow(t, ctx, projectID, job.ID, newID(), time.Now(), "")
 		check(t, "enqueue_outbox")
-		require.NoError(t, q.MarkOutboxConsumed(ctx, []string{entries[0].ID}))
 		_, err = q.ArchiveConsumedOutboxBatch(ctx, -time.Hour, 10)
 		require.NoError(t, err)
 		check(t, "enqueue_outbox_history")

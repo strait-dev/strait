@@ -25,12 +25,9 @@ const (
 	ScopeProjectsManage   = "projects:manage"
 	ScopeWorkersConnect   = "workers:connect"
 	// DLQ admin scopes used by the admin DLQ HTTP endpoints.
-	ScopeDLQRead     = "dlq:read"
-	ScopeDLQReplay   = "dlq:replay"
-	ScopeDLQPurge    = "dlq:purge"
-	ScopeOutboxRead  = "outbox:read"
-	ScopeOutboxRetry = "outbox:retry"
-	ScopeOutboxPurge = "outbox:purge"
+	ScopeDLQRead   = "dlq:read"
+	ScopeDLQReplay = "dlq:replay"
+	ScopeDLQPurge  = "dlq:purge"
 )
 
 // ValidScopes is the set of all recognized scope strings.
@@ -58,9 +55,6 @@ var ValidScopes = map[string]bool{
 	ScopeDLQRead:          true,
 	ScopeDLQReplay:        true,
 	ScopeDLQPurge:         true,
-	ScopeOutboxRead:       true,
-	ScopeOutboxRetry:      true,
-	ScopeOutboxPurge:      true,
 }
 
 // CLIDefaultScopes is the set of scopes granted to API keys created via CLI

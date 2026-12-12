@@ -133,8 +133,6 @@ func TestJob(t *testing.T) {
 			(&PartitionReclaimer{}).Job(),
 			(&DLQAgeOut{}).Job(),
 			(&DependencyRelease{}).Job(),
-			(&OutboxFlusher{}).Job(),
-			(&OutboxArchiver{}).Job(),
 			(&PlanDriftMonitor{}).Job(),
 			(&BackpressureSampler{}).Job(),
 		}
@@ -159,8 +157,6 @@ func TestJob(t *testing.T) {
 			{name: "partition_reclaimer", atStart: true},
 			{name: "dlq_age_out", atStart: true},
 			{name: "dependency_release", loop: "dependency-release"},
-			{name: "outbox_flusher", atStart: true},
-			{name: "outbox_archiver", atStart: true},
 			{name: "plan_drift_monitor", atStart: true},
 			{name: "backpressure_sampler", loop: "backpressure_sampler"},
 		}, got)

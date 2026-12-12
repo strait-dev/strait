@@ -79,12 +79,3 @@ func TestUsageLimit_Debounce(t *testing.T) {
 		assert.Equal(t, "dp-1", ds.rescheduled[0].id)
 	})
 }
-
-func TestUsageLimit_OutboxClassification(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, outboxEnqueueTerminal, classifyOutboxEnqueueError(overLimit()),
-		"a limit refusal quarantines the row instead of running it in the next period")
-	assert.Equal(t, outboxEnqueueRetryable, classifyOutboxEnqueueError(degradedUsage()),
-		"a usage outage retries the row")
-}

@@ -91,10 +91,6 @@ func (f *fakeDBTXForBootstrap) SendBatch(ctx context.Context, batch *pgx.Batch) 
 	return fakeBatch(ctx, f, batch)
 }
 
-func (t *outboxRetryTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
-	return fakeBatch(ctx, t, batch)
-}
-
 func (t *auditDeadletterTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
 	return fakeBatch(ctx, t, batch)
 }

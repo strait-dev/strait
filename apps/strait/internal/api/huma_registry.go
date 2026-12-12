@@ -472,30 +472,6 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{tagAdminDLQ}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleAdminPurgeDLQ)
 
-	RegisterTypedOp(api, OpMeta{
-		ID: "admin-list-outbox", Method: http.MethodGet, Path: "/v1/admin/outbox",
-		Summary: "List quarantined outbox rows (admin)", Description: "Read-only paginated listing of terminal outbox rows that were quarantined after enqueue promotion failed.",
-		Tags: []string{tagAdminOutbox}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503},
-	}, s.handleAdminListOutbox)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "admin-get-outbox", Method: http.MethodGet, Path: "/v1/admin/outbox/{outbox_id}",
-		Summary: "Get a quarantined outbox row (admin)", Description: "Returns one quarantined outbox row including the stored terminal error text.",
-		Tags: []string{tagAdminOutbox}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503},
-	}, s.handleAdminGetOutbox)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "admin-retry-outbox", Method: http.MethodPost, Path: "/v1/admin/outbox/{outbox_id}/retry",
-		Summary: "Retry a quarantined outbox row (admin)", Description: "Creates a fresh retry clone from a quarantined outbox row and records an audit event. Requires the outbox:retry scope.",
-		Tags: []string{tagAdminOutbox}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 503},
-	}, s.handleAdminRetryOutbox)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "admin-purge-outbox", Method: http.MethodPost, Path: "/v1/admin/outbox/{outbox_id}/purge",
-		Summary: "Purge a quarantined outbox row (admin)", Description: "Hard-deletes a quarantined outbox row and records an audit event. Requires the outbox:purge scope.",
-		Tags: []string{tagAdminOutbox}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 503},
-	}, s.handleAdminPurgeOutbox)
-
 	// -- Runs --
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-runs", Method: http.MethodGet, Path: "/v1/runs",

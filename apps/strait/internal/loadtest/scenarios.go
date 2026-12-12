@@ -209,18 +209,6 @@ func CircuitBreakerChaos() Scenario {
 	}
 }
 
-// OutboxBurst bulk-enqueues via outbox with the flusher paused,
-// releases it, and measures flusher throughput plus the
-// outbox_lag_seconds histogram.
-func OutboxBurst() Scenario {
-	return Scenario{
-		Name:        "outbox_burst",
-		Description: "Bulk-enqueue via outbox with flusher paused, release, measure flusher throughput and outbox_lag_seconds.",
-		Tier:        2,
-		Duration:    20 * time.Minute,
-	}
-}
-
 // PartitionCycleMatrix varies the partitionCycle length (1, 4, 12) at a
 // fixed enqueue rate and captures per-partition P99 dequeue latency via
 // the partition_dequeue_lag_seconds histogram.
@@ -260,7 +248,6 @@ func AllScenarios() []Scenario {
 		ProductionValidation(),
 		BackpressureCeiling(),
 		CircuitBreakerChaos(),
-		OutboxBurst(),
 		PartitionCycleMatrix(),
 		ArchiveStress(),
 	}

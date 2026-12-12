@@ -111,7 +111,7 @@ nothing, so its statements read as before.
 - A notification channel pinned to an environment is sent only the events of that environment. An
   alert about the whole project, such as a budget or an anomaly, goes only to project-wide
   channels.
-- Webhook subscriptions, log drains, analytics, the Record, the outbox and cost budgets refuse a
+- Webhook subscriptions, log drains, analytics, the Record and cost budgets refuse a
   bound key altogether, reads included. Whoever lets a bound key create a subscription or a drain
   has to filter its fan-out by environment in the same change.
 - An event source and a job group belong to the project. A bound key cannot create, change or
@@ -143,7 +143,7 @@ bound key.
 | `batch_operations` | environment | job's | A bulk request on one job. |
 | `canary_deployments` | environment | job's | A traffic split of a job. A pipeline split takes the pipeline's, else the caller's. |
 | `debounce_pending` | environment | job's | A trigger waiting for one job. |
-| `enqueue_outbox` | environment | job's | A trigger of one job not yet turned into a run. |
+| `enqueue_outbox` | environment | job's | Nothing writes it. An earlier release kept triggers not yet turned into runs here; retention still empties it. |
 | `enqueue_outbox_history` | environment | job's | The consumed rows of `enqueue_outbox`. |
 | `job_memory` | environment | job's | Memory of one job. |
 | `job_slos` | environment | job's | A target for one job. |
