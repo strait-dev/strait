@@ -37,8 +37,6 @@ internal/queue github.com/jackc/pgx/v5/pgconn P3 runs
 internal/queue github.com/jackc/pgx/v5/pgtype P3 runs
 internal/queue strait/internal/dbscan P6 insights
 internal/queue strait/internal/usage P3 runs
-internal/scheduler github.com/jackc/pgx/v5 P3 runs
-internal/scheduler github.com/jackc/pgx/v5/pgconn P3 runs
 internal/scheduler strait/internal/httputil P3 runs
 internal/scheduler strait/internal/insights P6 insights
 internal/scheduler strait/internal/queue P3 runs
