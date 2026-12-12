@@ -72,6 +72,7 @@ import {
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
+import { LIVE_REFETCH_INTERVAL } from "@/hooks/utils";
 import {
   ActivityIcon,
   ClockIcon,
@@ -192,9 +193,11 @@ function JobDetailPage() {
   const { data: job } = useSuspenseQuery(jobQueryOptions(id)) as {
     data: Job | undefined;
   };
-  const { data: runsData } = useSuspenseQuery(
-    runsQueryOptions({ job_id: id })
-  ) as {
+  const { data: runsData } = useSuspenseQuery({
+    ...runsQueryOptions({ job_id: id }),
+    refetchInterval: LIVE_REFETCH_INTERVAL,
+    refetchIntervalInBackground: false,
+  }) as {
     data: PaginatedResponse<RunSummary> | undefined;
   };
 
