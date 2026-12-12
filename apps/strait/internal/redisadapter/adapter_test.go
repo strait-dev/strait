@@ -353,3 +353,20 @@ func TestREST173_SecurityCallsKeepTheReadTimeout(t *testing.T) {
 		assert.Equal(t, redisadapter.StateClosed, f.adapter.State(redisadapter.AuthLockout))
 	})
 }
+
+// TestEVT353_BackgroundPublishHasItsOwnBreaker covers a relay whose large batches time out: the
+// calls that deny a request when they fail must still be sent.
+func TestEVT353_BackgroundPublishHasItsOwnBreaker(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, time.Hour)
+	f.proxy.Blackhole()
+
+	took, err := f.get(t.Context(), redisadapter.BackgroundPublish)
+	require.Error(t, err)
+	assert.GreaterOrEqual(t, took, guardedTimeout)
+
+	f.open(t, redisadapter.BackgroundPublish)
+	assert.Equal(t, redisadapter.StateOpen, f.adapter.State(redisadapter.BackgroundPublish))
+	assert.Equal(t, redisadapter.StateClosed, f.adapter.State(redisadapter.SensitiveRateLimit))
+	assert.Equal(t, redisadapter.StateClosed, f.adapter.State(redisadapter.AuthLockout))
+}

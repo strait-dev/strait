@@ -527,7 +527,7 @@ func (r *Relay) broadcast(ctx context.Context, delivered []*batchEvent) {
 	if r.cfg.Realtime == nil || len(messages) == 0 {
 		return
 	}
-	if err := r.cfg.Realtime.PublishBatch(ctx, messages); err != nil {
+	if err := r.cfg.Realtime.PublishBatch(pubsub.InBackground(ctx), messages); err != nil {
 		recordSinkError(ctx, sinkRealtime)
 		r.cfg.Logger.Warn("publish realtime events", "count", len(messages), "error", err)
 	}

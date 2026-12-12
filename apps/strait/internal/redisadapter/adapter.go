@@ -77,9 +77,10 @@ func New(cfg Config) *Adapter {
 		cfg.Cooldown = DefaultCooldown
 	}
 	a := &Adapter{timeouts: [classCount]time.Duration{
-		classFast:    cfg.CallTimeout,
-		classGuarded: cfg.GuardedCallTimeout,
-		classPatient: cfg.PatientCallTimeout,
+		classFast:       cfg.CallTimeout,
+		classGuarded:    cfg.GuardedCallTimeout,
+		classPatient:    cfg.PatientCallTimeout,
+		classBackground: cfg.GuardedCallTimeout,
 	}}
 	for c := range classCount {
 		a.breakers[c] = newBreaker(c, cfg)

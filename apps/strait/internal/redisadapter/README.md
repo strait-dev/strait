@@ -29,6 +29,7 @@ bound the socket and a hung Redis holds the command for the read timeout.
 | `CacheInvalidate` | fail open | patient | never skipped |
 | `CacheIndex` | fail open | call | never skipped |
 | `Publish` | fail open | call | gated |
+| `BackgroundPublish` | fail open | guarded | gated, its own |
 | `ControlPublish` | fail open | patient | never skipped |
 | `WebhookBreaker` | fail open | call | gated |
 | `Subscribe` | caller | guarded | never skipped |

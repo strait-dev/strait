@@ -103,11 +103,26 @@ func isControlChannel(channel string) bool {
 	return matchesAny(controlPatterns, channel)
 }
 
-func publishUse(channel string) redisadapter.Use {
+func publishUse(ctx context.Context, channel string) redisadapter.Use {
 	if isControlChannel(channel) {
 		return redisadapter.ControlPublish
 	}
+	return realtimeUse(ctx)
+}
+
+func realtimeUse(ctx context.Context) redisadapter.Use {
+	if ctx.Value(backgroundKey{}) != nil {
+		return redisadapter.BackgroundPublish
+	}
 	return redisadapter.Publish
+}
+
+type backgroundKey struct{}
+
+// InBackground marks the publishes made with the returned context as ones no request waits for.
+// They get the guarded Redis deadline, not the short one that protects a request.
+func InBackground(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundKey{}, true)
 }
 
 type RedisPublisher struct {
@@ -139,7 +154,7 @@ func NewRedisPublisher(client *redis.Client, opts ...RedisOption) *RedisPublishe
 }
 
 func (r *RedisPublisher) Publish(ctx context.Context, channel string, data []byte) error {
-	return r.client.Publish(redisadapter.With(ctx, publishUse(channel)), channel, data).Err()
+	return r.client.Publish(redisadapter.With(ctx, publishUse(ctx, channel)), channel, data).Err()
 }
 
 func (r *RedisPublisher) PublishBatch(ctx context.Context, messages []PubSubMessage) error {
@@ -150,7 +165,7 @@ func (r *RedisPublisher) PublishBatch(ctx context.Context, messages []PubSubMess
 		return r.Publish(ctx, messages[0].Channel, messages[0].Data)
 	}
 
-	use := redisadapter.Publish
+	use := realtimeUse(ctx)
 	pipe := r.client.Pipeline()
 	for _, msg := range messages {
 		if isControlChannel(msg.Channel) {

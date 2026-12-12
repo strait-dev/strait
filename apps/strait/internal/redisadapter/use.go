@@ -23,6 +23,9 @@ const (
 	classFast class = iota
 	classGuarded
 	classPatient
+	// classBackground has the guarded deadline and a breaker of its own, so a slow batch no
+	// request waits for cannot open the breaker of the calls that deny requests.
+	classBackground
 	classCount
 )
 
@@ -32,6 +35,8 @@ func (c class) String() string {
 		return "fast"
 	case classPatient:
 		return "patient"
+	case classBackground:
+		return "background"
 	case classGuarded, classCount:
 	}
 	return "guarded"
@@ -76,6 +81,9 @@ var (
 	CacheIndex = labelled(Use{name: "cache_index", policy: FailOpen, class: classFast, ungated: true})
 	// Publish sends realtime events.
 	Publish = labelled(Use{name: "publish", policy: FailOpen, class: classFast})
+	// BackgroundPublish sends realtime events that no request waits for. A batch holds up to
+	// 500 of them and nothing resends a lost one, so it gets longer than one command.
+	BackgroundPublish = labelled(Use{name: "background_publish", policy: FailOpen, class: classBackground})
 	// ControlPublish sends revocation, disconnect and invalidation signals.
 	// Nothing resends a lost one, so no breaker stops it.
 	ControlPublish = labelled(Use{name: "control_publish", policy: FailOpen, class: classPatient, ungated: true})
