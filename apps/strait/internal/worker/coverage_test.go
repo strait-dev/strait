@@ -302,7 +302,7 @@ func TestResolveExecutionPolicy_PartialOverrides(t *testing.T) {
 				{
 					StepRef:          "step-a",
 					RetryMaxAttempts: 5,
-					// Other fields zero — should NOT override fallback.
+					// Other fields zero, should NOT override fallback.
 				},
 			}, nil
 		},

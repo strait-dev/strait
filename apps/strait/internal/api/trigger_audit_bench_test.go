@@ -114,7 +114,7 @@ func BenchmarkEmitAuditEventAsync_SmallDetails(b *testing.B) {
 
 // BenchmarkEmitAuditEvent_Sync measures the direct cost of the
 // synchronous emit path (used by low-rate handlers). This exists as a
-// comparison for the async path — the hot-path trigger handler must not
+// comparison for the async path: the hot-path trigger handler must not
 // pay this cost per request.
 func BenchmarkEmitAuditEvent_Sync(b *testing.B) {
 	ms := &APIStoreMock{

@@ -12,7 +12,7 @@ import (
 )
 
 // TestEncodeNDJSONBatch_ReturnsIndependentBytes asserts the output slice
-// is detached from the pooled buffer — if the pool handed the same
+// is detached from the pooled buffer: if the pool handed the same
 // underlying buffer to another caller before the first caller was done
 // with the returned slice, the bytes could be silently overwritten. The
 // test triggers two encodes that each consume part of the pool and
@@ -54,7 +54,7 @@ func TestEncodeNDJSONBatch_ReturnsIndependentBytes(t *testing.T) {
 // TestEncodeNDJSONBatch_PooledBufferReuse asserts repeated encodes use
 // the pool rather than allocating a fresh buffer every call. We cannot
 // observe the pool directly, but we can sanity-check correctness under
-// heavy reuse — all events must serialize to the expected JSON shape
+// heavy reuse: all events must serialize to the expected JSON shape
 // even when the pool is churning.
 func TestEncodeNDJSONBatch_PooledBufferReuse(t *testing.T) {
 	t.Parallel()

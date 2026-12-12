@@ -21,7 +21,7 @@ import (
 // to a tiny size and ensures floods beyond capacity are dropped without
 // blocking the caller. Verifies Enqueue is non-blocking and drops are
 // visible (observed via not-all-enqueued making it through a hanging
-// server — we instead rely on no-hang behavior and that the non-dropped
+// server; we instead rely on no-hang behavior and that the non-dropped
 // subset never exceeds the buffer + in-flight batch).
 func TestAuditSIEMDrain_BufferFullDropsAndCounts(t *testing.T) {
 	var concWG conc.WaitGroup
@@ -64,7 +64,7 @@ func TestAuditSIEMDrain_BufferFullDropsAndCounts(t *testing.T) {
 		require.Fail(t, "first request never reached the server")
 	}
 
-	// Now flood — forwarder is stuck, buffer fills and drops kick in.
+	// Now flood: forwarder is stuck, buffer fills and drops kick in.
 	const flood = 2000
 	done := make(chan struct{})
 	concWG.Go(func() {
@@ -218,7 +218,7 @@ func TestSIEMDrain_FlushNow_Idempotent(t *testing.T) {
 			FlushNow(context.
 				Background()))
 
-	// Empty buffer — FlushNow must return nil and not hit the server.
+	// Empty buffer: FlushNow must return nil and not hit the server.
 
 	require.Equal(t, int32(0), hits.Load())
 }
@@ -239,7 +239,7 @@ func TestSIEMDrain_Stop_CancelsInFlightFlush(t *testing.T) {
 		}
 		select {
 		case <-r.Context().Done():
-			// Caller cancellation observed — return.
+			// Caller cancellation observed; return.
 			return
 		case <-release:
 			w.WriteHeader(http.StatusOK)

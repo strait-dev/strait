@@ -35,7 +35,7 @@ func stripPlaceholders(sql string) string {
 //
 // These are unit fuzz tests (package store, not store_test, no integration
 // build tag) that run in the fast test path. They don't need a real
-// Postgres — they exercise SQL builders via a mock DBTX and verify that
+// Postgres: they exercise SQL builders via a mock DBTX and verify that
 // user-controlled strings never reach the SQL as literals (always
 // parameterized) and never cause the code to panic.
 //

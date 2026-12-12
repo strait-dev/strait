@@ -142,7 +142,7 @@ func TestAPIKeyFromContext_Missing(t *testing.T) {
 func TestResolveAPIKey_MissingMetadata_WRK002(t *testing.T) {
 	t.Parallel()
 
-	// No metadata attached — resolveAPIKeyFromContext must return Unauthenticated.
+	// No metadata attached: resolveAPIKeyFromContext must return Unauthenticated.
 	ctx := context.Background()
 	_, err := resolveAPIKeyFromContext(ctx, nil)
 	require.Error(

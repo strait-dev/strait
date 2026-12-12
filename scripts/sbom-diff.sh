@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# sbom-diff.sh — compare two SPDX JSON SBOMs and print added/removed packages.
+# sbom-diff.sh: compare two SPDX JSON SBOMs and print added/removed packages.
 #
 # Consumed by .github/workflows/publish-images.yml (sbom-diff job) to surface
 # supply-chain changes between releases. Output is markdown, suitable for

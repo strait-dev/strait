@@ -147,7 +147,7 @@ OpenAPI, and `.env.example` change in the same phase as the behavior they cover.
 10. **Migrations.** Never edit an applied migration. Ship `up` and `down` together; the linter
     and the up-down-up drill enforce the rest (`docs/contributing/migrations.md`).
 11. **No emojis, and no em or en dashes.** Not in code, comments, logs, docs, commits, or pull
-    request text.
+    request text. `internal/docscheck` fails on a new dash in any tracked file.
 12. **Comments.** Explain invariants, security or operational boundaries, and non-obvious
     tradeoffs. No plan or phase history, no AI or tool attribution, no restating the next line.
     Test comments name the regression contract.

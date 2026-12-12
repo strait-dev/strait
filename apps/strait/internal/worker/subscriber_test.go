@@ -308,7 +308,7 @@ func TestMetricsSubscriber_NonTerminal_NoRunDuration(t *testing.T) {
 
 	start := time.Now().Add(-5 * time.Second)
 	end := time.Now()
-	// EventRetried is non-terminal — should not record RunDuration.
+	// EventRetried is non-terminal: should not record RunDuration.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventRetried,
 		FromStatus: domain.RunStateRunning,
@@ -328,7 +328,7 @@ func TestMetricsSubscriber_Terminal_NilStartedAt_NoRunDuration(t *testing.T) {
 	sub := MetricsSubscriber(m)
 
 	end := time.Now()
-	// Terminal but StartedAt is nil — should not panic or record duration.
+	// Terminal but StartedAt is nil: should not panic or record duration.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,

@@ -113,7 +113,7 @@ func signTestWebhook(httpReq *http.Request, secret string, body []byte) {
 // testWebhookClient calls a webhook URL a caller supplied.
 func (s *Server) testWebhookClient() *http.Client {
 	// Re-validate the URL on every hop. Without CheckRedirect the bare http
-	// client follows 3xx by default — a public attacker host can return 302
+	// client follows 3xx by default: a public attacker host can return 302
 	// to http://169.254.169.254/ (cloud metadata) and exfiltrate IAM creds.
 	// The SSRF guard at the entry point only covers the first hop; this
 	// hook covers every redirect target.

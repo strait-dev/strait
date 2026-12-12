@@ -44,7 +44,7 @@ const (
 // runSweep periodically deletes workers rows whose last heartbeat is older
 // than heartbeatTimeout, indicating the worker disconnected without a clean
 // deregister (e.g. network partition). This loop complements the in-memory
-// Deregister path — it cleans up DB rows that outlive a crashed replica.
+// Deregister path: it cleans up DB rows that outlive a crashed replica.
 func runSweep(
 	ctx context.Context,
 	registry *ConnectionRegistry,

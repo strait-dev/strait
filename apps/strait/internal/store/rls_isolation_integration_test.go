@@ -82,7 +82,7 @@ func runAsProject(t *testing.T, ctx context.Context, projectID string, commit bo
 // countAsProject runs a raw COUNT query under a tenant context so tests
 // can assert row visibility without depending on a specific store method
 // supporting the table. Drops to the strait_app role for the same reason
-// as runAsProject — see that function's comment for the full rationale.
+// as runAsProject; see that function's comment for the full rationale.
 func countAsProject(t *testing.T, ctx context.Context, pool *pgxpool.Pool, projectID, sqlQuery string, args ...any) int {
 	t.Helper()
 	tx, err := pool.Begin(ctx)
@@ -410,7 +410,7 @@ func TestRLS_WebhookDeliveries_ProjectIDBackfilledViaFK(t *testing.T) {
 }
 
 // Multi-query in one request: the fix target. This is the test that
-// would have FAILED against the pre-fix store — set_config's transaction-
+// would have FAILED against the pre-fix store: set_config's transaction-
 // local setting was lost between each pool.Exec. Now every store call
 // inside the same tx sees the same project context.
 

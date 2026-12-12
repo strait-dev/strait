@@ -22,7 +22,7 @@ func JitterTTL(base time.Duration, fraction float64) time.Duration {
 	if maxExtra <= 0 {
 		return base
 	}
-	// G404: non-crypto randomness is intentional — TTL jitter for cache stampede mitigation.
+	// G404: non-crypto randomness is intentional here (TTL jitter against cache stampedes).
 	return base + time.Duration(rand.Int64N(maxExtra)) //nolint:gosec // jitter spreads expiry; it is not a secret
 }
 

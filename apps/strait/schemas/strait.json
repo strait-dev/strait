@@ -78,7 +78,7 @@
     },
     "sdk": {
       "type": "object",
-      "description": "SDK connection settings. Auth tokens are never stored here — use environment variables.",
+      "description": "SDK connection settings. Auth tokens are never stored here; use environment variables.",
       "additionalProperties": false,
       "properties": {
         "base_url": {

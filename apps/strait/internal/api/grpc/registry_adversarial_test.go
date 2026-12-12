@@ -138,7 +138,7 @@ func TestAdversarial_RegistrationMaxWorkerIDLen_PROTO002_WRK026(t *testing.T) {
 		maxWorkerIDLen,
 	)
 
-	// The registry itself does not enforce length — that's stream.go's job.
+	// The registry itself does not enforce length; that's stream.go's job.
 	// Verify the constant is set correctly and that the validation is enforceable.
 }
 

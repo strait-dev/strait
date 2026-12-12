@@ -373,7 +373,7 @@ func (s *StepCallback) approveStep(ctx context.Context, workflowRunID, stepRef, 
 		recordWorkflowDurableWait(ctx, startedAt, now)
 	})
 
-	// Sync parallel event trigger (if exists) — non-fatal.
+	// Sync parallel event trigger (if exists), non-fatal.
 	trigger, getErr := s.store.GetEventTriggerByStepRunIDScoped(ctx, scope, stepRun.ID)
 	triggerWaiting := getErr == nil && trigger != nil && trigger.Status == domain.EventTriggerStatusWaiting
 	if triggerWaiting {

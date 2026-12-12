@@ -48,7 +48,7 @@ below.
 | Job | Check | Runs when the change touches |
 |---|---|---|
 | `static checks` | gitleaks, commitlint | anything in a pull request |
-| | the scan of every tracked file, Markdown and workflows included, for the removed change feed | anything, and every push |
+| | the scan of every tracked file, Markdown and workflows included, for the removed change feed and for a new em or en dash | anything, and every push |
 | | actionlint, zizmor | `.github/` |
 | | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split and where crash tests live, OpenAPI parity, buf lint, nilaway, the tests of the load framework that need no running server, the guards | Go inputs: `apps/strait`, `packages/configs`, compose files, `.env.example`, `.env.selfhost.example`, the root `Makefile` and `packages/scripts/selfhost-init.sh`, but no `.md` file |
 | | docs lint, and the repository checks of `internal/docscheck` (READMEs, links, service image and Go releases, dependency policy, specs) | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |

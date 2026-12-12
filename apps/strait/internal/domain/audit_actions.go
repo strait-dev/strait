@@ -1,7 +1,7 @@
 package domain
 
 // Audit action names. Every call to emitAuditEvent / emitAuditEventAsync in
-// the api package MUST reference one of these constants — the AST-based
+// the api package MUST reference one of these constants: the AST-based
 // TestAuditActionRegistryCoverage test enforces this.
 //
 // Adding a new action:
@@ -9,7 +9,7 @@ package domain
 //   2. Add a short description in audit_schema.go (AuditActionSchemas)
 //   3. Use the const from the handler
 //
-// Renaming an action is a breaking change for downstream consumers — prefer
+// Renaming an action is a breaking change for downstream consumers: prefer
 // adding a new action over renaming.
 //
 // Naming convention: <resource_type>.<past_tense_verb>. The few historical
@@ -234,7 +234,7 @@ const (
 // allAuditActions is the set of every action name the emit path will accept.
 // It is built from the const block above so adding a new const automatically
 // widens the set. The coverage guard test verifies every handler uses one of
-// these constants — so the registry is both the allowlist and the taxonomy.
+// these constants, so the registry is both the allowlist and the taxonomy.
 var allAuditActions = map[string]struct{}{
 	AuditActionAPIKeyCreated:                   {},
 	AuditActionAPIKeyRevoked:                   {},

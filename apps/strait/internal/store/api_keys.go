@@ -16,7 +16,7 @@ import (
 
 // ErrAPIKeyNotFound is returned by lookups (GetAPIKeyByHash, GetAPIKeyByID)
 // when the row does not exist or has been hard-deleted. Callers MUST match
-// it via errors.Is — string comparison on err.Error() drifts the moment a
+// it via errors.Is; string comparison on err.Error() drifts the moment a
 // future caller wraps the error and there is no compile-time signal.
 var ErrAPIKeyNotFound = errors.New("api key not found")
 

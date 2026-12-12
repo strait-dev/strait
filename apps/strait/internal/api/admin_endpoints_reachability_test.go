@@ -18,14 +18,14 @@ import (
 // mounted on the chi router that actually serves requests. Every admin
 // path below is hit with an authenticated request; the test only requires
 // that the response is NOT a "route not found" 404, proving the endpoint
-// exists. 401/403/400/500 are all acceptable — they prove the handler
+// exists. 401/403/400/500 are all acceptable: they prove the handler
 // ran.
 func TestAdminEndpointsReachability(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
 		// Stub enough of the store surface that handlers can run without
-		// panicking. Return values do not matter — the test only asserts
+		// panicking. Return values do not matter; the test only asserts
 		// reachability, not behavior.
 		ListAuditEventsDeadletterByProjectFunc: func(_ context.Context, _ string, _ int, _ string) ([]domain.AuditEvent, []string, []string, error) {
 			return nil, nil, nil, nil

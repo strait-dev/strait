@@ -698,7 +698,7 @@ func (s *StepCallback) emitEventIfConfigured(ctx context.Context, stepRun *domai
 	trigger.ResponsePayload = stepRun.Output
 	trigger.ReceivedAt = &now
 
-	// Resume the waiting step/run — without this, the target step stays
+	// Resume the waiting step/run; without this, the target step stays
 	// in 'waiting' until the reconciliation reaper picks it up.
 	switch trigger.SourceType {
 	case domain.EventSourceWorkflowStep:

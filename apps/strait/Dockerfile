@@ -24,7 +24,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
 
 # SOCI fetch stage. Alpine is still used here as a throwaway builder to run
 # wget/sha256sum/tar, but the resulting runtime image never includes anything
-# from alpine — only the extracted `soci` binary. Trivy scans the final image,
+# from alpine, only the extracted `soci` binary. Trivy scans the final image,
 # not intermediate stages, so alpine's distro-lag CVEs do not appear in the
 # published image. The binary itself is statically linked Go and authenticates
 # to ECR via the standard AWS SDK credential chain at runtime.
@@ -46,7 +46,7 @@ RUN if [ "$TARGETARCH" = "amd64" ]; then EXPECTED_SHA256="${SOCI_SHA256_AMD64}";
     chmod 0755 /tmp/soci
 
 # Runtime stage. Distroless static-debian12 ships only ca-certificates, tzdata,
-# /etc/passwd with a `nonroot` user, and a CA bundle — no shell, no package
+# /etc/passwd with a `nonroot` user, and a CA bundle: no shell, no package
 # manager, no libssl/libcrypto, no userspace utilities. Since the strait and
 # soci binaries are both statically-linked Go, they need nothing else at
 # runtime. This permanently removes the entire class of base-image distro-lag

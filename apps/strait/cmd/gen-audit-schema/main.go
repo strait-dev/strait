@@ -7,7 +7,7 @@
 //
 //	go run ./cmd/gen-audit-schema > internal/api/audit_schema_generated.json
 //
-// The output is deterministic — every run with the same registry produces
+// The output is deterministic: every run with the same registry produces
 // byte-identical output. A companion test (TestAuditSchemaGeneratedIsFresh)
 // verifies the committed file matches the current registry; CI fails if
 // someone adds an action without regenerating.

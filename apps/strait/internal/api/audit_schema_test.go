@@ -45,7 +45,7 @@ func TestAuditSchemaGeneratedIsFresh(t *testing.T) {
 	committed = bytes.TrimRight(committed, "\n")
 
 	// Parse both into any and compare via re-encoding to avoid
-	// key-ordering false positives (Go maps may reorder on marshal —
+	// key-ordering false positives (Go maps may reorder on marshal;
 	// the generator already sorts action keys, so this is belt-and-
 	// braces).
 	var g, c any

@@ -255,7 +255,7 @@ func TestPrefetchStepOutputs_AllTerminal(t *testing.T) {
 	require.False(t, called)
 }
 
-// scheduleRunnableSteps — condition evaluates to false → step skipped.
+// scheduleRunnableSteps: condition evaluates to false → step skipped.
 
 // TestScheduleRunnableSteps_ConditionFalse_StepSkipped verifies that
 // when a step's condition evaluates to false, the step run is marked
@@ -291,7 +291,7 @@ func TestScheduleRunnableSteps_ConditionFalse_StepSkipped(t *testing.T) {
 		{StepRef: "guarded", DependsOn: []string{"dep-x"}, Condition: cond, OnFailure: domain.FailWorkflow},
 	}
 	stepStatuses := map[string]domain.StepRunStatus{
-		"dep-x": domain.StepFailed, // Condition wants "completed" — will evaluate to false.
+		"dep-x": domain.StepFailed, // Condition wants "completed"; will evaluate to false.
 	}
 	wfRun := &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}
 

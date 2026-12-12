@@ -571,7 +571,7 @@ func TestValidate_AuditDLQReclaimBatchNegative(t *testing.T) {
 
 // TestValidateDatabaseSSLMode is the regression guard for the TLS-downgrade
 // finding: outside development, any sslmode that permits an unencrypted
-// connection — including an unset sslmode (libpq defaults to "prefer") — must
+// connection, including an unset sslmode (libpq defaults to "prefer"), must
 // be rejected, while explicit secure modes are accepted. Development aliases
 // (development, dev, test) stay permissive.
 func TestValidateDatabaseSSLMode(t *testing.T) {

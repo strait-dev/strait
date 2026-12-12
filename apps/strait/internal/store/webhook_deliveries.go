@@ -166,7 +166,7 @@ func (q *Queries) EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *d
 	d := &built.Delivery
 
 	// EnqueueRunWebhook has the run in scope so project_id is known
-	// upfront — pass it as an explicit parameter rather than using the
+	// upfront: pass it as an explicit parameter rather than using the
 	// COALESCE subquery that CreateWebhookDelivery relies on.
 	query := `
 		INSERT INTO webhook_deliveries (

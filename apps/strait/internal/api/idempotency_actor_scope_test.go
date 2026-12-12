@@ -193,7 +193,7 @@ func TestOIDCAndAPIKeyActorsAreDistinct(t *testing.T) {
 // caller), the middleware skips dedupe entirely and runs the handler
 // directly. Without an actor, two callers in the same project who pick
 // the same Idempotency-Key would collapse into one cache entry and one
-// of them would silently replay the other's response — a cross-tenant
+// of them would silently replay the other's response, a cross-tenant
 // disclosure risk. The conservative choice is to let every anonymous
 // request execute its handler; trusted internal paths carry their own
 // dedupe tokens or are naturally idempotent.

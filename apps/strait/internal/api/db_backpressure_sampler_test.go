@@ -177,7 +177,7 @@ func TestPoolBackpressureSampler_UsesSingleSnapshotPerSample(t *testing.T) {
 	require.EqualValues(t, 0, ps.fallbackReads.Load())
 }
 
-// All concurrent readers must observe the same verdict — this is the property
+// All concurrent readers must observe the same verdict: this is the property
 // the old delta-in-middleware design failed to provide.
 func TestPoolBackpressureSampler_ConcurrentReadsAreConsistent(t *testing.T) {
 	t.Parallel()

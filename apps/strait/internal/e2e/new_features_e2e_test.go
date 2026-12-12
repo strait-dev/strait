@@ -283,7 +283,7 @@ func TestE2E_RunContinuation_InheritsPayload(t *testing.T) {
 
 		_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 
-		// Continue WITHOUT payload — should inherit parent's
+		// Continue WITHOUT payload: should inherit parent's
 		w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken, `{}`)
 		require.Equal(t, http.
 			StatusCreated,
@@ -321,7 +321,7 @@ func TestE2E_RunContinuation_RejectsNonExecutingRun(t *testing.T) {
 	runID := asString(t, triggerResp, "id")
 	runToken := makeE2ERunToken(t, runID)
 
-	// Run is still queued — should not be able to continue
+	// Run is still queued, should not be able to continue
 	w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken,
 		`{"payload":{"continued":true}}`)
 	require.Equal(t, http.
@@ -395,7 +395,7 @@ func TestE2E_AdaptiveTimeout_FeatureFlagEnabled(t *testing.T) {
 	_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{"finished_at": time.Now()})
 
 	// Verify job health stats via the stats endpoint. The adaptive timeout
-	// feature reads GetJobHealthStats from the store — we can only validate
+	// feature reads GetJobHealthStats from the store; we can only validate
 	// the flag is active by confirming runs complete normally.
 	w = doRequest(t, http.MethodGet, fmt.Sprintf("/v1/runs/%s", runID), "")
 	require.Equal(t, http.

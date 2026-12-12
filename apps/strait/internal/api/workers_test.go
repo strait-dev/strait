@@ -55,7 +55,7 @@ func TestHandleDeleteWorker_NilPubsubReturns503(t *testing.T) {
 }
 
 // TestHandleDeleteWorker_PublishErrorReturns503 ensures publish failure does
-// not silently return 200 — the caller must learn that the disconnect did
+// not silently return 200: the caller must learn that the disconnect did
 // not propagate.
 func TestHandleDeleteWorker_PublishErrorReturns503(t *testing.T) {
 	t.Parallel()
@@ -194,7 +194,7 @@ func TestHandleDeleteWorker_MismatchedAckReturns503(t *testing.T) {
 		GetStatus())
 }
 
-// TestHandleDeleteWorker_UnknownWorker404 — cross-tenant existence guard:
+// TestHandleDeleteWorker_UnknownWorker404: cross-tenant existence guard:
 // a worker not in the caller's project must yield 404, not 503 / 500.
 func TestHandleDeleteWorker_UnknownWorker404(t *testing.T) {
 	t.Parallel()

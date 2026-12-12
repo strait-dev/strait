@@ -50,7 +50,7 @@ func registerWorkerInRegistry(t *testing.T, reg *ConnectionRegistry, workerID, p
 // race: a dispatcher decremented the slot, then ctx.Done() restored it
 // (mirrored here by an explicit Decrement+Increment), then the worker's
 // late TaskResult arrives. The fallback path must NOT credit the slot
-// again — the worker's SlotsAvailable must remain capped at SlotsTotal.
+// again: the worker's SlotsAvailable must remain capped at SlotsTotal.
 func TestIntegration_Fallback_DoesNotOverCreditSlots_WRK058(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)

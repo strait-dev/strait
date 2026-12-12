@@ -3,7 +3,7 @@
 // Deliveries are persisted to the webhook_deliveries table on creation,
 // then processed by a background worker with exponential backoff. If all
 // attempts are exhausted, the delivery moves to "dead" status (DLQ).
-// This survives process restarts — no in-memory state is required.
+// This survives process restarts; no in-memory state is required.
 package webhook
 
 import (
@@ -74,14 +74,14 @@ const (
 	defaultDeliveryConcurrency    = 50
 	defaultWebhookMaxPayloadBytes = 1 << 20 // 1 MB
 	defaultMaxBatchSize           = 50
-	maxResponseBodyDrainBytes     = 1 << 20 // 1 MB — cap response body drain to prevent memory exhaustion
+	maxResponseBodyDrainBytes     = 1 << 20 // 1 MB: cap response body drain to prevent memory exhaustion
 )
 
 // webhookRand is a process-local PRNG used only for retry-backoff jitter.
 // It's seeded from crypto/rand to avoid the deterministic default seed in
 // math/rand/v2's NewPCG, which would make jitter predictable across pods.
-// We don't need cryptographic randomness here — just enough to break up
-// synchronized retry storms — so a non-blocking PCG is appropriate.
+// We don't need cryptographic randomness here, just enough to break up
+// synchronized retry storms, so a non-blocking PCG is appropriate.
 //
 // math/rand/v2's *rand.Rand over PCG is not safe for concurrent use, so the
 // delivery worker dispatches retries from many goroutines in parallel; guard
@@ -743,7 +743,7 @@ func extractPayload(d *domain.WebhookDelivery) json.RawMessage {
 
 // groupByURL groups deliveries by (tenant scope, webhook_url). Including the
 // tenant scope keeps cross-tenant deliveries to the same external URL out of the
-// same batch and out of the same circuit-breaker bucket — otherwise one
+// same batch and out of the same circuit-breaker bucket; otherwise one
 // tenant's failing endpoint would silently trip the breaker for every other
 // tenant pointing at the same host.
 func groupByURL(deliveries []domain.WebhookDelivery) map[string][]domain.WebhookDelivery {
@@ -778,7 +778,7 @@ func deliveryTenantScope(delivery domain.WebhookDelivery) string {
 // batchTenantScope returns the tenant scope (org, falling back to project)
 // shared by every delivery in a batch. groupByURL groups by this same scope, so
 // the first non-empty value represents the whole batch. Keying the circuit
-// breaker on the tenant scope — rather than OrgID alone — prevents deliveries
+// breaker on the tenant scope, rather than OrgID alone, prevents deliveries
 // with an empty OrgID from collapsing unrelated tenants into one URL-only
 // breaker bucket, where one tenant's failures could trip another's breaker.
 func batchTenantScope(deliveries []domain.WebhookDelivery) string {

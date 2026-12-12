@@ -74,7 +74,7 @@ func (q *Queries) AppendAuditEventsUnannounced(ctx context.Context, events ...*d
 // bootstrapped from q.auditSigningKey so signer and verifier converge on a
 // stable per-epoch key independent of in-memory mutations. When no encryption
 // key is configured (unit-test / pre-rotation installs), the in-memory
-// q.auditSigningKey is used directly — matching the legacy behavior.
+// q.auditSigningKey is used directly, matching the legacy behavior.
 //
 // NOTE: This method MUST be called from within a transaction (via
 // withTxInheritKeys in appendRecordEntries) so the bootstrap INSERT and
@@ -104,7 +104,7 @@ func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID strin
 	// Bootstrap: derive a per-(project, epoch) HMAC key from INTERNAL_SECRET
 	// and persist it as the stable per-epoch key. This guarantees that every
 	// project receives a cryptographically independent signing key even for
-	// the pre-rotation epoch — the global q.auditSigningKey is identical
+	// the pre-rotation epoch: the global q.auditSigningKey is identical
 	// across projects and must not be used as the per-epoch key material.
 	// The global key remains only as the legacy fallback in VerifyAuditChain
 	// for chains written before per-epoch keys existed (epoch 0 with no row).
@@ -140,7 +140,7 @@ func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID strin
 		// row was deleted out from under us (impossible inside a tx) or
 		// the insert silently succeeded but the read filter is wrong.
 		// Falling back to the global q.auditSigningKey would have the
-		// signer use a key that the verifier will never look up — future
+		// signer use a key that the verifier will never look up: future
 		// VerifyAuditChain calls would then fail signature comparison on
 		// every row we sign here. Refuse instead.
 		return nil, fmt.Errorf("resolve signing key: bootstrap inserted for project %s epoch %d but subsequent read returned nothing; refusing to sign under global key to avoid signer/verifier key divergence", projectID, epoch)

@@ -10,7 +10,7 @@ import (
 
 // Admin-only endpoint for managing the per-project audit export row cap
 // stored in project_settings.audit_export_row_cap. Access is restricted to
-// internal-secret callers (requireAdmin — mirrors the DLQ admin surface
+// internal-secret callers (requireAdmin; mirrors the DLQ admin surface
 // in audit_deadletter_admin.go). Tenant isolation is structural: the
 // project_id always comes from the authenticated request context, so an
 // admin key scoped to project A cannot mutate project B's quota even by
@@ -22,7 +22,7 @@ import (
 // surprising int64 wrap-around behavior in the streaming cap check.
 //
 // Every mutation emits an audit.export_cap_updated event with the old
-// and new caps — the audit surface audits its own admin changes.
+// and new caps; the audit surface audits its own admin changes.
 
 // UpdateAuditExportCapInput is the PUT body for the admin endpoint.
 // RowCap is an int64 because project_settings.audit_export_row_cap is
@@ -59,7 +59,7 @@ func (s *Server) handleUpdateAuditExportCap(ctx context.Context, input *UpdateAu
 	// project context. A compromised admin key on project A cannot rewrite
 	// project B's cap via a crafted URL. Return 404 (not 403) so a probing
 	// caller cannot distinguish "project B exists but you lack access"
-	// from "project B does not exist" — both leak identical information.
+	// from "project B does not exist": both leak identical information.
 	if input.ID != "" && input.ID != projectID {
 		return nil, huma.Error404NotFound("audit export cap not found")
 	}

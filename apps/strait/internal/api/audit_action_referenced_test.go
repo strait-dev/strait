@@ -18,7 +18,7 @@ import (
 // (internal/store/audit_events.go for audit.retention_trimmed,
 // internal/store/audit_key_rotation.go for audit.key_rotated, and
 // internal/scheduler/audit_reaper.go for audit.deadletter_aged). Every
-// entry in this map needs a reason — the default stance is "a defined
+// entry in this map needs a reason: the default stance is "a defined
 // audit action const must be emitted by at least one call site".
 var auditActionReferenceAllowlist = map[string]string{
 	// Worker connected/disconnected are emitted from internal/api/grpc/stream.go
@@ -35,7 +35,7 @@ var auditActionReferenceAllowlist = map[string]string{
 // TestEveryAuditActionConstHasCallSite_REC011 walks the full set of files that are
 // allowed to emit audit events and asserts that every AuditAction* constant
 // defined in internal/domain/audit_actions.go is referenced by at least one
-// of them. This guards against "phantom" constants — entries that live in
+// of them. This guards against "phantom" constants: entries that live in
 // the taxonomy and schema but are never emitted in practice.
 //
 // Scanned files (non-test):
@@ -53,7 +53,7 @@ func TestEveryAuditActionConstHasCallSite_REC011(t *testing.T) {
 	apiDir, err := filepath.Abs(".")
 	require.NoError(t, err)
 
-	// apiDir = .../apps/strait/internal/api — walk up to apps/strait.
+	// apiDir = .../apps/strait/internal/api; walk up to apps/strait.
 	straitRoot := filepath.Clean(filepath.Join(apiDir, "..", ".."))
 
 	defined := collectAuditActionConsts(t, filepath.Join(straitRoot, "internal", "domain", "audit_actions.go"))

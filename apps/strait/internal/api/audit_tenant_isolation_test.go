@@ -17,7 +17,7 @@ import (
 
 // TestAuditList_CrossTenantIsolation_ACC138 verifies that a caller querying
 // the audit log for a project they don't own never sees the other
-// project's rows. The handler uses projectIDFromContext — the cross-
+// project's rows. The handler uses projectIDFromContext: the cross-
 // tenant query param path is not exposed, but we assert the store is
 // called with the authenticated project id, not whatever the caller
 // might have passed.
@@ -46,7 +46,7 @@ func TestAuditList_CrossTenantIsolation_ACC138(t *testing.T) {
 }
 
 // TestAuditList_InjectsFiltersParameterized verifies that resource_type
-// and resource_id query params are passed as parameterized arguments —
+// and resource_id query params are passed as parameterized arguments,
 // the store interface accepts them as strings, not concatenated into
 // raw SQL, so injection is impossible at the API layer. This test
 // locks the behavior in case someone refactors to string-concat.
@@ -63,7 +63,7 @@ func TestAuditList_InjectsFiltersParameterized(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	// Attempt classic SQL injection payload — the store should receive
+	// Attempt classic SQL injection payload: the store should receive
 	// the literal value, not a parsed SQL fragment.
 	payload := "'; DROP TABLE audit_events --"
 	req := authedProjectRequest(http.MethodGet,

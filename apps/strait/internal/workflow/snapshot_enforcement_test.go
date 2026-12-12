@@ -43,7 +43,7 @@ func TestLoadStepDefinitions_WithSnapshot(t *testing.T) {
 	// Override GetWorkflowSnapshot on the store mock to return our snapshot.
 	origGetSnapshot := ms.GetWorkflowSnapshot
 	_ = origGetSnapshot
-	// We need a custom mock — extend the callback store.
+	// We need a custom mock: extend the callback store.
 	snapshotStore := &snapshotMockCallbackStore{
 		mockCallbackStore: ms,
 		getWorkflowSnapshotFn: func(_ context.Context, _, id string) (*domain.WorkflowSnapshot, error) {

@@ -37,7 +37,7 @@ func TestSnoozeRun_IntMaxSnoozeCount_NoOverflow(t *testing.T) {
 
 	meta := calls[0].fields["metadata"].(map[string]string)
 	// MaxInt + 1 overflows to MinInt in Go. The string will be negative.
-	// This is a known edge case — verify it doesn't panic.
+	// This is a known edge case; verify it doesn't panic.
 	count, err := strconv.Atoi(meta["snooze_count"])
 	require.NoError(
 		t, err)
@@ -117,7 +117,7 @@ func TestSnoozeRun_MaxExceeded_HandleSystemFailureFails(t *testing.T) {
 	exec.snoozeRun(context.Background(), run, "circuit breaker open", nil)
 	require.NotEqual(t, 0, callCount)
 
-	// handleSystemFailure was attempted but failed — verify it was called.
+	// handleSystemFailure was attempted but failed; verify it was called.
 }
 
 func TestSnoozeRun_CancelledContext(t *testing.T) {
@@ -263,7 +263,7 @@ func TestHandleFailure_ClientError_NoRetry(t *testing.T) {
 	exec.handleFailure(context.Background(), run, job, policy, clientErr, nil)
 
 	calls := store.statusUpdates()
-	// Client errors should NOT retry — should go straight to dead letter.
+	// Client errors should NOT retry; should go straight to dead letter.
 	for _, c := range calls {
 		require.NotEqual(t, domain.
 			RunStateQueued,
@@ -464,7 +464,7 @@ func TestRunEventLoop_SubscriberPanic_CrashesLoop(t *testing.T) {
 
 	select {
 	case <-done:
-		// Loop crashed due to subscriber panic — this documents current behavior.
+		// Loop crashed due to subscriber panic; this documents current behavior.
 		// Subscriber 2 never received the event.
 	case <-time.After(2 * time.Second):
 		require.Fail(t, "expected event loop to crash from subscriber panic")
@@ -499,7 +499,7 @@ func TestEmit_ConcurrentEmits_NoRace(t *testing.T) {
 	require.Equal(t, 50, count)
 }
 
-// Adversarial isTerminalStatus tests — catches the bug where
+// Adversarial isTerminalStatus tests: catches the bug where
 // StatusCrashed, StatusCanceled, StatusExpired were missing.
 
 func TestIsTerminalStatus_MatchesDomainIsTerminal(t *testing.T) {
@@ -525,7 +525,7 @@ func TestMetricsSubscriber_NilRun_TerminalEvent_NoPanic(t *testing.T) {
 	m, _, _, _ := telemetry.InitMetrics("test-adv-nilrun", "test")
 	sub := MetricsSubscriber(m)
 
-	// Terminal event with nil Run — should not panic.
+	// Terminal event with nil Run; should not panic.
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventCompleted,
 		FromStatus: domain.RunStateRunning,
@@ -581,7 +581,7 @@ func TestMetricsSubscriber_CrashedStatus_RecordsDuration(t *testing.T) {
 
 	start := time.Now().Add(-3 * time.Second)
 	end := time.Now()
-	// StatusCrashed is terminal — should record RunDuration (this was previously broken).
+	// StatusCrashed is terminal: should record RunDuration (this was previously broken).
 	sub(context.Background(), RunLifecycleEvent{
 		Type:       EventSystemFailed,
 		FromStatus: domain.RunStateRunning,

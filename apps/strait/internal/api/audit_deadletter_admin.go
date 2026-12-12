@@ -26,7 +26,7 @@ import (
 // context yields 400, not a cross-tenant read.
 //
 // Each access emits its own audit event (audit.deadletter_read,
-// audit.deadletter_replayed, audit.deadletter_dropped) — the audit log
+// audit.deadletter_replayed, audit.deadletter_dropped): the audit log
 // audits its own admin surface.
 
 // DeadletterEntry is the wire representation of a single DLQ row. Matches
@@ -88,7 +88,7 @@ func (s *Server) requireAdmin(ctx context.Context) error {
 // leaking anything sensitive even if a caller attempted to inject one.
 //
 // The previous implementation was a substring allow-list on a handful
-// of key-name markers ("secret", "token", ...) — trivial to bypass by
+// of key-name markers ("secret", "token", ...), trivial to bypass by
 // encoding the secret under a different name in the value. We instead
 // run the same scanAndRedact used by audit emit, which matches shape
 // regardless of context and replaces the match with a typed marker
@@ -121,7 +121,7 @@ func (s *Server) handleListDeadletter(ctx context.Context, input *ListDeadletter
 	// in the query, it must match the authenticated project context.
 	// Return 404 (not 403) so a probing admin key cannot distinguish
 	// "project B exists but is cross-tenant" from "project B does not
-	// exist" — either response would leak the same information.
+	// exist": either response would leak the same information.
 	if input.ProjectID != "" && input.ProjectID != projectID {
 		return nil, huma.Error404NotFound("deadletter queue not found")
 	}
@@ -230,7 +230,7 @@ func (s *Server) handleReplayDeadletter(ctx context.Context, input *ReplayDeadle
 	}
 
 	// Structural tenant isolation: the atomic replay is scoped by project_id, so
-	// an admin of project A asking for project B's row gets a 404 — never a leak.
+	// an admin of project A asking for project B's row gets a 404, never a leak.
 	newEventID := uuid.Must(uuid.NewV7()).String()
 	newEvent, replayed, replayErr := replayer.ReplayAuditEventDeadletter(ctx, input.ID, projectID, newEventID)
 	if replayErr != nil {

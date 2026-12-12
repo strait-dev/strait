@@ -115,7 +115,7 @@ func TestHandleStraitJSONSchema_SchemaIDMatchesRoute(t *testing.T) {
 		id)
 }
 
-// TestHandleStraitJSONSchema_NoAuthRequired verifies the endpoint is public —
+// TestHandleStraitJSONSchema_NoAuthRequired verifies the endpoint is public:
 // an unauthenticated request must return 200, not 401.
 func TestHandleStraitJSONSchema_NoAuthRequired(t *testing.T) {
 	t.Parallel()

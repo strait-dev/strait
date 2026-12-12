@@ -130,7 +130,7 @@ func WithReadyRunEnqueuer(enqueuer ReadyRunEnqueuer) ServerOption {
 //     run-result / log-line fan-out. A nil publisher would panic the first
 //     time a worker connects (Subscribe / Publish dereference). We refuse
 //     to boot rather than serve a half-functional stream.
-//   - Returns an error if TLS is configured but cert/key cannot be loaded —
+//   - Returns an error if TLS is configured but cert/key cannot be loaded;
 //     silent fallback to plaintext would leak API keys in transit.
 func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, opts ...ServerOption) (*Server, error) {
 	if pub == nil {

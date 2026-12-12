@@ -93,7 +93,7 @@ func TestAuditEvent_EmptyForensicFieldsAreTolerated(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
-	// No actor, no forensic fields — internal caller.
+	// No actor, no forensic fields: internal caller.
 	srv.emitAuditEvent(ctx, domain.AuditActionJobCreated, "job", "job-1", map[string]any{
 		"name": "x", "slug": "x", "execution_mode": "http",
 	})

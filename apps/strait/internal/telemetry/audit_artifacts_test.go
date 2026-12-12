@@ -86,7 +86,7 @@ func loadAlerts(t *testing.T) alertFile {
 	return af
 }
 
-// TestAuditAlerts_PromQLParses is a regex-based sanity check — we do not pull
+// TestAuditAlerts_PromQLParses is a regex-based sanity check: we do not pull
 // in github.com/prometheus/prometheus because it would bloat go.mod for a
 // single static-validation test. The check ensures every alert expression is
 // non-empty, references at least one metric identifier, and uses balanced

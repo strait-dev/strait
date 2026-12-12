@@ -434,8 +434,8 @@ var siitNet = mustParseNets("::ffff:0:0:0/96")[0]
 //   - 2002::/16         6to4 (RFC 3056); embedded IPv4 lives in bytes 2..6
 //
 // In NAT64/DNS64 deployments (AWS IPv6-only subnets, IPv6-mostly Kubernetes)
-// an attacker-controlled hostname can resolve to 64:ff9b::a9fe:a9fe — the
-// NAT64 form of 169.254.169.254 — and slip past a guard that only decoded the
+// an attacker-controlled hostname can resolve to 64:ff9b::a9fe:a9fe, the
+// NAT64 form of 169.254.169.254, and slip past a guard that only decoded the
 // IPv4-mapped and IPv4-compatible shapes.
 //
 //nolint:cyclop,gocognit,gocyclo,maintidx // address guard: one branch per IPv6 form that carries an IPv4 address
@@ -464,13 +464,13 @@ func embeddedIPv4(ip net.IP) net.IP {
 	if siitNet.Contains(ip) {
 		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
 	}
-	// NAT64 well-known prefix 64:ff9b:: — embedded IPv4 in the low 32 bits.
+	// NAT64 well-known prefix 64:ff9b::, embedded IPv4 in the low 32 bits.
 	if ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b &&
 		ip[4] == 0x00 && ip[5] == 0x00 && ip[6] == 0x00 && ip[7] == 0x00 &&
 		ip[8] == 0x00 && ip[9] == 0x00 && ip[10] == 0x00 && ip[11] == 0x00 {
 		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
 	}
-	// NAT64 local-use prefix 64:ff9b:1::/96 (RFC 8215) — embedded IPv4 in the low
+	// NAT64 local-use prefix 64:ff9b:1::/96 (RFC 8215), embedded IPv4 in the low
 	// 32 bits. The whole 64:ff9b:1::/48 block is also blocked by privateRanges;
 	// decoding here lets the embedded IPv4 itself be range-checked.
 	if ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b &&
@@ -478,7 +478,7 @@ func embeddedIPv4(ip net.IP) net.IP {
 		ip[8] == 0x00 && ip[9] == 0x00 && ip[10] == 0x00 && ip[11] == 0x00 {
 		return net.IPv4(ip[12], ip[13], ip[14], ip[15])
 	}
-	// 6to4: 2002:WWXX:YYZZ::/48 — embedded IPv4 in bytes 2..6.
+	// 6to4: 2002:WWXX:YYZZ::/48, embedded IPv4 in bytes 2..6.
 	// 2002:7f00:0001:: is 6to4 of 127.0.0.1.
 	if ip[0] == 0x20 && ip[1] == 0x02 {
 		return net.IPv4(ip[2], ip[3], ip[4], ip[5])

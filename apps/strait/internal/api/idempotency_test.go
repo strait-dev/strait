@@ -1581,7 +1581,7 @@ func TestIdempotency_TerminalRunAllowsKeyReuse(t *testing.T) {
 				},
 				GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
 					// Store now filters by non-terminal statuses, so terminal
-					// runs are not returned — the lookup returns nil (miss).
+					// runs are not returned: the lookup returns nil (miss).
 					return nil, nil
 				},
 			}
@@ -1660,7 +1660,7 @@ func TestIdempotency_NonTerminalRunStillReturnsHit_REST067(t *testing.T) {
 	}
 }
 
-// Verify the idempotency check does NOT filter by project — it's per-job only.
+// Verify the idempotency check does NOT filter by project; it's per-job only.
 // This matters because different projects could theoretically have the same job ID
 // (though in practice UUIDs make this unlikely).
 
@@ -1882,7 +1882,7 @@ func TestIdempotency_HitIgnoresNewPriority(t *testing.T) {
 	mustUnmarshal(t, w.Body.Bytes(), &resp)
 	require.Equal(t, "run-p3", resp["id"])
 
-	// The response only includes id and status, not priority — but the key
+	// The response only includes id and status, not priority, but the key
 	// point is the original run was returned, not a new one with priority 9.
 }
 
@@ -1961,7 +1961,7 @@ func TestIdempotency_MissStoresJobVersion(t *testing.T) {
 	)
 }
 
-// Verify idempotency key is NOT trimmed or normalized — stored exactly as sent.
+// Verify idempotency key is NOT trimmed or normalized: stored exactly as sent.
 
 func TestIdempotency_KeyNotNormalized(t *testing.T) {
 	t.Parallel()
@@ -2246,7 +2246,7 @@ func TestIdempotency_BodyFieldIdempotencyKeyRejected_REST072(t *testing.T) {
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	// Body has idempotency_key — this field is unknown but TypedHandler
+	// Body has idempotency_key; this field is unknown but TypedHandler
 	// silently ignores unknown fields (idempotency_key must be sent via header).
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-1/trigger", `{"payload":{},"idempotency_key":"body-key"}`))
 	require.Equal(t, http.StatusCreated,

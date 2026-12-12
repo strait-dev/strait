@@ -120,7 +120,7 @@ func idempotencyBackoffWithJitter(attempt int) time.Duration {
 //
 //	N = 1,000,000      -> ~2.7e-8  (1 chance in 37 million)
 //	N = 100,000,000    -> ~2.7e-4  (1 chance in ~3,700)
-//	N = 1,000,000,000  -> ~2.7e-2  (~3% — exceptionally large tenant scale)
+//	N = 1,000,000,000  -> ~2.7e-2  (~3%, exceptionally large tenant scale)
 //
 // A collision means two unrelated (project, key) pairs serialize on the
 // same pg_advisory_xact_lock, costing one extra microsecond of contention

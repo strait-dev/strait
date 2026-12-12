@@ -129,7 +129,7 @@ func TestTryAcquireIdempotencyKeyLegacy_DeletePropagatesError(t *testing.T) {
 			Error(), "delete expired idempotency key")
 
 	// Belt-and-suspenders: the function must NOT have attempted the retry
-	// insert after a failed delete — otherwise the original error semantics
+	// insert after a failed delete; otherwise the original error semantics
 	// (broken connection masquerading as a transient conflict) creep back in.
 	require.True(t, tx.hasCall("delete"))
 	require.False(t, tx.attemptedRetryInsertAfterDelete())

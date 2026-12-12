@@ -40,7 +40,7 @@ func newStraitClient(t *testing.T) *straitClient {
 	t.Helper()
 	key, err := os.ReadFile("/tmp/strait-test-api-key")
 	if err != nil {
-		t.Skipf("no api key at /tmp/strait-test-api-key — run smoke_test.sh first: %v", err)
+		t.Skipf("no api key at /tmp/strait-test-api-key; run smoke_test.sh first: %v", err)
 	}
 	return &straitClient{
 		apiKey: string(bytes.TrimSpace(key)),
@@ -170,7 +170,7 @@ func (ep *jobEndpoint) handleRun(w http.ResponseWriter, r *http.Request) {
 	// If no run token, the worker may not have JWT signing configured.
 	// Still return 200 so the run completes via HTTP response, but skip SDK calls.
 	if runToken == "" {
-		ep.addError(fmt.Sprintf("[%s] missing X-Run-Token — skipping SDK callbacks", runID))
+		ep.addError(fmt.Sprintf("[%s] missing X-Run-Token, skipping SDK callbacks", runID))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true,"skipped_sdk":true}`))
 		return
@@ -362,7 +362,7 @@ func TestEndToEndJobExecution(t *testing.T) {
 			completed++
 
 			// Verify SDK data was persisted. Responses may be paginated
-			// ({"data":[...]}) or bare arrays — try both.
+			// ({"data":[...]}) or bare arrays; try both.
 			countItems := func(body []byte) int {
 				var paginated struct {
 					Data []json.RawMessage `json:"data"`

@@ -549,7 +549,7 @@ func TestGetResolvedEnvironmentVariables_CrossTenantSeedReturnsNotFound_PROJ029(
 // exactly the resolver's CTE depth ceiling (10) and confirms it resolves
 // without error. Previously, the truncation guard inspected the leaf's
 // parent_id instead of the deepest returned ancestor's, so any chain whose
-// leaf had a parent — including valid full-length ones — wrongly tripped
+// leaf had a parent (including valid full-length ones) wrongly tripped
 // "exceeded max inheritance depth".
 func TestGetResolvedEnvironmentVariables_MaxDepthChainResolves(t *testing.T) {
 	ctx := context.Background()

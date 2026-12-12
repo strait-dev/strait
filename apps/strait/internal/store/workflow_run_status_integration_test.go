@@ -51,7 +51,7 @@ func TestUpdateWorkflowRunStatus_WrongFromStatus_ReturnsConflictError(t *testing
 	require.NoError(t, q.CreateWorkflowRun(ctx, run))
 	// run is now in WfStatusPending
 
-	// Attempt transition from WfStatusRunning (wrong) to WfStatusCompleted — run is actually pending.
+	// Attempt transition from WfStatusRunning (wrong) to WfStatusCompleted; run is actually pending.
 	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusCompleted, map[string]any{
 		"finished_at": time.Now().UTC(),
 	})
@@ -91,7 +91,7 @@ func TestUpdateWorkflowRunStatus_AlreadyInTargetStatus_ReturnsNil(t *testing.T) 
 	}))
 
 	// Call again with the same from=pending, to=running; the run is already running,
-	// so from does not match — but to matches the current state. The store should return nil (idempotent).
+	// so from does not match, but to matches the current state. The store should return nil (idempotent).
 	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
 		"started_at": time.Now().UTC(),
 	})

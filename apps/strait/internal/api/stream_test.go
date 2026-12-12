@@ -34,7 +34,7 @@ func TestHandleRunStream_CrossProjectReturns404(t *testing.T) {
 	// Regression: an authenticated caller in project "proj-attacker" must
 	// not be able to subscribe to a run owned by "proj-victim". The handler
 	// should return 404 (not 200, not 403) to avoid leaking run existence.
-	// This is the SSE BOLA bug — RLS does not enforce isolation on long-lived
+	// This is the SSE BOLA bug: RLS does not enforce isolation on long-lived
 	// SSE connections, so the handler must check application-side.
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
@@ -392,7 +392,7 @@ func TestHandleRunStream_ClientDisconnect(t *testing.T) {
 		},
 	}
 
-	// Channel that blocks forever — the context cancellation should stop the handler
+	// Channel that blocks forever; the context cancellation should stop the handler
 	ch := make(chan []byte)
 	pub := &mockPublisher{
 		subscribeFn: func(_ context.Context, _ string) (*pubsub.Subscription, error) {

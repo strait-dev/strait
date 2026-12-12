@@ -338,7 +338,7 @@ func TestVerifyStraitDispatchSignature_IntegrationReceiver_SDK063(t *testing.T) 
 		body,
 	), string(gotBody))
 
-	// Now send with wrong secret — must get 401.
+	// Now send with wrong secret; must get 401.
 	badTS, badSig := loadtest.SignStraitDispatch("wrong-secret", body)
 	req2, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/dispatch", strings.NewReader(string(body)))
 	req2.Header.Set("X-Strait-Timestamp", badTS)

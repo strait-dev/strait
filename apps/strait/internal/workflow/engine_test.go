@@ -3325,7 +3325,7 @@ func TestStepCallback_SkipStep_PIPE123(t *testing.T) {
 		)
 	})
 
-	t.Run("skip step with pending approval — approval update fails returns error", func(t *testing.T) {
+	t.Run("skip step with pending approval: approval update fails returns error", func(t *testing.T) {
 		t.Parallel()
 		stepUpdated := false
 		ms := &mockCallbackStore{
@@ -3362,7 +3362,7 @@ func TestStepCallback_SkipStep_PIPE123(t *testing.T) {
 		)
 	})
 
-	t.Run("skip step with pending approval — approval lookup failure aborts skip", func(t *testing.T) {
+	t.Run("skip step with pending approval: approval lookup failure aborts skip", func(t *testing.T) {
 		t.Parallel()
 		updateCalled := false
 		stepUpdated := false
@@ -4493,7 +4493,7 @@ func TestRetryWorkflowRun(t *testing.T) {
 			"retry-run",
 			newRun.ID)
 
-		// All steps completed in original — both should be pre-completed.
+		// All steps completed in original: both should be pre-completed.
 		for _, ref := range []string{"a", "b"} {
 			sr, ok := stepRunsCreated[ref]
 			require.True(t,
@@ -5473,7 +5473,7 @@ func TestGetNestingDepth_Direct(t *testing.T) {
 	})
 }
 
-// propagateToParent tests — exercised indirectly through OnJobRunTerminal.
+// propagateToParent tests, exercised indirectly through OnJobRunTerminal.
 
 func TestPropagateToParent_ChildCompleted_PIPE145(t *testing.T) {
 	t.Parallel()
@@ -6450,7 +6450,7 @@ func TestStartStep_WaitForEvent_EmptyEventKey(t *testing.T) {
 		stepStatusUpdated,
 	)
 
-	// Step status should NOT have been updated — fail fast before DB writes.
+	// Step status should NOT have been updated: fail fast before DB writes.
 }
 
 func TestTriggerWorkflow_WaitForEventStep_RootStep(t *testing.T) {

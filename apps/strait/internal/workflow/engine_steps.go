@@ -490,7 +490,7 @@ func (e *WorkflowEngine) startSubWorkflowStep(
 }
 
 // startWaitForEventStep pauses execution until an external event is received.
-// No goroutine is held — the wait is a database row.
+// No goroutine is held: the wait is a database row.
 //
 //nolint:maintidx // Creates the wait and moves its step in one transition; it stays whole.
 func (e *WorkflowEngine) startWaitForEventStep(

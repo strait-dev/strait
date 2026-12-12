@@ -137,7 +137,7 @@ func TestCrossTenant_CountProjectQueuedRuns_CrossProjectIsolation_DB007(t *testi
 
 // Webhook subscription cross-tenant isolation via RLS
 
-// GetWebhookSubscription takes only (ctx, id) — it does not accept a
+// GetWebhookSubscription takes only (ctx, id); it does not accept a
 // projectID parameter, so tenant isolation depends on RLS enforcing it
 // via the current_setting('app.current_project_id') policy on the
 // webhook_subscriptions table. This test binds the project context on

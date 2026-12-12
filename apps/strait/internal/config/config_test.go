@@ -1073,7 +1073,7 @@ func TestLoad_InvalidRedisURL(t *testing.T) {
 // TestEnvExample_ListsAllAuditVars asserts the repository .env.example file
 // enumerates every AUDIT_* config field. If a new field is added to config.go
 // without updating .env.example, this test fails. When run outside a repo
-// checkout (e.g. from a packaged tarball) the file may not be findable —
+// checkout (e.g. from a packaged tarball) the file may not be findable;
 // in that case the test is skipped with a diagnostic listing the search path.
 func TestEnvExample_ListsAllAuditVars(t *testing.T) {
 	t.Parallel()

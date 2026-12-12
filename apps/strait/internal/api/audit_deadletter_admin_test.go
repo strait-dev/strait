@@ -420,7 +420,7 @@ func TestRedactDeadletterFilter_StripsSecretShapes(t *testing.T) {
 }
 
 // TestRedactDeadletterFilter_PassesThroughPlainValues asserts normal
-// query params survive unchanged — the scanner must not false-positive
+// query params survive unchanged: the scanner must not false-positive
 // on UUID-shaped cursors, numeric limits, or short project ids.
 func TestRedactDeadletterFilter_PassesThroughPlainValues(t *testing.T) {
 	t.Parallel()

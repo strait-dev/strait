@@ -94,7 +94,7 @@ func (c *AuditEmitHarnessConfig) withDefaults() AuditEmitHarnessConfig {
 }
 
 // AuditEmitHarness mirrors the production audit group committer.
-// It is NOT a public API of Strait — it is a test-only construct. The
+// It is NOT a public API of Strait: it is a test-only construct. The
 // goal is to measure emit latency, queue depth, and deadletter behavior
 // under configurable store/SIEM failure modes.
 type AuditEmitHarness struct {

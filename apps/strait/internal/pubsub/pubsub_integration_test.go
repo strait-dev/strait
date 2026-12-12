@@ -124,7 +124,7 @@ func TestSubscribe_ChannelIsolation(t *testing.T) {
 	case got := <-subB.Ch:
 		assert.Failf(t, "subB received unexpected message", "%q", got)
 	case <-time.After(300 * time.Millisecond):
-		// Expected — no cross-channel leakage.
+		// Expected: no cross-channel leakage.
 	}
 }
 
@@ -146,7 +146,7 @@ func TestSubscription_CloseStopsReceiving(t *testing.T) {
 	sub, err := pub.Subscribe(ctx, "test:close-stop")
 	require.NoError(t, err)
 
-	// Close the subscription — the internal goroutine should exit
+	// Close the subscription; the internal goroutine should exit
 	// and close the channel.
 	sub.Close()
 
@@ -161,7 +161,7 @@ func TestSubscription_CloseStopsReceiving(t *testing.T) {
 				require.FailNow(t, "channel did not close after subscription Close()")
 			}
 		}
-		// ok == false means channel is closed — correct.
+		// ok == false means the channel is closed, as it should be.
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "channel did not close after subscription Close()")
 	}
@@ -191,7 +191,7 @@ func TestSubscribe_SlowConsumer_EVT206(t *testing.T) {
 		))
 	}
 
-	// Drain the channel — we should receive fewer than total because
+	// Drain the channel; we should receive fewer than total because
 	// the non-blocking send drops messages when the buffer is full.
 	var received int
 drain:
@@ -219,5 +219,5 @@ func TestRedisPublisher_Close(t *testing.T) {
 	assert.Error(t, client.Ping(context.
 		Background()).Err())
 
-	// Underlying client should be closed — operations should fail.
+	// Underlying client should be closed; operations should fail.
 }

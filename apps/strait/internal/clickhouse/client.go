@@ -1,5 +1,5 @@
 // Package clickhouse provides optional ClickHouse integration for analytics and log export.
-// ClickHouse is never required for operational correctness — the engine always uses Postgres.
+// ClickHouse is never required for operational correctness: the engine always uses Postgres.
 package clickhouse
 
 import (

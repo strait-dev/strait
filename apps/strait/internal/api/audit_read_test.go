@@ -274,7 +274,7 @@ func TestSecretReadAudit_NeverContainsKeyMaterial(t *testing.T) {
 	}
 
 	// And the raw marshaled payload must not contain the plaintext value or
-	// ciphertext — defense in depth against a future emitter accidentally
+	// ciphertext: defense in depth against a future emitter accidentally
 	// stuffing it under a renamed key.
 	raw := string(found.Details)
 	for _, needle := range []string{"super-secret-value", "ENC:super-secret-value"} {

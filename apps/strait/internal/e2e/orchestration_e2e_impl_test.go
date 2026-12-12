@@ -215,7 +215,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 		queued)
 
 	// Set up an in-process worker via the gRPC registry directly (no real gRPC
-	// connection needed — we own both sides of the channel).
+	// connection needed; we own both sides of the channel).
 	workerID := "e2e-test-worker-" + newID()
 	sendCh := make(chan *workerv1.ServerMessage, runCount*2)
 	registry := grpcpkg.NewConnectionRegistry()

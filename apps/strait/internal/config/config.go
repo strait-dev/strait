@@ -97,7 +97,7 @@ type Config struct {
 	AuditSIEMFlushInterval  time.Duration `env:"AUDIT_SIEM_FLUSH_INTERVAL" default:"10s"`
 	AuditDLQReclaimBatch    int           `env:"AUDIT_DLQ_RECLAIM_BATCH" default:"200"`
 	// AuditDLQMaxAgeDays bounds how long a deadletter row may live before the
-	// DLQ retention reaper drops it. 0 disables the sweep — useful for
+	// DLQ retention reaper drops it. 0 disables the sweep, useful for
 	// installations where operators want to retain forever and rely on
 	// manual triage. Default is 30 days.
 	AuditDLQMaxAgeDays int `env:"AUDIT_DLQ_MAX_AGE_DAYS" default:"30"`
@@ -825,7 +825,7 @@ func validateAuditConfig(cfg *Config) error {
 		if u.User != nil {
 			return &domain.ConfigError{
 				Field:   "AUDIT_SIEM_ENDPOINT",
-				Message: "must not contain userinfo (user:password@host) — use AUDIT_SIEM_AUTH_TOKEN for credentials",
+				Message: "must not contain userinfo (user:password@host); use AUDIT_SIEM_AUTH_TOKEN for credentials",
 			}
 		}
 	}

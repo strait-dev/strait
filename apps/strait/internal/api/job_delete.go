@@ -32,7 +32,7 @@ func (s *Server) handleDeleteJob(ctx context.Context, input *DeleteJobInput) (*s
 			return nil, huma.Error404NotFound("job not found")
 		}
 		if errors.Is(err, store.ErrJobHasActiveRuns) {
-			return nil, huma.Error409Conflict("job has active runs — cancel them first or wait for completion")
+			return nil, huma.Error409Conflict("job has active runs: cancel them first or wait for completion")
 		}
 		return nil, internalError("failed to delete job", err)
 	}

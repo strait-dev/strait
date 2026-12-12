@@ -158,7 +158,7 @@ jobs:
           # Rekor transparency log entries provide the timestamp proof the
           # Kyverno policy verifies. An additional RFC 3161 TSA is a future
           # enhancement but is currently incompatible with cosign 2.6+'s
-          # signing-config auto-discovery — it needs all service URLs
+          # signing-config auto-discovery, which needs all service URLs
           # specified together (fulcio, rekor, oidc, tsa) rather than just
           # one. Tracked as a follow-up.
           # The OIDC issuer is auto-discovered from the GitHub Actions
@@ -420,7 +420,7 @@ jobs:
           PREV="$(git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${CURRENT}$" | head -1 || true)"
           echo "tag=${PREV}" >> "$GITHUB_OUTPUT"
           if [ -z "$PREV" ]; then
-            echo "No previous stable release tag found — skipping SBOM diff."
+            echo "No previous stable release tag found, skipping SBOM diff."
           else
             echo "Diffing against ${PREV}"
           fi
@@ -459,7 +459,7 @@ jobs:
             echo "### ${image}" >> "$GITHUB_STEP_SUMMARY"
 
             if ! fetch_sbom "${image}" "${CUR_TAG}" "sbom-artifacts/${image}-current.spdx.json"; then
-              echo "Could not fetch SBOM for ${image}:${CUR_TAG} — skipping diff." >> "$GITHUB_STEP_SUMMARY"
+              echo "Could not fetch SBOM for ${image}:${CUR_TAG}, skipping diff." >> "$GITHUB_STEP_SUMMARY"
               echo "" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
@@ -473,7 +473,7 @@ jobs:
             {
               scripts/sbom-diff.sh \
                 "sbom-artifacts/${image}-current.spdx.json" \
-                "sbom-artifacts/${image}-previous.spdx.json" || echo "sbom-diff.sh failed for ${image} — see job logs"
+                "sbom-artifacts/${image}-previous.spdx.json" || echo "sbom-diff.sh failed for ${image}, see job logs"
               echo
             } >> "$GITHUB_STEP_SUMMARY"
           done

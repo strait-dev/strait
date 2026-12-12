@@ -76,7 +76,7 @@ func TestNewOIDCVerifier_ECDSAKeyRejected(t *testing.T) {
 func TestNewOIDCVerifier_SmallRSAKey(t *testing.T) {
 	t.Parallel()
 
-	// 1024-bit RSA key — weaker than recommended but library may still parse it
+	// 1024-bit RSA key: weaker than recommended but library may still parse it
 	smallKey, err := rsa.GenerateKey(rand.Reader, 1024)
 	require.NoError(t, err)
 
@@ -135,7 +135,7 @@ func TestOIDCVerify_RejectsHS256Token(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	v := mustOIDCVerifier(t, pubPEM, "https://issuer.test", "aud-test")
 
-	// Sign with HS256 (HMAC) — should be rejected
+	// Sign with HS256 (HMAC); should be rejected
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
 		Subject:   "user-hmac",
 		Issuer:    "https://issuer.test",
@@ -529,7 +529,7 @@ func TestOIDCAuth_BearerWithExtraSpaces(t *testing.T) {
 		w.
 			Code)
 
-	// Should succeed — whitespace is trimmed
+	// Should succeed: whitespace is trimmed
 }
 
 // TestOIDCAuth_StraitPrefixRoutesToAPIKey_ACC080 verifies that tokens starting with

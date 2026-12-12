@@ -88,7 +88,7 @@ func dashboardAuditMetricRefs(t *testing.T) map[string]struct{} {
 // TestAuditDashboardDrift asserts every strait_audit_* metric referenced
 // by the Grafana dashboard is registered in metrics.go. A dashboard
 // panel that references a non-existent metric silently shows as "no
-// data" in production — this test catches the drift at code review.
+// data" in production; this test catches the drift at code review.
 func TestAuditDashboardDrift(t *testing.T) {
 	t.Parallel()
 

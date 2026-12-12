@@ -7,12 +7,12 @@
 #   - An expiration date (`exp:YYYY-MM-DD`) so Trivy re-raises the
 #     finding if we forget to revisit it
 #
-# Before adding a line here, try to fix the vulnerability first — pin a
+# Before adding a line here, try to fix the vulnerability first: pin a
 # newer base image, upgrade a dependency, or swap to a different runtime.
 # This file is a last resort for upstream issues that are genuinely not
 # exploitable in our context.
 
-# CVE-2026-28390 — OpenSSL NULL pointer dereference DoS via crafted
+# CVE-2026-28390: OpenSSL NULL pointer dereference DoS via crafted
 # Cryptographic Message Syntax (CMS / PKCS#7) structures.
 #
 # Affects: strait-app runtime image (gcr.io/distroless/nodejs22-debian12)
@@ -33,7 +33,7 @@
 # Debian 12 source-package rebuild.
 CVE-2026-28390 exp:2026-06-10
 
-# CVE-2026-28387 / CVE-2026-28388 / CVE-2026-28389 / CVE-2026-31789 —
+# CVE-2026-28387 / CVE-2026-28388 / CVE-2026-28389 / CVE-2026-31789:
 # additional libssl3 vulnerabilities in the same Debian 12 source
 # package as CVE-2026-28390 above. All four are fixed upstream in
 # libssl3 3.0.19-1~deb12u2 and ship together once Google rebuilds the
@@ -56,7 +56,7 @@ CVE-2026-28388 exp:2026-06-10
 CVE-2026-28389 exp:2026-06-10
 CVE-2026-31789 exp:2026-06-10
 
-# CVE-2026-29181 — OpenTelemetry-Go multi-value `baggage` header
+# CVE-2026-29181: OpenTelemetry-Go multi-value `baggage` header
 # extraction triggers excessive allocations (DoS amplification).
 # Fixed upstream in go.opentelemetry.io/otel 1.41.0.
 #
@@ -110,7 +110,7 @@ CVE-2026-39820 exp:2026-08-10
 CVE-2026-39836 exp:2026-08-10
 CVE-2026-42499 exp:2026-08-10
 
-# CVE-2026-46680 — containerd user-ID handling bypass that can defeat a
+# CVE-2026-46680: containerd user-ID handling bypass that can defeat a
 # `runAsNonRoot` security-context constraint. Fixed upstream in
 # containerd 1.7.32.
 #
@@ -122,7 +122,7 @@ CVE-2026-42499 exp:2026-08-10
 # Not exploitable in our context: the strait container never executes
 # soci (ENTRYPOINT is `strait`). The vulnerable containerd code path is
 # the snapshotter/runtime user-ID resolution that runs on a node when
-# containerd itself launches a container — it is not reachable by running
+# containerd itself launches a container; it is not reachable by running
 # the soci CLI, and nothing inside the strait container invokes it. Image
 # `runAsNonRoot` enforcement is performed by the host kubelet/containerd,
 # not by the copy of containerd vendored into soci.

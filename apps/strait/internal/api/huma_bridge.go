@@ -94,7 +94,7 @@ func TypedHandler[I any, O any](s *Server, status int, handler func(ctx context.
 		ctx = context.WithValue(ctx, ctxKeyRequest, r)
 		// Revalidate live run-token state whenever the request was authenticated
 		// with a run token (ctxRunIDKey is set by runTokenAuth), rather than
-		// gating on the URL path prefix — a path-topology check silently skips
+		// gating on the URL path prefix: a path-topology check silently skips
 		// revalidation if an SDK route is ever mounted under a different prefix.
 		if runID, ok := ctx.Value(ctxRunIDKey).(string); ok && runID != "" {
 			if err := s.revalidateRunTokenState(ctx); err != nil {

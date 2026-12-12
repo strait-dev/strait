@@ -74,7 +74,7 @@ func TestRegistry_ReconnectClosesOldRevokeCh(t *testing.T) {
 
 	select {
 	case <-oldRevoke:
-		// expected — old revokeCh closed.
+		// expected: old revokeCh closed.
 	case <-time.After(200 * time.Millisecond):
 		require.Fail(t, "old revokeCh was not closed on same-key reconnect")
 	}

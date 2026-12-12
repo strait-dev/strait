@@ -65,7 +65,7 @@ func TestIntegration_Sweep_EvictsStaleWorkers(t *testing.T) {
 
 		err)
 
-	// Cutoff: 5 minutes ago — the worker's last_seen_at is 1 hour ago so it's stale.
+	// Cutoff: 5 minutes ago; the worker's last_seen_at is 1 hour ago so it's stale.
 	cutoff := time.Now().Add(-5 * time.Minute)
 	n, err := q.EvictStaleWorkers(ctx, cutoff)
 	require.NoError(t,
@@ -116,7 +116,7 @@ func TestIntegration_CloseByAPIKey_ViaRevokeCh(t *testing.T) {
 	for _, w := range []*ConnectedWorker{w1, w2} {
 		select {
 		case <-w.revokeCh:
-			// closed — expected
+			// closed, expected
 		case <-time.After(100 * time.Millisecond):
 			assert.Failf(t, "test failure", "revokeCh for worker %s was not closed within timeout", w.WorkerID)
 		}
@@ -353,7 +353,7 @@ func TestIntegration_CrossReplica_APIKeyRevoke_RegistryCloseByAPIKey(t *testing.
 		defer close(done)
 		select {
 		case <-sub.Ch:
-			// Signal received from Redis — close all matching streams locally.
+			// Signal received from Redis; close all matching streams locally.
 			reg.CloseByAPIKey(apiKeyID)
 		case <-ctx.Done():
 		}

@@ -156,7 +156,7 @@ func TestRequirePermission_InternalSecret_WithActorHeaders(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	// Internal secret with actor headers (for audit) — should still pass
+	// Internal secret with actor headers (for audit); should still pass
 	// because scopes are nil (shortcut fires before actor type check).
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxActorTypeKey, "user")
@@ -433,14 +433,14 @@ func TestRequirePermission_User_CacheHit_ACC106(t *testing.T) {
 		return w
 	}
 
-	// First call — cache miss, hits DB
+	// First call: cache miss, hits DB
 	w1 := makeReq()
 	require.Equal(t, http.StatusOK,
 		w1.Code)
 	require.EqualValues(t, 1, callCount.
 		Load())
 
-	// Second call — cache hit, no DB call
+	// Second call: cache hit, no DB call
 	w2 := makeReq()
 	require.Equal(t, http.StatusOK,
 		w2.Code)
@@ -556,7 +556,7 @@ func TestRequirePermission_User_TokenScopesEnforced(t *testing.T) {
 	t.Parallel()
 
 	// When a user has explicit token scopes (from OAuth consent), those
-	// scopes are enforced directly — the DB permission lookup is skipped.
+	// scopes are enforced directly; the DB permission lookup is skipped.
 	// This is the principle of least privilege: the token restricts what
 	// the user can do, even if their database role would allow more.
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)

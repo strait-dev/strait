@@ -52,7 +52,7 @@ func TestAttachAuditContext_RequestIDOnSpan_REST134(t *testing.T) {
 	spans := exporter.GetSpans()
 	require.NotEmpty(t, spans)
 
-	// Find the parent span (the one started here) — that's the active span
+	// Find the parent span (the one started here); that's the active span
 	// at the moment attachAuditContext stamps the attribute.
 	var parentAttrs []attribute.KeyValue
 	for _, s := range spans {

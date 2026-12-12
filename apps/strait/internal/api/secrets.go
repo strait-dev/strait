@@ -191,7 +191,7 @@ type GetSecretOutput struct {
 
 // handleGetSecret returns metadata for a single secret scoped to the caller's
 // project. The secret value is never included in the response. The read is
-// audited as secret.read with secret_id + name (key) — no key material.
+// audited as secret.read with secret_id + name (key), no key material.
 func (s *Server) handleGetSecret(ctx context.Context, input *GetSecretInput) (*GetSecretOutput, error) {
 	_, secret, err := s.loadSecret(ctx, input.SecretID)
 	if err != nil {

@@ -1639,7 +1639,7 @@ func TestHandleEventTriggerStream_ClosedChannel(t *testing.T) {
 	}
 
 	ch := make(chan []byte)
-	close(ch) // Closed immediately — the !ok branch.
+	close(ch) // Closed immediately: the !ok branch.
 	_, cancel := context.WithCancel(context.Background())
 	sub := pubsub.NewSubscription(ch, cancel)
 
@@ -2078,7 +2078,7 @@ func TestHandleEventTriggerStream_RawQueryParamAuthRejected(t *testing.T) {
 				ID:        "evt-qp",
 				EventKey:  "qp-key",
 				ProjectID: "proj-1",
-				Status:    domain.EventTriggerStatusReceived, // terminal — immediate SSE response
+				Status:    domain.EventTriggerStatusReceived, // terminal: immediate SSE response
 			}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {

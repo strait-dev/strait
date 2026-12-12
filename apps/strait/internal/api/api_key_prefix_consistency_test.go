@@ -13,7 +13,7 @@ import (
 // TestGenerateAPIKey_PrefixSliceIsExactlyAPIKeyPrefixLen_ACC038 proves a freshly
 // minted production key, sliced at domain.APIKeyPrefixLen, lands on the
 // canonical "strait_" + N-hex shape. This is the regression guard for
-// issue #7 — every mint site previously hard-coded :12 / :11 with no
+// issue #7: every mint site previously hard-coded :12 / :11 with no
 // shared definition, so a one-character drift in any one site produced
 // inconsistent prefixes that broke UI lookups by prefix.
 func TestGenerateAPIKey_PrefixSliceIsExactlyAPIKeyPrefixLen_ACC038(t *testing.T) {

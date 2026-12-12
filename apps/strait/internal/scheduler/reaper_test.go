@@ -614,7 +614,7 @@ func TestReapInconsistentEventTriggers_EmptyJobRunID(t *testing.T) {
 				{
 					ID:         "evt-nojr",
 					SourceType: domain.EventSourceJobRun,
-					JobRunID:   "", // empty — should be skipped
+					JobRunID:   "", // empty, should be skipped
 				},
 			}, nil
 		},

@@ -17,7 +17,7 @@ import (
 
 // CreateAuditEventDeadletter writes an audit event that failed to persist
 // to the Record into the deadletter table. Never
-// participates in the HMAC chain — these events are recovery material for
+// participates in the HMAC chain: these events are recovery material for
 // a future reclaimer, not part of the signed log.
 //
 // This is the escape hatch for the async emit path in internal/api:

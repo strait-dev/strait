@@ -74,7 +74,7 @@ func (s *Server) checkTriggerDailyCostBudget(ctx context.Context, projectID stri
 // triggerLimitFallbackRetryAfterSeconds is the Retry-After hint surfaced
 // on the sentinel-error code path (errTriggerProjectQueuedQuotaExceeded,
 // errTriggerProjectExecutingQuotaExceeded, errTriggerJobRateLimitExceeded).
-// It is a static fallback — callers that want a precise back-off should
+// It is a static fallback: callers that want a precise back-off should
 // inspect the structured rate-limit metadata on the response detail
 // string ("retry_after_seconds=<n>"), which is set by per-job and
 // per-project limiters at the call site.

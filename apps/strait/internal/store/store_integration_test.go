@@ -6158,7 +6158,7 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 		map[string]any{"finished_at": time.
 			Now()}))
 
-	// List all — should be 3
+	// List all, should be 3
 	all, err := q.ListWorkflowRunsByProjectScoped(ctx, scopedProject(projectID), nil, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, all, 3)
@@ -7047,7 +7047,7 @@ func TestCreateResourcePolicy_Upsert(t *testing.T) {
 	require.NoError(t, q.CreateResourcePolicy(
 		ctx, p2))
 
-	// Read back — should be updated.
+	// Read back; should be updated.
 	actions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-upsert")), "job", testutil.ID("job-1"), "user-1")
 	require.NoError(t, err)
 	require.Len(t, actions,
@@ -7286,7 +7286,7 @@ func TestUpsertKnownActor_BothEmpty(t *testing.T) {
 		"", ""),
 	)
 
-	// Upsert with both empty — should preserve originals.
+	// Upsert with both empty; should preserve originals.
 
 	got, err := q.GetKnownActor(ctx, "actor-both-empty")
 	require.NoError(t, err)
@@ -7716,7 +7716,7 @@ func TestListJobsByTag_CrossProjectIsolation(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		jobB))
 
-	// Query project A — should only return jobA.
+	// Query project A; should only return jobA.
 	jobsA, err := q.ListJobsByTag(ctx, scopedProject(projA), "team", "core", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobsA, 1)
@@ -7724,7 +7724,7 @@ func TestListJobsByTag_CrossProjectIsolation(t *testing.T) {
 
 		jobsA[0].ID)
 
-	// Query project B — should only return jobB.
+	// Query project B; should only return jobB.
 	jobsB, err := q.ListJobsByTag(ctx, scopedProject(projB), "team", "core", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobsB, 1)

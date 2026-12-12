@@ -123,7 +123,7 @@ func TestAuditSIEMDrain_CircuitOpens(t *testing.T) {
 
 	drain := NewAuditSIEMDrain(srv.URL, "", 0, 0)
 
-	// 5 consecutive batch-forward calls, each exhausts retries — each
+	// 5 consecutive batch-forward calls, each exhausts retries; each
 	// counts as 1 failure toward the breaker's threshold.
 	for range siemBreakerFailureThreshold {
 		require.Error(t, drain.
@@ -235,7 +235,7 @@ func TestAuditSIEMDrain_BreakerStateTransitionsCycle(t *testing.T) {
 	require.Equal(t, BreakerStateOpen, drain.BreakerState())
 	// Stage 3: wait for the breaker's open delay to expire.
 	time.Sleep(200 * time.Millisecond)
-	// Stage 4: stop failing and probe — recovery transitions through
+	// Stage 4: stop failing and probe: recovery transitions through
 	// half_open into closed.
 	fail.Store(false)
 	deadline := time.Now().Add(2 * time.Second)
@@ -317,7 +317,7 @@ func TestAuditSIEMDrain_ContextCanceled_NoRetry(t *testing.T) {
 
 // TestAuditSIEMDrain_RequestConstructError_NoRetry asserts that a
 // deterministic request-construction failure (malformed endpoint URL)
-// results in exactly one attempt — retries would reproduce the same
+// results in exactly one attempt: retries would reproduce the same
 // error and waste budget. The breaker must also stay closed.
 //
 //nolint:paralleltest // changes the package variable siemRetryInitialBackoff
@@ -325,7 +325,7 @@ func TestAuditSIEMDrain_RequestConstructError_NoRetry(t *testing.T) {
 	shrinkBackoffForTest(t, 30*time.Second)
 
 	// A control character in the URL causes http.NewRequestWithContext
-	// to reject the URL — this is the deterministic construction
+	// to reject the URL; this is the deterministic construction
 	// failure path.
 	drain := NewAuditSIEMDrain("http://example.com/\x7f", "", 0, 0)
 

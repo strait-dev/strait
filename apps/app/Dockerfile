@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# Strait App — Node.js runtime image for self-host.
+# Strait App: Node.js runtime image for self-host.
 #
 # Two stages:
 #   1. builder: Bun image installs the full workspace and runs the Vite
@@ -10,7 +10,7 @@
 #   2. runtime: gcr.io/distroless/nodejs22-debian12:nonroot runs the
 #      Nitro Node server. Distroless ships only Node,
 #      its dynamic deps, ca-certificates, tzdata, and /etc/passwd with
-#      a nonroot user — no shell, no package manager, no npm (which
+#      a nonroot user: no shell, no package manager, no npm (which
 #      previously dragged in a vulnerable picomatch), no Alpine apk
 #      base that carried recurring libcrypto/libssl distro-lag CVEs.
 #      This matches the security posture of apps/strait/Dockerfile
@@ -26,7 +26,7 @@ WORKDIR /repo
 
 # Copy the lockfile and every workspace manifest first so `bun install`
 # gets its own layer that only invalidates when dependencies change.
-# Every package.json listed in the root workspaces glob must be copied —
+# Every package.json listed in the root workspaces glob must be copied,
 # bun install --frozen-lockfile fails if any are missing.
 COPY package.json bun.lock turbo.json ./
 COPY apps/app/package.json apps/app/
@@ -55,7 +55,7 @@ RUN cd apps/app && bun run build && bun run build:migrate && find .output -name 
 FROM gcr.io/distroless/nodejs22-debian12:nonroot@sha256:13593b7570658e8477de39e2f4a1dd25db2f836d68a0ba771251572d23bb4f8e AS runtime
 WORKDIR /app
 
-# `nonroot` (UID 65532) is provided by the distroless image — no
+# `nonroot` (UID 65532) is provided by the distroless image; no
 # addgroup/adduser needed. COPY --chown references the name directly.
 COPY --from=builder --chown=nonroot:nonroot /repo/apps/app/.output ./.output
 

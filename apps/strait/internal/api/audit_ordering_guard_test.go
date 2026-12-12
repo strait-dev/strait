@@ -275,7 +275,7 @@ func TestAuditEmitOrdering_AfterMutation(t *testing.T) {
 		b.WriteString(itoa(v.line))
 		b.WriteString("  ")
 		b.WriteString(v.handler)
-		b.WriteString(" — ")
+		b.WriteString(": ")
 		b.WriteString(v.reason)
 		b.WriteString("\n")
 	}

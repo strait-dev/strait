@@ -35,7 +35,7 @@ const (
 	minSIEMBufferSize    = 256
 
 	// Resilience tunables. Retries follow 100ms → 400ms → 1.6s with full
-	// jitter, which is bounded above by roughly 2s + jitter — well under the
+	// jitter, which is bounded above by roughly 2s + jitter, well under the
 	// 30s HTTP client deadline. The breaker opens for 30s after 5 consecutive
 	// failures; a single probe is allowed in half-open.
 	siemMaxRetryAttempts         = 3
@@ -67,7 +67,7 @@ var ErrSIEMCircuitOpen = errors.New("audit SIEM circuit open")
 
 // errRequestConstruct wraps failures to build the outbound HTTP request
 // (malformed URL, invalid method, etc.). These are deterministic and
-// must not burn the retry budget or flip the circuit breaker — a second
+// must not burn the retry budget or flip the circuit breaker: a second
 // attempt will produce the same error.
 var errRequestConstruct = errors.New("audit SIEM request construction failed")
 
@@ -275,9 +275,9 @@ func NewAuditSIEMDrain(endpoint, authToken string, batchSize int, flushInterval 
 			if err == nil {
 				return false
 			}
-			// Terminal 4xx does NOT count toward breaker failures — the SIEM
+			// Terminal 4xx does NOT count toward breaker failures: the SIEM
 			// is healthy, the payload was rejected. Request-construction
-			// errors and caller-context cancellations are also excluded —
+			// errors and caller-context cancellations are also excluded:
 			// they tell us nothing about SIEM health.
 			if _, ok := errors.AsType[*terminalStatusError](err); ok {
 				return false
@@ -381,7 +381,7 @@ func (d *AuditSIEMDrain) DrainedFailureCount() int {
 }
 
 // Start launches the background forwarder goroutine. Safe to call multiple
-// times — only the first call takes effect. The goroutine runs until Stop
+// times: only the first call takes effect. The goroutine runs until Stop
 // signals shutdown via shutdownCh and the queued backlog is drained.
 //
 // The parent context is retained on the struct so per-batch flush calls can
@@ -416,7 +416,7 @@ func (d *AuditSIEMDrain) Enqueue(ev domain.AuditEvent) {
 	}
 	select {
 	case <-d.shutdownCh:
-		// Stop won the race; drop silently — the post-Stop FlushNow call
+		// Stop won the race, so drop silently: the post-Stop FlushNow call
 		// is the authoritative flush path and the goroutine is exiting.
 		return
 	case d.ch <- ev:
@@ -544,7 +544,7 @@ func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.Audit
 		if herr != nil {
 			return nil, herr
 		}
-		// Drain and close immediately — we only care about the status code.
+		// Drain and close immediately: we only care about the status code.
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 		if resp.StatusCode >= http.StatusBadRequest && resp.StatusCode < http.StatusInternalServerError {
@@ -665,7 +665,7 @@ func (d *AuditSIEMDrain) run(ctx context.Context) {
 			// acquisition so FlushNow cannot interleave with us while we
 			// dequeue from d.ch. Holding the lock for the full drain is safe
 			// here because shutdownCh is only closed once (by Stop) and the
-			// caller blocks waiting for d.done — no new events are enqueued.
+			// caller blocks waiting for d.done: no new events are enqueued.
 			d.flushMu.Lock()
 			for {
 				select {
@@ -681,7 +681,7 @@ func (d *AuditSIEMDrain) run(ctx context.Context) {
 				}
 			}
 		case <-ctx.Done():
-			// Best-effort drain under a single lock acquisition — same
+			// Best-effort drain under a single lock acquisition, same
 			// rationale as the shutdownCh path above.
 			d.flushMu.Lock()
 			for {
@@ -714,7 +714,7 @@ func sanitizeSIEMEndpoint(raw string) string {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		// Unparseable — refuse to log the raw string because we cannot
+		// Unparseable: refuse to log the raw string because we cannot
 		// reason about what is in it.
 		return "[unparseable-endpoint]"
 	}
@@ -725,8 +725,8 @@ func sanitizeSIEMEndpoint(raw string) string {
 }
 
 // ndjsonEncodeBufPool reuses bytes.Buffer instances across batch
-// encodes. SIEM forward is a hot loop — one batch every few seconds
-// under sustained load — and each batch previously allocated a fresh
+// encodes. SIEM forward is a hot loop (one batch every few seconds
+// under sustained load) and each batch previously allocated a fresh
 // buffer plus a fresh json.Encoder. The pool keeps the Go heap quiet on
 // steady-state traffic and lets the GC collect a small fixed set of
 // buffers across the whole drain instead of one per batch.

@@ -3,7 +3,7 @@ package domain
 // AuditActionSchema describes the expected shape of an audit event's details
 // payload for a given action. Required keys must be present and non-zero
 // when the event is emitted. Forbidden keys must never be present, even if
-// empty — they exist as a defense-in-depth control against leaking secret
+// empty: they exist as a defense-in-depth control against leaking secret
 // values by name (e.g. details["password"] = "..." would fail the test even
 // if the value is empty).
 //
@@ -13,7 +13,7 @@ type AuditActionSchema struct {
 	// Required keys that must appear in details with a non-zero value.
 	Required []string
 	// Forbidden keys that must never appear in details. Values are
-	// irrelevant — presence alone is a failure.
+	// irrelevant: presence alone is a failure.
 	Forbidden []string
 	// Description is a short human-readable summary of the action for
 	// compliance reports and SIEM integrations.
@@ -50,7 +50,7 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionAPIKeyCreated: {
 		Required:    []string{"name", "key_prefix"},
 		Forbidden:   []string{"key", "rawKey"},
-		Description: "API key created; records name, prefix, scopes, expiry — never the plaintext.",
+		Description: "API key created; records name, prefix, scopes, expiry, never the plaintext.",
 	},
 	AuditActionAPIKeyRevoked: {
 		Description: "API key revoked.",

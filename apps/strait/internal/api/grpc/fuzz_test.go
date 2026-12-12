@@ -24,7 +24,7 @@ func FuzzWorkerRegistration_PROTO007_WRK033(f *testing.F) {
 
 	f.Fuzz(func(_ *testing.T, workerID, projectID string, slotsTotal, slotsAvailable int32) {
 		// validateRegistration must never panic, regardless of input. If it
-		// rejects, we stop — no in-memory registry mutation should follow.
+		// rejects, we stop: no in-memory registry mutation should follow.
 		regProto := &workerv1.WorkerRegistration{
 			WorkerId:       workerID,
 			SlotsTotal:     slotsTotal,
@@ -116,7 +116,7 @@ func FuzzReplicaID(f *testing.F) {
 		if hostname != "" {
 			id = hostname
 		} else {
-			// Fallback would produce a UUID — verify the invariant holds.
+			// Fallback would produce a UUID; verify the invariant holds.
 			id = "fallback-uuid-simulated"
 		}
 		assert.NotEmpty(t, id)

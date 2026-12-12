@@ -58,7 +58,7 @@ func TestEmitAuditEvent_PassesOversizedDetailsWhole(t *testing.T) {
 
 // TestEmitAuditEvent_RejectsMissingActorOnUserRequest verifies emit is
 // blocked when the context claims to be a user/api_key request but the
-// actor ID is empty — this is a middleware bug and would ship an
+// actor ID is empty: this is a middleware bug and would ship an
 // unattributed audit row.
 func TestEmitAuditEvent_RejectsMissingActorOnUserRequest(t *testing.T) {
 	t.Parallel()

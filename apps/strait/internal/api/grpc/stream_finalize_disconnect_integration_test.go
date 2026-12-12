@@ -59,7 +59,7 @@ func TestIntegration_FinalizeDisconnect_MarksOfflineAndAudits(t *testing.T) {
 		resultChannels: NewResultChannelRegistry(),
 	}
 
-	// finalizeDisconnect deliberately takes no ctx — it must allocate its own
+	// finalizeDisconnect deliberately takes no ctx: it must allocate its own
 	// detached context internally so it remains effective when the stream
 	// ctx is already cancelled at the time the deferred cleanup fires.
 	svc.finalizeDisconnect(projectID, workerID)

@@ -492,7 +492,7 @@ func TestWorker_ServerError_RetriesWithBackoff_EVT092(t *testing.T) {
 
 	seedWaitDelivery(t, ms, "evt-4", "fail-key", ts.URL)
 
-	// Run worker — first attempt should fail and schedule next_retry_at in the future.
+	// Run worker; first attempt should fail and schedule next_retry_at in the future.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	concWG.Go(func() {
@@ -523,7 +523,7 @@ func TestWorker_ServerError_RetriesWithBackoff_EVT092(t *testing.T) {
 	require.EqualValues(t, 1, attempts.
 		Load())
 
-	// Should only have had 1 attempt — next retry is 5s in the future.
+	// Should only have had 1 attempt: next retry is 5s in the future.
 
 	// Delivery should still be pending with increased attempts.
 	for _, d := range ms.getDeliveries() {

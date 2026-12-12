@@ -60,7 +60,7 @@ type WorkerConfig struct {
 	SlotsPerWorker int
 
 	// FailRate is the fraction of dispatches that reply with Status="failed".
-	// Range: 0.0–1.0.  Default: 0.05
+	// Range: 0.0 to 1.0.  Default: 0.05
 	FailRate float64
 
 	// HMACSecret is the shared secret used to verify the X-Strait-Signature
@@ -205,14 +205,14 @@ func runSimulatedWorker(
 		streamErr := connectAndStream(ctx, cfg, workerID, dispatched, succeeded, failed)
 		switch {
 		case streamErr == nil:
-			// Clean disconnect — either ctx was cancelled inside connectAndStream
+			// Clean disconnect: either ctx was cancelled inside connectAndStream
 			// or the server closed the stream gracefully (EOF). Exit the loop.
 			return
 		case ctx.Err() != nil:
 			// Our own cancellation raced with a stream error; treat as clean exit.
 			return
 		default:
-			// Transient error — reconnect with exponential backoff.
+			// Transient error: reconnect with exponential backoff.
 			errCount.Add(1)
 			slog.Warn("worker stream error; reconnecting",
 				"worker_id", workerID,
@@ -300,7 +300,7 @@ func connectAndStream(
 	// recvErr carries the first error from the recv goroutine.
 	recvErr := make(chan error, 1)
 
-	// Recv goroutine — must not call stream.Send().
+	// Recv goroutine: must not call stream.Send().
 	streamWG.Go(func() {
 		for {
 			msg, err := stream.Recv()
@@ -380,7 +380,7 @@ func connectAndStream(
 }
 
 // simulateTask simulates executing a dispatched task and returns the TaskResult message.
-// It sleeps for a random fraction (0.1–0.9) of the announced timeout (capped by
+// It sleeps for a random fraction (0.1 to 0.9) of the announced timeout (capped by
 // SimWorkMaxMs when set), then decides pass/fail based on FailRate.
 func simulateTask(ctx context.Context, cfg WorkerConfig, ta *workerv1.TaskAssignment) *workerv1.WorkerMessage {
 	timeoutSecs := ta.GetTimeoutSecs()
@@ -388,7 +388,7 @@ func simulateTask(ctx context.Context, cfg WorkerConfig, ta *workerv1.TaskAssign
 		timeoutSecs = 30
 	}
 
-	// Random work duration: 10%–90% of timeout, capped at 10s for load test sanity.
+	// Random work duration: 10% to 90% of timeout, capped at 10s for load test sanity.
 	fraction := 0.1 + rand.Float64()*0.8
 	workDuration := time.Duration(float64(timeoutSecs) * fraction * float64(time.Second))
 	const defaultMaxWork = 10 * time.Second

@@ -542,7 +542,7 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 	// captured request is replayable until the TTL covers that window; claim a
 	// nonce for it too. hmac-sha256/github-sha256 embed no timestamp, so the nonce
 	// is the only replay control (it bounds rapid replay within the TTL; a fully
-	// expired nonce can still be replayed — a limitation inherent to timestampless
+	// expired nonce can still be replayed, a limitation inherent to timestampless
 	// signatures).
 	case "hmac-sha256", "github-sha256", "stripe-v1":
 	default:

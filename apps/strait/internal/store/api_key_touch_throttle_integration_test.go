@@ -16,7 +16,7 @@ import (
 
 // TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls_ACC014 verifies that two
 // TouchAPIKeyLastUsed calls inside the cooldown window only produce a
-// single UPDATE — the second call is a no-op and last_used_at retains
+// single UPDATE: the second call is a no-op and last_used_at retains
 // the first timestamp.
 func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls_ACC014(t *testing.T) {
 	ctx := context.Background()

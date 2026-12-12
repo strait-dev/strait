@@ -82,7 +82,7 @@ func NewAuthLimiter(client *redis.Client, enabled bool) *AuthLimiter {
 //
 // We use TxPipelined (MULTI/EXEC) so the INCR and PExpire either both
 // succeed or both fail. With a plain Pipeline a race could leave the
-// key incremented but without a TTL — meaning a single failed login
+// key incremented but without a TTL, meaning a single failed login
 // from a client at the right moment could permanently lock that IP
 // out, since the counter would never expire on its own.
 func (a *AuthLimiter) RecordFailure(ctx context.Context, ip string) {

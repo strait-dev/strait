@@ -85,6 +85,7 @@ var sourceGuards = []guard{
 // so the repository check of the static job runs them on every run, whatever
 // changed.
 var repositoryGuards = []guard{
+	{dir: "internal/docscheck", tests: []string{"TestNoFileGainsADash"}},
 	{dir: "internal/events", tests: []string{"TestNoChangeDataCaptureReferenceRemains"}},
 }
 

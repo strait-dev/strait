@@ -1,7 +1,7 @@
 {
   "dashboard": {
     "uid": "strait-audit-events",
-    "title": "Strait — Audit Events",
+    "title": "Strait: Audit Events",
     "description": "Observability for the audit event pipeline: emit, deadletter reclaim, retention, SIEM forward, and chain verification.",
     "tags": ["strait", "audit", "soc2", "security"],
     "schemaVersion": 39,

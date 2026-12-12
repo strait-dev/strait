@@ -43,7 +43,7 @@ func (*fakeServerRunFinalizer) FinalizeWorkerRunResult(_ context.Context, _, _, 
 // TestNewServer_NilPubRejected pins the precondition that NewServer must
 // refuse a nil publisher. The worker stream relies on pubsub for cross-
 // replica force-disconnect, API-key revocation broadcast, and run-result
-// fan-out — booting without it would panic on the first connect, far away
+// fan-out: booting without it would panic on the first connect, far away
 // from any signal a startup-time misconfiguration is the cause.
 func TestNewServer_NilPubRejected(t *testing.T) {
 	t.Parallel()

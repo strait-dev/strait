@@ -72,8 +72,8 @@ func TestCaptureWriterHijackForwardsToUnderlying(t *testing.T) {
 }
 
 // TestCaptureWriterHijackReportsUnsupported pins the error sentinel:
-// callers using errors.Is(err, http.ErrNotSupported) — the stdlib
-// convention also followed by Push — must be able to detect the
+// callers using errors.Is(err, http.ErrNotSupported) (the stdlib
+// convention also followed by Push) must be able to detect the
 // missing-capability case. A bespoke errors.New string would silently
 // fail those checks.
 func TestCaptureWriterHijackReportsUnsupported(t *testing.T) {

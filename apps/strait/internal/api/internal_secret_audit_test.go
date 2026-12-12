@@ -173,7 +173,7 @@ func TestBatchDisableJobs_InternalSecretBypass_EmitsAudit(t *testing.T) {
 
 // TestBatchEnableJobs_ProjectScopedCaller_NoBypassAudit confirms a normal
 // API-key caller that includes a project context does NOT emit the bypass
-// audit row — the bypass event must fire only on the internal-secret path.
+// audit row: the bypass event must fire only on the internal-secret path.
 func TestBatchEnableJobs_ProjectScopedCaller_NoBypassAudit(t *testing.T) {
 	t.Parallel()
 
@@ -602,7 +602,7 @@ func TestEmitInternalSecretBypassAudit_LeakedSecret_NoPrincipal(t *testing.T) {
 	ms := &APIStoreMock{AppendAuditEventsFunc: perAuditEvent(audit.record)}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	// Bare context — simulate the worst case: no actor, no project, not
+	// Bare context; simulate the worst case: no actor, no project, not
 	// even the internal-caller marker (this represents a malformed test
 	// fixture or a future code path that calls the helper without
 	// staging context properly). The audit row must still be produced.

@@ -679,7 +679,7 @@ func TestWorkerDispatch_NilSendCh(t *testing.T) {
 		SlotsTotal:     4,
 		SlotsAvailable: 4,
 		Status:         "active",
-		SendCh:         nil, // nil channel — stream already closed
+		SendCh:         nil, // nil channel: stream already closed
 		revokeCh:       make(chan struct{}),
 	}
 	require.NoError(t, registry.Register(w))
@@ -811,7 +811,7 @@ func TestWorkerDispatch_SlotRestoredOnDBError_WRK057(t *testing.T) {
 	require.NoError(t, registry.Register(w))
 
 	// We cannot easily inject a failing queries without a real DB in a unit test.
-	// Verify the slot state before — the nil-SendCh path guards before decrement,
+	// Verify the slot state before: the nil-SendCh path guards before decrement,
 	// which is tested in TestWorkerDispatch_NilSendCh. Here we verify slot accounting
 	// by taking and giving back a slot directly to confirm the invariant.
 	_, _, ok := reserveWorker(registry, "proj-a", "q", "")

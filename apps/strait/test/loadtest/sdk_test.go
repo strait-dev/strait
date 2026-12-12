@@ -237,7 +237,7 @@ func TestSDK_Complete(t *testing.T) {
 
 	// Each complete request consumes a run (terminal transition), so we need
 	// a pool of executing runs and rotate through them. After all are consumed,
-	// subsequent requests will 404/409 — that's expected under stress.
+	// subsequent requests will 404/409; that's expected under stress.
 	const poolSize = 500
 	runIDs, runTokens := seedManyExecutingRuns(t, jobID, poolSize)
 
@@ -255,7 +255,7 @@ func TestSDK_Complete(t *testing.T) {
 		return nil
 	}
 
-	// Only baseline — complete is a destructive operation. High success rate
+	// Only baseline: complete is a destructive operation. High success rate
 	// only for the first poolSize requests; after that expect conflicts.
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "sdk-complete", tgt, withRate(50), withDuration(8*time.Second))
@@ -300,7 +300,7 @@ func TestSDK_Spawn(t *testing.T) {
 	projectID := newProject(t)
 	// Parent job for spawning
 	parentJobID := seedJob(t, projectID)
-	// Child job that gets spawned — must exist before spawn call
+	// Child job that gets spawned, must exist before spawn call
 	childSlug := "child-" + newID()
 	httpDo(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":%q,"name":"child-%s","slug":%q,"endpoint_url":"https://example.com/child","max_attempts":1,"timeout_secs":30}`,

@@ -47,7 +47,7 @@ const HeaderBreadcrumb = () => {
 
   const segments = pathname.split("/").filter(Boolean);
 
-  // Remove "app" prefix — it's always there
+  // Remove "app" prefix; it's always there
   if (segments[0] === "app") {
     segments.shift();
   }
@@ -62,12 +62,12 @@ const HeaderBreadcrumb = () => {
     const href = `/app/${segments.slice(0, i + 1).join("/")}`;
     const isPage = i === segments.length - 1;
 
-    // Skip "org" segment — use the next segment (org ID) contextually
+    // Skip "org" segment; use the next segment (org ID) contextually
     if (segment === "org") {
       continue;
     }
 
-    // If previous segment was "org", this is the org ID — label it
+    // If previous segment was "org", this is the org ID; label it
     if (i > 0 && segments[i - 1] === "org") {
       crumbs.push({
         label: "Organization settings",

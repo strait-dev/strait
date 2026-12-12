@@ -54,7 +54,7 @@ func (s *Server) resolveExportRowCap(ctx context.Context, projectID string) int6
 }
 
 // maxExportsPerProjectPerHour caps how many exports a single project
-// can issue per hour. This is a DoS + data-leak rate limit — a
+// can issue per hour. This is a DoS + data-leak rate limit: a
 // compromised key with audit:export scope is bounded by this budget.
 const maxExportsPerProjectPerHour = 10
 
@@ -159,7 +159,7 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 	// is the correct source key: it is the platform auth key, which is the
 	// appropriate material for signing audit exports. SecretEncryptionKey is
 	// the envelope encryption key for secrets storage and must not be used
-	// here — using the wrong key would tie export integrity to a key intended
+	// here: using the wrong key would tie export integrity to a key intended
 	// for a different purpose.
 	var mac hash.Hash
 	signingEnabled := s.config.InternalSecret != ""
@@ -183,8 +183,8 @@ func (s *Server) handleExportAuditEvents(ctx context.Context, input *ExportAudit
 
 	if signingEnabled {
 		// Buffer signed exports so the HMAC is delivered as a normal response
-		// header. HTTP trailers — the only standards-compliant way to sign a
-		// streamed body — are silently dropped by buffering reverse proxies
+		// header. HTTP trailers, the only standards-compliant way to sign a
+		// streamed body, are silently dropped by buffering reverse proxies
 		// (nginx proxy_buffering on, ALB, CloudFront), which would strip the
 		// integrity signature. This endpoint is admin-only and rate limited, and
 		// exports are bounded by the row cap and 90-day window, so buffering is
@@ -278,7 +278,7 @@ func (s *Server) exportRecord(ctx context.Context, projectID string, page record
 
 // exportFlushInterval controls how often streaming exports call
 // http.Flusher.Flush(). Flushing on every row keeps the client's first-
-// byte latency low but pays a syscall per row — at 1M rows that is
+// byte latency low but pays a syscall per row; at 1M rows that is
 // 1M Write() + 1M Flush() round trips against the TCP stack with no
 // batching benefit. The interval strikes a balance: the client sees
 // the first batch immediately and then fresh data at most

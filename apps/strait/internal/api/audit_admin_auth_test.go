@@ -104,6 +104,6 @@ func TestDLQAdminRoutes_WithInternalSecret_Passes(t *testing.T) {
 	)
 
 	// The request should not be rejected by auth or the middleware layer.
-	// A 400 (missing project context) is acceptable — it means the handler
+	// A 400 (missing project context) is acceptable: it means the handler
 	// was reached and auth passed. 200 is also fine.
 }

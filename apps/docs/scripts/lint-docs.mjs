@@ -267,12 +267,7 @@ function checkLinks(r, ln, line) {
 }
 
 function checkProse(r, ln, line) {
-  if (line.includes("—")) {
-    err(r, ln, "em-dash (use ASCII hyphen or rewrite)");
-  }
-  if (line.includes("–")) {
-    err(r, ln, "en-dash (use ASCII hyphen or rewrite)");
-  }
+  checkDashes(r, ln, line);
   const low = line.toLowerCase();
   for (const w of BUZZWORDS) {
     if (low.includes(w)) {
@@ -498,10 +493,10 @@ function isClosingFence(trimmed, fence) {
 }
 
 function checkDashes(r, ln, line) {
-  if (line.includes("—")) {
+  if (line.includes("\u2014")) {
     err(r, ln, "em-dash (use ASCII hyphen or rewrite)");
   }
-  if (line.includes("–")) {
+  if (line.includes("\u2013")) {
     err(r, ln, "en-dash (use ASCII hyphen or rewrite)");
   }
 }

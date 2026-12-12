@@ -289,7 +289,7 @@ func keysOf(m map[string]any) []string {
 	return keys
 }
 
-// isZero reports whether v is a go zero value for its type — nil, "",
+// isZero reports whether v is a go zero value for its type: nil, "",
 // 0, false, or an empty slice/map. Used to reject empty required keys.
 func isZero(v any) bool {
 	if v == nil {

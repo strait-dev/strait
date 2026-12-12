@@ -43,7 +43,7 @@ const (
 	// registration. reserveStreamForQueue ranks by SlotsAvailable, so an
 	// unbounded value lets a buggy or malicious worker monopolize dispatch
 	// for its project. 1024 leaves several orders of magnitude of headroom
-	// over realistic SDK concurrency (4–32 typical).
+	// over realistic SDK concurrency (4 to 32 typical).
 	maxSlotsPerWorker = 1024
 	// Bounds for unconstrained string fields a worker advertises on
 	// registration. Without these a misbehaving SDK can register with
@@ -1225,7 +1225,7 @@ func handleWorkerAck(ctx context.Context, q workerAckQueries, workerID, projectI
 		return nil
 	}
 	if len(ack.GetId()) > maxRunIDLen {
-		slog.Warn("grpc ack: run_id exceeds bound — rejecting",
+		slog.Warn("grpc ack: run_id exceeds bound, rejecting",
 			fieldWorkerID, workerID, "run_id_len", len(ack.GetId()))
 		return nil
 	}
@@ -1265,7 +1265,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	// Bound RunId so a malicious worker can't use it as a pubsub-channel
 	// amplifier or DB-key blow-up vector.
 	if len(tr.GetRunId()) > maxRunIDLen {
-		slog.Warn("grpc task result: run_id exceeds bound — rejecting",
+		slog.Warn("grpc task result: run_id exceeds bound, rejecting",
 			fieldWorkerID, workerID, "run_id_len", len(tr.GetRunId()))
 		return nil
 	}
@@ -1359,7 +1359,7 @@ func (s *workerService) storeTaskResult(ctx context.Context, workerID, projectID
 		if s.keepAnswerToAbortedTask(ctx, run, workerID, tr) {
 			return nil
 		}
-		slog.Warn("grpc task result fallback: rejecting — run not assigned to this worker",
+		slog.Warn("grpc task result fallback: rejecting, run not assigned to this worker",
 			fieldWorkerID, workerID, "run_id", tr.GetRunId())
 		return nil
 	}
@@ -1446,7 +1446,7 @@ func (s *workerService) settleUnawaitedResult(
 // Adversarial guard: the worker may only emit logs for runs assigned to it
 // via worker_tasks (the same row written by WorkerDispatch). Without this
 // check, a worker authenticated to project A could publish forged log lines
-// to any run in any project — visible via the SSE log stream.
+// to any run in any project, visible via the SSE log stream.
 // allowedWorkerLogLevels is the set of log levels a worker may report. Anything
 // else is normalized to "info".
 var allowedWorkerLogLevels = map[string]struct{}{
@@ -1479,7 +1479,7 @@ func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID s
 		return nil
 	}
 	if len(ll.GetRunId()) > maxRunIDLen {
-		slog.Warn("grpc log line: run_id exceeds bound — rejecting",
+		slog.Warn("grpc log line: run_id exceeds bound, rejecting",
 			fieldWorkerID, workerID, "run_id_len", len(ll.GetRunId()))
 		return nil
 	}
@@ -1553,7 +1553,7 @@ func grpcWorkerLogChannel(runID string) string {
 //
 // Adversarial guard: before reconciling, the run is validated against
 // worker_tasks to confirm it was actually assigned to this worker. Mismatches
-// are logged and skipped — this prevents a malicious or buggy worker from
+// are logged and skipped; this prevents a malicious or buggy worker from
 // marking runs it doesn't own.
 //
 // A result the database does not take is tried again, all of them within one
@@ -1574,7 +1574,7 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			continue
 		}
 		if len(t.GetRunId()) > maxRunIDLen {
-			slog.Warn("grpc reconcile: run_id exceeds bound — skipping",
+			slog.Warn("grpc reconcile: run_id exceeds bound, skipping",
 				fieldWorkerID, workerID, "run_id_len", len(t.GetRunId()))
 			continue
 		}
@@ -1624,7 +1624,7 @@ func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.P
 		return fmt.Errorf("ownership lookup: %w", err)
 	}
 	if taskRow == nil {
-		// No matching worker_tasks row — mismatch; reject.
+		// No matching worker_tasks row: mismatch, reject.
 		slog.Warn("grpc reconcile: rejecting in-flight task not owned by this assignment",
 			fieldWorkerID, workerID,
 			"run_id", t.GetRunId(),
@@ -1848,7 +1848,7 @@ func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker)
 // The stream's ctx is cancelled by the time the deferred cleanup fires (that
 // cancellation is precisely how we exit), so any DB call using it would fail
 // with context canceled. We allocate a fresh background context with a short
-// timeout so the offline transition and audit row still land — without this,
+// timeout so the offline transition and audit row still land; without this,
 // the workers row stays in `active` forever after a clean disconnect and the
 // audit log is missing the disconnect event entirely.
 func (s *workerService) finalizeDisconnect(projectID, workerID string) {

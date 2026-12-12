@@ -143,7 +143,7 @@ func TestInternalSecretAuth_SetsActorFromHeaders_ACC094(t *testing.T) {
 	syncer := &mockActorSyncer{}
 	srv := newTestServerWithActorSyncer(t, ms, nil, nil, syncer)
 
-	// Use internal secret with actor headers — should set user context.
+	// Use internal secret with actor headers, should set user context.
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("X-Actor-Id", "user_leo")

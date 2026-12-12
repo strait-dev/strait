@@ -181,7 +181,7 @@ func TestAuditDetails_ScannerIgnoresBenign(t *testing.T) {
 		"proj_abc123",                          // project id
 		"my-job-slug",                          // slug
 		"2026-04-11T12:00:00Z",                 // timestamp
-		"abc123def456abc123def456abc123de",     // 32-char hex — not a key shape
+		"abc123def456abc123def456abc123de",     // 32-char hex, not a key shape
 		"/v1/jobs/job-123",                     // url path
 		"https://example.com/webhook",          // url
 		"user@example.com",                     // email

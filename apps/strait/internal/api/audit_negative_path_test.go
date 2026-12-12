@@ -199,7 +199,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 			assert.EqualValues(t, 0, auditCalls.
 				Load())
 
-			// Any failure status is acceptable — the key assertion is "no audit".
+			// Any failure status is acceptable: the key assertion is "no audit".
 		})
 	}
 }

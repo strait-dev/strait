@@ -239,7 +239,7 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 	}
 
 	// Re-validate the URL on every hop. Without CheckRedirect, the bare client
-	// follows 3xx by default — an endpoint that registered as a public host can
+	// follows 3xx by default: an endpoint that registered as a public host can
 	// return 302 to http://169.254.169.254/ (cloud metadata) and exfiltrate
 	// IAM credentials. The SSRF guard at registration time only covers the
 	// first hop; this one covers redirect targets.

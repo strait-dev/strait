@@ -43,7 +43,7 @@ func (r *Reaper) WithAuditDLQReclaimBatch(n int) *Reaper {
 // WithAuditDLQMaxAgeDays enables the DLQ retention reaper. Rows older than
 // the configured window (by original event created_at) are dropped each
 // tick and surfaced via audit.deadletter_aged events. A value of 0 keeps
-// the sweep disabled — the legacy behavior.
+// the sweep disabled, the legacy behavior.
 func (r *Reaper) WithAuditDLQMaxAgeDays(days int) *Reaper {
 	if days > 0 {
 		r.auditDLQMaxAgeDays = days
@@ -55,7 +55,7 @@ func (r *Reaper) WithAuditDLQMaxAgeDays(days int) *Reaper {
 // retry a single DLQ row's chain insert. After this many failures the row
 // is skipped (it stays in the DLQ for operator triage) and the
 // AuditReclaimerAbandoned counter is incremented. Pass 0 to disable the
-// cap entirely (legacy behavior — every row is retried forever).
+// cap entirely (legacy behavior: every row is retried forever).
 func (r *Reaper) WithAuditDLQMaxReclaimAttempts(n int) *Reaper {
 	if n >= 0 {
 		r.auditDLQMaxReclaimAttempts = n
@@ -158,7 +158,7 @@ func auditRetentionCutoff(now time.Time, days int) (time.Time, bool) {
 // shape the per-row decision:
 //
 //  1. Idempotency: if reclaimed_event_id is already set, the chain insert
-//     was previously successful and only the DLQ delete is missing —
+//     was previously successful and only the DLQ delete is missing, so
 //     skip the chain insert and just delete.
 //  2. Max-attempts: if attempt_count >= auditDLQMaxReclaimAttempts (and
 //     the cap is enabled), the row is permanently broken; skip it this

@@ -13,14 +13,14 @@ import (
 // inside the middleware under a mutex and then immediately updated lastCount.
 // Under N concurrent requests, only the first request sees the real delta; all
 // others (microseconds later) read a near-zero delta against the just-updated
-// baseline and admit themselves — even when the underlying pool is in
+// baseline and admit themselves, even when the underlying pool is in
 // active wait. That defeated the whole purpose of acquire-wait-aware shedding
 // during the steady-state benchmark.
 //
 // The sampler fixes this by running a single goroutine that polls the pool's
 // cumulative acquire counters on a fixed interval, computes the average wait
 // over the elapsed window, and publishes a boolean verdict via an atomic. The
-// middleware just reads the atomic — so 1 VU and 1,000 VUs see the same answer
+// middleware just reads the atomic, so 1 VU and 1,000 VUs see the same answer
 // at the same instant.
 type poolBackpressureSampler struct {
 	poolStatter PoolStatter

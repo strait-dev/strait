@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// FuzzSecretScanner_NeverPanics asserts the scanner is total — for any
+// FuzzSecretScanner_NeverPanics asserts the scanner is total: for any
 // input it either matches a shape (returns hits) or doesn't, but never
 // panics. Regex-based code rarely panics, but fuzzing catches edge cases
 // in map/slice traversal.

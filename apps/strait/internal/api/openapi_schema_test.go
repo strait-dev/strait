@@ -20,7 +20,7 @@ import (
 // /reference/openapi.json.
 //
 // The spec is generated on server startup from Huma operation registrations
-// (see huma_registry.go). No committed OpenAPI file exists — Huma is the
+// (see huma_registry.go). No committed OpenAPI file exists: Huma is the
 // source of truth. If someone removes or renames these routes this test
 // must fail.
 func TestOpenAPISchema_IncludesAuditAdminEndpoints_REST146(t *testing.T) {

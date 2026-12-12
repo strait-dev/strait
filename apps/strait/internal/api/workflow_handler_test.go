@@ -3103,7 +3103,7 @@ func TestHandleCloneWorkflow(t *testing.T) {
 
 		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
-		// Send without body — handler should handle gracefully.
+		// Send without body; handler should handle gracefully.
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflows/wf-1/clone", ""))
 		require.Equal(t, http.StatusCreated,
 			w.Code,
@@ -3748,7 +3748,7 @@ func TestHandlePauseWorkflowRun_NoContainerRuntime(t *testing.T) {
 		},
 	}
 
-	// Server without container runtime — should not panic.
+	// Server without container runtime: should not panic.
 	pub := &mockPublisher{}
 	srv := newWorkflowTestServer(t, ms, &mockQueue{}, pub, nil)
 	w := httptest.NewRecorder()

@@ -46,7 +46,7 @@ func TestStopAuditAsyncDrain_ConcurrentAccess(t *testing.T) {
 	wg.Wait()
 
 	// Close calls stopAuditAsyncDrain, which reads s.auditAsyncDone under the
-	// mutex — this is the path that fixes the race.
+	// mutex: this is the path that fixes the race.
 	srv.Close()
 
 	// All events should have been written (either async or via sync fallback).

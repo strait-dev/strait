@@ -276,7 +276,7 @@ func TestExporter_PlaceholderFormat(t *testing.T) {
 	// Since we can't easily inject a mock into the private client field,
 	// we verify indirectly: the flush should succeed (no panics, no errors
 	// from malformed SQL). The real placeholder test is that we can grep
-	// the source for "$" placeholders — but we also do a build-time check
+	// the source for "$" placeholders, but we also do a build-time check
 	// by ensuring the const row strings use "?".
 	e.flush(context.Background())
 	assert.Equal(t, 0, e.

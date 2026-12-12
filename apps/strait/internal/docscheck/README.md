@@ -1,9 +1,9 @@
 # docscheck
 
-The repository checks. Its code owns three rules: every Go package under `apps/strait/internal/`
+The repository checks. Its code owns four rules: every Go package under `apps/strait/internal/`
 has a `README.md`, and one directly under it follows the module template in
 [module-readme.md](../../docs/contributing/module-readme.md); the Go names the READMEs and the
-root documents give exist; and their relative links resolve. Its tests also hold the dependency
+root documents give exist; their relative links resolve; and no file gains an en or em dash. Its tests also hold the dependency
 policy, the spec index, one release per service image and one Go release (see
 [dependencies.md](../../docs/contributing/dependencies.md)). No product code imports it; it runs
 as part of `go test ./...` and in the docs workflow.
@@ -23,6 +23,8 @@ as part of `go test ./...` and in the docs workflow.
   in neither.
 - `CheckLinks(path, content)`: the relative links of the document at `path` that name a missing
   file or Markdown heading.
+- `CountDashes(name, content)` counts the en and em dashes of a file, and `CheckDashes(found, allowed)`
+  reports each file that has more than it may, or fewer, so the allowed numbers only go down.
 
 ## Hides
 
@@ -48,6 +50,9 @@ reads the module proxy.
    `GoPackages` finds.
 3. It then runs `CheckSymbols` and `CheckLinks` over the READMEs under `internal/` and `cmd/`,
    `apps/strait/README.md`, and the root `README.md`, `ARCHITECTURE.md` and `GLOSSARY.md`.
+4. `TestNoFileGainsADash` reads every file git tracks and holds it to `dashesLeft`. Release notes and
+   applied migrations are left alone. It is a repository guard (`cmd/ciplan`), so it runs on every
+   change, whatever files the change touches.
 
 ## Invariants and gotchas
 

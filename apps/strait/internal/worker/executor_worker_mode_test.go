@@ -472,7 +472,7 @@ func TestExecuteWorkerMode_DoesNotCompleteWorkerTaskWhenRunPersistenceFails(t *t
 
 // TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure verifies that a
 // worker reporting Status="failed" with maxAttempts=1 transitions the run to
-// dead_letter — NOT completed. This is the regression for the bug at
+// dead_letter, NOT completed. This is the regression for the bug at
 // executor_dispatch.go where handleSuccess was called unconditionally.
 func TestExecuteWorkerMode_FailedStatusRoutesToHandleFailure(t *testing.T) {
 	t.Parallel()
@@ -665,7 +665,7 @@ func TestExecuteWorkerMode_NilDispatcherRequeuesDequeuedRun(t *testing.T) {
 // TestExecuteWorkerMode_TrustsExplicitFailureOverErrorField is an adversarial
 // guard: a worker reporting status="success" but with a non-empty error
 // message should be trusted as success (the explicit status wins). This
-// documents the precedence order — the alternative (treating a non-empty
+// documents the precedence order: the alternative (treating a non-empty
 // error as failure regardless of status) would let a misbehaving worker
 // downgrade its own success outcomes by always sending an error string.
 func TestExecuteWorkerMode_TrustsExplicitFailureOverErrorField(t *testing.T) {

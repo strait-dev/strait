@@ -335,9 +335,9 @@ func TestHandleRemoveMember_InvalidatesCache(t *testing.T) {
 
 		w.Code)
 
-	// Cache should be invalidated — but the handler uses projectIDFromContext
+	// Cache should be invalidated, but the handler uses projectIDFromContext
 	// which returns "" for internal secret auth. So the cache key is "":user-to-remove.
-	// This is fine — in production, API key auth sets project context.
+	// This is fine: in production, API key auth sets project context.
 }
 
 func TestHandleAssignMember_InvalidatesCache_ACC119(t *testing.T) {

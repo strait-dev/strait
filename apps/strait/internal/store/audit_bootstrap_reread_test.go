@@ -75,7 +75,7 @@ func (r *bytesRow) Scan(dest ...any) error {
 // bootstrap path surfaces an explicit error when the post-INSERT re-read
 // returns no row. Silently falling back to the global q.auditSigningKey
 // would make the signer and verifier disagree on the key for every
-// subsequent event signed under this path — they would all fail
+// subsequent event signed under this path: they would all fail
 // signature comparison on VerifyAuditChain.
 func TestResolveSigningKeyForEpoch_InsertedButNotReadBack_Errors(t *testing.T) {
 	t.Parallel()

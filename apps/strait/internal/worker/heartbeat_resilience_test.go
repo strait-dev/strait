@@ -47,7 +47,7 @@ func TestHeartbeat_FlushTimeout_DoesNotBlockTicker(t *testing.T) {
 	hm.Register(testutil.ID("run-2"))
 	hm.Register(testutil.ID("run-3"))
 
-	// Parent context with 100ms timeout — shorter than the 5s internal flush timeout.
+	// Parent context with 100ms timeout, shorter than the 5s internal flush timeout.
 	parentCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 

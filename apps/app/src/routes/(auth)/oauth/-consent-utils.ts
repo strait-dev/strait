@@ -21,6 +21,6 @@ export function resolveRedirectHost(
 ): string {
   // Always prefer the server-authoritative registered redirect URI over the
   // attacker-supplied query parameter. If the client record is unavailable
-  // (unverified), return empty string — the warning alert already covers this.
+  // (unverified), return empty string; the warning alert already covers this.
   return extractHost(clientInfo?.redirectUrls[0]);
 }

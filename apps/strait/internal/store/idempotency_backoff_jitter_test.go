@@ -15,7 +15,7 @@ func TestIdempotencyBackoffWithJitter_FirstAttemptIsZero(t *testing.T) {
 }
 
 // TestIdempotencyBackoffWithJitter_OutOfRangeIsZero protects against
-// accidental callers passing attempts past the configured table — the
+// accidental callers passing attempts past the configured table; the
 // function must degrade to no-sleep rather than panic with an index out
 // of range.
 func TestIdempotencyBackoffWithJitter_OutOfRangeIsZero(t *testing.T) {
@@ -67,7 +67,7 @@ func TestIdempotencyBackoffWithJitter_ProducesVariance(t *testing.T) {
 
 	spread := highest - lowest
 	// Theoretical max spread is 2 * 20ms * 0.2 = 8ms. Require at least
-	// half of that — 4ms — across 200 samples to call it variant.
+	// half of that (4ms) across 200 samples to call it variant.
 	minSpread := time.Duration(float64(idempotencyBackoff[2]) * idempotencyBackoffJitter)
 	require.GreaterOrEqual(
 		t,

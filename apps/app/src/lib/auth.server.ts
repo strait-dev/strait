@@ -8,8 +8,8 @@
  * This module exports {@link getAuth} and {@link getAuthPool} as the primary
  * entry points. Both are lazily initialized on first call.
  *
- * @see https://www.better-auth.com/docs/introduction — Better Auth docs
- * @see https://www.better-auth.com/docs/concepts/database — Database adapters
+ * @see https://www.better-auth.com/docs/introduction (Better Auth docs)
+ * @see https://www.better-auth.com/docs/concepts/database (Database adapters)
  */
 import "reflect-metadata";
 import { oauthProvider } from "@better-auth/oauth-provider";
@@ -347,7 +347,7 @@ const createAuth = () => {
         clientRegistrationClientSecretExpiration: 60 * 60 * 24 * 90, // 90 days in seconds
         clientRegistrationDefaultScopes: [...DEFAULT_REGISTRATION_SCOPES],
         clientRegistrationAllowedScopes: [...STRAIT_API_SCOPES],
-        accessTokenExpiresIn: 900, // 15 minutes — short-lived for security
+        accessTokenExpiresIn: 900, // 15 minutes, short-lived for security
         refreshTokenExpiresIn: 2_592_000, // 30 days
         codeExpiresIn: 600, // 10 minutes
         rateLimit: {

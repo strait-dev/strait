@@ -46,7 +46,7 @@ const (
 // ctxInternalCallerKey is set to true by internalSecretAuth after the
 // X-Internal-Secret header passes constant-time comparison. It is the
 // authoritative signal that a request was authenticated via the internal
-// secret — unlike nil scopes, which is also true for unauthenticated
+// secret, unlike nil scopes, which is also true for unauthenticated
 // requests that never reached any auth middleware.
 const ctxInternalCallerKey contextKey = "internal_caller"
 
@@ -341,7 +341,7 @@ func traceIDFromContext(ctx context.Context) string {
 // attachAuditContext middleware stamps the request context with the
 // forensic metadata (remote IP, user agent, request ID, trace ID) that
 // audit events will later record. Installed early in the middleware
-// chain so every downstream handler — even those that bypass auth —
+// chain so every downstream handler, even those that bypass auth,
 // sees the same set of values.
 func (s *Server) attachAuditContext(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -366,7 +366,7 @@ func (s *Server) attachAuditContext(next http.Handler) http.Handler {
 		// it via the span context to avoid a hard dependency on
 		// otelchi's internal context keys.
 		//
-		// The span is empty when tracing is disabled — in that case
+		// The span is empty when tracing is disabled; in that case
 		// TraceID() returns an all-zero value and we leave the audit
 		// field blank.
 		if traceID := traceIDFromRequest(r); traceID != "" {
@@ -701,8 +701,8 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 
 		ctx := r.Context()
 		// Mark the request as authenticated via internal secret. This flag is
-		// checked by isInternalCaller() and requireAdmin(), and is set here —
-		// after the ConstantTimeCompare above passes — so unauthenticated
+		// checked by isInternalCaller() and requireAdmin(), and is set here,
+		// after the ConstantTimeCompare above passes, so unauthenticated
 		// requests (no secret, wrong secret) never have it.
 		ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
@@ -714,7 +714,7 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
 		}
 
-		// Internal secret is trusted — extract actor identity from headers.
+		// Internal secret is trusted: extract actor identity from headers.
 		// Only internal services (the app) can set X-Actor-Id to act on behalf of users.
 		if actorID := r.Header.Get("X-Actor-Id"); actorID != "" {
 			ctx = context.WithValue(ctx, ctxActorIDKey, actorID)
@@ -1424,7 +1424,7 @@ func projectQuotaHasRateLimit(quota *store.ProjectQuota) bool {
 // no rate limiter is configured (test paths or RedisClient absent) the
 // middleware is a no-op so unit tests continue to pass.
 //
-// Internal-secret callers bypass — operations / smoke tests need to
+// Internal-secret callers bypass: operations / smoke tests need to
 // verify on demand without bumping into the per-tenant quota.
 const (
 	auditVerifyRateLimitRequests   = 1
@@ -1563,7 +1563,7 @@ func (s *Server) configRateLimit(projectID string) (resolvedRateLimit, bool) {
 // redaction in sanitizeQuery. Stored in a map for O(1) substring
 // containment checks (still linear over the small keyword set, but no
 // allocation per lookup) and unexported so callers cannot mutate it
-// at runtime. The list intentionally over-redacts — false positives
+// at runtime. The list intentionally over-redacts: false positives
 // (e.g. an "author" or "design" param) only cost log fidelity, while
 // false negatives leak credentials into logs and traces.
 var sensitiveQueryKeywords = [...]string{
@@ -1601,7 +1601,7 @@ func containsSensitiveKeyword(name string) bool {
 // sanitizeQuery returns a query parameter string with values for any
 // param whose name contains a credential keyword replaced by
 // "[REDACTED]". Param names are emitted in sorted order so identical
-// inputs produce byte-identical outputs — log/trace consumers can
+// inputs produce byte-identical outputs: log/trace consumers can
 // dedupe and tests can assert on exact strings.
 func sanitizeQuery(params map[string][]string) string {
 	if len(params) == 0 {

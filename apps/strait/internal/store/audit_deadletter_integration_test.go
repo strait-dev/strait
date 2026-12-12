@@ -69,7 +69,7 @@ func TestAuditDeadletter_RoundTrip(t *testing.T) {
 	)
 	assert.Equal(t, 3, retryCount)
 
-	// Round-trip via the main chain is unaffected — deadletter does not
+	// Round-trip via the main chain is unaffected: deadletter does not
 	// participate in the signed chain.
 	vc, err := q.VerifyAuditChain(ctx, testutil.ID("proj-dlq"))
 	require.NoError(t, err)

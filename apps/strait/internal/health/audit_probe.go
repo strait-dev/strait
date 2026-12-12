@@ -14,7 +14,7 @@ type AuditDeadletterCounter interface {
 // NewAuditProbe returns a Checker that degrades health when the audit
 // deadletter table is non-empty. The deadletter contains audit events
 // that failed to write to the Record after
-// exhausting in-memory retries — any row is a compliance signal and
+// exhausting in-memory retries; any row is a compliance signal and
 // oncall should investigate.
 //
 // Alerting rules for this probe live in strait-dev/infra RUNBOOK.md

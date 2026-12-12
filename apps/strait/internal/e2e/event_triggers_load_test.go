@@ -20,7 +20,7 @@ import (
 // TestEventTriggerLoadCreate measures throughput of creating event triggers.
 func TestEventTriggerLoadCreate(t *testing.T) {
 	if testStore == nil {
-		t.Skip("testStore not initialized — requires DATABASE_URL")
+		t.Skip("testStore not initialized: requires DATABASE_URL")
 	}
 
 	const count = 500
@@ -49,7 +49,7 @@ func TestEventTriggerLoadCreate(t *testing.T) {
 // TestEventTriggerLoadSendConcurrent tests concurrent event sends.
 func TestEventTriggerLoadSendConcurrent(t *testing.T) {
 	if testStore == nil {
-		t.Skip("testStore not initialized — requires DATABASE_URL")
+		t.Skip("testStore not initialized: requires DATABASE_URL")
 	}
 
 	const concurrency = 50

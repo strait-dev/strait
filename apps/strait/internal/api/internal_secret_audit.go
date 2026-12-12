@@ -94,7 +94,7 @@ func (s *Server) recordManagementRequest(r *http.Request, status int, audited bo
 //
 // Callers should invoke this helper IMMEDIATELY after the
 // `if projectID == "" && !isInternalCaller(ctx)` short-circuit guard has
-// been crossed by an internal caller — i.e. when projectID is empty AND
+// been crossed by an internal caller, i.e. when projectID is empty AND
 // isInternalCaller(ctx) is true. The helper itself does not re-check that
 // invariant; it records whatever the call site says happened.
 //
@@ -107,7 +107,7 @@ func (s *Server) emitInternalSecretBypassAudit(ctx context.Context, gate, handle
 	// Use the async emitter: it runs on a background context with retries and a
 	// dead-letter fallback. The previous synchronous emit forwarded the live
 	// request context, so a client disconnect or transient DB error silently
-	// dropped this security-relevant audit row — exactly the forensic trail this
+	// dropped this security-relevant audit row, exactly the forensic trail this
 	// helper exists to guarantee.
 	s.emitAuditEventAsync(ctx, domain.AuditActionInternalSecretBypass, resourceType, resourceID, map[string]any{
 		"gate":    gate,
@@ -142,7 +142,7 @@ func (s *Server) emitInternalSecretBypassAuditIfProjectless(ctx context.Context,
 // crossed the internal-secret guard with an empty project context, so exactly
 // two outcomes are reachable:
 //  1. The authenticated actor id (user or api-key) when present.
-//  2. "internal_secret" — only the X-Internal-Secret marker is set.
+//  2. "internal_secret": only the X-Internal-Secret marker is set.
 //
 // The previously documented "api-key:<project_id>" and "unknown" branches were
 // unreachable: every call site requires projectIDFromContext == "" and

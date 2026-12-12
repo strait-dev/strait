@@ -160,7 +160,7 @@ itself; check there first.
 | `errors/` | Stack-capturing error wrapping for critical paths; no package imports it yet |
 | `httputil/` | HTTP client helpers: SSRF guards, timeouts |
 | `config/` | Env var loading through `aconfig` |
-| `docscheck/` | The CI check for module READMEs |
+| `docscheck/` | The repository checks: module READMEs and their names and links, dashes, dependency policy |
 | `coveragecheck/` | The check that the v2 plan's coverage matrices agree with each other and the Go tests; run by `cmd/coveragecheck` |
 | `loadtest/` | Throughput, chaos, and endurance harness |
 | `e2e/` | End-to-end test suite |

@@ -143,7 +143,7 @@ func itoa(i int) string {
 }
 
 // emptyAttempts builds a fresh attempt-info slice for n rows with no prior
-// attempts and no idempotency marker — the common reclaim-from-cold path.
+// attempts and no idempotency marker: the common reclaim-from-cold path.
 func emptyAttempts(n int) []store.AuditDeadletterAttemptInfo {
 	out := make([]store.AuditDeadletterAttemptInfo, n)
 	return out
@@ -292,7 +292,7 @@ func TestReclaimAuditDeadletter_RespectsMaxAttempts(t *testing.T) {
 
 // TestReclaimAuditDeadletter_IdempotentWhenAlreadyReclaimed asserts that
 // when a DLQ row already carries reclaimed_event_id, the chain insert is
-// skipped and only the DLQ delete runs. This is the at-least-once path —
+// skipped and only the DLQ delete runs. This is the at-least-once path:
 // a previous successful insert + failed delete must not produce a second
 // chain row on retry.
 func TestReclaimAuditDeadletter_IdempotentWhenAlreadyReclaimed(t *testing.T) {
@@ -380,7 +380,7 @@ func TestReapDeadletter_DisabledByZero(t *testing.T) {
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil)
-	// Default is zero — sweep disabled.
+	// Default is zero: sweep disabled.
 	r.reapDeadletter(ctx)
 	require.EqualValues(t, 0,
 		fake.deleteAgedHits.
@@ -409,7 +409,7 @@ func TestReclaimAuditDeadletter_PerEventTimeout(t *testing.T) {
 		}
 		return events, ids, emptyAttempts(len(events)), nil
 	}
-	// The append blocks on its context deadline — the test asserts
+	// The append blocks on its context deadline; the test asserts
 	// the per-event child ctx fires well before any sane tick timeout.
 	fake.createFn = func(ctx context.Context, _ *domain.AuditEvent) error {
 		<-ctx.Done()

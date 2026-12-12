@@ -79,7 +79,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	// Validate mode
 	switch cfg.Mode {
 	case modeAPI, modeWorker, modeAll:
-		// Standard modes — fall through to normal service startup.
+		// Standard modes: fall through to normal service startup.
 	default:
 		return fmt.Errorf("invalid mode %q: must be api, worker, or all", cfg.Mode)
 	}
@@ -195,7 +195,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	}
 
 	// Initialize ClickHouse (optional analytics backend).
-	// ClickHouse is never required for operational correctness — degrade gracefully.
+	// ClickHouse is never required for operational correctness; degrade gracefully.
 	chClient, err := clickhouse.New(clickhouse.Config{
 		URL:          cfg.ClickHouseURL,
 		Database:     cfg.ClickHouseDatabase,

@@ -193,7 +193,7 @@ func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
 }
 
 // TestPrometheusRules_Promtool runs `promtool check rules` when the
-// binary is available. Skips otherwise — CI is not required to install
+// binary is available. Skips otherwise: CI is not required to install
 // it.
 func TestPrometheusRules_Promtool(t *testing.T) {
 	t.Parallel()

@@ -34,7 +34,7 @@ type CreateWebhookSubscriptionInput struct {
 
 // CreateWebhookSubscriptionResponse wraps the created subscription and returns
 // the server-generated signing secret exactly once. Capture signing_secret
-// from this response — it is encrypted at rest and never re-served.
+// from this response: it is encrypted at rest and never re-served.
 type CreateWebhookSubscriptionResponse struct {
 	Subscription  *domain.WebhookSubscription `json:"subscription"`
 	SigningSecret string                      `json:"signing_secret"`

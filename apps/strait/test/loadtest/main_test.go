@@ -152,7 +152,7 @@ func runBaseline(t *testing.T, name string, tgt vegeta.Targeter, opts ...attackO
 }
 
 // runStress runs a high-rate attack to discover throughput ceiling.
-// Workers become the bottleneck — measures max achievable throughput.
+// Workers become the bottleneck: measures max achievable throughput.
 func runStress(t *testing.T, name string, tgt vegeta.Targeter, opts ...attackOption) vegeta.Metrics {
 	t.Helper()
 	s := attackSettings{rate: cfg.StressRate, workers: cfg.StressWorkers, duration: cfg.StressDuration}

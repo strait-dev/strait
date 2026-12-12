@@ -365,7 +365,7 @@ func TestPermissionCache_EmptyPermissionsSlice(t *testing.T) {
 	c := newPermissionCache(5 * time.Second)
 	defer c.Stop()
 
-	// Set empty (non-nil) permissions — should be distinguishable from cache miss.
+	// Set empty (non-nil) permissions; should be distinguishable from cache miss.
 	c.Set("proj", "user", []string{})
 	perms, ok := c.Get("proj", "user")
 	require.True(

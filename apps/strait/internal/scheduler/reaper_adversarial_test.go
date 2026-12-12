@@ -45,7 +45,7 @@ func TestReaper_ReapStale_TransientDBFailure_ContinuesOnNextTick(t *testing.T) {
 
 	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
 
-	// First tick: DB fails — must not panic, must return cleanly.
+	// First tick: DB fails; must not panic, must return cleanly.
 	r.reapStale(context.Background())
 	require.EqualValues(t, 1,
 		callCount.
@@ -54,7 +54,7 @@ func TestReaper_ReapStale_TransientDBFailure_ContinuesOnNextTick(t *testing.T) {
 		transitioned.
 			Load())
 
-	// Second tick: DB succeeds — run must be processed.
+	// Second tick: DB succeeds; run must be processed.
 	r.reapStale(context.Background())
 	require.EqualValues(t, 2,
 		callCount.

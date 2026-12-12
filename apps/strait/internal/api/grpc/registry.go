@@ -42,7 +42,7 @@ type ConnectedWorker struct {
 	// goroutine selects on this channel to close itself immediately.
 	revokeCh chan struct{}
 	// revokeOnce guards the close(revokeCh). Both Register's same-key reconnect
-	// path and CloseByAPIKey can race to close the channel — without this
+	// path and CloseByAPIKey can race to close the channel; without this
 	// once, the second closer panics with "close of closed channel". The
 	// previous select-default-close pattern was insufficient: between the
 	// select branch and the close, a concurrent closer can pass the same

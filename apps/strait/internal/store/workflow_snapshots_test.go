@@ -658,7 +658,7 @@ func TestParseSnapshotDefinition_ZeroSteps(t *testing.T) {
 	}
 	data, err := json.Marshal(def)
 	require.NoError(t, err)
-	// Zero steps is valid — a workflow can have no steps at trigger time
+	// Zero steps is valid: a workflow can have no steps at trigger time
 	// (e.g., all steps disabled via overrides).
 	parsed, err := ParseSnapshotDefinition(data)
 	require.NoError(t, err)

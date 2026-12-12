@@ -12,7 +12,7 @@ import (
 // Note: sync.Once is process-global, so we reset internal state via a helper.
 func TestReplicaID_UsesHOSTNAME(t *testing.T) {
 	// Reset the once so this test can observe the HOSTNAME env var.
-	// We do this by direct field reset — acceptable in package-internal tests.
+	// We do this by direct field reset, acceptable in package-internal tests.
 	replicaIDOnce = sync.Once{}
 	replicaID = ""
 

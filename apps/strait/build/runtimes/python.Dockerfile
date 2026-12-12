@@ -39,7 +39,7 @@ RUN chown strait:strait /app
 # Pre-install the Strait Python SDK and common dependencies.
 # Version is pinned by the builder via --build-arg STRAIT_SDK_VERSION.
 # Defaults to empty (latest) so the build succeeds even before the SDK is
-# published to PyPI — SDK availability is a best-effort pre-warm.
+# published to PyPI; SDK availability is a best-effort pre-warm.
 ARG STRAIT_SDK_VERSION=
 RUN if [ -n "${STRAIT_SDK_VERSION}" ]; then \
         pip install --no-cache-dir "strait-sdk==${STRAIT_SDK_VERSION}" httpx pydantic; \

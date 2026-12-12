@@ -106,7 +106,7 @@ var auditRetryDelays = []time.Duration{
 //
 // drainCtx is a fresh cancellable context derived from Background. Per-event
 // DB timeouts are derived from drainCtx so stopAuditAsyncDrain can cancel any
-// straggling write after the queued backlog has been processed — bounding
+// straggling write after the queued backlog has been processed, bounding
 // total shutdown time even when the per-event 10s timeout would otherwise
 // dominate.
 //
@@ -385,7 +385,7 @@ func (s *Server) countAuditDropped(reason string) {
 //nolint:contextcheck,nolintlint // the counters are recorded after the write's context has ended.
 func (s *Server) spillAuditEvent(ctx context.Context, ev *domain.AuditEvent, cause error) {
 	if dlqErr := s.auditDeadletterStore().CreateAuditEventDeadletter(ctx, ev, cause.Error(), len(auditRetryDelays)); dlqErr != nil {
-		slog.Error("audit event deadletter write ALSO failed — event lost",
+		slog.Error("audit event deadletter write ALSO failed, event lost",
 			"action", ev.Action,
 			fieldResourceType, ev.ResourceType,
 			"resource_id", ev.ResourceID,
@@ -577,7 +577,7 @@ func (s *Server) marshalAndCapDetails(ctx context.Context, action string, detail
 // validateActorForEmit rejects events with no actor when the context
 // asserts the caller is a user or api_key. A missing actor on a
 // user/api_key request is almost always a middleware bug and ships
-// unattributable events — for compliance, refuse them.
+// unattributable events; for compliance, refuse them.
 //
 // An empty actor_type is treated as "internal / unknown" and is allowed
 // through (internal-secret callers, schedulers, and background workers

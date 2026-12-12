@@ -62,7 +62,7 @@ func TestTriggerLimitAPIError_QuotaErrorsCarryRetryAfter(t *testing.T) {
 }
 
 // TestTriggerLimitAPIError_PassesThroughHumaStatusErrors verifies that
-// preexisting huma.StatusError values are returned by identity — not
+// preexisting huma.StatusError values are returned by identity, not
 // wrapped, not converted, not even allocated into an equal-but-different
 // value. This preserves the existing daily-cost-budget 429 path which
 // intentionally does not carry Retry-After (the budget resets at
@@ -80,7 +80,7 @@ func TestTriggerLimitAPIError_PassesThroughHumaStatusErrors(t *testing.T) {
 // TestTriggerLimitAPIError_DoesNotWrapHumaStatusErrors is the negative
 // guardrail for the passthrough contract: if someone "fixes" the
 // passthrough by wrapping the input ("%w" or fmt.Errorf), the identity
-// check above could pass on errors.Is alone — this test forces a real
+// check above could pass on errors.Is alone; this test forces a real
 // failure by constructing a wrapped-then-passed-through scenario.
 func TestTriggerLimitAPIError_DoesNotWrapHumaStatusErrors(t *testing.T) {
 	t.Parallel()
@@ -89,7 +89,7 @@ func TestTriggerLimitAPIError_DoesNotWrapHumaStatusErrors(t *testing.T) {
 	out := triggerLimitAPIError(in, "fallback")
 	require.NoError(t, errors.Unwrap(out))
 
-	// errors.Unwrap on a passthrough must return nil — the helper hasn't
+	// errors.Unwrap on a passthrough must return nil: the helper hasn't
 	// added a layer. A wrapper that satisfies errors.Is(out, in) would
 	// expose `in` via Unwrap.
 }

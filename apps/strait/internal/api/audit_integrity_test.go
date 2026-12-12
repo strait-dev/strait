@@ -177,7 +177,7 @@ func TestVerifyAuditChain_RateLimited(t *testing.T) {
 	assert.Equal(
 		t, "60", w2.Header().Get("Retry-After"))
 
-	// Different project is unaffected — the limit is per-project.
+	// Different project is unaffected: the limit is per-project.
 	w3 := makeRequest("proj-rl-2")
 	assert.Equal(
 		t, http.StatusOK,
@@ -198,7 +198,7 @@ func TestVerifyAuditChain_RateLimit_NoLimiter_FailsOpen(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 	// newTestServer's rateLimiter is constructed with a nil Redis client
 	// and enabled=false (the disabled limiter), but the auditVerifyRateLimit
-	// path explicitly checks for a nil rateLimiter — set it to nil so we
+	// path explicitly checks for a nil rateLimiter; set it to nil so we
 	// exercise the early-return branch.
 	srv.rateLimiter = nil
 

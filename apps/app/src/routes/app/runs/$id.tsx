@@ -271,7 +271,7 @@ function RunDetailPage() {
         </Alert>
       )}
 
-      {/* Execution trace — above the fold */}
+      {/* Execution trace, above the fold */}
       {run.execution_trace && (
         <Card className="mb-6">
           <CardHeader>
@@ -291,7 +291,7 @@ function RunDetailPage() {
         </Card>
       )}
 
-      {/* What happened — horizontal timeline */}
+      {/* What happened: horizontal timeline */}
       <Card className="mb-6">
         <CardHeader>
           <CardTitle>What happened</CardTitle>
@@ -415,7 +415,7 @@ function RunTimeline({ run }: { run: JobRun }) {
               <TimelineSeparator />
               <TimelineIndicator />
               <TimelineDate dateTime={step.at ?? undefined}>
-                {step.at ? formatTimelineTimestamp(step.at) : "—"}
+                {step.at ? formatTimelineTimestamp(step.at) : "-"}
               </TimelineDate>
             </TimelineHeader>
             <TimelineTitle>{step.label}</TimelineTitle>

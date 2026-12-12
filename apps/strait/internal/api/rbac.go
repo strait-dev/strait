@@ -257,12 +257,12 @@ var errAuditDetailsMarshal = errors.New("audit event details marshal failed")
 // persisting.
 //
 // Return shape:
-//   - (event, nil)     — caller should persist the event.
-//   - (nil,   nil)     — intentional skip (config disabled, unknown
+//   - (event, nil): caller should persist the event.
+//   - (nil,   nil): intentional skip (config disabled, unknown
 //     audit action, validateActorForEmit declined).
 //     Fire-and-forget callers ignore; tx callers
 //     simply do not insert.
-//   - (nil,   err)     — internal failure (currently only details
+//   - (nil,   err): internal failure (currently only details
 //     marshal). tx callers MUST abort so the
 //     surrounding mutation does not commit without
 //     an audit row. fire-and-forget callers log and

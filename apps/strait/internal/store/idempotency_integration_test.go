@@ -117,7 +117,7 @@ func TestIdempotency_TryAcquire_ExpiredReacquire(t *testing.T) {
 	key := "key-" + newID()
 
 	// Acquire with a TTL that's already in the past by the time the row
-	// is committed — the expires_at check in the SELECT will trigger
+	// is committed; the expires_at check in the SELECT will trigger
 	// the stale-row cleanup and retry path.
 	if _, _, _, _, err := q.TryAcquireIdempotencyKey(ctx, scopedProject(projectID), key, "", -time.Second); err != nil {
 		require.Failf(t, "test failure",
@@ -233,7 +233,7 @@ func TestIdempotency_Complete_NotFound_NoError(t *testing.T) {
 
 	// Completing a non-existent key should be a no-op (UPDATE affects 0
 	// rows). The function does not differentiate this from "row with
-	// status != pending" — both are silently ignored, which is the
+	// status != pending": both are silently ignored, which is the
 	// correct behavior for an idempotent retry path.
 	err := q.CompleteIdempotencyKey(ctx, scopedProject(testutil.ID("proj-missing-"+newID())), "key-missing", 200, nil, []byte(`"ok"`))
 	require.NoError(t, err)

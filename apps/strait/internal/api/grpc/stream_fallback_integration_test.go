@@ -56,7 +56,7 @@ func seedRunWithTask(t *testing.T, ctx context.Context, q *store.Queries, env *t
 
 		q.CreateRun(ctx, run))
 
-	// CreateRun may set its own initial status — force executing for the test.
+	// CreateRun may set its own initial status; force executing for the test.
 	if err := q.UpdateRunStatus(ctx, runID, run.Status, domain.RunStateRunning, map[string]any{
 		"started_at": time.Now(),
 	}); err != nil {
@@ -593,7 +593,7 @@ func TestIntegration_HandleTaskResult_Fallback_ProjectMismatchRejects(t *testing
 	_, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	svc := fallbackService(q)
 
-	// Use the WRONG project ID — simulates a stream authenticated to project B
+	// Use the WRONG project ID: simulates a stream authenticated to project B
 	// trying to mark a run that belongs to project A.
 	tr := assignedTaskResult(runID, taskID, "success")
 	require.NoError(t,
@@ -726,7 +726,7 @@ func TestIntegration_HandleTaskResult_Fallback_IdempotentOnRepeat_WRK156(t *test
 			projectID,
 			tr))
 
-	// Second time — must remain "completed", no panic, no error.
+	// Second time: must remain "completed", no panic, no error.
 
 	got, err := q.GetWorkerTask(ctx, taskID)
 	require.NoError(t,

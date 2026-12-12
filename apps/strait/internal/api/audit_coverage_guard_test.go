@@ -17,10 +17,10 @@ import (
 // These are read-only, SDK-scoped run-self operations, or dispatchers whose
 // side effects are already audited by the underlying mutation call.
 //
-// Adding a new handler to this list is intentionally uncomfortable — every
+// Adding a new handler to this list is intentionally uncomfortable: every
 // entry needs a reason comment, because the default stance is "audit it".
 var auditCoverageExemptHandlers = map[string]string{
-	// Auth flows — the caller has no actor yet, and the device code is audited
+	// Auth flows: the caller has no actor yet, and the device code is audited
 	// when approved (handleApproveDeviceCode).
 	"handleCreateDeviceCode":   "pre-auth, no actor; issuance not a control-plane mutation",
 	"handleExchangeDeviceCode": "pre-auth, no actor; the approval path is audited",
@@ -55,7 +55,7 @@ var auditCoverageExemptHandlers = map[string]string{
 	"handleSDKWorkflowStepFail":  "sdk run-token, self-report only",
 	"handleSDKWorkflowStepSleep": "sdk run-token, self-report only",
 
-	// Rotation handler — the store's RotateAuditSigningKey atomically emits
+	// Rotation handler: the store's RotateAuditSigningKey atomically emits
 	// an is_anchor=TRUE audit.key_rotated event signed under the new epoch
 	// key. Emitting an additional event from the handler would either
 	// duplicate the anchor or log under the old key.
@@ -208,7 +208,7 @@ func TestAuditCoverageGuard(t *testing.T) {
 		b.WriteString("\n")
 	}
 	b.WriteString("\nadd a call to s.emitAuditEvent (or s.emitAuditEventAsync for the hot path), ")
-	b.WriteString("or — if the handler is truly read-only — add it to ")
+	b.WriteString("or, if the handler is truly read-only, add it to ")
 	b.WriteString("auditCoverageExemptHandlers with a documented reason.\n")
 	require.Fail(t,
 
@@ -289,7 +289,7 @@ func callsAuditEmit(body *ast.BlockStmt, serverMethods map[string]*ast.FuncDecl,
 
 // auditNegativePathFloor is the minimum number of "_StoreError" negative-path
 // subtests that must exist in audit_negative_path_test.go. Raising this floor
-// is the correct response to adding new mutation handlers — every new handler
+// is the correct response to adding new mutation handlers: every new handler
 // should bring at least one "no audit on store failure" subcase, and the
 // floor serves as a tripwire when a contributor forgets. Lowering this floor
 // requires justification in a commit message.

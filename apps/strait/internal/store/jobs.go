@@ -571,7 +571,7 @@ func (q *Queries) DeleteJob(ctx context.Context, scope TenantScope, id string) e
 			return tx.deleteJobTx(ctx, projectID, environmentID, id)
 		})
 	}
-	// Already inside a transaction — execute directly.
+	// Already inside a transaction: execute directly.
 	return q.deleteJobTx(ctx, projectID, environmentID, id)
 }
 

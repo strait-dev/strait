@@ -38,7 +38,7 @@ func TestLogIdempotencyRollbackErr_TxClosedNoLog(t *testing.T) { //nolint:parall
 }
 
 // TestLogIdempotencyRollbackErr_TxClosedWrappedNoLog verifies that wrapped
-// ErrTxClosed errors are also suppressed — pgx callers occasionally wrap
+// ErrTxClosed errors are also suppressed: pgx callers occasionally wrap
 // the sentinel before bubbling it up.
 func TestLogIdempotencyRollbackErr_TxClosedWrappedNoLog(t *testing.T) { //nolint:paralleltest // It replaces the default logger.
 	var buf bytes.Buffer

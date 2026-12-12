@@ -17,7 +17,7 @@ import (
 
 // TestIntegration_Reconcile_CompletedUpdatesWorkerTask_WRK141 asserts that
 // reconcileInFlightTasks transitions the worker_tasks row to "completed"
-// in addition to the run row — regression for the same-class bug as the
+// in addition to the run row: regression for the same-class bug as the
 // fallback path.
 func TestIntegration_Reconcile_CompletedUpdatesWorkerTask_WRK141(t *testing.T) {
 	ctx := context.Background()
@@ -310,7 +310,7 @@ func TestIntegration_Reconcile_StaleAssignmentReplaySkipsCurrentTask(t *testing.
 }
 
 // TestIntegration_Reconcile_UnknownStatusIgnored asserts that a malformed
-// status string ("zombie") is logged and skipped — never producing a panic
+// status string ("zombie") is logged and skipped, never producing a panic
 // or a partial state transition.
 func TestIntegration_Reconcile_UnknownStatusIgnored(t *testing.T) {
 	ctx := context.Background()

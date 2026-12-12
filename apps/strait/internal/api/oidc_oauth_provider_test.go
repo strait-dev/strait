@@ -196,7 +196,7 @@ func TestOIDCVerifierWithOAuthProviderToken(t *testing.T) {
 
 // TestOIDCScopeFiltering verifies that privileged scopes are stripped from
 // OIDC tokens. Even if a JWT contains wildcard or admin scopes, the Go
-// verifier must not honor them — these are reserved for internal API keys.
+// verifier must not honor them: these are reserved for internal API keys.
 func TestOIDCScopeFiltering(t *testing.T) {
 	t.Parallel()
 

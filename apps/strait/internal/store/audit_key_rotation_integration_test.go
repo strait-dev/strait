@@ -380,7 +380,7 @@ func TestVerifyAuditChain_WrongEpochKey_Fails_REC062(t *testing.T) {
 
 	// Overwrite the stored epoch-1 key material with garbage bytes.
 	// AES-GCM decryption will fail the auth tag check and return an
-	// error, which VerifyAuditChain surfaces — a distinct negative
+	// error, which VerifyAuditChain surfaces: a distinct negative
 	// outcome from "signature mismatch". Both outcomes prove the
 	// verifier consulted the stored per-epoch key.
 	garbage := []byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -403,7 +403,7 @@ func TestVerifyAuditChain_WrongEpochKey_Fails_REC062(t *testing.T) {
 
 	// Either the decrypt fails (returned as error) or the HMAC check
 	// fails (returned with result.Valid=false). Both are acceptable
-	// negative outcomes — they prove the verifier actually consults the
+	// negative outcomes: they prove the verifier actually consults the
 	// per-epoch stored key.
 }
 
@@ -457,7 +457,7 @@ func TestRotateAuditSigningKey_StoresDistinctKeyPerEpoch(t *testing.T) {
 
 	// Expected rows: 3.
 	//   - epoch 0: bootstrapped by the first insertTestChain append
-	//     call via resolveSigningKeyForEpoch (caveat-1 fix — signer and
+	//     call via resolveSigningKeyForEpoch (caveat-1 fix: signer and
 	//     verifier must agree on a stable per-epoch key even before any
 	//     rotation has occurred).
 	//   - epoch 1: written explicitly by the first RotateAuditSigningKey.
@@ -640,7 +640,7 @@ func TestStoreAuditSigningKey_RejectsTooShortMaterial(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	// Insert a direct short row via SQL to bypass the encrypt helper —
+	// Insert a direct short row via SQL to bypass the encrypt helper;
 	// the CHECK must still fire.
 	_, err := testDB.Pool.Exec(ctx, `
 		INSERT INTO audit_signing_keys (project_id, rotation_epoch, key_material)

@@ -19,7 +19,7 @@ import (
 // TestEmitAuditEvent_SyncWriteFailure_IncrementsDroppedMetric verifies that
 // the synchronous emitAuditEvent path records a dropped-event metric when
 // the append returns an error. Before the fix, the sync path only logged
-// a warning — the failure was invisible to metrics-based alerting.
+// a warning: the failure was invisible to metrics-based alerting.
 func TestEmitAuditEvent_SyncWriteFailure_IncrementsDroppedMetric(t *testing.T) {
 	t.Parallel()
 

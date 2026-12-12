@@ -1133,7 +1133,7 @@ func TestE2E_ScopeEnforcement(t *testing.T) {
 	keyResp := mustDecodeObject(t, kw)
 	rawKey := asString(t, keyResp, "key")
 
-	// GET job with read-only key — should succeed.
+	// GET job with read-only key: should succeed.
 	getReq := httptest.NewRequest(http.MethodGet, "/v1/jobs/"+jobID+"/", nil)
 	getReq.Header.Set("Authorization", "Bearer "+rawKey)
 	getW := httptest.NewRecorder()
@@ -1142,7 +1142,7 @@ func TestE2E_ScopeEnforcement(t *testing.T) {
 		StatusOK,
 		getW.Code)
 
-	// PATCH job with read-only key — should be 403.
+	// PATCH job with read-only key: should be 403.
 	patchReq := httptest.NewRequest(http.MethodPatch, "/v1/jobs/"+jobID+"/", strings.NewReader(`{"name":"Hacked"}`))
 	patchReq.Header.Set("Authorization", "Bearer "+rawKey)
 	patchReq.Header.Set("Content-Type", "application/json")
@@ -1153,7 +1153,7 @@ func TestE2E_ScopeEnforcement(t *testing.T) {
 		patchW.
 			Code)
 
-	// POST trigger with read-only key — should be 403.
+	// POST trigger with read-only key: should be 403.
 	triggerReq := httptest.NewRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", strings.NewReader(`{}`))
 	triggerReq.Header.Set("Authorization", "Bearer "+rawKey)
 	triggerReq.Header.Set("Content-Type", "application/json")
@@ -1188,7 +1188,7 @@ func TestE2E_JobVersionID(t *testing.T) {
 	require.NoError(t, uuid.Validate(vid1))
 
 	jobID := asString(t, created, "id")
-	// Update job — should get new version_id.
+	// Update job: should get new version_id.
 	uw := doRequest(t, http.MethodPatch, "/v1/jobs/"+jobID+"/", `{"name":"VID Job Updated"}`)
 	require.Equal(t, http.
 		StatusOK,

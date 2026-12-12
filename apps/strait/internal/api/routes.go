@@ -146,7 +146,7 @@ func (s *Server) routes() chi.Router {
 		// Use the trusted-proxy-aware key func instead of httprate's
 		// LimitByIP, which keys on r.RemoteAddr only. Behind a load
 		// balancer that's the LB's address, so all traffic shares one
-		// bucket — and any legitimate burst from a single user can drag
+		// bucket, and any legitimate burst from a single user can drag
 		// the whole tenant pool over the limit. rateLimitKeyByIP walks
 		// X-Forwarded-For across trusted proxies the same way realIP
 		// does for auth-lockout accounting.
@@ -789,7 +789,7 @@ func (s *Server) routes() chi.Router {
 	r.Get("/reference/openapi.json", s.handleOpenAPISpec)
 	r.Get("/reference/openapi.yaml", http.RedirectHandler("/reference/openapi.json", http.StatusMovedPermanently).ServeHTTP)
 
-	// SDK configuration schema — served publicly so IDEs and SDK CI can fetch it.
+	// SDK configuration schema, served publicly so IDEs and SDK CI can fetch it.
 	r.Get("/schemas/v1/strait.json", s.handleStraitJSONSchema)
 
 	// Agent discovery (RFC 9728 OAuth Protected Resource Metadata).

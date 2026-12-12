@@ -880,7 +880,7 @@ type WebhookSubscription struct {
 // prefix is what we surface in the UI and audit logs so an operator can
 // recognize which key fired without revealing the secret. The value is the
 // length of the literal "strait_" tag plus the first 5 hex characters of
-// the random body — short enough to be unguessable, long enough to be
+// the random body: short enough to be unguessable, long enough to be
 // visually distinguishable across thousands of keys per org.
 //
 // Every site that mints or stamps a key prefix must slice the raw key with
@@ -1133,7 +1133,7 @@ const MaxSleepDurationSecs = 2_592_000
 // timeouts (30 days). Without a cap, a workflow author can pin a step in
 // 'waiting' for ~68 years (INT_MAX seconds), creating a permanently
 // occupied event_trigger row and an orphaned workflow_run that the reaper
-// will never clean up — a slow-burn resource exhaustion vector.
+// will never clean up, a slow-burn resource exhaustion vector.
 const MaxEventTimeoutSecs = 2_592_000
 
 // SLO metric types.

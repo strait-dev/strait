@@ -32,7 +32,7 @@ func MetricsSubscriber(m *telemetry.Metrics) RunEventSubscriber {
 			recordTerminalMetrics(ctx, m, event)
 		}
 
-		// Latency anomaly detection stays in handleSuccess — it requires a
+		// Latency anomaly detection stays in handleSuccess: it requires a
 		// DB call (GetJobHealthStats) that events intentionally don't carry.
 	}
 }

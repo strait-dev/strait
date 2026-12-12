@@ -126,7 +126,7 @@ func TestEmitAuditEventAsync_ShutdownFlush(t *testing.T) {
 
 // TestEmitAuditEventAsync_BufferFullDropsEvents verifies that when the buffer
 // fills, excess events are either written via the backpressure sync fallback or
-// dropped — but emitAuditEventAsync never blocks the caller indefinitely and
+// dropped, but emitAuditEventAsync never blocks the caller indefinitely and
 // never panics. The mock store returns immediately so the sync fallback
 // completes without delay; the test only cares about non-blocking semantics.
 func TestEmitAuditEventAsync_BufferFullDropsEvents(t *testing.T) {

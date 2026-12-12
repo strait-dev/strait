@@ -34,7 +34,7 @@
     },
     "api_key.created": {
       "type": "object",
-      "description": "API key created; records name, prefix, scopes, expiry — never the plaintext.",
+      "description": "API key created; records name, prefix, scopes, expiry, never the plaintext.",
       "properties": {
         "key_prefix": {
           "type": "string",

@@ -278,7 +278,7 @@ func TestWebhookSub_InvalidEventType(t *testing.T) {
 
 // TestWebhookSub_ClientSecretIgnored verifies that a client-supplied secret
 // is ignored: the server always generates the signing secret. Any value the
-// caller sends — empty, weak, strong — is dropped on the floor.
+// caller sends (empty, weak, strong) is dropped on the floor.
 func TestWebhookSub_ClientSecretIgnored(t *testing.T) {
 	t.Parallel()
 

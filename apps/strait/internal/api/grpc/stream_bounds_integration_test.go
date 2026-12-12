@@ -53,7 +53,7 @@ func TestIntegration_HandleTaskResult_OversizedRunIDRejected_WRK083(t *testing.T
 }
 
 // TestIntegration_HandleTaskResult_OversizedErrorTruncated ensures a worker
-// cannot bloat DB rows with an unbounded error message — the message is
+// cannot bloat DB rows with an unbounded error message: the message is
 // truncated to maxErrorMsgBytes before the run is updated.
 func TestIntegration_HandleTaskResult_OversizedErrorTruncated(t *testing.T) {
 	ctx := context.Background()

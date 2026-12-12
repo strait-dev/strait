@@ -173,7 +173,7 @@ func TestChain_ExecutionContextModification(t *testing.T) {
 
 //nolint:paralleltest // swaps the global propagator
 func TestTracingMiddleware(t *testing.T) {
-	// Do NOT call t.Parallel() — these subtests mutate global OTel state.
+	// Do NOT call t.Parallel(): these subtests mutate global OTel state.
 
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))

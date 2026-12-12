@@ -13,7 +13,7 @@ import (
 )
 
 // fakeTx is a minimal pgx.Tx test double. Only Exec, Query, and QueryRow
-// are implemented — any other method call panics via the nil embedded
+// are implemented; any other method call panics via the nil embedded
 // interface, which is the desired behavior in unit tests (any unexpected
 // call is a test bug).
 type fakeTx struct {
