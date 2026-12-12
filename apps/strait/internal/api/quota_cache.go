@@ -95,6 +95,25 @@ func (c *quotaCache) Get(ctx context.Context, projectID string) (*store.ProjectQ
 	return quota, nil
 }
 
+// GetAlone is Get for a caller that holds a database connection: on a miss it reads
+// for itself, on ctx. It never waits for the read another caller started, which may
+// be waiting for a connection that this caller and others like it hold.
+//
+//nolint:contextcheck // the context only labels a counter.
+func (c *quotaCache) GetAlone(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
+	if c == nil {
+		return nil, nil //nolint:nilnil // No cache means no quota to apply.
+	}
+	if c.cacheEnabled() {
+		if quota, ok := c.inner.GetIfPresent(projectID); ok && quota != nil {
+			c.hits.Add(cacheMetricsContext, 1)
+			return quota, nil
+		}
+	}
+	c.misses.Add(cacheMetricsContext, 1)
+	return c.loadFn(ctx, projectID)
+}
+
 // QueueGet adds the shared-cache read of a project's quota to pipe. It returns nil
 // when the cache cannot be read in a pipeline.
 func (c *quotaCache) QueueGet(ctx context.Context, pipe redis.Pipeliner, projectID string) *straitcache.Prefetch[string, *store.ProjectQuota] {

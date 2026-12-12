@@ -15,6 +15,8 @@ import (
 // JobStore is what the job handlers need: jobs, their versions and their health.
 type JobStore interface {
 	CreateJob(ctx context.Context, job *domain.Job) error
+	CreateJobWithinLimit(ctx context.Context, job *domain.Job) error
+	LockJobCreate(ctx context.Context, scope store.ProjectScope) error
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetJobScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.Job, error)
 	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)

@@ -185,7 +185,57 @@ func (s *Server) checkPipelineStepLimit(projectID string, steps int) error {
 	})
 }
 
-// admitCreateJob applies the job limit, and the cron schedule limit when the job has a cron
+// hasJobLimit reports whether the project has a max_jobs setting. One that has none
+// creates jobs with no lock and no count. The answer may be as old as the quota
+// cache; the create itself reads the setting again.
+func (s *Server) hasJobLimit(ctx context.Context, projectID string) (bool, error) {
+	quota, err := s.quotaCache.GetAlone(ctx, projectID)
+	if err != nil {
+		return false, internalError("failed to load project quota", err)
+	}
+	return quota != nil && quota.MaxJobs > 0, nil
+}
+
+// lockJobCreate takes the lock a create of a limited project takes, as lockCreate
+// does for the configured limits.
+func (s *Server) lockJobCreate(ctx context.Context, projectID string) error {
+	if _, held := store.TxFromContext(ctx); !held {
+		return nil
+	}
+	limited, err := s.hasJobLimit(ctx, projectID)
+	if err != nil || !limited {
+		return err
+	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return err
+	}
+	if err := s.jobStore().LockJobCreate(ctx, scope); err != nil {
+		return internalError("failed to lock the job limit", err)
+	}
+	return nil
+}
+
+// createJobRow inserts the job, within the project's max_jobs setting when it has
+// one. A refusal reads as that of the configured jobs limit.
+func (s *Server) createJobRow(ctx context.Context, job *domain.Job) error {
+	limited, err := s.hasJobLimit(ctx, job.ProjectID)
+	if err != nil {
+		return err
+	}
+	if !limited {
+		return s.jobStore().CreateJob(ctx, job)
+	}
+	err = s.jobStore().CreateJobWithinLimit(ctx, job)
+	if over, ok := errors.AsType[*store.JobLimitError](err); ok {
+		return usageAPIError(&usage.OverLimitError{
+			ProjectID: job.ProjectID, Kind: string(usage.LimitJobs), Limit: over.Limit, Used: over.Used,
+		})
+	}
+	return err
+}
+
+// admitCreateJob applies the configured job limit, and the cron schedule limit when the job has a cron
 // expression, before the job row is inserted.
 func (s *Server) admitCreateJob(ctx context.Context, job *domain.Job) error {
 	if err := s.admitCreate(ctx, job.ProjectID, usage.LimitJobs); err != nil {

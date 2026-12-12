@@ -169,9 +169,9 @@ func (b jobBatch) chainTargetError(target batchSlug) error {
 }
 
 // lockBatchLimits takes every limit lock the inserts will ask for, before the
-// first: by project, jobs then cron schedules, the order a single create takes
-// them in. A lock taken between two inserts is waited for while the batch holds a
-// slug that the lock's holder may want.
+// first: by project, jobs then cron schedules then max_jobs, the order a single
+// create takes them in. A lock taken between two inserts is waited for while the
+// batch holds a slug that the lock's holder may want.
 func (s *Server) lockBatchLimits(ctx context.Context, batch jobBatch) error {
 	cronOf := map[string]bool{}
 	for i, job := range batch.jobs {
@@ -188,10 +188,12 @@ func (s *Server) lockBatchLimits(ctx context.Context, batch jobBatch) error {
 		if err := s.lockCreate(ctx, projectID, usage.LimitJobs); err != nil {
 			return err
 		}
-		if !cronOf[projectID] {
-			continue
+		if cronOf[projectID] {
+			if err := s.lockCreate(ctx, projectID, usage.LimitCronSchedules); err != nil {
+				return err
+			}
 		}
-		if err := s.lockCreate(ctx, projectID, usage.LimitCronSchedules); err != nil {
+		if err := s.lockJobCreate(ctx, projectID); err != nil {
 			return err
 		}
 	}

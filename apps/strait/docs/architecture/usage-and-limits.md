@@ -38,6 +38,8 @@ reads below are exact.
 **A counted resource is created.** The create path opens a transaction and calls
 `usage.AdmitResource` with a `count` function that counts rows in that transaction, then inserts.
 An advisory lock on the project and resource serializes two creates at limit minus one.
+A project may also hold a `max_jobs` setting, which `store.CreateJobWithinLimit` enforces the same
+way and with the same answer; a project without one creates jobs with no lock and no count.
 
 **A request is rate limited.** `usage.RESTRateLimit(project, keyLimit)` resolves the project
 value first, the instance default second, and clamps a per-key limit to the project value. No

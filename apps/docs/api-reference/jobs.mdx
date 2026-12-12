@@ -83,7 +83,7 @@ The batch enable, batch disable, bulk cancel, and bulk replay endpoints answer `
 | `403` | API key does not have permission for the project. |
 | `409` | Slug, idempotency key, or resource conflict. |
 | `422` | The idempotency key was used before with a different request. |
-| `429` | Rate limit or enqueue throttle. |
+| `429` | Rate limit, enqueue throttle, or a create when the project holds as many jobs as its [limit](/concepts/projects#limits) allows. |
 
 ## Next
 

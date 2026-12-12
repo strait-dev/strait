@@ -14,6 +14,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // ssrfSweepUnsafeURLs is the set every customer-URL field must refuse. Hosts
@@ -246,7 +247,10 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 		spec := strings.ToLower(string(srv.cachedOpenAPISpec))
 		assert.NotContains(t, spec, "allow_private", "no request or response schema may expose the option")
 
-		on, _ := newSSRFSweepServer(t, func(c *config.Config) { c.AllowPrivateEndpoints = true })
+		on, onStore := newSSRFSweepServer(t, func(c *config.Config) { c.AllowPrivateEndpoints = true })
+		onStore.GetProjectQuotaFunc = func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+			return &store.ProjectQuota{}, nil
+		}
 		w = httptest.NewRecorder()
 		on.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/jobs/", `{"project_id":"`+secSweepCaller+`","name":"job","slug":"job","endpoint_url":"http://127.0.0.1:9000/hook"}`, secSweepCaller))
 		assert.Less(t, w.Code, 300, "with the operator option set, a private target is accepted: %s", w.Body.String())

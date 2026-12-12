@@ -159,7 +159,7 @@ Key limit fields:
 |---|---|
 | `max_queued_runs` | Maximum runs waiting in the queue. |
 | `max_executing_runs` | Maximum runs executing concurrently. |
-| `max_jobs` | Maximum job definitions in the project. |
+| `max_jobs` | Maximum job definitions in the project. Creating, cloning or batch creating a job past it is refused. |
 | `max_workflows` | Maximum workflow definitions in the project. |
 | `rate_limit_requests` | Maximum API requests per second. |
 
@@ -174,6 +174,8 @@ When a limit is reached, Strait rejects the operation with a clear error rather 
   "request_id": "req_abc123"
 }
 ```
+
+Creating a job when the project already holds `max_jobs` returns `429` with code [`limit_exceeded`](/api-reference/usage#limit-errors) and `kind` `jobs`, and nothing is stored. A batch create stores the jobs that fit and returns that message for each of the others. The jobs a project has keep running and can be changed, also when the limit is set below their number. A deleted job makes room for another.
 
 Back off and retry once capacity frees up, or raise the limit. See the [API error reference](/api-reference/overview) for the full code list.
 

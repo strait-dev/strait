@@ -702,3 +702,20 @@ func (mock *APIStoreMock) GetApprovalStatsScoped(ctx context.Context, scope stor
 func (mock *APIStoreMock) GetQueueStatsScoped(ctx context.Context, _ store.TenantScope) (*store.QueueStats, error) {
 	return mock.QueueStats(ctx)
 }
+
+// CreateJobWithinLimit creates the job: a mock holds no rows to count.
+func (mock *APIStoreMock) CreateJobWithinLimit(ctx context.Context, job *domain.Job) error {
+	limitedJobCreates.set(mock, limitedJobCreatesOf(mock)+1)
+	return mock.CreateJob(ctx, job)
+}
+
+// LockJobCreate has nothing to lock.
+func (mock *APIStoreMock) LockJobCreate(context.Context, store.ProjectScope) error { return nil }
+
+// limitedJobCreates counts the jobs a mock store created under a limit.
+var limitedJobCreates mockKeyed[int]
+
+func limitedJobCreatesOf(mock *APIStoreMock) int {
+	n, _ := limitedJobCreates.get(mock)
+	return n
+}

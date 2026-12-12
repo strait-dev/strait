@@ -219,7 +219,7 @@ func (s *Server) insertJob(ctx context.Context, job *domain.Job, failed string) 
 	if err := s.admitCreateJob(ctx, job); err != nil {
 		return err
 	}
-	if err := s.jobStore().CreateJob(ctx, job); err != nil {
+	if err := s.createJobRow(ctx, job); err != nil {
 		if errors.Is(err, store.ErrJobSlugConflict) {
 			return huma.Error409Conflict(err.Error())
 		}

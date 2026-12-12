@@ -11,7 +11,7 @@ slug conflict. A job that chains to another job of its batch is stored only with
 | Action | Code |
 |---|---|
 | `Init` | `api.handleBatchCreateJobs` runs `api.prepareJob` for every item first, which holds nothing, and then inserts in the order of `api.batchInsertOrder`: by project and slug |
-| `Lock` | `api.lockBatchLimits` takes every limit lock of the batch before the first insert (`usage.Service.LockCreate`): by project, jobs then cron schedules |
+| `Lock` | `api.lockBatchLimits` takes every limit lock of the batch before the first insert (`usage.Service.LockCreate`): by project, jobs then cron schedules, and then the `max_jobs` setting (`store.LockJobCreate`) |
 | `Insert` | `api.insertJob` inside the item's savepoint inserts a free slug and the request transaction keeps it |
 | `Conflict` | the insert meets a stored slug: unique violation, the item's savepoint rolls back |
 | `Wait` | the unique index of `jobs (project_id, slug)` makes an insert wait for the transaction that holds the slug; an advisory lock waits for its holder |
@@ -40,7 +40,8 @@ different orders deadlock once per item, and the victim's item asks for a retry.
 
 Two batches and one single create over three slugs, every non-empty set of slugs and every order of
 it in each batch, with at most one cron job each, or with one batch chaining up to two pairs. The
-jobs limit lock is taken beside the cron lock, before the first insert, and is left out. A single
+jobs limit locks (the configured limit and `max_jobs`) are taken beside the cron lock, before the first
+insert, and are left out. A single
 create holds one slug, so the order it takes its locks in cannot close a cycle with itself. A wait
 longer than the lock timeout answers a retry and is left out too. A batch without a request
 transaction (an internal caller that names no project) commits each item on its own and holds

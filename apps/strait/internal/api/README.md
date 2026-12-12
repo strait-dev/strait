@@ -133,7 +133,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   caller's project, every project for the internal secret naming none, organization routes at
   organization scope, else nothing. Do not add a route that widens it.
 - A write holds one connection from its first statement to its commit. Keep slow work (outbound
-  calls, large reads) out of the transaction.
+  calls, large reads) out of the transaction. It must not wait for a read another request shares
+  (a cache load in flight) before it takes a lock others queue for: the reader may be waiting for
+  one of the connections that queue holds (`quotaCache.GetAlone`).
 - A key bound to an environment may chain a batch job to another job of the same batch. The source is
   stored only when the batch creates the target: never with a job already under that slug
   (`job_batch_store.go`).
@@ -144,8 +146,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   `forgetIdempotentResult` because the server failed part of the work.
 - A bulk route keeps what each item locks until the request commits, so it locks in one order, and
   takes a lock that several items need before the first of them:
-  - batch job create: the jobs and cron schedule limit locks by project, then the inserts by project
-    and slug (`specs/batch-create`);
+  - batch job create: the jobs, cron schedule and `max_jobs` limit locks by project, then the inserts
+    by project and slug (`specs/batch-create`);
   - bulk dead letter replay: every run row by id, then the replays (`specs/bulk-item-locks`);
   - bulk member assign: the member limit lock, then the items (`specs/bulk-item-locks`);
   - bulk workflow replay: the run limit locks of its workflows and their sub-workflows, a workflow

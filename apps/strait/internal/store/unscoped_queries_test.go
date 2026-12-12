@@ -124,7 +124,7 @@ var unscopedStatements = map[string][]string{
 		"AppendAuditEvents", "AppendAuditEventsUnannounced", "AssignMemberRole", "ClaimCronFires", "ClaimJobKeys",
 		"ClaimTriggerKey", "CreateAPIKey", "CreateAuditEventDeadletter", "CreateBatchOperation",
 		"CreateCanaryDeployment", "CreateDeploymentVersion", "CreateEventSource", "CreateEventTrigger",
-		"CreateJob", "CreateJobSLO", "CreateLogDrain", "CreateNotificationChannel",
+		"CreateJob", "CreateJobWithinLimit", "CreateJobSLO", "CreateLogDrain", "CreateNotificationChannel",
 		"CreateNotificationChannelWithProjectLimit", "CreateNotificationDelivery", "CreateProjectRole",
 		"CreateResourcePolicy", "CreateRotatedAPIKey", "CreateRun", "CreateTagPolicy", "CreateWebhookDelivery",
 		"CreateWebhookSubscription", "CreateWorkerTask", "CreateWorkflow", "CreateWorkflowRun",
