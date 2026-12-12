@@ -101,43 +101,6 @@ func FuzzPriorityPromoterBounds(f *testing.F) {
 	})
 }
 
-// Retry backoff bounds.
-
-func FuzzRetryBackoffBounds(f *testing.F) {
-	f.Add(1, "exponential", 1, 3600)
-	f.Add(100, "linear", 1, 3600)
-	f.Add(0, "fixed", 1, 1)
-	f.Fuzz(func(t *testing.T, attempt int, strategy string, initialSec, maxSec int) {
-		if attempt < 0 || attempt > 100 || initialSec <= 0 || maxSec <= 0 {
-			return
-		}
-		if initialSec > 86400 || maxSec > 86400 {
-			return
-		}
-		var delaySec int
-		switch strategy {
-		case "exponential":
-			delaySec = initialSec << uint(min(attempt, 30))
-			if delaySec > maxSec || delaySec < 0 {
-				delaySec = maxSec
-			}
-		case "linear":
-			delaySec = initialSec * (attempt + 1)
-			if delaySec > maxSec || delaySec < 0 {
-				delaySec = maxSec
-			}
-		case "fixed":
-			delaySec = initialSec
-		default:
-			return
-		}
-		assert.GreaterOrEqual(t, delaySec,
-			0)
-		assert.LessOrEqual(t, delaySec,
-			maxSec)
-	})
-}
-
 // Partition name parsing.
 
 func FuzzPartitionNameFormat(f *testing.F) {

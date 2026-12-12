@@ -5,6 +5,7 @@ package loadtest
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,6 +84,16 @@ func TestTriggers_SameIdempotencyKey(t *testing.T) {
 		tgt.Body = []byte(`{"payload":{"same":"key"}}`)
 		return nil
 	}
+
+	// The first request finishes alone: a repeat that arrives while it runs is answered 409.
+	var first vegeta.Target
+	require.NoError(t, tgt(&first))
+	req, err := first.Request()
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req.WithContext(t.Context()))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "trigger-idem-same", tgt)

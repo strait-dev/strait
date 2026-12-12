@@ -200,8 +200,9 @@ func FuzzSanitizeQueryNeverEchoesSensitiveSubstring(f *testing.F) {
 		if !hasKeyword {
 			return
 		}
+		// The whole output is compared: a short value may also be part of the key or the marker.
 		out := sanitizeQuery(map[string][]string{key: {value}})
-		require.NotContains(t, out, value)
+		require.Equal(t, key+"=[REDACTED]", out)
 	})
 }
 

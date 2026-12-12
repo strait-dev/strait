@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -446,7 +447,7 @@ func FuzzRunLifecycleTransitions(f *testing.F) {
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		path := "/v1/runs?status=" + status
+		path := "/v1/runs?status=" + url.QueryEscape(status)
 		srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, path, "", "proj-1"))
 		// No panic is the success condition.
 		_ = w.Code

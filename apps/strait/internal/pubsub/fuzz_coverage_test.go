@@ -35,10 +35,8 @@ func FuzzPubSubMessageSerialization(f *testing.F) {
 		require.NoError(
 			t, json.Unmarshal(encoded,
 				&decoded)) //nolint:musttag // marshals by field name on purpose
-		assert.Equal(t,
-			msg.Channel, decoded.
-				Channel,
-		)
+		// JSON holds only valid UTF-8: each invalid byte becomes the replacement character.
+		assert.Equal(t, string([]rune(channel)), decoded.Channel)
 	})
 }
 

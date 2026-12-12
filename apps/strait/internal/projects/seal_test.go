@@ -316,9 +316,14 @@ func FuzzOpenSealed(f *testing.F) {
 			require.Nil(t, got)
 			return
 		}
-		// The only bytes that open are the ones that were sealed.
-		require.Equal(t, encoded, data)
+		// Only a sealed value opens, and it has one encoding. The bytes are not compared with
+		// encoded: each fuzz worker seals its own value with its own nonce.
 		require.Equal(t, plain, got)
+		opened, err := projects.ParseSealed(data)
+		require.NoError(t, err)
+		again, err := opened.MarshalBinary()
+		require.NoError(t, err)
+		require.Equal(t, again, data)
 	})
 }
 

@@ -93,9 +93,13 @@ func FuzzErrorHashRuneBoundary(f *testing.F) {
 			16)
 
 		// If the input has > 200 runes, the hash should match the first-200-runes hash.
-		runes := []rune(input)
-		if len(runes) > 200 {
-			truncated := string(runes[:200])
+		// Cut by byte offset: a round trip through []rune would change invalid bytes.
+		offsets := make([]int, 0, len(input))
+		for i := range input {
+			offsets = append(offsets, i)
+		}
+		if len(offsets) > 200 {
+			truncated := input[:offsets[200]]
 			hTrunc := errorHash(truncated)
 			assert.Equal(t,
 				hTrunc,
