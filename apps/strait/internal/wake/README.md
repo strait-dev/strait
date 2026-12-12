@@ -2,7 +2,7 @@
 
 Wake owns the notification that tells a listener a committed transaction left work for it: events
 for the outbox relay, queued runs for idle executors, due webhook deliveries for the delivery
-worker, fed runs for the log drain, a timer due soon for the timer leader. `cmd/strait` hooks the
+worker, due notifications for the notification worker, fed runs for the log drain, a timer due soon for the timer leader. `cmd/strait` hooks the
 server's pool with it, so every writer is covered without calling it. `store`, `queue`, and
 `cmd/strait` take the channel names.
 
@@ -14,7 +14,8 @@ server's pool with it, so every writer is covered without calling it. `store`, `
   keeps both. A pool that is not instrumented still writes, and its work waits for a poll.
 - `Waker.Run(ctx, db Execer)`: sends what is owed until `ctx` ends, then once more. Call it
   once. Stop it after the writers and before the pool closes.
-- `Outbox`, `RunQueue`, `WebhookQueue`, `LogDrainQueue`, and `Timers`: the channels.
+- `Outbox`, `RunQueue`, `WebhookQueue`, `LogDrainQueue`, `NotificationQueue`, and `Timers`:
+  the channels.
 
 A notification is a hint, sent at least once per committed transaction that owes one unless the
 node dies or the send fails. Every listener polls as well.
@@ -38,7 +39,7 @@ None. It reads no table.
 ## How it works
 
 1. A statement trigger finds work (`event_outbox` inserts; runs that become queued, or whose retry
-   time is cleared; `webhook_deliveries` inserts that are due; `log_drain_feed` inserts; `timers`
+   time is cleared; `webhook_deliveries` and `notification_deliveries` inserts that are due; `log_drain_feed` inserts; `timers`
    written due within two seconds) and raises a notice with SQLSTATE `SW001` naming the channel.
    The notice goes to the writing session only.
 2. The notice handler records the channel on the connection.
@@ -60,8 +61,8 @@ None. It reads no table.
   notices still reports.
 - A savepoint that is rolled back can leave a wake owed. A needless wake costs a listener one
   empty look.
-- A webhook delivery wakes only when it is inserted. A retry or a redelivery is picked up by the
-  delivery worker's poll.
+- A webhook delivery or a notification wakes only when it is inserted. A retry or a redelivery is
+  picked up by the worker's poll.
 - The PgQue ticker sends no notification (the vendored PgQue baseline, `000001`). In PostgreSQL a `NOTIFY` wakes
   every listening backend of the database whatever its channel, and each woken backend commits a
   transaction, so one notification costs a commit for every listener, none of them visible as a

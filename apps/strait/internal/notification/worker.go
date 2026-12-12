@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/sourcegraph/conc"
-	concpool "github.com/sourcegraph/conc/pool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
@@ -33,10 +32,12 @@ const redeliveryBaseSeconds = 30
 
 // Worker polls for pending notification deliveries and dispatches them.
 type Worker struct {
-	store             store.NotificationStore
-	senders           map[string]ChannelSender
-	done              chan struct{}
-	stopOnce          sync.Once
+	store    store.NotificationStore
+	senders  map[string]ChannelSender
+	stopOnce sync.Once
+	// wake holds one token while a delivery may have been committed since the
+	// last claim.
+	wake              chan struct{}
 	deliveriesCounter metric.Int64Counter
 
 	// interval is the poll period; zero means defaultPollInterval.
@@ -52,7 +53,9 @@ type Worker struct {
 }
 
 const (
-	defaultPollInterval = 30 * time.Second
+	// defaultPollInterval is how soon a due delivery is picked up when nothing
+	// wakes the worker: a retry, a lease that ended, or a lost wake.
+	defaultPollInterval = 5 * time.Second
 	// shutdownGrace is how long a delivery that was being sent when the shutdown
 	// began has to finish and record its result. A result that cannot be recorded
 	// leaves the delivery leased, and it is sent a second time when the lease ends.
@@ -62,7 +65,9 @@ const (
 const deliveryLeaseDuration time.Duration = 120_000_000_000
 
 const (
-	notificationClaimBatchSize   = 16
+	// notificationWorkerConcurrent is how many deliveries one node sends at a
+	// time. A claim takes no more than can start at once, so no delivery waits
+	// on a lease behind another.
 	notificationWorkerConcurrent = 8
 	// notificationClaimTimeout bounds one claim. The claim locks its rows in key
 	// order and waits for one another node holds, so it must not wait without end.
@@ -81,7 +86,7 @@ func NewWorker(ns store.NotificationStore, client *http.Client, guard httputil.G
 			domain.ChannelTypeDiscord: NewDiscordSender(client, guard),
 			domain.ChannelTypeWebhook: NewWebhookSender(client, webhookOptions...),
 		},
-		done: make(chan struct{}),
+		wake: make(chan struct{}, 1),
 	}
 }
 
@@ -130,12 +135,19 @@ func (w *Worker) Start(ctx context.Context) {
 // has in flight, to return. It is safe to call multiple times.
 func (w *Worker) Stop() {
 	w.stopOnce.Do(func() {
-		close(w.done)
 		if w.cancelRun != nil {
 			w.cancelRun()
 		}
 	})
 	w.loop.Wait()
+}
+
+// Wake makes the worker look for due deliveries now. It never blocks.
+func (w *Worker) Wake() {
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (w *Worker) run(ctx context.Context) {
@@ -156,32 +168,54 @@ func (w *Worker) run(ctx context.Context) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	// Process once immediately on start.
-	w.processSafely(ctx, sendCtx)
+	sends := newSendSlots(w)
+	defer sends.wait()
+	// Claim once immediately on start.
+	sends.fill(ctx, sendCtx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-sends.finished:
+			sends.inFlight--
+			if !sends.more {
+				continue
+			}
 		case <-ticker.C:
-			w.processSafely(ctx, sendCtx)
+		case <-w.wake:
+		}
+		if ctx.Err() == nil {
+			sends.fill(ctx, sendCtx)
 		}
 	}
 }
 
-// processSafely runs one pass. A panic ends that pass and is logged; the loop
-// goes on, because a recovered panic that ended the loop would leave every
-// notification unsent until the next restart.
-func (w *Worker) processSafely(ctx, sendCtx context.Context) {
-	telemetry.RunRecovered("notification worker", func() { w.processWith(ctx, sendCtx) })
+// sendSlots claims deliveries as slots free up, so one slow receiver holds its
+// own slot and not the deliveries behind it. The worker's loop owns every field.
+type sendSlots struct {
+	worker   *Worker
+	inFlight int
+	more     bool // the last claim may have left due deliveries behind
+	// finished has room for every send, so one that ends never waits for the loop.
+	finished chan struct{}
+	sends    conc.WaitGroup
 }
 
-// process claims and sends until nothing is waiting.
-func (w *Worker) process(ctx context.Context) { w.processWith(ctx, ctx) }
+func newSendSlots(w *Worker) *sendSlots {
+	return &sendSlots{worker: w, finished: make(chan struct{}, notificationWorkerConcurrent)}
+}
 
-// processWith claims on claimCtx and sends on sendCtx, which may outlive it.
-func (w *Worker) processWith(claimCtx, sendCtx context.Context) {
-	for {
-		deliveries, err := w.claim(claimCtx)
+// fill claims on claimCtx what can start now and sends it on sendCtx, which may
+// outlive it. A panic ends this claim and is logged; the loop goes on, because
+// one that ended would leave every notification unsent until the next restart.
+func (s *sendSlots) fill(claimCtx, sendCtx context.Context) {
+	free := notificationWorkerConcurrent - s.inFlight
+	s.more = free <= 0
+	if s.more {
+		return
+	}
+	telemetry.RunRecovered("notification worker", func() {
+		deliveries, err := s.worker.claim(claimCtx, free)
 		if err != nil {
 			if claimCtx.Err() == nil {
 				slog.Error("failed to claim pending notification deliveries", "error", err)
@@ -191,37 +225,40 @@ func (w *Worker) processWith(claimCtx, sendCtx context.Context) {
 		if len(deliveries) == 0 {
 			return
 		}
-
 		crashpoint.Hit(crashpoint.NotificationAfterClaim)
-		w.dispatchBatch(sendCtx, deliveries)
-	}
+		for i := range deliveries {
+			s.start(sendCtx, &deliveries[i])
+		}
+		s.more = len(deliveries) >= free
+	})
 }
 
-// claim leases a batch of due deliveries. The claim waits for a row another node
+func (s *sendSlots) start(ctx context.Context, d *domain.NotificationDelivery) {
+	s.inFlight++
+	s.sends.Go(func() {
+		defer func() { s.finished <- struct{}{} }()
+		telemetry.RunRecovered("notification delivery", func() {
+			if err := s.worker.dispatch(ctx, d); err != nil {
+				slog.Warn("notification delivery failed", "delivery_id", d.ID, "channel_id", d.ChannelID, "error", err)
+			}
+		})
+	})
+}
+
+// wait returns when every send has ended.
+func (s *sendSlots) wait() { s.sends.Wait() }
+
+// claim leases up to limit due deliveries. The claim waits for a row another node
 // holds, so it has a deadline: a holder that never lets go ends this pass, not
 // the loop.
-func (w *Worker) claim(ctx context.Context) ([]domain.NotificationDelivery, error) {
+func (w *Worker) claim(ctx context.Context, limit int) ([]domain.NotificationDelivery, error) {
 	timeout := w.claimTimeout
 	if timeout <= 0 {
 		timeout = notificationClaimTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return w.store.ClaimPendingNotificationDeliveries(ctx, notificationClaimBatchSize, deliveryLeaseDuration)
-}
-
-func (w *Worker) dispatchBatch(ctx context.Context, deliveries []domain.NotificationDelivery) {
-	p := concpool.New().WithContext(ctx).WithMaxGoroutines(notificationWorkerConcurrent)
-	for i := range deliveries {
-		d := deliveries[i]
-		p.Go(func(ctx context.Context) error {
-			if err := w.dispatch(ctx, &d); err != nil {
-				slog.Warn("notification delivery failed", "delivery_id", d.ID, "channel_id", d.ChannelID, "error", err)
-			}
-			return nil
-		})
-	}
-	_ = p.Wait()
+	return w.store.ClaimPendingNotificationDeliveries(ctx, limit, deliveryLeaseDuration)
 }
 
 //nolint:gocognit,maintidx,nestif // one status change per delivery outcome

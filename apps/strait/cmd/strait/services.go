@@ -495,6 +495,18 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 		notifWorker.WithDeliveriesCounter(metrics.NotificationDeliveriesTotal)
 	}
 
+	// A committed notification wakes this node's worker at once. The poll covers
+	// a lost wake and the retries.
+	listener := queue.NewQueueNotifier(listenURL(cfg), slog.Default()).ForChannel(wake.NotificationQueue)
+	g.Go(func(ctx context.Context) error {
+		listener.Run(ctx)
+		return nil
+	})
+	g.Go(func(ctx context.Context) error {
+		forwardWakes(ctx, listener.Wake(), notifWorker.Wake)
+		return nil
+	})
+
 	goPlatform(g, store.PlatformDelivery, func(ctx context.Context) error {
 		notifWorker.Start(ctx)
 		<-ctx.Done()

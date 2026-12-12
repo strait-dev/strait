@@ -101,7 +101,8 @@ func newFixture(t *testing.T) fixture {
 	listener, err := pgx.Connect(ctx, wakeDB.ConnStr)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close(context.Background()) })
-	_, err = listener.Exec(ctx, "LISTEN "+wake.Outbox+"; LISTEN "+wake.RunQueue+"; LISTEN "+wake.WebhookQueue+"; LISTEN "+wake.LogDrainQueue)
+	_, err = listener.Exec(ctx, "LISTEN "+wake.Outbox+"; LISTEN "+wake.RunQueue+"; LISTEN "+wake.WebhookQueue+"; LISTEN "+wake.LogDrainQueue+
+		"; LISTEN "+wake.NotificationQueue)
 	require.NoError(t, err)
 
 	woken := func() []string {
@@ -398,6 +399,44 @@ func TestLogDrainWake(t *testing.T) {
 		tx, err := f.pool.Begin(f.ctx)
 		require.NoError(t, err)
 		require.NoError(t, store.New(tx).CreateOutboxLogDrainRuns(f.ctx, system, fed(f)))
+		require.NoError(t, tx.Rollback(f.ctx))
+
+		assert.Empty(t, f.woken())
+	})
+}
+
+func TestNotificationWake(t *testing.T) {
+	channel := func(t *testing.T, f fixture) string {
+		t.Helper()
+		ch := &domain.NotificationChannel{
+			ProjectID: f.project, Name: "wake", ChannelType: domain.ChannelTypeWebhook,
+			Config: []byte(`{"url":"https://example.com/hook"}`), Enabled: true,
+		}
+		require.NoError(t, store.New(wakeDB.Pool).CreateNotificationChannel(f.ctx, ch))
+		return ch.ID
+	}
+	insert := func(t *testing.T, f fixture, db store.DBTX, channelID string, dueIn time.Duration) {
+		t.Helper()
+		_, err := db.Exec(f.ctx, `
+			INSERT INTO notification_deliveries (channel_id, project_id, event_type, payload, next_retry_at)
+			VALUES ($1, $2, 'run.failed', '{}', now() + $3::interval)`, channelID, f.project, dueIn)
+		require.NoError(t, err)
+	}
+
+	t.Run("EVT-341 a committed notification that is due wakes the notification workers", func(t *testing.T) {
+		f := newFixture(t)
+		insert(t, f, f.pool, channel(t, f), 0)
+
+		assert.Equal(t, []string{wake.NotificationQueue}, f.woken())
+	})
+
+	t.Run("EVT-341 a notification due later, or rolled back, wakes nobody", func(t *testing.T) {
+		f := newFixture(t)
+		id := channel(t, f)
+		insert(t, f, f.pool, id, time.Hour)
+		tx, err := f.pool.Begin(f.ctx)
+		require.NoError(t, err)
+		insert(t, f, tx, id, 0)
 		require.NoError(t, tx.Rollback(f.ctx))
 
 		assert.Empty(t, f.woken())

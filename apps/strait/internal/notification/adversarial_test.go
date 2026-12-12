@@ -1115,7 +1115,7 @@ func TestWorker_ClaimsBatches(t *testing.T) {
 	defer mu.Unlock()
 
 	for _, limit := range claimedLimits {
-		assert.Equal(t, notificationClaimBatchSize, limit)
+		assert.Equal(t, notificationWorkerConcurrent, limit)
 	}
 }
 
@@ -1129,8 +1129,12 @@ func TestWorker_DispatchesClaimedDeliveriesConcurrently(t *testing.T) {
 	fastSent := make(chan struct{})
 	done := make(chan struct{})
 
+	var claimed atomic.Bool
 	st := &controllableNotificationStore{
 		claimFn: func(_ context.Context, _ int, _ time.Duration) ([]domain.NotificationDelivery, error) {
+			if claimed.Swap(true) {
+				return nil, nil
+			}
 			return []domain.NotificationDelivery{
 				{
 					ID:          "del-slow",
@@ -1178,10 +1182,7 @@ func TestWorker_DispatchesClaimedDeliveriesConcurrently(t *testing.T) {
 	}))
 	concWG.Go(func() {
 		defer close(done)
-		w.dispatchBatch(context.Background(), []domain.NotificationDelivery{
-			{ID: "del-slow", ChannelID: "ch-1", ProjectID: "proj-slow", MaxAttempts: 3},
-			{ID: "del-fast", ChannelID: "ch-1", ProjectID: "proj-fast", MaxAttempts: 3},
-		})
+		w.process(context.Background())
 	})
 
 	select {

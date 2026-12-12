@@ -31,6 +31,8 @@ const (
 	WebhookQueue = "strait_webhook_wake"
 	// LogDrainQueue wakes log drain workers.
 	LogDrainQueue = "strait_log_drain_wake"
+	// NotificationQueue wakes notification workers.
+	NotificationQueue = "strait_notification_wake"
 	// Timers wakes the timer leader for a timer due before its next look.
 	Timers = "strait_timers"
 )
@@ -68,6 +70,7 @@ const (
 	webhookQueueBit
 	logDrainQueueBit
 	timersBit
+	notificationQueueBit
 )
 
 var byBit = [...]struct {
@@ -79,6 +82,7 @@ var byBit = [...]struct {
 	{bit: webhookQueueBit, name: WebhookQueue},
 	{bit: logDrainQueueBit, name: LogDrainQueue},
 	{bit: timersBit, name: Timers},
+	{bit: notificationQueueBit, name: NotificationQueue},
 }
 
 func bitOf(name string) channels {

@@ -10,7 +10,8 @@ due rows, sends each through the `ChannelSender` of its channel type, and record
 
 - `NewWorker(store, client, guard, webhookOptions...)` and `NewWorkerWithEmail(store, client, guard,
   emailClient, fromEmail, ...)`, where `guard` is the `httputil.Guard` of every HTTP channel; `RegisterSender(channelType, sender)` adds or replaces a sender; `Start(ctx)`
-  runs the loop; `Stop()` ends the loop and waits for sends in flight.
+  runs the loop; `Wake()` makes it look for due rows now, and `cmd/strait` calls it on
+  `wake.NotificationQueue`; `Stop()` ends the loop and waits for sends in flight.
 - `ChannelSender.Send(ctx, channel, delivery) error`: one method, one adapter per channel type
   (`SlackSender`, `DiscordSender`, `EmailSender`, `WebhookSender`). `EmailClient` is the seam under
   the email sender; `ResendClient` is its adapter.
@@ -40,10 +41,10 @@ The webhook sender signs each request with the channel's secret (`crypto.SignWeb
 
 ## How it works
 
-1. Every 30 s (and once at start) the worker claims up to 16 due deliveries with a two-minute
-   lease. The claim locks rows in key order and has a 30 s deadline, so a holder that never lets go
+1. On a wake, when a slot frees, every 5 s, and once at start, the worker claims as many due
+   deliveries as it has free slots, with a two-minute lease. A retry waits for the poll. The claim locks rows in key order and has a 30 s deadline, so a holder that never lets go
    ends one pass, not the loop ([specs/rowclaim](../../specs/rowclaim/README.md)).
-2. Up to eight sends run at once on a pool. A delivery whose channel cannot be read, is disabled, or has a type
+2. Up to eight sends run at once. A slow receiver holds its own slot; the others go on. A delivery whose channel cannot be read, is disabled, or has a type
    with no sender is marked `failed` without a send and is not retried.
 3. A success marks the row delivered. A failure schedules a retry with exponential backoff
    (30 s, 120 s, 480 s, and so on) until `deadletter.Exhausted(attempts, max)` marks it `failed` for good.
