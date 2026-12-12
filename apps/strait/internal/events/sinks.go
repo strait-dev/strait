@@ -499,21 +499,25 @@ func (r *Relay) broadcast(ctx context.Context, delivered []*batchEvent) {
 	ctx, cancel := context.WithTimeout(ctx, broadcastTimeout)
 	defer cancel()
 
-	var messages []pubsub.PubSubMessage
+	var (
+		messages []pubsub.PubSubMessage
+		stale    []domain.CacheInvalidation
+	)
 	for _, e := range delivered {
-		event := e.event
-		if message, ok := realtimeMessage(event); ok {
+		if message, ok := realtimeMessage(e.event); ok {
 			messages = append(messages, message)
 		}
 		if message, ok := statusMessage(e); ok {
 			messages = append(messages, message)
 		}
-		if r.cfg.Cache == nil || e.stale == nil {
-			continue
+		if e.stale != nil {
+			stale = append(stale, domain.CacheInvalidation{Namespace: e.stale.namespace, Key: e.stale.key, Version: e.stale.version})
 		}
-		if err := r.cfg.Cache.PublishInvalidate(ctx, e.stale.namespace, e.stale.key, e.stale.version); err != nil {
+	}
+	if r.cfg.Cache != nil && len(stale) > 0 {
+		if err := r.cfg.Cache.PublishInvalidations(ctx, stale); err != nil {
 			recordSinkError(ctx, sinkCache)
-			r.cfg.Logger.Warn("publish cache invalidation", "event_id", event.ID, "namespace", e.stale.namespace, "error", err)
+			r.cfg.Logger.Warn("publish cache invalidations", "count", len(stale), "error", err)
 		}
 	}
 	if r.cfg.Realtime == nil || len(messages) == 0 {

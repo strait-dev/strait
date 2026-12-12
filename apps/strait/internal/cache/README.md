@@ -16,7 +16,8 @@ each process, an optional shared L2 in Redis, and a bus that tells other nodes w
   loader runs instead.
 - `Registry`: maps a bus namespace to a `NamespaceHandler`. `Handle` applies one message;
   `FlushLocal` flushes every handler.
-- `Bus`: `PublishInvalidate`, `PublishUpdate`, and `Run`, which blocks until its context ends.
+- `Bus`: `PublishInvalidate`, `PublishUpdate`, `PublishInvalidations` (many entries in one round
+  trip, in their order), and `Run`, which blocks until its context ends.
 - `LoadOnce`: one load for the callers that ask for a key while it runs, for caches outside a `Tier`.
 - `ErrCacheMiss`, `ErrStaleVersion`.
 

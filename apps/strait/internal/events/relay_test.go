@@ -372,8 +372,10 @@ func (r *relayRecorder) PublishBatch(_ context.Context, messages []pubsub.PubSub
 	return nil
 }
 
-func (r *relayRecorder) PublishInvalidate(_ context.Context, namespace, key string, _ int64) error {
-	r.invalidations = append(r.invalidations, namespace+"/"+key)
+func (r *relayRecorder) PublishInvalidations(_ context.Context, stale []domain.CacheInvalidation) error {
+	for _, entry := range stale {
+		r.invalidations = append(r.invalidations, entry.Namespace+"/"+entry.Key)
+	}
 	return nil
 }
 

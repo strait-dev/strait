@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/pubsub"
 )
 
@@ -86,6 +87,45 @@ func (b *Bus) PublishInvalidate(ctx context.Context, namespace, key string, vers
 		Key:       key,
 		Version:   version,
 	})
+}
+
+// PublishInvalidations publishes the entries in their order, in one round trip.
+func (b *Bus) PublishInvalidations(ctx context.Context, stale []domain.CacheInvalidation) error {
+	if !b.canPublish() || len(stale) == 0 {
+		return nil
+	}
+	sentAt := time.Now().UTC()
+	messages := make([]pubsub.PubSubMessage, 0, len(stale))
+	for _, entry := range stale {
+		data, err := marshalBusMessage(BusMessage{
+			Action:    BusActionInvalidate,
+			Namespace: entry.Namespace,
+			Key:       entry.Key,
+			Version:   entry.Version,
+			Origin:    b.origin,
+			SentAt:    sentAt,
+		})
+		if err != nil {
+			return fmt.Errorf("marshal cachebus message: %w", err)
+		}
+		messages = append(messages, pubsub.PubSubMessage{Channel: b.channel, Data: data})
+	}
+	if err := b.publisher.PublishBatch(ctx, messages); err != nil {
+		b.logger.Warn("cachebus publish failed; continuing without cross-replica fast invalidation",
+			"channel", b.channel,
+			"action", BusActionInvalidate,
+			"count", len(stale),
+			"error", err,
+		)
+		for _, entry := range stale {
+			recordCacheFailOpen(ctx, entry.Namespace, "cachebus_publish")
+		}
+		return nil
+	}
+	for _, entry := range stale {
+		recordCacheBusEvent(ctx, string(BusActionInvalidate), entry.Namespace, "publish", sentAt)
+	}
+	return nil
 }
 
 func (b *Bus) PublishUpdate(ctx context.Context, namespace, key string, version int64, payload json.RawMessage) error {

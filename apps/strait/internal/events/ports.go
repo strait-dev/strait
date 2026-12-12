@@ -84,9 +84,10 @@ type Realtime interface {
 	PublishBatch(ctx context.Context, messages []pubsub.PubSubMessage) error
 }
 
-// CacheInvalidator drops a cached value on every replica.
+// CacheInvalidator drops cached values on every replica. It publishes them
+// together and in their order: the relay's transaction is open meanwhile.
 type CacheInvalidator interface {
-	PublishInvalidate(ctx context.Context, namespace, key string, version int64) error
+	PublishInvalidations(ctx context.Context, stale []domain.CacheInvalidation) error
 }
 
 // BarrierWriter writes the barrier that makes the shared cache refuse the entry

@@ -96,8 +96,8 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
    plans every row in memory from one read of the delivery targets, one of the runs something is to be
    sent about and one of the new event waits; reads the announced Record entries; then, under one
    savepoint, writes the webhook deliveries, the notification deliveries, the `run_stats` upsert
-   and the log drain feed, one statement per table; settles the cache barriers; publishes live updates
-   and invalidations; marks the events; and appends the Record entries last (`passAppendingLast`), so
+   and the log drain feed, one statement per table; settles the cache barriers; publishes the
+   invalidations and the live updates, one Redis round trip each; marks the events; and appends the Record entries last (`passAppendingLast`), so
    a chain's head is locked only for that append and the commit. Round trips do not grow with the
    batch. With an analytics store, the same mark also sets exported on an event that would write no
    row.

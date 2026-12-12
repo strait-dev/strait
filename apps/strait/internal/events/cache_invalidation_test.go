@@ -23,8 +23,10 @@ type cacheEntry struct {
 // recordingBus keeps every invalidation published on the bus.
 type recordingBus struct{ entries []cacheEntry }
 
-func (b *recordingBus) PublishInvalidate(_ context.Context, namespace, key string, version int64) error {
-	b.entries = append(b.entries, cacheEntry{namespace, key, version})
+func (b *recordingBus) PublishInvalidations(_ context.Context, stale []domain.CacheInvalidation) error {
+	for _, entry := range stale {
+		b.entries = append(b.entries, cacheEntry{entry.Namespace, entry.Key, entry.Version})
+	}
 	return nil
 }
 

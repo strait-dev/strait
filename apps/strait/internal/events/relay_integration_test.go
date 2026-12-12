@@ -53,10 +53,12 @@ func (s *relaySinks) PublishBatch(_ context.Context, messages []pubsub.PubSubMes
 	return nil
 }
 
-func (s *relaySinks) PublishInvalidate(_ context.Context, namespace, key string, _ int64) error {
+func (s *relaySinks) PublishInvalidations(_ context.Context, stale []domain.CacheInvalidation) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.invalidations = append(s.invalidations, namespace+"/"+key)
+	for _, entry := range stale {
+		s.invalidations = append(s.invalidations, entry.Namespace+"/"+entry.Key)
+	}
 	return nil
 }
 

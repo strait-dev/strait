@@ -27,7 +27,7 @@ func (s *refusingSinks) PublishBatch(context.Context, []pubsub.PubSubMessage) er
 	return errRedisDown
 }
 
-func (s *refusingSinks) PublishInvalidate(context.Context, string, string, int64) error {
+func (s *refusingSinks) PublishInvalidations(context.Context, []domain.CacheInvalidation) error {
 	s.invalidations++
 	return errRedisDown
 }

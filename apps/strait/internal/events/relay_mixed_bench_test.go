@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -17,7 +18,9 @@ func (benchDiscard) Healthy(context.Context) bool        { return true }
 
 func (benchDiscard) WriteBarrier(context.Context, string, string, int64) error { return nil }
 
-func (benchDiscard) PublishInvalidate(context.Context, string, string, int64) error { return nil }
+func (benchDiscard) PublishInvalidations(context.Context, []domain.CacheInvalidation) error {
+	return nil
+}
 
 // mixedBatch is a batch of every kind of event the relay reads, 25 of each, with
 // the database in memory, so the figures are the relay's own work.
