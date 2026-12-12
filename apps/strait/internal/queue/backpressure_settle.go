@@ -218,8 +218,15 @@ func (b *Backpressure) consumeOnHeldTx(ctx context.Context, db store.DBTX, proje
 	return nil
 }
 
+// takeInHand takes n tokens that left the bucket row already, all from one place, or none.
+func (b *Backpressure) takeInHand(ctx context.Context, held *heldLease, projectID string, n int) bool {
+	return spendAdmittedN(ctx, projectID, n) ||
+		(held != nil && held.end.takeSpareN(n)) ||
+		b.takeLocalLeaseN(projectID, n)
+}
+
 // consumeForRuns reserves one token for each of n runs enqueued together on db: from the tokens the
-// transaction's own refill left over, then from the process lease when it holds all n, and only
+// request reserved before its transaction, then from those the transaction's own refill left over, then from the process lease when it holds all n, and only
 // then from the bucket row. On a transaction the caller holds and reports the end of (WithTxEnd)
 // the statement that goes to the bucket takes a whole lease, so the next enqueues of the
 // transaction take no statement. A batch the bucket cannot hold is refused whole.
@@ -227,14 +234,8 @@ func (b *Backpressure) consumeForRuns(ctx context.Context, db store.DBTX, projec
 	if n == 1 {
 		return b.consumeForRun(ctx, db, projectID)
 	}
-	if !b.admits(projectID, n, db) {
-		return nil
-	}
 	held, _ := ctx.Value(heldLeaseKey{}).(*heldLease)
-	if held != nil && held.end.takeSpareN(n) {
-		return nil
-	}
-	if b.takeLocalLeaseN(projectID, n) {
+	if !b.admits(projectID, n, db) || b.takeInHand(ctx, held, projectID, n) {
 		return nil
 	}
 	if held == nil || b.cfg.LocalLeaseSize <= 1 || n > b.localLeaseSize() ||

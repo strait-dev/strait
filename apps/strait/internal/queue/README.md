@@ -33,8 +33,9 @@ The API, the worker, the scheduler, the workflow engine and `cmd/strait` call it
   `running`, with an open attempt and a slot.
 - **Admission before the transaction:** `AdmitEnqueue` (with `WithAdmittedEnqueue` on the context) takes
   a project's token in a statement of its own; `PrepareLeases` tops a lease up; `WithTxEnd` lets a
-  caller report how its transaction ends so the lease is settled at that commit.
-- **Loops the caller runs:** `RunTicker` (ticks, redelivery of returned events, table rotation),
+  caller report how its transaction ends so the lease is settled at that commit. `ReserveEnqueues` takes the
+  tokens of many runs at once, and `EnqueueReservation.Release` gives back the ones no run used.
+- **Loops the caller runs:** `Backpressure.RunRefills` (refills the leases ahead of the enqueues), `RunTicker` (ticks, redelivery of returned events, table rotation),
   `ActivateDueRuns` (due delayed runs, retries, snoozes), `ReconcileReadyRuns` (queued runs whose ready
   event is gone), `ReleaseParkedRuns` and `ReleaseGatedRuns` (parked runs that have room),
   `RequeuePausedJobRuns` (`RequeuePausedJobRunsInTx` on a transaction the caller holds),
@@ -121,7 +122,18 @@ never admits more than the bucket kept:
 
 - The process-local lease is credited only after the transaction that took it commits. `Enqueue`
   (`PostgresRunWriter`, `PgQueQueue`) owns its transaction and settles the lease at the commit
-  (`TryConsumeInManagedTx`); a refused enqueue settles at once with nothing credited.
+  (`TryConsumeInManagedTx`); a refused enqueue settles at once with nothing credited. It tops an empty lease
+  up before it begins (`PrepareLease`), so the transaction as a rule finds its token in memory.
+- While `RunRefills` runs, an enqueue that leaves the lease at its low-water mark (half a lease) asks for the
+  next one and goes on, so an enqueue waits for the bucket only when the project spends half a lease faster than one refill takes. A background
+  refill takes a whole lease or nothing, and a project it got nothing for has no further one until an enqueue
+  of its own is given a lease: a throttled project costs no extra statements. The low-water mark is lower when
+  the process would hold more than `maxPreparedLease` with the refill.
+- A bulk trigger reserves one token for each item before its transaction (`ReserveEnqueues`). A bucket that
+  cannot give them all reserves nothing and refuses nothing: the batch may create fewer runs, and asks for
+  those in its transaction. The tokens of a batch that rolled back, and those no run used, go back to the
+  bucket row, which never holds more than its maximum. After a commit whose outcome is unknown the spent ones
+  are lost.
 - A transaction the caller owns (`EnqueueInTx`, `TryConsumeInTx`, `TryConsumeNInTx`) spends a lease that is
   there and otherwise takes exactly one token, never filling the lease, because its rollback would return
   the tokens to the bucket while the lease kept them. A caller that reports how its transaction ends

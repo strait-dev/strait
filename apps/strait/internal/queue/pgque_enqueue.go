@@ -38,11 +38,15 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 			return err
 		}
 	}
+	// The token is in the process before a transaction begins, so no enqueue holds a connection
+	// and the bucket row while others wait for either.
+	q.runWriter.backpressure.PrepareLease(ctx, run.ProjectID, 1)
 	if done, err := q.enqueueInOneStatement(ctx, run, ready); done {
 		return err
 	}
 
-	// The backpressure lease is credited only once this transaction commits.
+	// Others may have spent the prepared lease, and the transaction then takes one, which is
+	// credited only once it commits.
 	ctx, settler := withLeaseSettler(ctx)
 	defer settler.settle(false)
 

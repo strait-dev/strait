@@ -229,8 +229,10 @@ func (q *PostgresRunWriter) enqueueInManagedTx(
 	run *domain.JobRun,
 	insert store.RunInsert,
 ) error {
-	// The lease the backpressure refill takes is credited only once this
-	// transaction commits, and settles when the function ends either way.
+	// The token is in the process before the transaction begins. When others spent
+	// it meanwhile, the lease the transaction takes is credited only once it
+	// commits, and settles when the function ends either way.
+	q.backpressure.PrepareLease(ctx, run.ProjectID, 1)
 	ctx, settler := withLeaseSettler(ctx)
 	defer settler.settle(false)
 

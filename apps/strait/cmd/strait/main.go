@@ -336,6 +336,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		paths.dispatch.queue.RunTicker(ctx)
 		return nil
 	})
+	g.Go(bp.RunRefills)
 	startUsageReconcile(g, usageRT)
 	startUsageLeases(g, usageRT)
 

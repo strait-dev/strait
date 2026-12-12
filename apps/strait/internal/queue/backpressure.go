@@ -62,6 +62,11 @@ type Backpressure struct {
 	mu           sync.Mutex
 	localLeases  map[string]int
 	leaseRefills map[string]*leaseRefill
+	// refilling says that RunRefills runs. refillsAsked holds the projects it was asked to refill
+	// and gave nothing yet.
+	refilling    bool
+	refillQueue  chan string
+	refillsAsked map[string]struct{}
 }
 
 type leaseRefill struct {
@@ -98,6 +103,8 @@ func NewBackpressure(db store.DBTX, cfg BackpressureConfig, enabled bool) *Backp
 		enabled:      enabled,
 		localLeases:  make(map[string]int),
 		leaseRefills: make(map[string]*leaseRefill),
+		refillQueue:  make(chan string, refillQueueSize),
+		refillsAsked: make(map[string]struct{}),
 	}
 }
 
@@ -311,11 +318,8 @@ func (b *Backpressure) admits(projectID string, n int, db store.DBTX) bool {
 
 // addLocalLease credits tokens the process may spend without asking the bucket.
 func (b *Backpressure) addLocalLease(projectID string, n int) {
-	if n <= 0 {
-		return
-	}
 	b.mu.Lock()
-	b.localLeases[projectID] += n
+	b.creditLocked(projectID, n)
 	b.mu.Unlock()
 }
 
@@ -325,6 +329,7 @@ func (b *Backpressure) takeLocalLeaseN(projectID string, n int) bool {
 	defer b.mu.Unlock()
 	if b.localLeases[projectID] >= n {
 		b.localLeases[projectID] -= n
+		b.leaseSpentLocked(projectID)
 		return true
 	}
 	return false
@@ -335,6 +340,7 @@ func (b *Backpressure) takeLocalLease(projectID string) bool {
 	defer b.mu.Unlock()
 	if b.localLeases[projectID] > 0 {
 		b.localLeases[projectID]--
+		b.leaseSpentLocked(projectID)
 		return true
 	}
 	return false
@@ -396,6 +402,7 @@ func (b *Backpressure) beginLocalLeaseRefill(projectID string) (*leaseRefill, bo
 
 	if b.localLeases[projectID] > 0 {
 		b.localLeases[projectID]--
+		b.leaseSpentLocked(projectID)
 		return nil, false
 	}
 
@@ -446,9 +453,7 @@ func (b *Backpressure) consumeTokens(ctx context.Context, db store.DBTX, project
 // the refill.
 func (b *Backpressure) endLeaseRefill(projectID string, refill *leaseRefill, credit int, err error) {
 	b.mu.Lock()
-	if credit > 0 {
-		b.localLeases[projectID] += credit
-	}
+	b.creditLocked(projectID, credit)
 	refill.err = err
 	delete(b.leaseRefills, projectID)
 	close(refill.done)
@@ -468,6 +473,7 @@ func (b *Backpressure) takeLocal(projectID string) bool {
 		return false
 	}
 	b.localLeases[projectID]--
+	b.leaseSpentLocked(projectID)
 	return true
 }
 
