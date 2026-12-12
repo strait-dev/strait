@@ -15,7 +15,7 @@ import (
 // The request that takes a key keeps its row uncommitted until it ends, so a
 // repeat that waited for it would hold a connection for that long.
 func TestIdempotencyTx_RepeatedKeyInProgress(t *testing.T) {
-	t.Run("REST-442 repeats of a running request get 409 at once and one of them runs", func(t *testing.T) {
+	t.Run("REST-445 repeats of a running request get 409 at once and one of them runs", func(t *testing.T) {
 		const requests = 8
 		h := newIdemTxHarness(t, nil)
 		h.status.Store(http.StatusCreated)
