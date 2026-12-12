@@ -58,7 +58,7 @@ func TestCrashRecovery_TransactionIsolation(t *testing.T) {
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 
-	defer tx.Rollback(ctx) //nolint:errcheck
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit.
 
 	_, err = tx.Exec(ctx, `UPDATE runs SET state = 'running', started_at = NOW() WHERE id = $1`, runID)
 	require.NoError(t, err)

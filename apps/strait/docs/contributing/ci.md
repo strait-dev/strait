@@ -55,7 +55,7 @@ below.
 | | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
 | | `docker compose config` | compose files, `packages/configs` and `.env.selfhost.example` |
 | | the `.trivyignore` expiry report, a warning | `ci:full` and the release pull request |
-| `golangci-lint` | the whole module and, in parallel, the packages the `crash` tag changes | Go inputs |
+| `golangci-lint` | the whole module and, in parallel, the packages the `crash` tag changes, the load packages under their tags, and the `nolint` comments of the files the `integration` tag adds (no other linter reads those files) | Go inputs |
 | `build and vet` | `go build` and `go vet` for every tag set, [`deadcode`](../../scripts/deadcode.sh) with its [allowlist](../../deadcode.allow), then `coveragecheck` against the private plan, printing no matrix text | Go inputs |
 | `security` | govulncheck, gosec, license check | Go inputs |
 | `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |

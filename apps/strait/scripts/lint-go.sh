@@ -74,6 +74,7 @@ run_lint_parallel() {
 
   start_lint default "$tmpdir/default.log" "$@"
   start_lint crash "$tmpdir/crash.log" --build-tags=crash "${crash[@]}"
+  start_lint integration "$tmpdir/integration.log" "${integration[@]}" "$@"
   if [[ "${#load[@]}" -gt 0 ]]; then
     start_lint loadtest "$tmpdir/loadtest.log" --build-tags=loadtest,integration "${load[@]}"
   fi
@@ -81,7 +82,7 @@ run_lint_parallel() {
   (
     while true; do
       sleep 30
-      echo "==> golangci-lint: waiting for the default, crash and load checks..."
+      echo "==> golangci-lint: waiting for the default, crash, integration and load checks..."
     done
   ) &
   heartbeat_pid="$!"
@@ -125,6 +126,12 @@ while IFS= read -r pattern; do
   crash+=("$pattern")
 done < <(crash_patterns "$@")
 
+# The integration tests build only with their tag, so the default pass never
+# reads them. This pass holds their nolint comments to a linter and a reason;
+# it reads the syntax alone, so it costs seconds and not a second lint of the
+# module.
+integration=(--build-tags=integration,longtest --enable-only=nolintlint)
+
 # The load packages hold files that build only with the loadtest and integration
 # tags; a whole module run reads them under those tags too.
 load=()
@@ -137,6 +144,7 @@ case "${STRAIT_LINT_CONTEXT:-all}" in
     if [[ "${STRAIT_LINT_PARALLEL:-1}" == "0" ]]; then
       run_lint default "$@"
       run_lint crash --build-tags=crash "${crash[@]}"
+      run_lint integration "${integration[@]}" "$@"
       if [[ "${#load[@]}" -gt 0 ]]; then
         run_lint loadtest --build-tags=loadtest,integration "${load[@]}"
       fi
@@ -150,11 +158,14 @@ case "${STRAIT_LINT_CONTEXT:-all}" in
   crash)
     run_lint crash --build-tags=crash "${crash[@]}"
     ;;
+  integration)
+    run_lint integration "${integration[@]}" "$@"
+    ;;
   loadtest)
     run_lint loadtest --build-tags=loadtest,integration ./internal/loadtest/... ./test/loadtest/...
     ;;
   *)
-    echo "STRAIT_LINT_CONTEXT must be one of: all, default, crash, loadtest" >&2
+    echo "STRAIT_LINT_CONTEXT must be one of: all, default, crash, integration, loadtest" >&2
     exit 2
     ;;
 esac

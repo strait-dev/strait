@@ -668,7 +668,7 @@ func TestOutboxFlusherClaimLog_EmptyClaimDoesNotCreateBatch(t *testing.T) {
 	tx, err := getTestDB(t).Pool.Begin(ctx)
 	require.NoError(t, err)
 
-	defer tx.Rollback(ctx) //nolint:errcheck
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit.
 
 	rows, err := store.ClaimOutboxInTx(ctx, tx, 10, "test-flusher", time.Second)
 	require.NoError(t, err)
@@ -707,7 +707,7 @@ func TestOutboxFlusherClaimLog_ClaimDoesNotCreateBatchMetadataRows(t *testing.T)
 	tx, err := getTestDB(t).Pool.Begin(ctx)
 	require.NoError(t, err)
 
-	defer tx.Rollback(ctx) //nolint:errcheck
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit.
 
 	rows, err := store.ClaimOutboxInTx(ctx, tx, 10, "test-flusher", time.Minute)
 	require.NoError(t, err)
@@ -750,7 +750,7 @@ func TestOutboxFlusherClaimLog_ReclaimExpiredLeaseRedelivers(t *testing.T) {
 	tx, err := getTestDB(t).Pool.Begin(ctx)
 	require.NoError(t, err)
 
-	defer tx.Rollback(ctx) //nolint:errcheck
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit.
 	rows, err := store.ClaimOutboxInTx(ctx, tx, 1, "test-flusher", time.Hour)
 	require.NoError(t, err)
 	require.False(t, len(rows) !=
@@ -771,7 +771,7 @@ func TestOutboxFlusherClaimLog_ReclaimExpiredLeaseRedelivers(t *testing.T) {
 	tx, err = getTestDB(t).Pool.Begin(ctx)
 	require.NoError(t, err)
 
-	defer tx.Rollback(ctx) //nolint:errcheck
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit.
 	reclaimed, err := store.ReclaimExpiredOutboxClaimsInTx(ctx, tx)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, reclaimed)
@@ -780,7 +780,7 @@ func TestOutboxFlusherClaimLog_ReclaimExpiredLeaseRedelivers(t *testing.T) {
 	tx, err = getTestDB(t).Pool.Begin(ctx)
 	require.NoError(t, err)
 
-	defer tx.Rollback(ctx) //nolint:errcheck
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit.
 	rows, err = store.ClaimOutboxInTx(ctx, tx, 1, "test-flusher", time.Hour)
 	require.NoError(t, err)
 	require.False(t, len(rows) !=

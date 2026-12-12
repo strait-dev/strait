@@ -266,7 +266,7 @@ func TestTheLintScriptStillReadsTheCrashFiles(t *testing.T) {
 		dirs := crashDirs(t)
 		require.Contains(t, dirs, "./internal/crash")
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-		require.Len(t, lines, 3)
+		require.Len(t, lines, 4)
 		assert.Equal(t, "run --concurrency 4 ./...", lines[0])
 		crash, found := strings.CutPrefix(lines[1], "run --concurrency 4 --build-tags=crash ")
 		require.True(t, found, lines[1])
@@ -275,8 +275,123 @@ func TestTheLintScriptStillReadsTheCrashFiles(t *testing.T) {
 	t.Run("TOOL-191 the load packages under the loadtest and integration tags", func(t *testing.T) {
 		t.Parallel()
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-		require.Len(t, lines, 3)
-		assert.Equal(t, "run --concurrency 4 --build-tags=loadtest,integration ./internal/loadtest/... ./test/loadtest/...", lines[2])
+		require.Len(t, lines, 4)
+		assert.Equal(t, "run --concurrency 4 --build-tags=loadtest,integration ./internal/loadtest/... ./test/loadtest/...", lines[3])
+	})
+	t.Run("TOOL-193 the nolint comments of the whole module under the integration tag", func(t *testing.T) {
+		t.Parallel()
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		require.Len(t, lines, 4)
+		assert.Equal(t, "run --concurrency 4 --build-tags=integration,longtest --enable-only=nolintlint ./...", lines[2])
+	})
+	t.Run("TOOL-193 a pass of the linter reads every Go file, whatever its build tags", func(t *testing.T) {
+		t.Parallel()
+		unread, err := filesNoPassReads("../..", strings.Split(strings.TrimSpace(string(data)), "\n"))
+		require.NoError(t, err)
+		assert.Empty(t, unread, "add a pass to lint-go.sh that builds with their tags")
+	})
+}
+
+// otherSystems are the constraints on the system the linter runs on, which no
+// pass can set.
+var otherSystems = []string{"darwin", "linux", "unix", "windows"}
+
+// filesNoPassReads lists the Go files under module whose build constraint no
+// golangci-lint call in calls meets. A constraint on the operating system alone
+// counts as met.
+func filesNoPassReads(module string, calls []string) ([]string, error) {
+	type pass struct {
+		tags     []string
+		patterns []string
+	}
+	passes := make([]pass, 0, len(calls))
+	for _, call := range calls {
+		var p pass
+		for arg := range strings.FieldsSeq(call) {
+			if tags, ok := strings.CutPrefix(arg, "--build-tags="); ok {
+				p.tags = strings.Split(tags, ",")
+			} else if strings.HasPrefix(arg, "./") {
+				p.patterns = append(p.patterns, arg)
+			}
+		}
+		passes = append(passes, p)
+	}
+
+	var unread []string
+	err := filepath.WalkDir(module, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		rel, err := filepath.Rel(module, path)
+		if err != nil {
+			return fmt.Errorf("relate %s: %w", path, err)
+		}
+		rel = "./" + filepath.ToSlash(rel)
+		dir := rel[:strings.LastIndex(rel, "/")]
+		for line := range strings.Lines(string(data)) {
+			if !constraint.IsGoBuild(line) {
+				continue
+			}
+			expr, err := constraint.Parse(line)
+			if err != nil {
+				return fmt.Errorf("parse %s: %w", path, err)
+			}
+			read := slices.ContainsFunc(passes, func(p pass) bool {
+				matches := slices.ContainsFunc(p.patterns, func(pattern string) bool {
+					root, deep := strings.CutSuffix(pattern, "/...")
+					return dir == root || deep && strings.HasPrefix(dir, root+"/")
+				})
+				return matches && slices.ContainsFunc([]bool{true, false}, func(system bool) bool {
+					return expr.Eval(func(tag string) bool {
+						if slices.Contains(otherSystems, tag) {
+							return system
+						}
+						return slices.Contains(p.tags, tag)
+					})
+				})
+			})
+			if !read {
+				unread = append(unread, rel)
+			}
+			break
+		}
+		return nil
+	})
+	return unread, err
+}
+
+func TestAFileNoPassReadsIsFound(t *testing.T) {
+	t.Parallel()
+	module := t.TempDir()
+	for name, line := range map[string]string{
+		"a/plain.go":       "",
+		"a/integration.go": "//go:build integration",
+		"a/notags.go":      "//go:build !integration",
+		"a/crash.go":       "//go:build crash && !linux",
+		"b/crash.go":       "//go:build crash",
+		"b/new.go":         "//go:build soak",
+	} {
+		path := filepath.Join(module, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(line+"\n\npackage x\n"), 0o600))
+	}
+	calls := []string{"run ./...", "run --build-tags=crash ./a"}
+
+	t.Run("TOOL-193 a tag no pass sets, and a pass that skips the package, are findings", func(t *testing.T) {
+		t.Parallel()
+		unread, err := filesNoPassReads(module, calls)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"./a/integration.go", "./b/crash.go", "./b/new.go"}, unread)
+	})
+	t.Run("TOOL-193 a pass with the tags clears them", func(t *testing.T) {
+		t.Parallel()
+		unread, err := filesNoPassReads(module, append(calls, "run --build-tags=integration,soak,crash ./..."))
+		require.NoError(t, err)
+		assert.Empty(t, unread)
 	})
 }
 

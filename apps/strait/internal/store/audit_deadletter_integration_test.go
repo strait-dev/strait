@@ -263,7 +263,7 @@ func TestReplayAuditEventDeadletter_ContextRoutedStoreUsesAmbientTx(t *testing.T
 	tx, err := testDB.Pool.Begin(ctx)
 	require.NoError(t, err)
 
-	defer tx.Rollback(ctx) //nolint:errcheck
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit.
 	txCtx := store.ContextWithTx(ctx, tx)
 
 	replayedEvent, replayed, err := q.ReplayAuditEventDeadletter(txCtx, ev.ID, ev.ProjectID, testutil.ID("audit-context-routed-1"))

@@ -1915,7 +1915,12 @@ linters:
         text: "SA5011"
         linters: [staticcheck]
       - path: cmd/strait/
-        linters: [nolintlint, reassign]
+        linters: [reassign]
+      # Only whether a directive is still needed is left open here: a nolint
+      # with no linter or no reason still fails.
+      - path: cmd/strait/
+        linters: [nolintlint]
+        text: 'is unused for linter'
       # Table tests and fixtures repeat literals, run long and build their own
       # contexts on purpose.
       - path: _test\.go
