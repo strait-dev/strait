@@ -19,6 +19,12 @@ The API, the worker, the scheduler, the workflow engine and `cmd/strait` call it
   `UnpreparedRoutesError`: roll back, `PrepareRoutes`, and run the transaction again. The throttled
   batch takes the tokens of a batch from each project's bucket in one statement, so a batch the bucket
   cannot hold is refused whole with `ErrEnqueueThrottled` and admits none of its runs.
+- **Create the runs of one request:** `CreateRunsInTx` is the run intake. It claims the keys, takes the
+  tokens, inserts the runs, admits them and sends the ready events in round trips that grow with the projects
+  and routes, not the runs. A run whose key is held is left out, and the answer names the run that holds it
+  at its index. The `throttled` argument decides whether the runs spend enqueue tokens. `waiting` runs are
+  stored without a ready event. The other batch methods claim and insert
+  the same way, and a held key fails them.
 - **Enqueue many accepted runs:** `EnqueueAcceptedBatchInTx` does what `EnqueueInTx` does for each run
   (key claim, backpressure, admission, ready event) in round trips that grow with the projects and
   routes, not the runs, and creates all of them or none. `CheckRunRoutes` asks the route question

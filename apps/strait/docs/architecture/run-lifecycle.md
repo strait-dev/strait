@@ -51,7 +51,7 @@ dead letter lists count only what is still in the queue.
 
 A run is pinned to one version of its job when it is inserted: the version its caller named, or
 the one the job's canary picks, or the current one. The pick is part of the insert statement
-(`store.PrepareRunInsert`), so every way of creating a run is routed. It hashes the idempotency
+(`store.PrepareRunInsert` and its batch form `store.InsertRuns`), so every way of creating a run is routed. It hashes the idempotency
 key, or the run id when there is none (`domain.CanaryBucket`). A canary's target is the job's
 current version when it starts. A rolled back canary keeps new runs on its source version until
 the job is edited; a completed one has no further effect.
@@ -241,7 +241,7 @@ same rule:
 
 - A run created with no state, or asked to be queued, is `scheduled` while its scheduled time is
   ahead of the database clock and `queued` when it is not. The insert decides
-  (`runInsertState`) and `ScanInsertedRun` reads the state back into `run.Status`; the queue
+  (`runInsertState`) and `scanInsertedRun` reads the state back into `run.Status`; the queue
   sends the ready event by that state, not by a guess of its own. A caller that names another state
   keeps it.
 - A snooze wakes the run at the time it asks for or at the run's expiry, whichever comes first.
@@ -457,7 +457,7 @@ or batch run whose trigger was already accepted is still created.
 
 A trigger that carries an idempotency key creates at most one run. `trigger_keys` holds one row
 per project, environment, job, and key, pointing at that run. The row is claimed by the
-transaction that inserts the run (`store.ClaimTriggerKey`), so a trigger that fails or is killed
+transaction that inserts the run (`store.ClaimTriggerKey`, or `store.ClaimJobKeys` for the keys of a batch), so a trigger that fails or is killed
 leaves no key behind, and a concurrent trigger with the same key waits for the first one to end.
 
 A repeat of the key answers with the existing run, whatever state it is in, including

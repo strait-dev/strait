@@ -119,7 +119,7 @@ func TestCreateRun_IdempotentUsesConflictCheck(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Contains(t, capturedSQL, "AND NOT EXISTS")
-	require.Contains(t, capturedSQL, "d.idempotency_key = $30::text")
+	require.Contains(t, capturedSQL, "d.idempotency_key = i.idempotency_key")
 }
 
 // mockDBTX implements DBTX for unit testing store queries.

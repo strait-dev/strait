@@ -10,7 +10,7 @@ import (
 //
 //nolint:goconst // A column list reads as one.
 var jobVersionColumns = []string{
-	"version_id", "name", "slug", "description", "cron", "payload_schema", "tags", "endpoint_url",
+	"version_id", "name", "slug", "description", "cron", "payload_schema", fieldTags, "endpoint_url",
 	"fallback_endpoint_url", "max_attempts", "timeout_secs", "max_concurrency", "run_window_cron",
 	"timezone", "rate_limit_max", "rate_limit_window_secs", "dedup_window_secs", "webhook_url",
 	"webhook_secret", "run_ttl_secs", "retry_strategy", "retry_delays_secs", "environment_id", "group_id",

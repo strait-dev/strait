@@ -66,14 +66,19 @@ func triggerKeyClaimSQL(definitions, environment string) string {
 }
 
 // triggerKeyTakeOverSQL hands a locked key to a new run when the run it points
-// at no longer answers for it: gone, or no longer holding it with the window
-// closed.
+// at no longer answers for it.
 func triggerKeyTakeOverSQL(runs, state, heldStates string) string {
 	return `
 		UPDATE trigger_keys k
 		SET run_id = $2::uuid, created_at = NOW(), expires_at = NOW() + $3::bigint * INTERVAL '1 microsecond'
 		WHERE k.id = $1::uuid
-		  AND NOT EXISTS (
+		  AND ` + triggerKeyFree(runs, state, heldStates)
+}
+
+// triggerKeyFree is the condition that the run key k points at no longer answers for it: gone,
+// or no longer holding it with the window closed.
+func triggerKeyFree(runs, state, heldStates string) string {
+	return `NOT EXISTS (
 			SELECT 1 FROM ` + runs + ` r
 			WHERE r.id = k.run_id AND r.project_id = k.project_id
 			  AND (k.expires_at > NOW() OR r.` + state + ` IN ` + heldStates + `))`

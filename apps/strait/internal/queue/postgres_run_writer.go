@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 
@@ -167,7 +168,7 @@ func classifyTerminalEnqueueInsertError(err error) *terminalEnqueueReason {
 	return nil
 }
 
-// EnqueueBatch inserts the runs in one round trip, each with its outbox row.
+// EnqueueBatch inserts the runs together, each with its outbox row.
 // The caller supplies a transaction when the runs must be created together with
 // their ready events. PgQue emits ready events after this writer persists rows.
 func (q *PostgresRunWriter) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (int64, error) {
@@ -185,22 +186,13 @@ func (q *PostgresRunWriter) EnqueueBatch(ctx context.Context, runs []*domain.Job
 		}
 	}
 
-	inserts := make([]store.RunInsert, len(runs))
-	keyed := false
-	for i, run := range runs {
-		insert, err := prepareRunEnqueue(run)
-		if err != nil {
-			return 0, fmt.Errorf("enqueue batch: %w", err)
-		}
-		inserts[i] = insert
-		keyed = keyed || run.IdempotencyKey != ""
-	}
-
-	// Keys must commit with their runs. Without them the batch is one implicit
-	// transaction already.
+	// A refused run is found after the others are written, so they need a transaction to leave with.
 	beginner, canBegin := q.db.(store.TxBeginner)
-	if !keyed || !canBegin {
-		return insertRunBatch(ctx, q.db, runs, inserts)
+	if !canBegin {
+		if err := createBatch(ctx, q.db, runs); err != nil {
+			return 0, err
+		}
+		return int64(len(runs)), nil
 	}
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
@@ -208,14 +200,13 @@ func (q *PostgresRunWriter) EnqueueBatch(ctx context.Context, runs []*domain.Job
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	inserted, err := insertRunBatch(ctx, tx, runs, inserts)
-	if err != nil {
+	if err := createBatch(ctx, tx, runs); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("enqueue batch: commit: %w", err)
 	}
-	return inserted, nil
+	return int64(len(runs)), nil
 }
 
 // insertInTx claims the run's key and its backpressure token and inserts it, on tx.
@@ -294,43 +285,64 @@ func (q *PostgresRunWriter) insertPreparedRun(
 	return nil
 }
 
-func insertRunBatch(ctx context.Context, db store.DBTX, runs []*domain.JobRun, inserts []store.RunInsert) (int64, error) {
-	sender, ok := db.(batchSender)
-	if !ok {
-		return 0, errors.New("enqueue batch: underlying db does not support batches")
-	}
-
-	var batch pgx.Batch
-	for i, run := range runs {
-		if err := claimTriggerKey(ctx, db, run, "enqueue batch"); err != nil {
-			return 0, err
-		}
-		batch.Queue(inserts[i].SQL, inserts[i].Args...)
-	}
-
-	results := sender.SendBatch(ctx, &batch)
-	err := readInsertedRuns(results, runs)
-	if closeErr := results.Close(); err == nil && closeErr != nil {
-		err = enqueueInsertError("enqueue batch", closeErr)
-	}
+// createBatch claims the keys of runs and inserts them all, or fails when one is refused.
+func createBatch(ctx context.Context, db store.DBTX, runs []*domain.JobRun) error {
+	heldBy, err := claimTriggerKeys(ctx, db, runs)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return int64(len(runs)), nil
+	if holdsAny(heldBy) {
+		return domain.ErrIdempotencyConflict
+	}
+	return insertRuns(ctx, db, runs)
 }
 
-func readInsertedRuns(results pgx.BatchResults, runs []*domain.JobRun) error {
-	for _, run := range runs {
-		err := store.ScanInsertedRun(results.QueryRow(), run)
-		if err == nil {
+// claimTriggerKeys gives the idempotency keys of runs to them on db, before the insert, however
+// many runs there are in the same number of statements. It returns for each run the id of the run
+// that holds its key, or "" when the run may be created.
+func claimTriggerKeys(ctx context.Context, db store.DBTX, runs []*domain.JobRun) ([]string, error) {
+	heldBy := make([]string, len(runs))
+	var claims []store.JobKeyClaim
+	var claimants []int
+	for i, run := range runs {
+		if run.ID == "" {
+			run.ID = uuid.Must(uuid.NewV7()).String()
+		}
+		if run.IdempotencyKey == "" {
 			continue
 		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			err = store.ErrJobNotFound
-			if run.IdempotencyKey != "" {
-				err = domain.ErrIdempotencyConflict
-			}
+		claims = append(claims, store.JobKeyClaim{
+			ProjectID: run.ProjectID, JobID: run.JobID, Key: run.IdempotencyKey, RunID: run.ID,
+		})
+		claimants = append(claimants, i)
+	}
+	if len(claims) == 0 {
+		return heldBy, nil
+	}
+	holders, err := store.ClaimJobKeys(ctx, db, claims)
+	if err != nil {
+		return nil, enqueueInsertError("enqueue batch", err)
+	}
+	for i, holder := range holders {
+		heldBy[claimants[i]] = holder
+	}
+	return heldBy, nil
+}
+
+func holdsAny(heldBy []string) bool {
+	return slices.ContainsFunc(heldBy, func(holder string) bool { return holder != "" })
+}
+
+// insertRuns inserts runs with one statement on db, a transaction the caller rolls back on an
+// error. A run that waits for a job dependency is stored waiting; the state of any other follows
+// its schedule alone, as prepareRunEnqueue has it.
+func insertRuns(ctx context.Context, db store.DBTX, runs []*domain.JobRun) error {
+	for _, run := range runs {
+		if run.Status != domain.RunStateWaiting {
+			run.Status = ""
 		}
+	}
+	if err := store.InsertRuns(ctx, db, runs); err != nil {
 		return enqueueInsertError("enqueue batch", err)
 	}
 	return nil

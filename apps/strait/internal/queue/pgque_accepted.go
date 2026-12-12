@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
@@ -85,12 +84,12 @@ func (q *PgQueQueue) PrepareRoutes(ctx context.Context, routeKeys []string) erro
 
 // EnqueueAcceptedBatchInTx does what EnqueueInTx does for every run, in a number
 // of round trips that grows with the projects and routes in the batch, not with
-// the runs: it spends each project's backpressure tokens, claims the keys and
-// inserts in one pipeline, meters and sends the ready events.
+// the runs: it claims the keys, spends each project's backpressure tokens, inserts,
+// meters and sends the ready events.
 //
-// Any refusal fails the whole call, so the caller rolls the transaction back and
-// enqueues the runs one at a time to learn which one was refused. A key whose
-// window closed counts as held here; EnqueueInTx takes it over.
+// Any refusal, a held key too, fails the whole call, so the caller rolls the
+// transaction back and enqueues the runs one at a time to learn which one was
+// refused.
 //
 // It never uses a connection besides tx: a route that is not set up yet is an
 // *UnpreparedRoutesError.
@@ -101,41 +100,17 @@ func (q *PgQueQueue) EnqueueAcceptedBatchInTx(ctx context.Context, tx store.DBTX
 	if len(runs) == 0 {
 		return nil
 	}
-	sender, ok := tx.(batchSender)
-	if !ok {
-		return errors.New("enqueue accepted batch: transaction does not support batches")
-	}
 	if err := q.CheckRunRoutes(ctx, tx, runs); err != nil {
 		return err
 	}
-	if err := q.consumeBatchBackpressure(ctx, tx, runs, "enqueue accepted batch"); err != nil {
-		return err
-	}
-
-	var batch pgx.Batch
-	for _, run := range runs {
-		insert, err := prepareRunEnqueue(run)
-		if err != nil {
-			return fmt.Errorf("enqueue accepted batch: %w", err)
-		}
-		if run.IdempotencyKey != "" {
-			store.QueueJobTriggerKeyClaim(&batch, run.ProjectID, run.JobID, run.IdempotencyKey, run.ID)
-		}
-		batch.Queue(insert.SQL, insert.Args...)
-	}
-	results := sender.SendBatch(ctx, &batch)
-	err := readAcceptedRuns(results, runs)
-	if closeErr := results.Close(); err == nil && closeErr != nil {
-		err = enqueueInsertError("enqueue accepted batch", closeErr)
-	}
+	heldBy, err := q.createRuns(ctx, tx, runs, true)
 	if err != nil {
 		return err
 	}
-
-	if err := q.admitRuns(ctx, tx, runs); err != nil {
-		return err
+	if holdsAny(heldBy) {
+		return domain.ErrIdempotencyConflict
 	}
-	return q.sendFreshReadyEvents(ctx, tx, runs)
+	return nil
 }
 
 // consumeBatchBackpressure spends one token per run, one statement per project.
@@ -159,30 +134,6 @@ func (q *PgQueQueue) consumeBatchBackpressure(ctx context.Context, tx store.DBTX
 				return err
 			}
 			return fmt.Errorf("%s: backpressure: %w", op, err)
-		}
-	}
-	return nil
-}
-
-// readAcceptedRuns reads, per run, the key claim when it has a key and then the
-// insert.
-func readAcceptedRuns(results pgx.BatchResults, runs []*domain.JobRun) error {
-	for _, run := range runs {
-		if run.IdempotencyKey != "" {
-			var keyID, holder string
-			err := results.QueryRow().Scan(&keyID, &holder)
-			if errors.Is(err, pgx.ErrNoRows) {
-				err = store.ErrJobNotFound
-			}
-			if err != nil {
-				return enqueueInsertError("enqueue accepted batch: claim key", err)
-			}
-			if !strings.EqualFold(holder, run.ID) {
-				return domain.ErrIdempotencyConflict
-			}
-		}
-		if err := readInsertedRuns(results, []*domain.JobRun{run}); err != nil {
-			return err
 		}
 	}
 	return nil

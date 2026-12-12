@@ -121,7 +121,7 @@ var unscopedStatements = map[string][]string{
 		"UpdateLogDrain", "UserHasProjectAccess", "VerifyAuditChain", "VerifyAuditChainIncremental",
 	},
 	"writes records that name their own project": {
-		"AppendAuditEvents", "AppendAuditEventsUnannounced", "AssignMemberRole", "ClaimCronFires",
+		"AppendAuditEvents", "AppendAuditEventsUnannounced", "AssignMemberRole", "ClaimCronFires", "ClaimJobKeys",
 		"ClaimTriggerKey", "CreateAPIKey", "CreateAuditEventDeadletter", "CreateBatchOperation",
 		"CreateCanaryDeployment", "CreateDeploymentVersion", "CreateEventSource", "CreateEventTrigger",
 		"CreateJob", "CreateJobSLO", "CreateLogDrain", "CreateNotificationChannel",
@@ -129,7 +129,7 @@ var unscopedStatements = map[string][]string{
 		"CreateResourcePolicy", "CreateRotatedAPIKey", "CreateRun", "CreateTagPolicy", "CreateWebhookDelivery",
 		"CreateWebhookSubscription", "CreateWorkerTask", "CreateWorkflow", "CreateWorkflowRun",
 		"CreateWorkflowRunBootstrap", "DLQDepths", "EnqueueRunWebhook", "FlushWorkerLiveness",
-		"InsertBatchBufferItem", "InsertDebouncePendingIfAbsent", "InsertOutboxEvents", "InsertRun",
+		"InsertBatchBufferItem", "InsertDebouncePendingIfAbsent", "InsertOutboxEvents", "InsertRun", "InsertRuns",
 		"MoveSchedules", "ProvisionProject", "RegisterWorker", "SetTriggerKeyRun",
 		"UpdateClaimedNotificationDelivery", "UpdateClaimedWebhookDeliveries",
 		"UpdateWebhookDelivery", "UpsertDebouncePending", "UpsertWorkflowPolicy",

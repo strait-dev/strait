@@ -232,15 +232,6 @@ func (q *Queries) CronFireKept(ctx context.Context, projectID, key string, lease
 	return kept, nil
 }
 
-// QueueJobTriggerKeyClaim queues on batch the claim ClaimTriggerKey makes first
-// for a job run's key. Its row is the key's id and the run that holds it; a
-// holder other than runID means the key is taken. It takes over no expired key:
-// a caller that finds one held claims it again with ClaimTriggerKey.
-func QueueJobTriggerKeyClaim(batch *pgx.Batch, projectID, jobID, key, runID string) {
-	batch.Queue(triggerKeyClaimSQL("jobs", "d.environment_id"),
-		projectID, string(TriggerKeyJob), jobID, key, runID, TriggerKeyTTL.Microseconds())
-}
-
 // ScheduleProjectLimits reads, for many projects at once, the settings a
 // schedule fire is checked against: the run quotas, the time zone and the
 // blocking daily cost budget. The other fields are zero. A project that changed

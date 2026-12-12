@@ -13,6 +13,7 @@ const (
 	fieldJobRunID          = "job_run_id"
 	fieldLineageDepth      = "lineage_depth"
 	fieldMetadata          = "metadata"
+	fieldTags              = "tags"
 	fieldNextRetryAt       = "next_retry_at"
 	fieldPayload           = "payload"
 	fieldPriority          = "priority"

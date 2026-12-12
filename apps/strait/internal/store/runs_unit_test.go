@@ -122,17 +122,17 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		require.Equal(t, domain.RunStateScheduled, run.Status)
 		require.Equal(t, 1, run.Attempt)
 		require.Equal(t, domain.TriggerManual, run.TriggeredBy)
-		require.Len(t, args, 39)
+		require.Len(t, args, 42)
 		require.Equal(t, run.ID, args[0])
 		require.Nil(t, args[3], "job version id")
-		require.Equal(t, domain.RunStateQueued, args[5], "the run goes in asking to follow its schedule")
-		require.Equal(t, true, args[37], "the statement decides the state by the database clock")
+		require.Equal(t, string(domain.RunStateQueued), args[4], "the run goes in asking to follow its schedule")
+		require.Equal(t, true, args[5], "the statement decides the state by the database clock")
 		require.Nil(t, args[6], "failure reason")
 		require.Equal(t, 1, args[7])
 		require.Nil(t, args[9], "a run that names no queue takes its job's")
 		require.Nil(t, args[11], "concurrency key")
 		require.Nil(t, args[12], "a run that names no execution mode takes its job's")
-		require.JSONEq(t, `{"input":true}`, string(mustBe[json.RawMessage](args[13])))
+		require.JSONEq(t, `{"input":true}`, string(mustBe[[]byte](args[13])))
 		require.Nil(t, args[14], "result")
 		require.Nil(t, args[15], "error")
 		require.JSONEq(t, `{"tenant":"acme"}`, string(mustBe[[]byte](args[16])))
@@ -154,6 +154,7 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
 					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
+					*mustBe[*string](dest[5]) = "critical"
 					return nil
 				}}
 			},
@@ -170,10 +171,10 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		}
 
 		require.NoError(t, New(db).CreateRun(context.Background(), run))
-		require.Equal(t, domain.RunStateRunning, args[5])
+		require.Equal(t, string(domain.RunStateRunning), args[4])
 		require.Equal(t, 3, args[7])
-		require.Equal(t, "critical", args[9])
-		require.Equal(t, string(domain.ExecutionModeWorker), args[12])
+		require.Equal(t, "critical", *mustBe[*string](args[9]))
+		require.Equal(t, string(domain.ExecutionModeWorker), *mustBe[*string](args[12]))
 		require.Equal(t, "workflow", args[25])
 	})
 

@@ -1,10 +1,10 @@
-//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package queue
 
 import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,15 +17,17 @@ import (
 	"strait/internal/store"
 )
 
-// mockBatchDB implements store.DBTX and pgx batches for unit testing EnqueueBatch.
+// mockBatchDB implements store.DBTX for unit testing EnqueueBatch. It answers the statement that
+// creates runs with a row for each of them.
 type mockBatchDB struct {
 	mu         sync.Mutex
 	execFn     func(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	queryRowFn func(ctx context.Context, sql string, args ...any) pgx.Row
 	execCalls  []execCall
-	batches    []*pgx.Batch
-	scanErr    error
-	closeErr   error
+	inserts    []execCall
+	// insertErr fails the insert, and refuse answers it with no row.
+	insertErr error
+	refuse    bool
 }
 
 type execCall struct {
@@ -33,48 +35,63 @@ type execCall struct {
 	args []any
 }
 
-func (m *mockBatchDB) SendBatch(_ context.Context, b *pgx.Batch) pgx.BatchResults {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.batches = append(m.batches, b)
-	return &mockInsertResults{batch: b, scanErr: m.scanErr, closeErr: m.closeErr}
+// insertedRunRows answers the statement that creates many runs from the arguments it was sent, with
+// the state the database would give each run.
+type insertedRunRows struct {
+	pgx.Rows
+
+	args []any
+	next int
+	err  error
 }
 
-type mockInsertResults struct {
-	batch    *pgx.Batch
-	read     int
-	scanErr  error
-	closeErr error
-}
-
-func (r *mockInsertResults) Exec() (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil }
-func (r *mockInsertResults) Query() (pgx.Rows, error)         { return nil, nil }
-func (r *mockInsertResults) QueryRow() pgx.Row {
-	var args []any
-	if r.batch != nil && r.read < len(r.batch.QueuedQueries) {
-		args = r.batch.QueuedQueries[r.read].Arguments
+func (r *insertedRunRows) Next() bool {
+	if r.err != nil || r.next >= len(r.ids()) {
+		return false
 	}
-	r.read++
-	return &mockRow{scanFn: func(dest ...any) error {
-		if r.scanErr != nil {
-			return r.scanErr
-		}
-		if createdAt, ok := dest[0].(*time.Time); ok {
-			*createdAt = time.Now()
-		}
-		assignInsertedState(dest, args)
-		return nil
-	}}
+	r.next++
+	return true
 }
-func (r *mockInsertResults) Close() error { return r.closeErr }
-func (r *mockInsertResults) Tx() pgx.Tx   { return nil }
+
+func (r *insertedRunRows) Scan(dest ...any) error {
+	i := r.next - 1
+	states, _ := r.args[runStateArg].([]string)
+	follows, _ := r.args[runFollowsScheduleArg].([]bool)
+	scheduled, _ := r.args[runScheduledAtArg].([]*time.Time)
+	if err := errors.Join(assignStringDest(dest[0], r.ids()[i]), assignTimeDest(dest[1], time.Now())); err != nil {
+		return err
+	}
+	return assignRunStatusDest(dest[8], insertedState(states[i], follows[i], scheduled[i]))
+}
+
+func (r *insertedRunRows) Err() error { return r.err }
+func (r *insertedRunRows) Close()     {}
+
+func (r *insertedRunRows) ids() []string {
+	ids, ok := r.args[runIDArg].([]string)
+	if !ok {
+		return nil
+	}
+	return ids
+}
+
+// answerRunInsert is a query function that creates every run, or fails with err.
+func answerRunInsert(err error) func(context.Context, string, ...any) (pgx.Rows, error) {
+	return func(_ context.Context, _ string, args ...any) (pgx.Rows, error) {
+		return &insertedRunRows{args: args, err: err}, nil
+	}
+}
 
 // Positions among the arguments of a run insert.
 const (
-	runPriorityArg      = 10
-	runExecutionModeArg = 12
-	runMetadataArg      = 16
-	runTagsArg          = 17
+	runIDArg              = 0
+	runStateArg           = 4
+	runFollowsScheduleArg = 5
+	runPriorityArg        = 10
+	runExecutionModeArg   = 12
+	runMetadataArg        = 16
+	runTagsArg            = 17
+	runScheduledAtArg     = 30
 )
 
 func (m *mockBatchDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
@@ -87,8 +104,14 @@ func (m *mockBatchDB) Exec(ctx context.Context, sql string, args ...any) (pgconn
 	return pgconn.NewCommandTag("SELECT 1"), nil
 }
 
-func (m *mockBatchDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	return nil, nil
+func (m *mockBatchDB) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inserts = append(m.inserts, execCall{sql: sql, args: args})
+	if m.refuse {
+		return &insertedRunRows{args: []any{[]string{}}}, nil
+	}
+	return &insertedRunRows{args: args, err: m.insertErr}, nil
 }
 
 func (m *mockBatchDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
@@ -98,15 +121,13 @@ func (m *mockBatchDB) QueryRow(ctx context.Context, sql string, args ...any) pgx
 	return nil
 }
 
-// insertArgs returns the arguments of the run inserts of the only batch sent.
-func (m *mockBatchDB) insertArgs(t *testing.T) [][]any {
+// insertedDocuments returns one document column of the only insert sent, with a document per run.
+func (m *mockBatchDB) insertedDocuments(t *testing.T, column int) [][]byte {
 	t.Helper()
-	require.Len(t, m.batches, 1, "the runs travel in one round trip")
-	args := make([][]any, 0, m.batches[0].Len())
-	for _, queued := range m.batches[0].QueuedQueries {
-		args = append(args, queued.Arguments)
-	}
-	return args
+	require.Len(t, m.inserts, 1, "one statement creates every run")
+	documents, ok := m.inserts[0].args[column].([][]byte)
+	require.True(t, ok)
+	return documents
 }
 
 func (m *mockBatchDB) getExecCalls() []execCall {
@@ -117,22 +138,7 @@ func (m *mockBatchDB) getExecCalls() []execCall {
 	return out
 }
 
-var (
-	_ store.DBTX  = (*mockBatchDB)(nil)
-	_ batchSender = (*mockBatchDB)(nil)
-)
-
-// mockNoCopyDB implements store.DBTX without pgx batches.
-type mockNoCopyDB struct{}
-
-func (m *mockNoCopyDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	return pgconn.NewCommandTag(""), nil
-}
-
-func (m *mockNoCopyDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	return nil, nil
-}
-func (m *mockNoCopyDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row { return nil }
+var _ store.DBTX = (*mockBatchDB)(nil)
 
 // Tests.
 
@@ -254,34 +260,34 @@ func TestEnqueueBatch_InsertAndCommitErrors(t *testing.T) {
 	run := func() []*domain.JobRun { return []*domain.JobRun{{JobID: "job-1", ProjectID: "proj-1"}} }
 	wantErr := errors.New("connection lost")
 
-	_, err := NewPostgresRunWriter(&mockBatchDB{scanErr: wantErr}).EnqueueBatch(context.Background(), run())
+	n, err := NewPostgresRunWriter(&mockBatchDB{insertErr: wantErr}).EnqueueBatch(context.Background(), run())
 	require.ErrorIs(t, err, wantErr)
-
-	n, err := NewPostgresRunWriter(&mockBatchDB{closeErr: wantErr}).EnqueueBatch(context.Background(), run())
-	require.ErrorIs(t, err, wantErr, "a batch that does not commit created nothing")
 	require.Zero(t, n)
 
-	_, err = NewPostgresRunWriter(&mockBatchDB{scanErr: pgx.ErrNoRows}).EnqueueBatch(context.Background(), run())
+	jobLookup := func(found bool) pgx.Row {
+		return &mockRow{scanFn: func(dest ...any) error {
+			return errors.Join(assignBoolDest(dest[0], found), assignBoolDest(dest[1], found))
+		}}
+	}
+	noJob := func(context.Context, string, ...any) pgx.Row { return jobLookup(false) }
+	n, err = NewPostgresRunWriter(&mockBatchDB{refuse: true, queryRowFn: noJob}).EnqueueBatch(context.Background(), run())
 	var terminal *TerminalEnqueueError
 	require.ErrorAs(t, err, &terminal)
 	require.Equal(t, "job_not_found", terminal.Reason)
+	require.Zero(t, n)
 
 	keyed := run()
 	keyed[0].ID = "run-keyed"
 	keyed[0].IdempotencyKey = "key-1"
-	claimsKey := func(context.Context, string, ...any) pgx.Row { return keyClaimRow("run-keyed", nil) }
-	_, err = NewPostgresRunWriter(&mockBatchDB{scanErr: pgx.ErrNoRows, queryRowFn: claimsKey}).
+	claimsKey := func(_ context.Context, sql string, _ ...any) pgx.Row {
+		if strings.Contains(sql, "trigger_keys") {
+			return keyClaimRow("run-keyed", nil)
+		}
+		return jobLookup(true)
+	}
+	_, err = NewPostgresRunWriter(&mockBatchDB{refuse: true, queryRowFn: claimsKey}).
 		EnqueueBatch(context.Background(), keyed)
 	require.ErrorIs(t, err, domain.ErrIdempotencyConflict)
-}
-
-func TestEnqueueBatch_NoBatchSupport(t *testing.T) {
-	t.Parallel()
-	q := NewPostgresRunWriter(&mockNoCopyDB{})
-
-	runs := []*domain.JobRun{{JobID: "job-1", ProjectID: "proj-1"}}
-	_, err := q.EnqueueBatch(context.Background(), runs)
-	require.EqualError(t, err, "enqueue batch: underlying db does not support batches")
 }
 
 func TestEnqueueBatch_DoesNotIssueExplicitNotify(t *testing.T) {
@@ -318,11 +324,9 @@ func TestEnqueueBatch_TagsSerialized(t *testing.T) {
 	_, err := q.EnqueueBatch(context.Background(), runs)
 	require.NoError(t, err)
 
-	args := db.insertArgs(t)
-	require.Len(t, args, 1)
-	tags, ok := args[0][runTagsArg].([]byte)
-	require.True(t, ok)
-	require.JSONEq(t, `{"env":"prod","region":"us-east-1"}`, string(tags))
+	tags := db.insertedDocuments(t, runTagsArg)
+	require.Len(t, tags, 1)
+	require.JSONEq(t, `{"env":"prod","region":"us-east-1"}`, string(tags[0]))
 }
 
 // Adversarial batch tests.
@@ -367,12 +371,10 @@ func TestEnqueueBatch_NilTags_DefaultsToEmptyJSON(t *testing.T) {
 	_, err := q.EnqueueBatch(context.Background(), runs)
 	require.NoError(t, err)
 
-	args := db.insertArgs(t)
-	require.Len(t, args, 2)
-	for _, row := range args {
-		tags, ok := row[runTagsArg].([]byte)
-		require.True(t, ok)
-		require.Equal(t, "{}", string(tags))
+	tags := db.insertedDocuments(t, runTagsArg)
+	require.Len(t, tags, 2)
+	for _, encoded := range tags {
+		require.Equal(t, "{}", string(encoded))
 	}
 }
 

@@ -18,7 +18,7 @@ not safe to repeat: the transaction is what makes it happen once.
 
 | Action | Code |
 |---|---|
-| `Finish` | the statement that moves a run to a final state, or inserts it in one, and writes its event: `runMovedOutboxEffect` and `runCreatedOutboxEffect`, `internal/store/run_sql.go` |
+| `Finish` | the statement that moves a run to a final state, or inserts it in one, and writes its event: `runMovedOutboxEffect` (`internal/store/run_sql.go`) and `runCreatedOutboxEffect` (`internal/store/run_intake.go`) |
 | `TakeFence` | `OutboxListener.TakeFence` |
 | `List` | `Relay.publishBatch`: `HoldOutboxFence`, then `ListPendingOutboxEvents` |
 | `Commit` | `writeRows` calling `FoldJobRunStats`, then `MarkOutboxEvents`, committed together |

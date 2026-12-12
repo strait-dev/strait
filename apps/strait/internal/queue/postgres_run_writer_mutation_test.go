@@ -343,11 +343,9 @@ func TestEnqueueBatchConsumesBackpressureAndSerializesMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, inserted)
 	require.True(t, batchConsumed)
-	args := db.insertArgs(t)
-	require.Len(t, args, 2)
-	metadata, ok := args[1][runMetadataArg].([]byte)
-	require.True(t, ok)
-	require.JSONEq(t, `{"source":"bulk"}`, string(metadata))
+	metadata := db.insertedDocuments(t, runMetadataArg)
+	require.Len(t, metadata, 2)
+	require.JSONEq(t, `{"source":"bulk"}`, string(metadata[1]))
 }
 
 func TestRecordClaimMetricsHandlesRetryLagBoundaries(t *testing.T) {

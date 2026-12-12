@@ -15,6 +15,12 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
 - `Triggerer.Trigger(ctx, TriggerRequest)` creates the run or returns the one that already holds its
   idempotency key (`TriggerResult.Existing`). `TriggerRequest.Run.Status` decides the path: `waiting` is stored
   without the queue, anything else is enqueued.
+- `Triggerer.CreateBatch(ctx, IntakeRequest)` is the run intake: it creates the runs one request asks
+  for on the caller's transaction, in a number of statements that does not grow with them, and answers
+  for each in order (`IntakeResult`). A run whose key is held, by an earlier request or by an earlier
+  run of the same one, answers with the holder and `Existing`. Any other refusal fails the request and
+  the caller rolls back. The caller checks the job, the dead-letter cap and the counted limits first.
+- `Triggerer.ExistingByKey(ctx, scope, jobID, keys)` is `Existing` for many keys of a job.
 - `Triggerer.TriggerAcceptedBatch(ctx, tx, runs)` enqueues many already accepted runs with one
   write, for the schedule leader. It needs `WithBatchQueue`, and one refusal fails them all.
 - `Triggerer.Existing(ctx, jobID, key)` is the same key lookup, for a caller that must answer a
@@ -79,7 +85,7 @@ How a key is claimed, and that a waiting run is inserted without a ready event.
 
 ## Seams
 
-- `Queue`, `BatchQueue`: the PgQue queue in production, fakes in tests. Real.
+- `Queue`, `BatchQueue`, `IntakeQueue`: the PgQue queue in production, fakes in tests. Real.
 - `TriggerStore`, `RunStore`, `deadletter.Counter`, `AdmissionStore`, `ChainStore`: `*store.Queries`
   in production, fakes in tests. Real.
 - `WorkflowStarter`: the workflow engine, handed in by `cmd/strait`. Real.
@@ -100,6 +106,9 @@ counts, the day's cost and project quotas.
 3. A waiting run claims its key, runs `Admit` and is inserted, in one transaction. Any other run is
    enqueued; the queue claims the key in the insert transaction.
 4. A key conflict resolves to the run that holds the key.
+
+`CreateBatch` does steps 3 and 4 for all runs of a request at once: one claim of every key, one insert,
+one admission and one send per route, then one lookup of the runs that held a key.
 
 ## Invariants and gotchas
 

@@ -40,7 +40,7 @@ modelled: the quiet period, the 24 hour key window and the dedupe window each en
 
 | Action | Code |
 |---|---|
-| `LockKey`, `Decide` | `store.ClaimTriggerKey`, called by `queue.PostgresRunWriter` before it inserts the run and by `runs.Triggerer` for a run that starts waiting |
+| `LockKey`, `Decide` | `store.ClaimTriggerKey`, called by `queue.PostgresRunWriter` before it inserts the run and by `runs.Triggerer` for a run that starts waiting; `store.ClaimJobKeys` takes the keys of a batch in key order, by the same rule |
 | `CommitKey`, `RollbackKey` | the commit or rollback of that transaction |
 | `FinishRun` | any move into a final state |
 | `SweepKey` | `store.DeleteExpiredIdempotencyEntries` |

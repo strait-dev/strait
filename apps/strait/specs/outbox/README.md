@@ -36,7 +36,7 @@ one aggregate to hold a common lock before they insert. For a run, every produce
 that writes the run's `runs` row and builds the event from the row it wrote, so it holds that row's
 lock when the event takes its `seq`, and keeps it to commit:
 
-- creation (`run.created`): the insert in `PrepareRunInsert`, `internal/store/run_sql.go`;
+- creation (`run.created`): the insert of `PrepareRunInsert` and `InsertRuns`, `internal/store/run_intake.go`;
 - moves (`run.state_changed`): the `UPDATE` that `RunMoveEffects` follows, used by
   `internal/store` and by the claim in `internal/queue/pgque_claim.go`;
 - deletion (`run.deleted`): the `DELETE` in `runDeleteSQL`, `internal/store/run_sql.go`.

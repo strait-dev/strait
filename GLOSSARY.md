@@ -222,6 +222,14 @@ _Avoid_: Queue message, job message
 _In code today_: sent by `internal/queue` (`pgque_ready.go`) with a marker row in
 `strait_pgque_ready_events`; the reconciler is `internal/scheduler/ready_run_reconciler.go`.
 
+**Run intake**:
+The one path that turns a job and a list of run specs into stored runs: it claims their
+idempotency keys, inserts the runs with their events and timers, and sends their ready events,
+together or not at all, in a number of statements that does not grow with the list.
+_Avoid_: Bulk insert, enqueue pipeline, ingestion
+_In code today_: `runs.Triggerer.CreateBatch` over `queue.PgQueQueue.CreateRunsInTx`, with the SQL in
+`internal/store/run_intake.go`. A single trigger uses the same insert with one run.
+
 **Parked run**:
 A queued run whose job had no room for it: over a concurrency limit, or paused or disabled.
 It has no ready event until something makes room.

@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/crashpoint"
@@ -194,8 +195,14 @@ func (q *PgQueQueue) enqueueInTx(ctx context.Context, tx store.DBTX, run *domain
 			return err
 		}
 	}
-	crashpoint.Hit(crashpoint.QueueBeforeEnqueueCommit)
+	beforeEnqueueCommit()
 	return nil
+}
+
+// beforeEnqueueCommit is the kill point of every enqueue, of one run or of many: the runs and their
+// ready events are written and the transaction has not committed.
+func beforeEnqueueCommit() {
+	crashpoint.Hit(crashpoint.QueueBeforeEnqueueCommit)
 }
 
 // addReadyWrite adds to writes the ready event the insert of a due HTTP run sends, and
@@ -250,7 +257,7 @@ func (q *PgQueQueue) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (i
 		if err != nil {
 			return 0, err
 		}
-		if err := q.admitInsertedRuns(ctx, q.db, runs, inserted); err != nil {
+		if err := q.admitRuns(ctx, q.db, runs); err != nil {
 			return 0, err
 		}
 		if err := q.sendFreshReadyEvents(ctx, q.db, runs); err != nil {
@@ -306,18 +313,77 @@ func (q *PgQueQueue) ensureRunRoutesInTx(ctx context.Context, tx store.DBTX, run
 	return nil
 }
 
+// enqueueBatchOnTx creates every run on tx, or fails when one is refused. The routes are set up.
 func (q *PgQueQueue) enqueueBatchOnTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) (int64, error) {
-	inserted, err := NewPostgresRunWriter(tx).EnqueueBatch(ctx, runs)
-	if err != nil {
+	if err := createBatch(ctx, tx, runs); err != nil {
 		return 0, err
 	}
-	if err := q.admitInsertedRuns(ctx, tx, runs, inserted); err != nil {
+	if err := q.admitRuns(ctx, tx, runs); err != nil {
 		return 0, err
 	}
 	if err := q.sendFreshReadyEvents(ctx, tx, runs); err != nil {
 		return 0, err
 	}
-	return inserted, nil
+	return int64(len(runs)), nil
+}
+
+// CreateRunsInTx is the run intake of one request: it creates runs on the caller's transaction
+// in a number of statements that does not grow with the runs. They may be due, scheduled or
+// waiting for a job dependency; only a due run gets a ready event. A run whose idempotency key
+// another run holds is not created, and heldBy names that run at its index; a key that comes twice
+// goes to the first. Every run created is admitted in one call. throttled takes one backpressure
+// token per created run that does not wait, all of them or none.
+//
+// Any other refusal is an error, and leaves the transaction to be rolled back.
+func (q *PgQueQueue) CreateRunsInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun, throttled bool) (heldBy []string, err error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "queue.CreateRunsInTx")
+	defer span.End()
+
+	if len(runs) == 0 {
+		return nil, nil
+	}
+	if tx == nil {
+		return nil, errors.New("create runs: no transaction")
+	}
+	normalizePgQueEnqueueStatuses(runs)
+	if err := q.ensureRunRoutesInTx(ctx, tx, runs); err != nil {
+		return nil, err
+	}
+	leaseCtx, stored := leasesOnHeldTx(ctx)
+	heldBy, err = q.createRuns(leaseCtx, tx, runs, throttled)
+	stored(err == nil)
+	return heldBy, err
+}
+
+func (q *PgQueQueue) createRuns(ctx context.Context, tx store.DBTX, runs []*domain.JobRun, throttled bool) ([]string, error) {
+	heldBy, err := claimTriggerKeys(ctx, tx, runs)
+	if err != nil {
+		return nil, err
+	}
+	free := runs
+	if holdsAny(heldBy) {
+		free = lo.Filter(runs, func(_ *domain.JobRun, i int) bool { return heldBy[i] == "" })
+	}
+	if len(free) == 0 {
+		return heldBy, nil
+	}
+	if throttled {
+		due := lo.Reject(free, func(run *domain.JobRun, _ int) bool { return run.Status == domain.RunStateWaiting })
+		if err := q.consumeBatchBackpressure(ctx, tx, due, "create runs in tx"); err != nil {
+			return nil, err
+		}
+	}
+	if err := insertRuns(ctx, tx, free); err != nil {
+		return nil, err
+	}
+	if err := q.admitRuns(ctx, tx, free); err != nil {
+		return nil, err
+	}
+	if err := q.sendFreshReadyEvents(ctx, tx, free); err != nil {
+		return nil, err
+	}
+	beforeEnqueueCommit()
+	return heldBy, nil
 }
 
 // normalizePgQueEnqueueStatus guesses, by the clock of this process, whether run will be queued,

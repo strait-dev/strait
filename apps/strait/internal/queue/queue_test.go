@@ -613,13 +613,13 @@ func TestEnqueue_ExplicitExecutionMode_Preserved(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	execMode, ok := capturedArgs[runExecutionModeArg].(string)
+	execMode, ok := capturedArgs[runExecutionModeArg].(*string)
 	require.True(t,
 		ok)
 	assert.Equal(t,
 		string(domain.
 			ExecutionModeWorker,
-		), execMode,
+		), *execMode,
 	)
 }
 

@@ -133,6 +133,13 @@ created by Strait v1 is refused.
   none of their rows can have. A parameter only some shapes use is the last one (the insert's heartbeat), so
   the statement never leaves a gap in its numbering. A new effect on these statements joins a shape, and
   `run_slim_statements_test.go` and `TestRunInsertSQLMemoMatchesTheBuilder` fix which shapes carry which.
+- **The run intake inserts any number of runs with one statement** (`run_intake.go`). One body has two
+  forms: `InsertRuns` sends one `unnest` array per column, and `PrepareRunInsert` sends plain values,
+  because Postgres plans a statement with array parameters again on every call, which a single trigger would
+  pay for each time. Job, version and canary are read once per distinct source, not per run. A column joins
+  `runInsertInputColumns` and `runInsertColumnSet` together. The columns point into the runs, so the statement is
+  sent before a run changes. `ClaimJobKeys` (`trigger_keys_batch.go`) is the same for idempotency keys: it
+  answers, per claim, with the run that already holds the key.
 - **An update of a row others rewrite never joins `changed`.** `changed` is a union that is inlined where
   it is read. When a concurrent write (a heartbeat on an attempt) lands after the statement's snapshot,
   Postgres checks the new row against the row it was joined to, cannot find that row again in the union,

@@ -36,19 +36,6 @@ func (q *PgQueQueue) admitRuns(ctx context.Context, tx store.DBTX, runs []*domai
 	return q.cfg.RunAdmission(ctx, tx, runs)
 }
 
-// admitInsertedRuns admits the runs a batch insert reported. When the insert skipped some
-// runs, only the first inserted count are admitted: the insert does not say which were
-// skipped, and one batch holds the runs of one trigger.
-func (q *PgQueQueue) admitInsertedRuns(ctx context.Context, tx store.DBTX, runs []*domain.JobRun, inserted int64) error {
-	if inserted <= 0 {
-		return nil
-	}
-	if inserted < int64(len(runs)) {
-		runs = runs[:inserted]
-	}
-	return q.admitRuns(ctx, tx, runs)
-}
-
 // UsageRunAdmission returns the RunAdmission that meters runs with the Usage module. Every
 // run counts once, grouped by project; a run past its first attempt is the same run and
 // counts nothing.

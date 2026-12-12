@@ -3203,8 +3203,8 @@ func TestPgQueEnqueueNonTxEmitsFreshReadyEventOnlyForReadyRuns(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "INSERT INTO runs")
-				insertedStatus = args[5].(domain.RunStateName)
-				require.Equal(t, true, args[37], "the statement decides the state by the database clock")
+				insertedStatus = domain.RunStateName(args[runStateArg].(string))
+				require.Equal(t, true, args[runFollowsScheduleArg], "the statement decides the state by the database clock")
 				return &mockRow{scanFn: func(dest ...any) error {
 					assignInsertedState(dest, args)
 					return assignTimeDest(dest[0], time.Now())
@@ -3439,7 +3439,8 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 
 	t.Run("non transactional writer error", func(t *testing.T) {
 		t.Parallel()
-		db := &mockNoCopyDB{}
+		wantErr := errors.New("insert failed")
+		db := &mockBatchDB{insertErr: wantErr}
 		q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 		q.routeState(pgQueHTTPRouteKey).configured.Store(true)
 
@@ -3449,7 +3450,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 			ProjectID: "project-a",
 		}})
 
-		require.ErrorContains(t, err, "underlying db does not support batches")
+		require.ErrorIs(t, err, wantErr)
 		require.Zero(t, inserted)
 	})
 
@@ -3499,7 +3500,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 	t.Run("transaction writer error", func(t *testing.T) {
 		t.Parallel()
 		wantErr := errors.New("insert failed")
-		tx := &readyMockTx{batchResults: &mockInsertResults{scanErr: wantErr}}
+		tx := &readyMockTx{queryFn: answerRunInsert(wantErr)}
 		db := &mockTxDBTX{
 			beginFn: func(context.Context) (pgx.Tx, error) {
 				return tx, nil
@@ -3519,7 +3520,7 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 		t.Parallel()
 		wantErr := errors.New("send failed")
 		tx := &readyMockTx{
-			batchResults: &mockInsertResults{},
+			queryFn: answerRunInsert(nil),
 			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 				if strings.Contains(sql, "pgque.send_batch") {
 					return pgconn.CommandTag{}, wantErr
@@ -3547,8 +3548,8 @@ func TestPgQueEnqueueBatchHandlesEmptyNonTxAndTransactionalErrors(t *testing.T) 
 		wantErr := errors.New("commit failed")
 		future := time.Now().Add(time.Hour)
 		tx := &readyMockTx{
-			commitErr:    wantErr,
-			batchResults: &mockInsertResults{},
+			commitErr: wantErr,
+			queryFn:   answerRunInsert(nil),
 		}
 		db := &mockTxDBTX{
 			beginFn: func(context.Context) (pgx.Tx, error) {
@@ -4226,24 +4227,28 @@ func assignTimePtrDest(dest any, value *time.Time) error {
 // while its scheduled time is ahead of the clock and queued when it is not; any other run keeps
 // the state it named.
 func assignInsertedState(dest, args []any) {
-	const stateDest, statusArg, scheduledAtArg, followsScheduleArg = 7, 5, 30, 37
-	if len(dest) <= stateDest || len(args) <= followsScheduleArg {
+	const stateDest = 7
+	if len(dest) <= stateDest || len(args) <= runScheduledAtArg {
 		return
 	}
 	state, ok := dest[stateDest].(*domain.RunStateName)
 	if !ok {
 		return
 	}
-	named, _ := args[statusArg].(domain.RunStateName)
-	follows, _ := args[followsScheduleArg].(bool)
-	scheduledAt, _ := args[scheduledAtArg].(*time.Time)
+	named, _ := args[runStateArg].(string)
+	follows, _ := args[runFollowsScheduleArg].(bool)
+	scheduledAt, _ := args[runScheduledAtArg].(*time.Time)
+	*state = insertedState(named, follows, scheduledAt)
+}
+
+func insertedState(named string, follows bool, scheduledAt *time.Time) domain.RunStateName {
 	switch {
 	case !follows:
-		*state = named
+		return domain.RunStateName(named)
 	case scheduledAt != nil && scheduledAt.After(time.Now()):
-		*state = domain.RunStateScheduled
+		return domain.RunStateScheduled
 	default:
-		*state = domain.RunStateQueued
+		return domain.RunStateQueued
 	}
 }
 
@@ -4386,8 +4391,6 @@ type readyMockTx struct {
 	queryRowFn    func(context.Context, string, ...any) pgx.Row
 	commitErr     error
 	rollbackErr   error
-	batchResults  pgx.BatchResults
-	sentBatch     *pgx.Batch
 	commitCalls   int
 	rollbackCalls int
 }
@@ -4408,10 +4411,7 @@ func (m *readyMockTx) CopyFrom(context.Context, pgx.Identifier, []string, pgx.Co
 	return 0, nil
 }
 
-func (m *readyMockTx) SendBatch(_ context.Context, b *pgx.Batch) pgx.BatchResults {
-	m.sentBatch = b
-	return m.batchResults
-}
+func (m *readyMockTx) SendBatch(context.Context, *pgx.Batch) pgx.BatchResults { return nil }
 
 func (m *readyMockTx) LargeObjects() pgx.LargeObjects { return pgx.LargeObjects{} }
 
