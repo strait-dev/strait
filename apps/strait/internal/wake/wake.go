@@ -51,8 +51,12 @@ const (
 	// notifications, and costs a wake at most maxWindow of latency, which the listeners'
 	// own poll gaps (40 ms for an executor) already exceed.
 	maxWindow = 40 * time.Millisecond
-	// sendTimeout bounds one notification. The poll covers one given up on.
+	// sendTimeout bounds one notification. One given up on is sent again.
 	sendTimeout = time.Second
+	// firstRetry and maxRetry are the pauses after a notification that failed. The pause
+	// doubles from one to the other, so a database that is down gets one try a second.
+	firstRetry = 50 * time.Millisecond
+	maxRetry   = time.Second
 
 	// notifySQL commits without waiting for the disk: the transaction holds
 	// nothing but the notification, and losing it in a database crash costs the
@@ -153,30 +157,39 @@ func (w *Waker) Instrument(cfg *pgxpool.Config) {
 // sooner than a pause after the last send, until ctx ends; then it sends what is
 // still owed and returns. The pause is window while commits arrive less often than
 // once a window, and doubles up to maxWindow for as long as each pause ends with a
-// commit already owed. A send that fails is not repeated.
+// commit already owed. What a failed send was for stays owed and is sent again after
+// a pause that doubles from firstRetry to maxRetry.
 func (w *Waker) Run(ctx context.Context, db Execer) {
 	gap := window
+	var retry time.Duration
 	pause := time.NewTimer(gap)
 	defer pause.Stop()
-	failing := false
 	for {
 		select {
 		case <-ctx.Done():
-			w.send(ctx, db, failing)
+			w.send(ctx, db, retry > 0)
 			return
 		case <-w.pending:
 		}
-		failing = w.send(ctx, db, failing)
-		pause.Reset(gap)
+		if w.send(ctx, db, retry > 0) {
+			retry = min(max(retry*2, firstRetry), maxRetry)
+			pause.Reset(retry)
+		} else {
+			retry = 0
+			pause.Reset(gap)
+		}
 		select {
 		case <-ctx.Done():
-			w.send(ctx, db, failing)
+			w.send(ctx, db, retry > 0)
 			return
 		case <-pause.C:
 		}
-		if w.owed.Load() != 0 {
+		switch {
+		case retry > 0:
+			w.signal()
+		case w.owed.Load() != 0:
 			gap = min(gap*2, maxWindow)
-		} else {
+		default:
 			gap = window
 		}
 	}
@@ -186,6 +199,11 @@ func (w *Waker) Run(ctx context.Context, db Execer) {
 func (w *Waker) owe(set channels) {
 	recordCommit(set)
 	w.owed.Or(uint32(set))
+	w.signal()
+}
+
+// signal tells Run that something may be owed.
+func (w *Waker) signal() {
 	select {
 	case w.pending <- struct{}{}:
 	default:
@@ -194,7 +212,7 @@ func (w *Waker) owe(set channels) {
 
 // send notifies the channels owed and reports whether sending is failing. The
 // owed set is taken before the statement runs, so a commit recorded while it
-// runs is sent again rather than lost.
+// runs is sent again rather than lost. A send that fails owes its channels again.
 func (w *Waker) send(ctx context.Context, db Execer, failing bool) bool {
 	owed := channels(w.owed.Swap(0))
 	if owed == 0 {
@@ -204,10 +222,11 @@ func (w *Waker) send(ctx context.Context, db Execer, failing bool) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
 	defer cancel()
 	if _, err := db.Exec(ctx, notifySQL, owed.names()); err != nil {
+		w.owed.Or(uint32(owed))
 		recordFailure(ctx)
 		// One line per outage: this runs every few milliseconds under load.
 		if !failing {
-			w.logger.Warn("wake notification failed, listeners find the work when they poll",
+			w.logger.Warn("wake notification failed, sending it again until it succeeds",
 				"channels", owed.names(), "error", err)
 		}
 		return true

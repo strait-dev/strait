@@ -18,7 +18,7 @@ server's pool with it, so every writer is covered without calling it. `store`, `
   the channels.
 
 A notification is a hint, sent at least once per committed transaction that owes one unless the
-node dies or the send fails. Every listener polls as well.
+node dies first. Every listener polls as well.
 
 ## Hides
 
@@ -49,8 +49,13 @@ None. It reads no table.
    the node has been quiet and otherwise after a pause that starts at 5 ms and doubles to 40 ms while
    commits keep arriving.
 
+5. A send that fails or takes longer than a second owes its channels again. `Run` repeats it after a
+   pause that doubles from 50 ms to a second.
+
 ## Invariants and gotchas
 
+- The sends use the dispatch pool. While every connection of it is busy a notification waits, up to a
+  second, and is then repeated.
 - The writing transaction never calls `pg_notify`. A transaction that notifies takes one
   database-wide lock and holds it until its commit is on disk, so with it every writer of events
   or runs commits one at a time.

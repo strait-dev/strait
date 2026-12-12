@@ -97,13 +97,13 @@ Reply(n) ==
   /\ owed' = IF ClearFirst THEN owed ELSE [owed EXCEPT ![n] = {}]
   /\ UNCHANGED <<state, node, settling, alive, queued, listener, seen, lost>>
 
-\* The NOTIFY fails and is not tried again.
+\* The NOTIFY fails, and what it was for is owed again.
 Fail(n) ==
   /\ sender[n] = "taken"
   /\ sender' = [sender EXCEPT ![n] = "idle"]
-  /\ lost' = lost \cup batch[n]
+  /\ owed' = [owed EXCEPT ![n] = @ \cup batch[n]]
   /\ batch' = [batch EXCEPT ![n] = {}]
-  /\ UNCHANGED <<state, node, settling, owed, alive, queued, listener, seen>>
+  /\ UNCHANGED <<state, node, settling, alive, queued, listener, seen, lost>>
 
 Crash(n) ==
   /\ alive[n]
@@ -155,8 +155,8 @@ Fairness ==
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
-\* Unless its node died or the NOTIFY failed, a committed write that the
-\* listener has not picked up has a wake on the way.
+\* Unless its node died, a committed write that the listener has not picked up
+\* has a wake on the way.
 WakeOnTheWay ==
   \A w \in Writes :
     (state[w] = "committed" /\ w \notin seen /\ w \notin lost) =>

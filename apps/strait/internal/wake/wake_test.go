@@ -22,6 +22,8 @@ type recorder struct {
 	// takes is how long one send lasts, and fails what the next send returns.
 	takes time.Duration
 	fails error
+	// down fails every send.
+	down bool
 }
 
 type send struct {
@@ -41,6 +43,9 @@ func (r *recorder) exec(start epoch) executor {
 		r.sends = append(r.sends, send{at: time.Since(start.start), channels: slices.Sorted(slices.Values(channels))})
 		takes, fails := r.takes, r.fails
 		r.fails = nil
+		if r.down {
+			fails = errors.New("database is down")
+		}
 		r.mu.Unlock()
 		select {
 		case <-time.After(takes):
@@ -224,22 +229,42 @@ func TestWakerCoalesces(t *testing.T) {
 		})
 	})
 
-	t.Run("DUR-065 a failed notification is dropped and the next commit is sent", func(t *testing.T) {
+	t.Run("DUR-421 a failed notification is sent again, with the commits made meanwhile", func(t *testing.T) {
 		t.Parallel()
 
 		synctest.Test(t, func(t *testing.T) {
 			r := &recorder{fails: errors.New("database is down")}
 			w, _ := runWaker(t, r)
 			w.owe(outboxBit)
-			time.Sleep(time.Second)
-			assert.Len(t, r.sent(), 1, "the poll covers a failed send")
-
+			time.Sleep(firstRetry / 2)
 			w.owe(runQueueBit)
-			synctest.Wait()
+			time.Sleep(time.Minute)
+
+			assert.Equal(t, []send{
+				{at: 0, channels: []string{Outbox}},
+				{at: firstRetry, channels: []string{Outbox, RunQueue}},
+			}, r.sent(), "once it succeeded it is not sent again")
+		})
+	})
+
+	t.Run("DUR-421 a database that stays down gets one try a second", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			r := &recorder{down: true}
+			w, _ := runWaker(t, r)
+			w.owe(outboxBit)
+			time.Sleep(10 * time.Second)
+			tries := len(r.sent())
+			assert.InDelta(t, 14, tries, 1)
+			r.mu.Lock()
+			r.down = false
+			r.mu.Unlock()
+			time.Sleep(time.Minute)
 
 			sends := r.sent()
-			require.Len(t, sends, 2)
-			assert.Equal(t, []string{RunQueue}, sends[1].channels)
+			require.Len(t, sends, tries+1)
+			assert.Less(t, sends[tries].at, 11*time.Second+time.Millisecond)
 		})
 	})
 
@@ -250,10 +275,7 @@ func TestWakerCoalesces(t *testing.T) {
 			r := &recorder{takes: time.Hour}
 			w, _ := runWaker(t, r)
 			w.owe(outboxBit)
-			time.Sleep(sendTimeout + time.Millisecond)
-
-			w.owe(outboxBit)
-			time.Sleep(window)
+			time.Sleep(sendTimeout + firstRetry)
 			synctest.Wait()
 
 			assert.Len(t, r.sent(), 2)

@@ -14,7 +14,7 @@ polls. The model checks that no write is forgotten.
 | `Settle` | `hook.settle` after the commit, which calls `Waker.owe` |
 | `Take` | `Waker.send` swaps the owed set before it runs the statement |
 | `Notify`, `Reply` | the `pg_notify` statement commits on the server, then returns to the node |
-| `Fail` | the statement fails; it is not repeated |
+| `Fail` | the statement fails or times out: `Waker.send` owes its channels again, and `Waker.Run` sends them after a pause |
 | `Crash` | the node dies, with whatever it owed |
 | `Receive` | `OutboxListener.Wait` or `QueueNotifier` receives the notification |
 | `Tick` | the listener's poll: `Config.PollInterval` of the relay, `POLLER_INTERVAL` of the executors |
@@ -22,8 +22,8 @@ polls. The model checks that no write is forgotten.
 
 ## Promises
 
-- `WakeOnTheWay`: unless its node died or the notification failed, a committed write that has not
-  been picked up has a wake on the way.
+- `WakeOnTheWay`: unless its node died, a committed write that has not been picked up has a wake
+  on the way.
 - `PickedUp`: every committed write is picked up, whatever happened to its wake.
 - `NoWakeWithoutCommit`: a write that did not commit never owes a wake.
 
