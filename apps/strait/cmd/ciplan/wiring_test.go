@@ -370,7 +370,6 @@ func TestTheCoverageCheckKeepsThePlanPrivate(t *testing.T) {
 		assert.Contains(t, jobs["build"], "go run ./cmd/coveragecheck -redact ")
 		assert.NotContains(t, jobs["build"], "setup-js")
 		assert.Contains(t, repoFile(t, ".github/workflows/ci.yml"), "V2_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN }} # coveragecheck\n")
-		assert.Contains(t, jobs["build"], "FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}")
 	})
 
 	var workflow struct {
@@ -389,25 +388,14 @@ func TestTheCoverageCheckKeepsThePlanPrivate(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, step)
-	run := func(t *testing.T, fork string) (string, error) {
-		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "bash", "-c", step)
-		cmd.Env = append(os.Environ(), "HAS_PLAN_TOKEN=false", "FROM_FORK="+fork)
-		out, err := cmd.CombinedOutput()
-		return string(out), err
-	}
 
-	t.Run("TOOL-152 a run of the repository without the token fails, the release one too", func(t *testing.T) {
+	t.Run("TOOL-152 a run without the token warns that nothing was checked", func(t *testing.T) {
 		t.Parallel()
-		out, err := run(t, "false")
-		require.Error(t, err)
-		assert.Contains(t, out, "::error::coveragecheck needs the V2_PLAN_TOKEN secret")
-	})
-	t.Run("TOOL-152 a fork without the token warns", func(t *testing.T) {
-		t.Parallel()
-		out, err := run(t, "true")
-		require.NoError(t, err, out)
-		assert.Contains(t, out, "::warning::coveragecheck did not run")
+		cmd := exec.CommandContext(t.Context(), "bash", "-c", step)
+		cmd.Env = append(os.Environ(), "HAS_PLAN_TOKEN=false")
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+		assert.Contains(t, string(out), "::warning::coveragecheck did not run")
 	})
 }
 

@@ -201,11 +201,12 @@ These live on GitHub, not in the repository, so nothing here shows that they are
 an administrator to set them:
 
 - In the branch protection of `master` and `v2`, require one status check, `ci-gate`, from GitHub
-  Actions.
+  Actions. Require it only once the branch holds `ci.yml`: before that nothing reports the check and
+  every pull request waits for it.
 - Create the labels `ci:test`, `ci:integration`, `ci:e2e`, `ci:crash`, `ci:load`, and `ci:full`.
-- Set the secret `V2_PLAN_TOKEN` to a token that can read the private plan repository, for
-  `coveragecheck`. Without it `build and vet` fails, except on a pull request from a fork, which gets
-  no secrets and only warns.
+- Optionally, set the secret `V2_PLAN_TOKEN` to a token that can read the private plan repository,
+  for `coveragecheck`. Without it `build and vet` only warns, and a maintainer runs `coveragecheck`
+  before a push.
 - Optionally, set `TURBO_TOKEN`, with the variables `TURBO_TEAM` and `TURBO_API`, to turn on the
   Turbo remote cache.
 
