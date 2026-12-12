@@ -19,6 +19,8 @@ that records a span, a metric or a log uses it, and the dashboards and alert rul
   `SetSentryTag`, `RequiredSentryTags`, `DisableSentry`, `MarkExpectedNotFound`,
   `MarkRetryableResolved`, `ScrubSecrets`, `SanitizeValue`.
 - `SetSpanTenant(ctx, projectID, environmentID)`: the only way tenant ids reach telemetry.
+- `RunRecovered(task, fn)`: runs one pass of background work, logs a panic in it with the stack and
+  says whether there was one. Every background loop and pool task of the server goes through it.
 - `NewDBWatchdog`, `NewPoolSampler`, `NewRedisMetricsHook`, `SentryPGXTracer`: probes and hooks
   that `cmd/strait` attaches to the pools.
 
@@ -71,6 +73,9 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
   spans and logs.
 - The span queue is bounded and drops under pressure rather than blocking a request; drops are
   counted and logged once a minute.
+- A panic outside an HTTP or gRPC handler ends the process, and a pool (`alitto/pond`) that recovers
+  one only stores it in a task nobody reads. `RunRecovered` covers both: call it inside the loop, once
+  per pass, so the loop goes on.
 - Never log or report a secret, token, endpoint with credentials or database URL. OTLP endpoint
   parse errors are rewritten so the URL is not repeated.
 - Monitoring is load-bearing: a change that removes a trace, metric or log from the worker, queue,

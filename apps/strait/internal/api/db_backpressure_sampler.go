@@ -3,6 +3,10 @@ package api
 import (
 	"sync/atomic"
 	"time"
+
+	"github.com/sourcegraph/conc"
+
+	"strait/internal/telemetry"
 )
 
 // poolBackpressureSampler decouples the connection-pool acquire-wait signal
@@ -38,7 +42,7 @@ type poolBackpressureSampler struct {
 	lastWait  time.Duration
 
 	stop chan struct{}
-	done chan struct{}
+	loop conc.WaitGroup
 }
 
 const (
@@ -65,14 +69,13 @@ func newPoolBackpressureSampler(ps PoolStatter, interval, threshold time.Duratio
 		interval:    interval,
 		threshold:   threshold,
 		stop:        make(chan struct{}),
-		done:        make(chan struct{}),
 	}
 }
 
 // Start begins sampling. Must be called exactly once. The sampler runs until
 // Stop is invoked or the process exits.
 func (s *poolBackpressureSampler) Start() {
-	go s.run()
+	s.loop.Go(s.run)
 }
 
 // Stop halts the sampler and blocks until the goroutine has exited. Safe to
@@ -84,7 +87,7 @@ func (s *poolBackpressureSampler) Stop() {
 	default:
 		close(s.stop)
 	}
-	<-s.done
+	s.loop.Wait()
 }
 
 // Shedding returns true when the most recent sample window showed acquire-wait
@@ -95,14 +98,9 @@ func (s *poolBackpressureSampler) Shedding() bool {
 }
 
 func (s *poolBackpressureSampler) run() {
-	defer close(s.done)
-
-	// Establish the baseline. The first window after Start runs from now
-	// until the first tick; we don't have meaningful delta data yet so we
-	// stay in admit mode.
-	stats := poolBackpressureStats(s.poolStatter)
-	s.lastCount = stats.EmptyAcquireCount
-	s.lastWait = stats.EmptyAcquireWaitTime
+	// The first window runs from the baseline until the next tick. There is no
+	// delta before it ends, so requests are admitted.
+	baselined := s.runPass(s.readBaseline)
 
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
@@ -112,9 +110,32 @@ func (s *poolBackpressureSampler) run() {
 		case <-s.stop:
 			return
 		case <-t.C:
-			s.sampleOnce()
+			if baselined {
+				s.runPass(s.sampleOnce)
+			} else {
+				baselined = s.runPass(s.readBaseline)
+			}
 		}
 	}
+}
+
+// runPass runs one read of the pool and reports whether it finished. A read that
+// panicked says nothing about the pool, so requests are admitted, as they are
+// before the first window: the last verdict would otherwise stand, and a pool
+// that can no longer be read would refuse requests until the next restart.
+func (s *poolBackpressureSampler) runPass(read func()) bool {
+	if telemetry.RunRecovered("database pool sampler", read) {
+		s.shedding.Store(false)
+		return false
+	}
+	return true
+}
+
+// readBaseline stores the cumulative counters the first window starts from.
+func (s *poolBackpressureSampler) readBaseline() {
+	stats := poolBackpressureStats(s.poolStatter)
+	s.lastCount = stats.EmptyAcquireCount
+	s.lastWait = stats.EmptyAcquireWaitTime
 }
 
 // sampleOnce reads the current cumulative counters, computes the average wait

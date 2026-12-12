@@ -135,13 +135,21 @@ func (s *Server) syncKnownActor(ctx context.Context, actorID, email, name string
 		return
 	}
 	syncCtx := context.WithoutCancel(ctx)
-	s.bgPool.Submit(func() {
+	s.runInBackground("actor sync", func() {
+		synced := false
+		defer func() {
+			// A write that failed or panicked is tried again on the next request.
+			if !synced {
+				s.actorSyncs.Forget(actorID)
+			}
+		}()
 		syncCtx2, cancel := context.WithTimeout(syncCtx, 2*time.Second)
 		defer cancel()
 		if err := s.actorSyncer.UpsertKnownActor(syncCtx2, actorID, email, name); err != nil {
-			s.actorSyncs.Forget(actorID)
 			slog.Warn("failed to sync actor", "actor_id", actorID, fieldError, err)
+			return
 		}
+		synced = true
 	})
 }
 

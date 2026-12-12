@@ -1,11 +1,10 @@
 package grpc
 
 import (
-	"log/slog"
-	"runtime/debug"
-
 	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc/codes"
+
+	"strait/internal/telemetry"
 )
 
 // errWorkerStreamPanicked closes a stream one of whose goroutines panicked. The
@@ -21,17 +20,9 @@ var errWorkerStreamPanicked = &streamCloseError{
 // waited, and a stream that lost a goroutine unnoticed stays half served.
 func goStreamLoop(wg *conc.WaitGroup, loop string, onPanic func(error), fn func()) {
 	wg.Go(func() {
-		defer func() {
-			if r := recover(); r != nil {
-				slog.Error("grpc worker stream goroutine panicked, closing stream",
-					"goroutine", loop,
-					"panic", r,
-					"stack", string(debug.Stack()),
-				)
-				onPanic(errWorkerStreamPanicked)
-			}
-		}()
-		fn()
+		if telemetry.RunRecovered("grpc worker stream "+loop, fn) {
+			onPanic(errWorkerStreamPanicked)
+		}
 	})
 }
 

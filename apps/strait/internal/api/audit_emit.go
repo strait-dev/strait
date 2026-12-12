@@ -130,7 +130,7 @@ func (s *Server) startAuditAsyncDrain() {
 	s.drainCtx = drainCtx
 	s.drainCancel = drainCancel
 	s.auditAsyncMu.Unlock()
-	go s.drainAuditAsync()
+	s.auditAsyncLoop.Go(s.drainAuditAsync)
 }
 
 // drainAuditAsync runs in a dedicated goroutine. It appends what waits in
@@ -533,6 +533,7 @@ func (s *Server) stopAuditAsyncDrain() {
 		}
 	}
 	s.auditAsyncCloser.Wait()
+	s.auditAsyncLoop.Wait()
 }
 
 // marshalAndCapDetails redacts secret-shaped values and marshals details.

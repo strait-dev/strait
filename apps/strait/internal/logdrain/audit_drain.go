@@ -17,12 +17,14 @@ import (
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/circuitbreaker"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
+	"github.com/sourcegraph/conc"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/telemetry"
 )
 
 // siemBufferBatches is how many batches the event buffer holds.
@@ -109,7 +111,10 @@ type AuditSIEMDrain struct {
 	flushInterval     time.Duration
 
 	// Runtime state (populated by Start).
-	ch          chan domain.AuditEvent
+	ch chan domain.AuditEvent
+	// loop holds the run goroutine, and done closes just before it returns, so
+	// Stop can wait for it with a limit.
+	loop        conc.WaitGroup
 	done        chan struct{}
 	shutdownCh  chan struct{}
 	startOnce   sync.Once
@@ -398,7 +403,7 @@ func (d *AuditSIEMDrain) Start(ctx context.Context) {
 		runCtx, cancel := context.WithCancel(ctx)
 		d.parentCtx = runCtx
 		d.cancelRun = cancel
-		go d.run(runCtx)
+		d.loop.Go(func() { d.run(runCtx) })
 	})
 }
 
@@ -455,6 +460,7 @@ func (d *AuditSIEMDrain) Stop(ctx context.Context) {
 	defer timer.Stop()
 	select {
 	case <-d.done:
+		d.loop.Wait()
 		return
 	case <-ctx.Done():
 		d.logger.Warn("audit SIEM drain stop budget ended before the drain finished", "error", ctx.Err())
@@ -470,6 +476,7 @@ func (d *AuditSIEMDrain) Stop(ctx context.Context) {
 	defer grace.Stop()
 	select {
 	case <-d.done:
+		d.loop.Wait()
 	case <-grace.C:
 	}
 	d.drainRemainingToSubDLQ() //nolint:contextcheck // runs on shutdown, after ctx is cancelled
@@ -632,10 +639,7 @@ func (d *AuditSIEMDrain) run(ctx context.Context) {
 			parent = context.Background()
 		}
 		flushCtx, cancel := context.WithTimeout(parent, 30*time.Second)
-		if err := d.ForwardBatch(flushCtx, batch); err != nil {
-			d.logger.Warn("audit SIEM batch forward failed",
-				"count", len(batch), "error", err)
-		}
+		d.forwardRecovered(flushCtx, batch)
 		cancel()
 		batch = batch[:0]
 	}
@@ -698,6 +702,28 @@ func (d *AuditSIEMDrain) run(ctx context.Context) {
 				}
 			}
 		}
+	}
+}
+
+// forwardRecovered forwards one batch of the run loop. A panic ends that batch
+// and not the loop: its events go to the sub-DLQ, as those of any other batch
+// the endpoint did not take.
+func (d *AuditSIEMDrain) forwardRecovered(ctx context.Context, batch []domain.AuditEvent) {
+	panicked := telemetry.RunRecovered("audit SIEM drain", func() {
+		if err := d.ForwardBatch(ctx, batch); err != nil {
+			d.logger.Warn("audit SIEM batch forward failed",
+				"count", len(batch), "error", err)
+		}
+	})
+	if !panicked {
+		return
+	}
+	for i := range batch {
+		d.subDLQ.add(batch[i], forwardPanicReason)
+	}
+	if d.failedCount != nil {
+		d.failedCount.Add(context.WithoutCancel(ctx), int64(len(batch)),
+			metric.WithAttributes(attribute.String("reason", forwardPanicReason)))
 	}
 }
 
@@ -794,7 +820,10 @@ func (d *AuditSIEMDrain) recordFailure(ctx context.Context, events []domain.Audi
 		"error", err)
 }
 
-// classifyForwardError maps a ForwardBatch error into one of the four
+// forwardPanicReason is the reason of events whose forward panicked.
+const forwardPanicReason = "panic"
+
+// classifyForwardError maps a ForwardBatch error into one of its four
 // metrics reasons: network_error, siem_4xx, siem_5xx_exhausted, circuit_open.
 func classifyForwardError(err error) string {
 	if err == nil {

@@ -499,7 +499,7 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		recordAuthTokenAge(r.Context(), fieldAPIKey, apiKey.CreatedAt)
 
 		touchCtx := store.PlatformContext(context.WithoutCancel(r.Context()), store.PlatformCredential)
-		s.bgPool.Submit(func() {
+		s.runInBackground("api key last use", func() {
 			ctx, cancel := context.WithTimeout(touchCtx, 2*time.Second)
 			defer cancel()
 			if err := s.apiKeyStore().TouchAPIKeyLastUsed(ctx, apiKey.ID); err != nil {

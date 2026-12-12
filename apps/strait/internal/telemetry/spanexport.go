@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sourcegraph/conc"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -74,7 +75,7 @@ type BoundedSpanProcessor struct {
 	errorsTotal  atomic.Int64
 	pendingLog   atomic.Int64
 
-	wg       sync.WaitGroup
+	wg       conc.WaitGroup
 	stop     chan struct{}
 	stopOnce sync.Once
 	// finalErr is the loop's last export, made when stop closed. Shutdown reads
@@ -107,8 +108,7 @@ func NewBoundedSpanProcessor(exporter sdktrace.SpanExporter, queueSize int, mete
 			metric.WithDescription("Failed trace export attempts"),
 		)
 	}
-	p.wg.Add(1)
-	go p.loop()
+	p.wg.Go(p.loop)
 	return p
 }
 
@@ -159,7 +159,7 @@ func (p *BoundedSpanProcessor) ForceFlush(ctx context.Context) error {
 	if len(batch) == 0 {
 		return nil
 	}
-	return p.exporter.ExportSpans(ctx, batch)
+	return p.send(ctx, batch)
 }
 
 // Shutdown stops the loop, flushes within the context deadline (or a fixed
@@ -192,7 +192,6 @@ func (p *BoundedSpanProcessor) recordDrop(n int64) {
 }
 
 func (p *BoundedSpanProcessor) loop() {
-	defer p.wg.Done()
 	ticker := time.NewTicker(spanExportInterval)
 	defer ticker.Stop()
 	logTicker := time.NewTicker(spanDropLogInterval)
@@ -239,13 +238,27 @@ func (p *BoundedSpanProcessor) export(batch []sdktrace.ReadOnlySpan) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), spanExportTimeout)
 	defer cancel()
-	err := p.exporter.ExportSpans(ctx, batch)
+	err := p.send(ctx, batch)
 	if err != nil {
 		p.recordDrop(int64(len(batch)))
 		p.errorsTotal.Add(1)
 		if p.exportErrs != nil {
 			p.exportErrs.Add(context.Background(), 1)
 		}
+	}
+	return err
+}
+
+// errSpanExportPanicked is the failure of an export whose exporter panicked. The
+// panic value stays in the log.
+var errSpanExportPanicked = errors.New("span exporter panicked")
+
+// send hands the batch to the exporter. An exporter that panics has failed to
+// export that batch, like one that returns an error, so the spans are counted as
+// dropped and the loop goes on to the next batch.
+func (p *BoundedSpanProcessor) send(ctx context.Context, batch []sdktrace.ReadOnlySpan) (err error) {
+	if RunRecovered("span exporter", func() { err = p.exporter.ExportSpans(ctx, batch) }) {
+		return errSpanExportPanicked
 	}
 	return err
 }

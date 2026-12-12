@@ -295,6 +295,9 @@ type Server struct {
 	// auditAsyncCloser closes the queue once they are done.
 	auditAsyncSenders sync.WaitGroup
 	auditAsyncCloser  conc.WaitGroup
+	// auditAsyncLoop holds the committer's goroutine. auditAsyncDone closes first,
+	// so a shutdown can wait for it with a limit.
+	auditAsyncLoop conc.WaitGroup
 	// auditAsyncWaiters maps a queued event to the channel closed once it is
 	// written, for the emitters that wait under backpressure.
 	auditAsyncWaiters sync.Map
@@ -586,6 +589,13 @@ func (s *Server) Close() {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.router.ServeHTTP(w, r)
+}
+
+// runInBackground runs fn on the background pool, off the request path. The pool
+// puts a task's panic in the Task it returns, which nobody reads here, so the
+// panic is logged before it gets there.
+func (s *Server) runInBackground(task string, fn func()) {
+	s.bgPool.Submit(func() { telemetry.RunRecovered(task, fn) })
 }
 
 func (s *Server) initCaches(deps ServerDeps) {

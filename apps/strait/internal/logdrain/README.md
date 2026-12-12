@@ -98,7 +98,8 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
   `domain.LogLevels`; each also matches its aliases (`domain.LogLevelSpellings`). A filter stored
   before that check may hold another name, which matches only entries spelled the same; the worker
   logs such a drain once.
-- The audit SIEM drain buffers in memory and shares nothing with the cursor.
+- The audit SIEM drain buffers in memory and shares nothing with the cursor. A batch whose send
+  panics is logged and dead-lettered with the reason `panic`, and the drain goes on.
 
 ## Testing
 

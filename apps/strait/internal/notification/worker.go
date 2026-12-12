@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sourcegraph/conc"
 	concpool "github.com/sourcegraph/conc/pool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -19,6 +20,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 const (
@@ -44,8 +46,8 @@ type Worker struct {
 	// grace is how long a send in flight outlives the shutdown; zero means
 	// shutdownGrace.
 	grace time.Duration
-	// exited is closed when the polling loop has returned. It is nil until Start.
-	exited    chan struct{}
+	// loop holds the polling loop from Start until it returns.
+	loop      conc.WaitGroup
 	cancelRun context.CancelFunc
 }
 
@@ -119,10 +121,9 @@ func (w *Worker) WithDeliveriesCounter(c metric.Int64Counter) *Worker {
 // Start begins the polling loop owned by this worker. The loop exits when the
 // parent context is canceled or Stop is called.
 func (w *Worker) Start(ctx context.Context) {
-	w.exited = make(chan struct{})
 	runCtx, cancel := context.WithCancel(ctx)
 	w.cancelRun = cancel
-	go w.run(runCtx)
+	w.loop.Go(func() { w.run(runCtx) })
 }
 
 // Stop signals the polling loop to exit and waits for it, and for the sends it
@@ -134,14 +135,10 @@ func (w *Worker) Stop() {
 			w.cancelRun()
 		}
 	})
-	if w.exited != nil {
-		<-w.exited
-	}
+	w.loop.Wait()
 }
 
 func (w *Worker) run(ctx context.Context) {
-	defer close(w.exited)
-
 	// A send in flight outlives ctx by the grace period: a result that cannot be
 	// recorded because the shutdown ended the context would send it twice.
 	sendCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
@@ -175,12 +172,7 @@ func (w *Worker) run(ctx context.Context) {
 // goes on, because a recovered panic that ended the loop would leave every
 // notification unsent until the next restart.
 func (w *Worker) processSafely(ctx, sendCtx context.Context) {
-	defer func() {
-		if r := recover(); r != nil {
-			slog.Error("notification worker panic recovered", "panic", r)
-		}
-	}()
-	w.processWith(ctx, sendCtx)
+	telemetry.RunRecovered("notification worker", func() { w.processWith(ctx, sendCtx) })
 }
 
 // process claims and sends until nothing is waiting.
