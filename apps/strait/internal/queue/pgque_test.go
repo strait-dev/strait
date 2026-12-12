@@ -72,7 +72,7 @@ func TestPgQueFinishBatchReservationReopensAfterAckFailure(t *testing.T) {
 	}
 	batch := state.activeBatch
 
-	err := q.finishBatchReservation(ctx, state, batch, nil)
+	err := q.finishBatchReservation(ctx, state, batch, pgQueLeftovers{})
 	require.Error(t, err)
 	require.ErrorIs(
 		t, err, ackErr)
@@ -88,7 +88,7 @@ func TestPgQueFinishBatchReservationReopensAfterAckFailure(t *testing.T) {
 	require.False(t, closing)
 	require.NoError(t, q.finishBatchReservation(ctx, state,
 		batch,
-		nil))
+		pgQueLeftovers{}))
 
 	state.mu.Lock()
 	activeBatch = state.activeBatch
@@ -107,19 +107,21 @@ func TestPgQueFinishBatchReservationHandlesNilAndUndrainedBatches(t *testing.T) 
 		},
 	}, nil, PgQueConfig{})
 
-	require.NoError(t, q.finishBatchReservation(context.Background(), &pgQueRouteState{}, nil, nil))
+	require.NoError(t, q.finishBatchReservation(context.Background(), &pgQueRouteState{}, nil, pgQueLeftovers{}))
 
 	batch := &pgQueActiveBatch{
 		BatchID:  10,
 		InFlight: 2,
 	}
 	state := &pgQueRouteState{activeBatch: batch}
-	require.NoError(t, q.finishBatchReservation(context.Background(), state, batch, []pgQueCandidate{
-		{Message: pgQueMessage{ID: 1}},
+	require.NoError(t, q.finishBatchReservation(context.Background(), state, batch, pgQueLeftovers{
+		Ready:  []pgQueCandidate{{Message: pgQueMessage{ID: 1}}},
+		Passed: []pgQueCandidate{{Message: pgQueMessage{ID: 2}}},
 	}))
 	require.False(t, batch.Closing)
 	require.Equal(t, 1, batch.InFlight)
-	require.Equal(t, []pgQueMessage{{ID: 1}}, batch.Messages)
+	require.Equal(t, []int64{1}, messageIDs(batch.Ready))
+	require.Equal(t, []int64{2}, messageIDs(batch.Passed))
 	require.Same(t, batch, state.activeBatch)
 }
 
@@ -131,13 +133,13 @@ func TestPgQueBatchLifecycleIgnoresInactiveBatch(t *testing.T) {
 	inactive := &pgQueActiveBatch{BatchID: 2, Closing: true}
 	state := &pgQueRouteState{activeBatch: active}
 
-	require.False(t, q.closeBatchIfDrained(state, inactive, []pgQueCandidate{{Message: pgQueMessage{ID: 9}}}))
+	require.False(t, q.closeBatchIfDrained(state, inactive, pgQueLeftovers{Ready: []pgQueCandidate{{Message: pgQueMessage{ID: 9}}}}))
 	q.reopenBatchAfterAckFailure(state, inactive)
 	q.clearAckedBatch(state, inactive)
 
 	require.Same(t, active, state.activeBatch)
 	require.True(t, active.Closing)
-	require.Empty(t, inactive.Messages)
+	require.Empty(t, inactive.Ready)
 }
 
 func TestPgQueMaintainRunsRotationPhases(t *testing.T) {
@@ -689,13 +691,10 @@ func TestPgQueDequeueFromRouteInvalidBatchAcksAndReturnsEmpty(t *testing.T) {
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{TickInterval: time.Hour, ForcedTickGap: time.Nanosecond})
 	state := q.routeState("route-invalid")
 	state.configured.Store(true)
-	state.activeBatch = &pgQueActiveBatch{
-		BatchID: 7,
-		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 7, Payload: "not-json"},
-			{ID: 2, BatchID: 7, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{}))},
-		},
-	}
+	state.activeBatch = newPgQueActiveBatch(7, []pgQueMessage{
+		{ID: 1, BatchID: 7, Payload: "not-json"},
+		{ID: 2, BatchID: 7, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{}))},
+	})
 
 	runs, err := q.dequeueFromRoute(context.Background(), 1, "route-invalid", pgQueClaimFilter{})
 	require.NoError(t, err)
@@ -747,21 +746,18 @@ func TestPgQueDequeueFromRouteNacksUnclaimableCandidates(t *testing.T) {
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{TickInterval: time.Hour, ForcedTickGap: time.Nanosecond})
 	state := q.routeState("route-unclaimable")
 	state.configured.Store(true)
-	state.activeBatch = &pgQueActiveBatch{
-		BatchID: 8,
-		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 8, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
-			{ID: 2, BatchID: 8, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-2", Generation: 1}))},
-		},
-	}
+	state.activeBatch = newPgQueActiveBatch(8, []pgQueMessage{
+		{ID: 1, BatchID: 8, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
+		{ID: 2, BatchID: 8, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-2", Generation: 1}))},
+	})
 
-	runs, err := q.dequeueFromRoute(context.Background(), 1, "route-unclaimable", pgQueClaimFilter{})
+	runs, err := q.dequeueFromRoute(context.Background(), 2, "route-unclaimable", pgQueClaimFilter{})
 	require.NoError(t, err)
 	require.Empty(t, runs)
 	require.True(t, acked)
 	require.Equal(t, []pgQueNackCall{{batchID: 8, msgIDs: []int64{1, 2}, reason: "not claimable"}}, nacked,
 		"one statement returns every event of the batch")
-	require.Equal(t, 1, db.batches, "one claim covers the batch")
+	require.Equal(t, 1, db.batches, "one claim covers the slice")
 }
 
 func TestPgQueDequeueFromRouteReturnsClaimErrorAfterReturningCandidates(t *testing.T) {
@@ -789,12 +785,9 @@ func TestPgQueDequeueFromRouteReturnsClaimErrorAfterReturningCandidates(t *testi
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 	state := q.routeState("route-claim-error")
 	state.configured.Store(true)
-	batch := &pgQueActiveBatch{
-		BatchID: 9,
-		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 9, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
-		},
-	}
+	batch := newPgQueActiveBatch(9, []pgQueMessage{
+		{ID: 1, BatchID: 9, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
+	})
 	state.activeBatch = batch
 
 	runs, err := q.dequeueFromRoute(context.Background(), 1, "route-claim-error", pgQueClaimFilter{})
@@ -802,8 +795,7 @@ func TestPgQueDequeueFromRouteReturnsClaimErrorAfterReturningCandidates(t *testi
 	require.Nil(t, runs)
 	require.False(t, acked)
 	require.Same(t, batch, state.activeBatch)
-	require.Len(t, state.activeBatch.Messages, 1)
-	require.EqualValues(t, 1, state.activeBatch.Messages[0].ID)
+	require.Equal(t, []int64{1}, messageIDs(state.activeBatch.Ready))
 }
 
 func TestPgQueDequeueFromRouteReturnsFinishError(t *testing.T) {
@@ -832,12 +824,9 @@ func TestPgQueDequeueFromRouteReturnsFinishError(t *testing.T) {
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 	state := q.routeState("route-finish-error")
 	state.configured.Store(true)
-	state.activeBatch = &pgQueActiveBatch{
-		BatchID: 10,
-		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 10, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
-		},
-	}
+	state.activeBatch = newPgQueActiveBatch(10, []pgQueMessage{
+		{ID: 1, BatchID: 10, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
+	})
 
 	runs, err := q.dequeueFromRoute(context.Background(), 1, "route-finish-error", pgQueClaimFilter{})
 	require.ErrorIs(t, err, wantErr)
@@ -867,13 +856,10 @@ func TestPgQueDequeueFromRouteReturnsClaimedRunsWhenCandidatesRemain(t *testing.
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 	state := q.routeState("route-unclaimed-return")
 	state.configured.Store(true)
-	batch := &pgQueActiveBatch{
-		BatchID: 11,
-		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 11, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
-			{ID: 2, BatchID: 11, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-2", Generation: 1}))},
-		},
-	}
+	batch := newPgQueActiveBatch(11, []pgQueMessage{
+		{ID: 1, BatchID: 11, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
+		{ID: 2, BatchID: 11, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-2", Generation: 1}))},
+	})
 	state.activeBatch = batch
 
 	runs, err := q.dequeueFromRoute(context.Background(), 2, "route-unclaimed-return", pgQueClaimFilter{})
@@ -881,8 +867,9 @@ func TestPgQueDequeueFromRouteReturnsClaimedRunsWhenCandidatesRemain(t *testing.
 	require.Len(t, runs, 1)
 	require.Equal(t, "run-1", runs[0].ID)
 	require.Same(t, batch, state.activeBatch)
-	require.Len(t, state.activeBatch.Messages, 1)
-	require.EqualValues(t, 2, state.activeBatch.Messages[0].ID)
+	require.Empty(t, state.activeBatch.Ready)
+	require.Equal(t, []int64{2}, messageIDs(state.activeBatch.Passed),
+		"an event the claim could not use stays in the batch behind the others")
 }
 
 func TestPgQueDequeueFromRouteReturnsPartialClaimWhenFillStops(t *testing.T) {
@@ -912,13 +899,11 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenFillStops(t *testing.T) {
 	}
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 	state := q.routeState("route-partial-fill")
+	state.unreadTicks = true
 	state.configured.Store(true)
-	state.activeBatch = &pgQueActiveBatch{
-		BatchID: 12,
-		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 12, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
-		},
-	}
+	state.activeBatch = newPgQueActiveBatch(12, []pgQueMessage{
+		{ID: 1, BatchID: 12, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
+	})
 
 	runs, err := q.dequeueFromRoute(context.Background(), 2, "route-partial-fill", pgQueClaimFilter{})
 	require.NoError(t, err)
@@ -974,13 +959,11 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenEmptyBatchFinishFails(t *te
 	// A receive window of one keeps the claim from ending the dequeue as a batch smaller than it.
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{ReceiveWindow: 1})
 	state := q.routeState("route-partial-empty-finish")
+	state.unreadTicks = true
 	state.configured.Store(true)
-	state.activeBatch = &pgQueActiveBatch{
-		BatchID: 12,
-		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 12, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
-		},
-	}
+	state.activeBatch = newPgQueActiveBatch(12, []pgQueMessage{
+		{ID: 1, BatchID: 12, Payload: string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: "run-1", Generation: 1}))},
+	})
 
 	runs, err := q.dequeueFromRoute(context.Background(), 2, "route-partial-empty-finish", pgQueClaimFilter{})
 	require.NoError(t, err)
@@ -1254,7 +1237,7 @@ func (r *noRows) RawValues() [][]byte { return nil }
 
 func (r *noRows) Conn() *pgx.Conn { return nil }
 
-func TestPgQueActiveBatchLockedReturnsSentinelForEmptyReceive(t *testing.T) {
+func TestPgQueReceiveNextBatchReturnsSentinelForEmptyReceive(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db := &mockDBTX{
@@ -1264,13 +1247,13 @@ func TestPgQueActiveBatchLockedReturnsSentinelForEmptyReceive(t *testing.T) {
 	}
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
-	batch, err := q.activeBatchLocked(ctx, &pgQueRouteState{}, "stq_empty")
+	batch, err := q.receiveNextBatch(ctx, &pgQueRouteState{}, "stq_empty")
 	require.ErrorIs(
 		t, err, errPgQueNoMessages)
 	require.Nil(t, batch)
 }
 
-func TestPgQueActiveBatchLockedBoundsEmptyLagCatchUp(t *testing.T) {
+func TestPgQueReceiveNextBatchBoundsEmptyLagCatchUp(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	var receiveCalls int
@@ -1292,7 +1275,7 @@ func TestPgQueActiveBatchLockedBoundsEmptyLagCatchUp(t *testing.T) {
 	}
 	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
 
-	batch, err := q.activeBatchLocked(ctx, &pgQueRouteState{}, "stq_empty_lag")
+	batch, err := q.receiveNextBatch(ctx, &pgQueRouteState{}, "stq_empty_lag")
 	require.ErrorIs(t, err, errPgQueNoMessages)
 	require.Nil(t, batch)
 	require.Equal(t, pgQueMaxCatchUpBatches, receiveCalls)
@@ -1301,7 +1284,7 @@ func TestPgQueActiveBatchLockedBoundsEmptyLagCatchUp(t *testing.T) {
 }
 
 //nolint:paralleltest,tparallel // the subtests share one fixture and run in order
-func TestPgQueActiveBatchLockedReturnsExistingActiveBatch(t *testing.T) {
+func TestPgQueReceiveBatchKeepsAnActiveBatch(t *testing.T) {
 	t.Parallel()
 
 	q := NewPgQueQueue(&mockDBTX{
@@ -1317,7 +1300,7 @@ func TestPgQueActiveBatchLockedReturnsExistingActiveBatch(t *testing.T) {
 	}{
 		{
 			name:  "messages",
-			batch: &pgQueActiveBatch{Messages: []pgQueMessage{{ID: 1}}},
+			batch: &pgQueActiveBatch{Ready: []pgQueCandidate{{Message: pgQueMessage{ID: 1}}}},
 		},
 		{
 			name:  "in flight",
@@ -1331,17 +1314,16 @@ func TestPgQueActiveBatchLockedReturnsExistingActiveBatch(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			state := &pgQueRouteState{activeBatch: tt.batch}
+			state := newPgQueRouteState("stq_active")
+			state.activeBatch = tt.batch
 
-			got, err := q.activeBatchLocked(context.Background(), state, "stq_active")
-			require.NoError(t, err)
-			require.Same(t, tt.batch, got)
+			require.NoError(t, q.receiveBatch(context.Background(), state, "stq_active", pgQueSliceRequest{}))
 			require.Same(t, tt.batch, state.activeBatch)
 		})
 	}
 }
 
-func TestPgQueActiveBatchLockedPropagatesReceiveAndLagErrors(t *testing.T) {
+func TestPgQueReceiveNextBatchPropagatesReceiveAndLagErrors(t *testing.T) {
 	t.Parallel()
 
 	t.Run("receive error", func(t *testing.T) {
@@ -1354,7 +1336,7 @@ func TestPgQueActiveBatchLockedPropagatesReceiveAndLagErrors(t *testing.T) {
 			},
 		}, nil, PgQueConfig{})
 
-		batch, err := q.activeBatchLocked(context.Background(), &pgQueRouteState{}, "stq_receive_error")
+		batch, err := q.receiveNextBatch(context.Background(), &pgQueRouteState{}, "stq_receive_error")
 		require.ErrorContains(t, err, "pgque receive")
 		require.ErrorIs(t, err, wantErr)
 		require.Nil(t, batch)
@@ -1375,14 +1357,14 @@ func TestPgQueActiveBatchLockedPropagatesReceiveAndLagErrors(t *testing.T) {
 			},
 		}, nil, PgQueConfig{})
 
-		batch, err := q.activeBatchLocked(context.Background(), &pgQueRouteState{}, "stq_lag_error")
+		batch, err := q.receiveNextBatch(context.Background(), &pgQueRouteState{}, "stq_lag_error")
 		require.ErrorContains(t, err, "pgque consumer lag")
 		require.ErrorIs(t, err, wantErr)
 		require.Nil(t, batch)
 	})
 }
 
-func TestPgQueActiveBatchLockedStoresReceivedBatch(t *testing.T) {
+func TestPgQueReceiveBatchStoresReceivedBatch(t *testing.T) {
 	t.Parallel()
 
 	q := NewPgQueQueue(&mockDBTX{
@@ -1401,15 +1383,13 @@ func TestPgQueActiveBatchLockedStoresReceivedBatch(t *testing.T) {
 			}}
 		},
 	}, nil, PgQueConfig{})
-	state := &pgQueRouteState{}
+	state := newPgQueRouteState("stq_ready")
 
-	batch, err := q.activeBatchLocked(context.Background(), state, "stq_ready")
-	require.NoError(t, err)
+	require.NoError(t, q.receiveBatch(context.Background(), state, "stq_ready", pgQueSliceRequest{}))
+	batch := state.activeBatch
 	require.NotNil(t, batch)
-	require.Same(t, batch, state.activeBatch)
 	require.EqualValues(t, 7, batch.BatchID)
-	require.Len(t, batch.Messages, 2)
-	require.EqualValues(t, 11, batch.Messages[0].ID)
+	require.Equal(t, []int64{11, 12}, batch.Invalid)
 }
 
 func TestPgQueReserveFromActiveBatchReturnsClosingAndDrainedBatches(t *testing.T) {
@@ -1418,13 +1398,13 @@ func TestPgQueReserveFromActiveBatchReturnsClosingAndDrainedBatches(t *testing.T
 	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 
 	closingState := &pgQueRouteState{activeBatch: &pgQueActiveBatch{Closing: true}}
-	reservation, err := q.reserveFromActiveBatch(context.Background(), closingState, "stq_closing")
+	reservation, err := q.reserveFromActiveBatch(context.Background(), closingState, "stq_closing", pgQueSliceRequest{Size: 1})
 	require.NoError(t, err)
 	require.Nil(t, reservation.Batch)
 
 	drainedBatch := &pgQueActiveBatch{}
 	drainedState := &pgQueRouteState{activeBatch: drainedBatch}
-	reservation, err = q.reserveFromActiveBatch(context.Background(), drainedState, "stq_drained")
+	reservation, err = q.reserveFromActiveBatch(context.Background(), drainedState, "stq_drained", pgQueSliceRequest{Size: 1})
 	require.NoError(t, err)
 	require.Same(t, drainedBatch, reservation.Batch)
 	require.Empty(t, reservation.Candidates)
@@ -1451,7 +1431,7 @@ func TestPgQueReserveFromActiveBatchHandlesReceiveMissAndErrors(t *testing.T) {
 			},
 		}, nil, PgQueConfig{})
 
-		reservation, err := q.reserveFromActiveBatch(context.Background(), &pgQueRouteState{}, "stq_empty")
+		reservation, err := q.reserveFromActiveBatch(context.Background(), newPgQueRouteState("stq_empty"), "stq_empty", pgQueSliceRequest{Size: 1})
 		require.NoError(t, err)
 		require.Nil(t, reservation.Batch)
 	})
@@ -1466,32 +1446,29 @@ func TestPgQueReserveFromActiveBatchHandlesReceiveMissAndErrors(t *testing.T) {
 			},
 		}, nil, PgQueConfig{})
 
-		reservation, err := q.reserveFromActiveBatch(context.Background(), &pgQueRouteState{}, "stq_error")
+		reservation, err := q.reserveFromActiveBatch(context.Background(), newPgQueRouteState("stq_error"), "stq_error", pgQueSliceRequest{Size: 1})
 		require.ErrorIs(t, err, wantErr)
 		require.Nil(t, reservation.Batch)
 	})
 }
 
-func TestPgQueReserveFromActiveBatchHandsOverEveryEventOfTheBatch(t *testing.T) {
+func TestPgQueReserveFromActiveBatchHandsOverASmallBatchWhole(t *testing.T) {
 	t.Parallel()
 
 	event := func(runID string) string {
 		return string(marshalPgQueReadyEvent(pgQueReadyEvent{RunID: runID, Generation: 1, Priority: 1}))
 	}
-	batch := &pgQueActiveBatch{
-		BatchID: 50,
-		Messages: []pgQueMessage{
-			{ID: 1, BatchID: 50, Payload: "not json"},
-			{ID: 2, BatchID: 50, Payload: event("run-a")},
-			{ID: 3, BatchID: 50, Payload: event("run-b")},
-			{ID: 4, BatchID: 50, Payload: event("")},
-			{ID: 5, BatchID: 50, Payload: event("run-c")},
-		},
-	}
+	batch := newPgQueActiveBatch(50, []pgQueMessage{
+		{ID: 1, BatchID: 50, Payload: "not json"},
+		{ID: 2, BatchID: 50, Payload: event("run-a")},
+		{ID: 3, BatchID: 50, Payload: event("run-b")},
+		{ID: 4, BatchID: 50, Payload: event("")},
+		{ID: 5, BatchID: 50, Payload: event("run-c")},
+	})
 	q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
 	state := &pgQueRouteState{activeBatch: batch}
 
-	reservation, err := q.reserveFromActiveBatch(context.Background(), state, "stq_ready")
+	reservation, err := q.reserveFromActiveBatch(context.Background(), state, "stq_ready", pgQueSliceRequest{Size: 3})
 
 	require.NoError(t, err)
 	require.Same(t, batch, reservation.Batch)
@@ -1503,7 +1480,9 @@ func TestPgQueReserveFromActiveBatchHandsOverEveryEventOfTheBatch(t *testing.T) 
 	})
 	require.Len(t, reservation.Candidates, 3)
 	require.Equal(t, 1, batch.InFlight)
-	require.Empty(t, batch.Messages)
+	require.Empty(t, batch.Ready)
+	require.Empty(t, batch.Invalid)
+	require.False(t, reservation.More)
 }
 
 func TestMarshalPgQueReadyEventEscapesFields(t *testing.T) {
@@ -4478,7 +4457,7 @@ func TestPgQueActiveBatchReadsConsumerLagOncePerInterval(t *testing.T) {
 
 	for range 3 {
 		state.activeBatch = nil
-		batch, err := q.activeBatchLocked(context.Background(), state, "queue-lag")
+		batch, err := q.receiveNextBatch(context.Background(), state, "queue-lag")
 		require.NoError(t, err)
 		require.Equal(t, int64(9), batch.BatchID)
 	}
@@ -4486,7 +4465,7 @@ func TestPgQueActiveBatchReadsConsumerLagOncePerInterval(t *testing.T) {
 
 	state.lastLagProbe = time.Now().Add(-2 * pgQueLagProbeInterval)
 	state.activeBatch = nil
-	_, err := q.activeBatchLocked(context.Background(), state, "queue-lag")
+	_, err := q.receiveNextBatch(context.Background(), state, "queue-lag")
 	require.NoError(t, err)
 	require.Equal(t, 2, lagReads, "a batch after the interval reads the lag again")
 }

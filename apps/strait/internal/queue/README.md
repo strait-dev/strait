@@ -80,7 +80,8 @@ circuit and health tables. The `pgque` schema is the vendored SQL installed by m
    (the vendored PgQue baseline, `000001`): nothing listens on `pgque_<queue>`, and a notification wakes every
    listening backend of the database. A claim also forces a tick so that what committed is
    visible: at most one per `ForcedTickGap` (10 ms) for a route, and a claim that comes sooner waits out
-   the rest of the gap instead of skipping the tick.
+   the rest of the gap instead of skipping the tick. It forces none when ticks are still unread, when
+   another claim's tick began after it did, or when it already holds runs.
 3. **Wake and poll gap.** A claim pays the same fixed statements for one run as for a hundred, so the
    executor polls on a wake at most once per `QUEUE_WAKE_POLL_GAP` (40 ms; the first wake after a quiet
    spell polls at once), and the wakes between polls become one poll. The gap doubles up to
@@ -88,7 +89,11 @@ circuit and health tables. The `pgque` schema is the vendored SQL installed by m
    defaults to the base, so by default it does not grow. A poll claims at most the pool's free slots, so a
    wide ceiling lets a backlog feed itself when the gap exceeds slots over the arrival rate. The loop is
    in `internal/worker` (`nextWakePollGap`).
-4. **Claim.** A consumer reads the whole batch and claims from it in one round trip: the claim moves a
+4. **Claim.** PgQue gives a consumer one batch at a time, so the claims of a process share it
+   (`pgque_batch.go`): each takes a slice of as many events as it has room for, several run at once, and
+   no event is in two slices. When the batch has more events than a claim asked for, one query puts them
+   in claim order by the runs' current priority, then age; the order is read again after 5 s. A slice is
+   claimed in one round trip, which costs what the slice holds and not the batch: the claim moves a
    run to `running` only while it is queued at the generation its event names. It also says whether any
    cost budget covers the run's project or organization (`JobRun.NoCostBudget`), so budget admission
    reads nothing for a run that has none.
@@ -97,10 +102,12 @@ circuit and health tables. The `pgque` schema is the vendored SQL installed by m
    move, because each CTE costs the statement its table's setup and triggers even when it writes nothing.
 5. **Park.** When a run of a limited, paused or disabled job stays queued, a second round trip parks the
    runs the job has no room for, and their events are done with. A claim that leaves no such run skips it.
-6. **Acknowledge or return.** When a batch yields at least one claim, the events of the other runs still
-   queued stay for the next call. When it yields none they are all returned for redelivery after
-   `NackDelay` (1 s). A batch with nothing left is acknowledged after the claim and any parking committed.
-   A claim that took every event of a batch smaller than `ReceiveWindow` (100) returns at once.
+6. **Acknowledge or return.** When a slice yields at least one claim, the events of the other runs still
+   queued go back to the batch for another claim. When it yields none they are all returned for redelivery
+   after `NackDelay` (1 s). When its claim fails, its events go back to their place in the order. The batch
+   is acknowledged when no event is left and no slice is out, so after every claim and parking committed,
+   in whatever order they end. A claim that finds only slices others hold waits up to 100 ms for them,
+   because its own event may be in the next batch; one that already holds runs returns at once.
 
 ### Admission leases
 
@@ -188,6 +195,9 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
   deadlock back. Advisory locks of limited jobs are taken in a statement before the claim, so the claim
   counts slots committed by whoever held the lock.
 - **`queue_release_parked` repeats the claim's rules** for whether a run can start. Change both.
+- **No database call or wait holds a route's `mu`.** It guards the hand-out of slices in memory. One
+  claim at a time receives (`receiving`, a channel a canceled claim can leave) or reads the claim order
+  (`ordering`), and the others go on with what the batch has.
 - **Return events with `pgque.nack_many`**, never `pgque.nack`: it reads the whole batch twice per event.
 - **Receive with `queue_receive`**, never `pgque.receive`. Every process receives under one consumer name,
   and PgQue's own locking raises `does not see tick <NULL>` when another process moves the cursor meanwhile

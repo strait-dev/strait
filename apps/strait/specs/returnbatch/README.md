@@ -36,11 +36,11 @@ Each of these must fail:
 
 | Action | Code |
 |---|---|
-| `Read` | `PgQueQueue.reserveFromActiveBatch` (`internal/queue/pgque_dequeue.go`): an unfinished batch is read again; events of runs that moved on are stale. |
+| `Read` | `PgQueQueue.reserveFromActiveBatch` (`internal/queue/pgque_batch.go`): an unfinished batch is read again; events of runs that moved on are stale. Claims of one process take disjoint slices of the batch, so several `Read`s of it are out at once. |
 | `ClaimOne`, `ClaimNone` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): the claim transaction. |
 | `Park`, `ParkFails` | `PgQueQueue.parkBlocked`: a second transaction, sent only when a run of a limited or stopped job stayed queued, that takes the job's claim lock and park lock and parks into `run_parked`; or that transaction failing, which is logged and counted. |
 | `Return`, `ReturnFails` | `PgQueQueue.nackReserved`: `pgque.nack_many` (migration `000001_extensions_pgque`), or that statement failing, which is logged. |
-| `Ack` | `PgQueQueue.finishBatchReservation`: `finish_batch`, after the claim and the park committed and the return. |
+| `Ack` | `PgQueQueue.finishBatchReservation`: `finish_batch`, after the claim and the park of every slice committed and the return. |
 | `Redeliver` | `PgQueQueue.redeliverDelayedEvents` (`internal/queue/pgque_runtime.go`): `maint_retry_events`. |
 | `Finish` | any move out of `running`, with the trigger on `run_slots` calling `queue_release_parked` (migration `000025_parked_runs`) in the same transaction. |
 | `RaiseLimit`, `Resume` | a job update that raises or removes a limit, resumes or enables: the trigger on `jobs` calling `queue_release_parked`. |

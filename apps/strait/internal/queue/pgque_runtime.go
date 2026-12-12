@@ -35,7 +35,7 @@ func (q *PgQueQueue) routeState(routeKey string) *pgQueRouteState {
 	defer q.routeMu.Unlock()
 	state := q.routeStates[routeKey]
 	if state == nil {
-		state = &pgQueRouteState{queueName: pgQueQueueName(routeKey), setup: make(chan struct{}, 1)}
+		state = newPgQueRouteState(pgQueQueueName(routeKey))
 		q.routeStates[routeKey] = state
 	}
 	return state
@@ -190,7 +190,7 @@ func (q *PgQueQueue) ensureRoute(ctx context.Context, db store.DBTX, routeKey, q
 // on a route, so a claim that comes sooner than the gap still finds the events it was woken for
 // visible, instead of skipping the tick: the wake that started it is spent, and a claim that found
 // nothing would leave the event to the next poll. It reports false when ctx ended first. The
-// caller holds state.mu.
+// caller holds state.receiving and not state.mu: claims of an active batch go on meanwhile.
 func (q *PgQueQueue) waitForcedTickGap(ctx context.Context, state *pgQueRouteState) bool {
 	if state.lastForceTick.IsZero() {
 		return true
@@ -210,13 +210,14 @@ func (q *PgQueQueue) waitForcedTickGap(ctx context.Context, state *pgQueRouteSta
 }
 
 // maybeForceTick makes the events committed so far visible to receive, at most once per
-// ForcedTickGap for a route. The caller holds state.mu.
+// ForcedTickGap for a route. The caller holds state.receiving.
 func (q *PgQueQueue) maybeForceTick(ctx context.Context, state *pgQueRouteState, queueName string) {
 	if !q.waitForcedTickGap(ctx, state) {
 		return
 	}
+	began := time.Now()
 	if err := q.forceTickQueue(ctx, queueName); err == nil {
-		state.lastForceTick = time.Now()
+		state.tickBegan, state.lastForceTick = began, time.Now()
 	}
 }
 

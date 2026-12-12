@@ -112,16 +112,30 @@ type PgQueQueue struct {
 }
 
 type pgQueRouteState struct {
+	// mu guards activeBatch and what it points to.
 	mu sync.Mutex
 	// setup holds one value while a caller sets the route up. It is a channel
 	// so that a wait for it can be given up.
-	setup         chan struct{}
-	queueName     string
-	configured    atomic.Bool
+	setup       chan struct{}
+	queueName   string
+	configured  atomic.Bool
+	activeBatch *pgQueActiveBatch
+
+	// receiving holds one value while a caller receives the next batch, through its wait
+	// for a tick. It guards the fields below and is taken before mu. It is a channel so
+	// that a wait for it can be given up.
+	receiving chan struct{}
+	// tickBegan and lastForceTick are the start and the end of the last forced tick.
+	tickBegan     time.Time
 	lastForceTick time.Time
 	// lastLagProbe is when the consumer lag was last read for the metric after a batch with events.
 	lastLagProbe time.Time
-	activeBatch  *pgQueActiveBatch
+	// unreadTicks says ticks may be waiting behind the last batch received.
+	unreadTicks bool
+}
+
+func newPgQueRouteState(queueName string) *pgQueRouteState {
+	return &pgQueRouteState{queueName: queueName, setup: make(chan struct{}, 1), receiving: make(chan struct{}, 1)}
 }
 
 type pgQueRouteCacheEntry struct {

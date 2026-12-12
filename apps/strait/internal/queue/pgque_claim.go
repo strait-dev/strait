@@ -16,7 +16,14 @@ import (
 type pgQueCandidate struct {
 	Message pgQueMessage
 	Event   pgQueReadyEvent
+	// The run's priority, age and project, read when its batch is put in claim order.
+	priority  int
+	createdAt int64 // Unix microseconds
+	projectID string
 }
+
+// ordered reports whether the event has a place in the claim order of its batch.
+func (c *pgQueCandidate) ordered() bool { return c.createdAt != 0 }
 
 type pgQueClaimFilter struct {
 	ProjectID     string

@@ -33,9 +33,9 @@ everystate -workers auto -config specs/claim/ClaimBrokenSlotLease.cfg specs/clai
 
 | Action | Code |
 |---|---|
-| `Receive` | `PgQueQueue.reserveFromActiveBatch` (`internal/queue/pgque_dequeue.go`): a PgQue batch is redelivered until it is finished. |
+| `Receive` | `PgQueQueue.reserveFromActiveBatch` (`internal/queue/pgque_batch.go`): a PgQue batch is redelivered until it is finished. |
 | `ClaimRun` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): the advisory lock of a limited job, then one `UPDATE runs ... WHERE state = 'queued' AND ready_generation = ...` that counts `run_slots` and also writes the attempt and the slot. A run over the limit is nacked. |
-| `Ack` | `PgQueQueue.finishBatchReservation` (`internal/queue/pgque_dequeue.go`): `finish_batch` in its own transaction, after the claim committed. |
+| `Ack` | `PgQueQueue.finishBatchReservation` (`internal/queue/pgque_batch.go`): `finish_batch` in its own transaction, after the claim of every slice committed. |
 | `Heartbeat` | `Queries.UpdateHeartbeat` and `BatchUpdateHeartbeat` (`internal/store/run_moves.go`): `SET heartbeat_at = now()` on the open attempt of the caller's claim. |
 | `Complete`, `Fail` | the holder's completion writes (`internal/worker`, `Queries.UpdateRunStatus`): `WHERE state = 'running' AND ready_generation = <claim generation>`. The same statement deletes the slot. |
 | `PauseResume` | workflow pause and resume: running to paused to queued with a new generation. |
