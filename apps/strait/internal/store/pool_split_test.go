@@ -163,4 +163,26 @@ func TestNewClassPoolConfig(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "mine", got.ConnConfig.RuntimeParams["application_name"])
 	})
+	t.Run("DB-102 only the dispatch pool plans without table scans, and not behind a pooler", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			class     store.PoolClass
+			pgBouncer bool
+			want      string
+		}{
+			{class: store.PoolDispatch, want: "off"},
+			{class: store.PoolDispatch, pgBouncer: true},
+			{class: store.PoolAPI},
+			{class: store.PoolBackground},
+			{class: store.PoolShared},
+		} {
+			cfg := splitConfig("all", 50)
+			cfg.DBPgBouncerMode = tc.pgBouncer
+			got, err := store.NewClassPoolConfig(cfg, store.PoolSpec{Class: tc.class, MaxConns: 3})
+			require.NoError(t, err)
+			for _, name := range []string{"enable_seqscan", "enable_hashjoin", "enable_mergejoin"} {
+				assert.Equal(t, tc.want, got.ConnConfig.RuntimeParams[name], "%s on %s, pooler %t", name, tc.class, tc.pgBouncer)
+			}
+		}
+	})
 }

@@ -397,7 +397,7 @@ func (q *PgQueQueue) readBatchOrder(ctx context.Context, events []pgQueCandidate
 	rows, err := q.db.Query(ctx, `
 		SELECT input.ord, r.priority, r.created_at, r.project_id::text
 		FROM unnest($1::uuid[]) WITH ORDINALITY AS input(id, ord)
-		JOIN runs r ON r.id = input.id AND r.state = 'queued'`, runIDs)
+		JOIN runs r ON r.id = input.id AND (r.state = 'queued') IS TRUE`, runIDs)
 	if err != nil {
 		return pgQueBatchOrder{}, fmt.Errorf("pgque batch order: %w", err)
 	}

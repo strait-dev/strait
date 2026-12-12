@@ -24,6 +24,9 @@ import (
 // choice: a parent may hold thousands of waits, and the child's own is found by its key), so a
 // statement that calls the function has locked its parents' counters. A statement that ends no
 // awaited child locks as it did before.
+//
+// The test of the wait is also what leaves out a run with no parent. Saying it of the run as well
+// lets the planner read every child there is through idx_runs_parent to find the few named.
 
 // runChildEndCounters returns the CTEs that take the counters. picked selects the ids of the runs
 // the statement moves, as id, without locking them. A statement that writes names
@@ -36,11 +39,11 @@ func runChildEndCounters(picked string) string {
 awaited AS (
 	SELECT DISTINCT c.parent_run_id AS id
 	FROM runs c
-	WHERE c.id IN (SELECT id FROM end_picked) AND c.parent_run_id IS NOT NULL
+	WHERE c.id IN (SELECT id FROM end_picked)
 	  AND c.state IN ` + runUnfinishedStates + `
 	  AND EXISTS (
 		SELECT 1 FROM event_triggers t
-		WHERE t.job_run_id IS NOT DISTINCT FROM c.parent_run_id AND t.status = 'waiting'
+		WHERE t.job_run_id IS NOT NULL AND t.job_run_id IS NOT DISTINCT FROM c.parent_run_id AND t.status = 'waiting'
 		  AND t.event_key = '` + domain.SpawnAwaitEventKeyPrefix + `' || c.id::text)
 ),
 awaited_counters AS (

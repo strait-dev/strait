@@ -89,6 +89,11 @@ const pgQueLockLimitedJobsSQL = `
 // order, so two processes handed the same batch wait for each other instead of
 // deadlocking, and the second finds the run running, takes nothing and goes on with the
 // next slice.
+//
+// The state is a check on the run the id finds, and IS TRUE keeps it one. Written as a plain
+// condition it lets the planner read every unfinished run through idx_runs_live instead of looking
+// the ids up, which is as cheap while few are unfinished. Postgres keeps the plan of a prepared
+// statement, so a claim planned on an idle database read the whole backlog each time there was one.
 var pgQueClaimSQL = `
 WITH input AS (
 	SELECT * FROM unnest($1::uuid[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
@@ -99,7 +104,7 @@ eligible AS (
 	       COALESCE(j.max_concurrency, 0) AS job_limit,
 	       COALESCE(j.max_concurrency_per_key, 0) AS key_limit
 	FROM input i
-	JOIN runs r ON r.id = i.id AND r.ready_generation = i.generation AND r.state = 'queued'
+	JOIN runs r ON r.id = i.id AND r.ready_generation = i.generation AND (r.state = 'queued') IS TRUE
 	JOIN jobs j ON j.id = r.definition_id
 	WHERE j.enabled AND NOT j.paused
 	  AND (r.next_retry_at IS NULL OR r.next_retry_at <= now())
@@ -152,7 +157,7 @@ locked AS (
 	SELECT r.id
 	FROM runs r
 	JOIN picked p ON p.id = r.id
-	WHERE r.state = 'queued' AND r.ready_generation = p.ready_generation
+	WHERE (r.state = 'queued') IS TRUE AND r.ready_generation = p.ready_generation
 	ORDER BY r.id
 	FOR UPDATE OF r
 ),
@@ -160,7 +165,7 @@ moved AS (
 	UPDATE runs r SET
 		state = 'running', started_at = now(), finished_at = NULL, next_retry_at = NULL
 	FROM locked l
-	WHERE r.id = l.id AND r.state = 'queued'
+	WHERE r.id = l.id AND (r.state = 'queued') IS TRUE
 	RETURNING old.state AS from_state, r.*
 )` + store.RunClaimEffects("$9::interval") + `,
 run_unparked AS (DELETE FROM run_parked p USING moved m WHERE p.run_id = m.id)
@@ -231,7 +236,7 @@ const pgQueStillQueuedSQL = `
 	       OR COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0
 	FROM runs r
 	JOIN jobs j ON j.id = r.definition_id
-	WHERE r.id = ANY($1::uuid[]) AND r.state = 'queued'
+	WHERE r.id = ANY($1::uuid[]) AND (r.state = 'queued') IS TRUE
 	  AND NOT EXISTS (
 	      SELECT 1 FROM run_parked p
 	      WHERE p.run_id = r.id AND p.ready_generation = r.ready_generation AND p.released_at IS NULL

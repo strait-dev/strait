@@ -197,6 +197,10 @@ created by Strait v1 is refused.
 - A pool full of transactions that each wait for a second connection stalls; transactions use one connection
   and leader passes use the lock pool (`specs/lock-sessions`). Waiting for work of another caller that needs a
   connection stalls the same way: ask `HoldsConnection` first, as `cache.LoadOnce` does.
+- Postgres keeps the plan a connection made while the tables were nearly empty until they are analyzed
+  again. The dispatch pool therefore plans without sequential scans, hash joins and merge joins, and its
+  statements look a run up by id with any other condition on it written as `(...) IS TRUE`, which no index
+  can answer. A pool behind a transaction pooler gets the second protection only.
 - A transaction aborted by a serialisation failure or deadlock is retried by `RunInTx` with backoff, and
   returned as `ErrTxConflict` when it gives up.
 - A batch statement that fails leaves moves committed or not as a unit of the statement; callers repeat it.

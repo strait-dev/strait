@@ -153,6 +153,13 @@ func splitConns(total int32, shares []poolShare) []int32 {
 // NewPoolConfig with the pool's size, an application name that tells the pools
 // apart in pg_stat_activity, and the platform scope for a class that spans
 // projects.
+//
+// The dispatch pool plans without sequential scans, and without the joins that read a whole table
+// or index to find the rows of a short list. Each of its statements names the runs it works on, and
+// such a plan is the cheaper one only while the tables are a few pages long. Postgres keeps the
+// plan of a prepared statement until the table is analyzed again, so a connection that planned on a
+// nearly empty table went on reading all of it for every claim and completion while it grew. Behind
+// a transaction pooler a session setting cannot be sent.
 func NewClassPoolConfig(cfg *config.Config, spec PoolSpec) (*pgxpool.Config, error) {
 	sized := *cfg
 	sized.DBMaxConns, sized.DBMinConns = spec.MaxConns, spec.MinConns
@@ -169,6 +176,11 @@ func NewClassPoolConfig(cfg *config.Config, spec PoolSpec) (*pgxpool.Config, err
 	}
 	if spec.Class.SpansProjects() && cfg.DatabasePlatformURL == "" {
 		params[platformSetting] = "on"
+	}
+	if spec.Class == PoolDispatch && !sized.DBPgBouncerMode {
+		for _, name := range []string{"enable_seqscan", "enable_hashjoin", "enable_mergejoin"} {
+			params[name] = "off"
+		}
 	}
 	return poolConfig, nil
 }

@@ -43,10 +43,13 @@ func callMark(via CallVia, claim int64) string {
 	return string(via) + ":" + strconv.FormatInt(claim, 10)
 }
 
+// The project is a check on the run the id finds. IS TRUE keeps the planner from reading the
+// project's runs through an index on project_id instead, which costs the same as the primary key
+// while the table is small and stays in the prepared statement's plan as it grows.
 const recordCallSentSQL = `
 UPDATE run_attempts a SET target = COALESCE(a.target, $3::text)
 FROM runs r
-WHERE r.id = $2::uuid AND r.project_id = $1::uuid AND r.state <> 'canceled'
+WHERE r.id = $2::uuid AND (r.project_id = $1::uuid) IS TRUE AND r.state <> 'canceled'
   AND a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL`
 
 // RecordCallSent records on the open attempt of a run that a call of this claim is about to go
@@ -92,7 +95,7 @@ func (q *Queries) WithdrawCall(ctx context.Context, scope ProjectScope, runID st
 	_, err = q.db.Exec(ctx, `
 		UPDATE run_attempts a SET target = NULL
 		FROM runs r
-		WHERE r.id = $2::uuid AND r.project_id = $1::uuid
+		WHERE r.id = $2::uuid AND (r.project_id = $1::uuid) IS TRUE
 		  AND a.run_id = r.id AND a.attempt_number = r.attempt AND a.target = $3::text`,
 		projectID, runID, callMark(via, claim))
 	if err != nil {

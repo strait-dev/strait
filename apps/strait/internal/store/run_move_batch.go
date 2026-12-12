@@ -261,12 +261,19 @@ const (
 	// The moves arrive as one JSON array, so that a statement carries two parameters whatever it
 	// holds: encoding a parameter per column cost more than the statement did. A column a move
 	// leaves out is NULL.
+	//
+	// Every ord is in the range the WHERE names, which is there for the planner alone. It takes a
+	// JSON array for 100 rows whatever it holds, and for 100 runs it reads all of a small table
+	// instead of looking each run up. Postgres keeps the plan of a prepared statement until the
+	// table is analyzed again, so a plan made on a new database went on reading every run while the
+	// table grew. A range over an unknown column is taken for one row.
 	runBatchInput = `input AS (
 	SELECT * FROM jsonb_to_recordset($1::jsonb) AS i(
 		ord int, run_id uuid, from_state text, to_state text, claim bigint, check_silence boolean,
 		last_beat timestamptz, mask int, attempt int, result jsonb, error text, failure_reason text,
 		started_at timestamptz, finished_at timestamptz, next_retry_in double precision, dispatch_trace jsonb,
 		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text)
+	WHERE i.ord BETWEEN 0 AND 2147483647
 )`
 
 	runBatchCandidates = `SELECT r.id, i.* FROM runs r
