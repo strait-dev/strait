@@ -12,11 +12,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"math/big"
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/sourcegraph/conc"
+	"github.com/sourcegraph/conc/panics"
 )
 
 const (
@@ -29,9 +33,15 @@ const (
 	// jwksRetryInterval spaces fetches, so a stream of unknown key ids cannot
 	// become a stream of requests to the issuer.
 	jwksRetryInterval = 10 * time.Second
-	jwksFetchTimeout  = 5 * time.Second
-	jwksMaxBody       = 1 << 20
-	jwksMinRSABits    = 2048
+	// Between these ages a request that uses the keys has them fetched again
+	// while it goes on, so a busy server does not wait at jwksMaxAge. The last
+	// such fetch starts a retry interval before jwksMaxAge: one that fails must
+	// not put off the fetch that is due then.
+	jwksRefreshFrom  = jwksMaxAge - time.Minute
+	jwksRefreshUntil = jwksMaxAge - jwksRetryInterval
+	jwksFetchTimeout = 5 * time.Second
+	jwksMaxBody      = 1 << 20
+	jwksMinRSABits   = 2048
 )
 
 // KeySet is the signing keys an issuer publishes as a JWK set, fetched over
@@ -41,13 +51,23 @@ type KeySet struct {
 	client *http.Client
 	now    func() time.Time
 
-	// refresh admits one fetch at a time and guards tried.
-	refresh sync.Mutex
-	tried   time.Time
+	// fetches owns the goroutine of the running fetch.
+	fetches conc.WaitGroup
 
 	mu      sync.RWMutex
 	keys    map[string]crypto.PublicKey
 	fetched time.Time
+	// tried is when the last fetch started, and running is that fetch until it
+	// ends.
+	tried   time.Time
+	running *keyFetch
+}
+
+// keyFetch is one fetch of the key set.
+type keyFetch struct {
+	done chan struct{}
+	// err is set before done is closed.
+	err error
 }
 
 // NewKeySet reads the key set at url with client. A nil now is the wall clock.
@@ -58,26 +78,34 @@ func NewKeySet(url string, client *http.Client, now func() time.Time) *KeySet {
 	return &KeySet{url: url, client: client, now: now}
 }
 
+// Close waits for a running fetch, which takes at most jwksFetchTimeout. Key
+// must not be called after it.
+func (k *KeySet) Close() {
+	k.fetches.Wait()
+}
+
 // Key returns the key with this id. An id the issuer does not publish is
-// ErrTokenInvalid, and keys that cannot be fetched are ErrUnavailable.
+// ErrTokenInvalid. Keys that cannot be fetched, or not before ctx ends, are
+// ErrUnavailable.
 func (k *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) {
 	if key, ok, age := k.cached(kid); ok && age < jwksMaxAge {
+		if age >= jwksRefreshFrom && age < jwksRefreshUntil {
+			k.fetch(ctx)
+		}
 		return key, nil
 	}
 
-	k.refresh.Lock()
-	defer k.refresh.Unlock()
-
-	key, ok, age := k.cached(kid)
-	if ok && age < jwksMaxAge {
-		return key, nil
-	}
 	var fetchErr error
-	if now := k.now(); now.Sub(k.tried) >= jwksRetryInterval {
-		k.tried = now
-		fetchErr = k.load(ctx)
-		key, ok, age = k.cached(kid)
+	if fetch := k.fetch(ctx); fetch != nil {
+		select {
+		case <-fetch.done:
+			fetchErr = fetch.err
+		case <-ctx.Done():
+			return nil, denyCause(ErrUnavailable, "signing keys are unavailable", ctx.Err())
+		}
 	}
+	// Read again in any case: a fetch may have ended since the first read.
+	key, ok, age := k.cached(kid)
 	switch {
 	case age >= jwksMaxStale:
 		return nil, denyCause(ErrUnavailable, "signing keys are unavailable", fetchErr)
@@ -86,6 +114,40 @@ func (k *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) 
 	default:
 		return key, nil
 	}
+}
+
+// fetch returns the running fetch, or starts one. It is nil when the last one
+// started less than jwksRetryInterval ago.
+func (k *KeySet) fetch(ctx context.Context) *keyFetch {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.running != nil {
+		return k.running
+	}
+	now := k.now()
+	if now.Sub(k.tried) < jwksRetryInterval {
+		return nil
+	}
+	fetch := &keyFetch{done: make(chan struct{})}
+	k.tried, k.running = now, fetch
+	k.fetches.Go(func() { k.runFetch(ctx, fetch) })
+	return fetch
+}
+
+// runFetch loads the keys and wakes the requests that wait for them, also when
+// the load panics: the goroutine serves every request, so it has no caller to
+// hand a panic to.
+func (k *KeySet) runFetch(ctx context.Context, fetch *keyFetch) {
+	if recovered := panics.Try(func() { fetch.err = k.load(ctx) }); recovered != nil {
+		slog.ErrorContext(ctx, "fetch of the signing keys panicked", "panic", recovered.Value, "stack", string(recovered.Stack))
+		fetch.err = fmt.Errorf("fetch key set: panic: %v", recovered.Value)
+	} else if fetch.err != nil {
+		slog.WarnContext(ctx, "signing keys not fetched", "error", fetch.err)
+	}
+	k.mu.Lock()
+	k.running = nil
+	k.mu.Unlock()
+	close(fetch.done)
 }
 
 // cached returns a held key and how old the key set is. A set that was never
@@ -112,8 +174,8 @@ type jsonWebKey struct {
 }
 
 func (k *KeySet) load(ctx context.Context) error {
-	// The keys serve every caller, so one request going away must not fail the
-	// fetch for the others.
+	// The keys serve every caller, so the request that started the fetch going
+	// away must not fail it for the others.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jwksFetchTimeout)
 	defer cancel()
 
