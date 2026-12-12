@@ -115,6 +115,15 @@ that (`noteCostSettled`) and `recordTerminalRunCost` skips the run. Otherwise th
 (`runCostTimeout`), tracked by `costRecordWG` so shutdown waits for it. A process killed in between leaves the
 debt, and `usage.RunCostRecorder.SweepOwed` records it. The semantics are in [usage](../usage/README.md).
 
+### Work after a run ends
+
+The cost record and the workflow callback of a finished run each go to an `afterRunWork`: at most
+`afterRunLimit` (4) of each run at once, so a burst of finished runs cannot take every connection of the
+dispatch pool from the claims, the heartbeats and the completions. The rest wait in a queue with no bound:
+adding to it never blocks and never drops, also for a callback that ends another run. A panic in one is
+logged with its stack and the others still run. The bounds of 30 s start when the work starts, not when it
+is queued.
+
 ### Heartbeat, drain and shutdown
 
 A claimed run beats every `HEARTBEAT_INTERVAL` (5 s) in one batch write. A run whose beats stop for

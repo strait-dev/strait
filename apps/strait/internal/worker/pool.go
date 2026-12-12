@@ -123,7 +123,9 @@ func (p *Pool) DroppedTasks() uint64 {
 	return p.inner.DroppedTasks()
 }
 
-// poolStopGrace is how long a forced stop waits for the tasks it canceled.
+// poolStopGrace is how long a shutdown whose context ended waits for the tasks
+// still in the pool before it returns without them. Stop cancels none of them:
+// it refuses new tasks, and the pool goes on to run everything it has queued.
 const poolStopGrace = 500 * time.Millisecond
 
 // Shutdown waits for all in-flight work to complete. If ctx is canceled

@@ -80,7 +80,7 @@ func (e *Executor) notifyWorkflowCallback(ctx context.Context, run *domain.JobRu
 	// cancels ctx. Without this a SIGTERM leaves the step running with a
 	// finished job run until the reaper repairs it.
 	cbCtx := context.WithoutCancel(ctx)
-	e.callbackWG.Go(func() {
+	e.callbackWG.Go("workflow callback", func() {
 		cbCtx, cancel := context.WithTimeout(cbCtx, workflowCallbackTimeout)
 		defer cancel()
 		if err := e.workflowCallback.OnJobRunTerminal(cbCtx, run); err != nil {

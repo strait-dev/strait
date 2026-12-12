@@ -78,8 +78,8 @@ type Executor struct {
 	version                      string
 	runAdmission                 RunAdmission
 	runCostRecorder              RunCostRecorder
-	costRecordWG                 conc.WaitGroup // tracks in-flight run cost records
-	costSettled                  sync.Map       // run id to struct{}: the move that finished the run wrote its cost
+	costRecordWG                 afterRunWork // the run cost records queued and in flight
+	costSettled                  sync.Map     // run id to struct{}: the move that finished the run wrote its cost
 	deadLetterCap                *deadletter.Cap
 	secretDecryptor              SecretDecryptor
 	stop                         chan struct{}
@@ -87,7 +87,7 @@ type Executor struct {
 	stopOnce                     sync.Once
 	pollWG                       sync.WaitGroup
 	bgWG                         conc.WaitGroup
-	callbackWG                   conc.WaitGroup
+	callbackWG                   afterRunWork // the workflow callbacks queued and in flight
 	pollInFlight                 atomic.Int64
 	runStarted                   atomic.Bool
 	drain                        *drainController
