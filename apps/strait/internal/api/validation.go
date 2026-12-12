@@ -51,24 +51,3 @@ func validateRunCreationJobID(jobID string) error {
 	}
 	return nil
 }
-
-const maxIDLength = 64
-
-func validateIDFormat(id string) error {
-	if id == "" {
-		return errors.New("id must not be empty")
-	}
-	if len(id) > maxIDLength {
-		return fmt.Errorf("id too long (max %d characters)", maxIDLength)
-	}
-	if strings.Contains(id, "/") {
-		return errors.New("id must not contain '/'")
-	}
-	if strings.Contains(id, "..") {
-		return errors.New("id must not contain '..'")
-	}
-	if strings.ContainsRune(id, '\x00') {
-		return errors.New("id must not contain null bytes")
-	}
-	return nil
-}

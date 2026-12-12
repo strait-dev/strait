@@ -33,7 +33,7 @@ const load = (job: Answer, runs: Answer) => {
   const loader = Route.options.loader as (args: unknown) => Promise<unknown>;
   const done = loader({
     context: { session: {}, queryClient: { ensureQueryData } },
-    params: { id: "garbage" },
+    params: { id: "0190c7b2-0000-7000-8000-00000000dead" },
   });
   return { done, ensureQueryData };
 };

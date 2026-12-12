@@ -391,10 +391,8 @@ func secSweepSkip(route string) bool {
 
 // secSweepEmptyOK lists routes that answer 200 to a foreign or unknown path
 // value on purpose, with an empty body: the path value is a key inside the
-// caller's own project, or the route documents an empty list for a group the
-// caller does not own. The sweep still requires a clean body for them.
+// caller's own project. The sweep still requires a clean body for them.
 var secSweepEmptyOK = map[string]string{
-	"GET /v1/job-groups/{groupID}/jobs":    "documented: a foreign or deleted group lists as empty",
 	"POST /v1/events/prefix/{prefix}/send": "the prefix is matched inside the caller's own project",
 }
 

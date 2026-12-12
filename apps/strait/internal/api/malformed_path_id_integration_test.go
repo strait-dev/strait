@@ -18,17 +18,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 )
 
-// TestRoutesAnswerAMalformedPathIDWith404 walks the route table, streams and the SDK plane
+// TestRoutesAnswerAMalformedPathIDWith400 walks the route table, streams and the SDK plane
 // included, and calls every route once per uuid path parameter, with that parameter set to text
 // that is no UUID and every other parameter to an absent but well-formed id. The answer is the
-// route's own 404 "not found", sent before the handler runs: never a 500, never a 400, and a body
+// same 400 on every route, sent before the handler runs: never a 500, never a 404, and a body
 // that carries nothing of a statement or a driver. The SDK plane answers 403 instead, because a
 // run token is compared with the run id of the path before anything else reads it. A route added
 // later is in the table, so it is covered without a change here.
-func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
+func TestRoutesAnswerAMalformedPathIDWith400(t *testing.T) {
 	ctx := context.Background()
 	api := newAppRoleAPI(t)
 
@@ -49,7 +50,7 @@ func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 	}
 	runToken := generateRunToken(t, absent)
 
-	leaks := []string{"failed to get", "failed to list", "invalid input syntax", "invalid byte sequence", "SQLSTATE", "pgx", "uuid:", "SELECT ", "strait_app", "invalid id: ids are UUIDs"}
+	leaks := []string{"failed to get", "failed to list", "invalid input syntax", "invalid byte sequence", "SQLSTATE", "pgx", "uuid:", "SELECT ", "strait_app"}
 	// The variants cover text of every shape a client can put in a path segment.
 	variants := []struct{ name, segment string }{
 		{"a word", "not-a-real-schedule"},
@@ -64,11 +65,14 @@ func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 		{"a quote", "%27%20OR%20%271%27%3D%271"},
 		{"a UUID with one brace", "%7B" + absent},
 		{"a UUID short of one digit", absent[:len(absent)-1]},
+		{"a UUID with one digit more", absent + "0"},
+		{"a path traversal", "..%2F..%2Fetc%2Fpasswd"},
+		{"another kind of id", "run_01jx0000000000000000000000"},
 		{"a long run", strings.Repeat("a", 4096)},
 	}
 
 	for _, v := range variants {
-		t.Run("REST-209 a path id of "+v.name+" is 404 before the handler runs", func(t *testing.T) {
+		t.Run("REST-461 a path id of "+v.name+" is 400 before the handler runs", func(t *testing.T) {
 			for _, r := range routes {
 				params := regexp.MustCompile(`\{(\w+)\}`).FindAllStringSubmatch(r.pattern, -1)
 				for _, bad := range params {
@@ -91,7 +95,7 @@ func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 						body = `{}`
 					}
 					label := r.method + " " + r.pattern + " with " + bad[1]
-					status, message := http.StatusNotFound, "not found"
+					status, message := http.StatusBadRequest, store.MalformedIDMessage
 					var rec *httptest.ResponseRecorder
 					if strings.HasPrefix(r.pattern, "/sdk/") {
 						status, message = http.StatusForbidden, "token does not match run ID"
@@ -133,7 +137,7 @@ func TestRoutesAnswerAMalformedPathIDWith404(t *testing.T) {
 				Error struct{ Message string }
 			}
 			_ = json.Unmarshal(rec.Body.Bytes(), &answer)
-			assert.NotEqual(t, "not found", answer.Error.Message, "%s %s is answered by its handler, not refused as an id", method, path)
+			assert.NotEqual(t, store.MalformedIDMessage, answer.Error.Message, "%s %s is answered by its handler, not refused as an id", method, path)
 			assert.NotEqual(t, http.StatusInternalServerError, rec.Code, "%s %s: %s", method, path, rec.Body.String())
 		}
 	})

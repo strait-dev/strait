@@ -30,7 +30,7 @@ curl -X POST http://localhost:8080/v1/jobs \
   }'
 ```
 
-Then trigger it with the `id` from that response. The trigger path does not take the slug: a slug there answers `404`.
+Then trigger it with the `id` from that response. The trigger path does not take the slug: a slug there answers `400`.
 
 ```bash
 curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \

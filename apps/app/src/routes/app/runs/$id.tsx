@@ -78,6 +78,7 @@ export const Route = createFileRoute("/app/runs/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
     await loadEntityOrNotFound(
+      params.id,
       () => context.queryClient.ensureQueryData(runQueryOptions(params.id)),
       () => context.queryClient.prefetchQuery(runEventsQueryOptions(params.id))
     );

@@ -62,45 +62,6 @@ func regressionNestedPayload(depth int) json.RawMessage {
 	return json.RawMessage(inner)
 }
 
-// TestRegression_IDFormatValidation verifies validateIDFormat rejects path
-// traversal, null bytes, and overly long identifiers.
-func TestRegression_IDFormatValidation(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name    string
-		id      string
-		wantErr bool
-		errSub  string
-	}{
-		{"empty", "", true, "must not be empty"},
-		{"path traversal dot-dot", "foo..bar", true, "must not contain '..'"},
-		{"path traversal slash", "foo/bar", true, "must not contain '/'"},
-		{"null byte", "id\x00injected", true, "null bytes"},
-		{"over 64 chars", strings.Repeat("a", 65), true, "too long"},
-		{"exactly 64 chars", strings.Repeat("a", 64), false, ""},
-		{"valid id", "job-abc-123", false, ""},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			err := validateIDFormat(tc.id)
-			if tc.wantErr {
-				require.Error(t, err)
-				require.Contains(t, err.
-					Error(), tc.
-					errSub,
-				)
-			} else if err != nil {
-				require.Failf(t, "test failure",
-
-					"validateIDFormat(%q) = %v, want nil", tc.id, err)
-			}
-		})
-	}
-}
-
 // TestRegression_CronExpressionLength verifies that extremely long cron
 // expressions do not cause the parser to hang. The robfig/cron parser should
 // return an error quickly.
@@ -222,9 +183,9 @@ func TestRegression_RequestBodySizeLimit(t *testing.T) {
 	// Verify default body limit.
 }
 
-// FuzzRegression_AllValidators is a meta-fuzz test that exercises validateTags,
-// validatePayloadSize, and validateIDFormat with the same fuzzed input to
-// ensure none of them panic on arbitrary data.
+// FuzzRegression_AllValidators is a meta-fuzz test that exercises validateTags
+// and validatePayloadSize with the same fuzzed input to ensure neither of them
+// panics on arbitrary data.
 func FuzzRegression_AllValidators(f *testing.F) {
 	f.Add("valid-id")
 	f.Add("")
@@ -234,9 +195,6 @@ func FuzzRegression_AllValidators(f *testing.F) {
 	f.Add("key/with/slashes")
 
 	f.Fuzz(func(_ *testing.T, input string) {
-		// validateIDFormat must never panic.
-		_ = validateIDFormat(input)
-
 		// validatePayloadSize must never panic.
 		_ = validatePayloadSize(json.RawMessage(input))
 

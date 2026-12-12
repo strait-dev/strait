@@ -113,6 +113,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 // names the path parameters.
 func registerStreamDoc[I any](api huma.API, op huma.Operation) {
 	op.Method = http.MethodGet
+	op.Errors = errorsOfPath(op.Path, op.Errors)
 	op.Security = []map[string][]string{{securitySchemeBearer: {}}}
 	huma.Register(api, op, func(_ context.Context, _ *I) (*struct{}, error) {
 		return nil, nil //nolint:nilnil // doc-only stub

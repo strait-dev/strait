@@ -1486,7 +1486,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Description: "Removes a subscription from an event source.",
 		Tags:        []string{tagEventSources},
 		Security:    bearerSecurity,
-		Errors:      []int{401, 404, 500},
+		Errors:      []int{400, 401, 404, 500},
 	}, func(_ context.Context, _ *struct {
 		SourceID string `path:"sourceID" doc:"Event source ID" example:"src_01HX8BQNP4"`
 		SubID    string `path:"subID" doc:"Event subscription ID" example:"sub_01HX8BQNP4"`

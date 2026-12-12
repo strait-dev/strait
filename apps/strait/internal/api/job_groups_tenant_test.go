@@ -115,11 +115,8 @@ func TestHandleListJobsByGroup_CrossProjectBlocked(t *testing.T) {
 	req := authedProjectRequest(http.MethodGet, "/v1/job-groups/grp_exists/jobs", "", "proj-mine")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	// Cross-project list returns 200 with empty results (not 404) because
-	// the group may have been deleted and the endpoint gracefully degrades.
+	require.Equal(t, http.StatusNotFound, w.Code)
+	require.Empty(t, ms.ListJobsByGroupCalls())
 }
 
 func TestHandlePauseAllJobsByGroup_CrossProjectBlocked(t *testing.T) {

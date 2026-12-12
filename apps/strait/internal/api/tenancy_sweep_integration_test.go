@@ -383,11 +383,7 @@ func TestAnotherProjectsObjectIsRefused(t *testing.T) {
 		}
 		for _, caller := range callers {
 			answer := s.send(caller, c.method, c.path, body)
-			// The plan route answers a workflow it cannot read, another project's or
-			// a missing one, with a server error. The golden file pins that too.
-			if c.pattern != "/v1/workflows/{workflowID}/plan" {
-				assert.NotEqual(t, http.StatusInternalServerError, answer.status, "%s as %s: %s", c.label, caller, answer.message)
-			}
+			assert.NotEqual(t, http.StatusInternalServerError, answer.status, "%s as %s: %s", c.label, caller, answer.message)
 			lines = append(lines, fmt.Sprintf("%s | %s | %s", c.label, caller, answer))
 		}
 	}

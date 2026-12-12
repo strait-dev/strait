@@ -81,7 +81,7 @@ import type { AppRouteContext } from "@/routes/app/layout";
 export const Route = createFileRoute("/app/webhooks/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await loadEntityOrNotFound(() =>
+    await loadEntityOrNotFound(params.id, () =>
       context.queryClient.ensureQueryData(webhookQueryOptions(params.id))
     );
     return { session };

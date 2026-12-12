@@ -820,15 +820,9 @@ func (s *Server) handleWorkflowPlan(ctx context.Context, input *WorkflowPlanInpu
 	workflowID := input.WorkflowID
 	req := input.Body
 
-	wf, err := s.tenantWorkflow(ctx, workflowID)
+	wf, err := s.ownedWorkflow(ctx, workflowID)
 	if err != nil {
-		return nil, internalError("failed to get workflow", err)
-	}
-	if wf == nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 
 	scope, err := requestProjectScope(wf.ProjectID)

@@ -27,6 +27,9 @@ func TestAnalyticsRoutesWithoutABackend_REST372(t *testing.T) {
 		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
 			return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
 		},
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
+		},
 	}, &mockQueue{}, nil)
 
 	query := url.Values{

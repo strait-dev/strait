@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -549,6 +551,23 @@ const (
 
 var bearerSecurity = []map[string][]string{{securitySchemeBearer: {}}}
 
+var pathParam = regexp.MustCompile(`\{(\w+)\}`)
+
+// errorsOfPath is the statuses an operation declares, with the 400 that
+// requireUUIDPath answers on every path that takes a UUID. The SDK plane compares
+// the run of a token first and answers 403.
+func errorsOfPath(path string, declared []int) []int {
+	if strings.HasPrefix(path, "/sdk/") || slices.Contains(declared, http.StatusBadRequest) {
+		return declared
+	}
+	for _, param := range pathParam.FindAllStringSubmatch(path, -1) {
+		if !isTextPathParam(path, param[1]) {
+			return append([]int{http.StatusBadRequest}, declared...)
+		}
+	}
+	return declared
+}
+
 // RegisterTypedOp registers a Huma doc-only operation using the real handler's
 // Input/Output types. This eliminates the need for separate stub types in
 // huma_operations.go -- the OpenAPI spec is generated directly from the types
@@ -562,7 +581,7 @@ func RegisterTypedOp[I any, O any](api huma.API, meta OpMeta, _ func(context.Con
 		Description: meta.Description,
 		Tags:        meta.Tags,
 		Security:    meta.Security,
-		Errors:      meta.Errors,
+		Errors:      errorsOfPath(meta.Path, meta.Errors),
 	}, func(_ context.Context, _ *I) (*O, error) {
 		return nil, nil //nolint:nilnil // doc-only stub for OpenAPI generation
 	})

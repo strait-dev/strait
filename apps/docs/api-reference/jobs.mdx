@@ -29,7 +29,7 @@ Expected result: a job object with `id`, `slug`, and `project_id`.
 
 ## Trigger a Job
 
-The path takes the job `id`; a slug answers `404`. Look an id up by slug with `GET /v1/jobs?slug=`:
+The path takes the job `id`; a slug answers `400`. Look an id up by slug with `GET /v1/jobs?slug=`:
 
 ```bash
 export STRAIT_JOB_ID=$(curl -sS "$STRAIT_BASE_URL/v1/jobs?slug=send-welcome-email" \

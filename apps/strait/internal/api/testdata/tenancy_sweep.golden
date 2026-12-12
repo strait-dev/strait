@@ -65,8 +65,8 @@ GET /sdk/v1/runs/{runID}/memory/{key} | run token | 403 token does not match run
 GET /sdk/v1/runs/{runID}/payload | run token | 403 token does not match run ID
 GET /sdk/v1/runs/{runID}/state | run token | 403 token does not match run ID
 GET /sdk/v1/runs/{runID}/state/{key} | run token | 403 token does not match run ID
-GET /v1/analytics/jobs/{jobID}/history | key | 200 []
-GET /v1/analytics/jobs/{jobID}/history | internal | 200 []
+GET /v1/analytics/jobs/{jobID}/history | key | 404 job not found
+GET /v1/analytics/jobs/{jobID}/history | internal | 404 job not found
 GET /v1/analytics/workflows/{workflowID}/step-durations | key | 404 workflow not found
 GET /v1/analytics/workflows/{workflowID}/step-durations | internal | 404 workflow not found
 GET /v1/audit-events/{id} | key | 404 audit event not found
@@ -87,8 +87,8 @@ GET /v1/events/{eventKey}/stream | key | 404 event trigger not found
 GET /v1/events/{eventKey}/stream | internal | 404 event trigger not found
 GET /v1/job-groups/{groupID} | key | 404 job group not found
 GET /v1/job-groups/{groupID} | internal | 404 job group not found
-GET /v1/job-groups/{groupID}/jobs | key | 200 {"data":[],"has_more":false}
-GET /v1/job-groups/{groupID}/jobs | internal | 200 {"data":[],"has_more":false}
+GET /v1/job-groups/{groupID}/jobs | key | 404 job group not found
+GET /v1/job-groups/{groupID}/jobs | internal | 404 job group not found
 GET /v1/job-groups/{groupID}/stats | key | 404 job group not found
 GET /v1/job-groups/{groupID}/stats | internal | 404 job group not found
 GET /v1/jobs/{jobID} | key | 404 job not found
@@ -348,8 +348,8 @@ POST /v1/workflows/{workflowID}/clone | key | 404 workflow not found
 POST /v1/workflows/{workflowID}/clone | internal | 404 workflow not found
 POST /v1/workflows/{workflowID}/dry-run | key | 404 workflow not found
 POST /v1/workflows/{workflowID}/dry-run | internal | 404 workflow not found
-POST /v1/workflows/{workflowID}/plan | key | 500 internal server error
-POST /v1/workflows/{workflowID}/plan | internal | 500 internal server error
+POST /v1/workflows/{workflowID}/plan | key | 404 workflow not found
+POST /v1/workflows/{workflowID}/plan | internal | 404 workflow not found
 POST /v1/workflows/{workflowID}/simulate | key | 404 workflow not found
 POST /v1/workflows/{workflowID}/simulate | internal | 404 workflow not found
 POST /v1/workflows/{workflowID}/trigger | key | 404 workflow not found

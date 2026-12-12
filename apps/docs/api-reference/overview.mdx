@@ -47,7 +47,7 @@ A run token works for one claim of one run. Once the run has been handed out aga
 
 All API errors use the envelope described in [Error Envelope](#error-envelope). SDKs branch on `error.code`; operators should quote `request_id` when reporting failures.
 
-Ids are UUIDs. A path that names an id that is not a UUID is answered with `404` and code `not_found`, as for an id that does not exist. An id that is not a UUID in the query, a header or the body is answered with `400` and code `bad_request`.
+Ids are UUIDs. An id that is not a UUID, in the path, the query, a header or the body, is answered with `400` and code `bad_request`. A path that names a UUID that does not exist, or that belongs to another project, is answered with `404` and code `not_found`. The answer does not say which of the two it is.
 
 A request that repeats a unique value, such as a slug or a name that is already taken, is answered with `409` and code `conflict`. So is a request that removes a resource other resources still use. A request that names a resource that does not exist, such as an `environment_id` or `group_id` with no match, is answered with `400` and code `bad_request`. In each case nothing is written.
 

@@ -28,11 +28,11 @@ func isTextPathParam(pattern, name string) bool {
 	return slices.Contains(textPathParams, name)
 }
 
-// requireUUIDPath answers 404 when an id in the path is not a UUID, before the
-// handler or any statement of it runs: text that is no UUID names no row. The
-// answer is the same for every route and every kind of malformed text, a NUL
-// byte included. Ids in a query string or a body are checked by request
-// validation and answer 400 there.
+// requireUUIDPath answers 400 when an id in the path is not a UUID, before the
+// handler or any statement of it runs. The answer is the same for every route and
+// every kind of malformed text, a NUL byte included, and the same as request
+// validation gives for such an id in a query string or a body. It says nothing
+// about what exists: a UUID that names no row of the caller's is the route's 404.
 //
 // A UUID is what canonicalUUID reads. The handler gets the canonical form, so
 // that what compares ids as text (a cache key, a channel name, a policy) sees one
@@ -50,7 +50,7 @@ func (s *Server) requireUUIDPath(next http.Handler) http.Handler {
 				}
 				id, ok := canonicalPathID(r, rctx.URLParams.Values[i])
 				if !ok {
-					respondError(w, r, http.StatusNotFound, APIError{Code: ErrorCodeNotFound, Message: "not found"})
+					respondError(w, r, http.StatusBadRequest, store.MalformedIDMessage)
 					return
 				}
 				rctx.URLParams.Values[i] = id

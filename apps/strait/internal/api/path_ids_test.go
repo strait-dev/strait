@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 // noPool stands for the pool a database-backed server has.
@@ -102,7 +104,7 @@ func TestRequireUUIDPath(t *testing.T) {
 		}
 	})
 
-	t.Run("REST-222 text that is no UUID is a 404 before the route's own middleware", func(t *testing.T) {
+	t.Run("REST-222 text that is no UUID is a 400 before the route's own middleware", func(t *testing.T) {
 		t.Parallel()
 		for name, segment := range map[string]string{
 			"word":                  "job-1",
@@ -120,8 +122,8 @@ func TestRequireUUIDPath(t *testing.T) {
 		} {
 			rec, call := servePathID(database, http.MethodGet, "/jobs/"+segment)
 
-			require.Equal(t, http.StatusNotFound, rec.Code, name)
-			assert.Equal(t, "not found", decodeAPIError(t, rec).Message, name)
+			require.Equal(t, http.StatusBadRequest, rec.Code, name)
+			assert.Equal(t, APIError{Code: ErrorCodeBadRequest, Message: store.MalformedIDMessage}, decodeAPIError(t, rec), name)
 			assert.Zero(t, call.handled, name)
 			assert.False(t, call.inlineOK, name)
 		}
@@ -139,7 +141,7 @@ func TestRequireUUIDPath(t *testing.T) {
 			for _, path := range paths {
 				rec, call := servePathID(database, method, path)
 
-				assert.Equal(t, http.StatusNotFound, rec.Code, path)
+				assert.Equal(t, http.StatusBadRequest, rec.Code, path)
 				assert.Zero(t, call.handled, path)
 			}
 		}
@@ -181,7 +183,7 @@ func TestRequireUUIDPath(t *testing.T) {
 
 		assert.Equal(t, http.StatusForbidden, serve("/denied"))
 		assert.Equal(t, http.StatusForbidden, serve("/denied/deeper"))
-		assert.Equal(t, http.StatusNotFound, serve("/jobs/nope/files/a"))
+		assert.Equal(t, http.StatusBadRequest, serve("/jobs/nope/files/a"))
 		assert.Zero(t, reached)
 		assert.Equal(t, http.StatusOK, serve("/jobs/"+id+"/files/a"))
 		assert.Equal(t, 1, reached)

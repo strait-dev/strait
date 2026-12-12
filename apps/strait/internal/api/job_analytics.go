@@ -24,7 +24,7 @@ func (s *Server) handleJobHistory(ctx context.Context, input *JobHistoryInput) (
 		return nil, err
 	}
 	result, err := rangeAnalytics(ctx, s, "JobHistory", "job history", input.From, input.To,
-		historyOfJob(input.JobID, input.Bucket))
+		s.historyOfJob(input.JobID, input.Bucket))
 	if err != nil {
 		return nil, err
 	}
@@ -126,13 +126,21 @@ func (s *Server) handleTopFailingJobs(ctx context.Context, input *TopFailingJobs
 	return &TopFailingJobsOutput{Body: result}, nil
 }
 
-func historyOfJob(jobID, bucketParam string) rangeQuery[[]store.JobHistoryBucket] {
+// historyOfJob answers 404 for a job that is not one of the project, as every
+// route that names one does.
+func (s *Server) historyOfJob(jobID, bucketParam string) rangeQuery[[]store.JobHistoryBucket] {
 	ofJob := func(a AnalyticsStore, ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.JobHistoryBucket, error) {
 		return a.GetJobHistory(ctx, projectID, jobID, from, to, bucket)
 	}
 	return func(ctx context.Context) (rangeRead[[]store.JobHistoryBucket], []attribute.KeyValue, error) {
 		read, attrs, err := byBucket(bucketParam, ofJob)(ctx)
-		return read, append(attrs, attribute.String(fieldJobID, jobID)), err
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := s.ownedJob(ctx, jobID); err != nil {
+			return nil, nil, err
+		}
+		return read, append(attrs, attribute.String(fieldJobID, jobID)), nil
 	}
 }
 

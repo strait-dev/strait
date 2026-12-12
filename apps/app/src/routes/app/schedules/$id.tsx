@@ -74,6 +74,7 @@ export const Route = createFileRoute("/app/schedules/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
     await loadEntityOrNotFound(
+      params.id,
       () => context.queryClient.ensureQueryData(jobQueryOptions(params.id)),
       () =>
         context.queryClient.ensureQueryData(

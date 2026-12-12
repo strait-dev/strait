@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -517,4 +518,35 @@ func enumNames[T ~string](values ...T) []string {
 		out = append(out, string(v))
 	}
 	return out
+}
+
+func TestOpenAPISchema_PathsThatTakeAnIDDeclareBadRequest(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]any `json:"responses"`
+		} `json:"paths"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &spec))
+
+	t.Run("REST-465 every route whose path holds a UUID declares the 400 of a malformed one", func(t *testing.T) {
+		t.Parallel()
+		checked := 0
+		for path, operations := range spec.Paths {
+			if strings.HasPrefix(path, "/sdk/") || !slices.ContainsFunc(pathParam.FindAllStringSubmatch(path, -1), func(param []string) bool {
+				return !isTextPathParam(path, param[1])
+			}) {
+				continue
+			}
+			for method, operation := range operations {
+				checked++
+				assert.Contains(t, operation.Responses, "400", "%s %s", method, path)
+			}
+		}
+		assert.Positive(t, checked)
+	})
 }

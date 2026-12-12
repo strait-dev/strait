@@ -11,8 +11,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 )
+
+// ownJobStore finds any job, in the project these tests call from.
+func ownJobStore() *APIStoreMock {
+	return &APIStoreMock{GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+		return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
+	}}
+}
 
 func TestHandleJobHistory_Success(t *testing.T) {
 	t.Parallel()
@@ -26,7 +34,7 @@ func TestHandleJobHistory_Success(t *testing.T) {
 			}, nil
 		},
 	}
-	srv := newTestServerWithAnalytics(t, &APIStoreMock{}, as, &mockQueue{})
+	srv := newTestServerWithAnalytics(t, ownJobStore(), as, &mockQueue{})
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest("GET", analyticsURL("jobs/job-1/history", validFrom(), validTo()), "", "proj-1"))
 	require.Equal(t, 200, w.Code)
@@ -47,7 +55,7 @@ func TestHandleJobHistory_StoreError(t *testing.T) {
 			return nil, errors.New("db error")
 		},
 	}
-	srv := newTestServerWithAnalytics(t, &APIStoreMock{}, as, &mockQueue{})
+	srv := newTestServerWithAnalytics(t, ownJobStore(), as, &mockQueue{})
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest("GET", analyticsURL("jobs/job-1/history", validFrom(), validTo()), "", "proj-1"))
 	require.Equal(t, 500, w.Code)

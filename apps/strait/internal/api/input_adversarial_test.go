@@ -295,56 +295,6 @@ func FuzzPayloadSchemaDepth(f *testing.F) {
 	})
 }
 
-// -- ID format validation tests.
-
-func TestValidateIDFormat_PathTraversal_REST031(t *testing.T) {
-	t.Parallel()
-	err := validateIDFormat("../../etc/passwd")
-	require.Error(t, err)
-}
-
-func TestValidateIDFormat_EmptyID(t *testing.T) {
-	t.Parallel()
-	err := validateIDFormat("")
-	require.Error(t, err)
-}
-
-func TestValidateIDFormat_ExtremelyLong(t *testing.T) {
-	t.Parallel()
-	err := validateIDFormat(strings.Repeat("a", 10000))
-	require.Error(t, err)
-}
-
-func TestValidateIDFormat_NullByte(t *testing.T) {
-	t.Parallel()
-	err := validateIDFormat("job\x00-123")
-	require.Error(t, err)
-}
-
-func TestValidateIDFormat_ValidNanoid(t *testing.T) {
-	t.Parallel()
-	err := validateIDFormat("abc123def456")
-	require.NoError(t, err)
-}
-
-func TestValidateIDFormat_SlashInID(t *testing.T) {
-	t.Parallel()
-	err := validateIDFormat("job/123")
-	require.Error(t, err)
-}
-
-func TestValidateIDFormat_ExactMaxLength(t *testing.T) {
-	t.Parallel()
-	err := validateIDFormat(strings.Repeat("a", maxIDLength))
-	require.NoError(t, err)
-}
-
-func TestValidateIDFormat_OneOverMaxLength(t *testing.T) {
-	t.Parallel()
-	err := validateIDFormat(strings.Repeat("a", maxIDLength+1))
-	require.Error(t, err)
-}
-
 // -- Cursor time parsing edge cases.
 
 func TestPagination_UnixEpochCursor(t *testing.T) {

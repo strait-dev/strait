@@ -99,6 +99,7 @@ export const Route = createFileRoute("/app/workflows/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
     await loadEntityOrNotFound(
+      params.id,
       () =>
         context.queryClient.ensureQueryData(workflowQueryOptions(params.id)),
       () =>

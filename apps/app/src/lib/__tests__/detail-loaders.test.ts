@@ -55,6 +55,8 @@ vi.mock("@/middlewares/require-access", () => ({
   requireActiveProjectAdmin: vi.fn(),
 }));
 
+const ENTITY_ID = "0190c7b2-0000-7000-8000-00000000dead";
+
 type Answer = { status?: number; body?: unknown; after?: number };
 
 /** Answers every API request as `answer` says for its path. */
@@ -138,7 +140,7 @@ describe.each(pages)("the $name detail loader", ({ route, entity }) => {
           : { status: 400, after: restAfter }
       );
 
-      const { outcome, queryClient } = load(route, "garbage");
+      const { outcome, queryClient } = load(route, ENTITY_ID);
 
       expect(await outcome).toBe("not found");
       expect(pendingQueries(queryClient)).toEqual([]);
@@ -162,19 +164,19 @@ describe("the webhook detail loader", () => {
     wire.inBrowser = inBrowser;
     stubApi(() => ({ body: [{ id: "sub-1" }] }));
 
-    expect(await load(webhookRoute, "garbage").outcome).toBe("not found");
+    expect(await load(webhookRoute, ENTITY_ID).outcome).toBe("not found");
   });
 
   it("REST-265 loads a subscription of the list", async () => {
-    stubApi(() => ({ body: [{ id: "sub-1" }] }));
+    stubApi(() => ({ body: [{ id: ENTITY_ID }] }));
 
-    expect(await load(webhookRoute, "sub-1").outcome).toBe("loaded");
+    expect(await load(webhookRoute, ENTITY_ID).outcome).toBe("loaded");
   });
 
   it("REST-265 shows a refused list as an error", async () => {
     stubApi(() => ({ status: 403 }));
 
-    expect(await load(webhookRoute, "sub-1").outcome).toContain("(403)");
+    expect(await load(webhookRoute, ENTITY_ID).outcome).toContain("(403)");
   });
 });
 
@@ -190,7 +192,7 @@ describe.each([
       related.test(path) ? { status: 409 } : { body: { data: [] } }
     );
 
-    expect(await load(route, "there").outcome).toContain("(409)");
+    expect(await load(route, ENTITY_ID).outcome).toContain("(409)");
   });
 
   it("REST-290 shows a 404 of a related request as an error, not as not found", async () => {
@@ -198,7 +200,7 @@ describe.each([
       related.test(path) ? { status: 404 } : { body: { data: [] } }
     );
 
-    expect(await load(route, "there").outcome).toContain("(404)");
+    expect(await load(route, ENTITY_ID).outcome).toContain("(404)");
   });
 });
 
@@ -258,5 +260,32 @@ describe("deleting the backend projects of an organization", () => {
     await expect(deleteBackendProjects(["there"])).rejects.toThrow(
       "failed (500)"
     );
+  });
+});
+
+describe.each([
+  ...pages,
+  { name: "webhook", route: webhookRoute },
+])("an address of a $name page with an id that is not a UUID", ({ route }) => {
+  it.each([
+    "garbage",
+    "run_01jx",
+    `${ENTITY_ID}0`,
+  ])("REST-464 %s is not found without a request", async (id) => {
+    stubApi(() => ({ status: 400 }));
+
+    expect(await load(route, id).outcome).toBe("not found");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ENTITY_ID.toUpperCase(),
+    ENTITY_ID.replaceAll("-", ""),
+    `{${ENTITY_ID}}`,
+  ])("REST-464 %s is asked for, as the API reads it", async (id) => {
+    stubApi(() => ({ status: 404 }));
+
+    expect(await load(route, id).outcome).toBe("not found");
+    expect(fetch).toHaveBeenCalled();
   });
 });

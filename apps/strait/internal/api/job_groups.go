@@ -180,16 +180,8 @@ func (s *Server) handleListJobsByGroup(ctx context.Context, input *ListJobsByGro
 	if err != nil {
 		return nil, err
 	}
-	group, groupErr := s.jobGroupStore().GetJobGroup(ctx, scope, input.GroupID)
-	if groupErr != nil && !errors.Is(groupErr, store.ErrJobGroupNotFound) {
-		return nil, internalError("failed to get job group", groupErr)
-	}
-	// For deleted groups, return empty results rather than 404.
-	// For cross-project groups, return empty results (same as not found).
-	if group != nil {
-		if pmErr := requireProjectMatch(ctx, group.ProjectID); pmErr != nil {
-			return &ListJobsByGroupOutput{Body: PaginatedResponse{Data: []any{}, HasMore: false}}, nil //nolint:nilerr // intentional: return empty results for cross-project
-		}
+	if _, err := ownedJobGroup(ctx, s.jobGroupStore(), scope, input.GroupID); err != nil {
+		return nil, err
 	}
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
