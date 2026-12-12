@@ -64,24 +64,38 @@ func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebounceP
 	return nil
 }
 
-func (q *Queries) ListDueDebouncePending(ctx context.Context) ([]domain.DebouncePending, error) {
+// DueDebouncePage is the most triggers ListDueDebouncePending returns.
+const DueDebouncePage = 100
+
+// ListDueDebouncePending returns due pending triggers, except the held ones.
+// Projects take turns, oldest trigger first, so one project's backlog does not
+// keep another's triggers out of the page.
+func (q *Queries) ListDueDebouncePending(ctx context.Context, held HeldDebounces) ([]domain.DebouncePending, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDueDebouncePending")
 	defer span.End()
 
+	// Only ids are ranked, so a long backlog is sorted without its payloads.
 	query := `
 		WITH ranked AS (
-			SELECT id, job_id, project_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at, created_at,
+			SELECT id, fire_at, created_at,
 			       row_number() OVER (PARTITION BY project_id ORDER BY fire_at ASC, created_at ASC, id ASC) AS project_rank
 			FROM debounce_pending
 			WHERE fire_at <= NOW()
+			  AND project_id <> ALL(COALESCE($1::uuid[], '{}'))
+			  AND job_id <> ALL(COALESCE($2::uuid[], '{}'))
+			  AND id <> ALL(COALESCE($3::uuid[], '{}'))
+		), page AS (
+			SELECT id, project_rank
+			FROM ranked
+			ORDER BY project_rank ASC, fire_at ASC, created_at ASC, id ASC
+			LIMIT $4
 		)
-		SELECT id, job_id, project_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at, created_at
-		FROM ranked
-		WHERE project_rank <= 5
-		ORDER BY project_rank ASC, fire_at ASC, created_at ASC, id ASC
-		LIMIT 100`
+		SELECT d.id, d.job_id, d.project_id, d.debounce_key, d.payload, d.tags, d.priority, d.concurrency_key, d.ttl_secs, d.triggered_by, d.created_by, d.fire_at, d.created_at
+		FROM page
+		JOIN debounce_pending d ON d.id = page.id
+		ORDER BY page.project_rank ASC, d.fire_at ASC, d.created_at ASC, d.id ASC`
 
-	rows, err := q.db.Query(ctx, query)
+	rows, err := q.db.Query(ctx, query, held.ProjectIDs, held.JobIDs, held.IDs, DueDebouncePage)
 	if err != nil {
 		return nil, fmt.Errorf("list due debounce pending: %w", err)
 	}
@@ -228,7 +242,7 @@ func nilIfEmpty(s string) *string {
 
 // DebounceStore defines debounce operations for the scheduler.
 type DebounceStore interface {
-	ListDueDebouncePending(ctx context.Context) ([]domain.DebouncePending, error)
+	ListDueDebouncePending(ctx context.Context, held HeldDebounces) ([]domain.DebouncePending, error)
 	// The claim, the run and the delete of a due trigger commit together.
 	WithTx(ctx context.Context, fn func(context.Context, DBTX) error) error
 	ClaimDueDebouncePendingInTx(ctx context.Context, tx DBTX, id string) (*domain.DebouncePending, bool, error)
@@ -243,6 +257,21 @@ type DebounceStore interface {
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID, timezone string) (int64, error)
 	TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error)
 	ReleaseAdvisoryLock(ctx context.Context, lockID int64) error
+}
+
+// HeldDebounces names the due triggers a fire pass has put off until the next
+// pass: all of a project's, all of a job's, or single ones by id.
+type HeldDebounces struct {
+	ProjectIDs []string
+	JobIDs     []string
+	IDs        []string
+}
+
+// Merge adds what other holds.
+func (h *HeldDebounces) Merge(other HeldDebounces) {
+	h.ProjectIDs = append(h.ProjectIDs, other.ProjectIDs...)
+	h.JobIDs = append(h.JobIDs, other.JobIDs...)
+	h.IDs = append(h.IDs, other.IDs...)
 }
 
 // BatchStore defines batch buffer operations for the scheduler.

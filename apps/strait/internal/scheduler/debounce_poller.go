@@ -5,7 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
+
+	"github.com/samber/lo"
+	"github.com/sourcegraph/conc/iter"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -17,7 +21,17 @@ import (
 const (
 	debounceAdvisoryLockID        int64 = 900001
 	debounceAdmissionRetryBackoff       = 5 * time.Minute
+	// debounceMaxPages bounds one pass, so that a backlog does not hold the
+	// advisory lock for ever. The next pass goes on from the oldest trigger left.
+	debounceMaxPages = 16
+	// debounceParallelProjects is how many projects fire at once. Each takes one
+	// pool connection for its transaction, beside the one of the advisory lock,
+	// so a pass holds at most three of the background pool's connections.
+	debounceParallelProjects = 2
 )
+
+// errJobRateLimited is a throttle that holds back one job, not its project.
+var errJobRateLimited = fmt.Errorf("job rate limit: %w", queue.ErrEnqueueThrottled)
 
 // DebouncePoller polls for due debounce_pending entries and creates runs.
 type DebouncePoller struct {
@@ -47,23 +61,61 @@ func (p *DebouncePoller) poll(ctx context.Context) {
 	}
 }
 
+// pollLocked fires due triggers page by page until a page is not full, or the
+// pass has read its most pages. A trigger that did not fire and is still due is
+// put off until the next pass, so it cannot fill the next page.
 func (p *DebouncePoller) pollLocked(ctx context.Context) error {
-	items, err := p.store.ListDueDebouncePending(ctx)
-	if err != nil {
-		slog.Error("debounce poller: list due", "error", err)
-		return nil
-	}
-
-	for i := range items {
-		p.fireDue(ctx, items[i])
+	var held store.HeldDebounces
+	for page := 0; page < debounceMaxPages && ctx.Err() == nil; page++ {
+		due, err := p.store.ListDueDebouncePending(ctx, held)
+		if err != nil {
+			slog.Error("debounce poller: list due", "error", err)
+			return nil
+		}
+		projects := lo.PartitionBy(due, func(d domain.DebouncePending) string { return d.ProjectID })
+		mapper := iter.Mapper[[]domain.DebouncePending, store.HeldDebounces]{MaxGoroutines: debounceParallelProjects}
+		for _, putOff := range mapper.Map(projects, func(items *[]domain.DebouncePending) store.HeldDebounces {
+			return p.fireProject(ctx, *items)
+		}) {
+			held.Merge(putOff)
+		}
+		if len(due) < store.DueDebouncePage {
+			return nil
+		}
 	}
 	return nil
 }
 
+// fireProject fires due triggers of one project in turn, as its admission lock
+// would have them do anyway. A limit that refuses one puts off the triggers
+// behind it: the project's, or only the job's when the limit is the job's.
+func (p *DebouncePoller) fireProject(ctx context.Context, items []domain.DebouncePending) store.HeldDebounces {
+	var held store.HeldDebounces
+	for i := range items {
+		item := items[i]
+		if slices.Contains(held.JobIDs, item.JobID) {
+			continue
+		}
+		err := p.fireDue(ctx, item)
+		switch {
+		case err == nil:
+		case errors.Is(err, errJobRateLimited):
+			held.JobIDs = append(held.JobIDs, item.JobID)
+		case errors.Is(err, queue.ErrEnqueueThrottled), errors.Is(err, usage.ErrServiceDegraded):
+			held.ProjectIDs = append(held.ProjectIDs, item.ProjectID)
+			return held
+		default:
+			held.IDs = append(held.IDs, item.ID)
+		}
+	}
+	return held
+}
+
 // fireDue turns one due pending trigger into a run. The claim locks the row until
 // the run is committed and the row deleted, so a trigger that arrives meanwhile
-// waits and then starts a new pending row.
-func (p *DebouncePoller) fireDue(ctx context.Context, item domain.DebouncePending) {
+// waits and then starts a new pending row. An error means the trigger neither
+// fired nor was dropped.
+func (p *DebouncePoller) fireDue(ctx context.Context, item domain.DebouncePending) error {
 	var claimed *domain.DebouncePending
 	err := p.inFireTx(ctx, item.ProjectID, func(txCtx context.Context, tx store.DBTX) error {
 		pending, ok, err := p.store.ClaimDueDebouncePendingInTx(txCtx, tx, item.ID)
@@ -79,18 +131,21 @@ func (p *DebouncePoller) fireDue(ctx context.Context, item domain.DebouncePendin
 	})
 	switch {
 	case err == nil:
+		return nil
 	case claimed == nil:
 		slog.Error("debounce poller: claim", "id", item.ID, "job_id", item.JobID, "error", err)
+		return err
 	default:
-		p.settleFailedFire(ctx, *claimed, err)
+		return p.settleFailedFire(ctx, *claimed, err)
 	}
 }
 
 // settleFailedFire decides what happens to a pending trigger whose transaction
-// rolled back. It runs outside that transaction.
+// rolled back. It runs outside that transaction, and returns the error of a
+// trigger it did not settle.
 //
 //nolint:nestif // usage admission and the durability of a rolled back fire stay in one place
-func (p *DebouncePoller) settleFailedFire(ctx context.Context, d domain.DebouncePending, fireErr error) {
+func (p *DebouncePoller) settleFailedFire(ctx context.Context, d domain.DebouncePending, fireErr error) error {
 	var rejected string
 	if errors.Is(fireErr, usage.ErrOverLimit) {
 		// A project limit refused the run, exactly as it would refuse a direct trigger.
@@ -107,12 +162,14 @@ func (p *DebouncePoller) settleFailedFire(ctx context.Context, d domain.Debounce
 			if errors.Is(fireErr, queue.ErrEnqueueThrottled) || errors.Is(fireErr, usage.ErrServiceDegraded) {
 				p.rescheduleThrottledPending(ctx, d)
 			}
-			return
+			return fireErr
 		}
 	}
 	if err := p.completeApart(ctx, d, rejected); err != nil {
 		slog.Error("debounce poller: complete claimed pending", "id", d.ID, "job_id", d.JobID, "error", err)
+		return err
 	}
+	return nil
 }
 
 // completeApart completes a pending trigger whose fire transaction rolled back.
@@ -282,7 +339,7 @@ func (p *DebouncePoller) checkJobFireRateLimit(ctx context.Context, job *domain.
 			return countErr
 		}
 		if count >= job.RateLimitMax {
-			return queue.ErrEnqueueThrottled
+			return errJobRateLimited
 		}
 	}
 	return nil

@@ -45,7 +45,7 @@ type debounceReschedule struct {
 	nextFireAt time.Time
 }
 
-func (m *mockDebounceStore) ListDueDebouncePending(_ context.Context) ([]domain.DebouncePending, error) {
+func (m *mockDebounceStore) ListDueDebouncePending(context.Context, store.HeldDebounces) ([]domain.DebouncePending, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.duePending, nil

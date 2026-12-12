@@ -120,7 +120,7 @@ func TestDebouncePendingStore(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "row_number() OVER")
-				require.Empty(t, args)
+				require.Equal(t, []any{[]string{"project-held"}, []string{"job-held"}, []string{"debounce-held"}, DueDebouncePage}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
 						fillDebouncePendingDest(dest, "debounce-1", createdAt, true)
@@ -130,7 +130,9 @@ func TestDebouncePendingStore(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListDueDebouncePending(context.Background())
+		got, err := New(db).ListDueDebouncePending(context.Background(), HeldDebounces{
+			ProjectIDs: []string{"project-held"}, JobIDs: []string{"job-held"}, IDs: []string{"debounce-held"},
+		})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "debounce-1", got[0].ID)
@@ -171,7 +173,7 @@ func TestDebouncePendingStore(t *testing.T) {
 					},
 				}
 
-				_, err := New(db).ListDueDebouncePending(context.Background())
+				_, err := New(db).ListDueDebouncePending(context.Background(), HeldDebounces{})
 				require.ErrorContains(t, err, tc.wantString)
 			})
 		}

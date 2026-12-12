@@ -158,7 +158,7 @@ func TestListDueDebouncePending(t *testing.T) {
 	require.NoError(t, q.UpsertDebouncePending(ctx,
 		future))
 
-	items, err := q.ListDueDebouncePending(ctx)
+	items, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, "due-key",
@@ -201,26 +201,12 @@ func TestListDueDebouncePending_FairAcrossProjects_RUNS048(t *testing.T) {
 		projectBPending,
 	))
 
-	items, err := q.ListDueDebouncePending(ctx)
+	items, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 
-	var projectACount int
-	foundProjectB := false
-	for _, item := range items {
-		switch item.ProjectID {
-		case projectA:
-			projectACount++
-		case projectB:
-			if item.ID == projectBPending.ID {
-				foundProjectB = true
-			}
-		}
-	}
-	require.True(t, foundProjectB)
-	require.LessOrEqual(t,
-		projectACount,
-
-		5)
+	require.Len(t, items, store.DueDebouncePage)
+	require.Equal(t, projectA, items[0].ProjectID, "the oldest trigger comes first")
+	require.Equal(t, projectBPending.ID, items[1].ID, "a project's newest trigger waits for one of each other project's")
 }
 
 func TestClaimDueDebouncePending_OnlyClaimsDueRows(t *testing.T) {
@@ -262,7 +248,7 @@ func TestClaimDueDebouncePending_OnlyClaimsDueRows(t *testing.T) {
 			DebounceKey !=
 			"claim-due")
 
-	stillDue, err := q.ListDueDebouncePending(ctx)
+	stillDue, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 	require.False(t, len(stillDue) !=
 		1 || stillDue[0].ID != due.
@@ -297,7 +283,7 @@ func TestRescheduleDebouncePending_OnlyIfFireAtUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, staleUpdated)
 
-	stillDue, err := q.ListDueDebouncePending(ctx)
+	stillDue, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 	require.False(t, len(stillDue) !=
 		1 || stillDue[0].ID != due.
@@ -378,7 +364,7 @@ func TestInsertDebouncePendingIfAbsent_PreservesNewerPending(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, inserted)
 
-	items, err := q.ListDueDebouncePending(ctx)
+	items, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 	require.Empty(t, items)
 }
@@ -404,7 +390,7 @@ func TestDeleteDebouncePending(t *testing.T) {
 		d.ID))
 
 	// Verify it was deleted by listing due items.
-	items, err := q.ListDueDebouncePending(ctx)
+	items, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 
 	for _, item := range items {

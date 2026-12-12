@@ -211,7 +211,7 @@ func (m *mockSchedulerStore) CancelJobRunsByWorkflowRun(ctx context.Context, wor
 }
 
 // DebounceStore methods (no-op for tests).
-func (m *mockSchedulerStore) ListDueDebouncePending(_ context.Context) ([]domain.DebouncePending, error) {
+func (m *mockSchedulerStore) ListDueDebouncePending(context.Context, store.HeldDebounces) ([]domain.DebouncePending, error) {
 	return nil, nil
 }
 

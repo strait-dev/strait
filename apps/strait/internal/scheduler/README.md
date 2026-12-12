@@ -97,6 +97,10 @@ tables to decide moves.
   session lock outside `RunWithAdvisoryLock`; a test fails for it.
 - The reaper only moves a run it saw stale, fenced on the claim generation it read. A run that
   moved on first answers `ErrRunConflict` and is skipped, not an error.
+- `DebouncePoller` fires due triggers a page at a time, projects in turn and oldest first, up to 16
+  pages a pass. It fires two projects at once, each on one pool connection beside the one that holds
+  the advisory lock. A refusal puts the refused trigger off by 5 minutes and leaves the ones behind it
+  (the project's, or the job's when its own rate limit refused) due for the next pass.
 - `BatchFlusher` reads due batches a page at a time, projects in turn and oldest first, up to 16
   pages a pass. A batch that cannot flush (its project is over a limit, or its write failed) is
   put off until the next pass, so it never takes another batch's place in a page. The batches of a
