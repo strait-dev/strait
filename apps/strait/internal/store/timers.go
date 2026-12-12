@@ -111,23 +111,34 @@ func (q *Queries) TakeDueTimers(ctx context.Context, limit int) ([]Timer, error)
 	return timers, nil
 }
 
-// TakeTimer is TakeDueTimers for one named timer. It reports false when the row
-// is gone or no longer due.
-func (q *Queries) TakeTimer(ctx context.Context, kind TimerKind, subjectID string) (Timer, bool, error) {
+// TakeTimers is TakeDueTimers for named timers. It leaves out those that are gone
+// or no longer due.
+func (q *Queries) TakeTimers(ctx context.Context, timers []Timer) ([]Timer, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.TakeTimers")
+	defer span.End()
+
+	kinds, subjects := make([]string, len(timers)), make([]string, len(timers))
+	for i := range timers {
+		kinds[i], subjects[i] = string(timers[i].Kind), timers[i].SubjectID
+	}
 	rows, err := q.db.Query(ctx, `
-		DELETE FROM timers WHERE kind = $1 AND subject_id = $2 AND fire_at <= now()
-		RETURNING `+timerColumns, kind, subjectID)
+		DELETE FROM timers
+		WHERE (kind, subject_id) IN (
+			SELECT t.kind, t.subject_id FROM timers t
+			JOIN unnest($1::text[], $2::text[]) AS named(kind, subject_id) USING (kind, subject_id)
+			WHERE t.fire_at <= now()
+			ORDER BY t.fire_at
+			FOR UPDATE OF t
+		)
+		RETURNING `+timerColumns, kinds, subjects)
 	if err != nil {
-		return Timer{}, false, fmt.Errorf("take timer: %w", err)
+		return nil, fmt.Errorf("take timers: %w", err)
 	}
-	timer, err := pgx.CollectExactlyOneRow(rows, scanTimer)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Timer{}, false, nil
-	}
+	taken, err := pgx.CollectRows(rows, scanTimer)
 	if err != nil {
-		return Timer{}, false, fmt.Errorf("take timer: %w", err)
+		return nil, fmt.Errorf("take timers: %w", err)
 	}
-	return timer, true, nil
+	return taken, nil
 }
 
 // NextTimerDelay returns how long until the next timer is due, zero or less when

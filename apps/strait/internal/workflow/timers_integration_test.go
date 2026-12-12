@@ -486,6 +486,40 @@ func TestTimerDriver(t *testing.T) {
 		assert.NotEmpty(t, cause)
 	})
 
+	t.Run("PIPE-252 one broken timer costs its batch a few transactions, not one for each timer", func(t *testing.T) {
+		s := newTimerStack(t)
+		counter := &testutil.RoundTrips{ScopedOnly: true}
+		pool, err := s.db.TracedPool(ctx, counter)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+		job, err := s.queries.GetJob(ctx, s.jobID)
+		require.NoError(t, err)
+		const good = 127
+		status := domain.RunStateRunning
+		ids := make([]string, good)
+		for i := range ids {
+			ids[i] = testutil.MustCreateRun(t, ctx, s.queries, job, &testutil.RunOpts{Status: &status}).ID
+		}
+		_, err = s.db.Pool.Exec(ctx, `
+			INSERT INTO timers (kind, subject_id, project_id, fire_at)
+			SELECT 'run_deadline', id, $2, now() FROM unnest($1::text[]) AS id`, append([]string{"broken"}, ids...), s.project)
+		require.NoError(t, err)
+		driver := workflow.NewTimerDriver(store.New(pool), s.callback, "", slog.New(slog.DiscardHandler))
+
+		started := time.Now()
+		taken, err := driver.FireDue(counter.Scope(ctx))
+
+		require.NoError(t, err)
+		t.Logf("%d timers, one broken: %d commits, %d round trips, %s", good+1, counter.Commits(), counter.Count(), time.Since(started))
+		assert.Equal(t, good+1, taken)
+		var timedOut int
+		require.NoError(t, s.db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM runs WHERE id = ANY($1::uuid[]) AND state = 'timed_out'`, ids).Scan(&timedOut))
+		assert.Equal(t, good, timedOut, "every good timer fired")
+		assert.Equal(t, 1, s.attempts(t, store.TimerRunDeadline, "broken"))
+		assert.LessOrEqual(t, counter.Commits(), int64(8), "halving 128 timers isolates the broken one in seven good halves")
+	})
+
 	t.Run("PIPE-194 a sleep whose dependent cannot start stays asleep and fires again", func(t *testing.T) {
 		s := newTimerStack(t)
 		blocked := testutil.MustCreateJob(t, ctx, s.queries, &testutil.JobOpts{ProjectID: &s.project}).ID

@@ -137,7 +137,7 @@ Model: `specs/step-wait-send`.
 ping). It takes the due rows in batches of 500 (`timerBatchSize`), and the same transaction deletes them,
 applies their effects and advances the pipeline runs they settle. It then sleeps until the next due time, at
 most `store.TimerIdleInterval` (1 s), or until the node that committed a timer due sooner wakes it through
-[wake](../wake/README.md). A batch that fails is fired one timer at a time. Kinds (`store.TimerKind`): `sleep`, `event_timeout`,
+[wake](../wake/README.md). A batch that fails is fired in halves until the timer that fails stands alone. Kinds (`store.TimerKind`): `sleep`, `event_timeout`,
 `approval_timeout`, `run_deadline`, `workflow_timeout` and `step_advance`.
 
 ### Retries and dead letters

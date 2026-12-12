@@ -74,8 +74,8 @@ func (d *TimerDriver) Run(ctx context.Context) {
 }
 
 // FireDue fires one batch of due timers and returns how many it took. When the
-// batch's transaction fails, each of its timers is fired alone, so one that
-// cannot be applied delays only itself.
+// batch's transaction fails, the batch is fired in halves until the timer that
+// cannot be applied stands alone, so it delays only itself.
 func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.FireDueTimers")
 	defer span.End()
@@ -95,14 +95,38 @@ func (d *TimerDriver) FireDue(ctx context.Context) (int, error) {
 	if len(taken) == 0 || ctx.Err() != nil {
 		return 0, fmt.Errorf("fire due timers: %w", err)
 	}
-	d.logger.Warn("timer batch failed, firing one at a time", "timers", len(taken), "error", err)
-	for _, timer := range taken {
-		if ctx.Err() != nil {
-			break
-		}
-		d.fireOne(ctx, timer)
-	}
+	d.fireApart(ctx, taken, err)
 	return len(taken), nil
+}
+
+// fireApart handles timers whose transaction failed with cause: it halves them
+// until a timer that was refused stands alone. One such timer among n costs
+// about 2 log n transactions and not n. A timer alone is fired once more before
+// the failure counts, because what failed it may be a write that raced it.
+func (d *TimerDriver) fireApart(ctx context.Context, timers []store.Timer, cause error) {
+	if len(timers) == 1 {
+		if err := d.fireNamed(ctx, timers); err != nil && ctx.Err() == nil {
+			d.failed(ctx, timers[0], err)
+		}
+		return
+	}
+	d.logger.Warn("timer batch failed, firing it in halves", "timers", len(timers), "error", cause)
+	half := len(timers) / 2
+	for _, part := range [][]store.Timer{timers[:half], timers[half:]} {
+		err := d.fireNamed(ctx, part)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			d.fireApart(ctx, part, err)
+		}
+	}
+}
+
+func (d *TimerDriver) fireNamed(ctx context.Context, timers []store.Timer) error {
+	return d.fire(ctx, func(ctx context.Context, q *store.Queries) ([]store.Timer, error) {
+		return q.TakeTimers(ctx, timers)
+	})
 }
 
 // lead fires until ctx ends or the leader's session is lost.
@@ -186,23 +210,6 @@ func (d *TimerDriver) fire(ctx context.Context, take func(context.Context, *stor
 	pending.flush(report)
 	d.report(report, &fired)
 	return nil
-}
-
-func (d *TimerDriver) fireOne(ctx context.Context, due store.Timer) {
-	err := d.fire(ctx, func(ctx context.Context, q *store.Queries) ([]store.Timer, error) {
-		timer, ok, err := q.TakeTimer(ctx, due.Kind, due.SubjectID)
-		if err != nil || !ok {
-			return nil, err
-		}
-		return []store.Timer{timer}, nil
-	})
-	if err == nil {
-		return
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	d.failed(ctx, due, err)
 }
 
 // failed delays a timer that could not be applied, or makes it a dead letter
