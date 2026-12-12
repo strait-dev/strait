@@ -57,6 +57,7 @@ func (s *fakeCallStore) RecordCallSent(_ context.Context, _ store.ProjectScope, 
 }
 
 func TestCallRecorder(t *testing.T) {
+	t.Parallel()
 	// behind records first, and the runs of ids while the record of first is under way.
 	behind := func(t *testing.T, s *fakeCallStore, ids ...string) (recorded []bool) {
 		t.Helper()
@@ -84,6 +85,7 @@ func TestCallRecorder(t *testing.T) {
 	}
 
 	t.Run("RUNS-414 a call is recorded at once and the calls behind it share one statement", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			s := &fakeCallStore{ended: []string{"b"}}
 			recorded := behind(t, s, "a", "b", "c")
@@ -95,6 +97,7 @@ func TestCallRecorder(t *testing.T) {
 	})
 
 	t.Run("RUNS-414 a batch takes no more than its limit and the rest follow in order", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			s := &fakeCallStore{}
 			ids := make([]string, callRecordBatchMax+2)
@@ -111,6 +114,7 @@ func TestCallRecorder(t *testing.T) {
 	})
 
 	t.Run("RUNS-415 a batch that fails is recorded one call at a time", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			s := &fakeCallStore{ended: []string{"b"}, batchErr: errors.New("could not obtain lock")}
 			recorded := behind(t, s, "a", "b")
@@ -121,6 +125,7 @@ func TestCallRecorder(t *testing.T) {
 	})
 
 	t.Run("RUNS-415 a caller whose context ends does not fail the batch it leads", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			var recorder callRecorder
 			ctx, cancel := context.WithCancel(context.Background())
@@ -137,6 +142,7 @@ func TestCallRecorder(t *testing.T) {
 	})
 
 	t.Run("RUNS-415 a panic leaves the recorder to the next call", func(t *testing.T) {
+		t.Parallel()
 		var recorder callRecorder
 		s := &fakeCallStore{onBatch: func() { panic("broken") }}
 		assert.Panics(t, func() { _, _ = recorder.record(context.Background(), s, store.SentCall{RunID: "a"}) })

@@ -1,12 +1,6 @@
 package main
 
-import (
-	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"strait/internal/config"
-)
+import "time"
 
 // poolWaits is what a connection pool has counted since it opened.
 type poolWaits struct {
@@ -28,28 +22,6 @@ type workerPressure struct {
 	read      func() poolWaits
 	threshold time.Duration
 	last      poolWaits
-}
-
-// newWorkerPressure watches pool against DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD, the wait past
-// which the API sheds requests too. It is nil, which never reports pressure, when there is no pool
-// or no threshold.
-func newWorkerPressure(pool *pgxpool.Pool, cfg *config.Config) *workerPressure {
-	if pool == nil || cfg == nil || cfg.DBBackpressureDisabled || cfg.DBBackpressureAcquireWaitThreshold <= 0 {
-		return nil
-	}
-	return &workerPressure{
-		threshold: cfg.DBBackpressureAcquireWaitThreshold,
-		read: func() poolWaits {
-			stat := pool.Stat()
-			return poolWaits{
-				acquires: stat.AcquireCount(),
-				waited:   stat.AcquireDuration(),
-				full:     stat.AcquiredConns() >= stat.MaxConns(),
-				open:     stat.TotalConns(),
-				limit:    stat.MaxConns(),
-			}
-		},
-	}
 }
 
 // high reports the pressure since the last call. It is for one caller.
