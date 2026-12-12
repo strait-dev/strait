@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
+	"golang.org/x/sync/singleflight"
 
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
@@ -28,11 +30,13 @@ const (
 // projectStateCache answers the project state gate from memory. An answer is
 // used for at most projectStateMaxAge after the read that produced it began. An
 // invalidation drops the answer and keeps a read that was in flight from putting
-// the old state back (specs/project-state).
+// the old state back (specs/project-state). Requests that miss at the same time
+// share one read.
 type projectStateCache struct {
 	load func(context.Context, store.ProjectScope) (store.ProjectState, error)
 	now  func() time.Time
 
+	reads   singleflight.Group
 	mu      sync.RWMutex
 	entries map[string]projectStateEntry
 	// generation counts invalidations of any project. They are rare, so one
@@ -80,12 +84,26 @@ func (c *projectStateCache) get(ctx context.Context, scope store.ProjectScope) (
 	}
 
 	c.misses.Add(cacheMetricsContext, 1)
-	state, err := c.load(ctx, scope)
-	if err != nil {
-		return store.ProjectState{}, err
+	read := func(ctx context.Context) (projectStateEntry, error) {
+		readBegan := c.now()
+		state, err := c.load(ctx, scope)
+		if err != nil {
+			return projectStateEntry{}, err
+		}
+		entry := projectStateEntry{state: state, expiresAt: readBegan.Add(projectStateMaxAge)}
+		c.put(projectID, entry, generation)
+		return entry, nil
 	}
-	c.put(projectID, projectStateEntry{state: state, expiresAt: began.Add(projectStateMaxAge)}, generation)
-	return state, nil
+	// The generation in the key keeps a request that came after an invalidation
+	// from joining a read that began before it.
+	flight := projectID + "\x00" + strconv.FormatUint(generation, 10)
+	entry, err := straitcache.LoadOnce(ctx, &c.reads, flight, read)
+	if err == nil && !c.now().Before(entry.expiresAt) && began.After(entry.expiresAt.Add(-projectStateMaxAge)) {
+		// The request joined a read that was already running, and the answer is
+		// now older than the bound.
+		entry, err = read(ctx)
+	}
+	return entry.state, err
 }
 
 // put keeps an answer unless a project was invalidated since its read began.

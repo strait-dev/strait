@@ -13,7 +13,12 @@ commits, with or without being told about it. A node that is told refuses from t
 | `BeginRead` | `projectStateCache.get` missing, then `store.GetProjectState` |
 | `EndRead` | `projectStateCache.put`, under the cache lock |
 | `Invalidate` | `projectStateCache.invalidate`, from the request's commit hook, the cache bus, or the outbox relay's broadcast of `project.suspended` and `project.deleted` |
-| `Usable` | `projectStateCache.get` returning a hit |
+| `Usable` | `projectStateCache.get` returning a hit, or the answer of a read it joined |
+
+Requests that miss while a read of the same generation runs join it. A joined answer is used under
+the same rule as a cached one: past `projectStateMaxAge` from the start of its read, the request
+reads for itself. A request that comes after an invalidation has another generation, so it never
+joins a read that began before it.
 
 ## Run
 
