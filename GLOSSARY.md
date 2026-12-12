@@ -386,6 +386,14 @@ _Avoid_: SLO (that is a promise to a customer), threshold (that is a setting)
 _In code today_: `checkBar`, `failoverBound`, and `recoveryBound` in `internal/crash`, and the
 constants of `test/loadtest` whose names end in Bar.
 
+**Throughput ceiling**:
+The highest trigger rate one deployment sustains: every run triggered in a step starts, start
+p99 stays under its bar, and errors stay under 1%. It is recorded per vCPU, so runs on
+different machines compare.
+_Avoid_: Max load, capacity (that is a planning figure), highest load
+_In code today_: LOAD-001, `TestP0ThroughputCeiling` in `test/loadtest`, reported as
+`ceiling_runs_per_sec`.
+
 ## Usage
 
 **Usage meter**:
