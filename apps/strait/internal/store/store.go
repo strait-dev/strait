@@ -695,13 +695,9 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 	}
 	defer end()
 
-	acquirer := q.lockSessions
-	if acquirer == nil {
-		pinned, ok := advisoryConnAcquirer(q.db)
-		if !ok {
-			return false, errors.New("run with advisory lock: underlying db does not support pinned connections")
-		}
-		acquirer = pinned
+	acquirer, err := q.lockSessionSource()
+	if err != nil {
+		return false, err
 	}
 
 	leave, err := q.waitLongPassTurn(ctx)
@@ -775,20 +771,6 @@ func (q *Queries) SetLockSessionPool(pool *pgxpool.Pool) {
 	}
 }
 
-// waitLongPassTurn waits until a pass marked WithLongPass may take a lock session,
-// and returns what gives its turn back. Any other pass does not wait.
-func (q *Queries) waitLongPassTurn(ctx context.Context) (leave func(), err error) {
-	if long, _ := ctx.Value(longPassKey{}).(bool); !long || q.longPasses == nil {
-		return func() {}, nil
-	}
-	select {
-	case q.longPasses <- struct{}{}:
-		return func() { <-q.longPasses }, nil
-	case <-ctx.Done():
-		return nil, fmt.Errorf("wait for a turn among long leader passes: %w", ctx.Err())
-	}
-}
-
 func advisoryConnAcquirer(db DBTX) (connAcquirer, bool) {
 	if c, ok := db.(connAcquirer); ok {
 		return c, true
@@ -820,6 +802,32 @@ func (q *Queries) AdvisoryXactLock(ctx context.Context, lockID int64) error {
 		return fmt.Errorf("pg_advisory_xact_lock: %w", err)
 	}
 	return nil
+}
+
+// lockSessionSource returns what RunWithAdvisoryLock takes its session from.
+func (q *Queries) lockSessionSource() (connAcquirer, error) {
+	if q.lockSessions != nil {
+		return q.lockSessions, nil
+	}
+	pinned, ok := advisoryConnAcquirer(q.db)
+	if !ok {
+		return nil, errors.New("run with advisory lock: underlying db does not support pinned connections")
+	}
+	return pinned, nil
+}
+
+// waitLongPassTurn waits until a pass marked WithLongPass may take a lock session,
+// and returns what gives its turn back. Any other pass does not wait.
+func (q *Queries) waitLongPassTurn(ctx context.Context) (leave func(), err error) {
+	if long, _ := ctx.Value(longPassKey{}).(bool); !long || q.longPasses == nil {
+		return func() {}, nil
+	}
+	select {
+	case q.longPasses <- struct{}{}:
+		return func() { <-q.longPasses }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for a turn among long leader passes: %w", ctx.Err())
+	}
 }
 
 func (q *Queries) withDB(db DBTX) *Queries {
