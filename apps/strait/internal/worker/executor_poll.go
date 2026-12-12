@@ -80,6 +80,9 @@ func (e *Executor) poll(ctx context.Context) {
 	claimedAt := time.Now()
 
 	e.logger.Debug("dequeued runs", "count", len(runs), "requested", available)
+	if e.concurrencyLimit != nil {
+		e.concurrencyLimit.ObserveActive(e.pool.ActiveCount() + len(runs))
+	}
 	e.submitClaimed(ctx, runs, claimedAt)
 }
 

@@ -108,9 +108,14 @@ type SecretDecryptor interface {
 	Decrypt(ciphertext []byte) ([]byte, error)
 }
 
+// ConcurrencyLimitProvider is how many runs may be going at once. The executor tells it how many
+// are after each claim.
 type ConcurrencyLimitProvider interface {
 	CurrentLimit() int
+	ObserveActive(active int)
 }
+
+var _ ConcurrencyLimitProvider = (*AdaptiveConcurrency)(nil)
 
 // GateParker is a queue that holds a run its endpoint's gate refused until the
 // gate lets it through.

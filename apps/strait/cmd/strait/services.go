@@ -1078,15 +1078,14 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 
 	goPlatform(g, store.PlatformExecutor, func(ctx context.Context) error {
 		if adaptive != nil {
+			pressure := newWorkerPressure(deps.dispatch.pool, cfg)
 			adaptive.Run(ctx, 3*time.Second, func(probeCtx context.Context) (int, float64, bool, error) {
 				stats, err := deps.dispatch.queries.QueueStats(probeCtx)
 				if err != nil {
 					return 0, 0, false, err
 				}
-				current := adaptive.CurrentLimit()
-				current = max(current, 1)
-				utilization := float64(p.ActiveCount()) / float64(current) //nolint:contextcheck // a gauge read has no request context
-				return stats.Queued, utilization, workerDBPressure(deps.dispatch.pool, cfg), nil
+				//nolint:contextcheck // a gauge read has no request context
+				return stats.Queued, adaptive.PeakUtilization(p.ActiveCount()), pressure.high(), nil
 			}, slog.Default())
 		}
 		return nil
@@ -1121,22 +1120,6 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 		return err
 	})
 	return p
-}
-
-func workerDBPressure(dbPool *pgxpool.Pool, cfg *config.Config) bool {
-	if dbPool == nil || cfg == nil || cfg.DBBackpressureDisabled {
-		return false
-	}
-	stat := dbPool.Stat()
-	maxConns := stat.MaxConns()
-	if maxConns <= 0 {
-		return false
-	}
-	threshold := cfg.DBBackpressureOccupancyThreshold
-	if threshold <= 0 || threshold > 1 {
-		threshold = 0.9
-	}
-	return stat.AcquiredConns() >= int32(float64(maxConns)*threshold)
 }
 
 func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {

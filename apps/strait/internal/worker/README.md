@@ -59,8 +59,8 @@ cost with the final move and `usage` settles what is left owed (`RunMove.Charge`
    (`nextWakePollGap`). A poll that fills the pool requests a drain wake so a backlog is claimed without
    waiting for the ticker. A poll is skipped when memory pressure trips, the database circuit is open, or the
    pool has no free slot. When the notifier degrades, the loop polls at the degraded interval.
-2. **Claim.** `dequeueRuns` asks the queue for as many runs as the pool has free slots, up to
-   `MAX_DEQUEUE_BATCH_SIZE`, optionally by partition. The claim runs under its own context that outlives the
+2. **Claim.** `dequeueRuns` asks the queue for as many runs as the pool has free slots under the limit of
+   `AdaptiveConcurrency`, up to `MAX_DEQUEUE_BATCH_SIZE`, optionally by partition. The claim runs under its own context that outlives the
    shutdown signal by `claimShutdownGrace` (5 s), because a claim cut mid-statement can commit without its
    reply being read. Every claimed run is submitted to the pool.
 3. **Execute.** Each status write is fenced on the run's claim generation (`store.WithRunClaim`), so an
@@ -156,6 +156,10 @@ expiry. Model: `specs/drain`.
 - **Lifecycle events are best effort.** `emit` is non-blocking and drops with a warning when its buffer
   (`WORKER_EVENT_CHANNEL_SIZE`, 1024) is full. The state of record is the database and the relay; do not
   build a guarantee on the subscriber.
+- **The concurrency limit is judged over the time between checks, never at one instant.** It grows when the
+  slots were full at some moment and shrinks when the executor waited too long for a connection on average.
+  Slots empty together when a batch of completions commits, and the small dispatch pool is often full for a
+  moment, so one sample of either says nothing.
 - **A failed budget check requeues; it does not end the run.** The wait doubles from 5 s to 5 min per failure in
   a row, counted in the run metadata, and spends no attempt.
 - **Do not hold a transaction across a call.** The executor holds no transaction while it calls the customer.
@@ -185,6 +189,7 @@ expiry. Model: `specs/drain`.
 | `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 5 ms. |
 | `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. |
 | `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one poll claims. |
+| `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 100 | Bounds of the limit on runs going at once, which starts at `WORKER_CONCURRENCY`. |
 | `QUEUE_WAKE_POLL_GAP`, `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | The wake gap and its ceiling. |
 | `HEARTBEAT_INTERVAL`, `STALE_THRESHOLD` | 5 s, 20 s | Beat interval and the lease; stale must be at least 3 times the beat. |
 | `EXECUTOR_HTTP_TIMEOUT` | 5 m | Longest HTTP call. |
