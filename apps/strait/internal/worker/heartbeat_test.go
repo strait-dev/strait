@@ -52,11 +52,13 @@ func TestHeartbeatManagerRegisterClaim(t *testing.T) {
 		h.RegisterClaim("run-2", 7)
 		h.Register("run-3")
 
-		require.Equal(t, map[string]int64{"run-1": 3, "run-2": 7}, h.activeClaims())
+		_, claims := h.activeRuns()
+		require.Equal(t, map[string]int64{"run-1": 3, "run-2": 7}, claims)
 		require.Equal(t, 3, h.ActiveCount())
 
 		h.Deregister("run-1")
-		require.Equal(t, map[string]int64{"run-2": 7}, h.activeClaims(),
+		_, claims = h.activeRuns()
+		require.Equal(t, map[string]int64{"run-2": 7}, claims,
 			"a finished attempt leaves no claim behind")
 	})
 }
@@ -359,5 +361,74 @@ func TestHeartbeatManagerStopWhenCanceled(t *testing.T) {
 		h.Register("run-other")
 
 		h.flush(context.Background())
+	})
+}
+
+// claimRecorder keeps the claim each beat was sent with; 0 is a beat that counts
+// for whoever holds the run.
+type claimRecorder struct {
+	mockHeartbeatStore
+
+	claims []int64
+}
+
+func (s *claimRecorder) BatchUpdateHeartbeat(ctx context.Context, ids []string) error {
+	for _, id := range ids {
+		s.claims = append(s.claims, store.RunClaim(ctx, id))
+	}
+	return nil
+}
+
+// deadlineHook runs hook when the beat derives its timeout, which is after it
+// has read the active runs.
+type deadlineHook struct {
+	context.Context //nolint:containedctx // it is a context, with one method replaced
+
+	hook func()
+}
+
+func (c deadlineHook) Deadline() (time.Time, bool) {
+	c.hook()
+	return c.Context.Deadline()
+}
+
+func TestHeartbeatManagerBeatsCarryTheirClaim(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RUNS-393 a run that finishes while a beat is built keeps its claim on it", func(t *testing.T) {
+		t.Parallel()
+		sent := &claimRecorder{}
+		h := NewHeartbeatSender(sent, time.Hour)
+		h.RegisterClaim("run-1", 3)
+
+		h.flush(deadlineHook{Context: t.Context(), hook: func() { h.Deregister("run-1") }})
+
+		require.Equal(t, []int64{3}, sent.claims)
+	})
+
+	t.Run("RUNS-393 no beat sees a claimed run before its claim", func(t *testing.T) {
+		t.Parallel()
+		sent := &claimRecorder{}
+		h := NewHeartbeatSender(sent, time.Hour)
+		var wg conc.WaitGroup
+		done := make(chan struct{})
+		wg.Go(func() {
+			defer close(done)
+			for range 50_000 {
+				h.RegisterClaim("run-1", 3)
+				h.Deregister("run-1")
+			}
+		})
+		for running := true; running; {
+			select {
+			case <-done:
+				running = false
+			default:
+				h.flush(t.Context())
+			}
+		}
+		wg.Wait()
+
+		require.NotContains(t, sent.claims, int64(0))
 	})
 }

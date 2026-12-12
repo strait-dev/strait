@@ -40,20 +40,18 @@ type HeartbeatSender = HeartbeatManager
 func (h *HeartbeatManager) Register(runID string) {
 	now := h.now()
 	h.activeMu.Lock()
-	if _, loaded := h.active[runID]; !loaded {
-		h.activeCount.Add(1)
-	}
-	h.active[runID] = now
-	h.activeMu.Unlock()
+	defer h.activeMu.Unlock()
+	h.registerLocked(runID, now)
 }
 
 // RegisterClaim is Register for a claimed run: its heartbeats stop counting once
 // the run moves to a newer claim.
 func (h *HeartbeatManager) RegisterClaim(runID string, generation int64) {
-	h.Register(runID)
+	now := h.now()
 	h.activeMu.Lock()
+	defer h.activeMu.Unlock()
+	h.registerLocked(runID, now)
 	h.claims[runID] = generation
-	h.activeMu.Unlock()
 }
 
 // StopWhenCanceled calls stop at the first beat that finds runID canceled. The
@@ -106,6 +104,13 @@ func (h *HeartbeatManager) Run(ctx context.Context, runIDs ...string) {
 	}
 }
 
+func (h *HeartbeatManager) registerLocked(runID string, now time.Time) {
+	if _, loaded := h.active[runID]; !loaded {
+		h.activeCount.Add(1)
+	}
+	h.active[runID] = now
+}
+
 func (h *HeartbeatManager) stopCanceled(ctx context.Context) {
 	lister, ok := h.store.(canceledRunLister)
 	if !ok {
@@ -133,12 +138,6 @@ func (h *HeartbeatManager) stopCanceled(ctx context.Context) {
 	}
 }
 
-func (h *HeartbeatManager) activeClaims() map[string]int64 {
-	h.activeMu.RLock()
-	defer h.activeMu.RUnlock()
-	return maps.Clone(h.claims)
-}
-
 // heartbeatIdleCheck bounds how long shutdown waits for the heartbeat loop once work is done.
 const heartbeatIdleCheck = 50 * time.Millisecond
 
@@ -162,7 +161,7 @@ func (h *HeartbeatManager) runWhileBusy(ctx context.Context, busy func() bool) {
 }
 
 func (h *HeartbeatManager) flush(ctx context.Context) {
-	ids := h.collectActiveIDs()
+	ids, claims := h.activeRuns()
 	if len(ids) == 0 {
 		return
 	}
@@ -171,7 +170,7 @@ func (h *HeartbeatManager) flush(ctx context.Context) {
 	defer cancel()
 
 	start := time.Now()
-	err := h.store.BatchUpdateHeartbeat(store.WithRunClaims(flushCtx, h.activeClaims()), ids)
+	err := h.store.BatchUpdateHeartbeat(store.WithRunClaims(flushCtx, claims), ids)
 	elapsed := time.Since(start).Seconds()
 	h.recordOldestLag(ctx, ids)
 	h.stopCanceled(flushCtx)
@@ -198,13 +197,10 @@ func (h *HeartbeatManager) flush(ctx context.Context) {
 	h.consecutiveFailures = 0
 }
 
-func (h *HeartbeatManager) collectActiveIDs() []string {
+// activeRuns returns the registered runs and the claims they are held with. Both
+// come from one read: a run without its claim would beat for whoever holds it now.
+func (h *HeartbeatManager) activeRuns() (ids []string, claims map[string]int64) {
 	h.activeMu.RLock()
-	capacity := len(h.active)
-	ids := make([]string, 0, capacity)
-	for runID := range h.active {
-		ids = append(ids, runID)
-	}
-	h.activeMu.RUnlock()
-	return ids
+	defer h.activeMu.RUnlock()
+	return slices.AppendSeq(make([]string, 0, len(h.active)), maps.Keys(h.active)), maps.Clone(h.claims)
 }

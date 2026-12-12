@@ -153,11 +153,11 @@ func TestHeartbeat_CollectActiveIDs_ConcurrentSafety(t *testing.T) {
 	}
 	concWG.
 
-		// 1 goroutine continuously calling collectActiveIDs.
+		// 1 goroutine continuously calling activeRuns.
 		Go(func() {
 			defer wg.Done()
 			for range ops * goroutines {
-				_ = hm.collectActiveIDs()
+				_, _ = hm.activeRuns()
 			}
 		})
 
