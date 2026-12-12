@@ -163,22 +163,26 @@ func (h redisMetricsHook) recordPool(ctx context.Context) {
 	if h.stats == nil {
 		return
 	}
+	// The counters only grow in the order they are read. Read outside the lock,
+	// an older read could be recorded after a newer one, and the unsigned
+	// difference would wrap to about four billion.
+	h.waits.mu.Lock()
 	stats := h.stats.PoolStats()
 	if stats == nil {
+		h.waits.mu.Unlock()
 		return
 	}
+	waits, timeouts := stats.WaitCount-h.waits.waits, stats.Timeouts-h.waits.timeouts
+	waitNs := stats.WaitDurationNs - h.waits.waitNs
+	h.waits.waits, h.waits.timeouts, h.waits.waitNs = stats.WaitCount, stats.Timeouts, stats.WaitDurationNs
+	h.waits.mu.Unlock()
+
 	active := int64(0)
 	if stats.TotalConns > stats.IdleConns {
 		active = int64(stats.TotalConns - stats.IdleConns)
 	}
 	attrs := h.poolAttrs
 	h.metrics.poolActive.Record(ctx, active, attrs)
-
-	h.waits.mu.Lock()
-	waits, timeouts := stats.WaitCount-h.waits.waits, stats.Timeouts-h.waits.timeouts
-	waitNs := stats.WaitDurationNs - h.waits.waitNs
-	h.waits.waits, h.waits.timeouts, h.waits.waitNs = stats.WaitCount, stats.Timeouts, stats.WaitDurationNs
-	h.waits.mu.Unlock()
 
 	if waits > 0 && h.metrics.poolWaits != nil {
 		h.metrics.poolWaits.Add(ctx, int64(waits), attrs)

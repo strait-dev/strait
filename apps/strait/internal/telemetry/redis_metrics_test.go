@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -166,4 +170,73 @@ func TestRedisCommandAttrsAreCachedAndBounded(t *testing.T) {
 		attrs.option("cmd-"+strconv.Itoa(i), "success")
 	}
 	require.LessOrEqual(t, attrs.size.Load(), int32(maxRedisCommandAttrs), "the cache stops growing at its bound")
+}
+
+// staleReadStats gives its first reader the older counters, and only once the
+// test lets it go.
+type staleReadStats struct {
+	calls   atomic.Int64
+	read    chan struct{}
+	release chan struct{}
+}
+
+func (s *staleReadStats) PoolStats() *redis.PoolStats {
+	if s.calls.Add(1) == 1 {
+		close(s.read)
+		<-s.release
+		return &redis.PoolStats{WaitCount: 1, WaitDurationNs: int64(time.Second), Timeouts: 1}
+	}
+	return &redis.PoolStats{WaitCount: 2, WaitDurationNs: int64(2 * time.Second), Timeouts: 2}
+}
+
+func TestRedisMetricsHookConcurrentPoolReads(t *testing.T) {
+	t.Parallel()
+	t.Run("OBS-099 a command that read the pool counters earlier does not record them later", func(t *testing.T) {
+		t.Parallel()
+		reader := sdkmetric.NewManualReader()
+		provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+		stats := &staleReadStats{read: make(chan struct{}), release: make(chan struct{})}
+		hook := newRedisMetricsHook(newRedisRuntimeMetrics(provider.Meter("obs099")), "primary", stats)
+		command := func() {
+			assert.NoError(t, hook.ProcessHook(func(context.Context, redis.Cmder) error { return nil })(
+				t.Context(), redis.NewStringCmd(t.Context(), "GET", "key")))
+		}
+
+		var wg conc.WaitGroup
+		wg.Go(command)
+		<-stats.read
+		second := make(chan struct{})
+		wg.Go(func() {
+			defer close(second)
+			command()
+		})
+		// The second command either finishes first or waits for the first one's turn.
+		select {
+		case <-second:
+		case <-time.After(50 * time.Millisecond):
+		}
+		close(stats.release)
+		wg.Wait()
+
+		assert.Equal(t, int64(2), collectRedisSum(t, reader, "strait_redis_pool_waits_total"))
+		assert.Equal(t, int64(2), collectRedisSum(t, reader, "strait_redis_pool_timeouts_total"))
+	})
+}
+
+func collectRedisSum(t *testing.T, reader *sdkmetric.ManualReader, name string) int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name == name {
+				sum, ok := m.Data.(metricdata.Sum[int64])
+				require.True(t, ok)
+				require.Len(t, sum.DataPoints, 1)
+				return sum.DataPoints[0].Value
+			}
+		}
+	}
+	require.Failf(t, "metric not collected", "%s", name)
+	return 0
 }
