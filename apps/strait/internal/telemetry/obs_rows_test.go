@@ -408,7 +408,7 @@ func TestOBS026_RedisPoolWaitMetricsRecordGrowthOnly(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	stats := &mutableRedisStats{stats: redis.PoolStats{TotalConns: 4, IdleConns: 1}}
-	hook := newRedisMetricsHook(newRedisRuntimeMetrics(provider.Meter("obs026")), "primary", stats)
+	hook := newRedisMetricsHook(provider.Meter("obs026"), "primary", stats)
 	ctx := context.Background()
 	run := func() {
 		require.NoError(t, hook.ProcessHook(func(context.Context, redis.Cmder) error { return nil })(ctx, redis.NewStringCmd(ctx, "GET", "secret-key-name")))

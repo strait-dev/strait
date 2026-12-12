@@ -15,7 +15,7 @@ func BenchmarkRedisMetricsHook(b *testing.B) {
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader()))
 	b.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
 	hook := newRedisMetricsHook(
-		newRedisRuntimeMetrics(provider.Meter("redis-metrics-bench")),
+		provider.Meter("redis-metrics-bench"),
 		"primary",
 		redisMetricsStatsProvider{stats: &redis.PoolStats{TotalConns: 5, IdleConns: 2}},
 	)
@@ -26,4 +26,22 @@ func BenchmarkRedisMetricsHook(b *testing.B) {
 	for b.Loop() {
 		_ = process(ctx, cmd)
 	}
+}
+
+// BenchmarkRedisMetricsHookParallel is many requests issuing Redis commands at
+// once, with the pool statistics of a real client behind the hook.
+func BenchmarkRedisMetricsHookParallel(b *testing.B) {
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader()))
+	b.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	b.Cleanup(func() { _ = client.Close() })
+	hook := newRedisMetricsHook(provider.Meter("redis-metrics-bench"), "primary", client)
+	process := hook.ProcessHook(func(context.Context, redis.Cmder) error { return nil })
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		cmd := redis.NewStringCmd(b.Context(), "GET", "cache-key")
+		for pb.Next() {
+			_ = process(b.Context(), cmd)
+		}
+	})
 }

@@ -197,6 +197,8 @@ func recordOnce(t *testing.T, meter metric.Meter, d declaredInstrument) {
 		_, err = meter.Float64ObservableGauge(d.name, unit, description, observeFloat)
 	case "Int64ObservableCounter":
 		_, err = meter.Int64ObservableCounter(d.name, unit, description, observeInt)
+	case "Float64ObservableCounter":
+		_, err = meter.Float64ObservableCounter(d.name, unit, description, observeFloat)
 	default:
 		require.Failf(t, "unhandled instrument constructor", "%s at %s", d.constructor, d.position)
 	}

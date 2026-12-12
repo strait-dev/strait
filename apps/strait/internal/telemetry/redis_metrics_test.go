@@ -37,7 +37,7 @@ func TestRedisMetricsHookRecordsCommandOutcomesAndPool(t *testing.T) {
 	})
 
 	hook := newRedisMetricsHook(
-		newRedisRuntimeMetrics(provider.Meter("redis-metrics-test")),
+		provider.Meter("redis-metrics-test"),
 		"primary",
 		redisMetricsStatsProvider{stats: &redis.PoolStats{TotalConns: 5, IdleConns: 2}},
 	)
@@ -172,54 +172,56 @@ func TestRedisCommandAttrsAreCachedAndBounded(t *testing.T) {
 	require.LessOrEqual(t, attrs.size.Load(), int32(maxRedisCommandAttrs), "the cache stops growing at its bound")
 }
 
-// staleReadStats gives its first reader the older counters, and only once the
-// test lets it go.
-type staleReadStats struct {
-	calls   atomic.Int64
-	read    chan struct{}
-	release chan struct{}
+// countedReads is the pool of a client, which waits once for each command.
+type countedReads struct {
+	commands atomic.Uint32
+	reads    atomic.Int64
 }
 
-func (s *staleReadStats) PoolStats() *redis.PoolStats {
-	if s.calls.Add(1) == 1 {
-		close(s.read)
-		<-s.release
-		return &redis.PoolStats{WaitCount: 1, WaitDurationNs: int64(time.Second), Timeouts: 1}
-	}
-	return &redis.PoolStats{WaitCount: 2, WaitDurationNs: int64(2 * time.Second), Timeouts: 2}
+func (s *countedReads) PoolStats() *redis.PoolStats {
+	s.reads.Add(1)
+	waited := s.commands.Load()
+	return &redis.PoolStats{WaitCount: waited, WaitDurationNs: int64(waited) * int64(time.Millisecond), Timeouts: waited}
 }
 
 func TestRedisMetricsHookConcurrentPoolReads(t *testing.T) {
 	t.Parallel()
-	t.Run("OBS-099 a command that read the pool counters earlier does not record them later", func(t *testing.T) {
-		t.Parallel()
+	const callers, each = 8, 200
+	run := func(t *testing.T, meter string) (*countedReads, *sdkmetric.ManualReader) {
+		t.Helper()
 		reader := sdkmetric.NewManualReader()
 		provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-		stats := &staleReadStats{read: make(chan struct{}), release: make(chan struct{})}
-		hook := newRedisMetricsHook(newRedisRuntimeMetrics(provider.Meter("obs099")), "primary", stats)
-		command := func() {
-			assert.NoError(t, hook.ProcessHook(func(context.Context, redis.Cmder) error { return nil })(
-				t.Context(), redis.NewStringCmd(t.Context(), "GET", "key")))
-		}
-
+		stats := &countedReads{}
+		command := newRedisMetricsHook(provider.Meter(meter), "primary", stats).ProcessHook(
+			func(context.Context, redis.Cmder) error {
+				stats.commands.Add(1)
+				return nil
+			})
 		var wg conc.WaitGroup
-		wg.Go(command)
-		<-stats.read
-		second := make(chan struct{})
-		wg.Go(func() {
-			defer close(second)
-			command()
-		})
-		// The second command either finishes first or waits for the first one's turn.
-		select {
-		case <-second:
-		case <-time.After(50 * time.Millisecond):
+		for range callers {
+			wg.Go(func() {
+				for range each {
+					assert.NoError(t, command(t.Context(), redis.NewStringCmd(t.Context(), "GET", "key")))
+				}
+			})
 		}
-		close(stats.release)
 		wg.Wait()
+		return stats, reader
+	}
 
-		assert.Equal(t, int64(2), collectRedisSum(t, reader, "strait_redis_pool_waits_total"))
-		assert.Equal(t, int64(2), collectRedisSum(t, reader, "strait_redis_pool_timeouts_total"))
+	t.Run("OBS-099 the wait counters are the pool's, in whatever order the commands end", func(t *testing.T) {
+		t.Parallel()
+		_, reader := run(t, "obs099")
+		assert.EqualValues(t, callers*each, collectRedisSum(t, reader, "strait_redis_pool_waits_total"))
+		assert.EqualValues(t, callers*each, collectRedisSum(t, reader, "strait_redis_pool_timeouts_total"))
+	})
+
+	t.Run("OBS-100 a command does not read the pool, a collection does once", func(t *testing.T) {
+		t.Parallel()
+		stats, reader := run(t, "obs100")
+		assert.Zero(t, stats.reads.Load(), "the statistics are behind the lock every command takes")
+		collectRedisSum(t, reader, "strait_redis_pool_waits_total")
+		assert.EqualValues(t, 1, stats.reads.Load())
 	})
 }
 
