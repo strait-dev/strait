@@ -30,7 +30,7 @@ type StepCallback struct {
 	snapshots     *snapshotCache
 	unbound       *StepCallback
 	jobDependents *jobDependents
-	handoffs      *handoffGroup
+	handoffs      *handoffGroups
 }
 
 // WaitFilter reports whether a payload satisfies the filter expression of an

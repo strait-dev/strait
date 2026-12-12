@@ -106,12 +106,17 @@ A step transition is one transaction (`transition.go`, `advance.go`):
 ### Group commit of step ends
 
 Step ends that arrive together are recorded together (`handoff_group.go`). Every end takes the lock of its
-run, so the ends of one run queue. The caller that finds none recording leads: it records every end waiting
-(up to `handoffGroupLimit`, 64) in one transaction (one lock, one `ResolveStepRuns`, one batch of starts, one
-commit) and hands the next group to the first caller that waits. No goroutine is started. A group that fails
-is not failed for its members: each records its end alone and gets its own error. Callers wait for their
-group and do not honour their own cancellation while they do. Under no load a group is one end. The measured
-effect is in [workflow handoff](../../docs/perf/workflow-handoff.md).
+run, so the ends of one run queue. The caller that finds none of its project recording leads: it records every
+end of the project waiting (up to `handoffGroupLimit`, 64) in one transaction (one lock, one `ResolveStepRuns`,
+one batch of starts, one commit) and hands the next group to the first caller that waits. No goroutine is
+started. A group that fails is not failed for its members: each records its end alone and gets its own error.
+
+A group never holds others for long. Each project has its own queue. The group records on a context of its own
+(`handoffGroupTimeout`, 10 s), not on the leader's. An end that waited 250 ms (`handoffPatience`) is recorded
+alone, at most `handoffAloneLimit` (3) of a project at a time, so a project holds at most four connections here,
+and no more than it has callers. A caller whose context ends leaves the queue, and its step is tried again by a
+`step_advance` timer. Under no load a group is one end. The measured effect is in
+[workflow handoff](../../docs/perf/workflow-handoff.md).
 
 ### Event resume
 

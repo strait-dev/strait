@@ -149,7 +149,7 @@ Fix: the process leases tokens outside the transaction and spends them inside it
 Admission is unchanged: the bucket is still the limit and a lease only moves the spend ahead of the
 transaction. No auth, RBAC or tenant boundary changed.
 
-Group commit already covers every step end: `handoff_group.go` groups step ends process wide, not
+Group commit already covers every step end: `handoff_group.go` groups all step ends of a project, not
 only fan-in, with a per caller fallback (`finishRunAlone`) so each caller gets its own error. The
 fan-in test covers the shared transaction; no extension was needed.
 
