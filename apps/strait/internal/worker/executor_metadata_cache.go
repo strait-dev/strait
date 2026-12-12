@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"strait/internal/cache"
 )
 
 const (
@@ -53,6 +55,8 @@ func (c *executorMetadataCache[T]) Get(key string) (T, bool) {
 	return c.cloneValue(entry.value), true
 }
 
+// Load returns the cached value of key, or what loader returns. Callers that miss
+// together share one load, and one that gives up does not fail the others.
 func (c *executorMetadataCache[T]) Load(ctx context.Context, key string, loader func(context.Context) (T, error)) (T, error) {
 	if c == nil {
 		return loader(ctx)
@@ -61,22 +65,18 @@ func (c *executorMetadataCache[T]) Load(ctx context.Context, key string, loader 
 		return cached, nil
 	}
 
-	value, err, _ := c.group.Do(key, func() (any, error) {
+	return cache.LoadOnce(ctx, &c.group, key, func(ctx context.Context) (T, error) {
 		if cached, ok := c.Get(key); ok {
 			return cached, nil
 		}
-		loaded, loadErr := loader(ctx)
-		if loadErr != nil {
-			return nil, loadErr
+		loaded, err := loader(ctx)
+		if err != nil {
+			var zero T
+			return zero, err
 		}
 		c.Set(key, loaded)
 		return c.cloneValue(loaded), nil
 	})
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	return value.(T), nil //nolint:forcetypeassert // the group function above returns only a T or an error
 }
 
 func (c *executorMetadataCache[T]) Set(key string, value T) {

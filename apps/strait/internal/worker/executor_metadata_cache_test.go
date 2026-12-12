@@ -89,3 +89,39 @@ func TestExecutorMetadataCacheExpires(t *testing.T) {
 
 	require.Equal(t, int64(2), calls.Load())
 }
+
+func TestExecutorMetadataCacheLoadOutlivesACallerThatGivesUp(t *testing.T) {
+	t.Parallel()
+
+	t.Run("DUR-430 a caller that gives up does not fail the dispatch that shares its load", func(t *testing.T) {
+		t.Parallel()
+		cache := newExecutorMetadataCache(time.Minute, cloneJobSecrets)
+		started := make(chan struct{})
+		ctx, giveUp := context.WithCancel(t.Context())
+		defer giveUp()
+		var wg sync.WaitGroup
+		var firstErr, secondErr error
+		var second []domain.JobSecret
+		wg.Go(func() {
+			_, firstErr = cache.Load(ctx, "secrets:job-1:env-1", func(ctx context.Context) ([]domain.JobSecret, error) {
+				close(started)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+		})
+		<-started
+		wg.Go(func() {
+			second, secondErr = cache.Load(t.Context(), "secrets:job-1:env-1", func(context.Context) ([]domain.JobSecret, error) {
+				return []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("secret"))}}, nil
+			})
+		})
+		time.Sleep(50 * time.Millisecond) // the second caller waits on the first one's load
+		giveUp()
+		wg.Wait()
+
+		require.ErrorIs(t, firstErr, context.Canceled)
+		require.NoError(t, secondErr)
+		require.Len(t, second, 1)
+		require.Equal(t, "secret", string(second[0].Value.Reveal()))
+	})
+}
