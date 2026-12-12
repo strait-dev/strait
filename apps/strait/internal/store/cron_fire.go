@@ -291,6 +291,7 @@ func (q *Queries) CountRunsByProjects(ctx context.Context, system SystemScope, p
 		       count(*) FILTER (WHERE state = 'running')
 		FROM runs
 		WHERE project_id = ANY($1::uuid[]) AND state IN ('queued', 'scheduled', 'running')
+		  AND index_state IN ('active', 'scheduled')
 		GROUP BY project_id`,
 		projectIDs,
 	)
@@ -349,7 +350,7 @@ func (q *Queries) CountActiveRunsForJobs(ctx context.Context, system SystemScope
 	return q.countByJob(ctx, `
 		SELECT definition_id, count(*)
 		FROM runs
-		WHERE definition_id = ANY($1::uuid[]) AND state IN `+runUnfinishedStates+` AND NOT (id = ANY($2::uuid[]))
+		WHERE definition_id = ANY($1::uuid[]) AND index_state IN `+runUnfinishedIndexStates+` AND NOT (id = ANY($2::uuid[]))
 		GROUP BY definition_id`, jobIDs, excludeRunIDs)
 }
 

@@ -617,6 +617,7 @@ func (f BulkCancelFilter) where(args *sqlArgs, projectID, environmentID string) 
 	where := []string{
 		"project_id = " + project,
 		"state IN ('scheduled', 'queued')",
+		"index_state IN ('scheduled', 'active')",
 		"started_at IS NULL",
 	}
 	if environmentID != "" {
@@ -633,7 +634,7 @@ func (f BulkCancelFilter) where(args *sqlArgs, projectID, environmentID string) 
 		where = append(where, "triggered_by = "+args.add(f.TriggeredBy))
 	}
 	if f.Status != "" {
-		where = append(where, "state = "+args.add(f.Status))
+		where = append(where, "state = "+args.add(f.Status), "index_state = "+args.add(runIndexState(f.Status)))
 	}
 	return strings.Join(where, " AND "), project
 }
@@ -700,7 +701,7 @@ func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID, excludeRunI
 	defer span.End()
 
 	query := moveRunsSQL(
-		`SELECT id FROM runs WHERE definition_id = $3::uuid AND state IN `+runUnfinishedStates+`
+		`SELECT id FROM runs WHERE definition_id = $3::uuid AND index_state IN `+runUnfinishedIndexStates+`
 		 AND ($4::text = '' OR id <> NULLIF($4::text, '')::uuid) ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT id, definition_id, project_id, COALESCE(workflow_step_run_id::text, ''), dispatch_mode
@@ -846,12 +847,12 @@ func (q *Queries) NextRunDelay(ctx context.Context) (time.Duration, bool, error)
 	var seconds *float64
 	if err := q.db.QueryRow(ctx, `
 		SELECT extract(epoch FROM min(due) - clock_timestamp())::float8 FROM (
-			(SELECT scheduled_at AS due FROM runs WHERE state = 'scheduled' ORDER BY scheduled_at LIMIT 1)
+			(SELECT scheduled_at AS due FROM runs WHERE state = 'scheduled' AND index_state = 'scheduled' ORDER BY scheduled_at LIMIT 1)
 			UNION ALL
-			(SELECT next_retry_at FROM runs WHERE state = 'queued' AND next_retry_at IS NOT NULL
+			(SELECT next_retry_at FROM runs WHERE state = 'queued' AND index_state = 'active' AND next_retry_at IS NOT NULL
 			 ORDER BY next_retry_at LIMIT 1)
 			UNION ALL
-			(SELECT next_retry_at FROM runs WHERE state = 'waiting' AND next_retry_at IS NOT NULL
+			(SELECT next_retry_at FROM runs WHERE state = 'waiting' AND index_state = 'waiting' AND next_retry_at IS NOT NULL
 			 ORDER BY next_retry_at LIMIT 1)
 		) next`).Scan(&seconds); err != nil {
 		return 0, false, fmt.Errorf("next due run: %w", err)

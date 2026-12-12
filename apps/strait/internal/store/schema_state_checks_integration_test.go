@@ -62,14 +62,15 @@ func TestSchemaStateChecks(t *testing.T) {
 	ctx := context.Background()
 
 	// A state column holds text and is named for a state. Its value CHECK is the
-	// one that compares it with an array of literals.
+	// one that compares it with an array of literals. A generated column takes its
+	// value from a column that is checked itself.
 	rows, err := testDB.Pool.Query(ctx, `
 		SELECT c.relname || '.' || a.attname,
 		       COALESCE((SELECT pg_get_constraintdef(k.oid) FROM pg_constraint k
 		                 WHERE k.conrelid = c.oid AND k.contype = 'c' AND k.conkey = ARRAY[a.attnum]
 		                   AND pg_get_constraintdef(k.oid) LIKE '%= ANY (ARRAY[%'), '')
 		FROM pg_class c
-		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
 		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND NOT c.relispartition
 		  AND a.atttypid = 'text'::regtype
 		  AND a.attname ~ '(^|_)(state|status|outcome)$|^failure_reason$'`)

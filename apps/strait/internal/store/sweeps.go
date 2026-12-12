@@ -36,7 +36,7 @@ const (
 	// run is deleted whole, so a batch may pass it by one run's timeline.
 	sweepRunTimelineBudget = 50_000
 	// sweepFinalStates must list the states of idx_runs_finished for the run
-	// sweeps to use it.
+	// sweeps to use it. A final state reads the same in state and in index_state.
 	sweepFinalStates = `'completed', 'failed', 'timed_out', 'expired', 'canceled', 'dead_letter'`
 )
 
@@ -62,10 +62,10 @@ func (q *Queries) ListRetentionProjects(ctx context.Context, system SystemScope)
 	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
 		rows, err := tq.db.Query(ctx, `
 		WITH RECURSIVE held(project_id) AS (
-			(SELECT project_id FROM runs WHERE state IN (`+sweepFinalStates+`) ORDER BY project_id LIMIT 1)
+			(SELECT project_id FROM runs WHERE index_state IN (`+sweepFinalStates+`) ORDER BY project_id LIMIT 1)
 			UNION ALL
 			SELECT (SELECT r.project_id FROM runs r
-			        WHERE r.state IN (`+sweepFinalStates+`) AND r.project_id > held.project_id
+			        WHERE r.index_state IN (`+sweepFinalStates+`) AND r.project_id > held.project_id
 			        ORDER BY r.project_id LIMIT 1)
 			FROM held
 			WHERE held.project_id IS NOT NULL
@@ -124,7 +124,7 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 		deleted = 0
 		ids, err := tq.sweepRunIDs(ctx, `
 			r.project_id = $1
-			AND r.state IN (`+sweepFinalStates+`)
+			AND r.state IN (`+sweepFinalStates+`) AND r.index_state IN (`+sweepFinalStates+`)
 			AND r.finished_at < $3::timestamptz
 			AND r.finished_at < CASE WHEN r.state = 'dead_letter' THEN $4::timestamptz ELSE $5::timestamptz END
 			AND r.finished_at < now() - make_interval(secs => $6)

@@ -413,6 +413,13 @@ func runClaimGeneration(ctx context.Context, runID string) (int64, bool) {
 // runUnfinishedStates is the SQL list of the states a run has not ended in.
 const runUnfinishedStates = `('scheduled', 'queued', 'running', 'waiting', 'paused')`
 
+// runUnfinishedIndexStates is the same list for index_state, which reads active for a queued and for
+// a running run. The state indexes of runs name index_state, so a claim writes none of them. The
+// two lists hold the same runs, and a query that names index_state alone can be answered from an
+// index without reading the runs. A query for queued or for running runs names both columns:
+// index_state picks the index, state decides.
+const runUnfinishedIndexStates = `('scheduled', 'active', 'waiting', 'paused')`
+
 // runProjectLock reads the project of a run about to start work, holding its row until commit.
 // FOR KEY SHARE conflicts with the FOR UPDATE of DeleteProject and with nothing a running project
 // does, so of a delete and a run that starts at the same moment, the second sees the first: the

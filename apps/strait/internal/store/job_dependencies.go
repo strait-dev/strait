@@ -299,7 +299,7 @@ func (q *Queries) listWaitingRunsByJobIDs(ctx context.Context, jobIDs []string, 
 	args := sqlArgs{jobIDs}
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r
-		WHERE r.state = 'waiting' AND r.next_retry_at IS NULL AND r.started_at IS NULL
+		WHERE r.state = 'waiting' AND r.index_state = 'waiting' AND r.next_retry_at IS NULL AND r.started_at IS NULL
 		  AND r.definition_id = ANY($1)`
 	if projectID != "" {
 		project := args.add(projectID)

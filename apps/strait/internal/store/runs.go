@@ -210,7 +210,7 @@ func (q *Queries) CountActiveRunsForJob(ctx context.Context, jobID string) (int,
 	var count int
 	err := q.db.QueryRow(ctx, `
 		SELECT count(*) FROM runs
-		WHERE definition_id = $1 AND state IN `+runUnfinishedStates,
+		WHERE definition_id = $1 AND index_state IN `+runUnfinishedIndexStates,
 		jobID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count active runs for job: %w", err)
@@ -333,16 +333,26 @@ func (f RunListFilter) conditions(args *sqlArgs) (where []string) {
 // stateTerm filters on the one state or the several the filter names, if any.
 func (f RunListFilter) stateTerm(args *sqlArgs) string {
 	if f.Status != nil {
-		return "r.state = " + args.add(string(*f.Status))
+		return "r.state = " + args.add(string(*f.Status)) + " AND r.index_state = " + args.add(runIndexState(*f.Status))
 	}
 	if len(f.Statuses) == 0 {
 		return ""
 	}
 	states := make([]string, 0, len(f.Statuses))
+	indexStates := make([]string, 0, len(f.Statuses))
 	for _, s := range f.Statuses {
 		states = append(states, string(s))
+		indexStates = append(indexStates, runIndexState(s))
 	}
-	return "r.state = ANY(" + args.add(states) + ")"
+	return "r.state = ANY(" + args.add(states) + ") AND r.index_state = ANY(" + args.add(lo.Uniq(indexStates)) + ")"
+}
+
+// runIndexState is the index_state of a run in state s, as the generated column computes it.
+func runIndexState(s domain.RunStateName) string {
+	if s == domain.RunStateQueued || s == domain.RunStateRunning {
+		return "active"
+	}
+	return string(s)
 }
 
 // jsonKeyTerm matches the rows whose jsonb column has key, with the given value
@@ -419,7 +429,7 @@ func (q *Queries) ListDueRuns(ctx context.Context) ([]domain.JobRun, error) {
 	defer span.End()
 
 	query := `SELECT ` + runSelectColumns() + `
-		FROM runs r WHERE r.state = 'scheduled' AND r.scheduled_at <= now()
+		FROM runs r WHERE r.state = 'scheduled' AND r.index_state = 'scheduled' AND r.scheduled_at <= now()
 		ORDER BY r.scheduled_at LIMIT 1000`
 	return q.queryRuns(ctx, "list due runs", query)
 }
@@ -431,7 +441,7 @@ func (q *Queries) ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error) 
 	defer span.End()
 
 	query := `SELECT ` + runSelectColumns() + `
-		FROM runs r WHERE r.state IN ('scheduled', 'queued') AND r.expires_at <= now()
+		FROM runs r WHERE r.state IN ('scheduled', 'queued') AND r.index_state IN ('scheduled', 'active') AND r.expires_at <= now()
 		  AND ` + RunNeverStarted("r") + `
 		ORDER BY r.expires_at LIMIT 1000`
 	return q.queryRuns(ctx, "list expired runs", query)
@@ -471,7 +481,7 @@ func (q *Queries) ListQueueDepthByJob(ctx context.Context) ([]QueueJobDepth, err
 		SELECT r.definition_id, count(*), j.queue_depth_alert_threshold
 		FROM runs r
 		JOIN jobs j ON j.id = r.definition_id
-		WHERE r.state = 'queued'
+		WHERE r.state = 'queued' AND r.index_state = 'active'
 		  AND j.queue_depth_alert_threshold IS NOT NULL
 		GROUP BY r.definition_id, j.queue_depth_alert_threshold
 		HAVING count(*) >= j.queue_depth_alert_threshold`

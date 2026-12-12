@@ -355,7 +355,7 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 		SELECT EXISTS (
 			SELECT 1
 			FROM runs
-			WHERE project_id = $1 AND state IN ('scheduled', 'queued', 'running', 'waiting', 'paused')
+			WHERE project_id = $1 AND index_state IN `+runUnfinishedIndexStates+`
 		) OR EXISTS (
 			SELECT 1 FROM workflow_runs
 			WHERE project_id = $1 AND status IN ('pending', 'running', 'paused', 'compensating')

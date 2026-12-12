@@ -4,6 +4,7 @@ package queue_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -43,7 +44,9 @@ func claimedAttempts(t *testing.T, ctx context.Context, count int) []domain.JobR
 		TickInterval: 10 * time.Millisecond, ConsumerName: "heartbeat-hot-" + newID(), ReceiveWindow: count,
 	})
 	for range count {
-		require.NoError(t, q.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: projectID}))
+		require.NoError(t, q.Enqueue(ctx, &domain.JobRun{
+			ID: newID(), JobID: job.ID, ProjectID: projectID, Payload: json.RawMessage(`{"order":"ord_0123456789"}`),
+		}))
 	}
 	require.NoError(t, q.ForceTick(ctx, "http"))
 	runs := make([]domain.JobRun, 0, count)
@@ -67,7 +70,7 @@ func TestDB056HeartbeatsAreHOTUpdates(t *testing.T) {
 
 	t.Run("DB-056 fill factors", func(t *testing.T) {
 		for table, fillfactor := range map[string]string{
-			"runs": "fillfactor=80", "run_slots": "fillfactor=80", "run_events": "fillfactor=80",
+			"runs": "fillfactor=50", "run_slots": "fillfactor=80", "run_events": "fillfactor=80",
 			"run_attempts": "fillfactor=45",
 		} {
 			var options []string
@@ -75,6 +78,25 @@ func TestDB056HeartbeatsAreHOTUpdates(t *testing.T) {
 				`SELECT reloptions FROM pg_class WHERE oid = $1::regclass`, table).Scan(&options))
 			assert.Subset(t, options, []string{fillfactor, "autovacuum_vacuum_scale_factor=0.02"}, table)
 		}
+	})
+
+	t.Run("DB-056 a claim is a HOT update of its run", func(t *testing.T) {
+		conn, err := testDB.Pool.Acquire(ctx)
+		require.NoError(t, err)
+		defer conn.Release()
+
+		before := tableUpdates(t, ctx, conn, "runs")
+		claimedAttempts(t, ctx, running)
+
+		// The sessions that claimed report their counters up to ten seconds after they go idle.
+		after := tableUpdates(t, ctx, conn, "runs")
+		for deadline := time.Now().Add(20 * time.Second); after.updates-before.updates < running && time.Now().Before(deadline); {
+			time.Sleep(200 * time.Millisecond)
+			after = tableUpdates(t, ctx, conn, "runs")
+		}
+		require.EqualValues(t, running, after.updates-before.updates, "a claim updates its run once")
+		assert.EqualValues(t, running, after.hot-before.hot,
+			"a claim changes no indexed column, so it writes no index entry")
 	})
 
 	t.Run("DB-056 the first heartbeat of an attempt is HOT and writes no slot", func(t *testing.T) {

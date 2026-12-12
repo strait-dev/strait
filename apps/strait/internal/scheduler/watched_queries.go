@@ -19,7 +19,7 @@ func DefaultWatchedQueries() []WatchedQuery {
 			Name: "ClaimCandidates",
 			SQL: `SELECT r.id FROM runs r
 				JOIN jobs j ON j.id = r.definition_id
-				WHERE r.state = ` + queued + `
+				WHERE r.state = ` + queued + ` AND r.index_state = 'active'
 				  AND j.enabled = true AND NOT j.paused
 				ORDER BY r.priority DESC, r.created_at ASC
 				LIMIT 10`,
@@ -35,21 +35,21 @@ func DefaultWatchedQueries() []WatchedQuery {
 		{
 			Name: "DueRetries",
 			SQL: `SELECT id FROM runs
-				WHERE state = ` + queued + ` AND next_retry_at <= now()
+				WHERE state = ` + queued + ` AND index_state = 'active' AND next_retry_at <= now()
 				ORDER BY next_retry_at, id
 				LIMIT 500`,
 		},
 		{
 			Name: "DueSnoozes",
 			SQL: `SELECT id FROM runs
-				WHERE state = 'waiting' AND next_retry_at <= now()
+				WHERE state = 'waiting' AND index_state = 'waiting' AND next_retry_at <= now()
 				ORDER BY next_retry_at, id
 				LIMIT 500`,
 		},
 		{
 			Name: "DLQAgeOutMask",
 			SQL: `SELECT id FROM runs
-				WHERE state = 'dead_letter'
+				WHERE state = 'dead_letter' AND index_state = 'dead_letter'
 				  AND visible_until IS NULL
 				  AND finished_at IS NOT NULL
 				  AND finished_at < NOW() - INTERVAL '30 days'
@@ -60,7 +60,7 @@ func DefaultWatchedQueries() []WatchedQuery {
 			Name: "OldestQueuedAge",
 			SQL: `SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(created_at))), 0)
 				FROM runs
-				WHERE state = ` + queued,
+				WHERE state = ` + queued + ` AND index_state = 'active'`,
 		},
 	}
 }

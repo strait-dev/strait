@@ -29,7 +29,7 @@ func (q *Queries) QueuedRunsUpTo(ctx context.Context, limit int64) (int64, error
 	defer span.End()
 
 	// The state is a literal so the partial index on unfinished runs applies.
-	const query = `SELECT count(*) FROM (SELECT 1 FROM runs WHERE state = 'queued' LIMIT $1) q`
+	const query = `SELECT count(*) FROM (SELECT 1 FROM runs WHERE state = 'queued' AND index_state = 'active' LIMIT $1) q`
 	var queued int64
 	if err := q.db.QueryRow(ctx, query, limit).Scan(&queued); err != nil {
 		return 0, fmt.Errorf("count queued runs: %w", err)
@@ -67,7 +67,7 @@ func (q *Queries) queueStats(ctx context.Context, conditions string, args ...any
 			COALESCE(SUM(CASE WHEN state = 'running' THEN 1 ELSE 0 END), 0) AS running,
 			COALESCE(SUM(CASE WHEN state = 'scheduled' THEN 1 ELSE 0 END), 0) AS scheduled
 		FROM runs
-		WHERE state IN ('queued', 'running', 'scheduled')`
+		WHERE state IN ('queued', 'running', 'scheduled') AND index_state IN ('active', 'scheduled')`
 
 	var stats QueueStats
 	if err := q.db.QueryRow(ctx, query+conditions, args...).Scan(&stats.Queued, &stats.Running, &stats.Scheduled); err != nil {

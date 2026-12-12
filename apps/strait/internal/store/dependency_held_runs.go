@@ -51,7 +51,7 @@ func (q *Queries) ListHeldRuns(ctx context.Context, system SystemScope, after *H
 		}
 		rows, err := tq.db.Query(ctx, `SELECT `+runSelectColumns()+`
 			FROM runs r
-			WHERE r.state = 'waiting' AND r.next_retry_at IS NULL AND r.started_at IS NULL
+			WHERE r.state = 'waiting' AND r.index_state = 'waiting' AND r.next_retry_at IS NULL AND r.started_at IS NULL
 			  AND EXISTS (SELECT 1 FROM job_dependencies d WHERE d.job_id = r.definition_id)`+keyset+`
 			ORDER BY r.created_at, r.id
 			LIMIT $1`, args...)

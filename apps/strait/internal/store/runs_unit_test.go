@@ -749,16 +749,18 @@ func TestListRunsByProjectQueryBuilderUnit(t *testing.T) {
 		require.Empty(t, runs)
 		require.Contains(t, query, "r.project_id = $1")
 		require.Contains(t, query, "r.state = $2")
-		require.Contains(t, query, "r.metadata ->> $3 = $4")
-		require.Contains(t, query, "r.triggered_by = $5")
-		require.Contains(t, query, "r.batch_id = $6")
-		require.Contains(t, query, "r.payload @> $7::jsonb")
-		require.Contains(t, query, "r.dispatch_mode = $8")
-		require.Contains(t, query, "r.failure_reason = $9")
-		require.Contains(t, query, "r.created_at < $10")
-		require.Contains(t, query, "LIMIT $11")
+		require.Contains(t, query, "r.index_state = $3")
+		require.Contains(t, query, "r.metadata ->> $4 = $5")
+		require.Contains(t, query, "r.triggered_by = $6")
+		require.Contains(t, query, "r.batch_id = $7")
+		require.Contains(t, query, "r.payload @> $8::jsonb")
+		require.Contains(t, query, "r.dispatch_mode = $9")
+		require.Contains(t, query, "r.failure_reason = $10")
+		require.Contains(t, query, "r.created_at < $11")
+		require.Contains(t, query, "LIMIT $12")
 		require.Equal(t, []any{
 			unitScopeProjectID,
+			string(status),
 			string(status),
 			metadataKey,
 			metadataValue,
@@ -858,18 +860,20 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 		require.Empty(t, runs)
 		require.NotContains(t, query, "JOIN jobs")
 		require.Contains(t, query, "r.state = $2")
-		require.Contains(t, query, "r.tags ->> $3 = $4")
-		require.Contains(t, query, "r.environment_id = $5")
-		require.Contains(t, query, "r.metadata ->> $6 = $7")
-		require.Contains(t, query, "r.triggered_by = $8")
-		require.Contains(t, query, "r.batch_id = $9")
-		require.Contains(t, query, "r.payload @> $10::jsonb")
-		require.Contains(t, query, "r.dispatch_mode = $11")
-		require.Contains(t, query, "r.failure_reason = $12")
-		require.Contains(t, query, "r.created_at < $13")
-		require.Contains(t, query, "LIMIT $14")
+		require.Contains(t, query, "r.index_state = $3")
+		require.Contains(t, query, "r.tags ->> $4 = $5")
+		require.Contains(t, query, "r.environment_id = $6")
+		require.Contains(t, query, "r.metadata ->> $7 = $8")
+		require.Contains(t, query, "r.triggered_by = $9")
+		require.Contains(t, query, "r.batch_id = $10")
+		require.Contains(t, query, "r.payload @> $11::jsonb")
+		require.Contains(t, query, "r.dispatch_mode = $12")
+		require.Contains(t, query, "r.failure_reason = $13")
+		require.Contains(t, query, "r.created_at < $14")
+		require.Contains(t, query, "LIMIT $15")
 		require.Equal(t, []any{
 			unitScopeProjectID,
+			string(status),
 			string(status),
 			"team",
 			"infra",
@@ -907,12 +911,14 @@ func TestListRunsByProjectFilteredQueryBuilderUnit(t *testing.T) {
 		require.Empty(t, runs)
 		require.NotContains(t, query, "JOIN jobs j")
 		require.Contains(t, query, "r.state = ANY($2)")
-		require.Contains(t, query, "r.tags ? $3")
-		require.Contains(t, query, "r.metadata ? $4")
-		require.Contains(t, query, "LIMIT $5")
+		require.Contains(t, query, "r.index_state = ANY($3)")
+		require.Contains(t, query, "r.tags ? $4")
+		require.Contains(t, query, "r.metadata ? $5")
+		require.Contains(t, query, "LIMIT $6")
 		require.Equal(t, []any{
 			unitScopeProjectID,
 			[]string{string(domain.RunStateQueued), string(domain.RunStateRunning)},
+			[]string{"active"},
 			"team",
 			metadataKey,
 			10,

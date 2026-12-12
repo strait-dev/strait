@@ -126,7 +126,7 @@ func (p *PriorityPromoter) runOnce(ctx context.Context) error {
 const promoteAgedRunsSQL = `
 WITH aged AS (
 	SELECT id, priority FROM runs
-	WHERE state = 'queued' AND priority < $1 AND created_at < now() - make_interval(secs => $2)
+	WHERE state = 'queued' AND index_state = 'active' AND priority < $1 AND created_at < now() - make_interval(secs => $2)
 	ORDER BY created_at
 	LIMIT $3
 ),

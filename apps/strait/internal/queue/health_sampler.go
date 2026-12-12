@@ -136,7 +136,7 @@ WHERE relname IN ('runs', 'run_attempts', 'run_slots', 'run_parked', 'run_events
 func (h *HealthSampler) sampleQueueDepthByStatus(ctx context.Context) {
 	const q = `
 SELECT r.state, COUNT(*) FROM runs r
-WHERE r.state IN ('queued', 'scheduled', 'running', 'waiting')
+WHERE r.index_state IN ('active', 'scheduled', 'waiting')
    OR (` + store.DeadLetterQueuedSQL + `)
 GROUP BY r.state
 `
@@ -162,7 +162,7 @@ func (h *HealthSampler) sampleOldestQueued(ctx context.Context) {
 	const q = `
 SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(created_at))), 0)
 FROM runs
-WHERE state = 'queued'
+WHERE state = 'queued' AND index_state = 'active'
 `
 	var age float64
 	if err := h.db.QueryRow(ctx, q).Scan(&age); err != nil {

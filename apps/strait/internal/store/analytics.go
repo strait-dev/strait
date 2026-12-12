@@ -217,7 +217,7 @@ func (q *Queries) GetPerformanceAnalyticsScoped(ctx context.Context, scope Proje
 				ELSE 0
 			END as success_rate,
 			COALESCE(AVG(EXTRACT(EPOCH FROM (finished_at - started_at))) FILTER (WHERE finished_at IS NOT NULL AND started_at IS NOT NULL), 0) as avg_duration,
-			(SELECT COUNT(*) FROM runs WHERE project_id = $1 AND state = 'queued') as queue_depth
+			(SELECT COUNT(*) FROM runs WHERE project_id = $1 AND state = 'queued' AND index_state = 'active') as queue_depth
 		FROM recent`
 
 	err = q.db.QueryRow(ctx, healthQuery, projectID, since).Scan(
@@ -307,7 +307,7 @@ func (q *Queries) getPerformanceAnalyticsMaterialized(ctx context.Context, proje
 				ELSE 0
 			END as success_rate,
 			COALESCE(AVG(s.avg_duration_ms) / 1000.0, 0) as avg_duration,
-			(SELECT COUNT(*) FROM runs WHERE project_id = $1 AND state = 'queued') as queue_depth
+			(SELECT COUNT(*) FROM runs WHERE project_id = $1 AND state = 'queued' AND index_state = 'active') as queue_depth
 		FROM job_stats_hourly s
 		WHERE s.project_id = $1 AND s.hour >= $2`
 

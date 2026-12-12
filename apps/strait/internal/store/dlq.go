@@ -18,7 +18,7 @@ const dlqNotReplayed = "NOT EXISTS (SELECT 1 FROM runs replay WHERE replay.repla
 
 // DeadLetterQueuedSQL selects, from runs r, the dead letters still in the queue:
 // not hidden and not replayed. Every depth that is counted uses it.
-const DeadLetterQueuedSQL = "r.state = 'dead_letter' AND r.visible_until IS NULL AND " + dlqNotReplayed
+const DeadLetterQueuedSQL = "r.state = 'dead_letter' AND r.index_state = 'dead_letter' AND r.visible_until IS NULL AND " + dlqNotReplayed
 
 // ErrRunAlreadyReplayed refuses to replay a dead letter that has left the queue.
 var ErrRunAlreadyReplayed = fmt.Errorf("%w: run was already replayed", ErrRunConflict)
@@ -41,7 +41,7 @@ func (q *Queries) ListDeadLetterRunsScoped(ctx context.Context, scope TenantScop
 		FROM runs r
 		WHERE r.project_id = $1
 		  AND ` + liveProject("$1") + `
-		  AND r.state = 'dead_letter'
+		  AND r.state = 'dead_letter' AND r.index_state = 'dead_letter'
 		  AND ` + dlqNotReplayed +
 		inEnvironment(&args, "r.environment_id", environmentID) +
 		keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst) +
@@ -78,7 +78,7 @@ func (q *Queries) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope Te
 		FROM runs r
 		WHERE r.project_id = $1
 		  AND ` + liveProject("$1") + `
-		  AND r.state = 'dead_letter'
+		  AND r.state = 'dead_letter' AND r.index_state = 'dead_letter'
 		  AND ` + dlqNotReplayed + `
 		  AND ($2::uuid IS NULL OR r.definition_id = $2::uuid)
 		  AND ($3::bool IS NULL OR (r.visible_until IS NOT NULL) = $3::bool)` +
@@ -104,7 +104,7 @@ func (q *Queries) ListDeadLetterRunIDs(ctx context.Context, scope TenantScope, l
 	args := sqlArgs{projectID}
 	query := `
 		SELECT r.id FROM runs r
-		WHERE r.project_id = $1 AND r.state = 'dead_letter' AND ` + dlqNotReplayed +
+		WHERE r.project_id = $1 AND r.state = 'dead_letter' AND r.index_state = 'dead_letter' AND ` + dlqNotReplayed +
 		inEnvironment(&args, "r.environment_id", environmentID) + `
 		ORDER BY r.created_at
 		LIMIT ` + args.add(limit)

@@ -15,7 +15,7 @@ import (
 // ActivateScheduledRuns queues at most limit scheduled runs whose time has come, oldest first.
 func ActivateScheduledRuns(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun, error) {
 	query := quietMoveRunsSQL(
-		`SELECT id FROM runs WHERE state = 'scheduled' AND scheduled_at <= now()
+		`SELECT id FROM runs WHERE state = 'scheduled' AND index_state = 'scheduled' AND scheduled_at <= now()
 		 ORDER BY scheduled_at, id LIMIT $1 FOR UPDATE`,
 		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now()`,
 		releasedRunsSelect(),
@@ -47,7 +47,7 @@ func RequeuePausedRuns(ctx context.Context, db DBTX, workflowRunID string) ([]*d
 // a waiting run with a retry time; a run waiting for an event or a child has none.
 func WakeSnoozedRuns(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun, error) {
 	query := quietMoveRunsSQL(
-		`SELECT id FROM runs WHERE state = 'waiting' AND next_retry_at <= now()
+		`SELECT id FROM runs WHERE state = 'waiting' AND index_state = 'waiting' AND next_retry_at <= now()
 		 ORDER BY next_retry_at, id LIMIT $1 FOR UPDATE`,
 		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(), next_retry_at = NULL`,
 		releasedRunsSelect(),
@@ -65,7 +65,7 @@ func ReleaseDueRetries(ctx context.Context, db DBTX, limit int) ([]*domain.JobRu
 	columns := strings.Replace(RunColumns("m", "NULL::timestamptz"), "m.next_retry_at", "m.due_at", 1)
 	query := `
 WITH due AS (
-	SELECT id FROM runs WHERE state = 'queued' AND next_retry_at <= now()
+	SELECT id FROM runs WHERE state = 'queued' AND index_state = 'active' AND next_retry_at <= now()
 	ORDER BY next_retry_at, id LIMIT $1 FOR UPDATE
 ),
 moved AS (

@@ -57,7 +57,7 @@ func (q *Queries) ReadyRetries(ctx context.Context, limit int) ([]string, error)
 	}
 	rows, err := q.db.Query(ctx, `
 		SELECT id FROM runs
-		WHERE state = 'queued' AND next_retry_at <= now()
+		WHERE state = 'queued' AND index_state = 'active' AND next_retry_at <= now()
 		ORDER BY next_retry_at, id
 		LIMIT $1`, limit)
 	if err != nil {
@@ -85,7 +85,7 @@ func (q *Queries) CountPendingRetries(ctx context.Context) (int, error) {
 	err := q.db.QueryRow(ctx, `
 		SELECT count(*) FROM runs
 		WHERE next_retry_at IS NOT NULL
-		  AND state IN ('scheduled', 'queued', 'running', 'waiting', 'paused')`).Scan(&count)
+		  AND index_state IN `+runUnfinishedIndexStates).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count retries: %w", err)
 	}
