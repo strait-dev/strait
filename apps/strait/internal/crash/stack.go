@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -452,21 +454,35 @@ func randomHex(n int) string {
 // config validator sets.
 func randomSecret() string { return randomHex(secretBytes) }
 
-// freePort asks the kernel for an unused loopback port.
+// The ports freePort hands out end below the range Linux gives outgoing connections and mapped
+// container ports (32768 to 60999). A port of that range can be taken between the pick and the
+// process that binds it.
+const (
+	firstFreePort = 20000
+	lastFreePort  = 32767
+	freePortTries = 100
+)
+
+// freePort picks an unused loopback port.
 //
 //nolint:contextcheck,nolintlint // binding a loopback port cannot block, so callers need no context
 func freePort() (int, error) {
 	var listener net.ListenConfig
-	l, err := listener.Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, fmt.Errorf("pick a free port: %w", err)
+	var lastErr error
+	for range freePortTries {
+		//nolint:gosec // a test port needs no secure randomness
+		port := firstFreePort + mathrand.IntN(lastFreePort-firstFreePort+1)
+		l, err := listener.Listen(context.Background(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if err := l.Close(); err != nil {
+			return 0, fmt.Errorf("release port %d: %w", port, err)
+		}
+		return port, nil
 	}
-	defer l.Close()
-	addr, ok := l.Addr().(*net.TCPAddr)
-	if !ok {
-		return 0, fmt.Errorf("pick a free port: unexpected address %v", l.Addr())
-	}
-	return addr.Port, nil
+	return 0, fmt.Errorf("pick a free port: %w", lastErr)
 }
 
 func migrationsPath(tb testing.TB) string {
