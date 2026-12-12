@@ -132,6 +132,9 @@ func (c *jobDependencyCache) InvalidateJobWithVersion(ctx context.Context, jobID
 	}
 }
 
+// RefreshJob replaces the cached dependencies of a job with what loader reads now. A caller
+// in a transaction reads its own change, which the cache gets when that transaction commits
+// and never when it rolls back.
 func (c *jobDependencyCache) RefreshJob(
 	ctx context.Context,
 	jobID string,
@@ -151,15 +154,17 @@ func (c *jobDependencyCache) RefreshJob(
 		if version <= 0 {
 			version = time.Now().UnixNano()
 		}
-		_, _ = c.tier.StrongWriteThrough(
-			ctx,
-			strongCachePolicy(jobDependencyCacheNamespace),
-			key,
-			jobDepsCacheKeyString(key),
-			loaded.Value,
-			version,
-			c.bus,
-		)
+		straitcache.KeepLoaded(ctx, func(ctx context.Context) {
+			_, _ = c.tier.StrongWriteThrough(
+				ctx,
+				strongCachePolicy(jobDependencyCacheNamespace),
+				key,
+				jobDepsCacheKeyString(key),
+				loaded.Value,
+				version,
+				c.bus,
+			)
+		})
 	}
 }
 
