@@ -84,6 +84,11 @@ func (e *Executor) poll(ctx context.Context) {
 		e.concurrencyLimit.ObserveActive(e.pool.ActiveCount() + len(runs))
 	}
 	e.submitClaimed(ctx, runs, claimedAt)
+	if e.computeAvailable() > 0 {
+		// The claim stopped at its batch size, not at the slots. No run has to
+		// finish first, so nothing else would ask for the rest of the backlog.
+		e.requestBacklogDrain()
+	}
 }
 
 // claimRuns claims up to available runs through the database circuit. It reports false

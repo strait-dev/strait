@@ -772,3 +772,53 @@ func TestNextWakePollGap(t *testing.T) {
 	assert.Equal(t, base, nextWakePollGap(base, base, 0, 50), "no ceiling means the gap does not grow")
 	assert.Zero(t, nextWakePollGap(0, 0, ceiling, 50), "no base means every wake polls")
 }
+
+func TestExecutor_FullClaimAsksForTheNextOne(t *testing.T) {
+	t.Parallel()
+	t.Run("RUNS-418 a backlog of long runs fills the free slots without another wake", func(t *testing.T) {
+		t.Parallel()
+		const slots, batch = 8, 2
+		allStarted := make(chan struct{})
+		finish := make(chan struct{})
+		var started atomic.Int32
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if started.Add(1) == slots {
+				close(allStarted)
+			}
+			<-finish
+			_, _ = w.Write([]byte(`{"ok": true}`))
+		}))
+		defer ts.Close()
+
+		var claimed atomic.Int32
+		q := &mockExecQueue{dequeueNFn: func(_ context.Context, n int) ([]domain.JobRun, error) {
+			assert.LessOrEqual(t, n, batch)
+			runs := make([]domain.JobRun, 0, n)
+			for range n {
+				run := *testRun(1)
+				run.ID = fmt.Sprintf("run-%d", claimed.Add(1))
+				runs = append(runs, run)
+			}
+			return runs, nil
+		}}
+
+		store, _ := shutdownTestStore(ts.URL)
+		pool := NewPool(slots)
+		wake := make(chan struct{}, 1)
+		exec := NewExecutor(ExecutorConfig{
+			JWTSigningKey: testRunTokenKey, Pool: pool, Queue: q, Store: store, HTTPClient: ts.Client(),
+			Wake: wake, MaxDequeueBatchSize: batch,
+			PollInterval: time.Hour, HeartbeatInterval: time.Hour,
+		})
+		var wg conc.WaitGroup
+		defer wg.Wait()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		defer close(finish)
+		wg.Go(func() { exec.Run(ctx) })
+
+		wake <- struct{}{}
+		waitForSignal(t, allStarted, "the free slots stayed empty beside a backlog")
+		assert.Equal(t, int32(slots), claimed.Load(), "no claim once the slots are full")
+	})
+}

@@ -56,8 +56,8 @@ cost with the final move and `usage` settles what is left owed (`RunMove.Charge`
    at least a gap apart (`QUEUE_WAKE_POLL_GAP`, 40 ms), and the wakes between polls become one poll at the end
    of the gap. The first wake after a quiet spell polls at once. The gap doubles (up to
    `QUEUE_WAKE_POLL_GAP_MAX`) while a poll claims 16 or more runs, and halves while it claims 4 or fewer
-   (`nextWakePollGap`). A poll that fills the pool requests a drain wake so a backlog is claimed without
-   waiting for the ticker. A poll is skipped when memory pressure trips, the database circuit is open, or the
+   (`nextWakePollGap`). After a full claim the next poll follows at once while slots are free, and as soon as
+   a run frees one otherwise, so a backlog is claimed without waiting for the ticker. A poll is skipped when memory pressure trips, the database circuit is open, or the
    pool has no free slot. When the notifier degrades, the loop polls at the degraded interval.
 2. **Claim.** `dequeueRuns` asks the queue for as many runs as the pool has free slots under the limit of
    `AdaptiveConcurrency`, up to `MAX_DEQUEUE_BATCH_SIZE`, optionally by partition. The claim runs under its own context that outlives the
