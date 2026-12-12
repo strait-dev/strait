@@ -138,7 +138,7 @@ func TestTriggerAdmissionContentionMapsToRetryable429(t *testing.T) {
 
 	storeMock := &triggerAdmissionStoreMock{
 		APIStoreMock: &APIStoreMock{},
-		tx:           &triggerAdmissionTx{queryRowErr: &pgconn.PgError{Code: "55P03"}},
+		tx:           &triggerAdmissionTx{lockErr: &pgconn.PgError{Code: "55P03"}},
 	}
 	srv := &Server{store: storeMock}
 	job := &domain.Job{ID: "job-1", ProjectID: "project-1"}
@@ -280,13 +280,16 @@ func (m *triggerAdmissionStoreMock) WithTx(ctx context.Context, fn func(context.
 type triggerAdmissionTx struct {
 	execSQL     []string
 	queryRowSQL []string
-	queryRowErr error
+	lockErr     error
 	counts      map[string]int
 }
 
 func (tx *triggerAdmissionTx) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 	tx.execSQL = append(tx.execSQL, sql)
-	return pgconn.CommandTag{}, nil
+	if tx.lockErr != nil && (strings.Contains(sql, "pg_advisory_xact_lock") || strings.Contains(sql, "FOR UPDATE")) {
+		return pgconn.CommandTag{}, tx.lockErr
+	}
+	return pgconn.NewCommandTag("SELECT 1"), nil
 }
 
 func (tx *triggerAdmissionTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
@@ -295,9 +298,6 @@ func (tx *triggerAdmissionTx) Query(context.Context, string, ...any) (pgx.Rows, 
 
 func (tx *triggerAdmissionTx) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	tx.queryRowSQL = append(tx.queryRowSQL, sql)
-	if tx.queryRowErr != nil {
-		return triggerAdmissionRow{err: tx.queryRowErr}
-	}
 	normalized := strings.Join(strings.Fields(sql), " ")
 	switch {
 	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "state IN ('queued', 'scheduled')"):
@@ -306,10 +306,6 @@ func (tx *triggerAdmissionTx) QueryRow(_ context.Context, sql string, _ ...any) 
 		return triggerAdmissionRow{value: tx.counts["active"]}
 	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "created_at >= $2"):
 		return triggerAdmissionRow{value: tx.counts["job"]}
-	case strings.Contains(normalized, "FROM project_settings"):
-		return triggerAdmissionRow{value: "project-1"}
-	case strings.Contains(normalized, "FROM jobs"):
-		return triggerAdmissionRow{value: "job-1"}
 	default:
 		return triggerAdmissionRow{err: errors.New("unexpected QueryRow SQL: " + normalized)}
 	}

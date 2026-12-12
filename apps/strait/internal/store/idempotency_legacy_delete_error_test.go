@@ -20,16 +20,16 @@ type fakeNoRowsRow struct{}
 
 func (fakeNoRowsRow) Scan(_ ...any) error { return pgx.ErrNoRows }
 
-// lockTakenRow answers a try-lock statement: every lock it asks for was free.
-type lockTakenRow struct{}
+// rowExistsRow answers a claim that got both locks and found a row with the key.
+type rowExistsRow struct{}
 
-func (lockTakenRow) Scan(dest ...any) error {
-	for _, d := range dest {
-		taken, ok := d.(*bool)
+func (rowExistsRow) Scan(dest ...any) error {
+	for i, taken := range []bool{true, true, false} {
+		d, ok := dest[i].(*bool)
 		if !ok {
-			return fmt.Errorf("lockTakenRow: cannot scan into %T", d)
+			return fmt.Errorf("rowExistsRow: cannot scan into %T", dest[i])
 		}
-		*taken = true
+		*d = taken
 	}
 	return nil
 }
@@ -55,7 +55,7 @@ func (b *idempotencyDeleteErrBeginner) Begin(context.Context) (pgx.Tx, error) {
 }
 
 // idempotencyDeleteErrTx drives the advisory-lock path through:
-// advisory lock -> insert no row -> select no row -> delete failure.
+// claim without a row of its own -> select no row -> delete failure.
 type idempotencyDeleteErrTx struct {
 	pgx.Tx
 
@@ -81,8 +81,8 @@ func (d *idempotencyDeleteErrTx) Query(_ context.Context, _ string, _ ...any) (p
 func (d *idempotencyDeleteErrTx) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	switch {
 	case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-		d.calls = append(d.calls, "advisory_lock")
-		return lockTakenRow{}
+		d.calls = append(d.calls, "claim")
+		return rowExistsRow{}
 	case strings.Contains(sql, "INSERT INTO idempotency_keys"):
 		d.calls = append(d.calls, "insert")
 	case strings.Contains(sql, "SELECT status"):

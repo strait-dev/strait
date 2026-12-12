@@ -155,6 +155,18 @@ func (c *ctxAwareDBTX) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx,
 	return beginner.BeginTx(ctx, opts)
 }
 
+func (c *ctxAwareDBTX) deferStatement(ctx context.Context, stmt Deferred) (bool, error) {
+	tx, ok := TxFromContext(ctx)
+	if !ok {
+		return false, nil
+	}
+	inner, ok := tx.(deferrer)
+	if !ok {
+		return false, nil
+	}
+	return inner.deferStatement(ctx, stmt)
+}
+
 // NewWithContextRouting constructs a Queries whose underlying DBTX routes
 // through a per-request transaction when the caller's context carries one,
 // and otherwise falls through to the given pool. Use this constructor for

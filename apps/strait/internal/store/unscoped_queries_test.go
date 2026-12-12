@@ -196,7 +196,7 @@ var unscopedStatements = map[string][]string{
 		"UpsertKnownActor", "UpsertPlanBaseline",
 	},
 	"runs the caller's statements, or sets the session up for them": {
-		"AcquireConn", "CheckPoolScope", "ContextReadingFrom", "ContextWithTx", "EnterPlatformScope",
+		"AcquireConn", "CheckPoolScope", "ContextReadingFrom", "ContextWithTx", "Defer", "EnterPlatformScope",
 		"OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
 		"SetAdmissionTimeouts", "WithSavepoint", "WithTx", "WithTxQueries",
 	},

@@ -130,7 +130,7 @@ type admissionTx struct {
 
 func (tx *admissionTx) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 	tx.execSQL = append(tx.execSQL, sql)
-	return pgconn.CommandTag{}, nil
+	return pgconn.NewCommandTag("SELECT 1"), nil
 }
 
 func (tx *admissionTx) Query(context.Context, string, ...any) (pgx.Rows, error) {

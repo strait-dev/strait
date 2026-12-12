@@ -119,9 +119,6 @@ func (t *fuzzCaptureTx) Query(ctx context.Context, sql string, args ...any) (pgx
 }
 
 func (t *fuzzCaptureTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if strings.Contains(sql, "pg_try_advisory_xact_lock") {
-		return lockTakenRow{}
-	}
 	return t.capture.QueryRow(ctx, sql, args...)
 }
 
@@ -267,8 +264,8 @@ func FuzzTryAcquireIdempotencyKey_KeyPassthrough(f *testing.F) {
 			argsContain(capture.
 				args, key))
 
-		// The first call the store makes is INSERT ... ON CONFLICT DO
-		// NOTHING. The key must be in args exactly as provided.
+		// The first call the store makes locks the key and inserts its row.
+		// The key must be in args exactly as provided.
 
 		// Assert the key is not concatenated into the SQL. Strip
 		// placeholders first so short keys that coincide with

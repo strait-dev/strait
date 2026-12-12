@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -45,6 +46,8 @@ type holdTracer struct {
 	slowest  string
 	slowTime time.Duration
 	steps    []string
+	// batch holds the statements of the batch under way.
+	batch []string
 }
 
 type tracedSQL struct{}
@@ -101,18 +104,29 @@ func (h *holdTracer) reset() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.began, h.txConn, h.done, h.others, h.held, h.inSQL, h.trips, h.slowest, h.slowTime, h.steps = time.Time{}, nil, false, nil, 0, 0, 0, "", 0, nil
+	h.batch = nil
 }
 
-func (h *holdTracer) TraceBatchStart(ctx context.Context, conn *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+func (h *holdTracer) TraceBatchStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.began.IsZero() && strings.EqualFold(data.Batch.QueuedQueries[0].SQL, "begin") {
+		h.began, h.txConn = time.Now(), conn
+	}
 	if h.window(conn, "(batch)") {
 		h.started = time.Now()
 	}
 	return ctx
 }
 
-func (h *holdTracer) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+func (h *holdTracer) TraceBatchQuery(_ context.Context, conn *pgx.Conn, data pgx.TraceBatchQueryData) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.done || conn != h.txConn {
+		return
+	}
+	h.batch = append(h.batch, strings.Join(strings.Fields(data.SQL), " "))
+}
 
 func (h *holdTracer) TraceBatchEnd(_ context.Context, conn *pgx.Conn, _ pgx.TraceBatchEndData) {
 	h.mu.Lock()
@@ -123,10 +137,14 @@ func (h *holdTracer) TraceBatchEnd(_ context.Context, conn *pgx.Conn, _ pgx.Trac
 	took := time.Since(h.started)
 	h.inSQL += took
 	h.trips++
-	h.steps = append(h.steps, took.Round(time.Microsecond).String()+" (batch)")
+	h.steps = append(h.steps, took.Round(time.Microsecond).String()+" "+strings.Join(h.batch, " | "))
 	if took > h.slowTime {
-		h.slowest, h.slowTime = "(batch)", took
+		h.slowest, h.slowTime = strings.Join(h.batch, " | "), took
 	}
+	if slices.Contains(h.batch, "commit") {
+		h.held, h.done = time.Since(h.began), true
+	}
+	h.batch = nil
 }
 
 var _ pgx.BatchTracer = (*holdTracer)(nil)
@@ -219,8 +237,8 @@ func TestTriggerRoundTrips(t *testing.T) {
 		assert.Zero(t, strings.Count(steps, "SET LOCAL"), steps)
 		assert.Equal(t, 1, strings.Count(steps, "set_config('statement_timeout', '250ms', true), set_config('lock_timeout', '2500ms', true)"), steps)
 	})
-	t.Run("RUNS-294 a trigger transaction stays within 16 round trips", func(t *testing.T) {
-		assert.LessOrEqual(t, h.tracer.trips, 16, steps)
+	t.Run("RUNS-294 a trigger transaction without caches is 7 round trips", func(t *testing.T) {
+		assert.Equal(t, 7, h.tracer.trips, steps)
 	})
 }
 

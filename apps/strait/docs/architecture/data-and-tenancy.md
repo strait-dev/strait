@@ -325,6 +325,11 @@ platform scope, and the test fails when one is added or removed. `internal/crash
 runs the server as the application role, with one pool and with the policies armed to raise on a
 statement that has no scope.
 
+The transaction of a writing request begins with its first statement (`store.BeginRequestTx`). The
+`BEGIN`, the `set_config` that names the project and that statement are one pipeline, in that order,
+so no statement reaches a table before the transaction names the project. If one of them fails, the
+server runs none of those after it.
+
 Row level security is a guard against a missing filter, not against someone who holds the role's
 password: any session may set either setting.
 

@@ -86,7 +86,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    (`prepareLeaseBeforeTx`), so the runs of its first steps spend lease tokens and the request does not
    lock the project's bucket row until it commits; the database admission gate (`db_admission_gate.go`) bounds writers by pool size and
    answers 429 with `Retry-After` past its line; then `rlsTxMiddleware` begins a transaction with the
-   project set as the row level security scope.
+   project set as the row level security scope (`store.BeginRequestTx`, which sends both with the first
+   statement of the handler).
 5. **Handler**: builds a scope from the request, calls the store and the owning module, and returns
    typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
    run and its ready event commit together.

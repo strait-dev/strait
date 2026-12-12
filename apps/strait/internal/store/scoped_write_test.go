@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -49,7 +51,7 @@ var (
 	// bound queries of their caller. TestScopedWritesBind requires every caller to
 	// bind first.
 	boundByCaller = []string{
-		"deleteJobTx", "deleteWebhookSubscriptionLocked", "tryAcquireWithAdvisoryLock", "claimIdempotencyKey", "insertIdempotencyKey",
+		"deleteJobTx", "deleteWebhookSubscriptionLocked", "tryAcquireWithAdvisoryLock", "claimIdempotencyKey", "getIdempotencyKey",
 		"dropAuditEventDeadletterWithAuditTx", "replayAuditEventDeadletterTx",
 		"createNotificationChannelWithProjectLimitLocked", "createWebhookSubscriptionWithLimitsLocked", "takeWorkflowRunPlace",
 	}
@@ -436,23 +438,46 @@ func TestBindPlan(t *testing.T) {
 		_, known = TxProject(tx)
 		assert.False(t, known, "a transaction that entered the platform scope names no project it can vouch for")
 	})
-	t.Run("DB-025 a rolled back savepoint forgets the project", func(t *testing.T) {
+	t.Run("DB-025 a rolled back savepoint names the project it began with", func(t *testing.T) {
 		t.Parallel()
-		parent := &batchCaptureTx{}
-		parent.beginFn = func(context.Context) (pgx.Tx, error) { return rolledBackTx{}, nil }
-		tx := TxScopedTo(parent, mine)
-		nested, err := tx.Begin(ctx)
-		require.NoError(t, err)
-		project, known := TxProject(nested)
-		assert.True(t, known)
-		assert.Equal(t, mine, project)
-		require.NoError(t, nested.Rollback(ctx))
-		_, known = TxProject(tx)
-		assert.False(t, known)
+		for name, rollback := range map[string]error{"rolled back": nil, "ended before": pgx.ErrTxClosed, "failed": errors.New("lost connection")} {
+			parent := &batchCaptureTx{}
+			parent.beginFn = func(context.Context) (pgx.Tx, error) { return endedSavepoint{err: rollback}, nil }
+			tx := TxScopedTo(parent, mine)
+			nested, err := tx.Begin(ctx)
+			require.NoError(t, err)
+			_, err = nested.Exec(ctx, setProjectContextSQL, other)
+			require.NoError(t, err)
+			project, known := TxProject(tx)
+			require.True(t, known)
+			require.Equal(t, other, project)
+
+			require.ErrorIs(t, nested.Rollback(ctx), rollback)
+
+			project, known = TxProject(tx)
+			switch name {
+			case "rolled back":
+				assert.True(t, known)
+				assert.Equal(t, mine, project, "the server puts back what the savepoint found")
+			case "ended before":
+				assert.True(t, known)
+				assert.Equal(t, other, project, "nothing was undone")
+			default:
+				assert.False(t, known)
+			}
+		}
 	})
 }
 
-// rolledBackTx is a savepoint that can be rolled back.
-type rolledBackTx struct{ pgx.Tx }
+// endedSavepoint is a savepoint that runs any statement and answers its rollback with err.
+type endedSavepoint struct {
+	pgx.Tx
 
-func (rolledBackTx) Rollback(context.Context) error { return nil }
+	err error
+}
+
+func (endedSavepoint) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (s endedSavepoint) Rollback(context.Context) error { return s.err }

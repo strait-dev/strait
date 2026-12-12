@@ -31,20 +31,18 @@ const (
 // wait for the locks LockAdmission takes. Both last until the transaction ends or
 // ResetAdmissionTimeouts runs.
 func SetAdmissionTimeouts(ctx context.Context, tx DBTX) error {
-	if _, err := tx.Exec(ctx, setAdmissionTimeoutsSQL); err != nil {
+	return Defer(ctx, tx, Deferred{SQL: setAdmissionTimeoutsSQL, Failed: func(err error) error {
 		return fmt.Errorf("set trigger admission timeouts: %w", err)
-	}
-	return nil
+	}})
 }
 
 // ResetAdmissionTimeouts puts the timeouts of an admission back to the
 // connection's own values. SET LOCAL outlives the release of a savepoint, so an
 // admission inside a larger transaction calls this before it releases.
 func ResetAdmissionTimeouts(ctx context.Context, tx DBTX) error {
-	if _, err := tx.Exec(ctx, resetAdmissionTimeoutsSQL); err != nil {
+	return Defer(ctx, tx, Deferred{SQL: resetAdmissionTimeoutsSQL, Failed: func(err error) error {
 		return fmt.Errorf("reset trigger admission timeouts: %w", err)
-	}
-	return nil
+	}})
 }
 
 // AdmissionLockKey is the two-part advisory lock key of a project's admission.
@@ -138,36 +136,33 @@ type AdmissionLocks struct {
 // row, then the job's row. A schedule fire takes the first alone, which is why
 // the API takes it too. The wait for a lock is bounded by the lock timeout
 // SetAdmissionTimeouts sets, which the caller sets first.
+//
+// On the transaction of an API request the locks travel with the next statement, the
+// count they protect (see Defer). The server runs the statements of a round trip one
+// after another and gives each its own snapshot, so the count still sees what the
+// holder before it committed.
 func LockAdmission(ctx context.Context, tx DBTX, locks AdmissionLocks) error {
-	if locks == (AdmissionLocks{}) {
-		return nil
-	}
 	if locks.ProjectID != "" {
-		if err := LockProjectAdmission(ctx, tx, locks.ProjectID); err != nil {
-			return classifyAdmissionLockError(err)
+		key := ProjectAdmissionLockKey(locks.ProjectID)
+		if err := lockForAdmission(ctx, tx, lockAdmissionKeySQL, key.Class, key.Object); err != nil {
+			return err
 		}
 	}
 	if locks.SettingsProjectID != "" {
-		var locked string
-		if err := tx.QueryRow(ctx, `
-			SELECT project_id
-			FROM project_settings
-			WHERE project_id = $1
-			FOR UPDATE`, locks.SettingsProjectID).Scan(&locked); err != nil {
-			return classifyAdmissionLockError(err)
+		if err := lockForAdmission(ctx, tx,
+			"SELECT project_id FROM project_settings WHERE project_id = $1 FOR UPDATE", locks.SettingsProjectID); err != nil {
+			return err
 		}
 	}
 	if locks.JobID != "" {
-		var locked string
-		if err := tx.QueryRow(ctx, `
-			SELECT id
-			FROM jobs
-			WHERE id = $1
-			FOR UPDATE`, locks.JobID).Scan(&locked); err != nil {
-			return classifyAdmissionLockError(err)
-		}
+		return lockForAdmission(ctx, tx, "SELECT id FROM jobs WHERE id = $1 FOR UPDATE", locks.JobID)
 	}
 	return nil
+}
+
+// lockForAdmission runs a statement that takes one lock and returns one row.
+func lockForAdmission(ctx context.Context, tx DBTX, sql string, args ...any) error {
+	return Defer(ctx, tx, Deferred{SQL: sql, Args: args, Rows: 1, Failed: classifyAdmissionLockError})
 }
 
 func classifyAdmissionLockError(err error) error {

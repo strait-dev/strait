@@ -191,6 +191,19 @@ func (b projectBinding) QueryRow(ctx context.Context, sql string, args ...any) p
 	return projectRow{results: results, err: err}
 }
 
+// deferStatement keeps a statement back when it needs no bind, which the session already naming
+// the project means.
+func (b projectBinding) deferStatement(ctx context.Context, stmt Deferred) (bool, error) {
+	inner, ok := b.db.(deferrer)
+	if !ok {
+		return false, nil
+	}
+	if before, after := b.plan(ctx); len(before)+len(after) > 0 {
+		return false, nil
+	}
+	return inner.deferStatement(ctx, stmt)
+}
+
 // send returns the results of the statement. Closing them reads what follows it.
 func (b projectBinding) send(ctx context.Context, sql string, args []any) (pgx.BatchResults, error) {
 	return b.sendAll(ctx, []*pgx.QueuedQuery{{SQL: sql, Arguments: args}})
@@ -313,6 +326,10 @@ func (t boundTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResul
 // refused rather than sent under the caller's scope.
 func (t boundTx) CopyFrom(context.Context, pgx.Identifier, []string, pgx.CopyFromSource) (int64, error) {
 	return 0, errCannotBind
+}
+
+func (t boundTx) deferStatement(ctx context.Context, stmt Deferred) (bool, error) {
+	return t.binding.deferStatement(ctx, stmt)
 }
 
 // sessionScope implements scopeTx: a bind puts back what it found, so the

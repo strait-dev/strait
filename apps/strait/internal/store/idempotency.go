@@ -274,49 +274,30 @@ func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeg
 // claimIdempotencyKey takes the key on tx, or answers for the request that has
 // it. The locks it takes last until the outermost transaction ends.
 func (q *Queries) claimIdempotencyKey(ctx context.Context, tx pgx.Tx, projectID string, claim idempotencyClaim) (idempotencyAnswer, error) {
-	var first, second bool
-	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1), pg_try_advisory_xact_lock($2)",
-		claim.locks[0], claim.locks[1]).Scan(&first, &second); err != nil {
-		return idempotencyAnswer{}, fmt.Errorf("advisory lock: %w", err)
+	sealedHash := q.sealRequestHash(claim.requestHash)
+	var first, second, inserted bool
+	if err := tx.QueryRow(ctx, claimIdempotencyKeySQL,
+		claim.locks[0], claim.locks[1], claim.allowSplit, projectID, claim.key, claim.expiresAt, sealedHash,
+	).Scan(&first, &second, &inserted); err != nil {
+		return idempotencyAnswer{}, fmt.Errorf("claim idempotency key: %w", err)
 	}
-	if !first && !second {
-		// Another request has this key. It may only be replaying the response, so
-		// a committed row answers; without one the request is still running.
-		answer, found, err := q.getIdempotencyKey(ctx, tx, projectID, claim)
-		if err != nil || found {
-			return answer, err
-		}
-		return idempotencyAnswer{status: IdempotencyPending}, nil
+	if inserted {
+		return idempotencyAnswer{status: IdempotencyAcquired}, nil
 	}
 	if first != second && !claim.allowSplit {
 		return idempotencyAnswer{}, errIdempotencyLockSplit
 	}
-	return q.insertIdempotencyKey(ctx, tx, projectID, claim)
-}
 
-// insertIdempotencyKey takes the key unless a live row already has it.
-func (q *Queries) insertIdempotencyKey(ctx context.Context, tx pgx.Tx, projectID string, claim idempotencyClaim) (idempotencyAnswer, error) {
-	// Insert with RETURNING so the winner avoids the second round-trip.
-	sealedHash := q.sealRequestHash(claim.requestHash)
-	var insertedExpires time.Time
-	err := tx.QueryRow(ctx, `
-		INSERT INTO idempotency_keys (project_id, key, status, expires_at, request_hash)
-		VALUES ($1, $2, 'pending', $3, NULLIF($4, ''))
-		ON CONFLICT (project_id, key) DO NOTHING
-		RETURNING expires_at`,
-		projectID, claim.key, claim.expiresAt, sealedHash,
-	).Scan(&insertedExpires)
-	if err == nil {
-		return idempotencyAnswer{status: IdempotencyAcquired}, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return idempotencyAnswer{}, fmt.Errorf("insert idempotency key: %w", err)
-	}
-
-	// Conflict: an existing row holds the key. Read it.
+	// A row has the key, or another request does. That request may only be replaying the
+	// response, so a committed row answers for both. This is a new statement: its snapshot is
+	// taken after the locks, so it sees what their last holder committed.
 	answer, found, err := q.getIdempotencyKey(ctx, tx, projectID, claim)
 	if err != nil || found {
 		return answer, err
+	}
+	if !first && !second {
+		// Without a committed row the other request is still running.
+		return idempotencyAnswer{status: IdempotencyPending}, nil
 	}
 	// The existing row has expired. The advisory locks keep this serialized;
 	// replace the stale row in-place.
@@ -326,6 +307,22 @@ func (q *Queries) insertIdempotencyKey(ctx context.Context, tx pgx.Tx, projectID
 	}
 	return idempotencyAnswer{status: status}, nil
 }
+
+// claimIdempotencyKeySQL takes the two locks of a key and, holding them, inserts its pending row
+// unless a row has the key. A request that does not get the locks inserts nothing, so it never
+// waits for the row of a request that is still running.
+const claimIdempotencyKeySQL = `
+	WITH lock AS MATERIALIZED (
+		SELECT pg_try_advisory_xact_lock($1) AS first, pg_try_advisory_xact_lock($2) AS second
+	), inserted AS (
+		INSERT INTO idempotency_keys (project_id, key, status, expires_at, request_hash)
+		SELECT $4, $5, 'pending', $6::timestamptz, NULLIF($7, '')
+		FROM lock
+		WHERE (lock.first AND lock.second) OR ($3::boolean AND (lock.first OR lock.second))
+		ON CONFLICT (project_id, key) DO NOTHING
+		RETURNING 1
+	)
+	SELECT lock.first, lock.second, EXISTS (SELECT 1 FROM inserted) FROM lock`
 
 // getIdempotencyKey answers from the committed row of a key. found is false
 // when there is no live row.
@@ -361,7 +358,7 @@ func (q *Queries) getIdempotencyKey(ctx context.Context, tx pgx.Tx, projectID st
 }
 
 // replaceExpiredIdempotencyRow handles the rare race where the SELECT inside
-// insertIdempotencyKey found no live row (the existing entry expired
+// claimIdempotencyKey found no live row (the existing entry expired
 // between the INSERT and SELECT). The advisory locks keep this serialized:
 // delete the stale row in-place and re-attempt the INSERT. Returns
 // IdempotencyAcquired on insert win, IdempotencyPending when a concurrent
@@ -415,16 +412,14 @@ func (q *Queries) CompleteIdempotencyKey(ctx context.Context, scope ProjectScope
 		return fmt.Errorf("encode idempotency response body: %w", err)
 	}
 
-	_, err = q.db.Exec(ctx, `
+	return Defer(ctx, q.db, Deferred{
+		SQL: `
 		UPDATE idempotency_keys
 		SET status = 'completed', response_status = $3, response_headers = $4, response_body = $5
 		WHERE project_id = $1 AND key = $2 AND status = 'pending'`,
-		projectID, key, responseStatus, hdrJSON, bodyJSON,
-	)
-	if err != nil {
-		return fmt.Errorf("complete idempotency key: %w", err)
-	}
-	return nil
+		Args:   []any{projectID, key, responseStatus, hdrJSON, bodyJSON},
+		Failed: func(err error) error { return fmt.Errorf("complete idempotency key: %w", err) },
+	})
 }
 
 func (q *Queries) encryptIdempotencyResponseBody(body []byte) ([]byte, error) {

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -31,12 +32,16 @@ type projectTx struct {
 	pgx.Tx
 
 	state *sessionState
-	// savepoint marks a nested transaction: rolling it back undoes whatever
-	// it set, which the state cannot follow.
+	// savepoint marks a nested transaction, and began is what its session named
+	// when it began, which is what rolling it back returns to.
 	savepoint bool
+	began     sessionState
 }
 
-var _ scopeTx = (*projectTx)(nil)
+var (
+	_ scopeTx  = (*projectTx)(nil)
+	_ deferrer = (*projectTx)(nil)
+)
 
 // TxScopedTo returns tx marked as one whose session names projectID, for a
 // caller that has set it. A transaction that already tracks its project is
@@ -110,15 +115,30 @@ func (t *projectTx) Begin(ctx context.Context) (pgx.Tx, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &projectTx{Tx: nested, state: t.state, savepoint: true}, nil
+	return &projectTx{Tx: nested, state: t.state, savepoint: true, began: *t.state}, nil
 }
 
 // Rollback implements pgx.Tx.
 func (t *projectTx) Rollback(ctx context.Context) error {
-	if t.savepoint {
+	err := t.Tx.Rollback(ctx)
+	switch {
+	case !t.savepoint || errors.Is(err, pgx.ErrTxClosed):
+		// A savepoint that ended earlier undoes nothing now.
+	case err != nil:
 		t.state.known = false
+	default:
+		*t.state = t.began
 	}
-	return t.Tx.Rollback(ctx)
+	return err
+}
+
+// deferStatement keeps a statement back when the transaction under this one can.
+func (t *projectTx) deferStatement(ctx context.Context, stmt Deferred) (bool, error) {
+	inner, ok := t.Tx.(deferrer)
+	if !ok || namesScope(stmt.SQL) {
+		return false, nil
+	}
+	return inner.deferStatement(ctx, stmt)
 }
 
 func (t *projectTx) sessionScope() (string, bool) { return t.state.project, t.state.known }

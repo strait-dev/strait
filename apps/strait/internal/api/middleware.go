@@ -1084,7 +1084,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		}
 		s.prepareLeaseBeforeTx(r, projectID)
 		admissionCtx, admissionCancel := context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
-		tx, err := s.txPool.Begin(admissionCtx)
+		tx, err := store.BeginRequestTx(admissionCtx, s.txPool, projectID)
 		admissionCancel()
 		if err != nil {
 			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
@@ -1094,25 +1094,6 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			}
 			respondServerError(w, r, "security context initialization failed", err)
 			return
-		}
-
-		// A pool that scopes each transaction to the context names the project in
-		// the round trip that begins it; any other needs a statement of its own.
-		if held, known := store.TxProject(tx); !known || held != projectID {
-			admissionCtx, admissionCancel = context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
-			_, err = tx.Exec(admissionCtx, "SELECT set_config('app.current_project_id', $1, true)", projectID)
-			admissionCancel()
-			if err != nil {
-				rollbackDetached(ctx, tx, "after set_config error")
-				if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
-					slog.Info("retryable RLS project context failure", fieldProjectID, projectID, fieldError, err)
-					respondDatabaseAdmission429(w, r)
-					return
-				}
-				respondServerError(w, r, "security context initialization failed", err)
-				return
-			}
-			tx = store.TxScopedTo(tx, projectID)
 		}
 
 		hooks := &txCompletionHooks{}

@@ -142,17 +142,7 @@ func (r *RoundTrips) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, _ pgx.Tr
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	since, held := r.locked[conn]
-	switch {
-	case held && (statement == "commit" || statement == "rollback"):
-		r.lockTime += time.Since(since)
-		delete(r.locked, conn)
-	case !held && strings.Contains(statement, r.LockStatement):
-		if r.locked == nil {
-			r.locked = map[*pgx.Conn]time.Time{}
-		}
-		r.locked[conn] = time.Now()
-	}
+	r.followLock(conn, statement)
 }
 
 // TraceBatchStart implements pgx.BatchTracer: a batch is one round trip however
@@ -163,13 +153,16 @@ func (r *RoundTrips) TraceBatchStart(ctx context.Context, conn *pgx.Conn, _ pgx.
 }
 
 // TraceBatchQuery implements pgx.BatchTracer.
-func (r *RoundTrips) TraceBatchQuery(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
+func (r *RoundTrips) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pgx.TraceBatchQueryData) {
 	if !r.counts(ctx) {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.countStatement(data.SQL)
+	if r.LockStatement != "" {
+		r.followLock(conn, data.SQL)
+	}
 }
 
 // TraceBatchEnd implements pgx.BatchTracer.
@@ -183,6 +176,21 @@ func (r *RoundTrips) TraceCopyFromStart(ctx context.Context, conn *pgx.Conn, _ p
 
 // TraceCopyFromEnd implements pgx.CopyFromTracer.
 func (r *RoundTrips) TraceCopyFromEnd(context.Context, *pgx.Conn, pgx.TraceCopyFromEndData) {}
+
+// followLock notes that conn took the lock or ended the transaction that held it.
+func (r *RoundTrips) followLock(conn *pgx.Conn, statement string) {
+	since, held := r.locked[conn]
+	switch {
+	case held && (statement == "commit" || statement == "rollback"):
+		r.lockTime += time.Since(since)
+		delete(r.locked, conn)
+	case !held && strings.Contains(statement, r.LockStatement):
+		if r.locked == nil {
+			r.locked = map[*pgx.Conn]time.Time{}
+		}
+		r.locked[conn] = time.Now()
+	}
+}
 
 func (r *RoundTrips) countStatement(sql string) {
 	r.statements++

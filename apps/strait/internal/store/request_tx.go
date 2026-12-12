@@ -1,0 +1,503 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// The transaction of an API request. A statement whose answer nobody reads (BEGIN, the project
+// row level security reads, a savepoint and its release, a timeout, a lock) costs a round trip
+// when it is sent alone, and the request holds its connection and its locks for each of them. This
+// transaction keeps such statements back and sends them in front of the next one that has an
+// answer, or with the commit.
+
+// errRequestTxEnded refuses a statement that would run after the server ended the transaction.
+// Such a statement would commit on its own, and name no project.
+var errRequestTxEnded = errors.New("request transaction is not open on its connection")
+
+// requestRollbackTimeout bounds the rollback of a transaction that could not name its project.
+const requestRollbackTimeout = 2 * time.Second
+
+// Deferred is a statement whose caller needs to know only that it succeeded before the transaction
+// commits.
+type Deferred struct {
+	SQL  string
+	Args []any
+	// Rows is how many rows the statement must return or change; 0 takes any number.
+	Rows int64
+	// Failed, when set, turns the statement's error into the one its caller means.
+	Failed func(error) error
+}
+
+func (d Deferred) check(tag pgconn.CommandTag, err error) error {
+	if err == nil && d.Rows > 0 && tag.RowsAffected() != d.Rows {
+		err = fmt.Errorf("statement affected %d rows, not %d: %w", tag.RowsAffected(), d.Rows, pgx.ErrNoRows)
+	}
+	if err != nil && d.Failed != nil {
+		err = d.Failed(err)
+	}
+	return err
+}
+
+// deferrer is a database that can keep a statement back. It reports false when it cannot, and
+// the caller then runs the statement.
+type deferrer interface {
+	deferStatement(ctx context.Context, stmt Deferred) (bool, error)
+}
+
+// Defer runs a statement on db. On the transaction of an API request it goes out with the next
+// statement that has an answer, so its error comes from that statement or from the commit; the
+// statements run in the order they were given either way. On any other database it runs now.
+func Defer(ctx context.Context, db DBTX, stmt Deferred) error {
+	if d, ok := db.(deferrer); ok {
+		if kept, err := d.deferStatement(ctx, stmt); kept || err != nil {
+			return err
+		}
+	}
+	return stmt.check(db.Exec(ctx, stmt.SQL, stmt.Args...))
+}
+
+// BeginRequestTx begins the transaction of an API request of projectID. No statement reaches a
+// table before the transaction names the project for row level security. On a pool the BEGIN and
+// the project travel with the first statement of the request, and a request that sends none asks
+// the database for nothing; the connection is taken now, so a full pool fails here.
+func BeginRequestTx(ctx context.Context, db TxBeginner, projectID string) (pgx.Tx, error) {
+	ctx = ProjectScopedContext(ctx, projectID)
+	if pool, ok := db.(connAcquirer); ok {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			return nil, err
+		}
+		tx := &requestTx{conn: conn}
+		tx.pending = []keptStatement{
+			{SQL: "begin", begins: true},
+			{SQL: setProjectSQL, Args: []any{projectID}},
+		}
+		return TxScopedTo(tx, projectID), nil
+	}
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A database that scopes each transaction to its context named the project already.
+	if held, known := TxProject(tx); known && held == projectID {
+		return tx, nil
+	}
+	if _, err := tx.Exec(ctx, setProjectSQL, projectID); err != nil {
+		// The request may be gone, and the connection must not stay in the transaction.
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), requestRollbackTimeout)
+		defer cancel()
+		return nil, errors.Join(fmt.Errorf("name the project of the request: %w", err), tx.Rollback(rollbackCtx))
+	}
+	return TxScopedTo(tx, projectID), nil
+}
+
+// keptStatement is a statement waiting to be sent.
+type keptStatement struct {
+	Deferred
+
+	begins    bool
+	savepoint *requestSavepoint
+	// work says the statement was given by a caller, so a commit has to send it.
+	work bool
+}
+
+// requestTx is a pgx.Tx over a connection of its own. Like any transaction it serves one
+// goroutine.
+type requestTx struct {
+	conn    *pgxpool.Conn
+	pending []keptStatement
+	// open holds the savepoints not ended yet, outermost first.
+	open   []*requestSavepoint
+	begun  bool
+	closed bool
+	// lost is why the transaction can only roll back: a kept statement did not run and the server
+	// did not mark the transaction as failed, so nothing else would stop the commit.
+	lost error
+}
+
+var (
+	_ pgx.Tx   = (*requestTx)(nil)
+	_ deferrer = (*requestTx)(nil)
+	_ pgx.Tx   = (*requestSavepoint)(nil)
+	_ deferrer = (*requestSavepoint)(nil)
+)
+
+const (
+	pgTxIdle   = 'I'
+	pgTxFailed = 'E'
+)
+
+// Exec implements pgx.Tx.
+func (t *requestTx) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+	if len(t.pending) == 0 {
+		if err := t.usable(); err != nil {
+			return pgconn.CommandTag{}, err
+		}
+		return t.conn.Exec(ctx, sql, arguments...)
+	}
+	results, err := t.send(ctx, []*pgx.QueuedQuery{{SQL: sql, Arguments: arguments}})
+	if err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	tag, err := results.Exec()
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	return tag, err
+}
+
+// Query implements pgx.Tx.
+func (t *requestTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if len(t.pending) == 0 {
+		if err := t.usable(); err != nil {
+			return nil, err
+		}
+		return t.conn.Query(ctx, sql, args...)
+	}
+	results, err := t.send(ctx, []*pgx.QueuedQuery{{SQL: sql, Arguments: args}})
+	if err != nil {
+		return nil, err
+	}
+	rows, err := results.Query()
+	if err != nil {
+		rows.Close() //nolint:nilaway // pgx returns non-nil closed rows alongside a query error
+		return nil, errors.Join(err, results.Close())
+	}
+	return &projectRows{Rows: rows, results: results}, nil
+}
+
+// QueryRow implements pgx.Tx.
+func (t *requestTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if len(t.pending) == 0 {
+		if err := t.usable(); err != nil {
+			return refusedRow{err: err}
+		}
+		return t.conn.QueryRow(ctx, sql, args...)
+	}
+	results, err := t.send(ctx, []*pgx.QueuedQuery{{SQL: sql, Arguments: args}})
+	return projectRow{results: results, err: err}
+}
+
+// SendBatch implements pgx.Tx.
+func (t *requestTx) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	if len(t.pending) == 0 {
+		if err := t.usable(); err != nil {
+			return failedBatch{err: err}
+		}
+		return t.conn.SendBatch(ctx, batch)
+	}
+	results, err := t.send(ctx, batch.QueuedQueries)
+	if err != nil {
+		return failedBatch{err: err}
+	}
+	return results
+}
+
+// CopyFrom implements pgx.Tx.
+func (t *requestTx) CopyFrom(ctx context.Context, table pgx.Identifier, columns []string, source pgx.CopyFromSource) (int64, error) {
+	if err := t.flush(ctx); err != nil {
+		return 0, err
+	}
+	return t.conn.CopyFrom(ctx, table, columns, source)
+}
+
+// Prepare implements pgx.Tx.
+func (t *requestTx) Prepare(ctx context.Context, name, sql string) (*pgconn.StatementDescription, error) {
+	if err := t.flush(ctx); err != nil {
+		return nil, err
+	}
+	return t.conn.Conn().Prepare(ctx, name, sql)
+}
+
+// LargeObjects implements pgx.Tx. No request uses them, and the pgx type cannot be built over
+// another transaction.
+func (t *requestTx) LargeObjects() pgx.LargeObjects { return pgx.LargeObjects{} }
+
+// Conn implements pgx.Tx. A statement sent on the connection itself does not wait for the kept
+// ones, so nothing but a look at the connection may use it.
+func (t *requestTx) Conn() *pgx.Conn { return t.conn.Conn() }
+
+// Begin implements pgx.Tx with a savepoint. Its name is its depth: each name is prepared once on
+// a connection, so a request that opens many in turn must not make up new ones.
+func (t *requestTx) Begin(context.Context) (pgx.Tx, error) {
+	if err := t.usable(); err != nil {
+		return nil, err
+	}
+	savepoint := &requestSavepoint{tx: t, name: "sp_" + strconv.Itoa(len(t.open)+1)}
+	t.open = append(t.open, savepoint)
+	t.pending = append(t.pending, keptStatement{SQL: "savepoint " + savepoint.name, savepoint: savepoint})
+	return savepoint, nil
+}
+
+// Commit implements pgx.Tx. The kept statements and the commit are one round trip, and the server
+// skips the commit when one of them fails. A transaction that did nothing has nothing to commit.
+func (t *requestTx) Commit(ctx context.Context) error {
+	if t.closed {
+		return pgx.ErrTxClosed
+	}
+	defer t.release()
+	if !t.begun && t.lost == nil && !slices.ContainsFunc(t.pending, func(stmt keptStatement) bool { return stmt.work }) {
+		return nil
+	}
+	err := t.checkBeforeCommit(ctx)
+	var tag pgconn.CommandTag
+	if err == nil {
+		tag, err = t.Exec(ctx, "commit")
+	}
+	if err == nil && tag.String() == "ROLLBACK" {
+		err = pgx.ErrTxCommitRollback
+	}
+	if err != nil {
+		// A connection that cannot roll back is closed, and the commit error is the answer.
+		_ = t.abandon(ctx)
+	}
+	return err
+}
+
+// Rollback implements pgx.Tx. What was kept is dropped.
+func (t *requestTx) Rollback(ctx context.Context) error {
+	if t.closed {
+		return pgx.ErrTxClosed
+	}
+	defer t.release()
+	return t.abandon(ctx)
+}
+
+func (t *requestTx) usable() error {
+	switch {
+	case t.closed:
+		return pgx.ErrTxClosed
+	case t.lost != nil:
+		return t.lost
+	case t.begun && t.conn.Conn().PgConn().TxStatus() == pgTxIdle:
+		return errRequestTxEnded
+	}
+	return nil
+}
+
+func (t *requestTx) deferStatement(_ context.Context, stmt Deferred) (bool, error) {
+	if err := t.usable(); err != nil {
+		return false, err
+	}
+	t.pending = append(t.pending, keptStatement{Deferred: stmt, work: true})
+	return true, nil
+}
+
+// send sends the kept statements and then queries in one round trip, and returns the results of
+// queries. An error of a kept statement is the error of the call, and queries did not run.
+func (t *requestTx) send(ctx context.Context, queries []*pgx.QueuedQuery) (pgx.BatchResults, error) {
+	if err := t.usable(); err != nil {
+		return nil, err
+	}
+	kept := t.pending
+	t.pending = nil
+	batch := &pgx.Batch{QueuedQueries: make([]*pgx.QueuedQuery, 0, len(kept)+len(queries))}
+	for _, stmt := range kept {
+		batch.Queue(stmt.SQL, stmt.Args...)
+	}
+	batch.QueuedQueries = append(batch.QueuedQueries, queries...)
+	results := t.conn.SendBatch(ctx, batch)
+	for _, stmt := range kept {
+		if err := stmt.check(results.Exec()); err != nil {
+			_ = results.Close()
+			if t.conn.Conn().PgConn().TxStatus() != pgTxFailed {
+				t.lost = err
+			}
+			return nil, err
+		}
+		if stmt.begins {
+			t.begun = true
+		}
+		if stmt.savepoint != nil {
+			stmt.savepoint.made = true
+		}
+	}
+	return results, nil
+}
+
+// flush sends the kept statements on their own, for a call that cannot carry them.
+func (t *requestTx) flush(ctx context.Context) error {
+	if len(t.pending) == 0 {
+		return t.usable()
+	}
+	results, err := t.send(ctx, nil)
+	if err != nil {
+		return err
+	}
+	return results.Close()
+}
+
+// checkBeforeCommit sends the kept statements ahead of the commit when one has to affect a number
+// of rows: the server stops a commit behind an error, not behind a count.
+func (t *requestTx) checkBeforeCommit(ctx context.Context) error {
+	if !slices.ContainsFunc(t.pending, func(stmt keptStatement) bool { return stmt.Rows > 0 }) {
+		return nil
+	}
+	return t.flush(ctx)
+}
+
+// abandon ends the transaction on the server if one is open there. A connection that cannot do
+// it is closed, which ends the transaction too.
+func (t *requestTx) abandon(ctx context.Context) error {
+	conn := t.conn.Conn()
+	if conn.PgConn().TxStatus() == pgTxIdle {
+		return nil
+	}
+	if _, err := conn.Exec(ctx, "rollback"); err != nil {
+		_ = conn.Close(ctx)
+		return err
+	}
+	return nil
+}
+
+func (t *requestTx) release() {
+	t.closed, t.pending, t.open = true, nil, nil
+	t.conn.Release()
+}
+
+// requestSavepoint is a savepoint of a requestTx.
+type requestSavepoint struct {
+	tx   *requestTx
+	name string
+	// made says the server has the savepoint.
+	made   bool
+	closed bool
+}
+
+// Commit implements pgx.Tx: it releases the savepoint with the next statement.
+func (s *requestSavepoint) Commit(context.Context) error {
+	if err := s.usable(); err != nil {
+		return err
+	}
+	s.end()
+	if at := s.keptAt(); at >= 0 && at == len(s.tx.pending)-1 {
+		s.tx.pending = s.tx.pending[:at]
+		return nil
+	}
+	s.tx.pending = append(s.tx.pending, keptStatement{SQL: "release savepoint " + s.name})
+	return nil
+}
+
+// Rollback implements pgx.Tx. A savepoint that was not sent takes what was kept since with it.
+func (s *requestSavepoint) Rollback(ctx context.Context) error {
+	if s.closed || s.tx.closed {
+		return pgx.ErrTxClosed
+	}
+	s.end()
+	if s.tx.lost != nil {
+		return s.tx.lost
+	}
+	if at := s.keptAt(); at >= 0 {
+		s.tx.pending = s.tx.pending[:at]
+		return nil
+	}
+	if !s.made {
+		// It failed with a statement kept before it, which the transaction cannot undo.
+		return fmt.Errorf("roll back to savepoint %s: %w", s.name, pgx.ErrTxCommitRollback)
+	}
+	s.tx.pending = nil
+	_, err := s.tx.Exec(ctx, "rollback to savepoint "+s.name)
+	return err
+}
+
+// Begin implements pgx.Tx.
+func (s *requestSavepoint) Begin(ctx context.Context) (pgx.Tx, error) {
+	if s.closed {
+		return nil, pgx.ErrTxClosed
+	}
+	return s.tx.Begin(ctx)
+}
+
+// Exec implements pgx.Tx.
+func (s *requestSavepoint) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+	if s.closed {
+		return pgconn.CommandTag{}, pgx.ErrTxClosed
+	}
+	return s.tx.Exec(ctx, sql, arguments...)
+}
+
+// Query implements pgx.Tx.
+func (s *requestSavepoint) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if s.closed {
+		return nil, pgx.ErrTxClosed
+	}
+	return s.tx.Query(ctx, sql, args...)
+}
+
+// QueryRow implements pgx.Tx.
+func (s *requestSavepoint) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if s.closed {
+		return refusedRow{err: pgx.ErrTxClosed}
+	}
+	return s.tx.QueryRow(ctx, sql, args...)
+}
+
+// SendBatch implements pgx.Tx.
+func (s *requestSavepoint) SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults {
+	if s.closed {
+		return failedBatch{err: pgx.ErrTxClosed}
+	}
+	return s.tx.SendBatch(ctx, batch)
+}
+
+// CopyFrom implements pgx.Tx.
+func (s *requestSavepoint) CopyFrom(ctx context.Context, table pgx.Identifier, columns []string, source pgx.CopyFromSource) (int64, error) {
+	if s.closed {
+		return 0, pgx.ErrTxClosed
+	}
+	return s.tx.CopyFrom(ctx, table, columns, source)
+}
+
+// Prepare implements pgx.Tx.
+func (s *requestSavepoint) Prepare(ctx context.Context, name, sql string) (*pgconn.StatementDescription, error) {
+	if s.closed {
+		return nil, pgx.ErrTxClosed
+	}
+	return s.tx.Prepare(ctx, name, sql)
+}
+
+// LargeObjects implements pgx.Tx.
+func (s *requestSavepoint) LargeObjects() pgx.LargeObjects { return s.tx.LargeObjects() }
+
+// Conn implements pgx.Tx.
+func (s *requestSavepoint) Conn() *pgx.Conn { return s.tx.Conn() }
+
+func (s *requestSavepoint) usable() error {
+	if s.closed {
+		return pgx.ErrTxClosed
+	}
+	return s.tx.usable()
+}
+
+// end closes the savepoint and the ones opened inside it, as the server does.
+func (s *requestSavepoint) end() {
+	at := slices.Index(s.tx.open, s)
+	if at < 0 {
+		return
+	}
+	for _, savepoint := range s.tx.open[at:] {
+		savepoint.closed = true
+	}
+	s.tx.open = s.tx.open[:at]
+}
+
+// keptAt is where the savepoint waits to be sent, or -1 once it was sent.
+func (s *requestSavepoint) keptAt() int {
+	return slices.IndexFunc(s.tx.pending, func(stmt keptStatement) bool { return stmt.savepoint == s })
+}
+
+func (s *requestSavepoint) deferStatement(ctx context.Context, stmt Deferred) (bool, error) {
+	if s.closed {
+		return false, pgx.ErrTxClosed
+	}
+	return s.tx.deferStatement(ctx, stmt)
+}

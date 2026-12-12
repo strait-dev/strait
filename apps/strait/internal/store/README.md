@@ -12,6 +12,12 @@ lives next to the Go that calls it.
   a `ScopedPool`). `RunInTx(ctx, fn)` runs `fn` in one transaction, again after SQLSTATE 40001 or 40P01
   (so `fn` must have no effect outside the database), and in a savepoint when a transaction is already open.
   `WithTxQueries`, `WithTxOptions` and `TxScopedTo` cover callers that begin their own.
+- **`BeginRequestTx`** (`request_tx.go`): the transaction of an API request. It takes a connection and sends
+  nothing: the `BEGIN`, the project for row level security, savepoints and their release, and any statement
+  given to `Defer` wait and go out in one round trip with the next statement that has an answer, or with the
+  commit. `Defer` is for a statement whose caller only needs it to have succeeded. Its error comes from the
+  statement it travelled with or from the commit, so nothing commits behind a failed one. On any other
+  database `Defer` runs the statement at once.
 - **Scopes** (`scope.go`), built by the code that authenticated the caller and immutable afterwards:
   `ProjectScope` (every environment of one project), `Scope` (one environment), both a `TenantScope`;
   `OrgScope` (the live projects of an organization, resolved after the caller's access is checked); and

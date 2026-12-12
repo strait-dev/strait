@@ -62,6 +62,10 @@ A caller must know:
   `store.LockProjectsAdmission`, which orders them. The key is a 64-bit hash of the project id in
   the two-integer lock space that nothing else uses, so it can meet only another project's key,
   which makes two projects wait for each other and changes nothing else.
+- The timeouts, the locks and the first count of `Guard` travel in one round trip. The claim of a key
+  and the insert follow, and the commit carries the rest. Under read committed each statement of a
+  pipeline takes its own snapshot, so a count sent behind the lock still sees what the last holder
+  committed. An admission at a stricter isolation level would not.
 - `Trigger` checks no counted limit. A caller that creates a run when asked wraps it in
   `Admission.Guard` and passes the guard's transaction on as `TriggerRequest.Tx`.
 - An event's run (`domain.TriggerEvent`) pairs with its job's upstream runs by
