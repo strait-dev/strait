@@ -226,7 +226,7 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 	}
 
 	// Verify items are flushable.
-	batches, err := st.ListFlushableBatches(ctx)
+	batches, err := st.ListFlushableBatches(ctx, store.HeldBatches{})
 	require.NoError(t, err)
 	require.NotEmpty(t, batches)
 

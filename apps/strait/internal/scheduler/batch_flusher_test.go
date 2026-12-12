@@ -30,8 +30,10 @@ type mockBatchStore struct {
 	drained []string
 }
 
-func (m *mockBatchStore) ListFlushableBatches(_ context.Context) ([]store.FlushableBatch, error) {
-	return m.flushable, nil
+func (m *mockBatchStore) ListFlushableBatches(context.Context, store.HeldBatches) ([]store.FlushableBatch, error) {
+	batches := m.flushable
+	m.flushable = nil // each batch holds one run's items
+	return batches, nil
 }
 
 func (m *mockBatchStore) GetJobScoped(_ context.Context, _ store.TenantScope, id string) (*domain.Job, error) {

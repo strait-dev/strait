@@ -273,7 +273,7 @@ func (m *mockSchedulerStore) TryAdvisoryLock(_ context.Context, _ int64) (bool, 
 func (m *mockSchedulerStore) ReleaseAdvisoryLock(_ context.Context, _ int64) error { return nil }
 
 // BatchStore methods (no-op for tests).
-func (m *mockSchedulerStore) ListFlushableBatches(_ context.Context) ([]store.FlushableBatch, error) {
+func (m *mockSchedulerStore) ListFlushableBatches(context.Context, store.HeldBatches) ([]store.FlushableBatch, error) {
 	return nil, nil
 }
 

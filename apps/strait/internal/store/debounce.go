@@ -247,7 +247,7 @@ type DebounceStore interface {
 
 // BatchStore defines batch buffer operations for the scheduler.
 type BatchStore interface {
-	ListFlushableBatches(ctx context.Context) ([]FlushableBatch, error)
+	ListFlushableBatches(ctx context.Context, held HeldBatches) ([]FlushableBatch, error)
 	// The drain of the buffered items and the run that carries them commit together.
 	WithTx(ctx context.Context, fn func(context.Context, DBTX) error) error
 	DrainBatchBufferInTx(ctx context.Context, tx DBTX, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error)
@@ -263,4 +263,24 @@ type FlushableBatch struct {
 	BatchKey  string    `json:"batch_key"`
 	ItemCount int       `json:"item_count"`
 	OldestAt  time.Time `json:"oldest_at"`
+}
+
+// HeldBatches names the due batches a flush pass has put off until the next
+// pass: all of a project's, or single ones by job and key. JobIDs and BatchKeys
+// are pairs.
+type HeldBatches struct {
+	ProjectIDs []string
+	JobIDs     []string
+	BatchKeys  []string
+}
+
+// HoldProject puts off every batch of the project.
+func (h *HeldBatches) HoldProject(projectID string) {
+	h.ProjectIDs = append(h.ProjectIDs, projectID)
+}
+
+// HoldBatch puts off one batch.
+func (h *HeldBatches) HoldBatch(batch FlushableBatch) {
+	h.JobIDs = append(h.JobIDs, batch.JobID)
+	h.BatchKeys = append(h.BatchKeys, batch.BatchKey)
 }

@@ -97,6 +97,10 @@ tables to decide moves.
   session lock outside `RunWithAdvisoryLock`; a test fails for it.
 - The reaper only moves a run it saw stale, fenced on the claim generation it read. A run that
   moved on first answers `ErrRunConflict` and is skipped, not an error.
+- `BatchFlusher` reads due batches a page at a time, projects in turn and oldest first, up to 16
+  pages a pass. A batch that cannot flush (its project is over a limit, or its write failed) is
+  put off until the next pass, so it never takes another batch's place in a page. The batches of a
+  disabled job are not listed; they wait for the job or the 24 hour sweep.
 - A job that cannot be read leaves its stale runs for the next pass: ending them could end a run
   with attempts left.
 - A trigger dropped for good publishes `trigger.rejected` in the transaction that decides it: a

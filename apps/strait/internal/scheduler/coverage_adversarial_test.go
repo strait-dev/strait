@@ -190,7 +190,7 @@ type covMockBatchStoreWithJobError struct {
 	flushable []store.FlushableBatch
 }
 
-func (m *covMockBatchStoreWithJobError) ListFlushableBatches(_ context.Context) ([]store.FlushableBatch, error) {
+func (m *covMockBatchStoreWithJobError) ListFlushableBatches(context.Context, store.HeldBatches) ([]store.FlushableBatch, error) {
 	return m.flushable, nil
 }
 

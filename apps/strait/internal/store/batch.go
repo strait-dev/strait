@@ -146,23 +146,43 @@ func (q *Queries) DeleteBatchBufferItems(ctx context.Context, ids []string) erro
 	return nil
 }
 
-func (q *Queries) ListFlushableBatches(ctx context.Context) ([]FlushableBatch, error) {
+// FlushableBatchPage is the most batches ListFlushableBatches returns.
+const FlushableBatchPage = 100
+
+// ListFlushableBatches returns the due batches of enabled jobs, except the held
+// ones. Projects take turns, oldest batch first, so one project's backlog does
+// not keep another's out of the page. The batches of a disabled job stay
+// buffered until the job is enabled or the sweep drops them.
+func (q *Queries) ListFlushableBatches(ctx context.Context, held HeldBatches) ([]FlushableBatch, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListFlushableBatches")
 	defer span.End()
 
 	// A job with no batch window no longer collects triggers, so what it
 	// collected before is due at once.
 	query := `
-		SELECT bb.job_id, bb.project_id, bb.batch_key, COUNT(*) AS item_count, MIN(bb.created_at) AS oldest_at
-		FROM batch_buffer bb
-		JOIN jobs j ON j.id = bb.job_id
-		GROUP BY bb.job_id, bb.project_id, bb.batch_key, j.batch_window_secs, j.batch_max_size
-		HAVING j.batch_window_secs <= 0
-		   OR (j.batch_max_size > 0 AND COUNT(*) >= j.batch_max_size)
-		   OR (j.batch_window_secs > 0 AND MIN(bb.created_at) + (j.batch_window_secs || ' seconds')::interval <= NOW())
-		LIMIT 100`
+		WITH due AS (
+			SELECT bb.job_id, bb.project_id, bb.batch_key, COUNT(*) AS item_count, MIN(bb.created_at) AS oldest_at
+			FROM batch_buffer bb
+			JOIN jobs j ON j.id = bb.job_id
+			WHERE j.enabled
+			  AND bb.project_id <> ALL(COALESCE($1::uuid[], '{}'))
+			  AND NOT EXISTS (
+				SELECT 1 FROM unnest($2::uuid[], $3::text[]) AS held(job_id, batch_key)
+				WHERE held.job_id = bb.job_id AND held.batch_key = bb.batch_key)
+			GROUP BY bb.job_id, bb.project_id, bb.batch_key, j.batch_window_secs, j.batch_max_size
+			HAVING j.batch_window_secs <= 0
+			   OR (j.batch_max_size > 0 AND COUNT(*) >= j.batch_max_size)
+			   OR (j.batch_window_secs > 0 AND MIN(bb.created_at) + (j.batch_window_secs || ' seconds')::interval <= NOW())
+		), ranked AS (
+			SELECT *, row_number() OVER (PARTITION BY project_id ORDER BY oldest_at, job_id, batch_key) AS project_rank
+			FROM due
+		)
+		SELECT job_id, project_id, batch_key, item_count, oldest_at
+		FROM ranked
+		ORDER BY project_rank, oldest_at, job_id, batch_key
+		LIMIT $4`
 
-	rows, err := q.db.Query(ctx, query)
+	rows, err := q.db.Query(ctx, query, held.ProjectIDs, held.JobIDs, held.BatchKeys, FlushableBatchPage)
 	if err != nil {
 		return nil, fmt.Errorf("list flushable batches: %w", err)
 	}

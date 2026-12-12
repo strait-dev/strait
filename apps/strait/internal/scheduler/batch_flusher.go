@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,7 +17,12 @@ import (
 	"strait/internal/usage"
 )
 
-const batchAdvisoryLockID int64 = 900002
+const (
+	batchAdvisoryLockID int64 = 900002
+	// batchFlushMaxPages bounds one pass, so that a backlog does not hold the
+	// advisory lock for ever. The next pass goes on from the oldest batch left.
+	batchFlushMaxPages = 16
+)
 
 // BatchFlusher polls for flushable batch groups and creates runs with array payloads.
 type BatchFlusher struct {
@@ -46,42 +52,66 @@ func (f *BatchFlusher) poll(ctx context.Context) {
 	}
 }
 
+// pollLocked flushes due batches page by page until none is left that can
+// flush, or the pass has read its most pages. A batch that did not flush is put
+// off until the next pass, so it cannot fill the next page.
 func (f *BatchFlusher) pollLocked(ctx context.Context) error {
-	batches, err := f.store.ListFlushableBatches(ctx)
-	if err != nil {
-		slog.Error("batch flusher: list flushable", "error", err)
-		return nil
-	}
-
 	jobCache := make(map[string]*domain.Job)
-	for _, batch := range batches {
-		if err := f.flush(ctx, batch, jobCache); err != nil {
-			if errors.Is(err, usage.ErrOverLimit) || errors.Is(err, usage.ErrServiceDegraded) {
-				// The buffered items stay in place and flush when the limit allows.
-				slog.Warn("batch flusher: flush deferred by usage", "job_id", batch.JobID, "batch_key", batch.BatchKey, "error", err)
-				continue
-			}
-			slog.Error("batch flusher: flush", "job_id", batch.JobID, "batch_key", batch.BatchKey, "error", err)
+	var held store.HeldBatches
+	for page := 0; page < batchFlushMaxPages && ctx.Err() == nil; page++ {
+		batches, err := f.store.ListFlushableBatches(ctx, held)
+		if err != nil {
+			slog.Error("batch flusher: list flushable", "error", err)
+			return nil
+		}
+		flushed := f.flushPage(ctx, batches, jobCache, &held)
+		// A batch can hold more than one run's items, so a page that flushed is
+		// read again even when it was not full.
+		if flushed == 0 && len(batches) < store.FlushableBatchPage {
+			return nil
 		}
 	}
 	return nil
 }
 
-func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch, jobCache map[string]*domain.Job) error {
-	job, ok := jobCache[batch.JobID]
-	if !ok {
-		scope, err := store.NewProjectScope(batch.ProjectID)
-		if err != nil {
-			return fmt.Errorf("batch flusher: read job %s: %w", batch.JobID, err)
+// flushPage flushes the batches in turn and returns how many it flushed. It adds
+// the ones that stay buffered to held.
+func (f *BatchFlusher) flushPage(
+	ctx context.Context, batches []store.FlushableBatch, jobCache map[string]*domain.Job, held *store.HeldBatches,
+) int {
+	flushed := 0
+	for _, batch := range batches {
+		if slices.Contains(held.ProjectIDs, batch.ProjectID) {
+			continue
 		}
-		job, err = f.store.GetJobScoped(ctx, scope, batch.JobID)
-		if err != nil {
-			return err
+		done, err := f.flush(ctx, batch, jobCache)
+		switch {
+		case done:
+			flushed++
+		case errors.Is(err, usage.ErrOverLimit), errors.Is(err, usage.ErrServiceDegraded), errors.Is(err, queue.ErrEnqueueThrottled):
+			// The limit is the project's, so its other batches would be refused
+			// too. The buffered items stay in place and flush when it allows.
+			slog.Warn("batch flusher: project deferred by a limit", "project_id", batch.ProjectID, "job_id", batch.JobID, "batch_key", batch.BatchKey, "error", err)
+			held.HoldProject(batch.ProjectID)
+		default:
+			if err != nil {
+				slog.Error("batch flusher: flush", "job_id", batch.JobID, "batch_key", batch.BatchKey, "error", err)
+			}
+			held.HoldBatch(batch)
 		}
-		jobCache[batch.JobID] = job
+	}
+	return flushed
+}
+
+// flush writes one run with the batch's oldest items. It reports false when the
+// items stay buffered or there were none.
+func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch, jobCache map[string]*domain.Job) (bool, error) {
+	job, err := f.batchJob(ctx, batch, jobCache)
+	if err != nil {
+		return false, err
 	}
 	if !job.Enabled {
-		return nil
+		return false, nil
 	}
 
 	limit := job.BatchMaxSize
@@ -90,12 +120,14 @@ func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch, jo
 	}
 
 	// A refused enqueue rolls the drain back, so the items stay buffered.
-	return f.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+	drained := false
+	err = f.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
 		items, err := f.store.DrainBatchBufferInTx(txCtx, tx, batch.JobID, batch.BatchKey, limit)
 		if err != nil {
 			return err
 		}
-		if len(items) == 0 {
+		drained = len(items) > 0
+		if !drained {
 			return nil
 		}
 		run, err := buildBatchRun(batch, job, items)
@@ -108,6 +140,24 @@ func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch, jo
 		}
 		return err
 	})
+	return drained && err == nil, err
+}
+
+// batchJob reads the job of a batch once per pass.
+func (f *BatchFlusher) batchJob(ctx context.Context, batch store.FlushableBatch, jobCache map[string]*domain.Job) (*domain.Job, error) {
+	if job, ok := jobCache[batch.JobID]; ok {
+		return job, nil
+	}
+	scope, err := store.NewProjectScope(batch.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("batch flusher: read job %s: %w", batch.JobID, err)
+	}
+	job, err := f.store.GetJobScoped(ctx, scope, batch.JobID)
+	if err != nil {
+		return nil, err
+	}
+	jobCache[batch.JobID] = job
+	return job, nil
 }
 
 func buildBatchRun(batch store.FlushableBatch, job *domain.Job, items []domain.BatchBufferItem) (*domain.JobRun, error) {

@@ -640,7 +640,7 @@ func TestBatch_ListFlushableBatches_ByMaxSize(t *testing.T) {
 			item))
 	}
 
-	batches, err := q.ListFlushableBatches(ctx)
+	batches, err := q.ListFlushableBatches(ctx, store.HeldBatches{})
 	require.NoError(t, err)
 
 	found := false
@@ -676,7 +676,7 @@ func TestBatch_ListFlushableBatches_EmptyWhenNotReady(t *testing.T) {
 	require.NoError(t, q.InsertBatchBufferItem(ctx,
 		item))
 
-	batches, err := q.ListFlushableBatches(ctx)
+	batches, err := q.ListFlushableBatches(ctx, store.HeldBatches{})
 	require.NoError(t, err)
 
 	for _, b := range batches {
@@ -710,7 +710,7 @@ func TestTRIG105_BufferedTriggersFlushWhenBatchingIsTurnedOff(t *testing.T) {
 		}))
 	}
 
-	batches, err := q.ListFlushableBatches(ctx)
+	batches, err := q.ListFlushableBatches(ctx, store.HeldBatches{})
 	require.NoError(t, err)
 
 	flushable := make([]string, 0, len(batches))
