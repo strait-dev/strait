@@ -45,9 +45,9 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult_WRK07
 
 	finalizer := &storeRunFinalizer{q: q}
 	recoverDurableResultHandoffs(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, time.Now().Add(-5*time.Minute))
-	require.Equal(t, 1,
+	require.EqualValues(t, 1,
 		finalizer.
-			called)
+			called.Load())
 
 	run, err := q.GetRun(ctx, runID)
 	require.NoError(t,

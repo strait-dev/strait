@@ -269,6 +269,7 @@ func (s *Server) newWorkerService() *workerService {
 		apiKeyResolver:  s.apiKeyResolver,
 		connectionLimit: s.connectionLimit,
 		readyRunQueue:   s.readyRunQueue,
+		resultWrites:    make(chan struct{}, maxExtraResultWrites),
 	}
 }
 

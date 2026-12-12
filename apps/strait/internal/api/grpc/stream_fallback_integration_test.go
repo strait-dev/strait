@@ -102,11 +102,11 @@ func assignedTaskResult(runID, taskID, status string) *workerv1.TaskResult {
 // attempt, which is all these tests need of it.
 type storeRunFinalizer struct {
 	q      *store.Queries
-	called int
+	called atomic.Int64
 }
 
 func (f *storeRunFinalizer) FinalizeWorkerRunResult(ctx context.Context, runID, status, errorMessage string, output json.RawMessage) (domain.WorkerTaskStatus, error) {
-	f.called++
+	f.called.Add(1)
 	fields := map[string]any{"finished_at": time.Now()}
 	if status == "success" {
 		if len(output) > 0 {

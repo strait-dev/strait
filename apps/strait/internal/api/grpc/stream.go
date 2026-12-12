@@ -134,6 +134,10 @@ type workerService struct {
 	// resultRetryWindow bounds the tries to store one worker result. Zero uses
 	// the default.
 	resultRetryWindow time.Duration
+	// resultWrites holds a token for each result of this node being stored beside
+	// its stream's receive loop. With a nil channel every result is stored by the
+	// loop itself.
+	resultWrites chan struct{}
 }
 
 // StreamTasks is the bidirectional streaming RPC between the server and a worker SDK.
@@ -373,7 +377,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		disconnectSub,
 		cfg.revokeKeySub,
 		cfg.apiKeyHasExpiry || cfg.expireKeySub != nil,
-	)+1)
+	)+1+maxExtraResultWrites)
 
 	if disconnectSub != nil {
 		listenForWorkerForceDisconnect(listenCtx, &listeners, streamErr, disconnectSub, reg.GetWorkerId(), cfg.projectID)
@@ -709,6 +713,7 @@ func (s *workerService) startWorkerRecvLoop(
 	for _, opt := range opts {
 		guard = opt(guard)
 	}
+	var results storingResults
 	goStreamLoop(wg, "receive", reportStreamEnd(streamErr), func() {
 		defer gate.markRecvDone()
 		for {
@@ -725,27 +730,49 @@ func (s *workerService) startWorkerRecvLoop(
 			if !handle {
 				continue
 			}
-			var unstored bool
-			ran := gate.run(func() {
-				if err := s.handleWorkerMessageRecovered(ctx, workerID, projectID, msg); err != nil {
-					if unstored = errors.Is(err, errTaskResultNotStored); unstored {
-						gate.markResultUnstored()
-					}
-					slog.Warn("grpc handle worker message error",
-						fieldWorkerID, workerID,
-						fieldError, err,
-					)
-				}
-			})
-			if unstored {
-				streamErr <- errTaskResultNotStored
+			// What a worker sends for one run is handled in the order it was sent.
+			results.wait(runIDOf(msg))
+			if !gate.enter() {
 				return
 			}
-			if !ran {
+			handleNext := func() (stored bool) {
+				defer gate.leave()
+				return s.handleStreamMessage(ctx, gate, workerID, projectID, msg)
+			}
+			if msg.GetTaskResult() != nil && s.takeResultWrite() {
+				stored := results.begin(runIDOf(msg))
+				goStreamLoop(wg, "result", reportStreamEnd(streamErr), func() {
+					defer s.endResultWrite()
+					defer stored()
+					if !handleNext() {
+						reportStreamEnd(streamErr)(errTaskResultNotStored)
+					}
+				})
+				continue
+			}
+			if !handleNext() {
+				streamErr <- errTaskResultNotStored
 				return
 			}
 		}
 	})
+}
+
+// handleStreamMessage handles one message inside the gate. It reports false when
+// the message was a result that could not be stored.
+func (s *workerService) handleStreamMessage(
+	ctx context.Context, gate *streamHandlerGate, workerID, projectID string, msg *workerv1.WorkerMessage,
+) bool {
+	err := s.handleWorkerMessageRecovered(ctx, workerID, projectID, msg)
+	if err == nil {
+		return true
+	}
+	slog.Warn("grpc handle worker message error", fieldWorkerID, workerID, fieldError, err)
+	if errors.Is(err, errTaskResultNotStored) {
+		gate.markResultUnstored()
+		return false
+	}
+	return true
 }
 
 // handleWorkerMessageRecovered runs one message handler and turns a panic into
@@ -1295,7 +1322,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	}
 	// The run's last log lines reach subscribers before its result does.
 	drainCtx, cancelDrain := context.WithTimeout(ctx, taskResultWriteTimeout)
-	s.logs.drain(drainCtx)
+	s.logs.drain(drainCtx, grpcWorkerLogChannel(tr.GetRunId()))
 	cancelDrain()
 	// Cap error message so a worker can't bloat DB rows or page logs.
 	tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)

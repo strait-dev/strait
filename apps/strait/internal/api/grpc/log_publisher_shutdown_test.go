@@ -77,7 +77,7 @@ func TestDUR322_LogPublisherShutdownIsBounded(t *testing.T) {
 
 		assert.Less(t, time.Since(started), 600*time.Millisecond,
 			"shutdown waits for one budget, not one timeout per queued batch")
-		assert.Zero(t, p.pending.Load(), "every line left unpublished is accounted for")
+		assert.Empty(t, p.pending, "every line left unpublished is accounted for")
 	})
 
 	t.Run("DUR-322 a line enqueued after the publisher stopped is dropped, not kept", func(t *testing.T) {
@@ -87,7 +87,7 @@ func TestDUR322_LogPublisherShutdownIsBounded(t *testing.T) {
 		stop()
 
 		assert.False(t, p.enqueue(context.Background(), logMessage(1)))
-		assert.Zero(t, p.pending.Load())
+		assert.Empty(t, p.pending)
 	})
 
 	t.Run("DUR-322 a publish that panics costs its batch and not the publisher", func(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"runtime/debug"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"strait/internal/pubsub"
@@ -34,8 +34,9 @@ const (
 type logPublisher struct {
 	pub   pubsub.Publisher
 	queue chan logPublishItem
-	// pending counts queued lines that are not yet published.
-	pending atomic.Int64
+	// mu guards pending, the queued lines of each channel that are not yet published.
+	mu      sync.Mutex
+	pending map[string]int
 	// stopped is closed when run returns.
 	stopped chan struct{}
 	// publishTimeout and shutdownBudget override logPublishTimeout and
@@ -56,7 +57,23 @@ func newLogPublisher(pub pubsub.Publisher, capacity int) *logPublisher {
 		pub:     pub,
 		queue:   make(chan logPublishItem, capacity),
 		stopped: make(chan struct{}),
+		pending: make(map[string]int),
 	}
+}
+
+// count adds delta to the pending lines of a channel.
+func (p *logPublisher) count(channel string, delta int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pending[channel] += delta; p.pending[channel] <= 0 {
+		delete(p.pending, channel)
+	}
+}
+
+func (p *logPublisher) hasPending(channel string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pending[channel] > 0
 }
 
 // enqueue adds a line without waiting. It reports false when the queue is full
@@ -69,23 +86,24 @@ func (p *logPublisher) enqueue(ctx context.Context, msg pubsub.PubSubMessage) bo
 		return false
 	default:
 	}
-	p.pending.Add(1)
+	p.count(msg.Channel, 1)
 	select {
 	case p.queue <- logPublishItem{msg: msg}:
 		return true
 	default:
-		p.pending.Add(-1)
+		p.count(msg.Channel, -1)
 		recordWorkerLogLines(ctx, logLineDropped, 1)
 		return false
 	}
 }
 
-// drain returns once the lines queued before the call are published, so a run's
-// last lines reach subscribers before its result does. It gives up after
+// drain returns once the lines of the channel queued before the call are published,
+// so a run's last lines reach subscribers before its result does. It returns at
+// once when none is queued, whatever other runs wait for. It gives up after
 // logPublishTimeout, when ctx ends, or when the publisher stops. A nil
 // logPublisher publishes as it goes and has nothing to wait for.
-func (p *logPublisher) drain(ctx context.Context) {
-	if p == nil || p.pending.Load() == 0 {
+func (p *logPublisher) drain(ctx context.Context, channel string) {
+	if p == nil || !p.hasPending(channel) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.timeout())
@@ -149,7 +167,7 @@ func (p *logPublisher) discard(ctx context.Context, item logPublishItem) {
 		close(item.reached)
 		return
 	}
-	p.pending.Add(-1)
+	p.count(item.msg.Channel, -1)
 	recordWorkerLogLines(context.WithoutCancel(ctx), logLineDropped, 1)
 }
 
@@ -201,7 +219,11 @@ func (p *logPublisher) publish(ctx context.Context, batch []pubsub.PubSubMessage
 	if len(batch) == 0 {
 		return
 	}
-	defer p.pending.Add(-int64(len(batch)))
+	defer func() {
+		for i := range batch {
+			p.count(batch[i].Channel, -1)
+		}
+	}()
 	defer func() {
 		if r := recover(); r != nil {
 			recordWorkerLogLines(ctx, logLineFailed, len(batch))

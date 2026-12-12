@@ -34,8 +34,13 @@ in a request; `internal/worker` reaches it through `internal/dispatch`.
   streams.
 - A stream's disconnect cleanup waits for the message handler that is running, so a result sent
   just before a close is not requeued over.
-- A worker's result that the database does not take is tried again for up to 25 s, which blocks only
-  that stream's receive loop. If that does not help, the stream closes with `Unavailable`
+- Results of one stream are stored beside its receive loop while the node has one of its 4 extra result
+  writes free (`maxExtraResultWrites`), and by the loop itself when not, so a node holds at most one
+  connection of the dispatch pool for each stream and 4 more. Everything else a worker sends for a run
+  waits for that run's result, and the stream's cleanup waits for all of them. A result waits for the
+  queued log lines of its own run only.
+- A worker's result that the database does not take is tried again for up to 25 s, which holds up only
+  its own stream. If that does not help, the stream closes with `Unavailable`
   (disconnect reason `result_not_stored`) and its open assignments stay open: the worker has 30 s to
   reconnect and report the result in `in_flight_tasks`, then each waiting dispatch requeues its own.
 - A result PostgreSQL cannot store (a NUL character, text that is not UTF-8) fails the attempt at once, as

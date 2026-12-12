@@ -95,7 +95,7 @@ func TestLogPublisher(t *testing.T) {
 
 		drained := make(chan struct{})
 		go func() {
-			p.drain(context.Background())
+			p.drain(context.Background(), "worker:log:run-1")
 			close(drained)
 		}()
 		select {
@@ -109,6 +109,18 @@ func TestLogPublisher(t *testing.T) {
 		assert.Equal(t, numbered(0, 2), rec.lines(t))
 	})
 
+	t.Run("WRK-213 a drain does not wait for the lines of other runs", func(t *testing.T) {
+		t.Parallel()
+		p, _, release, stop := blockedLogPublisher(16)
+		defer stop()
+		defer release()
+
+		started := time.Now()
+		p.drain(context.Background(), "worker:log:run-2")
+
+		assert.Less(t, time.Since(started), 100*time.Millisecond)
+	})
+
 	t.Run("WRK-061 a drain does not wait for a publisher that has stopped", func(t *testing.T) {
 		t.Parallel()
 		rec := &batchRecorder{}
@@ -119,7 +131,7 @@ func TestLogPublisher(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		p.drain(ctx)
+		p.drain(ctx, "worker:log:run-1")
 
 		require.NoError(t, ctx.Err())
 	})

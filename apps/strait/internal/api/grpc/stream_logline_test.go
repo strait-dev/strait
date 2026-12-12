@@ -288,7 +288,7 @@ func TestHandleLogLineOwnership(t *testing.T) {
 		require.NoError(t, <-dispatched)
 
 		f.log(t, "w1", "proj-a", "run-1", "after the result")
-		f.svc.logs.drain(context.Background())
+		f.svc.logs.drain(context.Background(), grpcWorkerLogChannel("run-1"))
 
 		assert.Equal(t, []string{"last words"}, f.pub.lines(t))
 	})

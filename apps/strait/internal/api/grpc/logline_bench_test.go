@@ -80,11 +80,11 @@ func BenchmarkLogLine(b *testing.B) {
 		// counts. The wait is not time the receive loop would spend.
 		if lines++; lines%1000 == 0 {
 			b.StopTimer()
-			svc.logs.drain(ctx)
+			svc.logs.drain(ctx, grpcWorkerLogChannel(runID))
 			b.StartTimer()
 		}
 	}
-	svc.logs.drain(ctx)
+	svc.logs.drain(ctx, grpcWorkerLogChannel(runID))
 
 	perLine := b.Elapsed().Seconds() / float64(b.N)
 	b.ReportMetric(perLine*1000*1000, "stall-ms/s")

@@ -2,14 +2,15 @@ package grpc
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// streamHandlerGate serializes one stream's inbound message handlers against
-// the stream's disconnect cleanup. A worker that sends its result and closes
+// streamHandlerGate holds one stream's disconnect cleanup back until the stream's
+// inbound message handlers have returned. A worker that sends its result and closes
 // the stream at once ends the stream (and so starts cleanup) while the result
 // handler is still writing; cleanup would requeue the run that the result
-// completes. closeAndWait blocks until a running handler returns and makes
+// completes. closeAndWait blocks until the running handlers return and makes
 // every later message a no-op, so cleanup always sees the committed result.
 //
 // The gate also tracks the receive loop. The stream can end through the send
@@ -17,32 +18,48 @@ import (
 // ahead of the close; awaitRecvDone lets cleanup wait, for a bounded time, for
 // the receive loop to read everything the transport still holds.
 type streamHandlerGate struct {
-	mu     sync.Mutex
+	// mu is read locked by each running handler, and locked to close the gate.
+	mu     sync.RWMutex
 	closed bool
 	// unstored is set when a handler gave up on storing a task result.
-	unstored bool
+	unstored atomic.Bool
 
 	doneInit sync.Once
 	doneEnd  sync.Once
 	done     chan struct{}
 }
 
-// run calls fn unless the gate is closed. It reports whether fn ran.
-func (g *streamHandlerGate) run(fn func()) bool {
+// enter counts a handler as running unless the gate is closed, and reports whether
+// it did. The handler ends with leave, on any goroutine.
+func (g *streamHandlerGate) enter() bool {
 	if g == nil {
-		fn()
 		return true
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	g.mu.RLock()
 	if g.closed {
+		g.mu.RUnlock()
 		return false
 	}
+	return true
+}
+
+func (g *streamHandlerGate) leave() {
+	if g != nil {
+		g.mu.RUnlock()
+	}
+}
+
+// run calls fn unless the gate is closed. It reports whether fn ran.
+func (g *streamHandlerGate) run(fn func()) bool {
+	if !g.enter() {
+		return false
+	}
+	defer g.leave()
 	fn()
 	return true
 }
 
-// closeAndWait waits for the handler that is running, if any, and rejects all
+// closeAndWait waits for the handlers that are running and rejects all
 // later ones.
 func (g *streamHandlerGate) closeAndWait() {
 	if g == nil {
@@ -54,22 +71,17 @@ func (g *streamHandlerGate) closeAndWait() {
 }
 
 // markResultUnstored records that a result of this stream could not be stored.
-// Call it from inside run.
+// Call it while the handler runs.
 func (g *streamHandlerGate) markResultUnstored() {
 	if g != nil {
-		g.unstored = true
+		g.unstored.Store(true)
 	}
 }
 
 // resultUnstored reports whether a result could not be stored. It is settled
 // once closeAndWait has returned.
 func (g *streamHandlerGate) resultUnstored() bool {
-	if g == nil {
-		return false
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.unstored
+	return g != nil && g.unstored.Load()
 }
 
 func (g *streamHandlerGate) doneChan() chan struct{} {
