@@ -14,6 +14,7 @@ type streamHandoff struct {
 	mu         sync.Mutex
 	replaced   chan struct{}
 	isReplaced bool
+	isLost     bool
 	claimed    map[string]struct{}
 }
 
@@ -49,7 +50,30 @@ func (h *streamHandoff) replace() {
 	close(h.replaced)
 }
 
-// replacedCh is closed when a reconnect replaces the stream.
+// lose ends the stream while its worker is expected back. Unlike a disconnect
+// it leaves the assignments open, and each dispatch gives its own back if the
+// worker does not answer it in time.
+func (h *streamHandoff) lose() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.isLost = true
+	h.mu.Unlock()
+	h.replace()
+}
+
+func (h *streamHandoff) lost() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.isLost
+}
+
+// replacedCh is closed when the stream will send nothing more, because a
+// reconnect replaced it or it was lost.
 func (h *streamHandoff) replacedCh() <-chan struct{} {
 	if h == nil {
 		return nil

@@ -37,6 +37,9 @@ type WorkerDispatcher struct {
 	// cancelEnqueueTimeout bounds how long a cancel waits for room in a full
 	// worker send queue before the stream is closed. Zero uses the default.
 	cancelEnqueueTimeout time.Duration
+	// lostStreamGrace is how long a sent assignment stays open after its stream
+	// was lost. Zero uses the default.
+	lostStreamGrace time.Duration
 	// readyRunQueue re-announces a run this dispatcher requeues. Optional.
 	readyRunQueue ReadyRunEnqueuer
 }
@@ -44,6 +47,11 @@ type WorkerDispatcher struct {
 // defaultCancelEnqueueTimeout is how long a cancel waits for room in a full
 // worker send queue before the worker's stream is closed.
 const defaultCancelEnqueueTimeout = 5 * time.Second
+
+// defaultLostStreamGrace is how long a worker whose result could not be stored
+// has to reconnect and report it again before its assignments go back to the
+// queue.
+const defaultLostStreamGrace = 30 * time.Second
 
 type SecretDecryptor interface {
 	Decrypt(ciphertext []byte) ([]byte, error)
@@ -381,18 +389,43 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	// Wait for the TaskResult, a replaced stream, or context cancellation.
 	defer handoff.forget(task.ID)
 	replaced := handoff.replacedCh()
+	grace := d.lostStreamGrace
+	if grace <= 0 {
+		grace = defaultLostStreamGrace
+	}
+	giveBack := time.NewTimer(grace)
+	giveBack.Stop()
+	defer giveBack.Stop()
 	for {
 		select {
 		case <-replaced:
 			replaced = nil
 			// An assignment the replaced stream sent may still be answered on
 			// the new one. One it never sent cannot be.
-			if !handoff.sent(task.ID) && d.requeueSupersededTask(ctx, run, workerID, task.ID) {
+			if !handoff.sent(task.ID) && d.requeueSupersededTask(ctx, run, workerID, task.ID, supersededTaskReason) {
 				d.withdrawCall(ctx, run)
 				// The reserved slot belonged to the replaced stream.
 				trace.Result = "stream_superseded"
 				return nil, ErrWorkerTaskRequeued
 			}
+			if handoff.lost() {
+				giveBack.Reset(grace)
+			}
+
+		case <-giveBack.C:
+			if len(resultCh) > 0 {
+				continue
+			}
+			if !d.requeueSupersededTask(ctx, run, workerID, task.ID, lostTaskReason) {
+				giveBack.Reset(grace)
+				continue
+			}
+			if !handoff.sent(task.ID) {
+				d.withdrawCall(ctx, run)
+			}
+			// The reserved slot belonged to the lost stream.
+			trace.Result = "stream_lost"
+			return nil, ErrWorkerTaskRequeued
 
 		case result, open := <-resultCh:
 			if !open {

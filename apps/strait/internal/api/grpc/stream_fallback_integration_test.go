@@ -267,7 +267,7 @@ func TestIntegration_HandleTaskResult_Fallback_DoesNotCompleteTaskWhenRunUpdateF
 		err)
 	require.Equal(t,
 		domain.
-			WorkerTaskStatusAssigned,
+			WorkerTaskStatusResultReceived,
 
 		got.Status,
 	)
@@ -371,7 +371,7 @@ func TestIntegration_HandleTaskResult_Fallback_InvalidSuccessOutputRoutesFailure
 	)
 }
 
-func TestIntegration_HandleTaskResult_Fallback_FinalizerErrorLeavesTaskOpen_WRK089(t *testing.T) {
+func TestIntegration_HandleTaskResult_Fallback_FinalizerErrorLeavesTheResultToTheSweep_WRK089(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -392,7 +392,7 @@ func TestIntegration_HandleTaskResult_Fallback_FinalizerErrorLeavesTaskOpen_WRK0
 		err)
 	require.Equal(t,
 		domain.
-			WorkerTaskStatusAssigned,
+			WorkerTaskStatusResultReceived,
 
 		task.
 			Status)

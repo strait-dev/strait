@@ -14,8 +14,7 @@ in a request; `internal/worker` reaches it through `internal/dispatch`.
   assignment once the run holds it. `ErrNoWorkerForQueue` leaves the run queued.
 - `WorkerRunResultFinalizer`: owns the run's move for a result that arrives with no dispatcher
   waiting for it. Wire it with `SetRunResultFinalizer`: the worker plane has no run state
-  machine of its own, so until then such a result is stored with its assignment and the sweep
-  finalizes it.
+  machine of its own, so until then the sweep finalizes the stored result.
 - `ConnectionLimit`: the connect-time gate on streams. A nil value admits every worker, and a
   connected stream is never evicted to make room.
 - `ReadyRunEnqueuer`: emits the ready event for a run that recovery put back in `queued`.
@@ -35,6 +34,12 @@ in a request; `internal/worker` reaches it through `internal/dispatch`.
   streams.
 - A stream's disconnect cleanup waits for the message handler that is running, so a result sent
   just before a close is not requeued over.
+- A worker's result that the database does not take is tried again for up to 25 s, which blocks only
+  that stream's receive loop. If that does not help, the stream closes with `Unavailable`
+  (disconnect reason `result_not_stored`) and its open assignments stay open: the worker has 30 s to
+  reconnect and report the result in `in_flight_tasks`, then each waiting dispatch requeues its own.
+- A result no dispatch waits for is stored with its assignment before the finalizer runs, so the
+  sweep takes it over when the finalizer fails.
 - A panic in a goroutine of a stream closes that stream with `Internal` (disconnect reason
   `panic`), so no stream goes on without its revocation or expiry listener.
 - A node records liveness for all its streams in one batch per interval. The stored lease counts

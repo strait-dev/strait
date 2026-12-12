@@ -58,7 +58,7 @@ type supersedeCall struct {
 
 // startSupersedeDispatch dispatches one run and returns once its assignment is
 // queued on the worker's stream, before the stream has sent it.
-func startSupersedeDispatch(t *testing.T) supersedeCall {
+func startSupersedeDispatch(t *testing.T, opts ...func(*WorkerDispatcher)) supersedeCall {
 	t.Helper()
 	registry := NewConnectionRegistry()
 	results := NewResultChannelRegistry()
@@ -79,6 +79,9 @@ func startSupersedeDispatch(t *testing.T) supersedeCall {
 		jwtSigningKey:  "test-jwt-key",
 		resultChannels: results,
 		readyRunQueue:  ready,
+	}
+	for _, opt := range opts {
+		opt(dispatcher)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

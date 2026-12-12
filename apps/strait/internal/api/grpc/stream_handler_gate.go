@@ -19,6 +19,8 @@ import (
 type streamHandlerGate struct {
 	mu     sync.Mutex
 	closed bool
+	// unstored is set when a handler gave up on storing a task result.
+	unstored bool
 
 	doneInit sync.Once
 	doneEnd  sync.Once
@@ -49,6 +51,25 @@ func (g *streamHandlerGate) closeAndWait() {
 	g.mu.Lock()
 	g.closed = true
 	g.mu.Unlock()
+}
+
+// markResultUnstored records that a result of this stream could not be stored.
+// Call it from inside run.
+func (g *streamHandlerGate) markResultUnstored() {
+	if g != nil {
+		g.unstored = true
+	}
+}
+
+// resultUnstored reports whether a result could not be stored. It is settled
+// once closeAndWait has returned.
+func (g *streamHandlerGate) resultUnstored() bool {
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.unstored
 }
 
 func (g *streamHandlerGate) doneChan() chan struct{} {
