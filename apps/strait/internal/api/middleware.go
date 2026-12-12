@@ -1103,7 +1103,9 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		}
 
 		hooks := &txCompletionHooks{}
-		ctx = context.WithValue(store.ContextWithTx(ctx, tx), ctxTxCompletionHooksKey, hooks)
+		ctx, txEnd := store.ContextWithTxEnd(ctx, tx)
+		hooks.add(txEnd.Committed, nil)
+		ctx = context.WithValue(ctx, ctxTxCompletionHooksKey, hooks)
 		// An enqueue on this transaction keeps the bucket lease it takes, credited
 		// when the transaction commits.
 		ctx = queue.WithTxEnd(ctx, func(afterCommit, afterRollback func()) bool {

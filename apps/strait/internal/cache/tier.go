@@ -12,6 +12,8 @@ import (
 	otter "github.com/maypok86/otter/v2"
 	"github.com/maypok86/otter/v2/stats"
 	"golang.org/x/sync/singleflight"
+
+	"strait/internal/store"
 )
 
 type ConsistencyLevel int
@@ -66,6 +68,10 @@ type Tier[K comparable, V any] struct {
 	// drops what it stored if it moved: that value may predate a change the
 	// process never heard of.
 	flushes atomic.Uint64
+	// writes counts the writes and invalidations of any key. A value kept only after
+	// the commit of the transaction that read it is dropped if it moved since: the
+	// commit can come long after the read. See keepAfterCommit.
+	writes atomic.Uint64
 	// floors holds the barrier versions this process failed to write to L2, so
 	// it does not serve an older L2 entry for them. See raiseFloor.
 	floors floorSet[K]
@@ -166,6 +172,30 @@ func (t *Tier[K, V]) storeLoaded(key K, entry cacheEntry[V], since uint64) {
 	t.dropIfFlushed(key, since)
 }
 
+// keepAfterCommit caches what a load read on the open transaction of ctx, once that
+// transaction has committed: until then the value may be a write of its own. writes is the
+// write count from before the load.
+func (t *Tier[K, V]) keepAfterCommit(ctx context.Context, key K, entry cacheEntry[V], since, writes uint64) {
+	KeepLoaded(ctx, func(ctx context.Context) {
+		if t.writes.Load() != writes {
+			return
+		}
+		if !t.disableL2 && t.l2 != nil {
+			ok, err := t.l2.CompareAndSet(ctx, key, entry, t.ttl)
+			if err != nil {
+				t.failOpen(ctx, "cas_fill", err)
+			} else if !ok {
+				t.rejectedCAS(ctx)
+				return
+			}
+		}
+		t.storeLoaded(key, entry, since)
+		if t.l1Available() && t.writes.Load() != writes {
+			t.l1.Invalidate(key)
+		}
+	})
+}
+
 func (t *Tier[K, V]) dropIfFlushed(key K, since uint64) {
 	if t.flushes.Load() != since {
 		t.l1.Invalidate(key)
@@ -178,8 +208,22 @@ func (t *Tier[K, V]) Get(ctx context.Context, key K, loader LoadFunc[K, V]) (V, 
 		return zero, errors.New("cache tier is nil")
 	}
 	if !t.l1Available() {
+		if store.HoldsConnection(ctx) {
+			return t.getInTx(ctx, key, loader)
+		}
 		entry, err := t.loadThroughL2(ctx, key, 0, loader)
 		return t.valueFromEntry(entry, err)
+	}
+	// A refresh loads on another goroutine, so a caller with a transaction, which serves
+	// one goroutine, must not start one either.
+	if t.cfg.RefreshAfter <= 0 || store.HoldsConnection(ctx) {
+		if entry, ok := t.l1.GetIfPresent(key); ok {
+			return t.valueFromEntry(entry, nil)
+		}
+		// otter shares the load of a key, so this caller may not use it.
+		if store.HoldsConnection(ctx) {
+			return t.getInTx(ctx, key, loader)
+		}
 	}
 	l1Loader := otter.LoaderFunc[K, cacheEntry[V]](func(
 		loadCtx context.Context,
@@ -192,6 +236,25 @@ func (t *Tier[K, V]) Get(ctx context.Context, key K, loader LoadFunc[K, V]) (V, 
 	// The loader's result is stored by otter, after the loader has returned.
 	t.dropIfFlushed(key, since)
 	return t.valueFromEntry(entry, err)
+}
+
+// getInTx loads key for a caller with an open transaction, by the rules of LoadOnce.
+func (t *Tier[K, V]) getInTx(ctx context.Context, key K, loader LoadFunc[K, V]) (V, error) {
+	entry, err := LoadOnce(ctx, &t.loadGroup, t.flight(ctx, key, 0, false), func(ctx context.Context) (cacheEntry[V], error) {
+		return t.loadThroughL2(ctx, key, 0, loader)
+	})
+	return t.valueFromEntry(entry, err)
+}
+
+// flight names a load of key that callers may share: none joins one from before a flush.
+// A transaction does not use what it loaded itself either once the tier was written, since
+// the write may be its own.
+func (t *Tier[K, V]) flight(ctx context.Context, key K, minVersion int64, versioned bool) string {
+	flight := tierSingleflightKey(t.name, key, minVersion, versioned) + "\x00" + strconv.FormatUint(t.flushes.Load(), 10)
+	if store.HoldsConnection(ctx) {
+		flight += "\x00" + strconv.FormatUint(t.writes.Load(), 10)
+	}
+	return flight
 }
 
 func (t *Tier[K, V]) GetConsistent(
@@ -209,7 +272,7 @@ func (t *Tier[K, V]) GetConsistent(
 			return t.valueFromEntry(entry, nil)
 		}
 	}
-	flight := tierSingleflightKey(t.name, key, minVersion, false) + "\x00" + strconv.FormatUint(t.flushes.Load(), 10)
+	flight := t.flight(ctx, key, minVersion, false)
 	entry, err := LoadOnce(ctx, &t.loadGroup, flight, func(ctx context.Context) (cacheEntry[V], error) {
 		return t.loadThroughL2(ctx, key, minVersion, loader)
 	})
@@ -217,6 +280,7 @@ func (t *Tier[K, V]) GetConsistent(
 }
 
 func (t *Tier[K, V]) Set(ctx context.Context, key K, value V, version int64) error {
+	t.writes.Add(1)
 	entry := cacheEntry[V]{Version: version, Value: t.sanitize(value)}
 	if t.negEnabled && t.isNegative(value) {
 		entry.Negative = true
@@ -238,6 +302,7 @@ func (t *Tier[K, V]) Set(ctx context.Context, key K, value V, version int64) err
 }
 
 func (t *Tier[K, V]) CompareAndSet(ctx context.Context, key K, value V, version int64) (bool, error) {
+	t.writes.Add(1)
 	entry := cacheEntry[V]{Version: version, Value: t.sanitize(value)}
 	if t.negEnabled && t.isNegative(value) {
 		entry.Negative = true
@@ -270,6 +335,7 @@ func (t *Tier[K, V]) Invalidate(ctx context.Context, key K) {
 	if t == nil {
 		return
 	}
+	t.writes.Add(1)
 	if t.l1Available() {
 		t.l1.Invalidate(key)
 	}
@@ -290,6 +356,7 @@ func (t *Tier[K, V]) applyUpdate(ctx context.Context, key K, entry cacheEntry[V]
 		_ = t.applyBarrier(ctx, key, entry.Version)
 		return
 	}
+	t.writes.Add(1)
 	if t.l1Available() {
 		if current, ok := t.l1.GetIfPresent(key); ok && current.Version > entry.Version {
 			t.rejectedCAS(ctx)
@@ -339,14 +406,14 @@ func (t *Tier[K, V]) Stats() stats.Stats {
 	return t.stats.Snapshot()
 }
 
-//nolint:gocognit,nestif // the consistency decisions stay in one ordered path
+//nolint:cyclop,gocognit,gocyclo,nestif // the consistency decisions stay in one ordered path
 func (t *Tier[K, V]) loadThroughL2(
 	ctx context.Context,
 	key K,
 	minVersion int64,
 	loader LoadFunc[K, V],
 ) (cacheEntry[V], error) {
-	since := t.flushes.Load()
+	since, writes := t.flushes.Load(), t.writes.Load()
 	minVersion = max(minVersion, t.floors.get(key))
 	cached, minVersion, hit := t.readL2(ctx, key, minVersion, since)
 	if hit {
@@ -362,6 +429,11 @@ func (t *Tier[K, V]) loadThroughL2(
 	entry := cacheEntry[V]{Value: t.sanitize(value)}
 	if t.negEnabled && t.isNegative(value) {
 		entry.Negative = true
+	}
+	if store.HoldsConnection(ctx) {
+		entry.Version = minVersion
+		t.keepAfterCommit(ctx, key, entry, since, writes)
+		return entry, nil
 	}
 	if !t.disableL2 && t.l2 != nil {
 		entry.Version = minVersion
@@ -402,6 +474,7 @@ func (t *Tier[K, V]) applyBarrier(ctx context.Context, key K, version int64) err
 	if t == nil {
 		return nil
 	}
+	t.writes.Add(1)
 	if version <= 0 {
 		version = time.Now().UnixNano()
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	straitcache "strait/internal/cache"
 	"strait/internal/domain"
 	"strait/internal/insights"
 	"strait/internal/store"
@@ -189,7 +190,11 @@ func (s *Server) checkPipelineStepLimit(projectID string, steps int) error {
 // creates jobs with no lock and no count. The answer may be as old as the quota
 // cache; the create itself reads the setting again.
 func (s *Server) hasJobLimit(ctx context.Context, projectID string) (bool, error) {
-	quota, err := s.quotaCache.GetAlone(ctx, projectID)
+	quota, err := s.quotaCache.Get(ctx, projectID)
+	if errors.Is(err, straitcache.ErrStaleVersion) {
+		// Another request is changing the settings now. The create reads them itself.
+		return true, nil
+	}
 	if err != nil {
 		return false, internalError("failed to load project quota", err)
 	}

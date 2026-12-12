@@ -5,7 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
+
+	"strait/internal/store"
 )
 
 var ErrStaleVersion = errors.New("cache loader returned stale version")
@@ -37,7 +38,7 @@ func (t *Tier[K, V]) GetConsistentVersioned(
 		}
 	}
 
-	flight := tierSingleflightKey(t.name, key, minVersion, true) + "\x00" + strconv.FormatUint(t.flushes.Load(), 10)
+	flight := t.flight(ctx, key, minVersion, true)
 	entry, err := LoadOnce(ctx, &t.loadGroup, flight, func(ctx context.Context) (cacheEntry[V], error) {
 		return t.loadVersionedThroughL2(ctx, key, minVersion, loader)
 	})
@@ -154,7 +155,7 @@ func (t *Tier[K, V]) loadVersionedThroughL2(
 	minVersion int64,
 	loader VersionedLoadFunc[K, V],
 ) (cacheEntry[V], error) {
-	since := t.flushes.Load()
+	since, writes := t.flushes.Load(), t.writes.Load()
 	minVersion = max(minVersion, t.floors.get(key))
 	cached, minVersion, hit := t.readL2(ctx, key, minVersion, since)
 	if hit {
@@ -176,6 +177,10 @@ func (t *Tier[K, V]) loadVersionedThroughL2(
 	entry := cacheEntry[V]{Version: loaded.Version, Value: t.sanitize(loaded.Value)}
 	if t.negEnabled && t.isNegative(loaded.Value) {
 		entry.Negative = true
+	}
+	if store.HoldsConnection(ctx) {
+		t.keepAfterCommit(ctx, key, entry, since, writes)
+		return entry, nil
 	}
 	if !t.disableL2 && t.l2 != nil {
 		ok, casErr := t.l2.CompareAndSet(ctx, key, entry, t.ttl)

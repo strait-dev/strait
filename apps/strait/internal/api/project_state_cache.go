@@ -31,7 +31,7 @@ const (
 // used for at most projectStateMaxAge after the read that produced it began. An
 // invalidation drops the answer and keeps a read that was in flight from putting
 // the old state back (specs/project-state). Requests that miss at the same time
-// share one read.
+// share one read, unless they hold a connection (straitcache.LoadOnce).
 type projectStateCache struct {
 	load func(context.Context, store.ProjectScope) (store.ProjectState, error)
 	now  func() time.Time
@@ -91,7 +91,7 @@ func (c *projectStateCache) get(ctx context.Context, scope store.ProjectScope) (
 			return projectStateEntry{}, err
 		}
 		entry := projectStateEntry{state: state, expiresAt: readBegan.Add(projectStateMaxAge)}
-		c.put(projectID, entry, generation)
+		straitcache.KeepLoaded(ctx, func(context.Context) { c.put(projectID, entry, generation) })
 		return entry, nil
 	}
 	// The generation in the key keeps a request that came after an invalidation

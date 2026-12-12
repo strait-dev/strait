@@ -187,7 +187,7 @@ func moduleUnits() []Unit {
 
 func sharedUnits() []Unit {
 	return []Unit{
-		{Name: "cache", Dir: "internal/cache", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors", "internal/redisadapter", "internal/telemetry"}},
+		{Name: "cache", Dir: "internal/cache", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors", "internal/redisadapter", "internal/store", "internal/telemetry"}},
 		{Name: "config", Dir: "internal/config", Kind: KindShared, Imports: []string{"internal/crypto", "internal/deadletter", "internal/domain", "internal/errors"}},
 		{Name: "crashpoint", Dir: "internal/crashpoint", Kind: KindShared},
 		{Name: "crypto", Dir: "internal/crypto", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors"}},

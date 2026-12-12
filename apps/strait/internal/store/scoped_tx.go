@@ -141,6 +141,8 @@ func (t *projectTx) deferStatement(ctx context.Context, stmt Deferred) (bool, er
 	return inner.deferStatement(ctx, stmt)
 }
 
+func (t *projectTx) hasEnded() bool { return txHasEnded(t.Tx) }
+
 func (t *projectTx) sessionScope() (string, bool) { return t.state.project, t.state.known }
 
 // followExec updates what the transaction knows after a statement that ran

@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -42,4 +45,27 @@ func TestJobsAreCountedOnlyUnderALimit(t *testing.T) {
 			assert.Equal(t, tc.counted, limitedJobCreatesOf(ms))
 		})
 	}
+}
+
+// A request that changes the settings bars the old ones from the cache before it commits.
+// A create meanwhile can read only the old ones, so it must not conclude that there is no
+// limit, nor fail: it goes on as one that has a limit and reads the settings under the lock.
+func TestJobLimitWhileItsSettingsChange_USE164(t *testing.T) {
+	t.Parallel()
+	client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	quota := &store.ProjectQuota{CacheVersion: 1}
+	srv := &Server{quotaCache: newQuotaCache(time.Minute, func(context.Context, string) (*store.ProjectQuota, error) {
+		return quota, nil
+	}, apiCacheDeps{Redis: client})}
+
+	srv.quotaCache.InvalidateWithVersion("project", 2)
+	during, err := srv.hasJobLimit(t.Context(), "project")
+	require.NoError(t, err)
+	quota = &store.ProjectQuota{CacheVersion: 2}
+	after, err := srv.hasJobLimit(t.Context(), "project")
+	require.NoError(t, err)
+
+	assert.True(t, during)
+	assert.False(t, after)
 }

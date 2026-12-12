@@ -12,6 +12,12 @@ lives next to the Go that calls it.
   a `ScopedPool`). `RunInTx(ctx, fn)` runs `fn` in one transaction, again after SQLSTATE 40001 or 40P01
   (so `fn` must have no effect outside the database), and in a savepoint when a transaction is already open.
   `WithTxQueries`, `WithTxOptions` and `TxScopedTo` cover callers that begin their own.
+- **The end of a transaction** (`tx_end.go`): `AfterCommit(ctx, fn)` runs `fn` once the transaction on `ctx`
+  has committed and returned its connection, and drops it with a rollback of the transaction or of the
+  savepoint it was added in. `RunInTx`, `WithTx` and `WithSavepoint` report their end; a caller that begins its
+  own transaction binds it with `ContextWithTxEnd` and reports the commit, or with `ContextWithTx`, and then
+  `fn` never runs. `RememberInTx` and `RecallInTx` keep a value for the rest of the same transaction.
+  `HoldsConnection(ctx)` says whether the context has a transaction that is still open.
 - **`BeginRequestTx`** (`request_tx.go`): the transaction of an API request. It takes a connection and sends
   nothing: the `BEGIN`, the project for row level security, savepoints and their release, and any statement
   given to `Defer` wait and go out in one round trip with the next statement that has an answer, or with the
@@ -189,7 +195,8 @@ created by Strait v1 is refused.
 - A lock session that dies silently frees its lock within the lease (20 s by default); the holder notices
   within 10 s (`specs/leader-failover`).
 - A pool full of transactions that each wait for a second connection stalls; transactions use one connection
-  and leader passes use the lock pool (`specs/lock-sessions`).
+  and leader passes use the lock pool (`specs/lock-sessions`). Waiting for work of another caller that needs a
+  connection stalls the same way: ask `HoldsConnection` first, as `cache.LoadOnce` does.
 - A transaction aborted by a serialisation failure or deadlock is retried by `RunInTx` with backoff, and
   returned as `ErrTxConflict` when it gives up.
 - A batch statement that fails leaves moves committed or not as a unit of the statement; callers repeat it.

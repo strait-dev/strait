@@ -359,6 +359,8 @@ func (t *requestTx) abandon(ctx context.Context) error {
 	return nil
 }
 
+func (t *requestTx) hasEnded() bool { return t.closed }
+
 func (t *requestTx) release() {
 	t.closed, t.pending, t.open = true, nil, nil
 	t.conn.Release()
@@ -470,6 +472,8 @@ func (s *requestSavepoint) LargeObjects() pgx.LargeObjects { return s.tx.LargeOb
 
 // Conn implements pgx.Tx.
 func (s *requestSavepoint) Conn() *pgx.Conn { return s.tx.Conn() }
+
+func (s *requestSavepoint) hasEnded() bool { return s.tx.closed }
 
 func (s *requestSavepoint) usable() error {
 	if s.closed {

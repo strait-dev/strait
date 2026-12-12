@@ -592,7 +592,7 @@ func (q *Queries) WithTx(ctx context.Context, fn func(context.Context, DBTX) err
 		}
 	}()
 
-	txCtx := ContextWithTx(ctx, tx)
+	txCtx, end := q.contextWithBegunTx(ctx, tx)
 	if err := fn(txCtx, tx); err != nil {
 		return err
 	}
@@ -600,6 +600,7 @@ func (q *Queries) WithTx(ctx context.Context, fn func(context.Context, DBTX) err
 		return fmt.Errorf("commit transaction: %w", ClassifyDBError(err))
 	}
 	committed = true
+	end.Committed(ctx)
 	return nil
 }
 

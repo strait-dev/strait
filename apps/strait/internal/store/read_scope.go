@@ -250,6 +250,8 @@ func (t scopedTx) Commit(ctx context.Context) error {
 	return t.scope.record(t.Tx.Commit(ctx))
 }
 
+func (t scopedTx) hasEnded() bool { return txHasEnded(t.Tx) }
+
 // settingFor is the statement that names the scope of ctx. A context that names
 // no project names the empty one, which reaches no tenant row.
 func settingFor(ctx context.Context) pgx.QueuedQuery {

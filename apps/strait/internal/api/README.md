@@ -133,9 +133,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   caller's project, every project for the internal secret naming none, organization routes at
   organization scope, else nothing. Do not add a route that widens it.
 - A write holds one connection from its first statement to its commit. Keep slow work (outbound
-  calls, large reads) out of the transaction. It must not wait for a read another request shares
-  (a cache load in flight) before it takes a lock others queue for: the reader may be waiting for
-  one of the connections that queue holds (`quotaCache.GetAlone`).
+  calls, large reads) out of the transaction. It must not wait for work of another request either (a
+  cache load in flight): that request may be waiting for one of the connections such writers hold.
+  The caches keep to this (`cache.LoadOnce`); a wait added beside them has to ask `store.HoldsConnection`.
 - A key bound to an environment may chain a batch job to another job of the same batch. The source is
   stored only when the batch creates the target: never with a job already under that slug
   (`job_batch_store.go`).

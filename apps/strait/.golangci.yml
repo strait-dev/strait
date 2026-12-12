@@ -414,10 +414,11 @@ linters:
             - "strait/internal/errors$"
             - "strait/internal/pubsub$"
             - "strait/internal/redisadapter$"
+            - "strait/internal/store$"
             - "strait/internal/telemetry$"
           deny:
             - pkg: "strait/"
-              desc: "cache may import domain, errors, redisadapter, telemetry; see docs/architecture/overview.md"
+              desc: "cache may import domain, errors, redisadapter, store, telemetry; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         clickhouse:

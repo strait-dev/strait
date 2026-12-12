@@ -20,7 +20,7 @@ type ctxTxKey struct{}
 // app.current_project_id on it, and every subsequent query inside the
 // request runs on the same tx and therefore sees the same session variable.
 func ContextWithTx(ctx context.Context, tx pgx.Tx) context.Context {
-	return context.WithValue(ctx, ctxTxKey{}, tx)
+	return bindTx(ctx, tx, nil)
 }
 
 type withoutTxContext struct {
@@ -46,16 +46,23 @@ func ContextWithoutTx(ctx context.Context) context.Context {
 // or nil/false if none was set. Exported so middleware and tests can inspect
 // the bound transaction without reaching into the store package internals.
 func TxFromContext(ctx context.Context) (pgx.Tx, bool) {
-	tx, ok := ctx.Value(ctxTxKey{}).(pgx.Tx)
-	return tx, ok
+	bound, ok := ctx.Value(ctxTxKey{}).(ctxTx)
+	return bound.tx, ok
 }
 
 // WithSavepoint runs fn on a savepoint of tx, which fn also gets on its context.
 // An error from fn undoes only what fn wrote and leaves tx usable.
 func WithSavepoint(ctx context.Context, tx pgx.Tx, fn func(context.Context, DBTX) error) error {
-	return pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
-		return fn(ContextWithTx(ctx, savepoint), savepoint)
+	var end *TxEnd
+	err := pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
+		var spCtx context.Context
+		spCtx, end = contextWithSavepoint(ctx, savepoint)
+		return fn(spCtx, savepoint)
 	})
+	if err == nil {
+		end.Committed(ctx)
+	}
+	return err
 }
 
 // ctxAwareDBTX wraps a pool-level DBTX and transparently routes each call

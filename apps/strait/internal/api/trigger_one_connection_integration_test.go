@@ -28,6 +28,7 @@ import (
 type triggerRig struct {
 	db        *testutil.TestDB
 	pool      *pgxpool.Pool
+	srv       *Server
 	projectID string
 	jobID     string
 	// request sends an authenticated request for the project and returns its status.
@@ -103,7 +104,7 @@ func newTriggerRig(t *testing.T, poolSize int32, bucket *triggerBucket) triggerR
 		srv.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	return triggerRig{db: db, pool: pool, projectID: projectID, jobID: job.ID, request: request, trigger: trigger}
+	return triggerRig{db: db, pool: pool, srv: srv, projectID: projectID, jobID: job.ID, request: request, trigger: trigger}
 }
 
 // TestTriggerHoldsOneConnection locks in that a trigger holds one connection of the pool from its

@@ -22,6 +22,7 @@ each process, an optional shared L2 in Redis, and a bus that tells other nodes w
 - `ProjectEntries`: removes a whole project's entries of one namespace from Redis and keeps older ones
   out (`ClearProject`), and indexes the entries by project (`Index`, `Unindex`).
 - `LoadOnce`: one load for the callers that ask for a key while it runs, for caches outside a `Tier`.
+  Its load stores what it read through `KeepLoaded`.
 - `ErrCacheMiss`, `ErrStaleVersion`.
 
 A handler registered with a `Registry` must flush everything it holds when `FlushLocal` runs.
@@ -39,7 +40,8 @@ bus connection.
 
 ## Edges
 
-Imports `pubsub` and `redisadapter`. Imported by `api`, `api/grpc`, `apikeycache`, `worker`,
+Imports `pubsub`, `redisadapter` and `store` (whether a context holds a connection, and when its
+transaction has committed). Imported by `api`, `api/grpc`, `apikeycache`, `worker`,
 `workflow` and `cmd/strait`.
 
 ## Data
@@ -83,6 +85,14 @@ No tables. Redis keys under the namespace of each L2, and one pub/sub channel,
   there does not depend on the bus.
 - A shared load runs on the context of the caller that started it. `LoadOnce` starts it again for
   the others when that caller gives up, so a canceled request fails only itself.
+- A caller whose context carries an open transaction never waits for a load another caller started: that
+  load may be waiting for one of the connections such callers hold, and when they hold them all neither
+  side moves. On a miss it loads for itself, on its transaction (`LoadOnce`, and `Tier.Get` around the
+  loads that otter shares). Any new way to share work in this package keeps to that rule.
+- What a load reads on an open transaction may be a write of that transaction. It goes into the cache
+  when the transaction commits, and not at all when it rolls back or when the tier was written or
+  invalidated since the read. Until then only that transaction gets the value again (`store.RememberInTx`),
+  so work that asks for one key many times, such as an event that resumes many runs, reads it once.
 - A queued read bypasses the singleflight of `GetConsistentVersioned`: sharing a read made before a
   caller started could hand it an entry older than a revocation it already saw.
 - `strait_cachebus_flushes_total` counts flushes by reason.

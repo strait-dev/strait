@@ -99,12 +99,14 @@ func (q *Queries) runTxOnce(ctx context.Context, beginner TxBeginner, fn func(co
 	}
 	defer rollbackTx(ctx, tx)
 
-	if err := fn(ContextWithTx(ctx, tx), q.withDB(tx)); err != nil {
+	txCtx, end := q.contextWithBegunTx(ctx, tx)
+	if err := fn(txCtx, q.withDB(tx)); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit transaction: %w", ClassifyDBError(err))
 	}
+	end.Committed(ctx)
 	return nil
 }
 
