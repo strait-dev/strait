@@ -289,7 +289,7 @@ func (b *bulkTriggerState) holdWhileDependent(run *domain.JobRun) error {
 // createRuns creates the new runs and answers every item. A key that another
 // request took since admitItems looked answers with that request's run.
 func (b *bulkTriggerState) createRuns() error {
-	var created []runs.IntakeResult
+	created := make([]runs.IntakeResult, 0)
 	if len(b.newRuns) > 0 {
 		if err := b.server.checkTriggerDeadLetterLimit(b.ctx, b.job.ProjectID, b.job.ID); err != nil {
 			return err

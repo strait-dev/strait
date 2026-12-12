@@ -131,7 +131,8 @@ func TestRUNS362_LimitsCutABulkTriggerOffMidBatch(t *testing.T) {
 			fresh := func(n int) []BulkTriggerItem {
 				items := []BulkTriggerItem{
 					{Payload: bulkPayload(3), IdempotencyKey: "held"},
-					{Payload: bulkPayload(4), IdempotencyKey: "new"}, {Payload: bulkPayload(5), IdempotencyKey: "new"},
+					{Payload: bulkPayload(4), IdempotencyKey: "new"},
+					{Payload: bulkPayload(5), IdempotencyKey: "new"},
 				}
 				for i := 1; i < n; i++ {
 					items = append(items, BulkTriggerItem{Payload: bulkPayload(10 + i)})

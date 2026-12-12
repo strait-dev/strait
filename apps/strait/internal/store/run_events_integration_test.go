@@ -68,8 +68,10 @@ func TestRunTimelineCap(t *testing.T) {
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateDeadLetter,
 			map[string]any{"failure_reason": domain.FailureReasonJobError}))
 
-		assert.Equal(t, []string{"run moved to running", "timeline is full; later events are dropped",
-			"run moved to dead_letter"}, runTimelineMessages(t, ctx, run.ID))
+		assert.Equal(t, []string{
+			"run moved to running", "timeline is full; later events are dropped",
+			"run moved to dead_letter",
+		}, runTimelineMessages(t, ctx, run.ID))
 		assert.Equal(t, 1, timelineDropped(t, ctx, run.ID))
 	})
 

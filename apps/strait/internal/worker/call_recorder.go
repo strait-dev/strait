@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -110,7 +111,6 @@ func (c *callRecorder) next() {
 		return
 	}
 	batch := c.waiting[0]
-	c.waiting[0] = nil
-	c.waiting = c.waiting[1:]
+	c.waiting = slices.Delete(c.waiting, 0, 1)
 	close(batch.turn)
 }

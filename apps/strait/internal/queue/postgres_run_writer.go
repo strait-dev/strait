@@ -305,7 +305,7 @@ func createBatch(ctx context.Context, db store.DBTX, runs []*domain.JobRun) erro
 func claimTriggerKeys(ctx context.Context, db store.DBTX, runs []*domain.JobRun) ([]string, error) {
 	heldBy := make([]string, len(runs))
 	var claims []store.JobKeyClaim
-	var claimants []int
+	claimants := make([]int, 0, len(runs))
 	for i, run := range runs {
 		if run.ID == "" {
 			run.ID = uuid.Must(uuid.NewV7()).String()

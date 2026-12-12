@@ -231,6 +231,9 @@ func (g *handoffGroups) take(projectID string) []*handoffRequest {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	q := g.byProject[projectID]
+	if q == nil {
+		return nil
+	}
 	n := min(len(q.pending), handoffGroupLimit)
 	group := slices.Clone(q.pending[:n])
 	q.pending = slices.Clone(q.pending[n:])
