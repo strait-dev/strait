@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
@@ -80,6 +81,71 @@ func (q *Queries) RecordCallSent(ctx context.Context, scope ProjectScope, runID 
 		return false, fmt.Errorf("record call sent: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// SentCall is a call that RecordCallsSent records, with what RecordCallSent takes for one.
+type SentCall struct {
+	Scope ProjectScope
+	RunID string
+	Claim int64
+	Via   CallVia
+}
+
+// recordCallsSentSQL is recordCallSentSQL for several runs, each checked against its own project.
+// NOWAIT fails the statement when another transaction holds one of the attempts.
+const recordCallsSentSQL = `
+WITH calling AS MATERIALIZED (
+	SELECT a.id, c.ord, c.mark
+	FROM unnest($1::uuid[], $2::uuid[], $3::text[]) WITH ORDINALITY AS c(run_id, project_id, mark, ord)
+	JOIN runs r ON r.id = c.run_id
+	JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
+	WHERE (r.project_id = c.project_id) IS TRUE AND r.state <> 'canceled' AND a.outcome IS NULL
+	ORDER BY a.run_id
+	FOR NO KEY UPDATE OF a NOWAIT
+)
+UPDATE run_attempts a SET target = COALESCE(a.target, c.mark)
+FROM calling c
+WHERE a.id = c.id`
+
+// RecordCallsSent is RecordCallSent for calls of several runs, in one statement. It reports for
+// each call, in order, whether an open attempt took the record. It never waits for a lock: while
+// another transaction holds an attempt of any of the runs it records nothing and returns an
+// error, and the caller records each call with RecordCallSent, which waits.
+//
+// It takes a system scope because the calls of one worker belong to many projects. Each call
+// carries the scope of its own run, and the statement finds the run only in that project.
+func (q *Queries) RecordCallsSent(ctx context.Context, system SystemScope, calls []SentCall) ([]bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecordCallsSent")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("record calls sent: %w", err)
+	}
+	runIDs, projectIDs, marks := make([]string, len(calls)), make([]string, len(calls)), make([]string, len(calls))
+	for i := range calls {
+		projectID, _, err := bindScope(calls[i].Scope)
+		if err != nil {
+			return nil, fmt.Errorf("record calls sent: %w", err)
+		}
+		runIDs[i], projectIDs[i], marks[i] = calls[i].RunID, projectID, callMark(calls[i].Via, calls[i].Claim)
+	}
+	statement := recordCallsSentSQL
+	if q.commitsOnItsOwn(ctx) {
+		statement += commitsAsync
+	}
+	rows, err := q.db.Query(ctx, statement+" RETURNING c.ord", runIDs, projectIDs, marks)
+	if err != nil {
+		return nil, fmt.Errorf("record calls sent: %w", err)
+	}
+	recorded := make([]bool, len(calls))
+	var ord int64
+	if _, err := pgx.ForEachRow(rows, []any{&ord}, func() error {
+		recorded[ord-1] = true
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("record calls sent: %w", err)
+	}
+	return recorded, nil
 }
 
 // WithdrawCall takes back what RecordCallSent or CreateWorkerTask recorded for a call that was

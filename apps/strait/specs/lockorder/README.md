@@ -29,6 +29,7 @@ npx everystate -config specs/lockorder/LockOrderBrokenChildEnd.cfg specs/lockord
 | `silent` | the silence fence of `Queries.MoveRuns` (`internal/store/run_move_batch.go`) and of the single move (`moveRun`): the run first, then the attempt whose heartbeat the move compares. |
 | `beat` | `Queries.BatchUpdateHeartbeat` (`internal/store/run_moves.go`) with more than one run. |
 | `lone` | `beatRuns` with one run: a plain update of its open attempt (`runHeartbeatOneSQL`), which holds that one row and waits for no other. |
+| none | `Queries.RecordCallsSent` (`internal/store/run_charge.go`) locks several open attempts, by run id, and with `NOWAIT`: it never waits for a lock, so it cannot be part of a cycle and has no actor. |
 | `single` | `moveRun` of a run no parent awaits: the run it updates, then the attempt its effects close. |
 | `ends` | the statement that ends a child its parent awaits (`runChildEndEffect`, `end_awaited_child`): with the guard, `runChildEndCounters` takes the parent's counter, then the child, then the parent in the function, then the child's attempt; without it the child, then the counter and the parent inside the function. |
 | `spawn` | `store.CountChildRunsForUpdate`: the counter of the parent, then the parent. |

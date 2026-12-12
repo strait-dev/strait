@@ -53,7 +53,7 @@ still in flight when it ends is left to lease recovery, which the claim model co
 | `Submit` | `pool.Submit` in `Executor.poll` |
 | `StopPool` | `Executor.Drain`: `stopClaiming`, then `Pool.Shutdown` |
 | `Cancel` | `handleCancelRun`, `internal/api/runs.go` |
-| `Check` (HTTP) | `Executor.recordCall`, `internal/worker/executor_cancel.go` (`Queries.RecordCallSent`) |
+| `Check` (HTTP) | `Executor.recordCall`, `internal/worker/executor_cancel.go` (`Queries.RecordCallsSent`, and `Queries.RecordCallSent` for a batch that met a lock) |
 | `Check` (worker mode) | `Queries.CreateWorkerTask`, `internal/store/workers.go` |
 | `Send` | `dispatch.Call`, `dispatch.Fallback`, `Executor.callWorker` |
 | `Finish` | the outcome handlers of `internal/worker` and `Executor.emit` |

@@ -137,6 +137,17 @@ func (m *mockExecutorStore) RecordCallSent(ctx context.Context, _ orcstore.Proje
 	return m.recordCallSentFn(ctx, runID, via)
 }
 
+func (m *mockExecutorStore) RecordCallsSent(ctx context.Context, _ orcstore.SystemScope, calls []orcstore.SentCall) ([]bool, error) {
+	recorded := make([]bool, len(calls))
+	for i, call := range calls {
+		var err error
+		if recorded[i], err = m.RecordCallSent(ctx, call.Scope, call.RunID, call.Claim, call.Via); err != nil {
+			return nil, err
+		}
+	}
+	return recorded, nil
+}
+
 func (m *mockExecutorStore) WithdrawCall(context.Context, orcstore.ProjectScope, string, int64, orcstore.CallVia) error {
 	return nil
 }

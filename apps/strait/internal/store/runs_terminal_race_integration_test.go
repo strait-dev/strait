@@ -18,7 +18,7 @@ import (
 	"strait/internal/testutil"
 )
 
-func executingRun(t *testing.T, ctx context.Context, q *store.Queries, projectID string) *domain.JobRun {
+func executingRun(t testing.TB, ctx context.Context, q *store.Queries, projectID string) *domain.JobRun {
 	t.Helper()
 	job := mustCreateJob(t, ctx, q, projectID)
 	run := baseRun(job, newID())

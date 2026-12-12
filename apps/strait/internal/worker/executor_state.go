@@ -26,6 +26,7 @@ type Executor struct {
 	gates       GateParker
 	wake        <-chan struct{}
 	store       ExecutorStore
+	calls       callRecorder
 	completions *completionCoalescer // nil without a database pool
 	httpClient  *http.Client
 	// endpointGuard is the deployment's outbound guard, for the URLs the executor

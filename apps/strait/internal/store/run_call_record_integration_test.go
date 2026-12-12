@@ -4,11 +4,15 @@ package store_test
 
 import (
 	"context"
+	"strconv"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -74,5 +78,96 @@ func TestRecordCallSentCommit(t *testing.T) {
 		require.NoError(t, tx.Commit(ctx))
 
 		assert.Equal(t, "on", noted(t, run.ID))
+	})
+}
+
+// The calls of one worker belong to many projects and share a statement. Each is checked against
+// its own project, and none waits for a lock that another transaction holds.
+func TestRecordCallsSent(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	system := store.NewSystemScope("worker-dispatch")
+
+	target := func(t *testing.T, runID string) (target *string) {
+		t.Helper()
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT target FROM run_attempts WHERE run_id = $1`, runID).Scan(&target))
+		return target
+	}
+	callOf := func(run *domain.JobRun, projectID string) store.SentCall {
+		return store.SentCall{Scope: scopedProject(projectID), RunID: run.ID, Claim: run.ClaimGeneration, Via: store.CallPrimary}
+	}
+
+	t.Run("RUNS-416 each call is recorded in its own project only", func(t *testing.T) {
+		mustClean(t, ctx)
+		mine := executingRun(t, ctx, q, testutil.ID("project-runs-416-a"))
+		other := executingRun(t, ctx, q, testutil.ID("project-runs-416-b"))
+		canceled := executingRun(t, ctx, q, testutil.ID("project-runs-416-c"))
+		foreign := executingRun(t, ctx, q, testutil.ID("project-runs-416-d"))
+		_, err := q.BulkCancelRuns(ctx, []string{canceled.ID}, time.Now(), "stop")
+		require.NoError(t, err)
+
+		recorded, err := q.RecordCallsSent(ctx, system, []store.SentCall{
+			callOf(foreign, mine.ProjectID), callOf(mine, mine.ProjectID),
+			callOf(canceled, canceled.ProjectID), callOf(other, other.ProjectID),
+		})
+
+		require.NoError(t, err)
+		assert.Equal(t, []bool{false, true, false, true}, recorded)
+		for _, run := range []*domain.JobRun{mine, other} {
+			got := target(t, run.ID)
+			require.NotNil(t, got)
+			assert.Equal(t, "http:"+strconv.FormatInt(run.ClaimGeneration, 10), *got)
+		}
+		assert.Nil(t, target(t, canceled.ID))
+		assert.Nil(t, target(t, foreign.ID))
+
+		_, err = q.RecordCallsSent(ctx, system, []store.SentCall{{RunID: mine.ID}})
+		require.Error(t, err, "a call without a project is refused")
+	})
+
+	t.Run("RUNS-416 a batch with a locked attempt records nothing and does not wait", func(t *testing.T) {
+		mustClean(t, ctx)
+		free := executingRun(t, ctx, q, testutil.ID("project-runs-416-free"))
+		locked := executingRun(t, ctx, q, testutil.ID("project-runs-416-locked"))
+		holdRow(t, ctx, attemptRow, locked.ID)
+
+		_, err := q.RecordCallsSent(ctx, system, []store.SentCall{callOf(free, free.ProjectID), callOf(locked, locked.ProjectID)})
+
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		assert.Equal(t, "55P03", pgErr.Code)
+		assert.Nil(t, target(t, free.ID))
+	})
+}
+
+// BenchmarkRecordCalls times the records of the calls of one claim, each on its own and together.
+func BenchmarkRecordCalls(b *testing.B) {
+	ctx := context.Background()
+	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "store-record-calls")
+	require.NoError(b, err)
+	b.Cleanup(func() { db.Cleanup(context.Background()) })
+	require.NoError(b, db.CleanTables(ctx))
+	q := store.New(db.Pool)
+	calls := make([]store.SentCall, 8)
+	for i := range calls {
+		run := executingRun(b, ctx, q, testutil.ID("project-record-calls"))
+		calls[i] = store.SentCall{Scope: scopedProject(run.ProjectID), RunID: run.ID, Claim: run.ClaimGeneration, Via: store.CallPrimary}
+	}
+
+	b.Run("alone", func(b *testing.B) {
+		for b.Loop() {
+			for _, call := range calls {
+				if _, err := q.RecordCallSent(ctx, call.Scope, call.RunID, call.Claim, call.Via); err != nil {
+					b.Fatal(err)
+				}
+			}
+		}
+	})
+	b.Run("together", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := q.RecordCallsSent(ctx, store.NewSystemScope("worker-dispatch"), calls); err != nil {
+				b.Fatal(err)
+			}
+		}
 	})
 }

@@ -130,10 +130,11 @@ created by Strait v1 is refused.
 - **Every statement that ends a run records its cost** (`run_charge.go`): the move of one run, the batch and
   the set cancels, so a caller cannot leave it out. A run that made a call is charged once, however it ends,
   with the ledger row when no budget or reservation applies and a debt row otherwise (`RunMove.Charge` reports
-  which). The sender records the call, nothing infers it: `RecordCallSent` (HTTP) and `CreateWorkerTask`
+  which). The sender records the call, nothing infers it: `RecordCallsSent` and `RecordCallSent` (HTTP) and `CreateWorkerTask`
   (worker) set `run_attempts.target` right before the call, and `WithdrawCall` clears it when the call was
   refused before anything was sent. A run with no attempt that has a `target` is not charged.
-  `RecordCallSent` commits asynchronously (`commitsAsync`, as a heartbeat does) unless it joins a caller's
+  The batch never waits for a lock and records nothing when an attempt is locked; the single record waits.
+  Both commit asynchronously (`commitsAsync`, as a heartbeat does) unless they join a caller's
   transaction: a database crash can lose the record and with it that run's charge, never the run.
   `run_charge_writers_test.go` lists every statement that writes `runs`; a new one states its cost decision
   there.

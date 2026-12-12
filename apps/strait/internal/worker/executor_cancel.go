@@ -17,7 +17,7 @@ func (e *Executor) recordCall(ctx context.Context, run *domain.JobRun, via store
 	if err != nil {
 		return fmt.Errorf("record the call of run %s: %w", run.ID, err)
 	}
-	recorded, err := e.store.RecordCallSent(ctx, scope, run.ID, run.ClaimGeneration, via)
+	recorded, err := e.calls.record(ctx, e.store, store.SentCall{Scope: scope, RunID: run.ID, Claim: run.ClaimGeneration, Via: via})
 	if err != nil {
 		return fmt.Errorf("record the call of run %s: %w", run.ID, err)
 	}

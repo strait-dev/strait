@@ -96,10 +96,14 @@ Model: `specs/moves`.
 
 A run owes the flat per-run cost (`domain.HTTPRunCostMicroUSD` or `WorkerRunCostMicroUSD`) if a call of it
 went out, however it ends. Right before an HTTP call, `recordCall` records the call on the run's attempt
-(`store.RecordCallSent`, which also finds a run canceled since its claim); `withdrawCall` takes it back when
+(`store.RecordCallsSent`, which also finds a run canceled since its claim); `withdrawCall` takes it back when
 `dispatch.Result.NotSent` says nothing was sent. In worker mode the task assignment records it
 (`CreateWorkerTask`) and `grpc.WorkerDispatcher` takes it back for an assignment that never reached the
 stream.
+
+The calls that arrive while a record is being written share the next one (`callRecorder`). A batch that
+fails, because a cancel holds one of its attempts, is recorded one call at a time, so a locked run holds
+back only its own call.
 
 The HTTP record is the one round trip between a dispatch's cached inputs and its send, and it commits
 without waiting for the disk (`synchronous_commit` off, local to that statement). It stays after the worker

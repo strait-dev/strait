@@ -4215,7 +4215,7 @@ func TestWorkflowStepRun_GetOutputs(t *testing.T) {
 	require.Empty(t, empty)
 }
 
-func mustCreateJob(t *testing.T, ctx context.Context, q *store.Queries, projectID string) *domain.Job {
+func mustCreateJob(t testing.TB, ctx context.Context, q *store.Queries, projectID string) *domain.Job {
 	t.Helper()
 
 	job := baseJob(newID(), projectID)

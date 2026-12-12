@@ -22,11 +22,11 @@ import (
 // canceledBeforeSend cancels the run between its claim and its call.
 type canceledBeforeSend struct{ *store.Queries }
 
-func (s canceledBeforeSend) RecordCallSent(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) (bool, error) {
-	if _, err := s.BulkCancelRuns(ctx, []string{runID}, time.Now(), "stop"); err != nil {
-		return false, err
+func (s canceledBeforeSend) RecordCallsSent(ctx context.Context, system store.SystemScope, calls []store.SentCall) ([]bool, error) {
+	if _, err := s.BulkCancelRuns(ctx, []string{calls[0].RunID}, time.Now(), "stop"); err != nil {
+		return nil, err
 	}
-	return s.Queries.RecordCallSent(ctx, scope, runID, claim, via)
+	return s.Queries.RecordCallsSent(ctx, system, calls)
 }
 
 type roundTripper func(*http.Request) (*http.Response, error)
