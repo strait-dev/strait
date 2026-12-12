@@ -175,7 +175,7 @@ var unscopedStatements = map[string][]string{
 		"DeleteEventTriggersFinishedBefore", "DeleteExpiredIdempotencyEntries", "DeleteExpiredJobMemory",
 		"DeleteOldWebhookDeliveries", "DeleteOutboxHistoryPastRetention", "DeleteStaleOfflineWorkers",
 		"DeleteWorkflowRunsFinishedBefore", "EvictStaleWorkers", "EvictStaleWorkersExcept",
-		"EvictStaleWorkersExceptRefs", "MaskOldDLQRows", "NextScheduleDelay", "NextTimerDelay",
+		"EvictStaleWorkersExceptRefs", "MaskOldDLQRows", "NextRunDelay", "NextScheduleDelay", "NextTimerDelay",
 		"OldestClaimableOutboxAge", "OldestUnconsumedOutboxAge", "OldestUnmaskedDLQAge",
 		"PruneSLOEvaluationsBefore", "PurgeDeadAPIKeys", "PurgeQuarantinedOutboxOlderThan", "QueueStats",
 		"QueuedRunsUpTo", "ReadyRetries", "ReclaimExpiredOutboxClaimsInTx", "RecoverStaleWorkerTasks",
