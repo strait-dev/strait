@@ -55,6 +55,9 @@ func (s DBCircuitState) String() string {
 // ErrCircuitOpen is returned by Do when the circuit is open.
 var ErrCircuitOpen = errors.New("db circuit: open")
 
+// errProbePanicked is the outcome of a half-open probe that did not return.
+var errProbePanicked = errors.New("db circuit: probe panicked")
+
 // DBCircuitConfig configures the breaker.
 type DBCircuitConfig struct {
 	FailureThreshold int           // consecutive failures before open
@@ -141,12 +144,7 @@ func (c *DBCircuit) Do(ctx context.Context, fn func(context.Context) error) erro
 		}
 		c.probeInFlight = true
 		c.mu.Unlock()
-		if err := fn(ctx); err != nil {
-			c.recordFailure(err, true)
-			return err
-		}
-		c.recordSuccess()
-		return nil
+		return c.probe(ctx, fn)
 	case CircuitClosed:
 		c.mu.Unlock()
 		err := fn(ctx)
@@ -157,6 +155,21 @@ func (c *DBCircuit) Do(ctx context.Context, fn func(context.Context) error) erro
 	}
 	c.mu.Unlock()
 	return nil
+}
+
+// probe runs the half-open probe. Its outcome is recorded even when fn panics:
+// a probe left in flight would refuse every later call.
+func (c *DBCircuit) probe(ctx context.Context, fn func(context.Context) error) error {
+	err := errProbePanicked
+	defer func() {
+		if err != nil {
+			c.recordFailure(err, true)
+			return
+		}
+		c.recordSuccess()
+	}()
+	err = fn(ctx)
+	return err
 }
 
 // recordTransitionLocked emits a transition counter for the given from→to

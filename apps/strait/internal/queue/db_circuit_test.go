@@ -406,3 +406,26 @@ func TestCircuit_ClaimsResumeSoonAfterALongOutage(t *testing.T) {
 		assert.LessOrEqual(t, now.Sub(returned), 15*time.Second+poll)
 	})
 }
+
+func TestCircuit_ProbePanics(t *testing.T) {
+	t.Parallel()
+	t.Run("DUR-108 a half-open probe that panics counts as a failed one", func(t *testing.T) {
+		t.Parallel()
+		now := time.Now()
+		c := newTestCircuit(&now)
+		for range 3 {
+			_ = c.Do(t.Context(), func(context.Context) error { return errors.New("database is down") })
+		}
+		require.Equal(t, CircuitOpen, c.State())
+		now = now.Add(150 * time.Millisecond)
+
+		require.PanicsWithValue(t, "boom", func() {
+			_ = c.Do(t.Context(), func(context.Context) error { panic("boom") })
+		})
+
+		assert.Equal(t, CircuitOpen, c.State(), "a panic is a failed probe")
+		now = now.Add(time.Second)
+		require.NoError(t, c.Do(t.Context(), func(context.Context) error { return nil }), "the next probe runs")
+		assert.Equal(t, CircuitClosed, c.State())
+	})
+}
