@@ -192,12 +192,11 @@ func TestWebhookTypedErrors(t *testing.T) {
 		t.Run("CRY-036 "+name+" is produced and matched with errors.Is", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, tc.err, tc.want)
-			msg := tc.err.Error()
-			if other, dup := seen[msg]; dup {
-				t.Fatalf("error text of %s repeats %s: each error needs a unique tag", name, other)
-			}
-			seen[msg] = name
 		})
+		require.Error(t, tc.err)
+		msg := tc.err.Error()
+		require.Empty(t, seen[msg], "error text of %s repeats another: each error needs a unique tag", name)
+		seen[msg] = name
 	}
 	// The five verify errors are distinct values.
 	require.NotErrorIs(t, ErrStale, ErrBadSignature)

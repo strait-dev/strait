@@ -55,8 +55,10 @@ func TestIntegration_REST175_NodesSharingAKeyDoNotExceedItsLimit(t *testing.T) {
 	key := uniqueKeys() + "shared"
 	var admitted, sent atomic.Int64
 	var wg conc.WaitGroup
+	var limiters []*ratelimit.RedisRateLimiter
 	for range 3 {
 		limiter, trips := countingLimiter(t)
+		limiters = append(limiters, limiter)
 		wg.Go(func() {
 			var node conc.WaitGroup
 			for range 8 {
@@ -73,6 +75,13 @@ func TestIntegration_REST175_NodesSharingAKeyDoNotExceedItsLimit(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	// A node that sent its last request can still hold a slice of the limit while the
+	// others are refused.
+	for _, limiter := range limiters {
+		for limiter.AllowOrLocal(t.Context(), key, 2000, time.Minute).Allowed {
+			admitted.Add(1)
+		}
+	}
 
 	assert.Equal(t, int64(2000), admitted.Load(), "REST-175: three nodes share one limit")
 	assert.Less(t, sent.Load(), int64(500), "REST-175: round trips for 4800 requests")

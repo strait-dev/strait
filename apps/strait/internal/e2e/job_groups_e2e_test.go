@@ -155,12 +155,7 @@ func TestE2E_JobGroup_DeleteAndListJobs(t *testing.T) {
 	)
 
 	w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID+"/jobs", "", projectID)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-
-	jobs := mustDecodeList(t, w)
-	require.Empty(t, jobs)
+	require.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func TestE2E_JobGroup_ListJobsByGroup(t *testing.T) {

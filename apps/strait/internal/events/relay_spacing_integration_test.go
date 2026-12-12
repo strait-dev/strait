@@ -131,7 +131,8 @@ func TestRelayPassSpacing(t *testing.T) {
 			want[i] = "stream-" + strconv.Itoa(i)
 		}
 		assert.Equal(t, want, got)
-		assert.Zero(t, f.pending(t))
+		// The sink gets an event before the relay marks it published.
+		assert.Eventually(t, func() bool { return f.pending(t) == 0 }, 10*time.Second, 10*time.Millisecond)
 	})
 
 	t.Run("EVT-016 an event after an idle spell is not held back", func(t *testing.T) {
