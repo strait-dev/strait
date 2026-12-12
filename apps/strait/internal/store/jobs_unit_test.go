@@ -766,8 +766,8 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 			wantArg    string
 			wantString string
 		}{
-			{name: "queued", call: func(q *Queries) (int, error) { return q.CountProjectQueuedRuns(context.Background(), "project-1") }, wantSQL: "queued", wantArg: "project-1", wantString: "count project queued runs"},
-			{name: "active", call: func(q *Queries) (int, error) { return q.CountProjectActiveRuns(context.Background(), "project-1") }, wantSQL: "'running'", wantArg: "project-1", wantString: "count project active runs"},
+			{name: "queued", call: func(q *Queries) (int, error) { return q.CountProjectQueuedRuns(context.Background(), "project-1") }, wantSQL: "index_state IN ('active', 'scheduled')", wantArg: "project-1", wantString: "count project queued runs"},
+			{name: "active", call: func(q *Queries) (int, error) { return q.CountProjectActiveRuns(context.Background(), "project-1") }, wantSQL: "run_slots", wantArg: "project-1", wantString: "count project active runs"},
 			{name: "org executing", call: func(q *Queries) (int, error) { return q.CountExecutingRunsByOrg(context.Background(), "org-1") }, wantSQL: "org_id", wantArg: "org-1", wantString: "count executing runs by org"},
 		}
 		for _, tc := range tests {

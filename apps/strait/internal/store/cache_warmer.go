@@ -38,11 +38,8 @@ func (w *CacheWarmer) Warm(ctx context.Context) error {
 
 	queries := []warmQuery{
 		{
-			name: "queued_job_runs",
-			sql: `
-				SELECT COUNT(*)
-				FROM runs jr
-				WHERE jr.state = 'queued' AND jr.index_state = 'active'`,
+			name: "active_job_runs",
+			sql:  "SELECT COUNT(*) FROM runs WHERE index_state = 'active'",
 		},
 		{name: "pending_webhook_deliveries", sql: "SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'pending'"},
 		{name: "jobs_table_pages", sql: "SELECT 1 FROM jobs LIMIT 1"},

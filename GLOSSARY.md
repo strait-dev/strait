@@ -157,6 +157,13 @@ timed_out, expired, canceled, or dead_letter.
 _Avoid_: Status values outside this list, such as delayed, dequeued, or crashed
 _In code today_: `domain.RunStateName`; see [run lifecycle](apps/strait/docs/architecture/run-lifecycle.md).
 
+**Index state**:
+A run's state as the indexes see it: `active` for a queued or a running run, and the run state for
+every other. It exists so that starting a run writes no index; `state` still says where the run is.
+_Avoid_: Using it to tell whether a run started, active state as a run state
+_In code today_: the generated column `runs.index_state`; see [run
+lifecycle](apps/strait/docs/architecture/run-lifecycle.md#what-an-index-costs-a-run).
+
 **Failure reason**:
 Why a run ended failed or dead_letter, or a step ended failed: job_error, system_error, crash,
 non_retryable, unreachable, or code_changed.

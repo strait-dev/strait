@@ -134,11 +134,19 @@ WHERE relname IN ('runs', 'run_attempts', 'run_slots', 'run_parked', 'run_events
 }
 
 func (h *HealthSampler) sampleQueueDepthByStatus(ctx context.Context) {
+	// Queued and running runs share an index_state, so the queued are the active less the running.
 	const q = `
-SELECT r.state, COUNT(*) FROM runs r
-WHERE r.index_state IN ('active', 'scheduled', 'waiting')
-   OR (` + store.DeadLetterQueuedSQL + `)
-GROUP BY r.state
+WITH running AS (SELECT count(*) AS runs FROM ` + store.RunningRunsSQL + `)
+SELECT depth.state, depth.runs FROM (
+	SELECT 'queued' AS state, (SELECT count(*) FROM runs WHERE index_state = 'active') - running.runs AS runs FROM running
+	UNION ALL
+	SELECT 'running', running.runs FROM running
+	UNION ALL
+	SELECT r.index_state, count(*) FROM runs r WHERE r.index_state IN ('scheduled', 'waiting') GROUP BY r.index_state
+	UNION ALL
+	SELECT 'dead_letter', count(*) FROM runs r WHERE ` + store.DeadLetterQueuedSQL + `
+) depth
+WHERE depth.runs > 0
 `
 	rows, err := h.db.Query(ctx, q)
 	if err != nil {

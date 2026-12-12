@@ -286,13 +286,16 @@ func (q *Queries) CountRunsByProjects(ctx context.Context, system SystemScope, p
 	}
 
 	rows, err := q.cronFireQueries(ctx).db.Query(ctx, `
-		SELECT project_id,
-		       count(*) FILTER (WHERE state IN ('queued', 'scheduled')),
-		       count(*) FILTER (WHERE state = 'running')
-		FROM runs
-		WHERE project_id = ANY($1::uuid[]) AND state IN ('queued', 'scheduled', 'running')
-		  AND index_state IN ('active', 'scheduled')
-		GROUP BY project_id`,
+		SELECT unfinished.project_id, unfinished.runs - COALESCE(running.runs, 0), COALESCE(running.runs, 0)
+		FROM (
+			SELECT project_id, count(*) AS runs FROM runs
+			WHERE project_id = ANY($1::uuid[]) AND index_state IN ('active', 'scheduled')
+			GROUP BY project_id
+		) unfinished
+		LEFT JOIN (
+			SELECT r.project_id, count(*) AS runs FROM `+runningRunsOf("= ANY($1::uuid[])")+`
+			GROUP BY r.project_id
+		) running USING (project_id)`,
 		projectIDs,
 	)
 	if err != nil {

@@ -728,37 +728,26 @@ func (q *Queries) queryCronJobs(ctx context.Context, op, query string, args ...a
 	return jobs, nil
 }
 
-const (
-	countProjectQueuedRunsSQL = `
-		SELECT COUNT(*)
-		FROM runs jr
-		WHERE jr.project_id = $1
-		  AND jr.state IN ('queued', 'scheduled') AND jr.index_state IN ('active', 'scheduled')`
-	countProjectActiveRunsSQL = `
-		SELECT COUNT(*)
-		FROM runs jr
-		WHERE jr.project_id = $1
-		  AND jr.state = 'running' AND jr.index_state = 'active'`
-)
-
+// CountProjectQueuedRuns counts the project's runs that have not started: queued and scheduled.
 func (q *Queries) CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectQueuedRuns")
 	defer span.End()
 
-	var count int
-	if err := q.db.QueryRow(ctx, countProjectQueuedRunsSQL, projectID).Scan(&count); err != nil {
+	var queued, executing int
+	if err := q.db.QueryRow(ctx, countAdmissionRunsSQL, projectID).Scan(&queued, &executing); err != nil {
 		return 0, fmt.Errorf("count project queued runs: %w", err)
 	}
 
-	return count, nil
+	return queued, nil
 }
 
+// CountProjectActiveRuns counts the project's running runs.
 func (q *Queries) CountProjectActiveRuns(ctx context.Context, projectID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectActiveRuns")
 	defer span.End()
 
 	var count int
-	if err := q.db.QueryRow(ctx, countProjectActiveRunsSQL, projectID).Scan(&count); err != nil {
+	if err := q.db.QueryRow(ctx, `SELECT count(*) FROM `+runningRunsOf("= $1"), projectID).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count project active runs: %w", err)
 	}
 
@@ -771,14 +760,7 @@ func (q *Queries) CountProjectAdmissionRuns(ctx context.Context, projectID strin
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectAdmissionRuns")
 	defer span.End()
 
-	query := `
-		SELECT COUNT(*) FILTER (WHERE jr.state IN ('queued', 'scheduled')),
-		       COUNT(*) FILTER (WHERE jr.state = 'running')
-		FROM runs jr
-		WHERE jr.project_id = $1
-		  AND jr.state IN ('queued', 'scheduled', 'running') AND jr.index_state IN ('active', 'scheduled')`
-
-	if err := q.db.QueryRow(ctx, query, projectID).Scan(&queued, &executing); err != nil {
+	if err := q.db.QueryRow(ctx, countAdmissionRunsSQL, projectID).Scan(&queued, &executing); err != nil {
 		return 0, 0, fmt.Errorf("count project admission runs: %w", err)
 	}
 	return queued, executing, nil
@@ -789,11 +771,7 @@ func (q *Queries) CountExecutingRunsByOrg(ctx context.Context, orgID string) (in
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountExecutingRunsByOrg")
 	defer span.End()
 
-	query := `
-		SELECT COUNT(*)
-		FROM runs jr
-		WHERE jr.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))
-		  AND jr.state = 'running' AND jr.index_state = 'active'`
+	query := `SELECT count(*) FROM ` + runningRunsOf("IN (SELECT id FROM projects WHERE org_id = org_id_of($1))")
 
 	var count int
 	if err := q.db.QueryRow(ctx, query, orgID).Scan(&count); err != nil {
@@ -814,11 +792,10 @@ func (q *Queries) BulkCountExecutingRunsByOrg(ctx context.Context, orgIDs []stri
 	}
 
 	rows, err := q.db.Query(ctx, `
-		SELECT org_ref_of(p.org_id), COUNT(jr.id)::int
-		FROM runs jr
-		JOIN projects p ON p.id = jr.project_id
+		SELECT org_ref_of(p.org_id), COUNT(r.id)::int
+		FROM `+RunningRunsSQL+`
+		JOIN projects p ON p.id = r.project_id
 		WHERE p.org_id IN (SELECT o.id FROM organizations o WHERE o.external_ref = ANY($1))
-		  AND jr.state = 'running' AND jr.index_state = 'active'
 		GROUP BY p.org_id
 	`, orgIDs)
 	if err != nil {
@@ -845,10 +822,8 @@ func (q *Queries) ListOrgsWithExecutingRuns(ctx context.Context) ([]string, erro
 
 	query := `
 		SELECT DISTINCT org_ref_of(p.org_id)
-		FROM runs jr
-		JOIN projects p ON p.id = jr.project_id
-		WHERE jr.state = 'running' AND jr.index_state = 'active'
-		  AND p.org_id IS NOT NULL`
+		FROM projects p
+		WHERE p.org_id IS NOT NULL AND p.id IN (SELECT r.project_id FROM ` + RunningRunsSQL + `)`
 
 	rows, err := q.db.Query(ctx, query)
 	if err != nil {

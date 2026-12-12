@@ -62,9 +62,9 @@ A run is one row in `runs`, and `runs.state` is its state.
 
 | Table | Holds |
 |---|---|
-| `runs` | The run: state, failure reason, attempt number, retry time, and the current claim generation. |
+| `runs` | The run: state, failure reason, attempt number, retry time, and the current claim generation. `index_state` is `state` with `queued` and `running` folded into `active`; Postgres computes it, and the state indexes name it (see [What an index costs a run](#what-an-index-costs-a-run)). |
 | `run_attempts` | One row per attempt: the claim generation that opened it, its last heartbeat, the length of its lease, and its outcome. |
-| `run_slots` | One row per `running` run. Concurrency limits count these rows. |
+| `run_slots` | One row per `running` run. Concurrency limits count these rows, and the counts of queued and of running runs start from them (see [Counting queued and running runs](#counting-queued-and-running-runs)). |
 | `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
 | `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. A claim writes its event only for a run in debug mode: `run_attempts` holds when each attempt started. |
 | `run_timeline_counts` | How many events count against the timeline's cap and how many it dropped. Claims outside debug mode and the move that ends a run are not counted. |
@@ -145,7 +145,7 @@ transactions, rows and WAL bytes per run). The row counts are inserts plus updat
 | Trigger | One statement inserts the `queued` run with its `run.created` outbox event (`runInsertEffects`); the queue's ready event is written by the trigger gate in `internal/queue` | `runs` 1, `event_outbox` 1, ready event 1 | The run, its announcement and its queue entry are written together or not at all. | Done for the run. The gate is the trigger transaction work. |
 | Usage and cost | Usage counters and the cost ledger, in their own transactions | `usage_daily`, `usage_lease_stripes`, `billing_cost_events` about 1 each | Limits and cost reporting. | Owned by the cost work. |
 | Trigger | The audit entry of the trigger, appended by the API drainer in its own transaction | `record_entries` 1, `record_heads` 1 (updated), `record.appended` 0.6 (batched) | The Record chain is written outside the request, in batches. | Batched by the drainer and by the chain allocation work. |
-| Claim and start | One statement moves `queued` to `running` and opens the attempt, takes the slot, and publishes `run.state_changed` | `runs` 1 (updated), `run_attempts` 1, `run_slots` 1, `event_outbox` 1 | A claim is the start: there is no separate start move. The timeline event is written only in debug mode. | Done. |
+| Claim and start | One statement moves `queued` to `running` and opens the attempt, takes the slot, and publishes `run.state_changed` | `runs` 1 (updated, HOT), `run_attempts` 1, `run_slots` 1, `event_outbox` 1 | A claim is the start: there is no separate start move. The timeline event is written only in debug mode. | Done. |
 | Queue | PgQue receive, acknowledge and tick transactions, shared by the batch they carry | about 4 transactions per run, no run row | The queue is its own log. | Not here. |
 | Complete | The executor's batch statement moves `running` to `completed` and closes the attempt, frees the slot, writes the timeline event, and publishes `run.state_changed` | `runs` 1 (updated), `run_attempts` 1 (updated, HOT), `run_slots` 1 (deleted), `run_events` 1, `event_outbox` 1 | Runs that finish together share one statement. | Done. |
 | Relay | One pass reads the batch and writes its sink rows, the run's audit entries in one append (which writes no `record.appended` event of its own), `run_stats`, and one mark of every event | `event_outbox` 1 update per event, `record_entries` 2, `record_heads` 1, `run_stats` 1 (HOT) | Every event is written once and marked once. | A pass after a burst that read less than a batch is not repeated. |
@@ -168,6 +168,7 @@ before and what it writes now.
 
 | Table | Before | Now | What was dropped and why |
 |---|---|---|---|
+| `runs` | a claim non-HOT, an entry in every index of the table that holds the run | HOT, page filled to 50 percent | Nothing was dropped. The eight indexes that named `state` name `index_state`, which a claim does not change. A completion still writes its entries. |
 | `run_attempts` | close of an attempt non-HOT, an entry in each of its 2 live indexes | HOT | `idx_run_attempts_open` had no reader (every reader reaches an open attempt through the unique key on run and attempt number) and its predicate named `outcome`. |
 | `record_entries` | an entry in 7 indexes | 6 | `record_entries_project_kind_seq`: no query filters the Record by kind. |
 | `project_rate_limits` | a take from a bucket non-HOT | HOT, page filled to 50 percent | `idx_project_rate_limits_updated_at_desc`: its one reader is the gauge sampler, which reads a table of one row per project every 15 seconds and now sorts them. |
@@ -179,6 +180,29 @@ every status filter names the workflow run, whose few step runs the unique key o
 step_ref)` finds, and without it finishing a step run is HOT. `idx_workflow_step_runs_workflow_step_id`
 is kept although the load never scans it: it is the index behind the foreign key to `workflow_steps`,
 and deleting a step would scan every step run without it.
+
+`index_state` is a stored generated column, so it cannot drift from `state`. An index on an expression
+over `state` would not do: Postgres counts it as naming `state`, and the claim is then not HOT. A
+query that finds runs by state filters on both columns, `index_state` for the index and `state` for
+the truth.
+
+### Counting queued and running runs
+
+No index tells a queued run from a running one, so a count of either by `state` would read every active
+run from the table: a project's whole backlog on each trigger. The counts use the slots instead
+(`internal/store/run_counts.go`):
+
+- **Running** is the runs whose slot exists and whose state is `running`. Each slot's run is looked up by
+  its primary key. A project's slots are found through its jobs, because the index of `run_slots` leads
+  with the job, so the cost follows the project and not what other projects run.
+- **Queued** is the active runs, counted in an index without reading the table, less the running ones.
+
+Every move into `running` takes the slot in the same statement, and only a move out of `running` frees it,
+so a running run always has one and a limit never counts too few. The reverse is not exact: a move that
+waited for a lock while its run was requeued and claimed again frees the slot it read, and the slot of the new
+claim can outlive the run. That is why a count checks the state of each slot's run and does not count
+slots alone. Both halves are read by one statement, so a run claimed between them is not counted twice or
+missed.
 
 ### Worker and workflow paths
 

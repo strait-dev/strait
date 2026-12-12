@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -291,9 +292,10 @@ type RunListFilter struct {
 	environmentID string
 }
 
-// conditions returns the WHERE terms of the filter over runs r.
-func (f RunListFilter) conditions(args *sqlArgs) (where []string) {
-	if term := f.stateTerm(args); term != "" {
+// conditions returns the WHERE terms of the filter over runs r. project is the placeholder of the
+// project the list is of.
+func (f RunListFilter) conditions(args *sqlArgs, project string) (where []string) {
+	if term := f.stateTerm(args, project); term != "" {
 		where = append(where, term)
 	}
 	if f.TagKey != "" {
@@ -330,21 +332,44 @@ func (f RunListFilter) conditions(args *sqlArgs) (where []string) {
 	return where
 }
 
-// stateTerm filters on the one state or the several the filter names, if any.
-func (f RunListFilter) stateTerm(args *sqlArgs) string {
+// states returns the states the filter names, none when it filters on no state.
+func (f RunListFilter) states() []domain.RunStateName {
 	if f.Status != nil {
-		return "r.state = " + args.add(string(*f.Status)) + " AND r.index_state = " + args.add(runIndexState(*f.Status))
+		return []domain.RunStateName{*f.Status}
 	}
-	if len(f.Statuses) == 0 {
+	return lo.Uniq(f.Statuses)
+}
+
+// splitRunning returns the filter as the filters whose lists together make its list, each run in one
+// of them. The index finds running runs only among the queued ones too, so a filter that names
+// running and not queued would read the whole backlog: its running runs are listed on their own,
+// from the slots.
+func (f RunListFilter) splitRunning() []RunListFilter {
+	states := f.states()
+	if len(states) < 2 || !slices.Contains(states, domain.RunStateRunning) || slices.Contains(states, domain.RunStateQueued) {
+		return []RunListFilter{f}
+	}
+	running, rest := f, f
+	running.Statuses = []domain.RunStateName{domain.RunStateRunning}
+	rest.Statuses = lo.Without(states, domain.RunStateRunning)
+	return []RunListFilter{running, rest}
+}
+
+// stateTerm filters on the one state or the several the filter names, if any. project is the
+// placeholder of the project the list is of.
+func (f RunListFilter) stateTerm(args *sqlArgs, project string) string {
+	states := f.states()
+	switch {
+	case len(states) == 0:
 		return ""
+	case len(states) == 1 && states[0] == domain.RunStateRunning:
+		return "r.state = 'running' AND r.id IN (SELECT s.run_id FROM " + projectSlots + slotsIn("= "+project) + ")"
+	case len(states) == 1:
+		return "r.state = " + args.add(string(states[0])) + " AND r.index_state = " + args.add(runIndexState(states[0]))
 	}
-	states := make([]string, 0, len(f.Statuses))
-	indexStates := make([]string, 0, len(f.Statuses))
-	for _, s := range f.Statuses {
-		states = append(states, string(s))
-		indexStates = append(indexStates, runIndexState(s))
-	}
-	return "r.state = ANY(" + args.add(states) + ") AND r.index_state = ANY(" + args.add(lo.Uniq(indexStates)) + ")"
+	names := lo.Map(states, func(s domain.RunStateName, _ int) string { return string(s) })
+	indexStates := lo.Uniq(lo.Map(states, func(s domain.RunStateName, _ int) string { return runIndexState(s) }))
+	return "r.state = ANY(" + args.add(names) + ") AND r.index_state = ANY(" + args.add(indexStates) + ")"
 }
 
 // runIndexState is the index_state of a run in state s, as the generated column computes it.
@@ -367,14 +392,20 @@ func jsonKeyTerm(args *sqlArgs, column, key string, value *string) string {
 
 // listRuns pages a project's runs as summaries, newest first.
 func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter RunListFilter) ([]domain.JobRun, error) {
-	var args sqlArgs
-	projectTerm := "r.project_id = " + args.add(projectID)
-	where := append([]string{projectTerm, liveProject("$1")}, filter.conditions(&args)...)
-
-	query := `SELECT ` + runSummaryColumns() + ` FROM runs r` +
-		` WHERE ` + strings.Join(where, " AND ") +
-		keysetAfter(&args, filter.Cursor, "r.created_at", "r.id", newestFirst) +
-		keysetOrder("r.created_at", "r.id", newestFirst) + ` LIMIT ` + args.add(filter.Limit)
+	args := sqlArgs{projectID}
+	filters := filter.splitRunning()
+	pages := lo.Map(filters, func(f RunListFilter, _ int) string {
+		where := append([]string{"r.project_id = $1", liveProject("$1")}, f.conditions(&args, "$1")...)
+		return `SELECT ` + runSummaryColumns() + ` FROM runs r` +
+			` WHERE ` + strings.Join(where, " AND ") +
+			keysetAfter(&args, f.Cursor, "r.created_at", "r.id", newestFirst) +
+			keysetOrder("r.created_at", "r.id", newestFirst) + ` LIMIT ` + args.add(f.Limit)
+	})
+	query := pages[0]
+	if len(pages) > 1 {
+		query = `SELECT r.* FROM ((` + strings.Join(pages, ") UNION ALL (") + `)) r` +
+			keysetOrder("r.created_at", "r.id", newestFirst) + ` LIMIT ` + args.add(filter.Limit)
+	}
 	return q.queryRuns(ctx, op, query, args...)
 }
 
@@ -478,13 +509,16 @@ func (q *Queries) ListQueueDepthByJob(ctx context.Context) ([]QueueJobDepth, err
 	defer span.End()
 
 	query := `
-		SELECT r.definition_id, count(*), j.queue_depth_alert_threshold
-		FROM runs r
-		JOIN jobs j ON j.id = r.definition_id
-		WHERE r.state = 'queued' AND r.index_state = 'active'
-		  AND j.queue_depth_alert_threshold IS NOT NULL
-		GROUP BY r.definition_id, j.queue_depth_alert_threshold
-		HAVING count(*) >= j.queue_depth_alert_threshold`
+		SELECT j.id, active.runs - running.runs, j.queue_depth_alert_threshold
+		FROM jobs j
+		CROSS JOIN LATERAL (
+			SELECT count(*) AS runs FROM runs a WHERE a.definition_id = j.id AND a.index_state = 'active'
+		) active
+		CROSS JOIN LATERAL (
+			SELECT count(*) AS runs FROM ` + RunningRunsSQL + ` WHERE s.definition_id = j.id
+		) running
+		WHERE j.queue_depth_alert_threshold IS NOT NULL AND active.runs > running.runs
+		  AND active.runs - running.runs >= j.queue_depth_alert_threshold`
 
 	rows, err := q.db.Query(ctx, query)
 	if err != nil {

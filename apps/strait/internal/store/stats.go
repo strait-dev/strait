@@ -28,8 +28,13 @@ func (q *Queries) QueuedRunsUpTo(ctx context.Context, limit int64) (int64, error
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.QueuedRunsUpTo")
 	defer span.End()
 
-	// The state is a literal so the partial index on unfinished runs applies.
-	const query = `SELECT count(*) FROM (SELECT 1 FROM runs WHERE state = 'queued' AND index_state = 'active' LIMIT $1) q`
+	// The running runs among the active ones are taken off, so as many more are read. The state is a
+	// literal so the partial index on unfinished runs applies.
+	const query = `
+		WITH running AS (SELECT count(*) AS runs FROM ` + RunningRunsSQL + `)
+		SELECT (SELECT count(*) FROM (
+			SELECT 1 FROM runs WHERE index_state = 'active' LIMIT $1 + (SELECT runs FROM running)) active) - running.runs
+		FROM running`
 	var queued int64
 	if err := q.db.QueryRow(ctx, query, limit).Scan(&queued); err != nil {
 		return 0, fmt.Errorf("count queued runs: %w", err)
@@ -42,7 +47,7 @@ func (q *Queries) QueueStats(ctx context.Context) (*QueueStats, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.QueueStats")
 	defer span.End()
 
-	return q.queueStats(ctx, "")
+	return q.queueStats(ctx, "", RunningRunsSQL)
 }
 
 // GetQueueStatsScoped is QueueStats for the scope's runs only.
@@ -55,22 +60,26 @@ func (q *Queries) GetQueueStatsScoped(ctx context.Context, scope TenantScope) (*
 		return nil, fmt.Errorf("queue stats: %w", err)
 	}
 	args := sqlArgs{projectID}
-	return q.queueStats(ctx, " AND project_id = $1"+inEnvironment(&args, "environment_id", environmentID), args...)
+	environment := inEnvironment(&args, "r.environment_id", environmentID)
+	return q.queueStats(ctx, " AND r.project_id = $1"+environment, runningRunsOf("= $1")+environment, args...)
 }
 
-// queueStats counts the unfinished runs that match the extra conditions. The
-// states are literals so the partial index on unfinished runs applies.
-func (q *Queries) queueStats(ctx context.Context, conditions string, args ...any) (*QueueStats, error) {
-	const query = `
-		SELECT
-			COALESCE(SUM(CASE WHEN state = 'queued' THEN 1 ELSE 0 END), 0) AS queued,
-			COALESCE(SUM(CASE WHEN state = 'running' THEN 1 ELSE 0 END), 0) AS running,
-			COALESCE(SUM(CASE WHEN state = 'scheduled' THEN 1 ELSE 0 END), 0) AS scheduled
-		FROM runs
-		WHERE state IN ('queued', 'running', 'scheduled') AND index_state IN ('active', 'scheduled')`
+// queueStats counts the unfinished runs r that match the extra conditions. running is the FROM list,
+// with its conditions, of the running ones among them. The states are literals so the partial index
+// on unfinished runs applies.
+func (q *Queries) queueStats(ctx context.Context, conditions, running string, args ...any) (*QueueStats, error) {
+	query := `
+		SELECT unfinished.active - running.runs, running.runs, unfinished.scheduled
+		FROM (
+			SELECT count(*) FILTER (WHERE r.index_state = 'active') AS active,
+			       count(*) FILTER (WHERE r.index_state = 'scheduled') AS scheduled
+			FROM runs r
+			WHERE r.index_state IN ('active', 'scheduled')` + conditions + `
+		) unfinished
+		CROSS JOIN (SELECT count(*) AS runs FROM ` + running + `) running`
 
 	var stats QueueStats
-	if err := q.db.QueryRow(ctx, query+conditions, args...).Scan(&stats.Queued, &stats.Running, &stats.Scheduled); err != nil {
+	if err := q.db.QueryRow(ctx, query, args...).Scan(&stats.Queued, &stats.Running, &stats.Scheduled); err != nil {
 		return nil, fmt.Errorf("queue stats: %w", err)
 	}
 

@@ -158,6 +158,14 @@ created by Strait v1 is refused.
   Postgres checks the new row against the row it was joined to, cannot find that row again in the union,
   and skips the update without an error. `run_attempt_close` joins the materialized `run_closing`; a new
   update or delete of that kind does the same, or reads `moved`.
+- **A query that finds runs by state names `index_state` too.** It reads `active` for queued and for running
+  runs and the state itself for every other, and the state indexes of `runs` name it instead of `state`, so a
+  claim is a HOT update that writes no index. `state` stays in the query and decides. An index that names `state`, also in its predicate, makes every claim
+  write all the indexes again.
+- **Queued and running runs are counted from the slots** (`run_counts.go`). Running is the slots whose run is
+  `running`, queued is the active runs less those, both in one statement. Every running run has a slot, so a
+  quota never counts too few; a slot can outlive its run, so a count looks at the state of each slot's run and
+  never counts slots alone. A new count builds on `runningRunsOf`, `RunningRunsSQL` or `CountQueuedRunsSQL`.
 - **The database clock decides due.** Statements add a delay to `now()`; a caller that has a `time.Time` on
   its own clock hands it over and the store converts it to a delay (`db_clock.go`), so a skewed process moves
   neither the delay nor the due time. What deletes by age reads `DatabaseTime`, and `CostBudgetSet.Now` is

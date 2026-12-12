@@ -33,6 +33,12 @@ func TestRunIndexState_ListsEachStateAlone(t *testing.T) {
 			VALUES ($1, $2, $3, $4::text, CASE WHEN $4::text IN ('failed', 'dead_letter') THEN 'job_error' END)
 			RETURNING index_state`, id, projectID, job.ID, string(state)).Scan(&indexState), state)
 		ids[state] = id
+		if state == domain.RunStateRunning {
+			_, err := testDB.Pool.Exec(ctx, `
+				INSERT INTO run_slots (run_id, project_id, definition_id, queue_name) VALUES ($1, $2, $3, 'default')`,
+				id, projectID, job.ID)
+			require.NoError(t, err)
+		}
 
 		want := string(state)
 		if state == domain.RunStateQueued || state == domain.RunStateRunning {

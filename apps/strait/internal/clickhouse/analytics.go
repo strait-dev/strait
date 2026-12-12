@@ -335,7 +335,7 @@ func (a *PgHealthAdapter) ReportedCostByPeriod(ctx context.Context, projectID st
 func (a *PgHealthAdapter) QueueDepth(ctx context.Context, projectID string) (int, error) {
 	var depth int
 	err := a.pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM runs WHERE project_id = $1 AND state = 'queued' AND index_state = 'active'`,
+		`SELECT `+store.CountQueuedRunsSQL("$1"),
 		projectID,
 	).Scan(&depth)
 	if err != nil {
