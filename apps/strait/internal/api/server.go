@@ -205,7 +205,10 @@ type Server struct {
 	enqueueAdmitter enqueueAdmitter
 	// leasePreparer tops a project's rate limit lease up before a workflow trigger begins its
 	// transaction. Nil when the queue has no token bucket.
-	leasePreparer              leasePreparer
+	leasePreparer leasePreparer
+	// enqueueReserver takes the tokens of a bulk trigger before the request begins its
+	// transaction.
+	enqueueReserver            enqueueReserver
 	enqueueAdmissions          metric.Int64Counter
 	pubsub                     pubsub.Publisher
 	config                     *config.Config
@@ -630,6 +633,9 @@ func (s *Server) setUsageDeps(deps ServerDeps) {
 func (s *Server) setQueueHooks(q any) {
 	if preparer, ok := q.(leasePreparer); ok {
 		s.leasePreparer = preparer
+	}
+	if reserver, ok := q.(enqueueReserver); ok {
+		s.enqueueReserver = reserver
 	}
 	if admitter, ok := q.(enqueueAdmitter); ok {
 		s.enqueueAdmitter = admitter

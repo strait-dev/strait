@@ -1083,10 +1083,16 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		s.prepareLeaseBeforeTx(r, projectID)
+		reservation := s.reserveBulkBeforeTx(r, projectID)
+		ctx = reservation.Context(ctx)
+		// It stays false for a commit that failed, whose outcome is unknown.
+		storedNothing := false
+		defer func() { s.releaseReservation(r.Context(), projectID, reservation, storedNothing) }()
 		admissionCtx, admissionCancel := context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
 		tx, err := store.BeginRequestTx(admissionCtx, s.txPool, projectID)
 		admissionCancel()
 		if err != nil {
+			storedNothing = true
 			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
 				slog.Info("retryable RLS tx begin failure", fieldProjectID, projectID, fieldError, err)
 				respondDatabaseAdmission429(w, r)
@@ -1111,6 +1117,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		panicked := true
 		defer func() {
 			if panicked {
+				storedNothing = true
 				rollbackDetached(ctx, tx, "after panic")
 				hooks.runRollback(context.Background())
 			}
@@ -1122,12 +1129,14 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 
 		panicked = false
 		if err := bw.Err(); err != nil {
+			storedNothing = true
 			rollbackDetached(ctx, tx, "after oversized response")
 			hooks.runRollback(context.Background())
 			respondError(w, r, http.StatusRequestEntityTooLarge, err.Error())
 			return
 		}
 		if rollsBackRequestTx(bw.status, hooks) {
+			storedNothing = true
 			rollbackDetached(ctx, tx, "after error response")
 			hooks.runRollback(context.Background())
 			bw.FlushTo(w)
