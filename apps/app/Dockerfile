@@ -7,7 +7,7 @@
 #      build with the Nitro node-server preset, producing
 #      apps/app/.output/server/index.mjs and static assets under
 #      apps/app/.output/public/.
-#   2. runtime: gcr.io/distroless/nodejs22-debian12:nonroot runs the
+#   2. runtime: gcr.io/distroless/nodejs24-debian13:nonroot runs the
 #      Nitro Node server. Distroless ships only Node,
 #      its dynamic deps, ca-certificates, tzdata, and /etc/passwd with
 #      a nonroot user: no shell, no package manager, no npm (which
@@ -52,7 +52,7 @@ ENV VITE_APP_VERSION=$VERSION \
 
 RUN cd apps/app && bun run build && bun run build:migrate && find .output -name '*.map' -type f -delete
 
-FROM gcr.io/distroless/nodejs22-debian12:nonroot@sha256:13593b7570658e8477de39e2f4a1dd25db2f836d68a0ba771251572d23bb4f8e AS runtime
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe AS runtime
 WORKDIR /app
 
 # `nonroot` (UID 65532) is provided by the distroless image; no
