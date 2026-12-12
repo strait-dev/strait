@@ -17,9 +17,14 @@ import (
 	"time"
 )
 
-// JobSpec describes a job the harness creates. The harness sends no retry
-// strategy, so failed attempts retry on the engine's default policy for job
-// runs (1 s doubling with 20 % jitter).
+// maxRetryDelaySecs caps the retry delay of every job the harness creates. The
+// default policy doubles from 1 s up to an hour, so the ninth retry of an unlucky
+// run would wait longer than recoveryBound and look like a lost run.
+const maxRetryDelaySecs = 60
+
+// JobSpec describes a job the harness creates. Failed attempts retry on the
+// engine's default policy for job runs (1 s doubling with 20 % jitter), capped at
+// maxRetryDelaySecs.
 type JobSpec struct {
 	Name string
 	// MaxAttempts bounds attempts per run, including attempts lost to kills.
@@ -69,6 +74,7 @@ func (s *Stack) CreateJobWith(ctx context.Context, spec JobSpec, opts JobOptions
 		"endpoint_url": endpoint,
 		"max_attempts": spec.MaxAttempts,
 		"timeout_secs": spec.TimeoutSecs,
+		"retry_policy": map[string]any{"max_delay_secs": maxRetryDelaySecs},
 	}
 	maps.Copy(body, opts.Fields)
 	var out struct {
@@ -98,6 +104,9 @@ type TriggerResult struct {
 	Status int
 	// RunID is the run the answer named, empty on an error status.
 	RunID string
+	// Refusal is the error of an answer with an error status, its body included: two
+	// answers with one status can refuse for different reasons.
+	Refusal string
 }
 
 // TriggerOnce sends one trigger request with an idempotency key and returns
@@ -110,7 +119,11 @@ func (s *Stack) TriggerOnce(ctx context.Context, jobID, key string) (TriggerResu
 	}
 	status, err := s.post(ctx, "/v1/jobs/"+jobID+"/trigger", key, map[string]any{bodyPayload: map[string]any{bodyKey: key}}, &out)
 	if status != 0 {
-		return TriggerResult{Status: status, RunID: out.ID}, nil
+		result := TriggerResult{Status: status, RunID: out.ID}
+		if err != nil {
+			result.Refusal = err.Error()
+		}
+		return result, nil
 	}
 	return TriggerResult{}, err
 }

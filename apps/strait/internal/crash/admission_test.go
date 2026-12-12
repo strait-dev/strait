@@ -213,7 +213,7 @@ func TestUsageLeaseKilledBetweenCountAndFlush(t *testing.T) {
 				continue
 			}
 			require.Equal(t, http.StatusTooManyRequests, result.Status)
-			require.EqualValues(t, limit, scalar(t, runs), "refused before the limit")
+			require.EqualValues(t, limit, scalar(t, runs), "refused before the limit: %s", result.Refusal)
 			refused++
 		}
 		assert.EqualValues(t, limit, scalar(t, committed))
