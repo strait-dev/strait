@@ -626,18 +626,24 @@ func TestDISP056_NoProxyEnvironment(t *testing.T) {
 func TestDISP057_AllowPrivateIsExplicit(t *testing.T) {
 	t.Parallel()
 
-	var hits atomic.Int32
-	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits.Add(1)
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	t.Cleanup(func() { local.Close() })
+	// Each case has a server of its own: they run at once, and one counts the calls.
+	serve := func(t *testing.T) (url string, hits *atomic.Int32) {
+		t.Helper()
+		hits = new(atomic.Int32)
+		local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		t.Cleanup(local.Close)
+		return local.URL, hits
+	}
 
 	t.Run("DISP-057 with the flag off a loopback target is blocked at the dial", func(t *testing.T) {
 		t.Parallel()
 
+		url, hits := serve(t)
 		client := &http.Client{Transport: NewExternalTransport(Strict()), Timeout: 5 * time.Second}
-		err := getError(t, client, local.URL)
+		err := getError(t, client, url)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "ssrf: blocked private dial address")
 		assert.Zero(t, hits.Load())
@@ -646,8 +652,9 @@ func TestDISP057_AllowPrivateIsExplicit(t *testing.T) {
 	t.Run("DISP-057 with the flag on a loopback target works", func(t *testing.T) {
 		t.Parallel()
 
+		url, hits := serve(t)
 		client := &http.Client{Transport: NewExternalTransport(AllowPrivate(true)), Timeout: 5 * time.Second}
-		resp, err := getResponse(t, client, local.URL)
+		resp, err := getResponse(t, client, url)
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		assert.Equal(t, int32(1), hits.Load())
