@@ -42,7 +42,7 @@ func TestRequestTx_Isolation(t *testing.T) {
 		{"prepared statements", pgx.QueryExecModeCacheStatement},
 		{"transaction pooler protocol", pgx.QueryExecModeExec},
 	} {
-		t.Run("DB-110 a pipelined request never sees or writes another project's rows, "+mode.name, func(t *testing.T) {
+		t.Run("DB-130 a pipelined request never sees or writes another project's rows, "+mode.name, func(t *testing.T) {
 			pool := appRolePool(t, ctx, mode.mode, nil)
 			for _, db := range []store.TxBeginner{pool, store.NewScopedPool(pool, pool, false)} {
 				for mine, other := range []int{1, 0} {
@@ -126,7 +126,7 @@ func TestRequestTx_KeptStatements(t *testing.T) {
 		require.NoError(t, pool.QueryRow(ctx, "SELECT 1").Scan(&one))
 	}
 
-	t.Run("DB-111 kept statements travel with the next answer and with the commit", func(t *testing.T) {
+	t.Run("DB-131 kept statements travel with the next answer and with the commit", func(t *testing.T) {
 		tx := begin(t)
 		trips.Reset()
 		savepoint, err := tx.Begin(ctx)
@@ -146,7 +146,7 @@ func TestRequestTx_KeptStatements(t *testing.T) {
 		usable(t)
 	})
 
-	t.Run("DB-112 a request that sends no statement makes no round trip", func(t *testing.T) {
+	t.Run("DB-132 a request that sends no statement makes no round trip", func(t *testing.T) {
 		for _, end := range []func(pgx.Tx) error{
 			func(tx pgx.Tx) error { return tx.Commit(ctx) },
 			func(tx pgx.Tx) error { return tx.Rollback(ctx) },
@@ -162,7 +162,7 @@ func TestRequestTx_KeptStatements(t *testing.T) {
 		usable(t)
 	})
 
-	t.Run("DB-113 a kept statement that fails fails the commit and stores nothing", func(t *testing.T) {
+	t.Run("DB-133 a kept statement that fails fails the commit and stores nothing", func(t *testing.T) {
 		refused := errors.New("refused")
 		for name, kept := range map[string]store.Deferred{
 			"error":           insert(1),
@@ -184,7 +184,7 @@ func TestRequestTx_KeptStatements(t *testing.T) {
 		}
 	})
 
-	t.Run("DB-114 after a lost statement nothing runs outside the transaction", func(t *testing.T) {
+	t.Run("DB-134 after a lost statement nothing runs outside the transaction", func(t *testing.T) {
 		for name, first := range map[string]func(pgx.Tx) error{
 			"the first statement cannot be prepared": func(tx pgx.Tx) error {
 				_, err := tx.Exec(ctx, "INSERT INTO request_tx_missing (n) VALUES ($1)", 1)
@@ -214,7 +214,7 @@ func TestRequestTx_KeptStatements(t *testing.T) {
 		}
 	})
 
-	t.Run("DB-115 a savepoint takes back what was sent and what was kept since", func(t *testing.T) {
+	t.Run("DB-135 a savepoint takes back what was sent and what was kept since", func(t *testing.T) {
 		tx := begin(t)
 		require.NoError(t, store.Defer(ctx, tx, insert(1)))
 
@@ -247,7 +247,7 @@ func TestRequestTx_KeptStatements(t *testing.T) {
 		usable(t)
 	})
 
-	t.Run("DB-116 a request that ends early gives back a clean connection", func(t *testing.T) {
+	t.Run("DB-136 a request that ends early gives back a clean connection", func(t *testing.T) {
 		tx := begin(t)
 		_, err := tx.Exec(ctx, "INSERT INTO request_tx_probe (n) VALUES (1)")
 		require.NoError(t, err)
