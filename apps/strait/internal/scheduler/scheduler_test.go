@@ -127,6 +127,10 @@ func (m *mockSchedulerStore) ActivateDueRuns(ctx context.Context, limit int) (in
 	return m.poller.ActivateDueRuns(ctx, limit)
 }
 
+func (m *mockSchedulerStore) NextRunDelay(ctx context.Context) (time.Duration, bool, error) {
+	return m.poller.NextRunDelay(ctx)
+}
+
 func (m *mockSchedulerStore) ListStaleRuns(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error) {
 	return m.reaper.ListStaleRuns(ctx, threshold)
 }

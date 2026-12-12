@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/queue"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -126,23 +128,69 @@ func TestIntegration_DelayedPoller_RespectsPerTickBound(t *testing.T) {
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	concWG.Go(func() {
-		scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
-			WithBatchLimit(3).
-			WithMaxBatchesPerTick(2).
-			Job().Run(runCtx)
-		close(done)
-	})
+	defer cancel()
+	poller := scheduler.NewDelayedPoller(st, slog.Default(), time.Hour).
+		WithBatchLimit(3).
+		WithMaxBatchesPerTick(2).
+		Job()
+	require.NoError(t, poller.RunOnce(runCtx))
 
-	intWaitForRunStatusCount(t, ctx, st, job.ID, domain.RunStateQueued, 6)
+	require.Equal(t, 6, intCountRunsByStatus(t, ctx, st, job.ID, domain.RunStateQueued))
 	require.Equal(t, 2, intCountRunsByStatus(t, ctx,
 		st, job.ID,
 		domain.RunStateScheduled,
 	))
+}
 
+// A poller that looks on a fixed interval starts a run up to one interval after
+// its time. This one is due between two looks.
+func TestTRIG121_DelayedRunsAndRetriesStartOnTheirTime(t *testing.T) {
+	var concWG conc.WaitGroup
+	defer concWG.Wait()
+	ctx := context.Background()
+	st := intTestStore(t)
+	intTestClean(t, ctx)
+	q := queue.NewPgQueQueue(getTestDB(t).Pool, queue.NewPostgresRunWriter(getTestDB(t).Pool), queue.PgQueConfig{})
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-poller-on-time"))
+	var start time.Time
+	require.NoError(t, getTestDB(t).Pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&start))
+	const runs = 8
+	for i := range runs {
+		intCreateDelayedRun(t, ctx, st, job, start.Add(2*time.Second+time.Duration(i)*333*time.Millisecond))
+	}
+	retry := intCreateDelayedRun(t, ctx, st, job, start.Add(-time.Minute))
+	_, err := getTestDB(t).Pool.Exec(ctx,
+		`UPDATE runs SET state = 'queued', queued_at = now(), next_retry_at = $2 WHERE id = $1`, retry.ID, start.Add(2500*time.Millisecond))
+	require.NoError(t, err)
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	concWG.Go(func() {
+		scheduler.NewDelayedPoller(st, slog.Default(), time.Second).WithPromoter(q).Job().Run(runCtx)
+	})
+
+	var released time.Time
+	require.Eventually(t, func() bool {
+		var due bool
+		err := getTestDB(t).Pool.QueryRow(ctx,
+			`SELECT next_retry_at IS NULL, updated_at FROM runs WHERE id = $1`, retry.ID).Scan(&due, &released)
+		return err == nil && due
+	}, 10*time.Second, 20*time.Millisecond)
+	retryLate := released.Sub(start.Add(2500 * time.Millisecond))
+
+	require.Eventually(t, func() bool {
+		return intCountRunsByStatus(t, ctx, st, job.ID, domain.RunStateQueued) == runs+1
+	}, 10*time.Second, 20*time.Millisecond)
 	cancel()
-	<-done
+
+	var worst float64
+	require.NoError(t, getTestDB(t).Pool.QueryRow(ctx, `
+		SELECT max(extract(epoch FROM queued_at - scheduled_at))::float8 FROM runs
+		WHERE definition_id = $1::uuid AND id <> $2`, job.ID, retry.ID).Scan(&worst))
+	t.Logf("latest start of %d delayed runs: %.3fs late; retry: %s late", runs, worst, retryLate)
+	assert.Less(t, worst, 0.25, "delayed runs start on their time")
+	assert.Less(t, retryLate, 250*time.Millisecond, "a retry starts on its time")
+	assert.GreaterOrEqual(t, retryLate, time.Duration(0), "a retry does not start early")
 }
 
 func TestIntegration_DelayedPoller_KeepsFutureRunsDelayed(t *testing.T) {

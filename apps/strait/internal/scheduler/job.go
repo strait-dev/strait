@@ -23,11 +23,18 @@ type Job struct {
 	// pass under this loop label.
 	Loop string
 	// Pass does the work. A Job with a nil Pass is not registered.
-	Pass   func(ctx context.Context) error
+	Pass func(ctx context.Context) error
+	// Next, when set, is asked after each pass how soon work is due. The next
+	// pass starts then, no sooner than minJobWait and no later than Interval.
+	Next   func() time.Duration
 	Logger *slog.Logger
 }
 
-// Run makes a pass every Interval until ctx ends. A failed pass is logged and
+// minJobWait is the least time between two passes of a Job that names its next
+// one, so a stream of due work is taken in groups.
+const minJobWait = 25 * time.Millisecond
+
+// Run makes a pass every Interval, or sooner when Next asks, until ctx ends. A failed pass is logged and
 // the next one still runs.
 func (j Job) Run(ctx context.Context) {
 	job := j
@@ -39,8 +46,22 @@ func (j Job) Run(ctx context.Context) {
 	ticker := time.NewTicker(job.Interval)
 	defer ticker.Stop()
 
+	checkedIn := time.Time{}
+	pass := func() {
+		// A pass made early is not a scheduled cycle, so it does not check in.
+		if job.Next != nil && !checkedIn.IsZero() && time.Since(checkedIn) < job.Interval {
+			job.logFailure(ctx, job.RunOnce(ctx))
+		} else {
+			checkedIn = time.Now()
+			job.cycle(ctx)
+		}
+		if job.Next != nil {
+			ticker.Reset(min(max(job.Next(), minJobWait), job.Interval))
+		}
+	}
+
 	if job.AtStart {
-		job.cycle(ctx)
+		pass()
 	}
 	for {
 		select {
@@ -49,7 +70,7 @@ func (j Job) Run(ctx context.Context) {
 			return
 		case scheduledAt := <-ticker.C:
 			startedAt := time.Now()
-			job.cycle(ctx)
+			pass()
 			if job.Loop != "" {
 				recordSchedulerLoop(ctx, job.Loop, scheduledAt, startedAt, job.Interval, "tick", 1)
 			}
@@ -70,9 +91,12 @@ func (j Job) RunOnce(ctx context.Context) error {
 }
 
 func (j Job) cycle(ctx context.Context) {
-	err := runSchedulerCycleCheckInWithError(ctx, j.Interval, func() error {
+	j.logFailure(ctx, runSchedulerCycleCheckInWithError(ctx, j.Interval, func() error {
 		return j.RunOnce(ctx)
-	})
+	}))
+}
+
+func (j Job) logFailure(ctx context.Context, err error) {
 	if err != nil && ctx.Err() == nil {
 		j.Logger.Warn("scheduler job failed", "job", j.Name, "error", err)
 	}

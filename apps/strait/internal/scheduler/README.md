@@ -13,7 +13,8 @@ and dispatched by `internal/worker`.
   and `Stop`. Every loop is a `schedulerComponent` in `components.go`; `trackComponents` runs each in
   a goroutine with panic capture and a bounded shutdown (`SCHEDULER_COMPONENT_SHUTDOWN_TIMEOUT`).
 - `Job`: one periodic pass, with its name, interval, advisory lock and pass. `Job.Run` ticks,
-  checks in with Sentry and logs a failed pass; `Job.RunOnce` makes one pass. A component gives its
+  checks in with Sentry and logs a failed pass; `Job.RunOnce` makes one pass. A job with a `Next`
+  passes sooner than its interval when that names work due earlier. A component gives its
   `Job()`, `Retention.Jobs` gives one per delete, and `CanaryJob` wraps the canary evaluator.
 - Options: `WithJobs` adds jobs; a job with no pass does not start. `New` builds the jobs every
   worker runs (poller, the reaper's three, index maintainer, debounce, batch, stats) and
@@ -82,7 +83,7 @@ tables to decide moves.
    gates that opened. It is the repair for a crash between a run's row and its event.
 5. **Sweeps.** `DependencyRelease` queues runs held on job dependencies, `ChainRelay` starts
    chained jobs whose pending row was never started, `DebouncePoller` and `BatchFlusher` fire
-   buffered triggers, `DelayedPoller` moves delayed runs whose time came, and `PriorityPromoter` raises the priority of
+   buffered triggers, `DelayedPoller` releases delayed runs, retries and snoozes whose time came, and `PriorityPromoter` raises the priority of
    old queued runs so they are not starved.
 6. **Retention** (`retention.go`). Eight jobs, each under its own lock and in short transactions
    that take one project at a time, and a ninth that trims the Record when `internal/record` gives
@@ -97,6 +98,10 @@ tables to decide moves.
   session lock outside `RunWithAdvisoryLock`; a test fails for it.
 - The reaper only moves a run it saw stale, fenced on the claim generation it read. A run that
   moved on first answers `ErrRunConflict` and is skipped, not an error.
+- `DelayedPoller` sleeps until the next due time in the table, and looks at least once per
+  `POLLER_INTERVAL` for rows written since. A run is released on its time when it was written at
+  least one interval before it (every retry is, by default); one written later can be up to one
+  interval late.
 - `DebouncePoller` fires due triggers a page at a time, projects in turn and oldest first, up to 16
   pages a pass. It fires two projects at once, each on one pool connection beside the one that holds
   the advisory lock. A refusal puts the refused trigger off by 5 minutes and leaves the ones behind it

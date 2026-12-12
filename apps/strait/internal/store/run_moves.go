@@ -839,6 +839,29 @@ func (q *Queries) ActivateDueRuns(ctx context.Context, limit int) (int64, error)
 	return int64(len(runs)), err
 }
 
+// NextRunDelay returns how long until the next delayed run, retry or snooze is due,
+// zero or less when one is due now. It reports false when there is none. Each branch
+// reads the first entry of the index that ActivateDueRuns and the queue's release read.
+func (q *Queries) NextRunDelay(ctx context.Context) (time.Duration, bool, error) {
+	var seconds *float64
+	if err := q.db.QueryRow(ctx, `
+		SELECT extract(epoch FROM min(due) - clock_timestamp())::float8 FROM (
+			(SELECT scheduled_at AS due FROM runs WHERE state = 'scheduled' ORDER BY scheduled_at LIMIT 1)
+			UNION ALL
+			(SELECT next_retry_at FROM runs WHERE state = 'queued' AND next_retry_at IS NOT NULL
+			 ORDER BY next_retry_at LIMIT 1)
+			UNION ALL
+			(SELECT next_retry_at FROM runs WHERE state = 'waiting' AND next_retry_at IS NOT NULL
+			 ORDER BY next_retry_at LIMIT 1)
+		) next`).Scan(&seconds); err != nil {
+		return 0, false, fmt.Errorf("next due run: %w", err)
+	}
+	if seconds == nil {
+		return 0, false, nil
+	}
+	return time.Duration(*seconds * float64(time.Second)), true, nil
+}
+
 // RescheduleRun changes the start time, and optionally the payload, of a run that has not
 // started. It returns ErrRunNotFound when there is no such run.
 func (q *Queries) RescheduleRun(ctx context.Context, scope TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error {

@@ -83,7 +83,7 @@ func New(_ context.Context, cfg *config.Config, s SchedulerStore, q CronQueue, w
 
 func delayedPollerForQueue(s SchedulerStore, q CronQueue, interval time.Duration) *DelayedPoller {
 	poller := NewDelayedPoller(s, slog.Default(), interval)
-	if promoter, ok := q.(PollerStore); ok {
+	if promoter, ok := q.(RunActivator); ok {
 		poller.WithPromoter(promoter)
 	}
 	return poller

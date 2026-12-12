@@ -19,6 +19,14 @@ var _ queue.Queue = (*mockQueue)(nil)
 // mockPollerStore implements PollerStore for testing.
 type mockPollerStore struct {
 	activateDueRunsFn func(ctx context.Context, limit int) (int64, error)
+	nextRunDelayFn    func(ctx context.Context) (time.Duration, bool, error)
+}
+
+func (m *mockPollerStore) NextRunDelay(ctx context.Context) (time.Duration, bool, error) {
+	if m.nextRunDelayFn != nil {
+		return m.nextRunDelayFn(ctx)
+	}
+	return 0, false, nil
 }
 
 func (m *mockPollerStore) ActivateDueRuns(ctx context.Context, limit int) (int64, error) {
