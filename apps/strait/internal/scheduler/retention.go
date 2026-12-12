@@ -146,14 +146,14 @@ func (r *Retention) Jobs() []Job {
 	scheduled := make([]Job, 0, len(jobs))
 	for _, job := range jobs {
 		scheduled = append(scheduled, Job{
-			Name: job.name, Interval: job.interval, AtStart: true, Logger: r.logger,
+			Name: job.name, Long: true, Interval: job.interval, AtStart: true, Logger: r.logger,
 			LockID: job.lockID, Locker: r.cfg.Locker,
 			Pass: func(ctx context.Context) error { return r.pass(ctx, job) },
 		})
 	}
 	if r.cfg.Records != nil {
 		scheduled = append(scheduled, Job{
-			Name: "retention_records", Interval: r.cfg.RecordsInterval, Logger: r.logger,
+			Name: "retention_records", Long: true, Interval: r.cfg.RecordsInterval, Logger: r.logger,
 			LockID: retentionRecordsLockID, Locker: r.cfg.Locker, Pass: r.trimRecords,
 		})
 	}

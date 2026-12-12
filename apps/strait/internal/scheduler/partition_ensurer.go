@@ -79,7 +79,7 @@ func (p *PartitionEnsurer) Errors() int64 { return p.errors.Load() }
 // Run blocks until ctx is cancelled.
 // Job creates the partitions the coming months need.
 func (p *PartitionEnsurer) Job() Job {
-	return Job{Name: "partition_ensurer", Interval: p.interval, AtStart: true, Pass: p.runOnce, Logger: p.logger}
+	return Job{Name: "partition_ensurer", Long: true, Interval: p.interval, AtStart: true, Pass: p.runOnce, Logger: p.logger}
 }
 
 // RunOnceForTest is an exported shim for integration tests.

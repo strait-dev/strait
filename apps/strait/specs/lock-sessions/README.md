@@ -29,3 +29,5 @@ is why `RunWithAdvisoryLock` refuses it.
 - A pass passes its context down. The guard sees a nested lock through the context only, so a
   pass that starts work on a fresh context is not seen.
 - Nothing holds a background connection while it waits for a lock session.
+- A pass marked `WithLongPass` first waits for one of the turns long passes share. It holds no connection
+  while it waits, and no other pass waits for a turn, so this adds no cycle and the model leaves it out.

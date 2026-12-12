@@ -84,7 +84,7 @@ func (am *AnomalyMonitor) WithAdvisoryLocker(locker AdvisoryLocker) *AnomalyMoni
 // Job looks for projects whose cost is out of line.
 func (am *AnomalyMonitor) Job() Job {
 	return Job{
-		Name: "anomaly_monitor", Interval: am.interval, Logger: am.logger,
+		Name: "anomaly_monitor", Long: true, Interval: am.interval, Logger: am.logger,
 		LockID: anomalyMonitorLockID, Locker: am.advisoryLocker, Pass: am.checkLocked,
 	}
 }

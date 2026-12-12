@@ -46,7 +46,7 @@ func (a *StatsAggregator) WithAdvisoryLocker(locker AdvisoryLocker) *StatsAggreg
 // Job aggregates the hour that ended.
 func (a *StatsAggregator) Job() Job {
 	return Job{
-		Name: "stats_aggregator", Loop: "stats_aggregator", Interval: time.Hour, Logger: a.logger,
+		Name: "stats_aggregator", Long: true, Loop: "stats_aggregator", Interval: time.Hour, Logger: a.logger,
 		LockID: statsAggregatorLockID, Locker: a.advisoryLocker, Pass: a.runLocked,
 	}
 }

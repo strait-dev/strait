@@ -90,7 +90,7 @@ func (a *DLQAgeOut) TotalMasked() int64 { return a.masked.Load() }
 // Run blocks until ctx is cancelled.
 // Job masks dead letters past their retention.
 func (a *DLQAgeOut) Job() Job {
-	return Job{Name: "dlq_age_out", Interval: a.interval, AtStart: true, Pass: a.runOnce, Logger: a.logger}
+	return Job{Name: "dlq_age_out", Long: true, Interval: a.interval, AtStart: true, Pass: a.runOnce, Logger: a.logger}
 }
 
 // RunOnceForTest exposes a single pass to integration tests.

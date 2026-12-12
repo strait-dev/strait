@@ -62,7 +62,8 @@ tables to decide moves.
    through `runWithOptionalAdvisoryLock`. The lock is held on a connection the store pings; a
    holder whose session dies silently stops within a bound and a standby takes over
    ([specs/leader-failover](../../specs/leader-failover/README.md)). Lock ids are constants in
-   each file; a new loop adds its id to the `leaderLocks` table that the liveness test reads.
+   each file; a new loop adds its id to the `leaderLocks` table that the liveness test reads. A job whose
+   pass can run for minutes sets `Job.Long`: such passes share half of the lock sessions.
 2. **Schedule leader** (`cron_leader.go`, `cron_batch.go`). The holder of `cronLeaderLockID` takes
    due rows of `schedules` in batches. One transaction per batch moves each schedule to its next
    time, claims each fire's idempotency key, admits against the project run quota, and writes the

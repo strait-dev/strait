@@ -96,7 +96,7 @@ func (m *PlanDriftMonitor) DriftCount() int64 { return m.driftCount.Load() }
 // Run blocks until ctx is cancelled.
 // Job looks for watched queries whose plan changed.
 func (m *PlanDriftMonitor) Job() Job {
-	return Job{Name: "plan_drift_monitor", Interval: m.interval, AtStart: true, Pass: m.runOnce, Logger: m.logger}
+	return Job{Name: "plan_drift_monitor", Long: true, Interval: m.interval, AtStart: true, Pass: m.runOnce, Logger: m.logger}
 }
 
 // RunOnceForTest exposes a single pass to integration tests.

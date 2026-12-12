@@ -468,7 +468,9 @@ database health check runs on one further connection, outside the budget (`conne
   connections. Out of one pool, loops can each hold the first and wait for the second forever
   ([specs/lock-sessions](../../specs/lock-sessions/README.md)). A pass must not take a second
   leader lock: `store.EnterLeaderPass` refuses one asked for on the pass's context with
-  `ErrNestedLeaderLock`, and panics in a test binary.
+  `ErrNestedLeaderLock`, and panics in a test binary. Housekeeping passes, which can run for minutes
+  (`Job.Long`: retention, index and partition upkeep), take at most half of the pool, so the loops that run
+  every second find a session.
 - A lock session whose network dies silently does not hold its lock for ever. The holder pings the
   session every 5 s and stops leading, with `ErrLockSessionLost`, when a ping fails or takes 5 s;
   the session also has `idle_session_timeout` of 20 s, which the pings renew, so the server frees

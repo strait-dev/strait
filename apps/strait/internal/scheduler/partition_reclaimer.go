@@ -73,7 +73,7 @@ func (p *PartitionReclaimer) Errors() int64     { return p.errors.Load() }
 
 // Job drops the partitions that hold nothing any more.
 func (p *PartitionReclaimer) Job() Job {
-	return Job{Name: "partition_reclaimer", Interval: p.interval, AtStart: true, Pass: p.runOnce, Logger: p.logger}
+	return Job{Name: "partition_reclaimer", Long: true, Interval: p.interval, AtStart: true, Pass: p.runOnce, Logger: p.logger}
 }
 
 func (p *PartitionReclaimer) RunOnceForTest(ctx context.Context) error {

@@ -342,7 +342,7 @@ func (r *Reaper) Jobs() []Job {
 			},
 		},
 		{
-			Name: "reaper_housekeeping", Loop: "reaper_housekeeping", Interval: r.interval, Logger: r.logger,
+			Name: "reaper_housekeeping", Long: true, Loop: "reaper_housekeeping", Interval: r.interval, Logger: r.logger,
 			LockID: reaperHousekeepingLockID, Locker: r.advisoryLocker,
 			Pass: func(ctx context.Context) error {
 				r.keepHouse(ctx)

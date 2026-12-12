@@ -467,6 +467,9 @@ type Queries struct {
 	// lockSessions, when set, is where RunWithAdvisoryLock pins its session;
 	// nil pins one of db's own connections.
 	lockSessions connAcquirer
+	// longPasses holds a token for each pass marked WithLongPass that has a session
+	// of lockSessions or waits for one. Nil when there is no pool to share.
+	longPasses chan struct{}
 	// lockLiveness bounds how long a silent lock session goes unnoticed; the
 	// zero value is DefaultLockSessionLiveness.
 	lockLiveness LockSessionLiveness
@@ -701,6 +704,11 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 		acquirer = pinned
 	}
 
+	leave, err := q.waitLongPassTurn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer leave()
 	conn, err := acquirer.Acquire(ctx)
 	if err != nil {
 		return false, fmt.Errorf("acquire advisory lock connection: %w", err)
@@ -758,10 +766,26 @@ func (q *Queries) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func
 
 // SetLockSessionPool makes RunWithAdvisoryLock pin its session in pool instead
 // of in the pool the statements run on. A caller that holds its lock while it
-// queries then cannot take the last connection it is waiting for.
+// queries then cannot take the last connection it is waiting for. Passes marked
+// WithLongPass take at most half of it.
 func (q *Queries) SetLockSessionPool(pool *pgxpool.Pool) {
 	if pool != nil {
 		q.lockSessions = pool
+		q.longPasses = make(chan struct{}, max(pool.Config().MaxConns/2, 1))
+	}
+}
+
+// waitLongPassTurn waits until a pass marked WithLongPass may take a lock session,
+// and returns what gives its turn back. Any other pass does not wait.
+func (q *Queries) waitLongPassTurn(ctx context.Context) (leave func(), err error) {
+	if long, _ := ctx.Value(longPassKey{}).(bool); !long || q.longPasses == nil {
+		return func() {}, nil
+	}
+	select {
+	case q.longPasses <- struct{}{}:
+		return func() { <-q.longPasses }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for a turn among long leader passes: %w", ctx.Err())
 	}
 }
 

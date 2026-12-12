@@ -63,7 +63,7 @@ func (m *IndexMaintainer) WithAdvisoryLocker(locker AdvisoryLocker) *IndexMainta
 // Job rebuilds the partial indexes that bloat.
 func (m *IndexMaintainer) Job() Job {
 	return Job{
-		Name: "index_maintainer", Loop: "index-maintenance", Interval: m.interval, Logger: m.logger,
+		Name: "index_maintainer", Long: true, Loop: "index-maintenance", Interval: m.interval, Logger: m.logger,
 		LockID: indexMaintainerAdvisoryLockID, Locker: m.advisoryLocker, Pass: m.runLocked,
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"strait/internal/store"
 )
 
 // Job is one periodic pass of the scheduler.
@@ -22,6 +24,9 @@ type Job struct {
 	// Loop, when set, records the duration, skew and overrun of each ticked
 	// pass under this loop label.
 	Loop string
+	// Long marks a job whose pass may run for minutes and may wait for its turn. Long
+	// passes take at most half of the lock sessions (store.WithLongPass).
+	Long bool
 	// Pass does the work. A Job with a nil Pass is not registered.
 	Pass func(ctx context.Context) error
 	// Next, when set, is asked after each pass how soon work is due. The next
@@ -82,6 +87,9 @@ func (j Job) Run(ctx context.Context) {
 func (j Job) RunOnce(ctx context.Context) error {
 	if j.Pass == nil {
 		return nil
+	}
+	if j.Long {
+		ctx = store.WithLongPass(ctx)
 	}
 	if j.LockID == 0 {
 		return j.Pass(ctx)
