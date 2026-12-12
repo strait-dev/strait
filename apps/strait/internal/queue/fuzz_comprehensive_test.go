@@ -368,7 +368,7 @@ func FuzzExponentialBackoffNoOverflow(f *testing.F) {
 			int64(0))
 
 		if result > math.MaxInt64/2 {
-			// Near overflow boundary — cap is expected.
+			// Near overflow boundary: cap is expected.
 			return
 		}
 	})

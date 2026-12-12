@@ -3,29 +3,15 @@ package docscheck
 import (
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// dashesLeft are the files that still hold an en or em dash. It only shrinks:
-// lower a number when a dash goes, and add no file.
-var dashesLeft = map[string]int{
-	"apps/strait/internal/queue/backpressure_integration_test.go":   2,
-	"apps/strait/internal/queue/fuzz_comprehensive_test.go":         1,
-	"apps/strait/internal/queue/health_sampler.go":                  1,
-	"apps/strait/internal/queue/health_sampler_integration_test.go": 1,
-}
-
-// dashCeiling is the total dashesLeft started with. It never goes up.
-const dashCeiling = 5
 
 func TestTOOL194_DashesAreCounted(t *testing.T) {
 	t.Parallel()
@@ -51,29 +37,17 @@ func TestTOOL194_DashesAreCounted(t *testing.T) {
 		}
 		assert.Zero(t, CountDashes("apps/app/public/a.png", []byte("\xff\xd8"+em)))
 	})
-	t.Run("TOOL-194 a new dash fails and names its file", func(t *testing.T) {
+	t.Run("TOOL-194 a dash fails and names its file", func(t *testing.T) {
 		t.Parallel()
-		problems := CheckDashes(map[string]int{"new.go": 1, "old.go": 3}, map[string]int{"old.go": 2})
-		require.Len(t, problems, 2)
-		assert.Contains(t, problems[0], "new.go has 1 en or em dashes, 0 allowed")
-		assert.Contains(t, problems[1], "old.go has 3 en or em dashes, 2 allowed")
-	})
-	t.Run("TOOL-194 a removed dash forces the number down, also when the file is gone", func(t *testing.T) {
-		t.Parallel()
-		problems := CheckDashes(map[string]int{"old.go": 1}, map[string]int{"gone.go": 1, "old.go": 2})
-		require.Len(t, problems, 2)
-		assert.Contains(t, problems[0], "gone.go has 0 en or em dashes, 1 allowed: lower")
-		assert.Contains(t, problems[1], "old.go has 1 en or em dashes, 2 allowed: lower")
-	})
-	t.Run("TOOL-194 the allowed numbers pass", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, CheckDashes(map[string]int{"old.go": 2}, map[string]int{"old.go": 2}))
-		assert.Empty(t, CheckDashes(nil, nil))
+		problems := CheckDashes(map[string]int{"new.go": 1, "clean.go": 0})
+		require.Len(t, problems, 1)
+		assert.Contains(t, problems[0], "new.go has 1 en or em dashes")
+		assert.Empty(t, CheckDashes(nil))
 	})
 }
 
 // TOOL-194: the guards run this on every change, whatever files it touches.
-func TestNoFileGainsADash(t *testing.T) {
+func TestNoFileHasADash(t *testing.T) {
 	t.Parallel()
 
 	root := filepath.Join("..", "..", "..", "..")
@@ -106,11 +80,5 @@ func TestNoFileGainsADash(t *testing.T) {
 		}
 	}
 	require.Greater(t, checked, 1000, "git listed too few files to be the repository")
-	assert.Empty(t, CheckDashes(found, dashesLeft))
-
-	total := 0
-	for _, n := range slices.Collect(maps.Values(dashesLeft)) {
-		total += n
-	}
-	assert.LessOrEqual(t, total, dashCeiling, "dashesLeft only shrinks")
+	assert.Empty(t, CheckDashes(found))
 }

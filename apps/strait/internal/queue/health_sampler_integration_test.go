@@ -64,7 +64,7 @@ func TestHealthSampler_SurvivesDroppedPartition(t *testing.T) {
 	// must not crash on missing pg_stat_user_tables rows.
 	_, _ = testDB.Pool.Exec(ctx, "CREATE TABLE IF NOT EXISTS tmp_health_part (id int) PARTITION OF NOTHING (LIKE runs INCLUDING ALL)")
 	// The above DDL is not valid SQL, and
-	// that's fine — we just need the sampler to run across a changing
+	// that's fine: we just need the sampler to run across a changing
 	// pg_stat surface.
 	_, _ = testDB.Pool.Exec(ctx, "DROP TABLE IF EXISTS tmp_health_part")
 

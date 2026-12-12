@@ -41,7 +41,7 @@ func TestBackpressure_ExhaustionThrottles_RUNS195(t *testing.T) {
 	}, true)
 	project := testutil.ID("proj-bp-exhaust")
 
-	// Consume 3 tokens — all should succeed.
+	// Consume 3 tokens: all should succeed.
 	for range 3 {
 		require.NoError(t, bp.TryConsume(
 			ctx, project,
@@ -101,7 +101,7 @@ func TestBackpressure_RefillAfterWait(t *testing.T) {
 			"expected throttle after drain")
 	}
 
-	// Wait 250ms — at 10/sec that's 2 tokens worth of refill.
+	// Wait 250ms: at 10/sec that's 2 tokens worth of refill.
 	time.Sleep(250 * time.Millisecond)
 	assert.NoError(t, bp.TryConsume(ctx,
 		project,

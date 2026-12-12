@@ -18,7 +18,7 @@ import (
 // backlog growth.
 //
 // It is safe to run multiple samplers per process (tests often do) but in
-// production one is enough — the query cost is low and it does not take
+// production one is enough: the query cost is low and it does not take
 // locks.
 type HealthSampler struct {
 	db       store.DBTX

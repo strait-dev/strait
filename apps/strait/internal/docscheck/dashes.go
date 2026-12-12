@@ -37,25 +37,13 @@ func CountDashes(name string, content []byte) int {
 	return count
 }
 
-// CheckDashes compares the dashes found in each file with those still allowed
-// and returns one message per file that differs. A file below its number fails
-// too, so the allowed numbers only go down.
-func CheckDashes(found, allowed map[string]int) []string {
-	names := maps.Clone(allowed)
-	if names == nil {
-		names = make(map[string]int, len(found))
-	}
-	maps.Copy(names, found)
-
+// CheckDashes returns one problem per file that has a dash, by name.
+func CheckDashes(found map[string]int) []string {
 	var problems []string
-	for _, name := range slices.Sorted(maps.Keys(names)) {
-		switch has, may := found[name], allowed[name]; {
-		case has > may:
+	for _, name := range slices.Sorted(maps.Keys(found)) {
+		if n := found[name]; n > 0 {
 			problems = append(problems, fmt.Sprintf(
-				"%s has %d en or em dashes, %d allowed: use a comma, a colon, parentheses or two sentences", name, has, may))
-		case has < may:
-			problems = append(problems, fmt.Sprintf(
-				"%s has %d en or em dashes, %d allowed: lower its number in dashesLeft, or remove it at 0", name, has, may))
+				"%s has %d en or em dashes: use a comma, a colon, parentheses or two sentences", name, n))
 		}
 	}
 	return problems
