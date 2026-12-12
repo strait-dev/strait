@@ -145,9 +145,11 @@ func TestTriggerHoldsOneConnection(t *testing.T) {
 			})
 		}
 		wg.Wait()
+		// A repeat that comes while the first request runs is refused at once.
 		for i, code := range codes {
-			assert.Contains(t, []int{http.StatusCreated, http.StatusOK}, code, "trigger %d", i)
+			assert.Contains(t, []int{http.StatusCreated, http.StatusOK, http.StatusConflict}, code, "trigger %d", i)
 		}
+		assert.Contains(t, codes, http.StatusCreated)
 		var runs int
 		require.NoError(t, db.Pool.QueryRow(ctx,
 			`SELECT count(*) FROM runs WHERE project_id = $1 AND idempotency_key = 'one-connection-key'`, projectID).Scan(&runs))
