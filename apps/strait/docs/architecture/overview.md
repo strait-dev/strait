@@ -152,6 +152,7 @@ itself; check there first.
 | `migrationlint/` | Safety linter for SQL migrations |
 | `depguardcheck/` | The import rules between packages and their allow-list |
 | `skiplocklint/` | The lint that keeps queues off row locks that skip locked rows |
+| `gostmtlint/` | The lint that keeps `go` statements out of server code, so every goroutine has an owner |
 | `crypto/` | Secret encryption, API key hashing, HMAC signing |
 | `ratelimit/` | Per-job, per-IP, and per-project limits |
 | `redisadapter/` | Deadlines, a circuit breaker, and a named failure policy for every Redis command |

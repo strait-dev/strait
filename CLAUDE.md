@@ -132,7 +132,8 @@ OpenAPI, and `.env.example` change in the same phase as the behavior they cover.
 4. **One run state machine.** A run moves only along the table in `internal/domain`, fenced on its
    claim generation. Do not write a state by hand or add a move without its spec.
 5. **Structured concurrency.** Use `sourcegraph/conc` and `alitto/pond/v2`. No casual goroutine
-   fan-out, no hidden goroutines.
+   fan-out, no hidden goroutines, and no `go` statement: `internal/gostmtlint` fails the test run.
+   Background work recovers a panic per pass through `telemetry.RunRecovered`.
 6. **Errors.** Wrap with `%w` and a contextual message, and handle each error once.
 7. **Go style.** Follow the Uber Go Style Guide for new and touched Go code unless it conflicts
    with this guide or local patterns: copy slices and maps at ownership boundaries, no pointers

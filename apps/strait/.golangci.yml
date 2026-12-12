@@ -775,6 +775,19 @@ linters:
               desc: "fanout may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
+        gostmtlint:
+          list-mode: lax
+          files:
+            - "**/internal/gostmtlint/**"
+            - "!$test"
+          allow:
+            - "strait/internal/gostmtlint$"
+            - "strait/internal/gostmtlint/"
+          deny:
+            - pkg: "strait/"
+              desc: "gostmtlint may import no other internal package; see docs/architecture/overview.md"
+            - pkg: "github.com/jackc/pgx"
+              desc: "only internal/store imports the database driver"
         health:
           list-mode: lax
           files:
@@ -1697,6 +1710,7 @@ linters:
             - "!**/internal/eventfilter/**"
             - "!**/internal/events/**"
             - "!**/internal/fanout/**"
+            - "!**/internal/gostmtlint/**"
             - "!**/internal/health/**"
             - "!**/internal/httputil/**"
             - "!**/internal/insights/**"

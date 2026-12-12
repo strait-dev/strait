@@ -252,6 +252,7 @@ func toolUnits() []Unit {
 		tool("coveragecheck"),
 		tool("depguardcheck"),
 		tool("docscheck"),
+		tool("gostmtlint"),
 		tool("migrationlint"),
 		tool("skiplocklint"),
 	}
