@@ -220,7 +220,10 @@ func (g *dbAdmissionGate) acquire(ctx context.Context, class dbAdmissionClass) (
 			Reason: dbBackpressureReasonOccupancy, QueueDepth: depth, RetryAfterSeconds: drainRetryAfterSeconds(drain),
 		}
 	}
-	if drain > g.maxWait || depth >= limit*dbAdmissionMaxQueuePerSlot {
+	// The estimate says how fast a line drains, so it counts only behind one. A request that finds
+	// nobody waiting joins: when the last requests were slow, a cold start or one long write, the
+	// estimate stayed high with nothing to correct it, and refused requests at an idle gate.
+	if (depth > 0 && drain > g.maxWait) || depth >= limit*dbAdmissionMaxQueuePerSlot {
 		lane.mu.Unlock()
 		return nil, dbAdmissionVerdict{
 			Reason: dbBackpressureReasonQueueDepth, QueueDepth: depth, RetryAfterSeconds: drainRetryAfterSeconds(drain),

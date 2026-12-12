@@ -422,3 +422,32 @@ func sumDBBackpressureMetric(t *testing.T, reader *sdkmetric.ManualReader, reaso
 	}
 	return total
 }
+
+// A pool opens a connection when it has none free and room for more, and counts that as a wait too.
+// It says how long Postgres takes to accept a connection, not that requests wait for each other.
+func TestPoolBackpressureSamplerIgnoresAPoolThatGrows(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		before int32
+		total  int32
+		shed   bool
+	}{
+		{name: "REST-482 a slow connect while the pool has room sheds nothing", before: 6, total: 6},
+		{name: "REST-482 the connect that fills the pool sheds nothing", before: 6, total: 7},
+		{name: "REST-482 a wait for a connection of a full pool sheds", before: 7, total: 7, shed: true},
+		{name: "REST-482 a pool that does not tell its size is taken as full", total: 0, shed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ps := &snapshotPoolStatter{stats: PoolBackpressureStats{
+				MaxConns: 7, TotalConns: tc.total, EmptyAcquireCount: 1, EmptyAcquireWaitTime: 2 * dbBackpressureAcquireWaitThreshold,
+			}}
+			s := newPoolBackpressureSampler(ps, time.Second, dbBackpressureAcquireWaitThreshold)
+			s.lastTotal = tc.before
+			s.sampleOnce()
+			require.Equal(t, tc.shed, s.Shedding())
+		})
+	}
+}

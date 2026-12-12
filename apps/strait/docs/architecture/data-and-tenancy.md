@@ -513,7 +513,8 @@ same number of concurrent statements as before and a request pays a short wait i
   A write buffers its response until after commit, so its slot covers the transaction.
 - A request is shed without waiting when the line is already too long to drain within the wait
   (queue length times the moving average of the hold time, over the slots) or when the pool's
-  acquire wait is over `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD`.
+  acquire wait is over `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD`. A pool that is still opening connections
+  counts each connect as a wait, so nothing is shed for the wait until it has opened them all.
 - `Retry-After` is that drain estimate in whole seconds, from 1 to 30.
 - `strait_db_backpressure_shed_total` is labeled by `reason` (`occupancy`, `queue_depth`,
   `acquire_wait`) and `class`. `strait_db_admission_wait_seconds` and

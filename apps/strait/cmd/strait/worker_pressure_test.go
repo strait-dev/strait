@@ -47,6 +47,18 @@ func TestWorkerPressure(t *testing.T) {
 		assert.False(t, p.high(), "an idle pool")
 	})
 
+	t.Run("RUNS-417 a pool that still opens connections is not under pressure", func(t *testing.T) {
+		t.Parallel()
+		p := watch(
+			poolWaits{acquires: 1, waited: time.Second, open: 10, limit: 11},
+			poolWaits{acquires: 2, waited: 2 * time.Second, open: 11, limit: 11},
+			poolWaits{acquires: 3, waited: 3 * time.Second, open: 11, limit: 11},
+		)
+		assert.False(t, p.high(), "the pool has room for one more")
+		assert.False(t, p.high(), "it opened the last one")
+		assert.True(t, p.high(), "the pool is at its size and the wait was for a used one")
+	})
+
 	t.Run("RUNS-411 no pool is no pressure", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, newWorkerPressure(nil, &config.Config{}).high())

@@ -368,7 +368,10 @@ type PoolStatter interface {
 // PoolBackpressureStats is a single consistent pool-stat snapshot used by the
 // admission-control hot path.
 type PoolBackpressureStats struct {
-	AcquiredConns        int32
+	AcquiredConns int32
+	// TotalConns is how many connections are open or being opened, or zero when the pool does not
+	// tell. A pool below MaxConns opens another one rather than keep a caller waiting for it.
+	TotalConns           int32
 	MaxConns             int32
 	EmptyAcquireCount    int64
 	EmptyAcquireWaitTime time.Duration

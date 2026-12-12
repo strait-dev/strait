@@ -40,6 +40,7 @@ type poolBackpressureSampler struct {
 	// run(); no synchronization needed because there is exactly one writer.
 	lastCount int64
 	lastWait  time.Duration
+	lastTotal int32
 
 	stop chan struct{}
 	loop conc.WaitGroup
@@ -136,22 +137,30 @@ func (s *poolBackpressureSampler) readBaseline() {
 	stats := poolBackpressureStats(s.poolStatter)
 	s.lastCount = stats.EmptyAcquireCount
 	s.lastWait = stats.EmptyAcquireWaitTime
+	s.lastTotal = stats.TotalConns
 }
 
 // sampleOnce reads the current cumulative counters, computes the average wait
 // over the window since the last sample, and publishes the shed/admit verdict.
 // Pulled out so unit tests can drive the sampler synchronously without timing
 // dependencies.
+//
+// The pool counts the opening of a connection as a wait. While it opens connections, a wait says
+// how long the database takes to accept one and not that requests wait for each other, so a window
+// in which the pool grew, or still could, sheds nothing: one slow connect on a busy host refused
+// every request of the next 100 ms with the pool nearly idle.
 func (s *poolBackpressureSampler) sampleOnce() {
 	stats := poolBackpressureStats(s.poolStatter)
 	count := stats.EmptyAcquireCount
 	wait := stats.EmptyAcquireWaitTime
 	deltaCount := count - s.lastCount
 	deltaWait := wait - s.lastWait
+	growing := stats.TotalConns > s.lastTotal || (stats.TotalConns > 0 && stats.TotalConns < stats.MaxConns)
 	s.lastCount = count
 	s.lastWait = wait
+	s.lastTotal = stats.TotalConns
 
-	if deltaCount <= 0 || deltaWait <= 0 {
+	if growing || deltaCount <= 0 || deltaWait <= 0 {
 		s.shedding.Store(false)
 		return
 	}

@@ -277,3 +277,37 @@ func TestPathScopesUnderTheApplicationRole(t *testing.T) {
 		}
 	}
 }
+
+// A pool counts the opening of a connection among the waits for one. Before it has opened all of
+// its connections, a slow connect must not read as requests that wait for each other.
+func TestSlowConnectIsNotPoolPressure(t *testing.T) {
+	t.Run("REST-482 the pool tells a wait for a new connection from a wait for a used one", func(t *testing.T) {
+		const slow = 60 * time.Millisecond
+		ctx := context.Background()
+		db, err := testutil.SetupTestDB(ctx, "../../migrations")
+		require.NoError(t, err)
+		t.Cleanup(func() { db.Cleanup(context.Background()) })
+		cfg, err := pgxpool.ParseConfig(db.ConnStr)
+		require.NoError(t, err)
+		cfg.MaxConns, cfg.MinConns = 2, 0
+		cfg.BeforeConnect = func(context.Context, *pgx.ConnConfig) error {
+			time.Sleep(slow)
+			return nil
+		}
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+		pressure := newWorkerPressure(pool, &config.Config{DBBackpressureAcquireWaitThreshold: slow / 2})
+
+		require.NoError(t, pool.Ping(ctx))
+
+		stats := pgxPoolStatter{pool: pool}.BackpressureStats()
+		assert.EqualValues(t, 1, stats.EmptyAcquireCount)
+		assert.GreaterOrEqual(t, stats.EmptyAcquireWaitTime, slow, "pgx counts the connect as a wait")
+		assert.EqualValues(t, 1, stats.TotalConns, "of the two it may open")
+		assert.False(t, pressure.high())
+
+		holdAll(t, pool)
+		assert.False(t, pressure.high(), "that opened the last connection")
+	})
+}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -128,6 +129,36 @@ func TestDBAdmissionGate(t *testing.T) {
 		}
 		_, readVerdict := g.acquire(context.Background(), dbAdmissionRead)
 		assert.False(t, readVerdict.Admitted, "the fourth read is over the read limit of 3")
+	})
+
+	t.Run("REST-481 a request that finds no line waits, however slow the last one was", func(t *testing.T) {
+		t.Parallel()
+
+		var acquired atomic.Int32
+		g := newDBAdmissionGate(dbAdmissionConfig{
+			Stats: func() PoolBackpressureStats {
+				return PoolBackpressureStats{MaxConns: 10, AcquiredConns: acquired.Load()}
+			},
+			ReadThreshold: 0.5, WriteThreshold: 0.5, MaxWait: 2 * time.Second,
+		})
+		// One cold request held its slot for a minute, so the estimate says the next would wait 12 s.
+		g.lanes[dbAdmissionWrite].service = time.Minute
+		acquired.Store(6)
+		var wg conc.WaitGroup
+		wg.Go(func() {
+			ticket, verdict := g.acquire(context.Background(), dbAdmissionWrite)
+			assert.True(t, verdict.Admitted, "reason=%q", verdict.Reason)
+			ticket.Release()
+		})
+		require.Eventually(t, func() bool { return queued(g, dbAdmissionWrite) == 1 }, time.Second, time.Millisecond)
+
+		_, verdict := g.acquire(context.Background(), dbAdmissionWrite)
+		assert.False(t, verdict.Admitted)
+		assert.Equal(t, dbBackpressureReasonQueueDepth, verdict.Reason, "behind a line the estimate still sheds")
+
+		// Work that never passes the gate gives its connections back, and the line moves.
+		acquired.Store(0)
+		wg.Wait()
 	})
 
 	t.Run("REST-115 a full write lane does not hold back a read", func(t *testing.T) {

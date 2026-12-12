@@ -647,6 +647,7 @@ func (s pgxPoolStatter) BackpressureStats() api.PoolBackpressureStats {
 	stat := s.pool.Stat()
 	return api.PoolBackpressureStats{
 		AcquiredConns:        stat.AcquiredConns(),
+		TotalConns:           stat.TotalConns(),
 		MaxConns:             stat.MaxConns(),
 		EmptyAcquireCount:    stat.EmptyAcquireCount(),
 		EmptyAcquireWaitTime: stat.EmptyAcquireWaitTime(),
