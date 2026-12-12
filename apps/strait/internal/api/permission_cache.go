@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -42,9 +41,9 @@ type permissionCache struct {
 	// was written.
 	barriers *straitcache.BarrierWriter
 	// projects clears a whole project from Redis. It is nil without Redis.
-	projects  *straitcache.ProjectEntries
-	mu        sync.Mutex
-	byProject map[string]map[string]struct{}
+	projects *straitcache.ProjectEntries
+	// stored are the entries of this process, which the shared index may lack.
+	stored permissionProjectKeys
 
 	hits      metric.Int64Counter
 	misses    metric.Int64Counter
@@ -78,7 +77,7 @@ func newPermissionCache(ttl time.Duration, deps ...apiCacheDeps) *permissionCach
 		redis:     dep.Redis,
 		barriers:  straitcache.NewBarrierWriter(dep.Redis, map[string]time.Duration{permissionCacheNamespace: barrierTTL}),
 		projects:  straitcache.NewProjectEntries(dep.Redis, permissionCacheNamespace, barrierTTL),
-		byProject: make(map[string]map[string]struct{}),
+		stored:    permissionProjectKeys{entryTTL: ttl},
 		hits:      hits,
 		misses:    misses,
 		evictions: evictions,
@@ -276,7 +275,7 @@ func (c *permissionCache) barShared(ctx context.Context, key string, version int
 // clearForPeer is what a server does for a message whose sender did not clear
 // Redis.
 func (c *permissionCache) clearForPeer(ctx context.Context, projectID string) {
-	if err := c.projects.ClearProjectKeys(ctx, projectID, c.projectKeys(projectID)); err != nil {
+	if err := c.projects.ClearProjectKeys(ctx, projectID, c.stored.of(projectID)); err != nil {
 		slog.Warn("permission cache: project not cleared for another server", fieldProjectID, projectID, fieldError, err)
 	}
 	c.forgetProject(ctx, projectID)
@@ -290,7 +289,7 @@ func (c *permissionCache) clearChangedProject(ctx context.Context, projectID str
 		if attempt > 0 {
 			time.Sleep(permissionClearBackoff << (attempt - 1))
 		}
-		if err = c.projects.ClearProjectKeys(ctx, projectID, c.projectKeys(projectID)); err == nil {
+		if err = c.projects.ClearProjectKeys(ctx, projectID, c.stored.of(projectID)); err == nil {
 			return nil
 		}
 	}
@@ -301,11 +300,11 @@ func (c *permissionCache) clearChangedProject(ctx context.Context, projectID str
 // alone.
 func (c *permissionCache) forgetProject(ctx context.Context, projectID string) {
 	if !c.shared() {
-		for _, key := range c.projectKeys(projectID) {
+		for _, key := range c.stored.of(projectID) {
 			c.inner.Invalidate(ctx, key)
 		}
 	}
-	c.clearProjectKeys(projectID)
+	c.stored.clear(projectID)
 }
 
 // forgetKey drops what this process holds for one user. Redis is left alone.
@@ -314,7 +313,7 @@ func (c *permissionCache) forgetKey(ctx context.Context, key string) {
 		c.inner.Invalidate(ctx, key)
 	}
 	projectID, _, _ := strings.Cut(key, "\x00")
-	c.dropProjectKey(projectID, key)
+	c.stored.drop(projectID, key)
 }
 
 // trackProjectKey indexes a stored entry by its project and reports whether the
@@ -323,15 +322,7 @@ func (c *permissionCache) trackProjectKey(ctx context.Context, projectID, key st
 	if !c.canIndexProjectKey(projectID, key) {
 		return true
 	}
-	c.mu.Lock()
-	keys := c.byProject[projectID]
-	if keys == nil {
-		keys = make(map[string]struct{})
-		c.byProject[projectID] = keys
-	}
-	keys[key] = struct{}{}
-	c.mu.Unlock()
-
+	c.stored.add(projectID, key)
 	return c.projects.Index(ctx, projectID, key)
 }
 
@@ -339,42 +330,9 @@ func (c *permissionCache) untrackProjectKey(ctx context.Context, projectID, key 
 	if !c.canIndexProjectKey(projectID, key) {
 		return
 	}
-	if c.dropProjectKey(projectID, key) {
+	if c.stored.drop(projectID, key) {
 		c.projects.Unindex(ctx, projectID, key)
 	}
-}
-
-// dropProjectKey removes key from this process's index and reports whether the
-// project had one.
-func (c *permissionCache) dropProjectKey(projectID, key string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	keys := c.byProject[projectID]
-	if keys == nil {
-		return false
-	}
-	delete(keys, key)
-	if len(keys) == 0 {
-		delete(c.byProject, projectID)
-	}
-	return true
-}
-
-func (c *permissionCache) clearProjectKeys(projectID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.byProject, projectID)
-}
-
-func (c *permissionCache) projectKeys(projectID string) []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	keys := c.byProject[projectID]
-	out := make([]string, 0, len(keys))
-	for key := range keys {
-		out = append(out, key)
-	}
-	return out
 }
 
 func (c *permissionCache) canIndexProjectKey(projectID, key string) bool {

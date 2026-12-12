@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	scalar "github.com/MarceloPetrucio/go-scalar-api-reference"
@@ -274,9 +273,8 @@ type Server struct {
 	// Empty means any authenticated caller may access pprof.
 	profilingAllowedCIDRs []net.IPNet
 
-	// SSE connection limiters to prevent goroutine/connection exhaustion.
-	sseGlobalConns  atomic.Int64
-	sseProjectConns sync.Map // map[string]*atomic.Int64
+	// sseConns limits the open event streams.
+	sseConns sseConnections
 
 	// The audit group committer for hot-path handlers (job trigger, bulk
 	// trigger). A single goroutine reads from auditAsyncCh and appends what waits
@@ -309,18 +307,6 @@ type Server struct {
 	auditAsyncLinger time.Duration
 	drainCtx         context.Context //nolint:containedctx // The life of the audit drainer goroutine; Close cancels it.
 	drainCancel      context.CancelFunc
-}
-
-func atomicIncrementBelow(counter *atomic.Int64, limit int64) bool {
-	for {
-		current := counter.Load()
-		if current >= limit {
-			return false
-		}
-		if counter.CompareAndSwap(current, current+1) {
-			return true
-		}
-	}
 }
 
 // Encryptor encrypts and decrypts byte slices (used for event source signature secrets).
@@ -740,30 +726,12 @@ func (s *Server) acquireSSEConn(projectID string) bool {
 		maxProject = 100
 	}
 
-	if !atomicIncrementBelow(&s.sseGlobalConns, maxGlobal) {
-		return false
-	}
-
-	counter := s.projectSSECounter(projectID)
-	if !atomicIncrementBelow(counter, maxProject) {
-		s.sseGlobalConns.Add(-1)
-		return false
-	}
-	return true
+	return s.sseConns.acquire(projectID, maxGlobal, maxProject)
 }
 
 // releaseSSEConn releases an SSE connection slot for the given project.
 func (s *Server) releaseSSEConn(projectID string) {
-	s.sseGlobalConns.Add(-1)
-	counter := s.projectSSECounter(projectID)
-	counter.Add(-1)
-}
-
-// projectSSECounter returns the per-project SSE connection counter,
-// creating one if it does not exist.
-func (s *Server) projectSSECounter(projectID string) *atomic.Int64 {
-	val, _ := s.sseProjectConns.LoadOrStore(projectID, &atomic.Int64{})
-	return val.(*atomic.Int64) //nolint:forcetypeassert // LoadOrStore above is the only writer of this map.
+	s.sseConns.release(projectID)
 }
 
 func (s *Server) dbBackpressure(next http.Handler) http.Handler {

@@ -201,7 +201,10 @@ func runSSEFanout(t *testing.T, subs, projects, perProject, burst int, window ti
 
 	// Let every handler finish subscribing before the first event counts.
 	time.Sleep(3 * time.Second)
-	require.Equal(t, int64(subs), srv.sseGlobalConns.Load(), "every subscriber holds a stream")
+	srv.sseConns.mu.Lock()
+	streams := srv.sseConns.total
+	srv.sseConns.mu.Unlock()
+	require.Equal(t, int64(subs), streams, "every subscriber holds a stream")
 	var held runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&held)

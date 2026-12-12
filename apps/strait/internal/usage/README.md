@@ -191,8 +191,8 @@ every 15 s in `worker` and `all` modes. Model: `specs/budgets`.
   the database.
 - **Hard limits fail closed.** A store failure in enforce mode returns `*DegradedError`; in warn mode a failed
   check lets the call through. A failed meter write is always an error so the caller rolls back.
-- **The count cache never decides a limit.** It has a TTL, a per-project generation barrier that rejects a
-  load that started before a write, and a Redis script that adds only to an existing key.
+- **The count cache never decides a limit.** It has a TTL, a mark that rejects a load which a
+  write overtook (kept only while the load runs), and a Redis script that adds only to an existing key.
 - **A retry or an idempotent repeat must not call `Admit` for a new run:** pass `Attempt` and `Repeat`.
 - **Project create and member assign checks are guards, not hard caps:** they run before the insert in a
   separate step. Counted-resource creates are atomic when the request has its transaction.

@@ -95,9 +95,7 @@ func TestChunkStreamReleasesOnHandlerReturn(t *testing.T) {
 		w.Code,
 	)
 
-	counter := srv.projectSSECounter("proj-1")
-	require.EqualValues(t, 0, counter.
-		Load())
+	require.Empty(t, srv.sseConns.byProject)
 	require.True(
 		t, srv.acquireSSEConn(
 			"proj-1"))
@@ -129,7 +127,5 @@ func TestChunkStreamReleasesOnEarlyError(t *testing.T) {
 	require.EqualValues(t, 1, subscribeCalls.
 		Load())
 
-	counter := srv.projectSSECounter("proj-1")
-	require.EqualValues(t, 0, counter.
-		Load())
+	require.Empty(t, srv.sseConns.byProject)
 }

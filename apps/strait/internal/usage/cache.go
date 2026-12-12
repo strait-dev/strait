@@ -37,16 +37,24 @@ const countLoadTimeout = 5 * time.Second
 
 // Counts caches per-window usage counts for the cheap pre-check and for the usage headers.
 // It never decides a limit: admission always reads Postgres under a lock. It has three
-// guards: one load per key for many callers (singleflight), a short TTL, and a generation
-// barrier so a load that started before a write cannot store its stale answer afterwards
+// guards: one load per key for many callers (singleflight), a short TTL, and a mark on the
+// loads in flight so one that started before a write cannot store its stale answer afterwards
 // (USE-115).
 type Counts struct {
 	backend CacheBackend
 	ttl     time.Duration
 	group   singleflight.Group
 
-	mu  sync.Mutex
-	gen map[string]uint64
+	mu sync.Mutex
+	// loading are the loads that run now, by project. A write in the meantime
+	// marks them, so a project that is not read takes no memory.
+	loading map[string]map[*countLoad]struct{}
+}
+
+// countLoad is one load in flight.
+type countLoad struct {
+	// overtaken is set once usage was written after the load began.
+	overtaken bool
 }
 
 // NewCounts returns a count cache over backend. A zero ttl uses DefaultCountTTL.
@@ -54,7 +62,7 @@ func NewCounts(backend CacheBackend, ttl time.Duration) *Counts {
 	if ttl <= 0 {
 		ttl = DefaultCountTTL
 	}
-	return &Counts{backend: backend, ttl: ttl, gen: make(map[string]uint64)}
+	return &Counts{backend: backend, ttl: ttl, loading: make(map[string]map[*countLoad]struct{})}
 }
 
 func countKey(projectID string, meter Meter, w Window) string {
@@ -74,12 +82,13 @@ func (c *Counts) Used(ctx context.Context, projectID string, meter Meter, w Wind
 		// Other callers wait for this load, so the first one giving up must not end it.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), countLoadTimeout)
 		defer cancel()
-		gen := c.generation(projectID)
+		running := c.begin(projectID)
+		defer c.end(projectID, running)
 		v, err := load(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if c.generation(projectID) == gen {
+		if !c.overtaken(running) {
 			// A failed cache write only costs a later reload.
 			_ = c.backend.Set(ctx, key, v, c.ttl)
 		}
@@ -98,7 +107,7 @@ func (c *Counts) Used(ctx context.Context, projectID string, meter Meter, w Wind
 // Applied tells the cache that amount was committed for meter at time at. Cached day and
 // month counts move by amount, and any load already in flight is barred from storing.
 func (c *Counts) Applied(ctx context.Context, projectID string, meter Meter, amount int64, at time.Time) {
-	c.bump(projectID)
+	c.overtake(projectID)
 	for _, p := range []Period{PeriodDay, PeriodMonth} {
 		key := countKey(projectID, meter, WindowAt(p, at))
 		if err := c.backend.AddIfPresent(ctx, key, amount); err != nil {
@@ -110,7 +119,7 @@ func (c *Counts) Applied(ctx context.Context, projectID string, meter Meter, amo
 
 // Invalidate drops the cached counts of one meter for the windows that contain at.
 func (c *Counts) Invalidate(ctx context.Context, projectID string, meter Meter, at time.Time) error {
-	c.bump(projectID)
+	c.overtake(projectID)
 	keys := make([]string, 0, 2)
 	for _, p := range []Period{PeriodDay, PeriodMonth} {
 		keys = append(keys, countKey(projectID, meter, WindowAt(p, at)))
@@ -129,16 +138,39 @@ func (c *Counts) Set(ctx context.Context, projectID string, meter Meter, w Windo
 	return nil
 }
 
-func (c *Counts) generation(projectID string) uint64 {
+func (c *Counts) begin(projectID string) *countLoad {
+	load := &countLoad{}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.gen[projectID]
+	if c.loading[projectID] == nil {
+		c.loading[projectID] = make(map[*countLoad]struct{})
+	}
+	c.loading[projectID][load] = struct{}{}
+	return load
 }
 
-func (c *Counts) bump(projectID string) {
+func (c *Counts) end(projectID string, load *countLoad) {
 	c.mu.Lock()
-	c.gen[projectID]++
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	delete(c.loading[projectID], load)
+	if len(c.loading[projectID]) == 0 {
+		delete(c.loading, projectID)
+	}
+}
+
+func (c *Counts) overtaken(load *countLoad) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return load.overtaken
+}
+
+// overtake bars the project's loads in flight from storing what they read.
+func (c *Counts) overtake(projectID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for load := range c.loading[projectID] {
+		load.overtaken = true
+	}
 }
 
 // MemoryCache is the in-process CacheBackend.

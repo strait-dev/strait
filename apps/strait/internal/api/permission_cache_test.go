@@ -247,9 +247,7 @@ func TestPermissionCache_ProjectInvalidationClearsRedisL2(t *testing.T) {
 func TestPermissionCache_ProjectKeyIndexGuards(t *testing.T) {
 	t.Parallel()
 
-	c := &permissionCache{
-		byProject: make(map[string]map[string]struct{}),
-	}
+	c := &permissionCache{stored: permissionProjectKeys{entryTTL: time.Minute}}
 
 	assert.False(t, c.canIndexProjectKey("", "key"))
 	assert.False(t, c.canIndexProjectKey("proj", ""))
@@ -262,23 +260,21 @@ func TestPermissionCache_ProjectKeyIndexGuards(t *testing.T) {
 func TestPermissionCache_ProjectKeyTrackingSkipsInvalidKeys(t *testing.T) {
 	t.Parallel()
 
-	c := &permissionCache{
-		byProject: make(map[string]map[string]struct{}),
-	}
+	c := &permissionCache{stored: permissionProjectKeys{entryTTL: time.Minute}}
 
 	c.trackProjectKey(t.Context(), "", "key")
 	c.trackProjectKey(t.Context(), "proj", "")
-	require.Empty(t, c.projectKeys("proj"))
+	require.Empty(t, c.stored.of("proj"))
 
 	c.trackProjectKey(t.Context(), "proj", "key")
-	require.Equal(t, []string{"key"}, c.projectKeys("proj"))
+	require.Equal(t, []string{"key"}, c.stored.of("proj"))
 
 	c.untrackProjectKey(t.Context(), "", "key")
 	c.untrackProjectKey(t.Context(), "proj", "")
-	require.Equal(t, []string{"key"}, c.projectKeys("proj"))
+	require.Equal(t, []string{"key"}, c.stored.of("proj"))
 
 	c.untrackProjectKey(t.Context(), "proj", "key")
-	require.Empty(t, c.projectKeys("proj"))
+	require.Empty(t, c.stored.of("proj"))
 }
 
 func TestPermissionCache_IsolatesProjects(t *testing.T) {
