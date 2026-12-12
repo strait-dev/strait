@@ -39,7 +39,7 @@ func (m *mockCallbackStore) CreateWorkflowStepDecisions(ctx context.Context, dec
 }
 
 func (m *mockCallbackStore) LockWorkflowStepsByJobRunIDs(context.Context, []string) ([]domain.WorkflowRun, []domain.WorkflowStepRun, error) {
-	return nil, nil, nil
+	return nil, nil, m.lockStepsErr
 }
 
 func (m *mockCallbackStore) ReceiveEventsAndCompleteSteps(context.Context, storepkg.TenantScope, []storepkg.EventStepWait, json.RawMessage, time.Time, string) ([]storepkg.EventStepWait, error) {

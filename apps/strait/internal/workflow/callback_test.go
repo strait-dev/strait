@@ -1114,7 +1114,8 @@ func TestEmitEventIfConfigured_JobRunSource(t *testing.T) {
 }
 
 // A reaper pass hands the engine every run it ended in one call. Each run moves its step as it
-// would through OnJobRunTerminal, and the failure of one run does not keep the others from it.
+// would through OnJobRunTerminal. Runs that cannot be recorded together are handed over one by
+// one, and then the failure of one run does not keep the others from it.
 func TestStepCallback_OnJobRunsTerminal(t *testing.T) {
 	t.Parallel()
 
@@ -1123,6 +1124,7 @@ func TestStepCallback_OnJobRunsTerminal(t *testing.T) {
 		seen := map[string]int{}
 		failing := errors.New("lock failed")
 		ms := &mockCallbackStore{
+			lockStepsErr: errors.New("the group is refused"),
 			getStepRunByJobRunIDFn: func(_ context.Context, jobRunID string) (*domain.WorkflowStepRun, error) {
 				seen[jobRunID]++
 				if jobRunID == "jr-bad" {

@@ -40,8 +40,9 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   alone and the `step_advance` timer moves the step.
 - A cancel that does not report each job run to `OnJobRunTerminal` calls `ReleaseDependents` with the jobs of
   the runs it canceled: the bulk cancels, the cancel of child runs, and the end of a pipeline run.
-- `OnJobRunsTerminal` is the reaper's batched hand-off: it calls `OnJobRunTerminal` for each run and joins
-  the failures instead of stopping at the first.
+- `OnJobRunsTerminal` is the reaper's batched hand-off: it records the step ends of one project together, up to
+  `handoffGroupLimit` in a transaction, on one connection. A group that fails goes through `OnJobRunTerminal`
+  run by run, and it joins the failures instead of stopping at the first.
 - `TimerDriver.Run` fires the `timers` table until its context ends, and retries failed step transitions.
 - `StepCallback.ListenForJobDependencies` keeps the job dependents cache current. Without it, and without
   `WithJobDependentsCache`, every finished run looks its dependents up. Callbacks of one process share the

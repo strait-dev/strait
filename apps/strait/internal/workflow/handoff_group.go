@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/samber/lo"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -264,7 +265,8 @@ func (g *handoffGroups) lead(ctx context.Context, s *StepCallback, req *handoffR
 
 	groupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handoffGroupTimeout)
 	defer cancel()
-	if recordErr := s.recordHandoffs(groupCtx, group); recordErr == nil {
+	runs := lo.Map(group, func(member *handoffRequest, _ int) *domain.JobRun { return member.run })
+	if recordErr := s.recordHandoffs(groupCtx, runs); recordErr == nil {
 		outcome = handoffRecorded
 	} else {
 		s.logger.Warn("workflow step handoff group failed; recording its ends one at a time",
@@ -273,13 +275,33 @@ func (g *handoffGroups) lead(ctx context.Context, s *StepCallback, req *handoffR
 	return nil
 }
 
-// recordHandoffs records the ends of the group's job runs in one transaction.
-func (s *StepCallback) recordHandoffs(ctx context.Context, group []*handoffRequest) error {
-	runs := lo.Map(group, func(req *handoffRequest, _ int) *domain.JobRun { return req.run })
+// recordHandoffs records the step ends of job runs of one project in one transaction.
+func (s *StepCallback) recordHandoffs(ctx context.Context, runs []*domain.JobRun) error {
 	s.prepareLeases(ctx, runs...)
 	return s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
 		return s.finishJobSteps(ctx, runs)
 	})
+}
+
+// endRunsTogether is OnJobRunTerminal for at most handoffGroupLimit runs of one project, in one
+// transaction. It reports false when that transaction failed and changed nothing, so that the
+// caller hands over each run on its own.
+func (s *StepCallback) endRunsTogether(ctx context.Context, runs []*domain.JobRun) bool {
+	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.OnJobRunsTerminal",
+		trace.WithAttributes(attribute.Int("workflow.handoff_group_size", len(runs))))
+	defer span.End()
+	groupCtx, cancel := context.WithTimeout(ctx, handoffGroupTimeout)
+	defer cancel()
+	if err := s.recordHandoffs(groupCtx, runs); err != nil {
+		s.logger.Warn("the step ends of a pass could not be recorded together; recording them one at a time",
+			"ends", len(runs), "error", err)
+		return false
+	}
+	// One release covers every run of a job.
+	for _, run := range lo.UniqBy(runs, func(run *domain.JobRun) string { return run.JobID }) {
+		s.tryReleaseDependencyRuns(ctx, run)
+	}
+	return true
 }
 
 // finishJobSteps is finishJobStep for many job runs in one transaction. A step

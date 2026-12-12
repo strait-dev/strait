@@ -1177,6 +1177,9 @@ func BenchmarkMergePayloads(b *testing.B) {
 }
 
 type mockCallbackStore struct {
+	// lockStepsErr refuses every group of step ends.
+	lockStepsErr error
+
 	reopenStepRunsFn                    func(ctx context.Context, scope store.ProjectScope, workflowRunID string, reopen []store.StepReopen, uncount map[string]int) (int64, error)
 	getStepRunByJobRunIDFn              func(ctx context.Context, jobRunID string) (*domain.WorkflowStepRun, error)
 	getWorkflowStepRunFn                func(ctx context.Context, id string) (*domain.WorkflowStepRun, error)

@@ -184,12 +184,27 @@ func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun)
 }
 
 // OnJobRunsTerminal hands the engine the runs a reaper pass ended, with the claims the pass
-// judged in ctx. Each run goes through OnJobRunTerminal, so a run ended by a pass moves its step
-// exactly as one that ended through its own completion does. A failure of one run is joined
-// into the result and does not stop the rest: the repair sweep finds a step that stayed behind.
+// judged in ctx. The steps of one project's runs are recorded together, at most
+// handoffGroupLimit in a transaction. Any other run, and each run of a group that could not be
+// recorded, goes through OnJobRunTerminal on its own. A failure of one run is joined into the
+// result and does not stop the rest: the repair sweep finds a step that stayed behind.
 func (s *StepCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+	inSteps, alone := lo.FilterReject(runs, func(run *domain.JobRun, _ int) bool {
+		return run != nil && run.WorkflowStepRunID != "" && run.Status.IsFinal() && !isCompensationJobRun(run)
+	})
+	// A caller's transaction cannot outlive a group that fails in it.
+	if s.effects != nil || heldTransaction(ctx) {
+		inSteps, alone = nil, runs
+	}
+	for _, project := range lo.PartitionBy(inSteps, func(run *domain.JobRun) string { return run.ProjectID }) {
+		for _, group := range lo.Chunk(project, handoffGroupLimit) {
+			if len(group) == 1 || !s.endRunsTogether(ctx, group) {
+				alone = append(alone, group...)
+			}
+		}
+	}
 	var errs []error
-	for _, run := range runs {
+	for _, run := range alone {
 		if err := s.OnJobRunTerminal(ctx, run); err != nil {
 			errs = append(errs, err)
 		}

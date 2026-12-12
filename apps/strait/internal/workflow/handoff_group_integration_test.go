@@ -5,6 +5,7 @@ package workflow_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -46,6 +48,23 @@ func (s *timerStack) holdRun(t *testing.T, workflowRunID string) (release func()
 	}
 	t.Cleanup(release)
 	return release
+}
+
+// refuseStep makes the database refuse the completion of every step c005.
+func (s *timerStack) refuseStep(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := s.db.Pool.Exec(ctx, `
+		CREATE FUNCTION test_refuse_step() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'step refused'; END $$`)
+	require.NoError(t, err)
+	_, err = s.db.Pool.Exec(ctx, `CREATE TRIGGER test_refuse_step BEFORE UPDATE ON workflow_step_runs
+		FOR EACH ROW WHEN (NEW.step_ref = 'c005' AND NEW.status = 'completed') EXECUTE FUNCTION test_refuse_step()`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := s.db.Pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_refuse_step() CASCADE`)
+		assert.NoError(t, err)
+	})
 }
 
 func TestHandoffGroup(t *testing.T) {
@@ -92,17 +111,7 @@ func TestHandoffGroup(t *testing.T) {
 		run := s.run(t, fanIn(width)...)
 		require.NoError(t, s.endStep(ctx, s.step(t, run.ID, "root"), domain.RunStateCompleted, nil))
 
-		_, err := s.db.Pool.Exec(ctx, `
-			CREATE FUNCTION test_refuse_step() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN RAISE EXCEPTION 'step refused'; END $$`)
-		require.NoError(t, err)
-		_, err = s.db.Pool.Exec(ctx, `CREATE TRIGGER test_refuse_step BEFORE UPDATE ON workflow_step_runs
-			FOR EACH ROW WHEN (NEW.step_ref = 'c005' AND NEW.status = 'completed') EXECUTE FUNCTION test_refuse_step()`)
-		require.NoError(t, err)
-		t.Cleanup(func() {
-			_, err := s.db.Pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_refuse_step() CASCADE`)
-			assert.NoError(t, err)
-		})
+		s.refuseStep(t)
 
 		release := s.holdRun(t, run.ID)
 		var wg conc.WaitGroup
@@ -209,5 +218,67 @@ func TestHandoffGroupDoesNotHoldOthers(t *testing.T) {
 		require.NoError(t, s.endStep(ctx, s.step(t, run.ID, "c"), domain.RunStateCompleted, nil), "the queue moves on")
 		wg.Wait()
 		assert.Equal(t, domain.StepCompleted, s.step(t, run.ID, "a").Status)
+	})
+}
+
+// A reaper pass hands over every run it ended in one call.
+func TestRunsEndedByOnePass(t *testing.T) {
+	ctx := context.Background()
+	const width, workflows = 30, 2
+
+	ended := func(t *testing.T, s *timerStack) (runs []*domain.JobRun, workflowRuns []string) {
+		t.Helper()
+		for range workflows {
+			run := s.run(t, fanIn(width)...)
+			workflowRuns = append(workflowRuns, run.ID)
+			require.NoError(t, s.endStep(ctx, s.step(t, run.ID, "root"), domain.RunStateCompleted, nil))
+			for i := range width {
+				step := s.step(t, run.ID, fmt.Sprintf("c%03d", i))
+				runs = append(runs, &domain.JobRun{
+					ID: step.JobRunID, JobID: s.jobID, ProjectID: s.project,
+					WorkflowStepRunID: step.ID, Status: domain.RunStateCompleted,
+				})
+			}
+		}
+		return runs, workflowRuns
+	}
+
+	t.Run("PIPE-253 the steps of the runs one pass ended are recorded together", func(t *testing.T) {
+		s := newTimerStack(t)
+		counter := &testutil.RoundTrips{ScopedOnly: true}
+		pool, err := s.db.TracedPool(ctx, counter)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+		runs, workflowRuns := ended(t, s)
+		queries := store.New(pool)
+		_, callback := newWorkflowStack(queries, queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{}), slog.New(slog.DiscardHandler))
+
+		started := time.Now()
+		require.NoError(t, callback.WithHandoffGroups().OnJobRunsTerminal(counter.Scope(ctx), runs))
+
+		t.Logf("%d ended runs: %d commits, %d round trips, %s", len(runs), counter.Commits(), counter.Count(), time.Since(started))
+		assert.LessOrEqual(t, counter.Commits(), int64(4))
+		for _, id := range workflowRuns {
+			join := s.step(t, id, "join")
+			assert.Equal(t, domain.StepRunning, join.Status)
+			assert.Equal(t, width, join.DepsCompleted, "every end counted once")
+			assert.Equal(t, 1, s.jobRuns(t, join.ID), "the join starts once")
+		}
+	})
+
+	t.Run("PIPE-253 a step the database refuses fails alone", func(t *testing.T) {
+		s := newTimerStack(t)
+		runs, workflowRuns := ended(t, s)
+		s.refuseStep(t)
+
+		err := s.callback.OnJobRunsTerminal(ctx, runs)
+
+		require.ErrorContains(t, err, "step refused")
+		for _, id := range workflowRuns {
+			assert.Equal(t, width-1, s.step(t, id, "join").DepsCompleted)
+			assert.Equal(t, domain.StepRunning, s.step(t, id, "c005").Status)
+			assert.Equal(t, domain.StepCompleted, s.step(t, id, "c029").Status)
+		}
+		assert.Len(t, s.timers(t)[store.TimerStepAdvance], workflows, "each refused step is tried again")
 	})
 }
