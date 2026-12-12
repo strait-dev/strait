@@ -41,6 +41,10 @@ type pgQueClaimResult struct {
 	// Waiting are the events whose run is still queued and can be claimed later:
 	// over the limit asked for, not due, or outside the caller's filter.
 	Waiting []pgQueCandidate
+	// Lost counts the events that found their run no longer queued at their generation. When
+	// nothing was claimed either, another process most likely claimed from the same batch at
+	// the same moment.
+	Lost int
 	// Parked counts the runs their job had no room for.
 	Parked int64
 	// ParkErr is why blocked runs could not be parked. The claim is committed
@@ -51,6 +55,7 @@ type pgQueClaimResult struct {
 // queuedRun is a candidate's run that the claim left queued.
 type queuedRun struct {
 	Generation int64
+	ProjectID  string
 	// CanBlock says its job has a concurrency limit or takes no runs, so the
 	// run may have to be parked.
 	CanBlock bool
@@ -82,7 +87,8 @@ const pgQueLockLimitedJobsSQL = `
 // pgQueClaimSQL wins runs with a compare-and-set: a run is claimed only while it
 // is queued at the generation its ready event names. The rows are locked in id
 // order, so two processes handed the same batch wait for each other instead of
-// deadlocking, and the second finds the run running and takes nothing.
+// deadlocking, and the second finds the run running, takes nothing and goes on with the
+// next slice.
 var pgQueClaimSQL = `
 WITH input AS (
 	SELECT * FROM unnest($1::uuid[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
@@ -220,7 +226,7 @@ const pgQueParkSQL = `
 		gate = NULL, attempt = NULL, parked_at = now(), released_at = NULL`
 
 const pgQueStillQueuedSQL = `
-	SELECT r.id, r.ready_generation,
+	SELECT r.id, r.ready_generation, r.project_id::text,
 	       NOT j.enabled OR j.paused
 	       OR COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0
 	FROM runs r
@@ -284,6 +290,7 @@ func (q *PgQueQueue) claimBatch(
 	}
 
 	result := pgQueClaimResult{Claimed: claimed, Waiting: waitingCandidates(candidates, claimed, queued)}
+	result.Lost = len(candidates) - len(result.Claimed) - len(result.Waiting)
 	return q.parkLeftovers(ctx, sender, queueName, queued, result), nil
 }
 
@@ -420,7 +427,7 @@ func readQueuedRuns(results pgx.BatchResults) (map[string]queuedRun, error) {
 	for rows.Next() {
 		var runID string
 		var run queuedRun
-		if err := rows.Scan(&runID, &run.Generation, &run.CanBlock); err != nil {
+		if err := rows.Scan(&runID, &run.Generation, &run.ProjectID, &run.CanBlock); err != nil {
 			return nil, fmt.Errorf("queued runs scan: %w", err)
 		}
 		queued[runID] = run
@@ -444,10 +451,12 @@ func waitingCandidates(candidates []pgQueCandidate, claimed []domain.JobRun, que
 		if _, ok := taken[runID]; ok {
 			continue
 		}
-		if run, ok := queued[runID]; !ok || run.Generation != candidate.Event.Generation {
+		run, ok := queued[runID]
+		if !ok || run.Generation != candidate.Event.Generation {
 			continue
 		}
 		taken[runID] = struct{}{}
+		candidate.projectID = run.ProjectID
 		waiting = append(waiting, candidate)
 	}
 	return waiting

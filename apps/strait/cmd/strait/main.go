@@ -313,6 +313,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		MaintenanceInterval: cfg.QueuePgQueMaintenanceInterval,
 		RotationPeriod:      cfg.QueuePgQueRotationPeriod,
 		Lease:               cfg.StaleThreshold,
+		Partitions:          cfg.WorkerPartitions,
 		RunAdmission:        queue.UsageRunAdmission(usageRT.svc),
 		RunCounter:          queue.UsageRunCounter(usageRT.svc),
 	}, bp, func(queries *store.Queries) error {

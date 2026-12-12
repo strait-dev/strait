@@ -48,7 +48,11 @@ type PgQueConfig struct {
 	RotationPeriod      time.Duration
 	ConsumerName        string
 	NackDelay           time.Duration
-	ReceiveWindow       int
+	// Partitions are the projects this process claims for one at a time, when it claims for
+	// some projects only. A claim for one of them leaves the events of the others in the
+	// batch for their own claims.
+	Partitions    []string
+	ReceiveWindow int
 	// Lease is how long a claim holds a run without a heartbeat before the
 	// run counts as lost.
 	Lease  time.Duration

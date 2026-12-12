@@ -4271,8 +4271,8 @@ func (r *pgQueGenerationRows) Next() bool {
 }
 
 func (r *pgQueGenerationRows) Scan(dest ...any) error {
-	if len(dest) != 2 && len(dest) != 3 {
-		return errors.New("pgQueGenerationRows: expected two or three destinations")
+	if len(dest) != 2 && len(dest) != 4 {
+		return errors.New("pgQueGenerationRows: expected two or four destinations")
 	}
 	runID, ok := dest[0].(*string)
 	if !ok {
@@ -4285,8 +4285,8 @@ func (r *pgQueGenerationRows) Scan(dest ...any) error {
 	row := r.values[r.idx-1]
 	*runID = row.runID
 	*generation = row.generation
-	if len(dest) == 3 {
-		canBlock, ok := dest[2].(*bool)
+	if len(dest) == 4 {
+		canBlock, ok := dest[3].(*bool)
 		if !ok {
 			return errors.New("pgQueGenerationRows: can block destination is not *bool")
 		}

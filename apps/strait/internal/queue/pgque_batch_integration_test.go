@@ -26,7 +26,22 @@ import (
 type sliceFixture struct {
 	ctx   context.Context //nolint:containedctx // a fixture of one test
 	queue *queue.PgQueQueue
-	job   *domain.Job
+	// config is what another process of the same consumer is built with.
+	config queue.PgQueConfig
+	job    *domain.Job
+}
+
+// otherProcess is the queue of a second process, which keeps batches of its own in memory.
+func (f *sliceFixture) otherProcess() *queue.PgQueQueue {
+	return queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), f.config)
+}
+
+// delayed is how many events wait for their redelivery.
+func (f *sliceFixture) delayed(t *testing.T) int {
+	t.Helper()
+	var n int
+	require.NoError(t, testDB.Pool.QueryRow(f.ctx, `SELECT count(*) FROM pgque.retry_queue`).Scan(&n))
+	return n
 }
 
 func newSliceFixture(t *testing.T) *sliceFixture {
@@ -41,14 +56,15 @@ func newSliceFixtureOn(t *testing.T, ctx context.Context, db *pgxpool.Pool) *sli
 	t.Helper()
 	f := &sliceFixture{
 		ctx: ctx,
-		queue: queue.NewPgQueQueue(db, queue.NewPostgresRunWriter(db), queue.PgQueConfig{
+		config: queue.PgQueConfig{
 			TickInterval: time.Hour,
 			ConsumerName: "slices-" + newID(),
 			// Larger than every batch here, so a claim never looks for a second one.
 			ReceiveWindow: 10_000,
-		}),
+		},
 		job: mustCreateJob(t, ctx, mustStore(t), testutil.ID("project-slices")),
 	}
+	f.queue = queue.NewPgQueQueue(db, queue.NewPostgresRunWriter(db), f.config)
 	require.NoError(t, f.queue.PrepareRouteForJob(ctx, f.job))
 	return f
 }
@@ -120,6 +136,36 @@ func (f *sliceFixture) holdClaim(t *testing.T, ctx context.Context, run string, 
 	return done, release
 }
 
+// drain claims n runs at a time, with consumers claims at once on each queue, until want runs
+// were claimed in all.
+func (f *sliceFixture) drain(t *testing.T, want, n, consumers int, queues ...*queue.PgQueQueue) []string {
+	t.Helper()
+	var mu sync.Mutex
+	var got []string
+	claims := pool.New().WithErrors().WithContext(f.ctx)
+	for _, q := range queues {
+		for range consumers {
+			claims.Go(func(ctx context.Context) error {
+				for {
+					runs, err := q.DequeueN(ctx, n)
+					if err != nil {
+						return err
+					}
+					mu.Lock()
+					got = append(got, claimedIDs(runs)...)
+					done := len(got) >= want
+					mu.Unlock()
+					if done {
+						return nil
+					}
+				}
+			})
+		}
+	}
+	require.NoError(t, claims.Wait())
+	return got
+}
+
 func TestPgQueSlices_ConcurrentClaimsOfOneBatchAreDisjoint(t *testing.T) {
 	t.Run("RUNS-370 a claim that is stuck does not keep the rest of its batch from another claim", func(t *testing.T) {
 		f := newSliceFixture(t)
@@ -143,27 +189,7 @@ func TestPgQueSlices_ConcurrentClaimsOfOneBatchAreDisjoint(t *testing.T) {
 		f := newSliceFixture(t)
 		want := f.enqueue(t, f.job, samePriority(600, 1)...)
 
-		var mu sync.Mutex
-		var got []string
-		consumers := pool.New().WithErrors().WithContext(f.ctx)
-		for range 8 {
-			consumers.Go(func(ctx context.Context) error {
-				for {
-					runs, err := f.queue.DequeueN(ctx, 25)
-					if err != nil {
-						return err
-					}
-					mu.Lock()
-					got = append(got, claimedIDs(runs)...)
-					done := len(got) >= len(want)
-					mu.Unlock()
-					if done {
-						return nil
-					}
-				}
-			})
-		}
-		require.NoError(t, consumers.Wait())
+		got := f.drain(t, len(want), 25, 8, f.queue)
 		assert.Len(t, got, len(want))
 		assert.ElementsMatch(t, want, got)
 		assert.False(t, f.batchIsOpen(t))
@@ -196,6 +222,49 @@ func TestPgQueSlices_PriorityOrderHoldsAcrossSlices(t *testing.T) {
 			got = append(got, claimedIDs(runs)...)
 		}
 		assert.Equal(t, want, got)
+	})
+}
+
+func TestPgQueSlices_TwoProcessesShareABatch(t *testing.T) {
+	t.Run("RUNS-381 a claim that loses its runs to another process takes the next ones and delays none", func(t *testing.T) {
+		f := newSliceFixture(t)
+		want := f.enqueue(t, f.job, samePriority(100, 1)...)
+		other := f.otherProcess()
+		first, err := f.queue.DequeueN(f.ctx, 10)
+		require.NoError(t, err)
+		require.Len(t, first, 10)
+
+		// The next run to claim is locked, so the claims of both processes pick it and wait.
+		var next string
+		require.NoError(t, testDB.Pool.QueryRow(f.ctx, `
+			SELECT id::text FROM runs WHERE state = 'queued' ORDER BY priority DESC, created_at, id LIMIT 1`).Scan(&next))
+		held, release := f.holdClaim(t, f.ctx, next, 10)
+		theirs := make(chan heldClaim, 1)
+		go func() {
+			runs, err := other.DequeueN(f.ctx, 10)
+			theirs <- heldClaim{runs: runs, err: err}
+		}()
+		f.waitForBlockedClaims(t, 2)
+		release()
+
+		ours, others := <-held, <-theirs
+		require.NoError(t, ours.err)
+		require.NoError(t, others.err)
+		assert.Len(t, ours.runs, 10)
+		assert.Len(t, others.runs, 10)
+		assert.Zero(t, f.delayed(t), "no event is returned for a run that can be claimed")
+
+		got := slices.Concat(claimedIDs(first), claimedIDs(ours.runs), claimedIDs(others.runs))
+		got = append(got, f.drain(t, len(want)-len(got), 10, 1, f.queue, other)...)
+		assert.ElementsMatch(t, want, got)
+	})
+
+	t.Run("RUNS-381 two processes with four consumers each claim every run once", func(t *testing.T) {
+		f := newSliceFixture(t)
+		want := f.enqueue(t, f.job, samePriority(1500, 1)...)
+		got := f.drain(t, len(want), 25, 4, f.queue, f.otherProcess())
+		assert.ElementsMatch(t, want, got)
+		assert.Zero(t, f.delayed(t))
 	})
 }
 
@@ -258,13 +327,49 @@ func TestPgQueSlices_AProjectClaimLeavesOtherProjectsInTheBatch(t *testing.T) {
 		claimed, err := f.queue.DequeueNByProject(f.ctx, 10, f.job.ProjectID)
 		require.NoError(t, err)
 		assert.ElementsMatch(t, ours, claimedIDs(claimed))
-		var delayed int
-		require.NoError(t, testDB.Pool.QueryRow(f.ctx, `SELECT count(*) FROM pgque.retry_queue`).Scan(&delayed))
-		assert.Zero(t, delayed)
+		assert.Zero(t, f.delayed(t))
 
 		claimed, err = f.queue.DequeueNByProject(f.ctx, 60, other.ProjectID)
 		require.NoError(t, err)
 		assert.ElementsMatch(t, theirs, claimedIDs(claimed))
+	})
+}
+
+func TestPgQueSlices_PartitionsOfOneProcess(t *testing.T) {
+	t.Run("RUNS-382 a partition asked first does not delay the runs of the next one", func(t *testing.T) {
+		f := newSliceFixture(t)
+		other := mustCreateJob(t, f.ctx, mustStore(t), testutil.ID("project-slices-other"))
+		f.config.Partitions = []string{f.job.ProjectID, other.ProjectID}
+		q := f.otherProcess()
+		theirs := f.enqueue(t, other, samePriority(5, 1)...)
+
+		for range 2 {
+			claimed, err := q.DequeueNByProject(f.ctx, 10, f.job.ProjectID)
+			require.NoError(t, err)
+			require.Empty(t, claimed)
+		}
+		assert.Zero(t, f.delayed(t))
+		assert.True(t, f.batchIsOpen(t))
+
+		claimed, err := q.DequeueNByProject(f.ctx, 10, other.ProjectID)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, theirs, claimedIDs(claimed))
+		assert.False(t, f.batchIsOpen(t))
+	})
+
+	t.Run("RUNS-382 the runs of a project that no claim here serves do not hold back later ones", func(t *testing.T) {
+		f := newSliceFixture(t)
+		stranger := mustCreateJob(t, f.ctx, mustStore(t), testutil.ID("project-slices-stranger"))
+		f.config.Partitions = []string{f.job.ProjectID}
+		q := f.otherProcess()
+		f.enqueue(t, stranger, samePriority(5, 1)...)
+		require.NoError(t, f.queue.ForceTick(f.ctx, "http"))
+		ours := f.enqueue(t, f.job, 1)
+
+		claimed, err := q.DequeueNByProject(f.ctx, 10, f.job.ProjectID)
+		require.NoError(t, err)
+		assert.Equal(t, ours, claimedIDs(claimed))
+		assert.Equal(t, 5, f.delayed(t), "they are redelivered for the process that serves them")
 	})
 }
 

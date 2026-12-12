@@ -345,25 +345,36 @@ func TestPgQueActiveBatchTake(t *testing.T) {
 	t.Run("a slice is the front of the batch", func(t *testing.T) {
 		t.Parallel()
 		batch := ordered()
-		assert.Equal(t, []int64{1, 2}, messageIDs(batch.take(2, "")))
-		assert.Equal(t, []int64{3, 4}, messageIDs(batch.take(9, "")))
-		assert.Equal(t, []int64{5}, messageIDs(batch.take(9, "")), "passed events come after the others")
+		assert.Equal(t, []int64{1, 2}, messageIDs(batch.take(&pgQueSliceRequest{Size: 2})))
+		assert.Equal(t, []int64{3, 4}, messageIDs(batch.take(&pgQueSliceRequest{Size: 9})))
+		assert.Equal(t, []int64{5}, messageIDs(batch.take(&pgQueSliceRequest{Size: 9})), "passed events come after the others")
 		assert.True(t, batch.empty())
 	})
 
 	t.Run("a project slice skips the others", func(t *testing.T) {
 		t.Parallel()
 		batch := ordered()
-		assert.Equal(t, []int64{1, 3}, messageIDs(batch.take(2, "a")))
+		assert.Equal(t, []int64{1, 3}, messageIDs(batch.take(&pgQueSliceRequest{Size: 2, ProjectID: "a"})))
 		assert.Equal(t, []int64{2, 4}, messageIDs(batch.Ready))
-		assert.Equal(t, []int64{2, 4, 5}, messageIDs(batch.take(1, "c")),
+		assert.Equal(t, []int64{2, 4, 5}, messageIDs(batch.take(&pgQueSliceRequest{Size: 1, ProjectID: "c"})),
 			"a project with no event in the batch takes all of it, so later batches can be read")
+	})
+
+	t.Run("RUNS-382 a partition leaves the events of the others and takes those nobody here claims", func(t *testing.T) {
+		t.Parallel()
+		batch := ordered()
+		partitions := []string{"A", "b", "c"}
+		assert.Equal(t, []int64{1, 3}, messageIDs(batch.take(&pgQueSliceRequest{Size: 2, ProjectID: "a", Partitions: partitions})))
+		assert.Empty(t, batch.take(&pgQueSliceRequest{Size: 1, ProjectID: "c", Partitions: partitions}))
+		assert.Equal(t, []int64{2, 4, 5}, messageIDs(batch.Ready))
+		batch.putBack([]pgQueCandidate{candidate(6, 1, "d")})
+		assert.Equal(t, []int64{6}, messageIDs(batch.take(&pgQueSliceRequest{Size: 1, ProjectID: "c", Partitions: partitions})))
 	})
 
 	t.Run("events put back keep the claim order and do not touch another slice", func(t *testing.T) {
 		t.Parallel()
 		batch := ordered()
-		first, second := batch.take(1, ""), batch.take(2, "")
+		first, second := batch.take(&pgQueSliceRequest{Size: 1}), batch.take(&pgQueSliceRequest{Size: 2})
 		batch.putBack(second)
 		batch.putBack(first)
 		assert.Equal(t, []int64{1, 2, 3, 4}, messageIDs(batch.Ready))

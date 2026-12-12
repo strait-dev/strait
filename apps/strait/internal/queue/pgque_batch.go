@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/samber/lo"
 )
 
 var errPgQueNoMessages = errors.New("pgque: no messages available")
@@ -53,11 +55,26 @@ type pgQueSliceRequest struct {
 	Size int
 	// ProjectID, when set, is the only project the claim takes runs of.
 	ProjectID string
+	// Partitions are the projects this process makes claims for.
+	Partitions []string
 	// Holding says the caller has claimed runs already. It takes only events that are
 	// visible now: waiting for another claim to finish or for a tick would delay those runs.
 	Holding bool
 	// Since is when the claim began.
 	Since time.Time
+}
+
+// mayTake reports whether the claim can use an event. One whose project is not known yet
+// counts as its own, and the claim statement decides.
+func (r *pgQueSliceRequest) mayTake(c *pgQueCandidate) bool {
+	return r.ProjectID == "" || c.projectID == "" || strings.EqualFold(c.projectID, r.ProjectID)
+}
+
+// leaves reports whether an event is for the claim of another partition of this process.
+func (r *pgQueSliceRequest) leaves(c *pgQueCandidate) bool {
+	return !r.mayTake(c) && slices.ContainsFunc(r.Partitions, func(project string) bool {
+		return strings.EqualFold(project, c.projectID)
+	})
 }
 
 type pgQueBatchReservation struct {
@@ -108,38 +125,51 @@ func (b *pgQueActiveBatch) empty() bool {
 	return len(b.Ready) == 0 && len(b.Passed) == 0 && len(b.Invalid) == 0
 }
 
-// hasReadyFor reports whether a claim for the project would find an event of its own
-// in Ready. The project of an event is known once the batch is ordered.
-func (b *pgQueActiveBatch) hasReadyFor(projectID string) bool {
-	if projectID == "" || b.orderedAt.IsZero() {
-		return len(b.Ready) > 0
+// hasReadyFor reports whether a claim would find an event it can use in Ready.
+func (b *pgQueActiveBatch) hasReadyFor(request *pgQueSliceRequest) bool {
+	return slices.ContainsFunc(b.Ready, func(c pgQueCandidate) bool { return request.mayTake(&c) })
+}
+
+// hasSliceFor reports whether the claim has anything to do with what the batch holds. A batch
+// with no event left needs a claim to finish it. A claim that has runs does not look at
+// Passed, and none looks at events that are all for other partitions.
+func (b *pgQueActiveBatch) hasSliceFor(request *pgQueSliceRequest) bool {
+	switch {
+	case len(b.Ready)+len(b.Passed) == 0 || b.hasReadyFor(request):
+		return true
+	case request.Holding:
+		return false
+	default:
+		mine := func(c pgQueCandidate) bool { return !request.leaves(&c) }
+		return len(b.Invalid) > 0 || slices.ContainsFunc(b.Ready, mine) || slices.ContainsFunc(b.Passed, mine)
 	}
-	return slices.ContainsFunc(b.Ready, func(c pgQueCandidate) bool { return c.projectID == projectID })
 }
 
 // take removes the next slice from the batch: the first events the claim can use, or
-// everything left when it can use none of Ready. The claim then returns what it cannot
-// use, so the batch can be acked and later events read.
-func (b *pgQueActiveBatch) take(size int, projectID string) []pgQueCandidate {
-	if !b.hasReadyFor(projectID) {
-		taken := slices.Concat(b.Ready, b.Passed)
-		b.Ready, b.Passed = nil, nil
+// everything no other partition claims when it can use none of Ready. The claim then returns
+// what it cannot use, so the batch can be acked and later events read.
+func (b *pgQueActiveBatch) take(request *pgQueSliceRequest) []pgQueCandidate {
+	if !b.hasReadyFor(request) {
+		left, taken := lo.FilterReject(slices.Concat(b.Ready, b.Passed), func(c pgQueCandidate, _ int) bool {
+			return request.leaves(&c)
+		})
+		b.Ready, b.Passed = left, nil
 		return taken
 	}
-	if projectID == "" || b.orderedAt.IsZero() {
-		n := min(size, len(b.Ready))
+	if request.ProjectID == "" {
+		n := min(request.Size, len(b.Ready))
 		taken := b.Ready[:n:n]
 		b.Ready = b.Ready[n:]
 		return taken
 	}
-	taken := make([]pgQueCandidate, 0, min(size, len(b.Ready)))
+	taken := make([]pgQueCandidate, 0, min(request.Size, len(b.Ready)))
 	rest := make([]pgQueCandidate, 0, len(b.Ready))
 	for i, candidate := range b.Ready {
-		if len(taken) == size {
+		if len(taken) == request.Size {
 			rest = append(rest, b.Ready[i:]...)
 			break
 		}
-		if candidate.projectID == projectID {
+		if request.mayTake(&candidate) {
 			taken = append(taken, candidate)
 			continue
 		}
@@ -300,14 +330,10 @@ func takeSlice(state *pgQueRouteState, request pgQueSliceRequest) (pgQueBatchRes
 	if step := batch.orderStep(request.Size); step.action != pgQueSliceDone {
 		return pgQueBatchReservation{}, step
 	}
-	if request.Holding && len(batch.Ready)+len(batch.Passed) > 0 && !batch.hasReadyFor(request.ProjectID) {
+	if !batch.hasSliceFor(&request) {
 		return pgQueBatchReservation{}, pgQueSliceStep{}
 	}
-	reservation := pgQueBatchReservation{
-		Batch:      batch,
-		Candidates: batch.take(request.Size, request.ProjectID),
-		Invalid:    batch.Invalid,
-	}
+	reservation := pgQueBatchReservation{Batch: batch, Candidates: batch.take(&request), Invalid: batch.Invalid}
 	reservation.More = len(batch.Ready) > 0
 	batch.Invalid = nil
 	batch.InFlight++

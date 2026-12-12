@@ -37,5 +37,8 @@ npx everystate -workers auto specs/sharedconsumer/SharedConsumer.tla    # passes
 
 ## What it leaves out
 
-The batch itself and its events, which [returnbatch](../returnbatch/README.md) covers. Ticks
+The batch itself and its events, which [returnbatch](../returnbatch/README.md) covers. Processes that
+receive before the cursor moves hold the same batch, and their claims compete run by run
+(`PgQueQueue.claimBatch`): the one that loses goes on with its next slice and returns nothing, and each
+acks only after it accounted for every event. Ticks
 deleted by table rotation: rotation keeps the tick of the slowest consumer.

@@ -104,7 +104,10 @@ circuit and health tables. The `pgque` schema is the vendored SQL installed by m
    runs the job has no room for, and their events are done with. A claim that leaves no such run skips it.
 6. **Acknowledge or return.** When a slice yields at least one claim, the events of the other runs still
    queued go back to the batch for another claim. When it yields none they are all returned for redelivery
-   after `NackDelay` (1 s). When its claim fails, its events go back to their place in the order. The batch
+   after `NackDelay` (1 s), with two exceptions that keep the events in the batch. One is a claim whose
+   runs were gone: another process reads the same batch and won them, so the claim tries the next slice.
+   The other is an event of a project in `PgQueConfig.Partitions`, which waits for the claim of that
+   partition. When its claim fails, its events go back to their place in the order. The batch
    is acknowledged when no event is left and no slice is out, so after every claim and parking committed,
    in whatever order they end. A claim that finds only slices others hold waits up to 100 ms for them,
    because its own event may be in the next batch; one that already holds runs returns at once.

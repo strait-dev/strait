@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -113,9 +114,10 @@ func (q *PgQueQueue) fillFromRoute(
 	size := n
 	emptyAttempts := 0
 	for batchScan := 0; batchScan < pgQueMaxDequeueFillBatches && len(claimed) < n && emptyAttempts < pgQueMaxAttempts; batchScan++ {
-		reservation, err := q.reserveFromActiveBatch(ctx, state, state.queueName, pgQueSliceRequest{
-			Size: size, ProjectID: filter.ProjectID, Holding: len(claimed) > 0, Since: since,
-		})
+		request := pgQueSliceRequest{
+			Size: size, ProjectID: filter.ProjectID, Partitions: q.cfg.Partitions, Holding: len(claimed) > 0, Since: since,
+		}
+		reservation, err := q.reserveFromActiveBatch(ctx, state, state.queueName, request)
 		if err != nil {
 			return q.endClaimOnError(ctx, claimed, pgQueFillStopped, err)
 		}
@@ -124,7 +126,7 @@ func (q *PgQueQueue) fillFromRoute(
 		}
 
 		q.nackReserved(ctx, reservation.Batch.BatchID, reservation.Invalid, pgQueReturnInvalid)
-		step, err := q.claimReservation(ctx, state, state.queueName, reservation, n-len(claimed), filter)
+		step, err := q.claimReservation(ctx, state, reservation, n-len(claimed), &request, filter)
 		claimed = append(claimed, step.claimed...)
 		if err != nil {
 			return q.endClaimOnError(ctx, claimed, step.failure, err)
@@ -133,6 +135,9 @@ func (q *PgQueQueue) fillFromRoute(
 		case len(step.claimed) > 0:
 			size = n - len(claimed)
 			emptyAttempts = 0
+		case step.raced:
+			// Another process won these runs. What it left is tried next.
+			size = n
 		case reservation.More:
 			// The front of the batch is blocked, as by a job at its limit. Growing
 			// the slice reaches the runs behind it in a few scans, and all of them
@@ -184,36 +189,46 @@ type pgQueFillStep struct {
 	claimed []domain.JobRun
 	// failure is logged when the step ends with an error after a partial claim.
 	failure string
+	// raced says the step claimed nothing because its runs were gone, and others are left.
+	raced bool
 }
 
 // claimReservation claims up to n runs of a reserved slice and finishes the reservation.
 func (q *PgQueQueue) claimReservation(
-	ctx context.Context, state *pgQueRouteState, queueName string,
-	reservation pgQueBatchReservation, n int, filter pgQueClaimFilter,
+	ctx context.Context, state *pgQueRouteState,
+	reservation pgQueBatchReservation, n int, request *pgQueSliceRequest, filter pgQueClaimFilter,
 ) (pgQueFillStep, error) {
 	if len(reservation.Candidates) == 0 {
 		err := q.finishBatchReservation(ctx, state, reservation.Batch, pgQueLeftovers{})
 		return pgQueFillStep{failure: "pgque empty batch finish failed after partial claim"}, err
 	}
 
-	result, claimErr := q.claimBatch(ctx, queueName, reservation.Candidates, n, filter)
-	var left pgQueLeftovers
+	result, claimErr := q.claimBatch(ctx, state.queueName, reservation.Candidates, n, filter)
+	foreign, waiting := lo.FilterReject(result.Waiting, func(c pgQueCandidate, _ int) bool { return request.leaves(&c) })
+	left := pgQueLeftovers{Ready: foreign}
 	switch {
 	case claimErr != nil:
 		left.Ready = reservation.Candidates
-	case len(result.Claimed) == 0:
+	case len(result.Claimed) >= n || result.Lost > 0:
+		// A claim that lost runs picked some that another process then took, so it
+		// says nothing about the others. The events of the lost runs are gone, so
+		// trying again ends.
+		left.Ready = result.Waiting
+	case len(result.Claimed) > 0:
+		left.Passed = waiting
+	default:
 		// Nothing in the slice can run now: delay its queued runs so the
 		// batch can be acked and later events read.
-		q.nackReserved(ctx, reservation.Batch.BatchID, messageIDs(result.Waiting), pgQueReturnNotClaimable)
-	case len(result.Claimed) >= n:
-		left.Ready = result.Waiting
-	default:
-		left.Passed = result.Waiting
+		q.nackReserved(ctx, reservation.Batch.BatchID, messageIDs(waiting), pgQueReturnNotClaimable)
 	}
 	for i := range result.Claimed {
 		q.runWriter.recordClaimMetrics(ctx, &result.Claimed[i])
 	}
-	step := pgQueFillStep{claimed: result.Claimed, failure: pgQueFillStopped}
+	step := pgQueFillStep{
+		claimed: result.Claimed,
+		failure: pgQueFillStopped,
+		raced:   len(result.Claimed) == 0 && result.Lost > 0 && len(waiting) > 0,
+	}
 	recordParkedRuns(ctx, parkedByLimit, result.Parked)
 	// A run that could not be parked is returned like any other, so it is
 	// redelivered and parked then.
