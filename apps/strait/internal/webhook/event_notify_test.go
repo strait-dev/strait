@@ -23,16 +23,13 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace"
 
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/httputil"
-	"strait/internal/telemetry"
-
-	"github.com/sourcegraph/conc"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -41,29 +38,9 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
-type recordingWebhookCostRecorder struct {
-	calls []recordedWebhookCost
-	err   error
-}
-
-type recordedWebhookCost struct {
-	orgID      string
-	projectID  string
-	deliveryID string
-}
-
-func (r *recordingWebhookCostRecorder) RecordWebhookDeliveryCost(_ context.Context, orgID, projectID, deliveryID string) error {
-	r.calls = append(r.calls, recordedWebhookCost{
-		orgID:      orgID,
-		projectID:  projectID,
-		deliveryID: deliveryID,
-	})
-	return r.err
-}
-
 func init() {
-	newDefaultDeliveryTransport = func(bool) *http.Transport {
-		return httputil.NewExternalTransport(true)
+	newDefaultDeliveryTransport = func(httputil.Guard) *http.Transport {
+		return httputil.NewExternalTransport(httputil.AllowPrivate(true))
 	}
 }
 
@@ -121,6 +98,7 @@ type mockDeliveryStore struct {
 	listPendingFn func(context.Context) ([]domain.WebhookDelivery, error)
 	subSecret     string
 	getSecretsFn  func(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)
+	claimed       map[string]bool
 }
 
 func (m *mockDeliveryStore) CreateWebhookDelivery(_ context.Context, d *domain.WebhookDelivery) error {
@@ -133,70 +111,6 @@ func (m *mockDeliveryStore) CreateWebhookDelivery(_ context.Context, d *domain.W
 	d.UpdatedAt = time.Now()
 	m.deliveries = append(m.deliveries, d)
 	return nil
-}
-
-func TestEnqueueRunWebhook_EnqueuesTerminalRunDelivery(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	job := &domain.Job{
-		ID:            "job-1",
-		ProjectID:     "proj-1",
-		WebhookURL:    "http://example.com/run-hook",
-		WebhookSecret: "job-webhook-secret",
-	}
-	run := &domain.JobRun{
-		ID:        "run-1",
-		JobID:     "job-1",
-		ProjectID: "proj-1",
-		Status:    domain.StatusCompleted,
-		Attempt:   2,
-		Result:    json.RawMessage(`{"ok":true}`),
-	}
-	require.NoError(t, worker.
-		EnqueueRunWebhook(context.Background(), job, run))
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-
-	d := deliveries[0]
-	require.Equal(t,
-		run.ID, d.
-			RunID)
-	require.Equal(t,
-		job.ID, d.
-			JobID)
-	require.Empty(t,
-		d.EventTriggerID,
-	)
-	require.Equal(t,
-		job.WebhookURL,
-		d.WebhookURL,
-	)
-	require.Equal(t,
-		job.WebhookSecret,
-		d.WebhookSecret,
-	)
-	require.Equal(t,
-		domain.WebhookStatusPending,
-
-		d.Status)
-	require.Empty(t,
-		d.LastError,
-	)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(d.Payload,
-		&payload))
-	require.Equal(t,
-		run.ID, payload["run_id"])
-	require.Equal(t,
-		string(run.
-			Status), payload["status"])
 }
 
 func TestProcessBatch_ConcurrentDelivery(t *testing.T) {
@@ -236,7 +150,7 @@ func TestProcessBatch_ConcurrentDelivery(t *testing.T) {
 			Attempts:    0,
 			MaxAttempts: 5,
 			NextRetryAt: &now,
-			LastError:   fmt.Sprintf(`{"delivery_id":"%s"}`, id),
+			LastError:   fmt.Sprintf(`{"delivery_id":%q}`, id),
 		}
 		require.NoError(t, ms.CreateWebhookDelivery(context.Background(), delivery))
 	}
@@ -306,6 +220,7 @@ func TestProcessBatch_MixedEventAndRunDeliveries(t *testing.T) {
 func (m *mockDeliveryStore) UpdateWebhookDelivery(_ context.Context, d *domain.WebhookDelivery) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	delete(m.claimed, d.ID)
 	for i, existing := range m.deliveries {
 		if existing.ID == d.ID {
 			m.deliveries[i] = d
@@ -313,6 +228,19 @@ func (m *mockDeliveryStore) UpdateWebhookDelivery(_ context.Context, d *domain.W
 		}
 	}
 	return nil
+}
+
+func (m *mockDeliveryStore) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error) {
+	rows, err := m.ListPendingWebhookRetries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.claimed == nil {
+		m.claimed = make(map[string]bool)
+	}
+	return claimRows(rows, claim, m.claimed), nil
 }
 
 func (m *mockDeliveryStore) ListPendingWebhookRetries(ctx context.Context) ([]domain.WebhookDelivery, error) {
@@ -434,14 +362,14 @@ func TestDeliveryWorker_Shutdown_WaitsForBatch(t *testing.T) {
 	}
 }
 
-func (m *mockDeliveryStore) UpdateEventTriggerNotifyStatus(_ context.Context, _ string, status string) error {
+func (m *mockDeliveryStore) UpdateEventTriggerNotifyStatus(_ context.Context, _, status string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.notifyStatus = status
 	return nil
 }
 
-func (m *mockDeliveryStore) GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error) {
+func (m *mockDeliveryStore) GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (secret, previous string, expiresAt *time.Time, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.getSecretsFn != nil {
@@ -464,55 +392,23 @@ func (m *mockDeliveryStore) getDeliveries() []*domain.WebhookDelivery {
 	return cp
 }
 
-func TestNotifyAsync_EnqueuesDelivery(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	notifier := NewEventNotifier(ms, slog.Default())
-
-	trigger := &domain.EventTrigger{
-		ID:        "evt-1",
-		EventKey:  "test-key",
-		ProjectID: "proj-1",
-		NotifyURL: "http://example.com/hook",
-		ExpiresAt: time.Now().Add(time.Hour),
-	}
-
-	notifier.NotifyAsync(trigger)
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-
-	d := deliveries[0]
-	require.Equal(t,
-		"evt-1",
-		d.EventTriggerID,
-	)
-	require.Equal(t,
-		"http://example.com/hook",
-
-		d.WebhookURL)
-	require.Equal(t,
-		domain.WebhookStatusPending,
-
-		d.Status)
-	require.Equal(t, 5, d.MaxAttempts)
+// seedWaitDelivery puts the notification of an event wait in the store, as the
+// outbox relay writes it.
+func seedWaitDelivery(t *testing.T, ms *mockDeliveryStore, triggerID, eventKey, target string) {
+	t.Helper()
+	now := time.Now()
+	require.NoError(t, ms.CreateWebhookDelivery(context.Background(), &domain.WebhookDelivery{
+		EventTriggerID: triggerID,
+		WebhookURL:     target,
+		RetryPolicy:    domain.WebhookRetryPolicyExponential,
+		Status:         domain.WebhookStatusPending,
+		MaxAttempts:    5,
+		NextRetryAt:    &now,
+		Payload:        json.RawMessage(`{"event_key":"` + eventKey + `"}`),
+	}))
 }
 
-func TestNotifyAsync_NoURL_Skips(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	notifier := NewEventNotifier(ms, slog.Default())
-
-	notifier.NotifyAsync(&domain.EventTrigger{ID: "evt-2", EventKey: "no-url"})
-	require.Empty(t,
-		ms.getDeliveries())
-}
-
-func TestWorker_DeliversSuccessfully(t *testing.T) {
+func TestWorker_DeliversSuccessfully_EVT089(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()
@@ -533,14 +429,7 @@ func TestWorker_DeliversSuccessfully(t *testing.T) {
 	ms := &mockDeliveryStore{}
 	notifier := NewEventNotifier(ms, slog.Default())
 
-	trigger := &domain.EventTrigger{
-		ID:        "evt-3",
-		EventKey:  "deliver-key",
-		ProjectID: "proj-1",
-		NotifyURL: ts.URL,
-		ExpiresAt: time.Now().Add(time.Hour),
-	}
-	notifier.NotifyAsync(trigger)
+	seedWaitDelivery(t, ms, "evt-3", "deliver-key", ts.URL)
 
 	// Run worker once.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -586,7 +475,7 @@ func TestWorker_DeliversSuccessfully(t *testing.T) {
 	}
 }
 
-func TestWorker_ServerError_RetriesWithBackoff(t *testing.T) {
+func TestWorker_ServerError_RetriesWithBackoff_EVT092(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Parallel()
@@ -601,16 +490,9 @@ func TestWorker_ServerError_RetriesWithBackoff(t *testing.T) {
 	ms := &mockDeliveryStore{}
 	notifier := NewEventNotifier(ms, slog.Default())
 
-	trigger := &domain.EventTrigger{
-		ID:        "evt-4",
-		EventKey:  "fail-key",
-		ProjectID: "proj-1",
-		NotifyURL: ts.URL,
-		ExpiresAt: time.Now().Add(time.Hour),
-	}
-	notifier.NotifyAsync(trigger)
+	seedWaitDelivery(t, ms, "evt-4", "fail-key", ts.URL)
 
-	// Run worker — first attempt should fail and schedule next_retry_at in the future.
+	// Run worker; first attempt should fail and schedule next_retry_at in the future.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	concWG.Go(func() {
@@ -641,7 +523,7 @@ func TestWorker_ServerError_RetriesWithBackoff(t *testing.T) {
 	require.EqualValues(t, 1, attempts.
 		Load())
 
-	// Should only have had 1 attempt — next retry is 5s in the future.
+	// Should only have had 1 attempt: next retry is 5s in the future.
 
 	// Delivery should still be pending with increased attempts.
 	for _, d := range ms.getDeliveries() {
@@ -672,14 +554,7 @@ func TestWorker_ClientError_DeadLetters(t *testing.T) {
 	ms := &mockDeliveryStore{}
 	notifier := NewEventNotifier(ms, slog.Default())
 
-	trigger := &domain.EventTrigger{
-		ID:        "evt-5",
-		EventKey:  "client-err",
-		ProjectID: "proj-1",
-		NotifyURL: ts.URL,
-		ExpiresAt: time.Now().Add(time.Hour),
-	}
-	notifier.NotifyAsync(trigger)
+	seedWaitDelivery(t, ms, "evt-5", "client-err", ts.URL)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -708,7 +583,7 @@ func TestWorker_ClientError_DeadLetters(t *testing.T) {
 	}
 }
 
-func TestWorker_PayloadTooLarge_DeadLettersWithoutHTTPCall(t *testing.T) {
+func TestWorker_PayloadTooLarge_DeadLettersWithoutHTTPCall_EVT110(t *testing.T) {
 	t.Parallel()
 
 	var requests atomic.Int32
@@ -847,7 +722,7 @@ func TestWithChExporter_NilExporter_NoPanic(t *testing.T) {
 	worker.processBatch(context.Background())
 }
 
-func TestExponentialWebhookBackoff(t *testing.T) {
+func TestExponentialWebhookBackoff_EVT097(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -874,10 +749,10 @@ func approxBackoff(t *testing.T, got, want time.Duration, label string) {
 	high := want + want/5
 	require.False(t,
 		got < low ||
-			got > high)
+			got > high, label)
 }
 
-func TestBackoffForRetryPolicy_Linear(t *testing.T) {
+func TestBackoffForRetryPolicy_Linear_EVT098(t *testing.T) {
 	t.Parallel()
 
 	approxBackoff(t, backoffForRetryPolicy(domain.WebhookRetryPolicyLinear, 1), 5*time.Second, "linear attempt 1")
@@ -891,118 +766,28 @@ func TestBackoffForRetryPolicy_Fixed(t *testing.T) {
 	approxBackoff(t, backoffForRetryPolicy(domain.WebhookRetryPolicyFixed, 7), 5*time.Second, "fixed attempt 7")
 }
 
-func TestEnqueueSubscriptionWebhooks_MatchingSubscription(t *testing.T) {
+func TestRetryPolicyDefault_EVT100(t *testing.T) {
 	t.Parallel()
 
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
+	for name, policy := range map[string]string{"empty": "", "unknown": "bogus", "miscased": "LINEAR"} {
+		t.Run("EVT-100 an "+name+" retry policy backs off exponentially", func(t *testing.T) {
+			t.Parallel()
+			ms := &mockDeliveryStore{}
+			delivery := &domain.WebhookDelivery{
+				WebhookURL: "https://example.com/hook", RetryPolicy: policy,
+				Status: domain.WebhookStatusPending, Attempts: 3, MaxAttempts: 5,
+			}
+			require.NoError(t, ms.CreateWebhookDelivery(context.Background(), delivery))
+			now := time.Now()
 
-	subs := []domain.WebhookSubscription{{
-		ID: "sub-1", ProjectID: "proj-1", WebhookURL: "https://example.com/hook",
-		Active: true, EventTypes: []string{"run.completed"},
-	}}
+			NewDeliveryWorker(ms, slog.Default()).recordFailure(context.Background(), delivery, now, true, "boom")
 
-	worker.EnqueueSubscriptionWebhooks(context.Background(), subs, "run.completed", json.RawMessage(`{"run_id":"r1"}`))
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-	require.Equal(t,
-		"https://example.com/hook",
-
-		deliveries[0].
-			WebhookURL)
-	require.Equal(t,
-		"sub-1",
-		deliveries[0].SubscriptionID,
-	)
-	require.Equal(t,
-		"proj-1",
-		deliveries[0].
-			ProjectID)
-	require.JSONEq(t,
-		`{"run_id":"r1"}`,
-		string(deliveries[0].Payload))
-}
-
-func TestEnqueueSubscriptionWebhooks_WildcardMatch(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	subs := []domain.WebhookSubscription{{
-		ID: "sub-wc", WebhookURL: "https://example.com/wildcard",
-		Active: true, EventTypes: []string{"*"},
-	}}
-
-	worker.EnqueueSubscriptionWebhooks(context.Background(), subs, "run.failed", json.RawMessage(`{"run_id":"r2"}`))
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-	require.Equal(t,
-		"https://example.com/wildcard",
-
-		deliveries[0].WebhookURL)
-}
-
-func TestEnqueueSubscriptionWebhooks_InactiveSkipped(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	subs := []domain.WebhookSubscription{{
-		ID: "sub-inactive", WebhookURL: "https://example.com/hook",
-		Active: false, EventTypes: []string{"run.completed"},
-	}}
-
-	worker.EnqueueSubscriptionWebhooks(context.Background(), subs, "run.completed", json.RawMessage(`{"run_id":"r3"}`))
-	require.Empty(t,
-		ms.getDeliveries())
-}
-
-func TestEnqueueSubscriptionWebhooks_EventTypeMismatch(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	subs := []domain.WebhookSubscription{{
-		ID: "sub-mismatch", WebhookURL: "https://example.com/hook",
-		Active: true, EventTypes: []string{"run.failed"},
-	}}
-
-	worker.EnqueueSubscriptionWebhooks(context.Background(), subs, "run.completed", json.RawMessage(`{"run_id":"r4"}`))
-	require.Empty(t,
-		ms.getDeliveries())
-}
-
-func TestEnqueueSubscriptionWebhooks_MultipleSubs(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	subs := []domain.WebhookSubscription{
-		{ID: "sub-match", WebhookURL: "https://example.com/match", Active: true, EventTypes: []string{"run.completed"}},
-		{ID: "sub-inactive", WebhookURL: "https://example.com/inactive", Active: false, EventTypes: []string{"run.completed"}},
-		{ID: "sub-wrong-type", WebhookURL: "https://example.com/wrong", Active: true, EventTypes: []string{"run.failed"}},
+			require.NotNil(t, delivery.NextRetryAt)
+			// The third attempt waits 125 s with 20 percent jitter. Linear would
+			// wait 15 s and fixed 5 s.
+			approxBackoff(t, delivery.NextRetryAt.Sub(now), 125*time.Second, name)
+		})
 	}
-
-	worker.EnqueueSubscriptionWebhooks(context.Background(), subs, "run.completed", json.RawMessage(`{"run_id":"r5"}`))
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-	require.Equal(t,
-		"https://example.com/match",
-
-		deliveries[0].WebhookURL)
 }
 
 func TestReplayKeyFromDeliveryID(t *testing.T) {
@@ -1093,29 +878,8 @@ func TestComputeIdempotencyKey_HMACDerivation(t *testing.T) {
 			deliveryID, 2))
 }
 
-func TestWebhookDeliveryPayloadMarshalers(t *testing.T) {
+func TestWebhookDeliveryPayloadMarshalers_EVT122(t *testing.T) {
 	t.Parallel()
-
-	ts := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-	triggerPayload, err := marshalEventTriggerNotifyPayload(&domain.EventTrigger{
-		ID:        "trigger-1",
-		EventKey:  "evt-1",
-		ProjectID: "project-1",
-		ExpiresAt: ts,
-	})
-	require.NoError(t, err)
-	require.JSONEq(t, `{"event_key":"evt-1","trigger_id":"trigger-1","project_id":"project-1","expires_at":"2026-06-07T12:00:00Z","callback_url":"/v1/events/evt-1/send"}`, string(triggerPayload))
-
-	runPayload, err := marshalRunWebhookPayload(&domain.JobRun{
-		ID:        "run-1",
-		JobID:     "job-1",
-		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
-		Attempt:   2,
-		Result:    json.RawMessage(`{"ok":true}`),
-	}, ts)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"run_id":"run-1","job_id":"job-1","project_id":"project-1","status":"completed","attempt":2,"result":{"ok":true},"error":"","timestamp":"2026-06-07T12:00:00Z"}`, string(runPayload))
 
 	fallback := marshalDeliveryFallbackPayload(&domain.WebhookDelivery{
 		ID:             "delivery-1",
@@ -1127,28 +891,6 @@ func TestWebhookDeliveryPayloadMarshalers(t *testing.T) {
 func TestWebhookDeliveryPayloadMarshalersEscapeFields(t *testing.T) {
 	t.Parallel()
 
-	ts := time.Date(2026, 6, 7, 12, 0, 0, 123456789, time.FixedZone("offset", -3*60*60))
-	triggerPayload, err := marshalEventTriggerNotifyPayload(&domain.EventTrigger{
-		ID:        "trigger-\"1",
-		EventKey:  "evt-\\\n<&>",
-		ProjectID: "project-<&>",
-		ExpiresAt: ts,
-	})
-	require.NoError(t, err)
-	require.JSONEq(t, `{"event_key":"evt-\\\n<&>","trigger_id":"trigger-\"1","project_id":"project-<&>","expires_at":"2026-06-07T12:00:00.123456789-03:00","callback_url":"/v1/events/evt-\\\n<&>/send"}`, string(triggerPayload))
-
-	runPayload, err := marshalRunWebhookPayload(&domain.JobRun{
-		ID:        "run-\"1",
-		JobID:     "job-\\1",
-		ProjectID: "project\n1",
-		Status:    domain.StatusCompleted,
-		Attempt:   2,
-		Result:    json.RawMessage(`[1,2,3]`),
-		Error:     "boom <&>",
-	}, ts)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"run_id":"run-\"1","job_id":"job-\\1","project_id":"project\n1","status":"completed","attempt":2,"result":[1,2,3],"error":"boom <&>","timestamp":"2026-06-07T12:00:00.123456789-03:00"}`, string(runPayload))
-
 	fallback := marshalDeliveryFallbackPayload(&domain.WebhookDelivery{
 		ID:             "delivery-\"1",
 		EventTriggerID: "trigger\n1",
@@ -1156,85 +898,15 @@ func TestWebhookDeliveryPayloadMarshalersEscapeFields(t *testing.T) {
 	require.JSONEq(t, `{"trigger_id":"trigger\n1","delivery_id":"delivery-\"1"}`, string(fallback))
 }
 
-func TestMarshalRunWebhookPayloadHandlesResultEdges(t *testing.T) {
-	t.Parallel()
-
-	ts := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-	runPayload, err := marshalRunWebhookPayload(&domain.JobRun{
-		ID:        "run-1",
-		JobID:     "job-1",
-		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
-		Attempt:   1,
-	}, ts)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"run_id":"run-1","job_id":"job-1","project_id":"project-1","status":"completed","attempt":1,"result":null,"error":"","timestamp":"2026-06-07T12:00:00Z"}`, string(runPayload))
-
-	runPayload, err = marshalRunWebhookPayload(&domain.JobRun{
-		ID:        "run-1",
-		JobID:     "job-1",
-		ProjectID: "project-1",
-		Status:    domain.StatusCompleted,
-		Attempt:   1,
-		Result:    json.RawMessage(`{"broken"`),
-	}, ts)
-	require.Error(t, err)
-	require.Nil(t, runPayload)
-}
-
-func BenchmarkWebhookDeliveryPayloadMarshalers(b *testing.B) {
-	ts := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-
-	b.Run("event_trigger_notify", func(b *testing.B) {
-		trigger := &domain.EventTrigger{
-			ID:        "trigger-1",
-			EventKey:  "evt-1",
-			ProjectID: "project-1",
-			ExpiresAt: ts,
+func BenchmarkWebhookDeliveryFallbackPayload(b *testing.B) {
+	delivery := &domain.WebhookDelivery{ID: "delivery-1", EventTriggerID: "trigger-1"}
+	b.ReportAllocs()
+	for range b.N {
+		payload := marshalDeliveryFallbackPayload(delivery)
+		if len(payload) == 0 {
+			b.Fatal("marshalDeliveryFallbackPayload() returned empty payload")
 		}
-		b.ReportAllocs()
-		for range b.N {
-			payload, err := marshalEventTriggerNotifyPayload(trigger)
-			if err != nil {
-				b.Fatalf("marshalEventTriggerNotifyPayload() error = %v", err)
-			}
-			if len(payload) == 0 {
-				b.Fatal("marshalEventTriggerNotifyPayload() returned empty payload")
-			}
-		}
-	})
-
-	b.Run("run_webhook", func(b *testing.B) {
-		run := &domain.JobRun{
-			ID:        "run-1",
-			JobID:     "job-1",
-			ProjectID: "project-1",
-			Status:    domain.StatusCompleted,
-			Attempt:   2,
-			Result:    json.RawMessage(`{"ok":true}`),
-		}
-		b.ReportAllocs()
-		for range b.N {
-			payload, err := marshalRunWebhookPayload(run, ts)
-			if err != nil {
-				b.Fatalf("marshalRunWebhookPayload() error = %v", err)
-			}
-			if len(payload) == 0 {
-				b.Fatal("marshalRunWebhookPayload() returned empty payload")
-			}
-		}
-	})
-
-	b.Run("fallback", func(b *testing.B) {
-		delivery := &domain.WebhookDelivery{ID: "delivery-1", EventTriggerID: "trigger-1"}
-		b.ReportAllocs()
-		for range b.N {
-			payload := marshalDeliveryFallbackPayload(delivery)
-			if len(payload) == 0 {
-				b.Fatal("marshalDeliveryFallbackPayload() returned empty payload")
-			}
-		}
-	})
+	}
 }
 
 func BenchmarkComputeReplayKey(b *testing.B) {
@@ -1246,7 +918,7 @@ func BenchmarkComputeReplayKey(b *testing.B) {
 
 	for range b.N {
 		key := ComputeReplayKey(secret, deliveryID)
-		if len(key) == 0 {
+		if key == "" {
 			b.Fatal("ComputeReplayKey() returned empty key")
 		}
 	}
@@ -1261,7 +933,7 @@ func BenchmarkComputeIdempotencyKey(b *testing.B) {
 
 	for range b.N {
 		key := ComputeIdempotencyKey(secret, deliveryID, 2)
-		if len(key) == 0 {
+		if key == "" {
 			b.Fatal("ComputeIdempotencyKey() returned empty key")
 		}
 	}
@@ -1270,7 +942,7 @@ func BenchmarkComputeIdempotencyKey(b *testing.B) {
 func TestApplyDeliveryMetadataHeaders(t *testing.T) {
 	t.Parallel()
 
-	req, err := http.NewRequest(http.MethodPost, "https://example.com/hooks", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://example.com/hooks", http.NoBody)
 	require.NoError(t, err)
 
 	applyDeliveryMetadataHeaders(req, &domain.WebhookDelivery{
@@ -1283,10 +955,10 @@ func TestApplyDeliveryMetadataHeaders(t *testing.T) {
 	})
 
 	assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
-	assert.Equal(t, "trigger-1", req.Header.Get("X-Strait-Trigger-ID"))
-	assert.Equal(t, "run-1", req.Header.Get("X-Run-ID"))
-	assert.Equal(t, "job-1", req.Header.Get("X-Job-ID"))
-	assert.Equal(t, "delivery-1", req.Header.Get("X-Strait-Delivery-ID"))
+	assert.Equal(t, "trigger-1", req.Header.Get("X-Strait-Trigger-Id"))
+	assert.Equal(t, "run-1", req.Header.Get("X-Run-Id"))
+	assert.Equal(t, "job-1", req.Header.Get("X-Job-Id"))
+	assert.Equal(t, "delivery-1", req.Header.Get("X-Strait-Delivery-Id"))
 	assert.Equal(t, "12/30", req.Header.Get("X-Strait-Attempt"))
 }
 
@@ -1304,7 +976,7 @@ func BenchmarkApplyDeliveryMetadataHeaders(b *testing.B) {
 	b.ResetTimer()
 
 	for range b.N {
-		req, err := http.NewRequest(http.MethodPost, "https://example.com/hooks", nil)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://example.com/hooks", http.NoBody)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -1362,11 +1034,11 @@ func TestAttemptDelivery_WithSubscriptionID_AuthenticatesReplayAndIdempotencyKey
 	}
 }
 
-// TestAttemptDelivery_ReplayKeyStableAcrossRetries asserts that the new
+// TestAttemptDelivery_ReplayKeyStableAcrossRetries_CRY034 asserts that the new
 // X-Strait-Replay-Key header is identical across retries of the same delivery
 // row, unlike X-Strait-Idempotency-Key which intentionally changes per
 // attempt. This gives subscribers a stable dedup key that survives replays.
-func TestAttemptDelivery_ReplayKeyStableAcrossRetries(t *testing.T) {
+func TestAttemptDelivery_ReplayKeyStableAcrossRetries_CRY034(t *testing.T) {
 	t.Parallel()
 
 	var mu sync.Mutex
@@ -1616,13 +1288,13 @@ func TestDeliveryWorker_ConcurrencyZeroKeepsDefault(t *testing.T) {
 		concurrency)
 }
 
-func TestDeliveryWorker_TieredTimeout_InitialAttempt(t *testing.T) {
+func TestDeliveryWorker_TieredTimeout_InitialAttempt_EVT101(t *testing.T) {
 	t.Parallel()
 
 	// Server that never responds, forcing the client-side timeout to fire.
 	// The done channel unblocks the handler so srv.Close does not deadlock.
 	done := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		<-done
 	}))
 	defer srv.Close()
@@ -1660,7 +1332,7 @@ func TestDeliveryWorker_TieredTimeout_RetryAttempt(t *testing.T) {
 	// retry timeout). The done channel prevents deadlock on srv.Close.
 	const serverDelay = 5500 * time.Millisecond
 	done := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		select {
 		case <-time.After(serverDelay):
 			w.WriteHeader(http.StatusOK)
@@ -1776,7 +1448,7 @@ func TestWithHTTPTransport_ConnectionReuse(t *testing.T) {
 	t.Parallel()
 
 	var connCount atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ts.Close()
@@ -1832,7 +1504,8 @@ func TestWithHTTPTransport_DefaultValues(t *testing.T) {
 	)
 }
 
-func TestWithHTTPTransport_BlocksPrivateDNSAtDeliveryTime(t *testing.T) {
+//nolint:paralleltest // swaps process state through httputil.SetLookupHostForTest
+func TestWithHTTPTransport_BlocksPrivateDNSAtDeliveryTime_EVT244(t *testing.T) {
 	// Not parallel: replaces package-level DNS resolver used by httputil.
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
 		if host == "internal.example.com" {
@@ -1871,7 +1544,7 @@ func TestWithHTTPTransport_BlocksPrivateDNSAtDeliveryTime(t *testing.T) {
 		got.LastError, "resolves to private")
 }
 
-func TestAttemptDelivery_RedactsSecretURLFromTransportError(t *testing.T) {
+func TestAttemptDelivery_RedactsSecretURLFromTransportError_EVT111(t *testing.T) {
 	t.Parallel()
 
 	rawURL := "https://user:password@example.com/hook/token-123?api_key=secret-value"
@@ -2083,13 +1756,13 @@ func TestProcessBatch_BatchByURL_GroupsSameURL(t *testing.T) {
 	t.Parallel()
 
 	var requestCount atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requestCount.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer ts.Close()
 
-	ts2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requestCount.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -2166,6 +1839,8 @@ func TestProcessBatch_BatchByURL_SingleDeliveryNotBatched(t *testing.T) {
 }
 
 func TestProcessBatch_BatchByURL_SubscriptionDeliveriesStaySignedAndUnbatched(t *testing.T) {
+	t.Parallel()
+
 	var requestCount atomic.Int32
 	var sawBatchHeader atomic.Bool
 	var sawUnsigned atomic.Bool
@@ -2268,7 +1943,7 @@ func TestProcessBatch_BatchByURL_MaxBatchSize(t *testing.T) {
 	t.Parallel()
 
 	var requestCount atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requestCount.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -2297,7 +1972,7 @@ func TestProcessBatch_BatchByURL_Disabled(t *testing.T) {
 	t.Parallel()
 
 	var requestCount atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requestCount.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -2431,11 +2106,7 @@ func TestAttemptBatchDelivery_CircuitBreakerOpen_SkipsBatch(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true,
+	breaker := NewRedisWebhookCircuitBreaker(nil, true,
 		WithWebhookCircuitBreakerThreshold(1),
 		WithWebhookCircuitBreakerWindow(time.Minute),
 	)
@@ -2827,7 +2498,7 @@ func TestAttemptBatchDelivery_PayloadTooLarge_PreservesOriginalPayload(t *testin
 	receivedPayloads := make(map[string]string)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		deliveryID := r.Header.Get("X-Strait-Delivery-ID")
+		deliveryID := r.Header.Get("X-Strait-Delivery-Id")
 		mu.Lock()
 		receivedPayloads[deliveryID] = string(body)
 		mu.Unlock()
@@ -3035,10 +2706,14 @@ func TestAttemptBatchDelivery_MixedAttemptCounts(t *testing.T) {
 	ms := &mockDeliveryStore{}
 	now := time.Now().Add(-time.Second)
 	deliveries := []domain.WebhookDelivery{
-		{ID: "attempt-0", WebhookURL: ts.URL, Status: domain.WebhookStatusPending,
-			Attempts: 0, MaxAttempts: 2, NextRetryAt: &now, LastError: `{"i":0}`},
-		{ID: "attempt-1", WebhookURL: ts.URL, Status: domain.WebhookStatusPending,
-			Attempts: 1, MaxAttempts: 2, NextRetryAt: &now, LastError: `{"i":1}`},
+		{
+			ID: "attempt-0", WebhookURL: ts.URL, Status: domain.WebhookStatusPending,
+			Attempts: 0, MaxAttempts: 2, NextRetryAt: &now, LastError: `{"i":0}`,
+		},
+		{
+			ID: "attempt-1", WebhookURL: ts.URL, Status: domain.WebhookStatusPending,
+			Attempts: 1, MaxAttempts: 2, NextRetryAt: &now, LastError: `{"i":1}`,
+		},
 	}
 	for i := range deliveries {
 		_ = ms.CreateWebhookDelivery(context.Background(), &deliveries[i])
@@ -3143,7 +2818,7 @@ func TestProcessBatch_BatchByURL_StoreError(t *testing.T) {
 
 	ms := &mockDeliveryStore{
 		listPendingFn: func(_ context.Context) ([]domain.WebhookDelivery, error) {
-			return nil, fmt.Errorf("db connection lost")
+			return nil, errors.New("db connection lost")
 		},
 	}
 
@@ -3282,7 +2957,7 @@ func TestProcessBatch_BatchByURL_AllDifferentURLs(t *testing.T) {
 			requestCount.Add(1)
 			w.WriteHeader(http.StatusOK)
 		}))
-		defer servers[i].Close()
+		t.Cleanup(servers[i].Close)
 	}
 
 	ms := &mockDeliveryStore{}
@@ -3369,10 +3044,10 @@ func TestProcessBatch_BatchByURL_LargeNumberOfURLs(t *testing.T) {
 
 	// 50 URLs, 2 deliveries each = 100 total.
 	for i := range 50 {
-		url := fmt.Sprintf("%s/endpoint-%d", ts.URL, i)
+		target := fmt.Sprintf("%s/endpoint-%d", ts.URL, i)
 		for j := range 2 {
 			d := &domain.WebhookDelivery{
-				ID: fmt.Sprintf("stress-%d-%d", i, j), WebhookURL: url,
+				ID: fmt.Sprintf("stress-%d-%d", i, j), WebhookURL: target,
 				Status: domain.WebhookStatusPending, MaxAttempts: 5, NextRetryAt: &now,
 				LastError: fmt.Sprintf(`{"i":%d,"j":%d}`, i, j),
 			}
@@ -3880,15 +3555,21 @@ func TestAttemptBatchDelivery_FallbackRetryPolicyPreserved(t *testing.T) {
 	ms := &mockDeliveryStore{}
 	now := time.Now().Add(-time.Second)
 	deliveries := []domain.WebhookDelivery{
-		{ID: "rp-exp", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyExponential,
+		{
+			ID: "rp-exp", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyExponential,
 			Status: domain.WebhookStatusPending, MaxAttempts: 5, NextRetryAt: &now,
-			LastError: `{"i":0}`},
-		{ID: "rp-linear", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyLinear,
+			LastError: `{"i":0}`,
+		},
+		{
+			ID: "rp-linear", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyLinear,
 			Status: domain.WebhookStatusPending, MaxAttempts: 5, NextRetryAt: &now,
-			LastError: `{"i":1}`},
-		{ID: "rp-fixed", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyFixed,
+			LastError: `{"i":1}`,
+		},
+		{
+			ID: "rp-fixed", WebhookURL: ts.URL, RetryPolicy: domain.WebhookRetryPolicyFixed,
 			Status: domain.WebhookStatusPending, MaxAttempts: 5, NextRetryAt: &now,
-			LastError: `{"i":2}`},
+			LastError: `{"i":2}`,
+		},
 	}
 	for i := range deliveries {
 		_ = ms.CreateWebhookDelivery(context.Background(), &deliveries[i])
@@ -3982,7 +3663,7 @@ func TestAttemptBatchDelivery_ConnectionError_RetriesAll(t *testing.T) {
 
 	// Edge case: server immediately closes connection.
 	// Use a listener that immediately closes connections.
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	concWG.Go(func() {
@@ -4027,69 +3708,6 @@ func TestAttemptBatchDelivery_ConnectionError_RetriesAll(t *testing.T) {
 
 // Functional option coverage.
 
-func TestWithRetryPolicy_Exponential(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default(), WithRetryPolicy(domain.WebhookRetryPolicyExponential))
-	require.Equal(t,
-		domain.WebhookRetryPolicyExponential,
-
-		worker.
-			defaultRetryPolicy,
-	)
-}
-
-func TestWithRetryPolicy_Linear(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default(), WithRetryPolicy(domain.WebhookRetryPolicyLinear))
-	require.Equal(t,
-		domain.WebhookRetryPolicyLinear,
-
-		worker.defaultRetryPolicy,
-	)
-}
-
-func TestWithRetryPolicy_Fixed(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default(), WithRetryPolicy(domain.WebhookRetryPolicyFixed))
-	require.Equal(t,
-		domain.WebhookRetryPolicyFixed,
-
-		worker.defaultRetryPolicy,
-	)
-}
-
-func TestWithRetryPolicy_InvalidKeepsDefault(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default(), WithRetryPolicy("bogus"))
-	require.Equal(t,
-		domain.WebhookRetryPolicyExponential,
-
-		worker.
-			defaultRetryPolicy,
-	)
-}
-
-func TestWithRetryPolicy_EmptyKeepsDefault(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default(), WithRetryPolicy(""))
-	require.Equal(t,
-		domain.WebhookRetryPolicyExponential,
-
-		worker.
-			defaultRetryPolicy,
-	)
-}
-
 func TestWithMetrics_SetsMetricsField(t *testing.T) {
 	t.Parallel()
 
@@ -4098,65 +3716,6 @@ func TestWithMetrics_SetsMetricsField(t *testing.T) {
 	worker := NewDeliveryWorker(ms, slog.Default(), WithMetrics(nil))
 	require.Nil(t, worker.
 		metrics)
-}
-
-func TestMarkSingleDelivered_RecordsWebhookCost(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	delivery := &domain.WebhookDelivery{
-		ID:         "whd-cost-single",
-		OrgID:      "org-1",
-		ProjectID:  "proj-1",
-		WebhookURL: "https://hooks.example.com/single",
-		Status:     domain.WebhookStatusPending,
-	}
-	require.NoError(t, ms.CreateWebhookDelivery(context.Background(), delivery))
-
-	recorder := &recordingWebhookCostRecorder{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-	worker.costRecorder = recorder
-
-	statusCode := http.StatusOK
-	worker.markSingleDelivered(context.Background(), delivery, time.Now(), statusCode)
-
-	require.Equal(t, []recordedWebhookCost{{
-		orgID:      "org-1",
-		projectID:  "proj-1",
-		deliveryID: "whd-cost-single",
-	}}, recorder.calls)
-}
-
-func TestMarkDeliverySucceeded_RecordsWebhookCost(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	delivery := &domain.WebhookDelivery{
-		ID:         "whd-cost-attempt",
-		OrgID:      "org-1",
-		ProjectID:  "proj-1",
-		WebhookURL: "https://hooks.example.com/attempt",
-		Status:     domain.WebhookStatusPending,
-	}
-	require.NoError(t, ms.CreateWebhookDelivery(context.Background(), delivery))
-
-	recorder := &recordingWebhookCostRecorder{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-	worker.costRecorder = recorder
-
-	worker.markDeliverySucceeded(
-		context.Background(),
-		delivery,
-		time.Now(),
-		domain.WebhookRetryPolicyExponential,
-		trace.SpanFromContext(context.Background()),
-	)
-
-	require.Equal(t, []recordedWebhookCost{{
-		orgID:      "org-1",
-		projectID:  "proj-1",
-		deliveryID: "whd-cost-attempt",
-	}}, recorder.calls)
 }
 
 func TestWithCircuitBreaker_SetsField(t *testing.T) {
@@ -4203,205 +3762,6 @@ func TestWithBatchByURL_SetsField(t *testing.T) {
 	)
 }
 
-// EnqueueRunWebhook edge cases.
-
-func TestEnqueueRunWebhook_NilJob(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	err := worker.EnqueueRunWebhook(context.Background(), nil, &domain.JobRun{})
-	require.Error(t,
-		err)
-	require.Contains(t,
-		err.Error(), "job and run are required")
-}
-
-func TestEnqueueRunWebhook_NilRun(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	err := worker.EnqueueRunWebhook(context.Background(), &domain.Job{WebhookURL: "http://example.com"}, nil)
-	require.Error(t,
-		err)
-	require.Contains(t,
-		err.Error(), "job and run are required")
-}
-
-func TestEnqueueRunWebhook_EmptyWebhookURL(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	job := &domain.Job{ID: "job-empty-url", WebhookURL: ""}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusCompleted}
-
-	err := worker.EnqueueRunWebhook(context.Background(), job, run)
-	require.NoError(t, err)
-	require.Empty(t,
-		ms.getDeliveries())
-}
-
-func TestEnqueueRunWebhook_NonTerminalStatus(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	job := &domain.Job{ID: "job-nonterminal", WebhookURL: "http://example.com/hook"}
-	run := &domain.JobRun{ID: "run-1", Status: domain.StatusExecuting}
-
-	err := worker.EnqueueRunWebhook(context.Background(), job, run)
-	require.NoError(t, err)
-	require.Empty(t,
-		ms.getDeliveries())
-}
-
-func TestEnqueueRunWebhook_FailedStatus(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default())
-
-	job := &domain.Job{ID: "job-failed", WebhookURL: "http://example.com/hook"}
-	run := &domain.JobRun{
-		ID:        "run-failed",
-		JobID:     "job-failed",
-		ProjectID: "proj-1",
-		Status:    domain.StatusFailed,
-		Error:     "something went wrong",
-	}
-
-	err := worker.EnqueueRunWebhook(context.Background(), job, run)
-	require.NoError(t, err)
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(deliveries[0].Payload, &payload))
-	require.Equal(t,
-		"failed",
-		payload["status"])
-}
-
-func TestEnqueueRunWebhook_UsesDefaultRetryPolicy(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	worker := NewDeliveryWorker(ms, slog.Default(), WithRetryPolicy(domain.WebhookRetryPolicyFixed))
-
-	job := &domain.Job{ID: "job-policy", WebhookURL: "http://example.com/hook"}
-	run := &domain.JobRun{
-		ID:        "run-policy",
-		JobID:     "job-policy",
-		ProjectID: "proj-1",
-		Status:    domain.StatusCompleted,
-	}
-	require.NoError(t, worker.
-		EnqueueRunWebhook(context.Background(), job, run))
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-	require.Equal(t,
-		domain.WebhookRetryPolicyFixed,
-
-		deliveries[0].RetryPolicy)
-}
-
-// NotifyAsyncWithContext error paths.
-
-func TestNotifyAsyncWithContext_EmptyNotifyURL(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	notifier := NewEventNotifier(ms, slog.Default())
-
-	notifier.NotifyAsyncWithContext(context.Background(), &domain.EventTrigger{
-		ID:       "evt-empty",
-		EventKey: "test",
-	})
-	require.Empty(t,
-		ms.getDeliveries())
-}
-
-func TestNotifyAsyncWithContext_StoreError(t *testing.T) {
-	t.Parallel()
-
-	ms := &errorDeliveryStore{createErr: fmt.Errorf("database down")}
-	notifier := NewEventNotifier(ms, slog.Default())
-
-	// Should not panic, just log the error.
-	notifier.NotifyAsyncWithContext(context.Background(), &domain.EventTrigger{
-		ID:        "evt-err",
-		EventKey:  "test",
-		ProjectID: "proj-1",
-		NotifyURL: "http://example.com/hook",
-	})
-	require.Empty(t,
-		ms.getDeliveries())
-
-	// Delivery should not have been stored.
-}
-
-func TestNotifyAsyncWithContext_SetsRetryPolicy(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	notifier := NewEventNotifier(ms, slog.Default(), WithRetryPolicy(domain.WebhookRetryPolicyLinear))
-
-	notifier.NotifyAsyncWithContext(context.Background(), &domain.EventTrigger{
-		ID:        "evt-policy",
-		EventKey:  "test",
-		ProjectID: "proj-1",
-		NotifyURL: "http://example.com/hook",
-	})
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-	require.Equal(t,
-		domain.WebhookRetryPolicyLinear,
-
-		deliveries[0].RetryPolicy)
-}
-
-func TestNotifyAsyncWithContext_PayloadContainsCallbackURL(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockDeliveryStore{}
-	notifier := NewEventNotifier(ms, slog.Default())
-
-	notifier.NotifyAsyncWithContext(context.Background(), &domain.EventTrigger{
-		ID:        "evt-callback",
-		EventKey:  "my-event",
-		ProjectID: "proj-1",
-		NotifyURL: "http://example.com/hook",
-	})
-
-	deliveries := ms.getDeliveries()
-	require.Len(t,
-		deliveries,
-		1)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(deliveries[0].Payload, &payload))
-
-	expected := "/v1/events/my-event/send"
-	require.Equal(t,
-		expected,
-		payload["callback_url"])
-}
-
 func TestNewDeliveryWorker_NilLogger(t *testing.T) {
 	t.Parallel()
 
@@ -4421,42 +3781,7 @@ func TestNewEventNotifier_IsAlias(t *testing.T) {
 	)
 }
 
-// errorDeliveryStore returns errors from CreateWebhookDelivery for testing error paths.
-type errorDeliveryStore struct {
-	mu         sync.Mutex
-	deliveries []*domain.WebhookDelivery
-	createErr  error
-}
-
-func (m *errorDeliveryStore) CreateWebhookDelivery(_ context.Context, _ *domain.WebhookDelivery) error {
-	return m.createErr
-}
-
-func (m *errorDeliveryStore) UpdateWebhookDelivery(_ context.Context, _ *domain.WebhookDelivery) error {
-	return nil
-}
-
-func (m *errorDeliveryStore) ListPendingWebhookRetries(_ context.Context) ([]domain.WebhookDelivery, error) {
-	return nil, nil
-}
-
-func (m *errorDeliveryStore) UpdateEventTriggerNotifyStatus(_ context.Context, _ string, _ string) error {
-	return nil
-}
-
-func (m *errorDeliveryStore) GetWebhookSubscriptionSecrets(_ context.Context, _ string) (string, string, *time.Time, error) {
-	return "", "", nil, nil
-}
-
-func (m *errorDeliveryStore) getDeliveries() []*domain.WebhookDelivery {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	cp := make([]*domain.WebhookDelivery, len(m.deliveries))
-	copy(cp, m.deliveries)
-	return cp
-}
-
-func TestAttemptDelivery_WithSubscriptionID_SignsHMAC(t *testing.T) {
+func TestAttemptDelivery_WithSubscriptionID_SignsHMAC_EVT112(t *testing.T) {
 	t.Parallel()
 
 	var receivedSigHeader, receivedStraitSigHeader, receivedTimestamp string
@@ -4514,7 +3839,7 @@ func TestAttemptDelivery_WithSubscriptionID_SignsHMAC(t *testing.T) {
 	)
 }
 
-func TestAttemptDelivery_WithRunWebhookSecret_SignsHMAC(t *testing.T) {
+func TestAttemptDelivery_WithRunWebhookSecret_SignsHMAC_EVT138(t *testing.T) {
 	t.Parallel()
 
 	var receivedSigHeader, receivedStraitSigHeader, receivedTimestamp, receivedReplayKey string
@@ -4578,7 +3903,7 @@ type fakeSecretDecryptor struct {
 
 func (f fakeSecretDecryptor) Decrypt(ciphertext []byte) ([]byte, error) {
 	if !bytes.HasPrefix(ciphertext, []byte(f.prefix)) {
-		return nil, fmt.Errorf("not encrypted")
+		return nil, errors.New("not encrypted")
 	}
 	return ciphertext[len(f.prefix):], nil
 }
@@ -4644,11 +3969,11 @@ func TestAttemptDelivery_WithSubscriptionID_DecryptsSecretBeforeSigning(t *testi
 func TestBreakerKey_PerTenantScoping(t *testing.T) {
 	t.Parallel()
 
-	url := "https://hooks.example.com/in"
-	require.NotEqual(t, breakerKey("orgB", url), breakerKey("orgA",
-		url))
+	target := "https://hooks.example.com/in"
+	require.NotEqual(t, breakerKey("orgB", target), breakerKey("orgA",
+		target))
 	require.Equal(t,
-		url, breakerKey("", url),
+		target, breakerKey("", target),
 	)
 }
 
@@ -4659,9 +3984,9 @@ func TestBreakerKey_PerTenantScoping(t *testing.T) {
 func TestBreakerKey_EmptyOrgFallsBackToProject(t *testing.T) {
 	t.Parallel()
 
-	url := "https://hooks.example.com/in"
-	a := domain.WebhookDelivery{ProjectID: "proj-a", WebhookURL: url}
-	b := domain.WebhookDelivery{ProjectID: "proj-b", WebhookURL: url}
+	target := "https://hooks.example.com/in"
+	a := domain.WebhookDelivery{ProjectID: "proj-a", WebhookURL: target}
+	b := domain.WebhookDelivery{ProjectID: "proj-b", WebhookURL: target}
 
 	// Individual path.
 	require.NotEqual(t,
@@ -4673,27 +3998,27 @@ func TestBreakerKey_EmptyOrgFallsBackToProject(t *testing.T) {
 	// Batch path: a batch is homogeneous per groupByURL, so each batch's scope
 	// reflects its project.
 	require.NotEqual(t,
-		breakerKey(batchTenantScope([]domain.WebhookDelivery{a}), url),
-		breakerKey(batchTenantScope([]domain.WebhookDelivery{b}), url),
+		breakerKey(batchTenantScope([]domain.WebhookDelivery{a}), target),
+		breakerKey(batchTenantScope([]domain.WebhookDelivery{b}), target),
 	)
 
 	// The batch and individual paths must agree for the same tenant so the
 	// breaker state is shared, not split.
 	require.Equal(t,
-		breakerKey(deliveryTenantScope(a), url),
-		breakerKey(batchTenantScope([]domain.WebhookDelivery{a}), url),
+		breakerKey(deliveryTenantScope(a), target),
+		breakerKey(batchTenantScope([]domain.WebhookDelivery{a}), target),
 	)
 
 	orgScoped := domain.WebhookDelivery{
 		OrgID:      "org-1",
 		ProjectID:  "project-1",
-		WebhookURL: url,
+		WebhookURL: target,
 	}
 	require.Equal(t, "org:org-1", deliveryTenantScope(orgScoped))
 	require.Equal(t, "org:org-1", batchTenantScope([]domain.WebhookDelivery{orgScoped}))
 }
 
-func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodActive(t *testing.T) {
+func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodActive_EVT116(t *testing.T) {
 	t.Parallel()
 
 	var receivedSig, receivedOldSig, receivedStraitOldSig string
@@ -4738,7 +4063,7 @@ func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodActive(t *
 	)
 }
 
-func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodExpired(t *testing.T) {
+func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodExpired_EVT117(t *testing.T) {
 	t.Parallel()
 
 	var receivedSig, receivedOldSig string
@@ -4775,7 +4100,7 @@ func TestAttemptDelivery_WithSubscriptionID_SecretRotation_GracePeriodExpired(t 
 	)
 }
 
-func TestAttemptDelivery_WithSubscriptionID_SecretsLookupError(t *testing.T) {
+func TestAttemptDelivery_WithSubscriptionID_SecretsLookupError_EVT118(t *testing.T) {
 	t.Parallel()
 
 	var requestReceived atomic.Bool
@@ -4791,7 +4116,7 @@ func TestAttemptDelivery_WithSubscriptionID_SecretsLookupError(t *testing.T) {
 
 	ms := &mockDeliveryStore{
 		getSecretsFn: func(_ context.Context, _ string) (string, string, *time.Time, error) {
-			return "", "", nil, fmt.Errorf("secrets store unavailable")
+			return "", "", nil, errors.New("secrets store unavailable")
 		},
 	}
 	now := time.Now().Add(-time.Second)
@@ -4853,16 +4178,16 @@ func TestAttemptDelivery_EmptyFields_NoConditionalHeaders(t *testing.T) {
 		t, headers)
 	require.Empty(t,
 		headers.
-			Get("X-Strait-Trigger-ID"))
+			Get("X-Strait-Trigger-Id"))
 	require.Empty(t,
 		headers.
-			Get("X-Run-ID"))
+			Get("X-Run-Id"))
 	require.Empty(t,
 		headers.
-			Get("X-Job-ID"))
+			Get("X-Job-Id"))
 }
 
-func TestAttemptDelivery_PopulatedFields_ConditionalHeadersPresent(t *testing.T) {
+func TestAttemptDelivery_PopulatedFields_ConditionalHeadersPresent_EVT120(t *testing.T) {
 	t.Parallel()
 
 	var headers http.Header
@@ -4893,13 +4218,13 @@ func TestAttemptDelivery_PopulatedFields_ConditionalHeadersPresent(t *testing.T)
 		t, headers)
 	require.Equal(t,
 		"evt-42",
-		headers.Get("X-Strait-Trigger-ID"))
+		headers.Get("X-Strait-Trigger-Id"))
 	require.Equal(t,
 		"run-42",
-		headers.Get("X-Run-ID"))
+		headers.Get("X-Run-Id"))
 	require.Equal(t,
 		"job-42",
-		headers.Get("X-Job-ID"))
+		headers.Get("X-Job-Id"))
 }
 
 func TestAttemptDelivery_RetryExhausted_DeadLetters(t *testing.T) {
@@ -4950,7 +4275,7 @@ func TestBackoffForRetryPolicy_ExponentialCapsAt30Min(t *testing.T) {
 			(30*time.Minute)/5)
 }
 
-func TestBackoffForRetryPolicy_AttemptsZero_NormalizedToOne(t *testing.T) {
+func TestBackoffForRetryPolicy_AttemptsZero_NormalizedToOne_EVT099(t *testing.T) {
 	t.Parallel()
 
 	// Both should normalize to the same base; jitter +/- 20% means the
@@ -4983,40 +4308,4 @@ func TestBackoffForRetryPolicy_HugeAttemptsDoNotOverflow(t *testing.T) {
 	approxBackoff(t, linear, maxWebhookBackoff, "huge linear attempt")
 	require.Positive(t,
 		linear)
-}
-
-func TestRecordCircuitBreakerState_AllStates(t *testing.T) {
-	t.Parallel()
-
-	m, _, shutdown, err := telemetry.InitMetrics("test-service", "test")
-	if err != nil {
-		t.Skipf("InitMetrics: %v", err)
-	}
-	defer func() { _ = shutdown(context.Background()) }()
-
-	worker := NewDeliveryWorker(&mockDeliveryStore{}, slog.Default(), WithMetrics(m))
-
-	for _, state := range []string{"closed", "open", "half_open"} {
-		worker.recordCircuitBreakerState(context.Background(), "https://example.com/test", state)
-	}
-}
-
-func TestRecordCircuitBreakerState_NilMetrics_NoOp(t *testing.T) {
-	t.Parallel()
-
-	worker := NewDeliveryWorker(&mockDeliveryStore{}, slog.Default())
-	worker.recordCircuitBreakerState(context.Background(), "https://example.com/test", "closed")
-}
-
-func TestRecordCircuitBreakerState_EmptyURL_NoOp(t *testing.T) {
-	t.Parallel()
-
-	m, _, shutdown, err := telemetry.InitMetrics("test-service", "test")
-	if err != nil {
-		t.Skipf("InitMetrics: %v", err)
-	}
-	defer func() { _ = shutdown(context.Background()) }()
-
-	worker := NewDeliveryWorker(&mockDeliveryStore{}, slog.Default(), WithMetrics(m))
-	worker.recordCircuitBreakerState(context.Background(), "", "closed")
 }

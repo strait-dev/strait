@@ -2,16 +2,18 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // endpointErrHash returns the error hash for an EndpointError, matching the
@@ -134,7 +136,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 		prevHash       string
 		prevCount      string
 		errInput       error
-		expectStatus   domain.RunStatus
+		expectStatus   domain.RunStateName
 		expectPoisoned bool   // expect "poison pill detected" in error field
 		expectCount    string // expected _error_hash_count after processing
 	}{
@@ -146,7 +148,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:       endpointErrHash(500, "500 internal server error"),
 			prevCount:      "2",
 			errInput:       &domain.EndpointError{StatusCode: 500, Body: "500 internal server error"},
-			expectStatus:   domain.StatusDeadLetter,
+			expectStatus:   domain.RunStateDeadLetter,
 			expectPoisoned: true,
 			expectCount:    "3",
 		},
@@ -158,7 +160,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "500 err"),
 			prevCount:    "1",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "500 err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 			expectCount:  "2",
 		},
 		{
@@ -169,7 +171,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:       endpointErrHash(500, "500 err"),
 			prevCount:      "2",
 			errInput:       &domain.EndpointError{StatusCode: 500, Body: "connection refused"},
-			expectStatus:   domain.StatusDeadLetter,
+			expectStatus:   domain.RunStateDeadLetter,
 			expectPoisoned: true,
 			expectCount:    "3",
 		},
@@ -181,7 +183,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "err"),
 			prevCount:    "4",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 		},
 		{
 			name:         "threshold 0 (disabled)",
@@ -191,7 +193,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "err"),
 			prevCount:    "4",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 		},
 		{
 			name:           "threshold=1 first failure DLQs immediately",
@@ -201,7 +203,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:       "",
 			prevCount:      "",
 			errInput:       &domain.EndpointError{StatusCode: 500, Body: "any error"},
-			expectStatus:   domain.StatusDeadLetter,
+			expectStatus:   domain.RunStateDeadLetter,
 			expectPoisoned: true,
 			expectCount:    "1",
 		},
@@ -213,7 +215,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     "",
 			prevCount:    "",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 			expectCount:  "1",
 		},
 		{
@@ -224,7 +226,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "err"),
 			prevCount:    "2",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusDeadLetter,
+			expectStatus: domain.RunStateDeadLetter,
 			// DLQ'd via max attempts (shouldRetry=false before poison pill runs),
 			// metadata is not modified so not included in update fields
 			expectPoisoned: false,
@@ -237,7 +239,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     "",
 			prevCount:    "",
 			errInput:     &domain.EndpointError{StatusCode: 400, Body: "bad request"},
-			expectStatus: domain.StatusDeadLetter,
+			expectStatus: domain.RunStateDeadLetter,
 			// DLQ'd via class, not poison pill
 			expectPoisoned: false,
 		},
@@ -249,7 +251,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:       endpointErrHash(500, longError),
 			prevCount:      "2",
 			errInput:       &domain.EndpointError{StatusCode: 500, Body: longError},
-			expectStatus:   domain.StatusDeadLetter,
+			expectStatus:   domain.RunStateDeadLetter,
 			expectPoisoned: true,
 			expectCount:    "3",
 		},
@@ -261,7 +263,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:       endpointErrHash(500, "err"),
 			prevCount:      "2",
 			errInput:       &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus:   domain.StatusDeadLetter,
+			expectStatus:   domain.RunStateDeadLetter,
 			expectPoisoned: true,
 			expectCount:    "3",
 		},
@@ -273,7 +275,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "err"),
 			prevCount:    "1",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 			expectCount:  "2",
 		},
 		{
@@ -284,7 +286,7 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			prevHash:     endpointErrHash(500, "err"),
 			prevCount:    "1",
 			errInput:     &domain.EndpointError{StatusCode: 500, Body: "err"},
-			expectStatus: domain.StatusQueued,
+			expectStatus: domain.RunStateQueued,
 			expectCount:  "2",
 		},
 	}
@@ -294,10 +296,11 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			t.Parallel()
 			st := &mockExecutorStore{}
 			exec := NewExecutor(ExecutorConfig{
-				Pool:         NewPool(10),
-				Queue:        &mockExecQueue{},
-				Store:        st,
-				PollInterval: time.Hour,
+				JWTSigningKey: testRunTokenKey,
+				Pool:          NewPool(10),
+				Queue:         &mockExecQueue{},
+				Store:         st,
+				PollInterval:  time.Hour,
 			})
 
 			meta := map[string]string{}
@@ -309,10 +312,11 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			}
 
 			run := &domain.JobRun{
-				ID:       "run-1",
-				JobID:    "job-1",
-				Attempt:  tc.attempt,
-				Metadata: meta,
+				ProjectID: testProjectID,
+				ID:        "run-1",
+				JobID:     "job-1",
+				Attempt:   tc.attempt,
+				Metadata:  meta,
 			}
 			job := &domain.Job{
 				ID:                  "job-1",
@@ -353,15 +357,16 @@ func TestHandleFailure_PoisonPillDetected(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 	threshold := 3
 	errBody := "fail"
 	endpointErr := &domain.EndpointError{StatusCode: 500, Body: errBody}
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 3, Metadata: map[string]string{
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 3, Metadata: map[string]string{
 		"_error_hash":       errorHashForError(endpointErr),
 		"_error_hash_count": "2",
 	}}
@@ -369,20 +374,21 @@ func TestHandleFailure_PoisonPillDetected(t *testing.T) {
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 	exec.handleFailure(context.Background(), run, job, policy, endpointErr, nil)
 
-	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.StatusDeadLetter)
+	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateDeadLetter)
 }
 
 func TestHandleFailure_PoisonPillNotTriggeredOnDifferentError(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 	threshold := 3
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 3, Metadata: map[string]string{
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 3, Metadata: map[string]string{
 		"_error_hash":       errorHash("different error"),
 		"_error_hash_count": "2",
 	}}
@@ -390,20 +396,21 @@ func TestHandleFailure_PoisonPillNotTriggeredOnDifferentError(t *testing.T) {
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 	exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: "fail"}, nil)
 
-	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.StatusQueued)
+	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateQueued)
 }
 
 func TestHandleFailure_PoisonPillNotTriggeredWhenDisabled(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
 	})
 	errMsg := "fail"
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 3, Metadata: map[string]string{
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 3, Metadata: map[string]string{
 		"_error_hash":       errorHash(errMsg),
 		"_error_hash_count": "2",
 	}}
@@ -411,7 +418,7 @@ func TestHandleFailure_PoisonPillNotTriggeredWhenDisabled(t *testing.T) {
 	policy := executionPolicy{maxAttempts: 5, timeoutSecs: 30}
 	exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: errMsg}, nil)
 
-	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.StatusQueued)
+	requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateQueued)
 }
 
 // Adversarial / edge case tests
@@ -420,11 +427,13 @@ func TestPoisonPill_DisabledDoesNotWriteMetadata(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 2,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2,
 		Metadata: map[string]string{"user_key": "preserved"},
 	}
 	// No poison pill threshold set.
@@ -436,7 +445,7 @@ func TestPoisonPill_DisabledDoesNotWriteMetadata(t *testing.T) {
 	last := calls[len(calls)-1]
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -453,12 +462,14 @@ func TestPoisonPill_DisabledNilMetadataDoesNotOverwrite(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// nil metadata with disabled poison pill must not overwrite DB metadata.
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 2,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2,
 		Metadata: nil,
 	}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
@@ -478,12 +489,14 @@ func TestPoisonPill_DLQWithoutPoisonPillDoesNotWriteMetadata(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// Client error -> DLQ via class, no poison pill involved.
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 1,
 		Metadata: nil,
 	}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
@@ -494,7 +507,7 @@ func TestPoisonPill_DLQWithoutPoisonPillDoesNotWriteMetadata(t *testing.T) {
 	last := calls[len(calls)-1]
 	require.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 
 		last.to)
 
@@ -509,12 +522,14 @@ func TestPoisonPill_CorruptMetadataCount(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	errBody := "500 internal server error"
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errBody),
 			"_error_hash_count": "not_a_number", // corrupt
@@ -530,7 +545,7 @@ func TestPoisonPill_CorruptMetadataCount(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -545,12 +560,14 @@ func TestPoisonPill_NegativeCount(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	errBody := "server error"
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errBody),
 			"_error_hash_count": "-5", // negative
@@ -564,7 +581,7 @@ func TestPoisonPill_NegativeCount(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -579,12 +596,14 @@ func TestPoisonPill_VeryLargeCount(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	errBody := "error"
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errBody),
 			"_error_hash_count": "2147483646", // near max int32
@@ -598,7 +617,7 @@ func TestPoisonPill_VeryLargeCount(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		last.
 			to)
 
@@ -609,13 +628,15 @@ func TestPoisonPill_EmptyErrorString(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// Empty error string: hash should be deterministic and count should work
 	emptyHash := errorHash("")
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       emptyHash,
 			"_error_hash_count": "2",
@@ -624,13 +645,13 @@ func TestPoisonPill_EmptyErrorString(t *testing.T) {
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", PoisonPillThreshold: new(3)}
 	policy := executionPolicy{maxAttempts: 10, timeoutSecs: 30}
 	// Use a fmt error that produces empty Error() string
-	exec.handleFailure(context.Background(), run, job, policy, fmt.Errorf(""), nil)
+	exec.handleFailure(context.Background(), run, job, policy, errors.New(""), nil)
 
 	calls := st.statusUpdates()
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		last.
 			to)
 }
@@ -639,11 +660,13 @@ func TestPoisonPill_NilMetadataMap(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 1,
 		Metadata: nil, // nil map
 	}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com", PoisonPillThreshold: new(3)}
@@ -656,7 +679,7 @@ func TestPoisonPill_NilMetadataMap(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -671,7 +694,8 @@ func TestPoisonPill_HashCollisionByDesign(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// Two endpoint errors that share the same first 200 chars of Error() but differ after.
@@ -682,7 +706,8 @@ func TestPoisonPill_HashCollisionByDesign(t *testing.T) {
 
 	// First run with errA
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 2,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errA),
 			"_error_hash_count": "1",
@@ -704,11 +729,13 @@ func TestPoisonPill_MetadataPreservesExistingKeys(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 2,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2,
 		Metadata: map[string]string{
 			"user_tag": "important",
 			"region":   "us-east",
@@ -738,14 +765,16 @@ func TestPoisonPill_SameClassDifferentMessage(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// Previous error was "500: db timeout" (server class).
 	// Current error is "500: null pointer" (same endpoint status, different body).
 	prevMsg := "500: db timeout"
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, prevMsg),
 			"_error_hash_count": "2",
@@ -759,7 +788,7 @@ func TestPoisonPill_SameClassDifferentMessage(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		last.
 			to)
 
@@ -774,12 +803,14 @@ func TestPoisonPill_DLQFieldsCorrect(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	errBody := "500 internal server error"
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errBody),
 			"_error_hash_count": "2",
@@ -793,12 +824,12 @@ func TestPoisonPill_DLQFieldsCorrect(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 		last.
 			from)
 	assert.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		last.
 			to)
 
@@ -808,12 +839,7 @@ func TestPoisonPill_DLQFieldsCorrect(t *testing.T) {
 	assert.NotContains(t,
 		errField, errBody)
 
-	errClass, _ := last.fields["error_class"].(string)
-	assert.Equal(t,
-		domain.
-			ErrorClassServer,
-		errClass,
-	)
+	assert.Equal(t, domain.FailureReasonJobError, last.fields["failure_reason"])
 
 	if _, ok := last.fields["finished_at"]; !ok {
 		assert.Fail(t,
@@ -839,12 +865,14 @@ func TestPoisonPill_DoesNotInterfereWithCircuitBreaker(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	errBody := "server error"
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, errBody),
 			"_error_hash_count": "2",
@@ -858,7 +886,7 @@ func TestPoisonPill_DoesNotInterfereWithCircuitBreaker(t *testing.T) {
 	calls := st.statusUpdates()
 	assert.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		calls[len(calls)-1].
 			to,
 	)
@@ -869,12 +897,14 @@ func TestPoisonPill_TimeoutBypassesPoisonPill(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	// Run with metadata that would trigger poison pill in handleFailure
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       errorHash("execution timed out"),
 			"_error_hash_count": "2",
@@ -889,7 +919,7 @@ func TestPoisonPill_TimeoutBypassesPoisonPill(t *testing.T) {
 	last := calls[len(calls)-1]
 	assert.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -900,11 +930,13 @@ func TestPoisonPill_RetryPriorityBoostPreserved(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 2, Priority: 3,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2, Priority: 3,
 		Metadata: map[string]string{
 			"_error_hash":       endpointErrHash(500, "err"),
 			"_error_hash_count": "1",
@@ -922,7 +954,7 @@ func TestPoisonPill_RetryPriorityBoostPreserved(t *testing.T) {
 	last := calls[len(calls)-1]
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		last.
 			to)
 
@@ -946,7 +978,8 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	job := &domain.Job{
@@ -959,14 +992,15 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 
 	// Attempt 1: first failure
 	run := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 1,
 		Metadata: map[string]string{},
 	}
 	exec.handleFailure(context.Background(), run, job, policy, endpointErr, nil)
 	calls := st.statusUpdates()
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		calls[0].to)
 
 	meta1, _ := calls[0].fields["metadata"].(map[string]string)
@@ -975,7 +1009,8 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 
 	// Attempt 2: second failure with metadata from attempt 1
 	run2 := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 2,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 2,
 		Metadata: map[string]string{
 			"_error_hash":       meta1["_error_hash"],
 			"_error_hash_count": meta1["_error_hash_count"],
@@ -985,7 +1020,7 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 	calls = st.statusUpdates()
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		calls[1].to)
 
 	meta2, _ := calls[1].fields["metadata"].(map[string]string)
@@ -994,7 +1029,8 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 
 	// Attempt 3: third failure -> should DLQ
 	run3 := &domain.JobRun{
-		ID: "run-1", JobID: "job-1", Attempt: 3,
+		ProjectID: testProjectID,
+		ID:        "run-1", JobID: "job-1", Attempt: 3,
 		Metadata: map[string]string{
 			"_error_hash":       meta2["_error_hash"],
 			"_error_hash_count": meta2["_error_hash_count"],
@@ -1004,7 +1040,7 @@ func TestPoisonPill_Integration_SameErrorDLQ(t *testing.T) {
 	calls = st.statusUpdates()
 	require.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 
 		calls[2].to,
 	)
@@ -1017,7 +1053,8 @@ func TestPoisonPill_Integration_VaryingEndpointBodiesCannotBypassThreshold(t *te
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	job := &domain.Job{
@@ -1030,16 +1067,17 @@ func TestPoisonPill_Integration_VaryingEndpointBodiesCannotBypassThreshold(t *te
 	for i := 1; i <= 3; i++ {
 		errBody := fmt.Sprintf("error variant %d", i)
 		run := &domain.JobRun{
-			ID: "run-1", JobID: "job-1", Attempt: i,
+			ProjectID: testProjectID,
+			ID:        "run-1", JobID: "job-1", Attempt: i,
 			Metadata: copyMap(meta),
 		}
 		exec.handleFailure(context.Background(), run, job, policy, &domain.EndpointError{StatusCode: 500, Body: errBody}, nil)
 
 		calls := st.statusUpdates()
 		last := calls[len(calls)-1]
-		wantStatus := domain.StatusQueued
+		wantStatus := domain.RunStateQueued
 		if i == 3 {
-			wantStatus = domain.StatusDeadLetter
+			wantStatus = domain.RunStateDeadLetter
 		}
 		require.Equal(t,
 			wantStatus,
@@ -1049,7 +1087,7 @@ func TestPoisonPill_Integration_VaryingEndpointBodiesCannotBypassThreshold(t *te
 		// Update meta for next iteration
 		meta, _ = last.fields["metadata"].(map[string]string)
 		require.Equal(t,
-			fmt.Sprintf("%d", i), meta["_error_hash_count"])
+			strconv.Itoa(i), meta["_error_hash_count"])
 	}
 }
 
@@ -1057,7 +1095,8 @@ func TestPoisonPill_Integration_ErrorThenRecoveryThenSameError(t *testing.T) {
 	t.Parallel()
 	st := &mockExecutorStore{}
 	exec := NewExecutor(ExecutorConfig{
-		Pool: NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10), Queue: &mockExecQueue{}, Store: st, PollInterval: time.Hour,
 	})
 
 	job := &domain.Job{
@@ -1068,7 +1107,7 @@ func TestPoisonPill_Integration_ErrorThenRecoveryThenSameError(t *testing.T) {
 
 	// Sequence: status 500 x2, status 503 x1, status 500 x2.
 	// Different endpoint statuses produce different poison hashes.
-	errors := []domain.EndpointError{
+	endpointErrors := []domain.EndpointError{
 		{StatusCode: 500, Body: "error A"},
 		{StatusCode: 500, Body: "error A changed"},
 		{StatusCode: 503, Body: "error B"},
@@ -1078,9 +1117,10 @@ func TestPoisonPill_Integration_ErrorThenRecoveryThenSameError(t *testing.T) {
 	expectedCounts := []string{"1", "2", "1", "1", "2"}
 
 	meta := map[string]string{}
-	for i, endpointErr := range errors {
+	for i, endpointErr := range endpointErrors {
 		run := &domain.JobRun{
-			ID: "run-1", JobID: "job-1", Attempt: i + 1,
+			ProjectID: testProjectID,
+			ID:        "run-1", JobID: "job-1", Attempt: i + 1,
 			Metadata: copyMap(meta),
 		}
 		exec.handleFailure(context.Background(), run, job, policy, &endpointErr, nil)
@@ -1089,7 +1129,7 @@ func TestPoisonPill_Integration_ErrorThenRecoveryThenSameError(t *testing.T) {
 		last := calls[len(calls)-1]
 		require.Equal(t,
 			domain.
-				StatusQueued,
+				RunStateQueued,
 			last.
 				to)
 

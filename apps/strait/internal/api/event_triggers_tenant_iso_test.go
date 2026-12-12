@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -9,11 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/store"
 )
 
 func waitingTrigger(projectID, envID string) *domain.EventTrigger {
@@ -114,13 +116,13 @@ func TestTenantIso_EventTrigger_Send_WorkflowStepRequiresWorkflowTrigger(t *test
 			trigger.WorkflowStepRunID = "wsr-1"
 			return trigger, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Fail(t,
 
 				"UpdateEventTriggerStatusFrom must not be called when caller only has jobs:trigger")
 			return nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			require.Fail(t,
 
 				"UpdateStepRunStatus must not be called when caller only has jobs:trigger")
@@ -136,8 +138,7 @@ func TestTenantIso_EventTrigger_Send_WorkflowStepRequiresWorkflowTrigger(t *test
 
 func TestTenantIso_EventTrigger_Send_WorkflowTriggerAllowsWorkflowStep(t *testing.T) {
 	t.Parallel()
-	var statusUpdated bool
-	var stepUpdated bool
+	var completedStep string
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: failIfUnscopedLookupUsed(t),
 		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, _, _ string) (*domain.EventTrigger, error) {
@@ -147,33 +148,15 @@ func TestTenantIso_EventTrigger_Send_WorkflowTriggerAllowsWorkflowStep(t *testin
 			trigger.WorkflowStepRunID = "wsr-1"
 			return trigger, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, status string, _ json.RawMessage, _ *time.Time, _ string) error {
-			statusUpdated = true
-			require.False(t, from != domain.
-				EventTriggerStatusWaiting ||
-				status !=
-					domain.
-						EventTriggerStatusReceived,
-			)
-
-			return nil
-		},
-		UpdateStepRunStatusFunc: func(_ context.Context, id string, status domain.StepRunStatus, _ map[string]any) error {
-			stepUpdated = true
-			require.False(t, id != "wsr-1" ||
-				status !=
-					domain.StepCompleted,
-			)
-
+		ReceiveEventAndCompleteStepFunc: func(_ context.Context, _ store.TenantScope, _ string, _ json.RawMessage, _ time.Time, stepRunID string) error {
+			completedStep = stepRunID
 			return nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	_, err := srv.handleSendEvent(eventTriggerAPIKeyCtx(domain.ScopeWorkflowsTrigger), &SendEventInput{EventKey: "user.signup"})
 	require.NoError(t, err)
-	require.False(t, !statusUpdated ||
-		!stepUpdated,
-	)
+	require.Equal(t, "wsr-1", completedStep)
 }
 
 func TestTenantIso_EventTrigger_Get_EmptyProjectCtx_Rejected(t *testing.T) {
@@ -283,13 +266,13 @@ func TestTenantIso_EventTrigger_Cancel_WorkflowStepRequiresWorkflowWrite(t *test
 			trigger.WorkflowStepRunID = "wsr-1"
 			return trigger, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			require.Fail(t,
 
 				"UpdateEventTriggerStatusFrom must not be called when caller only has jobs:write")
 			return nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			require.Fail(t,
 
 				"UpdateStepRunStatus must not be called when caller only has jobs:write")
@@ -316,7 +299,7 @@ func TestTenantIso_EventTrigger_Cancel_WorkflowWriteAllowsWorkflowStep(t *testin
 			trigger.WorkflowStepRunID = "wsr-1"
 			return trigger, nil
 		},
-		UpdateEventTriggerStatusFromFunc: func(_ context.Context, _ string, from string, status string, _ json.RawMessage, _ *time.Time, errMsg string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, status string, _ json.RawMessage, _ *time.Time, errMsg string) error {
 			statusUpdated = true
 			require.False(t, from != domain.
 				EventTriggerStatusWaiting ||
@@ -328,7 +311,7 @@ func TestTenantIso_EventTrigger_Cancel_WorkflowWriteAllowsWorkflowStep(t *testin
 
 			return nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, id string, status domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, status domain.StepRunStatus, _ map[string]any) error {
 			stepUpdated = true
 			require.False(t, id != "wsr-1" ||
 				status !=
@@ -357,7 +340,7 @@ func TestTenantIso_EventTrigger_Stream_RejectsCrossProject(t *testing.T) {
 
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("eventKey", "user.signup")
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/user.signup/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/user.signup/stream", nil)
 	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-aaa")
 	req = req.WithContext(ctx)
@@ -368,7 +351,7 @@ func TestTenantIso_EventTrigger_Stream_RejectsCrossProject(t *testing.T) {
 	)
 }
 
-func TestTenantIso_EventTrigger_SendByPrefix_DropsForeignEnv(t *testing.T) {
+func TestTenantIso_EventTrigger_SendByPrefix_DropsForeignEnv_TRIG066(t *testing.T) {
 	t.Parallel()
 	own := domain.EventTrigger{
 		ID: "evt-own", EventKey: "user.signup.a", ProjectID: "proj-aaa",
@@ -386,7 +369,7 @@ func TestTenantIso_EventTrigger_SendByPrefix_DropsForeignEnv(t *testing.T) {
 		ListEventTriggersByKeyPrefixFunc: func(_ context.Context, _, _ string) ([]domain.EventTrigger, error) {
 			return []domain.EventTrigger{own, foreignEnv}, nil
 		},
-		BatchReceiveEventTriggersFunc: func(_ context.Context, ids []string, _ json.RawMessage, _ time.Time, _ string) ([]string, error) {
+		BatchReceiveEventTriggersFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ json.RawMessage, _ time.Time, _ string) ([]string, error) {
 			capturedIDs = ids
 			return ids, nil
 		},
@@ -431,7 +414,7 @@ func TestTenantIso_EventTrigger_SendByPrefix_FiltersBySourcePermission(t *testin
 		ListEventTriggersByKeyPrefixFunc: func(_ context.Context, _, _ string) ([]domain.EventTrigger, error) {
 			return []domain.EventTrigger{jobTrigger, workflowTrigger}, nil
 		},
-		BatchReceiveEventTriggersFunc: func(_ context.Context, ids []string, _ json.RawMessage, _ time.Time, _ string) ([]string, error) {
+		BatchReceiveEventTriggersFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ json.RawMessage, _ time.Time, _ string) ([]string, error) {
 			capturedIDs = ids
 			return ids, nil
 		},
@@ -505,7 +488,7 @@ func TestEventTriggerHandlers_ProjectScopedResolution(t *testing.T) {
 		t.Parallel()
 		ms := newStore(t)
 		var receivedID string
-		ms.UpdateEventTriggerStatusFromFunc = func(_ context.Context, id, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		ms.UpdateEventTriggerStatusFromScopedFunc = func(_ context.Context, _ store.TenantScope, id, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			receivedID = id
 			return nil
 		}
@@ -519,7 +502,7 @@ func TestEventTriggerHandlers_ProjectScopedResolution(t *testing.T) {
 		t.Parallel()
 		ms := newStore(t)
 		var canceledID string
-		ms.UpdateEventTriggerStatusFromFunc = func(_ context.Context, id, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		ms.UpdateEventTriggerStatusFromScopedFunc = func(_ context.Context, _ store.TenantScope, id, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			canceledID = id
 			return nil
 		}
@@ -547,7 +530,7 @@ func TestEventTriggerHandlers_ProjectScopedResolution(t *testing.T) {
 
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("eventKey", sharedKey)
-		req := httptest.NewRequest(http.MethodGet, "/v1/events/"+sharedKey+"/stream", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/"+sharedKey+"/stream", nil)
 		ctx := context.WithValue(req.Context(), chi.RouteCtxKey, rctx)
 		ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-aaa")
 		reqCtx, reqCancel := context.WithTimeout(ctx, 2*time.Second)

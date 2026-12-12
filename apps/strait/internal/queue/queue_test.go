@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package queue
 
 import (
@@ -7,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // mockDBTX implements store.DBTX for unit testing queue operations.
@@ -50,6 +51,7 @@ var _ store.DBTX = (*mockDBTX)(nil)
 // mockTxDBTX wraps mockDBTX and adds TxBeginner support for statement timeout tests.
 type mockTxDBTX struct {
 	mockDBTX
+
 	beginFn func(ctx context.Context) (pgx.Tx, error)
 }
 
@@ -193,7 +195,7 @@ func TestNormalizePgQueWorkerQueueRefsSingle(t *testing.T) {
 func TestEnqueue_SetsDefaults(t *testing.T) {
 	t.Parallel()
 	db := &mockDBTX{
-		queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
+		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 			return &mockRow{
 				scanFn: func(dest ...any) error {
 					if tp, ok := dest[0].(*time.Time); ok {
@@ -221,7 +223,7 @@ func TestEnqueue_SetsDefaults(t *testing.T) {
 		run.TriggeredBy,
 	)
 	assert.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 
 		run.Status,
 	)
@@ -255,9 +257,8 @@ func TestEnqueue_NonIdempotentUsesFastInsert(t *testing.T) {
 	}
 
 	require.NoError(t, q.Enqueue(context.Background(), run))
-	require.NotContains(t, capturedSQL, "idempotency_check")
-	require.NotContains(t, capturedSQL, "WHERE NOT EXISTS")
-	require.Contains(t, capturedSQL, "VALUES")
+	require.NotContains(t, capturedSQL, "d.idempotency_key")
+	require.Contains(t, capturedSQL, "INSERT INTO runs")
 }
 
 func TestEnqueue_IdempotentUsesConflictCheck(t *testing.T) {
@@ -286,8 +287,8 @@ func TestEnqueue_IdempotentUsesConflictCheck(t *testing.T) {
 	}
 
 	require.NoError(t, q.Enqueue(context.Background(), run))
-	require.Contains(t, capturedSQL, "idempotency_check")
-	require.Contains(t, capturedSQL, "WHERE NOT EXISTS")
+	require.Contains(t, capturedSQL, "d.idempotency_key")
+	require.Contains(t, capturedSQL, "INSERT INTO runs")
 }
 
 func TestEnqueue_PreservesExistingValues(t *testing.T) {
@@ -330,12 +331,13 @@ func TestEnqueue_PreservesExistingValues(t *testing.T) {
 func TestEnqueue_DelayedStatus(t *testing.T) {
 	t.Parallel()
 	db := &mockDBTX{
-		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
+		queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 			return &mockRow{
 				scanFn: func(dest ...any) error {
 					if tp, ok := dest[0].(*time.Time); ok {
 						*tp = time.Now()
 					}
+					assignInsertedState(dest, args)
 					return nil
 				},
 			}
@@ -352,7 +354,7 @@ func TestEnqueue_DelayedStatus(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 	assert.Equal(t,
-		domain.StatusDelayed,
+		domain.RunStateScheduled,
 
 		run.Status,
 	)
@@ -383,7 +385,7 @@ func TestEnqueue_PastScheduleIsQueued(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 	assert.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 
 		run.Status,
 	)
@@ -411,6 +413,7 @@ func TestEnqueue_DBError(t *testing.T) {
 }
 
 func TestLoad_DefaultStatementTimeout(t *testing.T) {
+	t.Parallel()
 	// This is tested via config_test.go - just verify the option works
 	q := NewPostgresRunWriter(&mockDBTX{}, WithStatementTimeout(30*time.Second))
 	require.Equal(t,
@@ -418,15 +421,6 @@ func TestLoad_DefaultStatementTimeout(t *testing.T) {
 			Second,
 		q.statementTimeout,
 	)
-}
-
-func TestCopyFromColumnsIncludesMetadata(t *testing.T) {
-	t.Parallel()
-	require.True(t,
-		slices.Contains(copyFromColumns,
-
-			"metadata",
-		))
 }
 
 func TestEnqueue_TagsJSON_NonEmpty(t *testing.T) {
@@ -455,7 +449,7 @@ func TestEnqueue_TagsJSON_NonEmpty(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	tagsArg, ok := capturedArgs[23].([]byte)
+	tagsArg, ok := capturedArgs[runTagsArg].([]byte)
 	require.True(t,
 		ok)
 	assert.NotEqual(t, "{}",
@@ -489,7 +483,7 @@ func TestEnqueue_TagsJSON_Empty(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	tagsArg, ok := capturedArgs[23].([]byte)
+	tagsArg, ok := capturedArgs[runTagsArg].([]byte)
 	require.True(t,
 		ok)
 	assert.Equal(t,
@@ -522,7 +516,7 @@ func TestEnqueue_MetadataJSON_NonEmpty(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	metaArg, ok := capturedArgs[34].([]byte)
+	metaArg, ok := capturedArgs[runMetadataArg].([]byte)
 	require.True(t,
 		ok)
 	assert.NotEqual(t, "{}",
@@ -556,14 +550,14 @@ func TestEnqueue_MetadataJSON_Empty(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	metaArg, ok := capturedArgs[34].([]byte)
+	metaArg, ok := capturedArgs[runMetadataArg].([]byte)
 	require.True(t,
 		ok)
 	assert.Equal(t,
 		"{}", string(metaArg))
 }
 
-func TestEnqueue_DefaultExecutionMode_HTTP(t *testing.T) {
+func TestEnqueue_DefaultExecutionMode_TakenFromJob(t *testing.T) {
 	t.Parallel()
 	var capturedArgs []any
 	db := &mockDBTX{
@@ -588,14 +582,9 @@ func TestEnqueue_DefaultExecutionMode_HTTP(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	execMode, ok := capturedArgs[28].(string)
-	require.True(t,
-		ok)
-	assert.Equal(t,
-		string(domain.
-			ExecutionModeHTTP,
-		), execMode,
-	)
+	// A run that names no execution mode takes its job's in the statement, which is http for a
+	// job that never set one.
+	assert.Nil(t, capturedArgs[runExecutionModeArg])
 }
 
 func TestEnqueue_ExplicitExecutionMode_Preserved(t *testing.T) {
@@ -624,13 +613,13 @@ func TestEnqueue_ExplicitExecutionMode_Preserved(t *testing.T) {
 	require.NoError(t, q.Enqueue(context.
 		Background(), run))
 
-	execMode, ok := capturedArgs[28].(string)
+	execMode, ok := capturedArgs[runExecutionModeArg].(*string)
 	require.True(t,
 		ok)
 	assert.Equal(t,
 		string(domain.
 			ExecutionModeWorker,
-		), execMode,
+		), *execMode,
 	)
 }
 

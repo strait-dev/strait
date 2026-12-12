@@ -1,0 +1,432 @@
+# Glossary
+
+The words for things that exist in the code today. Use them in type, error, route, table, and
+doc names. A word joins this file in the same pull request as the code it names. Each entry
+gives the meaning, the words to avoid, and, where today's code uses another name, the name to
+look for. How the parts fit together is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Code words
+
+These describe code structure, not the product.
+
+**Module**:
+One package under `apps/strait/internal/<name>` that owns a piece of behavior behind an
+interface.
+_Avoid_: Service, component, layer
+
+**Interface**:
+Everything a caller must know to use a module: its exported Go interfaces and types, its typed
+errors, and the invariants, ordering, and limits the types do not say.
+_Avoid_: API (that is the REST surface), contract (alone)
+
+**Implementation**:
+What a module hides behind its interface. Callers never depend on it.
+_Avoid_: Internals (as a noun for the module's own code)
+
+**Depth**:
+How much behavior a module hides compared with the size of its interface. A deep module has a
+small interface over a lot of implementation.
+_Avoid_: Complexity, size
+
+**Seam**:
+A place where an interface lets one implementation be swapped for another without changing
+callers. A seam is real only when at least two adapters fill it; with one, it is hypothetical.
+_Avoid_: Hook, extension point
+
+**Adapter**:
+A type that fills a seam by satisfying its interface, such as a Postgres store or a test fake.
+_Avoid_: Driver, provider (for the type), plugin
+
+## Workspace
+
+**Organization**:
+The company that owns projects and members.
+_Avoid_: Account, tenant, team
+_In code today_: table `organizations`, whose `external_ref` is the id the sign-in system
+gives and the API takes. `projects.org_id` points at the row.
+
+**Project**:
+The space inside an organization that owns jobs, pipelines, runs, and keys.
+_Avoid_: Workspace, account, tenant
+_In code today_: `domain.Project`, table `projects`.
+
+**Environment**:
+A separate copy of a project's setup, such as development, staging, or production.
+_Avoid_: Stage, deployment
+_In code today_: `domain.Environment`, table `environments`.
+
+## Work
+
+**Worker**:
+A long-running customer process that connects to Strait and runs jobs.
+_Avoid_: Agent (for the process), runner, executor, Cloudflare Worker (that is a host for an
+HTTP endpoint), gateway (that is Strait's side)
+_In code today_: `domain.Worker`, connected over gRPC (`internal/api/grpc`). The Go package
+`internal/worker` and the `worker` mode are Strait's own executor, not a customer worker.
+
+**HTTP endpoint**:
+A customer URL that Strait calls to run a job. On
+serverless hosts such as Vercel or Cloudflare Workers, it is the SDK's serve handler.
+_Avoid_: Function, webhook (a webhook is Strait telling the customer about an event)
+_In code today_: `Job.EndpointURL`, execution mode `http`.
+
+**Schedule**:
+A repeating time rule that starts runs, such as every weekday at 9.
+_Avoid_: Cron (in product text), timer
+_In code today_: the `cron` fields on a job or workflow and its `schedules` row (the next time
+to look at it), fired by the schedule leader (`internal/scheduler/cron_leader.go`).
+
+**Job**:
+A named piece of customer code that Strait calls, through an HTTP endpoint or a connected
+worker. A job can run alone, on a schedule, or in a pipeline.
+_Avoid_: Task, function
+_In code today_: `domain.Job`, table `jobs`.
+
+**Pipeline**:
+A fixed graph of steps, built in the console or as config, that Strait runs in order, with
+branches, waits, and approvals.
+_Avoid_: Workflow (that is code-first), DAG, flow
+_In code today_: named workflow everywhere: package `internal/workflow`, `domain.Workflow`,
+tables `workflows` and `workflow_*`, routes under `/v1/workflows`. A "workflow" in today's code
+is a pipeline.
+
+**Step**:
+One node in a pipeline. Strait saves each step's result.
+_Avoid_: Using "step" for anything inside an agent run
+_In code today_: pipeline steps only (`domain.WorkflowStep`, `domain.WorkflowStepRun`).
+
+**Run**:
+One execution of a job or a pipeline, from start to finish.
+_Avoid_: Execution, job run, workflow run, agent run (as separate words)
+_In code today_: job runs (`domain.JobRun`, table `runs`) and pipeline runs
+(`domain.WorkflowRun`, table `workflow_runs`) are separate types with separate status sets.
+
+**Attempt**:
+One try at running a run or an action. A retry makes a new attempt.
+_Avoid_: Try, execution
+_In code today_: the `attempt` counter on a job run, with one `run_attempts` row per attempt.
+
+**Dead letter**:
+A run that failed every attempt, or ended for a cause retries cannot fix, kept aside for a
+person to review and replay. A workflow event that failed every retry is one too.
+_Avoid_: DLQ, poison message
+_In code today_: run status `dead_letter`, whose replay creates a new linked run; and the
+`workflow_dead_letters` table, whose replay tries the event again.
+
+**Undo**:
+The steps a pipeline runs to reverse steps that already finished, after a later step fails.
+_Avoid_: Compensation, saga, rollback
+_In code today_: named compensation (`domain.CompensationRun`, `internal/workflow`
+compensation files).
+
+**Approval**:
+A person's yes or no on one pipeline step that waits for it. The step stays open until an
+approver answers or the approval expires.
+_Avoid_: Review, sign-off
+_In code today_: `domain.WorkflowStepApproval`, table `workflow_step_approvals`, answered
+through `POST /v1/workflow-runs/{id}/steps/{ref}/approve`.
+
+**Approver**:
+A person allowed to answer an approval, named on the step.
+_Avoid_: Reviewer, signer
+_In code today_: the step's `approval_approvers` list; the actor comes from `X-Actor-Id`.
+
+**Audit event**:
+One entry in the Record: who did what to which thing, and when.
+_Avoid_: Log entry, history item
+_In code today_: `domain.AuditEvent`, a row of `record_entries`.
+
+**Record**:
+The tamper-evident history of one project: a single chain of audit events in which each entry
+covers the one before it.
+_Avoid_: Audit log, ledger
+_In code today_: `internal/record`, tables `record_entries`, `record_heads`, `record_checkpoints`
+and `record_legal_holds`.
+
+## States and ids
+
+**Public id**:
+An id as a client sees it: a short prefix naming the kind, an underscore, and a UUIDv7 in
+base32, such as `run_01h455vb4pex5vsknk084sn02q`.
+_Avoid_: Slug, external id
+_In code today_: `domain.EncodeID` and `domain.ParseID`; the REST API does not use them.
+
+**Run state**:
+Where a run is in its life: scheduled, queued, running, waiting, paused, completed, failed,
+timed_out, expired, canceled, or dead_letter.
+_Avoid_: Status values outside this list, such as delayed, dequeued, or crashed
+_In code today_: `domain.RunStateName`; see [run lifecycle](apps/strait/docs/architecture/run-lifecycle.md).
+
+**Failure reason**:
+Why a run ended failed or dead_letter, or a step ended failed: job_error, system_error, crash,
+non_retryable, unreachable, or code_changed.
+_Avoid_: Extra states for kinds of failure, error class
+_In code today_: `domain.FailureReason`, on `failed` and `dead_letter` job runs.
+
+**Run kind**:
+What a run executes: job, workflow, pipeline, agent, or external (an agent that runs outside
+Strait).
+_Avoid_: Run type
+_In code today_: `domain.RunKind`.
+
+**Step state**:
+Where a workflow step is in its life: running, waiting, completed, or failed.
+_Avoid_: Run states for steps
+_In code today_: `domain.StepState`; pipeline steps use `domain.StepRunStatus`.
+
+**Action state**:
+Where one proposed tool call is in its life: proposed, held, approved, rejected, blocked,
+running, done, or failed.
+_Avoid_: Run states for actions
+_In code today_: `domain.ActionState`.
+
+**Draft mode**:
+A way of handling actions in which each one is held and shown as what would have happened, and
+none runs.
+_Avoid_: Dry run, sandbox
+_In code today_: `domain.ActionModeDraft`.
+
+**Risk tier**:
+How risky a tool is: read, write, or critical. A tool nobody has classified is unclassified,
+which is not the same as read.
+_Avoid_: Risk level, sensitivity
+_In code today_: `domain.RiskTier`.
+
+**Sealed value**:
+A secret wrapped so that printing, logging, or encoding it shows `[sealed]`.
+_Avoid_: Masked value, redacted string
+_In code today_: `domain.SealedValue`.
+
+## Engine
+
+**Mode**:
+Which part of the one Strait binary a process runs, picked with `--mode` or `MODE`.
+_Avoid_: Service (for the same binary), edition
+_In code today_: `api` (REST API and the gRPC worker plane), `worker` (executor, scheduler
+loops, notification and log drain workers), and `all` (both). See
+[architecture overview](apps/strait/docs/architecture/overview.md#modes).
+
+**Gateway**:
+The Strait process whose gRPC server holds connected workers' streams and sends them runs.
+_Avoid_: Worker (that is the customer's process), broker
+_In code today_: an `all` process with `GRPC_ENABLED=true`. The registry of streams is in
+process memory, so only the executor in the same process dispatches worker-mode runs to them
+(`internal/api/grpc`).
+
+**Ready event**:
+The PgQue event that makes a queued run claimable. A run that is queued without one, or
+whose marker is older than 20 seconds with no claim (its event was lost), waits until the
+ready-run reconciler sends it again. The reconciler runs every 10 seconds, so a lost event
+is repaired well inside the shortest default start deadline (job timeout plus 60 seconds).
+_Avoid_: Queue message, job message
+_In code today_: sent by `internal/queue` (`pgque_ready.go`) with a marker row in
+`strait_pgque_ready_events`; the reconciler is `internal/scheduler/ready_run_reconciler.go`.
+
+**Run intake**:
+The one path that turns a job and a list of run specs into stored runs: it claims their
+idempotency keys, inserts the runs with their events and timers, and sends their ready events,
+together or not at all, in a number of statements that does not grow with the list.
+_Avoid_: Bulk insert, enqueue pipeline, ingestion
+_In code today_: `runs.Triggerer.CreateBatch` over `queue.PgQueQueue.CreateRunsInTx`, with the SQL in
+`internal/store/run_intake.go`. A single trigger uses the same insert with one run.
+
+**Parked run**:
+A queued run whose job had no room for it: over a concurrency limit, or paused or disabled.
+It has no ready event until something makes room.
+_Avoid_: Blocked run, delayed run, waiting run (`waiting` is a run state)
+_In code today_: a `run_parked` row; the run's state stays `queued`.
+
+**Drain**:
+What a process does on SIGTERM: it stops taking new work and waits for work in flight,
+up to a timeout, before it exits.
+_Avoid_: Graceful kill, shutdown (for the waiting part)
+_In code today_: `WORKER_DRAIN_TIMEOUT` and the executor drain in `internal/worker`.
+
+**Timer**:
+A stored due time after which the engine wakes a run: a scheduled run's `scheduled_at`, or a
+failed attempt's retry. Timers are rows, not in-memory state, so they survive restarts.
+_Avoid_: Cron (that is a schedule), sleep (for the stored row)
+_In code today_: scheduled runs and due retries are released by the delayed poller
+(`scheduler.DelayedPoller`, every worker runs one) against the database's `NOW()`; a retry is
+`runs.next_retry_at`, which the failing engine process stamps from its own clock. Waits and
+timeouts (sleep, event wait, approval, run timeout, pipeline timeout) are rows of the `timers`
+table, fired by one leader (`workflow.TimerDriver`).
+
+**Claim lease**:
+How long a claimed run may go without a heartbeat before another engine process takes it
+over.
+_Avoid_: Lock, timeout (that is the call's limit)
+_In code today_: `STALE_THRESHOLD`, which a claim stores as `run_attempts.lease_duration`; the
+reaper requeues a `running` run whose open attempt has a heartbeat (stamped with the database's
+`NOW()`) older than the threshold or than that duration.
+
+## Secrets
+
+**Envelope**:
+A secret encrypted with its own data key, kept together with that key in wrapped form. Making
+one is sealing; a column that holds one ends in `_sealed`.
+_Avoid_: Sealed value (that is the printing wrapper), encrypted blob, ciphertext (one part
+of an envelope)
+_In code today_: `projects.Sealed`, in `secrets.value_sealed` and `connections.tokens_sealed`.
+
+**Connection**:
+An account at an outside provider that one environment may act as, with its sealed tokens.
+_Avoid_: Integration, credential
+_In code today_: `domain.Connection`, table `connections`.
+
+**Data key**:
+The key that encrypts exactly one value.
+_Avoid_: Session key, secret key
+
+**Key provider**:
+The seam to the key store that wraps and unwraps data keys: AWS KMS or a local key derived
+from the application key.
+_Avoid_: Vault, key manager
+_In code today_: `crypto.KeyProvider`.
+
+**Scope** (of an envelope):
+The project and environment an envelope belongs to. Only that scope opens it.
+_Avoid_: Context
+_In code today_: `crypto.KeyScope`, `projects.Scope`. API key scopes are a different thing.
+
+## Testing
+
+**Crash harness**:
+The test rig that runs real Strait processes against real Postgres and Redis, kills them
+while runs are in flight, and checks from the database that no run was lost or repeated.
+_Avoid_: Chaos test (for this rig), fuzzer
+_In code today_: `internal/crash`, built and run with `-tags crash`. See its `README.md`.
+
+**Kill point**:
+A named place on the run path where a crash build may kill its own process with SIGKILL,
+so the crash harness can stop a process at an exact step instead of a random moment.
+_Avoid_: Failpoint, breakpoint
+_In code today_: `crashpoint.Hit(name)` in `internal/crashpoint`, a no-op without
+`-tags crash`, armed through `STRAIT_CRASHPOINTS`.
+
+**Call tap**:
+A server the crash harness puts in front of its fake endpoint that only watches: it records
+when each call starts and ends, so a test can kill or pause a process in the middle of a call.
+A gate does the same and can also hold or fail calls.
+_Avoid_: Interceptor, sniffer, proxy
+_In code today_: `crash.CallTap`, from `Stack.NewCallTap()`.
+
+**Postgres failover**:
+The loss of the Postgres primary and the switch to a replica: every connection drops, the
+database is unreachable for a short outage, then it answers again with every committed
+transaction kept.
+_Avoid_: Database restart, DB blip (as names for the event; a restart is how the chaos
+scenario causes it)
+_In code today_: simulated three ways. The crash harness drops and refuses connections for the
+outage with `crash.PostgresProxy.Failover` (a TCP proxy between the engine processes and
+Postgres) or `Stack.DatabaseOutage` (`ALLOW_CONNECTIONS false` plus a backend kill). The
+load test chaos scenario `database_failover` (`internal/loadtest`) SIGKILLs the only Postgres
+container and starts it again, so the database recovers from its log with no replica.
+
+**Gate**:
+A crash harness stand-in between a job and the fake HTTP endpoint that records each call as
+it arrives and can hold or fail calls, so a test can kill or stall the process that made a
+call while the call is in flight. Calls it lets through reach the endpoint, so the endpoint's
+ledger still decides effects.
+_Avoid_: Mock endpoint, proxy
+_In code today_: `crash.Gate` in `internal/crash/gate.go`.
+
+**Fake worker**:
+A crash harness stand-in for a customer worker that connects to a gateway over gRPC, records
+each run it is given, and can hold, answer, drop its connection, or die.
+_Avoid_: Mock worker, worker process (for this rig)
+_In code today_: `crash.WorkerClient` in `internal/crash/grpcworker.go`.
+
+**Clock binary**:
+A crash build of the Strait binary whose wall clock a test can skew or step while the
+database and the other processes keep the real one.
+_Avoid_: Fake clock (that replaces time inside one test process)
+_In code today_: `crash.ClockBinary`, built with `go build -overlay` over `time.Now`; the
+offset comes from the file named by `STRAIT_CRASH_CLOCK_FILE` (`crash.Clock`).
+
+**Stack**:
+The set of engine processes plus the Postgres, Redis, and fake customer endpoint
+a crash test runs against. The chaos suite's container version is built by
+`make loadtest-chaos-stack-up`.
+_Avoid_: Cluster, environment (that is a product word)
+_In code today_: `crash.Stack`, from `crash.Start`.
+
+**Engine process**:
+One Strait process in `api`, `worker`, or `all` mode, as opposed to a customer worker. Tests
+kill, pause, and restart engine processes by name.
+_Avoid_: Worker (for the process), node, instance
+_In code today_: `crash.Process`, started from the one `strait` binary.
+
+**Ledger**:
+The record a fake of the customer's side keeps of every call or task it receives, in the test
+process so killing an engine process never touches it. The invariant check reads it to decide
+what was lost or repeated.
+_Avoid_: Log, audit trail (that is the audit event)
+_In code today_: `Endpoint.Calls()`, the fake worker's tasks, and the load test server's
+dispatch ledger (`TestServer.DispatchCount`), which counts every delivery of a run.
+
+**Effect**:
+The one result a key may have at the customer endpoint: the first successful call for the key
+(every successful call when the endpoint does not deduplicate). A second effect for one key
+means the run was repeated.
+_Avoid_: Side effect (alone), delivery (that counts calls, not effects)
+_In code today_: `crash.Endpoint.Effects()`; the `RepeatedEffects` and
+`CompletedWithoutEffect` fields of the crash `Report`.
+
+**Wake**:
+The moment a stored timer makes its run claimable: a scheduled run's first move from
+`scheduled` to `queued`. Lateness is the wake time minus the due time, both on the database clock.
+_Avoid_: Fire (alone), trigger (that starts a run)
+_In code today_: `crash.TimerWake`, read by `Stack.TimerWakes`.
+
+**Stall**:
+An engine process that is alive but makes no progress, such as one paused with SIGSTOP, so its
+heartbeats stop and its claim lease can run out while its connections stay open. After it
+resumes, its late writes must change nothing.
+_Avoid_: Hang, freeze, crash (a crash is a dead process)
+_In code today_: `Process.Pause` and `Process.Resume`, used by the stalled worker and stalled
+engine process tests.
+
+**Bar**:
+A measured pass bound for a scenario, such as timer wake p99 under 2 s or takeover within the
+failover bound. A test asserts the bar; a miss is recorded as a finding and gated, not hidden.
+_Avoid_: SLO (that is a promise to a customer), threshold (that is a setting)
+_In code today_: `checkBar`, `failoverBound`, and `recoveryBound` in `internal/crash`, and the
+constants of `test/loadtest` whose names end in Bar.
+
+**Throughput ceiling**:
+The highest trigger rate one deployment sustains: every run triggered in a step starts, start
+p99 stays under its bar, and errors stay under 1%. It is recorded per vCPU, so runs on
+different machines compare.
+_Avoid_: Max load, capacity (that is a planning figure), highest load
+_In code today_: LOAD-001, `TestP0ThroughputCeiling` in `test/loadtest`, reported as
+`ceiling_runs_per_sec`.
+
+## Usage
+
+**Usage meter**:
+A counter Strait records for a project per UTC day: runs, turns, actions, compute cost, token
+cost, or reported cost (what runs said they spent themselves, which is never priced). Cost
+meters hold integer microusd. Strait does not price them; it exposes the meters through the
+API for your own reporting.
+_Avoid_: Billing, quota (limits are per-project config)
+_In code today_: `usage.Meter` and the `usage_daily` table.
+
+**Usage limit**:
+A per-project cap read from config at start: a meter amount per UTC day or month, or a count
+of a resource a project may hold. A project with no limit, and no instance default, has none.
+_Avoid_: Quota, plan limit, entitlement
+_In code today_: `usage.Limits`, set with `USAGE_LIMITS`; refused calls return `usage.ErrOverLimit`.
+
+**Cost budget**:
+A cap in microusd that a caller of the API sets on what an organization, a project, or a job
+spends per run, per day, or per month, with what happens once it is used up: `block`, `hold`,
+or `warn`. It differs from a usage limit, which comes from config.
+_Avoid_: Quota, spend limit
+_In code today_: `domain.CostBudget`, the `cost_budgets` table, and `usage.Budgets`.
+
+**Budget hold**:
+A run that a `hold` budget moved to `paused` until a person approves it or the budget has room
+again.
+_Avoid_: Suspension (that is a project state), approval (that is a workflow step)
+_In code today_: `domain.CostHold` and the `cost_holds` table.

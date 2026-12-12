@@ -3,13 +3,16 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"strait/internal/access"
 	"strait/internal/domain"
+	"strait/internal/projects"
 	"strait/internal/store"
+	"strait/internal/usage"
 )
 
 type CreateEnvironmentRequest struct {
@@ -25,19 +28,24 @@ type UpdateEnvironmentRequest struct {
 	Slug      *string            `json:"slug,omitempty"`
 	ParentID  *string            `json:"parent_id,omitempty"`
 	Variables *map[string]string `json:"variables,omitempty"`
+	// KMSKeyARN is the key that wraps this environment's data keys. Only the
+	// internal secret may set it: it names a key the server can use.
+	KMSKeyARN *string `json:"kms_key_arn,omitempty"`
 }
 
 type EnvironmentResponse struct {
-	ID                   string    `json:"id"`
-	ProjectID            string    `json:"project_id"`
-	Name                 string    `json:"name"`
-	Slug                 string    `json:"slug"`
-	ParentID             string    `json:"parent_id,omitempty"`
-	IsStandard           bool      `json:"is_standard"`
-	VariableKeys         []string  `json:"variable_keys,omitempty"`
-	ResolvedVariableKeys []string  `json:"resolved_variable_keys,omitempty"`
-	CreatedAt            time.Time `json:"created_at"`
-	UpdatedAt            time.Time `json:"updated_at"`
+	ID                   string     `json:"id"`
+	ProjectID            string     `json:"project_id"`
+	Name                 string     `json:"name"`
+	Slug                 string     `json:"slug"`
+	ParentID             string     `json:"parent_id,omitempty"`
+	IsStandard           bool       `json:"is_standard"`
+	VariableKeys         []string   `json:"variable_keys,omitempty"`
+	ResolvedVariableKeys []string   `json:"resolved_variable_keys,omitempty"`
+	ArchivedAt           *time.Time `json:"archived_at,omitempty"`
+	KMSKeyARN            string     `json:"kms_key_arn,omitempty"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
 }
 
 // CreateEnvironmentInput is the typed input for creating an environment.
@@ -53,26 +61,21 @@ type CreateEnvironmentOutput struct {
 func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvironmentInput) (*CreateEnvironmentOutput, error) {
 	req := input.Body
 
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
-	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error403Forbidden("project_id does not match authenticated project")
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
 	}
 	if environmentIDFromContext(ctx) != "" {
 		return nil, huma.Error403Forbidden("environment-scoped credentials cannot create environments")
 	}
 
-	orgID, maxEnvironments, displayName, err := s.resolveEnvironmentCreateLimit(ctx, req.ProjectID)
-	if err != nil {
-		return nil, err
-	}
 	if err := s.validateEnvironmentParent(ctx, req.ProjectID, "", req.ParentID); err != nil {
 		return nil, err
 	}
 	if len(req.Variables) > 0 {
 		if err := s.requireEnvironmentVariableWrite(ctx); err != nil {
+			return nil, err
+		}
+		if err := s.validateEnvironmentEndpointOverride(ctx, req.Variables); err != nil {
 			return nil, err
 		}
 	}
@@ -85,29 +88,22 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvir
 		Variables: req.Variables,
 	}
 
-	var createErr error
-	if creator, ok := s.store.(environmentOrgLimitCreator); ok {
-		createErr = creator.CreateEnvironmentWithOrgLimit(ctx, env, orgID, maxEnvironments)
-	} else {
-		if err := s.checkEnvironmentLimit(ctx, req.ProjectID); err != nil {
-			return nil, err
-		}
-		createErr = s.store.CreateEnvironment(ctx, env)
+	scope, err := requestProjectScope(req.ProjectID)
+	if err != nil {
+		return nil, err
 	}
-	if createErr != nil {
-		if errors.Is(createErr, store.ErrEnvironmentLimitExceeded) {
-			return nil, huma.Error400BadRequest(
-				fmt.Sprintf("Your %s plan allows %d environments. Upgrade at /settings/billing", displayName, maxEnvironments),
-			)
-		}
-		return nil, huma.Error500InternalServerError("failed to create environment")
+	if err := s.admitCreate(ctx, req.ProjectID, usage.LimitEnvironments); err != nil {
+		return nil, err
+	}
+	if err := s.projectService().CreateEnvironment(ctx, scope, env); err != nil {
+		return nil, environmentAPIError(err, "create")
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentCreated, "environment", env.ID, map[string]any{
-		"name":          env.Name,
-		"slug":          env.Slug,
+	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentCreated, fieldEnvironment, env.ID, map[string]any{
+		fieldName:       env.Name,
+		fieldSlug:       env.Slug,
 		"parent_id":     env.ParentID,
-		"variable_keys": tagKeys(env.Variables),
+		"variable_keys": env.VariableKeys,
 	})
 
 	return &CreateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
@@ -124,31 +120,21 @@ type GetEnvironmentOutput struct {
 }
 
 func (s *Server) handleGetEnvironment(ctx context.Context, input *GetEnvironmentInput) (*GetEnvironmentOutput, error) {
-	projectID := projectIDFromContext(ctx)
-	env, err := s.store.GetEnvironment(ctx, input.EnvID, projectID)
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get environment")
+		return nil, err
 	}
-
-	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-	if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-
-	resolvedVariables, err := s.store.GetResolvedEnvironmentVariables(ctx, projectID, input.EnvID)
+	env, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID)
 	if err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to resolve environment variables")
+		return nil, err
 	}
 
-	return &GetEnvironmentOutput{Body: environmentResponse(env, resolvedVariables)}, nil
+	names, err := s.projectService().VariableNames(ctx, scope, input.EnvID)
+	if err != nil {
+		return nil, environmentAPIError(err, "resolve variables of")
+	}
+
+	return &GetEnvironmentOutput{Body: environmentResponse(env, names)}, nil
 }
 
 // ListEnvironmentsInput is the typed input for listing environments.
@@ -163,22 +149,26 @@ type ListEnvironmentsOutput struct {
 }
 
 func (s *Server) handleListEnvironments(ctx context.Context, input *ListEnvironmentsInput) (*ListEnvironmentsOutput, error) {
-	projectID := projectIDFromContext(ctx)
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	envs, err := s.store.ListEnvironments(ctx, projectID, limit+1, cursor)
+	envs, err := s.environmentStore().ListEnvironments(ctx, scope, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list environments")
+		return nil, internalError("failed to list environments", err)
 	}
 	if environmentID := environmentIDFromContext(ctx); environmentID != "" {
 		filtered := envs[:0]
-		for _, env := range envs {
+		for i := range envs {
+			env := &envs[i]
 			if env.ID == environmentID {
-				filtered = append(filtered, env)
+				filtered = append(filtered, *env)
 			}
 		}
 		envs = filtered
@@ -190,7 +180,7 @@ func (s *Server) handleListEnvironments(ctx context.Context, input *ListEnvironm
 	}
 
 	return &ListEnvironmentsOutput{Body: paginatedResult(responses, limit, func(e EnvironmentResponse) string {
-		return e.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(e.CreatedAt, e.ID)
 	})}, nil
 }
 
@@ -206,23 +196,36 @@ type UpdateEnvironmentOutput struct {
 }
 
 func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvironmentInput) (*UpdateEnvironmentOutput, error) {
-	projectID := projectIDFromContext(ctx)
-	env, err := s.store.GetEnvironment(ctx, input.EnvID, projectID)
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get environment")
+		return nil, err
 	}
-
-	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-	if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
+	env, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID)
+	if err != nil {
+		return nil, err
 	}
 
 	req := input.Body
+	if err := s.applyEnvironmentUpdate(ctx, env, &req); err != nil {
+		return nil, err
+	}
+
+	if err := s.projectService().UpdateEnvironment(ctx, scope, env); err != nil {
+		return nil, environmentAPIError(err, "update")
+	}
+
+	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentUpdated, fieldEnvironment, env.ID, map[string]any{
+		fieldName:          env.Name,
+		fieldChangedFields: changedEnvironmentFields(&req),
+		"variable_keys":    env.VariableKeys,
+	})
+
+	return &UpdateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+}
+
+// applyEnvironmentUpdate puts the given fields on env, refusing the ones the
+// caller may not write.
+func (s *Server) applyEnvironmentUpdate(ctx context.Context, env *domain.Environment, req *UpdateEnvironmentRequest) error {
 	if req.Name != nil {
 		env.Name = *req.Name
 	}
@@ -231,44 +234,73 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 	}
 	if req.ParentID != nil {
 		if err := s.validateEnvironmentParent(ctx, env.ProjectID, env.ID, *req.ParentID); err != nil {
-			return nil, err
+			return err
 		}
 		env.ParentID = *req.ParentID
 	}
 	if req.Variables != nil {
-		if err := s.requireEnvironmentVariableWrite(ctx); err != nil {
-			return nil, err
+		if err := s.applyEnvironmentVariables(ctx, env, *req.Variables); err != nil {
+			return err
 		}
-		env.Variables = *req.Variables
 	}
-
-	if err := s.store.UpdateEnvironment(ctx, env); err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
+	if req.KMSKeyARN != nil {
+		if !isInternalCaller(ctx) {
+			return huma.Error403Forbidden("kms_key_arn requires the internal secret")
 		}
-		return nil, huma.Error500InternalServerError("failed to update environment")
+		env.KMSKeyARN = *req.KMSKeyARN
 	}
+	return nil
+}
 
-	changedFields := []string{}
+func (s *Server) applyEnvironmentVariables(ctx context.Context, env *domain.Environment, variables map[string]string) error {
+	if err := s.requireEnvironmentVariableWrite(ctx); err != nil {
+		return err
+	}
+	if err := s.validateEnvironmentEndpointOverride(ctx, variables); err != nil {
+		return err
+	}
+	env.Variables = variables
+	if env.Variables == nil {
+		env.Variables = map[string]string{}
+	}
+	return nil
+}
+
+func changedEnvironmentFields(req *UpdateEnvironmentRequest) []string {
+	changed := []string{}
 	if req.Name != nil {
-		changedFields = append(changedFields, "name")
+		changed = append(changed, fieldName)
 	}
 	if req.Slug != nil {
-		changedFields = append(changedFields, "slug")
+		changed = append(changed, fieldSlug)
 	}
 	if req.ParentID != nil {
-		changedFields = append(changedFields, "parent_id")
+		changed = append(changed, "parent_id")
 	}
 	if req.Variables != nil {
-		changedFields = append(changedFields, "variables")
+		changed = append(changed, "variables")
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentUpdated, "environment", env.ID, map[string]any{
-		"name":           env.Name,
-		"changed_fields": changedFields,
-		"variable_keys":  tagKeys(env.Variables),
-	})
+	return changed
+}
 
-	return &UpdateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+// validateEnvironmentEndpointOverride applies the job endpoint SSRF rules to the
+// ENDPOINT_URL variable, which dispatch uses in place of a job's own endpoint.
+// The executor re-validates the value at dispatch; refusing it at write time
+// keeps a private or malformed URL from being stored at all.
+func (s *Server) validateEnvironmentEndpointOverride(ctx context.Context, vars map[string]string) error {
+	for name, value := range vars {
+		if value == maskedVariableValue {
+			return huma.Error400BadRequest("variable " + name + " holds the response mask, not a value")
+		}
+	}
+	raw := vars[endpointOverrideVariable]
+	if raw == "" {
+		return nil
+	}
+	if err := s.validateEndpointURL(ctx, raw); err != nil {
+		return huma.Error400BadRequest("invalid ENDPOINT_URL variable: " + err.Error())
+	}
+	return nil
 }
 
 func (s *Server) requireEnvironmentVariableWrite(ctx context.Context) error {
@@ -281,34 +313,14 @@ func (s *Server) requireEnvironmentVariableWrite(ctx context.Context) error {
 		return huma.Error403Forbidden("environment variables require project context")
 	}
 
-	scopes := scopesFromContext(ctx)
-	switch actorTypeFromContext(ctx) {
-	case "api_key":
-		if !domain.HasScopeStrict(scopes, domain.ScopeSecretsWrite) {
-			return huma.Error403Forbidden("environment variables require secrets:write")
-		}
+	err := s.authorizeContext(ctx, requestPermissions{s: s, fresh: true}, domain.ScopeSecretsWrite, access.Resource{})
+	switch {
+	case err == nil:
 		return nil
-	case "user":
-		actorID := actorFromContext(ctx)
-		if actorID == "" {
-			return huma.Error403Forbidden("environment variables require actor context")
-		}
-		if ctx.Value(ctxOIDCScopeClaimPresentKey) == true && len(scopes) == 0 {
-			return huma.Error403Forbidden("environment variables require secrets:write")
-		}
-		if len(scopes) > 0 && !domain.HasScopeStrict(scopes, domain.ScopeSecretsWrite) {
-			return huma.Error403Forbidden("environment variables require secrets:write")
-		}
-		perms, err := s.store.GetUserPermissions(ctx, projectID, actorID)
-		if err != nil {
-			return huma.Error500InternalServerError("failed to load permissions")
-		}
-		if !domain.HasScopeStrict(perms, domain.ScopeSecretsWrite) {
-			return huma.Error403Forbidden("environment variables require secrets:write")
-		}
-		return nil
+	case errors.Is(err, access.ErrUnavailable):
+		return internalError("failed to load permissions", err)
 	default:
-		return huma.Error403Forbidden("environment variables require authenticated actor")
+		return huma.Error403Forbidden("environment variables require secrets:write")
 	}
 }
 
@@ -318,38 +330,25 @@ type DeleteEnvironmentInput struct {
 }
 
 func (s *Server) handleDeleteEnvironment(ctx context.Context, input *DeleteEnvironmentInput) (*struct{}, error) {
-	projectID := projectIDFromContext(ctx)
-	env, err := s.store.GetEnvironment(ctx, input.EnvID, projectID)
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get environment")
+		return nil, err
+	}
+	env, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID)
+	if err != nil {
+		return nil, err
 	}
 
-	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-	if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
+	if err := s.projectService().DeleteEnvironment(ctx, scope, input.EnvID); err != nil {
+		return nil, environmentAPIError(err, "delete")
 	}
 
-	if err := s.store.DeleteEnvironment(ctx, input.EnvID, projectID); err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		if errors.Is(err, store.ErrStandardEnvironment) {
-			return nil, huma.Error403Forbidden("cannot delete standard environment")
-		}
-		return nil, huma.Error500InternalServerError("failed to delete environment")
-	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentDeleted, "environment", input.EnvID, map[string]any{
-		"name": env.Name,
-		"slug": env.Slug,
+	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentDeleted, fieldEnvironment, input.EnvID, map[string]any{
+		fieldName: env.Name,
+		fieldSlug: env.Slug,
 	})
 
-	return nil, nil
+	return noBody[struct{}]()
 }
 
 // GetResolvedVariablesInput is the typed input for getting resolved variables.
@@ -363,32 +362,29 @@ type GetResolvedVariablesOutput struct {
 }
 
 func (s *Server) handleGetResolvedVariables(ctx context.Context, input *GetResolvedVariablesInput) (*GetResolvedVariablesOutput, error) {
-	projectID := projectIDFromContext(ctx)
-	env, err := s.store.GetEnvironment(ctx, input.EnvID, projectID)
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get environment")
+		return nil, err
+	}
+	if _, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID); err != nil {
+		return nil, err
 	}
 
-	if err := requireProjectMatch(ctx, env.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-	if err := requireEnvironmentMatch(ctx, env.ID); err != nil {
-		return nil, huma.Error404NotFound("environment not found")
-	}
-
-	resolvedVariables, err := s.store.GetResolvedEnvironmentVariables(ctx, projectID, input.EnvID)
+	names, err := s.projectService().VariableNames(ctx, scope, input.EnvID)
 	if err != nil {
-		if errors.Is(err, store.ErrEnvironmentNotFound) {
-			return nil, huma.Error404NotFound("environment not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to resolve environment variables")
+		return nil, environmentAPIError(err, "resolve variables of")
+	}
+	masked := make(map[string]string, len(names))
+	for _, name := range names {
+		masked[name] = maskedVariableValue
 	}
 
-	return &GetResolvedVariablesOutput{Body: map[string]map[string]string{"variables": resolvedVariables}}, nil
+	return &GetResolvedVariablesOutput{Body: map[string]map[string]string{"variables": masked}}, nil
 }
+
+// maskedVariableValue stands in for every variable value in a response. A
+// write of it is refused, so a client cannot store the mask over a value.
+const maskedVariableValue = "[redacted]"
 
 func (s *Server) validateEnvironmentParent(ctx context.Context, projectID, envID, parentID string) error {
 	if parentID == "" {
@@ -400,12 +396,16 @@ func (s *Server) validateEnvironmentParent(ctx context.Context, projectID, envID
 	if callerEnvID := environmentIDFromContext(ctx); callerEnvID != "" && parentID != callerEnvID {
 		return huma.Error404NotFound("parent environment not found")
 	}
-	parent, err := s.store.GetEnvironment(ctx, parentID, projectID)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return err
+	}
+	parent, err := s.environmentStore().GetEnvironment(ctx, scope, parentID)
 	if err != nil {
 		if errors.Is(err, store.ErrEnvironmentNotFound) {
 			return huma.Error404NotFound("parent environment not found")
 		}
-		return huma.Error500InternalServerError("failed to get parent environment")
+		return internalError("failed to get parent environment", err)
 	}
 	if parent.ProjectID != projectID {
 		return huma.Error404NotFound("parent environment not found")
@@ -416,7 +416,7 @@ func (s *Server) validateEnvironmentParent(ctx context.Context, projectID, envID
 	return nil
 }
 
-func environmentResponse(env *domain.Environment, resolvedVariables map[string]string) EnvironmentResponse {
+func environmentResponse(env *domain.Environment, resolvedNames []string) EnvironmentResponse {
 	if env == nil {
 		return EnvironmentResponse{}
 	}
@@ -427,9 +427,77 @@ func environmentResponse(env *domain.Environment, resolvedVariables map[string]s
 		Slug:                 env.Slug,
 		ParentID:             env.ParentID,
 		IsStandard:           env.IsStandard,
-		VariableKeys:         tagKeys(env.Variables),
-		ResolvedVariableKeys: tagKeys(resolvedVariables),
+		VariableKeys:         env.VariableKeys,
+		ResolvedVariableKeys: resolvedNames,
+		ArchivedAt:           env.ArchivedAt,
+		KMSKeyARN:            env.KMSKeyARN,
 		CreatedAt:            env.CreatedAt,
 		UpdatedAt:            env.UpdatedAt,
 	}
+}
+
+// ArchiveEnvironmentInput names the environment to archive or restore.
+type ArchiveEnvironmentInput struct {
+	EnvID string `path:"envID"`
+}
+
+// ArchiveEnvironmentOutput is the environment after the change.
+type ArchiveEnvironmentOutput struct {
+	Body EnvironmentResponse
+}
+
+func (s *Server) handleArchiveEnvironment(ctx context.Context, input *ArchiveEnvironmentInput) (*ArchiveEnvironmentOutput, error) {
+	return s.setEnvironmentArchived(ctx, input.EnvID, s.projectService().ArchiveEnvironment, domain.AuditActionEnvironmentArchived)
+}
+
+func (s *Server) handleUnarchiveEnvironment(ctx context.Context, input *ArchiveEnvironmentInput) (*ArchiveEnvironmentOutput, error) {
+	return s.setEnvironmentArchived(ctx, input.EnvID, s.projectService().UnarchiveEnvironment, domain.AuditActionEnvironmentUnarchived)
+}
+
+func (s *Server) setEnvironmentArchived(
+	ctx context.Context,
+	id string,
+	change func(context.Context, store.TenantScope, string) (*domain.Environment, error),
+	action string,
+) (*ArchiveEnvironmentOutput, error) {
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireEnvironmentMatch(ctx, id); err != nil {
+		return nil, huma.Error404NotFound("environment not found")
+	}
+	env, err := change(ctx, scope, id)
+	if err != nil {
+		return nil, environmentAPIError(err, "archive")
+	}
+	s.emitAuditEvent(ctx, action, fieldEnvironment, env.ID, map[string]any{fieldName: env.Name, fieldSlug: env.Slug})
+	return &ArchiveEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+}
+
+func environmentAPIError(err error, action string) error {
+	switch {
+	case errors.Is(err, projects.ErrSlugTaken):
+		return huma.Error409Conflict("environment slug already in use in this project")
+	case errors.Is(err, store.ErrEnvironmentParentNotFound):
+		return huma.Error404NotFound("parent environment not found")
+	case errors.Is(err, projects.ErrEnvironmentNotFound):
+		return huma.Error404NotFound("environment not found")
+	case errors.Is(err, projects.ErrProjectNotFound):
+		return huma.Error404NotFound("project not found")
+	case errors.Is(err, projects.ErrStandardEnvironmentProtected):
+		return huma.Error403Forbidden("cannot delete standard environment")
+	case errors.Is(err, store.ErrEnvironmentHasChildren):
+		return huma.Error409Conflict("other environments inherit from this one")
+	case errors.Is(err, projects.ErrEnvironmentInUse):
+		return huma.Error409Conflict("jobs still run in this environment")
+	case errors.Is(err, projects.ErrParentCycle):
+		return huma.Error400BadRequest("environment cannot inherit from itself")
+	case errors.Is(err, projects.ErrParentDepthExceeded):
+		return huma.Error400BadRequest("environment inheritance is too deep")
+	case errors.Is(err, projects.ErrSealUnavailable):
+		slog.Error("sealing is unavailable", "action", action, fieldError, err)
+		return huma.Error503ServiceUnavailable("variables cannot be sealed right now")
+	}
+	return internalError("failed to "+action+" environment", err)
 }

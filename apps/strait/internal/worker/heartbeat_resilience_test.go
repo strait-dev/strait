@@ -11,6 +11,8 @@ import (
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 // failableHeartbeatStore implements HeartbeatStore with a configurable batch function.
@@ -41,20 +43,19 @@ func TestHeartbeat_FlushTimeout_DoesNotBlockTicker(t *testing.T) {
 	}
 
 	hm := NewHeartbeatManager(store, 30*time.Second)
-	hm.Register("run-1")
-	hm.Register("run-2")
-	hm.Register("run-3")
+	hm.Register(testutil.ID("run-1"))
+	hm.Register(testutil.ID("run-2"))
+	hm.Register(testutil.ID("run-3"))
 
-	// Parent context with 100ms timeout — shorter than the 5s internal flush timeout.
+	// Parent context with 100ms timeout, shorter than the 5s internal flush timeout.
 	parentCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
 	start := time.Now()
 	hm.flush(parentCtx)
 	elapsed := time.Since(start)
-	require.False(t, elapsed >=
-		6*
-			time.Second,
+	require.Less(t, elapsed, 6*
+		time.Second,
 	)
 
 	// flush creates its own 5s timeout derived from parentCtx.
@@ -70,14 +71,12 @@ func TestHeartbeat_FlushTimeout_DoesNotBlockTicker(t *testing.T) {
 	start = time.Now()
 	hm.flush(freshCtx)
 	elapsed = time.Since(start)
-	require.False(t, elapsed >=
-		2*
-			time.Second,
+	require.Less(t, elapsed, 2*
+		time.Second,
 	)
-
 }
 
-func TestHeartbeat_ConsecutiveFailures_ResetsOnSuccess(t *testing.T) {
+func TestHeartbeat_ConsecutiveFailures_ResetsOnSuccess_WRK071(t *testing.T) {
 	callCount := 0
 	store := &failableHeartbeatStore{
 		batchFn: func(context.Context, []string) error {
@@ -90,7 +89,7 @@ func TestHeartbeat_ConsecutiveFailures_ResetsOnSuccess(t *testing.T) {
 	}
 
 	hm := NewHeartbeatManager(store, 30*time.Second)
-	hm.Register("run-1")
+	hm.Register(testutil.ID("run-1"))
 
 	ctx := context.Background()
 
@@ -101,16 +100,14 @@ func TestHeartbeat_ConsecutiveFailures_ResetsOnSuccess(t *testing.T) {
 
 			hm.consecutiveFailures,
 		)
-
 	}
 
 	// 1 successful flush resets the counter.
 	hm.flush(ctx)
-	require.EqualValues(t, 0,
+	require.Equal(t, 0,
 
 		hm.consecutiveFailures,
 	)
-
 }
 
 func TestHeartbeat_FlushWithEmptyActiveSet(t *testing.T) {
@@ -126,7 +123,6 @@ func TestHeartbeat_FlushWithEmptyActiveSet(t *testing.T) {
 
 	hm.flush(context.Background())
 	require.False(t, called)
-
 }
 
 func TestHeartbeat_CollectActiveIDs_ConcurrentSafety(t *testing.T) {
@@ -148,7 +144,7 @@ func TestHeartbeat_CollectActiveIDs_ConcurrentSafety(t *testing.T) {
 			concWG.Go(func() {
 				defer wg.Done()
 				for i := range ops {
-					runID := fmt.Sprintf("run-%d-%d", id, i)
+					runID := testutil.ID(fmt.Sprintf("run-%d-%d", id, i))
 					hm.Register(runID)
 					hm.Deregister(runID)
 				}
@@ -157,11 +153,11 @@ func TestHeartbeat_CollectActiveIDs_ConcurrentSafety(t *testing.T) {
 	}
 	concWG.
 
-		// 1 goroutine continuously calling collectActiveIDs.
+		// 1 goroutine continuously calling activeRuns.
 		Go(func() {
 			defer wg.Done()
 			for range ops * goroutines {
-				_ = hm.collectActiveIDs()
+				_, _ = hm.activeRuns()
 			}
 		})
 

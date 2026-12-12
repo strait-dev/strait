@@ -35,44 +35,38 @@ func (s *Server) handlePauseJob(ctx context.Context, input *PauseJobInput) (*Pau
 		return nil, huma.Error400BadRequest(fmt.Sprintf("reason must be %d characters or fewer", maxPauseReasonLen))
 	}
 
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
-	}
-
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 
 	alreadyPaused := job.Paused
 
 	if !alreadyPaused {
-		if err := s.store.PauseJob(ctx, input.JobID, input.Body.Reason); err != nil {
+		scope, err := requestScopeIn(ctx, job.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.jobStore().PauseJob(ctx, scope, input.JobID, input.Body.Reason); err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, huma.Error404NotFound("job not found")
 			}
-			return nil, huma.Error500InternalServerError("failed to pause job")
+			return nil, internalError("failed to pause job", err)
 		}
 
 		slog.Info("job paused",
-			"job_id", input.JobID,
-			"reason", input.Body.Reason,
+			fieldJobID, input.JobID,
+			fieldReason, input.Body.Reason,
 			"actor", actorFromContext(ctx),
-			"project_id", projectIDFromContext(ctx))
-		s.emitAuditEvent(ctx, domain.AuditActionJobPaused, "job", input.JobID, map[string]any{
-			"reason": input.Body.Reason,
+			fieldProjectID, projectIDFromContext(ctx))
+		s.emitAuditEvent(ctx, domain.AuditActionJobPaused, fieldJob, input.JobID, map[string]any{
+			fieldReason: input.Body.Reason,
 		})
 	}
 
-	updated, err := s.store.GetJob(ctx, input.JobID)
+	updated, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated job")
+		return nil, internalError("failed to get updated job", err)
 	}
 
 	return &PauseJobOutput{Body: updated}, nil
@@ -89,41 +83,35 @@ type ResumeJobOutput struct {
 }
 
 func (s *Server) handleResumeJob(ctx context.Context, input *ResumeJobInput) (*ResumeJobOutput, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
-	}
-
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 
 	wasPaused := job.Paused
 
 	if wasPaused {
-		if err := s.store.ResumeJob(ctx, input.JobID); err != nil {
+		scope, err := requestScopeIn(ctx, job.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.jobStore().ResumeJob(ctx, scope, input.JobID); err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, huma.Error404NotFound("job not found")
 			}
-			return nil, huma.Error500InternalServerError("failed to resume job")
+			return nil, internalError("failed to resume job", err)
 		}
 
 		slog.Info("job resumed",
-			"job_id", input.JobID,
+			fieldJobID, input.JobID,
 			"actor", actorFromContext(ctx),
-			"project_id", projectIDFromContext(ctx))
-		s.emitAuditEvent(ctx, domain.AuditActionJobResumed, "job", input.JobID, nil)
+			fieldProjectID, projectIDFromContext(ctx))
+		s.emitAuditEvent(ctx, domain.AuditActionJobResumed, fieldJob, input.JobID, nil)
 	}
 
-	updated, err := s.store.GetJob(ctx, input.JobID)
+	updated, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated job")
+		return nil, internalError("failed to get updated job", err)
 	}
 
 	return &ResumeJobOutput{Body: updated}, nil

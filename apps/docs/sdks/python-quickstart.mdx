@@ -22,7 +22,7 @@ Set your API key:
 
 ```bash
 export STRAIT_API_KEY="strait_..."
-export STRAIT_BASE_URL="https://api.strait.dev"
+export STRAIT_BASE_URL="http://localhost:8080"
 ```
 
 Create a client from the environment:
@@ -35,9 +35,11 @@ client = Client.from_env()
 
 ## Trigger a Job
 
+Trigger by the job `id`, which the create response returns and `GET /v1/jobs?slug=send-welcome-email` looks up. A slug in its place answers `400`.
+
 ```python
 run = client.runs.trigger(
-    job_id="send-welcome-email",
+    job_id="job_abc123",
     payload={
         "user_id": "user_abc123",
         "email": "customer@example.com",
@@ -59,7 +61,7 @@ async def main():
     client = AsyncClient.from_env()
 
     run = await client.runs.trigger(
-        job_id="send-welcome-email",
+        job_id="job_abc123",
         payload={"user_id": "user_abc123"},
     )
 

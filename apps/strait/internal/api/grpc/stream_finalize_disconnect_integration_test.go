@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 type recordingReadyRunQueue struct {
@@ -41,13 +42,15 @@ func TestIntegration_FinalizeDisconnect_MarksOfflineAndAudits(t *testing.T) {
 	q := store.New(env.DB.Pool)
 
 	const workerID = "disco-worker"
-	const projectID = "proj-disco"
+	projectID := testutil.ID("proj-disco")
 	require.NoError(t,
 
 		q.RegisterWorker(ctx,
-			&domain.Worker{ID: workerID,
+			&domain.Worker{
+				ID:        workerID,
 				ProjectID: projectID, QueueName: "q", Hostname: "host", Version: "1.0", Status: domain.
-						WorkerStatusActive}))
+						WorkerStatusActive,
+			}))
 
 	svc := &workerService{
 		queries:        q,
@@ -56,7 +59,7 @@ func TestIntegration_FinalizeDisconnect_MarksOfflineAndAudits(t *testing.T) {
 		resultChannels: NewResultChannelRegistry(),
 	}
 
-	// finalizeDisconnect deliberately takes no ctx — it must allocate its own
+	// finalizeDisconnect deliberately takes no ctx: it must allocate its own
 	// detached context internally so it remains effective when the stream
 	// ctx is already cancelled at the time the deferred cleanup fires.
 	svc.finalizeDisconnect(projectID, workerID)
@@ -79,23 +82,22 @@ func TestIntegration_FinalizeDisconnect_MarksOfflineAndAudits(t *testing.T) {
 	require.NoError(t,
 
 		env.DB.Pool.
-			QueryRow(ctx, `SELECT COUNT(*) FROM audit_events
-		 WHERE resource_type = 'worker' AND resource_id = $1 AND action = $2`,
+			QueryRow(ctx, `SELECT COUNT(*) FROM record_entries
+		 WHERE subject_type = 'worker' AND subject_id = $1 AND action = $2`,
 
 				workerID, domain.AuditActionWorkerDisconnected,
 			).Scan(&auditCount),
 	)
-	assert.EqualValues(t, 1,
+	assert.Equal(t, 1,
 
 		auditCount,
 	)
-
 }
 
-// TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns verifies that
+// TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns_WRK106 verifies that
 // disconnect cleanup requeues in-flight worker-mode runs and closes out their
 // worker_tasks rows instead of waiting for the generic stale-run reaper.
-func TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns(t *testing.T) {
+func TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns_WRK106(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -119,7 +121,7 @@ func TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 
 		run.Status)
 	require.Nil(t, run.StartedAt)
@@ -154,7 +156,6 @@ func TestIntegration_FinalizeDisconnect_RequeuesOpenWorkerRuns(t *testing.T) {
 		) != 1 || readyQueue.
 			runIDs[0] != runID,
 	)
-
 }
 
 // TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns verifies
@@ -167,15 +168,9 @@ func TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns(t *testing
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	readyQueue := &recordingReadyRunQueue{}
-	if marked, err := q.MarkWorkerTaskResultReceived(ctx, taskID); err != nil {
-		require.Failf(t, "test failure",
-
-			"MarkWorkerTaskResultReceived: %v", err)
-	} else if !marked {
-		require.Fail(t,
-
-			"MarkWorkerTaskResultReceived marked = false, want true")
-	}
+	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, taskID, workerID, projectID, runID, 1, "success", "", nil, 0)
+	require.NoError(t, err)
+	require.True(t, marked)
 
 	svc := &workerService{
 		queries:        q,
@@ -193,11 +188,10 @@ func TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns(t *testing
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
-	require.Equal(t,
-		"",
+	require.Empty(t,
 		run.Error,
 	)
 
@@ -213,10 +207,8 @@ func TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns(t *testing
 	)
 	require.Nil(t, task.
 		FinishedAt)
-	require.Len(t, readyQueue.
-		runIDs,
-		0)
-
+	require.Empty(t, readyQueue.
+		runIDs)
 }
 
 // TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue verifies the
@@ -230,8 +222,9 @@ func TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue(t *testing.T) {
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	resultChannels := NewResultChannelRegistry()
-	resultCh := resultChannels.Register(runID, projectID, workerID, taskID, 1)
-	t.Cleanup(func() { resultChannels.Deregister(runID) })
+	resultCh, registered := resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	require.True(t, registered)
+	t.Cleanup(func() { resultChannels.DeregisterAssignment(runID, taskID) })
 
 	svc := &workerService{
 		queries:        q,
@@ -244,8 +237,10 @@ func TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue(t *testing.T) {
 		svc.handleTaskResult(ctx, workerID,
 			projectID,
 			&workerv1.
-				TaskResult{RunId: runID, Status: "success", OutputJson: []byte(`{"ok":true}`),
-				AssignmentId: taskID, Attempt: 1}))
+				TaskResult{
+				RunId: runID, Status: "success", OutputJson: []byte(`{"ok":true}`),
+				AssignmentId: taskID, Attempt: 1,
+			}))
 
 	task, err := q.GetWorkerTask(ctx, taskID)
 	require.NoError(t,
@@ -282,7 +277,7 @@ func TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue(t *testing.T) {
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 
@@ -305,8 +300,9 @@ func TestIntegration_TaskResultHandoffRejectsStaleAssignmentIdentity(t *testing.
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	resultChannels := NewResultChannelRegistry()
-	resultCh := resultChannels.Register(runID, projectID, workerID, taskID, 1)
-	t.Cleanup(func() { resultChannels.Deregister(runID) })
+	resultCh, registered := resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	require.True(t, registered)
+	t.Cleanup(func() { resultChannels.DeregisterAssignment(runID, taskID) })
 
 	svc := &workerService{
 		queries:        q,
@@ -317,7 +313,7 @@ func TestIntegration_TaskResultHandoffRejectsStaleAssignmentIdentity(t *testing.
 
 	staleResults := []*workerv1.TaskResult{
 		{RunId: runID, Status: "success", Attempt: 1},
-		{RunId: runID, Status: "success", AssignmentId: "old-task", Attempt: 1},
+		{RunId: runID, Status: "success", AssignmentId: testutil.ID("old-task"), Attempt: 1},
 		{RunId: runID, Status: "success", AssignmentId: taskID, Attempt: 2},
 	}
 	for _, tr := range staleResults {
@@ -326,7 +322,6 @@ func TestIntegration_TaskResultHandoffRejectsStaleAssignmentIdentity(t *testing.
 			svc.handleTaskResult(ctx, workerID,
 				projectID,
 				tr))
-
 	}
 
 	task, err := q.GetWorkerTask(ctx, taskID)
@@ -411,7 +406,7 @@ func TestIntegration_CleanupRegistration_StaleReconnectDoesNotRequeue(t *testing
 		err)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 
 		run.Status)
 
@@ -426,7 +421,7 @@ func TestIntegration_CleanupRegistration_StaleReconnectDoesNotRequeue(t *testing
 		task.
 			Status)
 
-	worker, err := q.GetWorker(ctx, workerID, projectID)
+	worker, err := q.GetWorkerScoped(ctx, testutil.AccessProjectScope(projectID), workerID)
 	require.NoError(t,
 
 		err)
@@ -436,5 +431,4 @@ func TestIntegration_CleanupRegistration_StaleReconnectDoesNotRequeue(t *testing
 
 		worker.Status,
 	)
-
 }

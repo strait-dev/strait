@@ -2,16 +2,16 @@ package api
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestHandleListRunResources_Success(t *testing.T) {
@@ -173,7 +173,7 @@ func TestHandleListRunResources_InvalidLimit(t *testing.T) {
 	}
 }
 
-func TestHandleListRunResources_LimitCapped(t *testing.T) {
+func TestHandleListRunResources_LimitCapped_RUNS254(t *testing.T) {
 	t.Parallel()
 	var capturedLimit int
 	ms := &APIStoreMock{
@@ -203,7 +203,7 @@ func TestHandleListRunResources_StoreError(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-1"}, nil
 		},
 		ListRunResourceSnapshotsFunc: func(_ context.Context, _ string, _, _ *time.Time, _ int) ([]domain.RunResourceSnapshot, error) {
-			return nil, fmt.Errorf("db error")
+			return nil, errors.New("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

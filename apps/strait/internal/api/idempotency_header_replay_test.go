@@ -10,14 +10,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
-// TestCompleteCapturesHandlerHeaders pins the contract that the handler
+// TestCompleteCapturesHandlerHeaders_REST040 pins the contract that the handler
 // headers visible at WriteHeader time are persisted alongside the body.
 // Pre-fix CompleteIdempotencyKey only saw status + body, so replays
 // silently dropped Content-Type, Location, Set-Cookie, ETag, and any
 // custom header the handler set.
-func TestCompleteCapturesHandlerHeaders(t *testing.T) {
+func TestCompleteCapturesHandlerHeaders_REST040(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -29,10 +31,10 @@ func TestCompleteCapturesHandlerHeaders(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, _ string, status int, headers http.Header, body []byte) error {
+		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, status int, headers http.Header, body []byte) error {
 			mu.Lock()
 			defer mu.Unlock()
 			completeHit = true
@@ -56,7 +58,7 @@ func TestCompleteCapturesHandlerHeaders(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "k1")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -96,10 +98,10 @@ func TestCompleteSnapshotsHeadersAtWriteHeader(t *testing.T) {
 		gotHeaders http.Header
 	)
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ int, headers http.Header, _ []byte) error {
+		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ int, headers http.Header, _ []byte) error {
 			mu.Lock()
 			defer mu.Unlock()
 			gotHeaders = headers
@@ -118,7 +120,7 @@ func TestCompleteSnapshotsHeadersAtWriteHeader(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "snapshot")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	wrapped.ServeHTTP(httptest.NewRecorder(), r)
@@ -148,7 +150,7 @@ func TestReplayWritesCachedHeadersVerbatim(t *testing.T) {
 	cachedBody := []byte("<replay/>")
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "completed", http.StatusCreated, cached, cachedBody, nil
 		},
 	}
@@ -161,7 +163,7 @@ func TestReplayWritesCachedHeadersVerbatim(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "replay-1")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -174,7 +176,7 @@ func TestReplayWritesCachedHeadersVerbatim(t *testing.T) {
 	require.Equal(t, "/v1/runs/xyz",
 		w.Header().Get("Location"))
 	require.Equal(t, `"v1"`,
-		w.Header().Get("Etag"))
+		w.Header().Get("ETag"))
 	require.Equal(t, "hello",
 		w.Header().Get("X-Custom-Header"))
 
@@ -194,7 +196,7 @@ func TestReplayLegacyRowFallsBackToJSON(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "completed", http.StatusOK, nil, []byte(`{"legacy":true}`), nil
 		},
 	}
@@ -206,7 +208,7 @@ func TestReplayLegacyRowFallsBackToJSON(t *testing.T) {
 			"handler must not run on replay")
 	}))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "legacy")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -233,7 +235,7 @@ func TestReplayDoesNotEmitContentTypeWhenCachedHasNone(t *testing.T) {
 		"X-Custom": []string{"yes"},
 	}
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "completed", http.StatusNoContent, cached, nil, nil
 		},
 	}
@@ -244,7 +246,7 @@ func TestReplayDoesNotEmitContentTypeWhenCachedHasNone(t *testing.T) {
 			"handler must not run on replay")
 	}))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "no-ct")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()

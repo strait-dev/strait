@@ -5,13 +5,17 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
-
-	"github.com/redis/go-redis/v9"
 )
 
-const workflowStepsVersionCacheNamespace = "worker_workflow_steps_version"
+const (
+	workflowStepsVersionCacheNamespace = "worker_workflow_steps_version"
+	// maxCachedWorkflowSteps is the cache capacity, counted in steps.
+	maxCachedWorkflowSteps = 100_000
+)
 
 type WorkflowDefinitionCacheConfig struct {
 	Redis      redis.Cmdable
@@ -23,18 +27,22 @@ type workflowStepsVersionKey struct {
 	Version    int
 }
 
-type workflowStepsVersionCache struct {
+// DefinitionCache holds the steps of workflow versions. A version never changes, so the
+// engines and callbacks of a process share one, whatever store each of them reads.
+type DefinitionCache struct {
 	tier *straitcache.Tier[workflowStepsVersionKey, []domain.WorkflowStep]
 }
 
-func newWorkflowStepsVersionCache(cfg WorkflowDefinitionCacheConfig) *workflowStepsVersionCache {
+// NewDefinitionCache returns a cache, or nil, which caches nothing, when cfg keeps no
+// version.
+func NewDefinitionCache(cfg WorkflowDefinitionCacheConfig) *DefinitionCache {
 	if cfg.VersionTTL <= 0 {
 		return nil
 	}
 	l2 := newWorkflowStepsVersionL2(cfg.Redis)
 	tierConfig := workflowStepsVersionTierConfig(cfg.VersionTTL, l2)
 	tier := straitcache.NewTier[workflowStepsVersionKey, []domain.WorkflowStep](tierConfig)
-	return &workflowStepsVersionCache{tier: tier}
+	return &DefinitionCache{tier: tier}
 }
 
 func workflowStepsVersionTierConfig(
@@ -46,13 +54,13 @@ func workflowStepsVersionTierConfig(
 		Name:          workflowStepsVersionCacheNamespace,
 		L2:            l2,
 		Consistency:   straitcache.Immutable,
-		MaximumWeight: 100_000,
+		MaximumWeight: maxCachedWorkflowSteps,
 		Weigher: func(_ workflowStepsVersionKey, steps []domain.WorkflowStep) uint32 {
 			if len(steps) == 0 {
 				return 1
 			}
-			if len(steps) > 100_000 {
-				return 100_000
+			if len(steps) > maxCachedWorkflowSteps {
+				return maxCachedWorkflowSteps
 			}
 			return uint32(len(steps)) // #nosec G115 -- bounded above before conversion.
 		},
@@ -63,13 +71,13 @@ func workflowStepsVersionTierConfig(
 	}
 }
 
-func newWorkflowStepsVersionL2(redis redis.Cmdable) straitcache.L2[workflowStepsVersionKey, []domain.WorkflowStep] {
-	if redis == nil {
+func newWorkflowStepsVersionL2(client redis.Cmdable) straitcache.L2[workflowStepsVersionKey, []domain.WorkflowStep] {
+	if client == nil {
 		return nil
 	}
 	return straitcache.NewRedisL2[workflowStepsVersionKey, []domain.WorkflowStep](
 		straitcache.RedisL2Config[workflowStepsVersionKey, []domain.WorkflowStep]{
-			Client:    redis,
+			Client:    client,
 			Namespace: workflowStepsVersionCacheNamespace,
 			Key:       workflowStepsVersionKeyString,
 		},
@@ -94,7 +102,7 @@ func workflowStepsVersionKeyString(key workflowStepsVersionKey) string {
 	return string(out)
 }
 
-func (c *workflowStepsVersionCache) Load(
+func (c *DefinitionCache) load(
 	ctx context.Context,
 	key workflowStepsVersionKey,
 	loader straitcache.LoadFunc[workflowStepsVersionKey, []domain.WorkflowStep],

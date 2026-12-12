@@ -24,7 +24,7 @@ from strait import Client
 client = Client.from_env()
 
 job = client.jobs.create(
-    project_id="proj_abc123",
+    project_id="019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     name="Sync inventory",
     slug="sync-inventory",
     endpoint_url="https://worker.example/jobs/sync",
@@ -44,7 +44,7 @@ async def main():
     client = AsyncClient.from_env()
 
     job = await client.jobs.create(
-        project_id="proj_abc123",
+        project_id="019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
         name="Sync inventory",
         slug="sync-inventory",
         endpoint_url="https://worker.example/jobs/sync",
@@ -89,7 +89,7 @@ See [Configuration](/sdks/configuration) for the `strait.json` schema and option
 from strait import Client
 
 client = Client(
-    base_url="https://api.strait.dev",
+    base_url="http://localhost:8080",
     api_key="strait_...",
     auth_type="bearer",
     timeout_ms=30_000,
@@ -102,7 +102,7 @@ The client exposes domain services covering all API operations. Each service is 
 
 | Service | Description | Example |
 |---|---|---|
-| `client.jobs` | List, create, get, update, delete, trigger, bulk_trigger | `client.jobs.list(project_id="proj_abc123")` |
+| `client.jobs` | List, create, get, update, delete, trigger, bulk_trigger | `client.jobs.list(project_id="019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f")` |
 | `client.runs` | List, get, delete, replay, bulk_cancel, get_dlq | `client.runs.trigger(job_id="job_abc123", payload={})` |
 | `client.workflows` | List, create, trigger, get_diff, get_policy | `client.workflows.create(...)` |
 | `client.workflow_runs` | List, pause, resume, approve_step, skip_step | `client.workflow_runs.list(workflow_id="wf_1")` |
@@ -160,7 +160,7 @@ sync_inventory = define_job(
     name="Sync Inventory",
     slug="sync-inventory",
     endpoint_url="https://worker.dev/jobs/sync",
-    project_id="proj_abc123",
+    project_id="019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     max_concurrency=5,
     max_attempts=5,
     retry_strategy="exponential",
@@ -187,7 +187,7 @@ from strait import define_job
     name="Process Order",
     slug="process-order",
     endpoint_url="https://worker.dev/jobs/process",
-    project_id="proj_abc123",
+    project_id="019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
 )
 def process_order(payload, ctx):
     ctx.logger.info("Processing order", order_id=payload["order_id"])
@@ -206,7 +206,7 @@ from strait import define_workflow, step
 order_pipeline = define_workflow(
     name="Order Pipeline",
     slug="order-pipeline",
-    project_id="proj_abc123",
+    project_id="019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     steps=[
         step.job("validate", "job_validate"),
         step.job("charge", "job_charge", depends_on=["validate"]),

@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package workflow
 
 import (
@@ -6,11 +7,11 @@ import (
 	"log/slog"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestLoadStepDefinitions_WithSnapshot(t *testing.T) {
@@ -29,6 +30,7 @@ func TestLoadStepDefinitions_WithSnapshot(t *testing.T) {
 	ms := &mockCallbackStore{
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
+				ProjectID:          "proj-1",
 				ID:                 id,
 				WorkflowID:         "wf-1",
 				WorkflowVersion:    1,
@@ -41,7 +43,7 @@ func TestLoadStepDefinitions_WithSnapshot(t *testing.T) {
 	// Override GetWorkflowSnapshot on the store mock to return our snapshot.
 	origGetSnapshot := ms.GetWorkflowSnapshot
 	_ = origGetSnapshot
-	// We need a custom mock — extend the callback store.
+	// We need a custom mock: extend the callback store.
 	snapshotStore := &snapshotMockCallbackStore{
 		mockCallbackStore: ms,
 		getWorkflowSnapshotFn: func(_ context.Context, _, id string) (*domain.WorkflowSnapshot, error) {
@@ -58,6 +60,7 @@ func TestLoadStepDefinitions_WithSnapshot(t *testing.T) {
 
 	cb := NewStepCallback(snapshotStore, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 	wfRun := &domain.WorkflowRun{
+		ProjectID:          "proj-1",
 		ID:                 "wr-1",
 		WorkflowID:         "wf-1",
 		WorkflowVersion:    1,
@@ -90,6 +93,7 @@ func TestLoadStepDefinitions_WithoutSnapshot_FallsBackToLiveTable(t *testing.T) 
 
 	cb := NewStepCallback(ms, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 	wfRun := &domain.WorkflowRun{
+		ProjectID:          "proj-1",
 		ID:                 "wr-2",
 		WorkflowID:         "wf-1",
 		WorkflowVersion:    1,
@@ -126,6 +130,7 @@ func TestLoadStepDefinitions_SnapshotNotFound_FallsBackToLiveTable(t *testing.T)
 
 	cb := NewStepCallback(snapshotStore, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 	wfRun := &domain.WorkflowRun{
+		ProjectID:          "proj-1",
 		ID:                 "wr-3",
 		WorkflowID:         "wf-1",
 		WorkflowVersion:    1,
@@ -179,6 +184,7 @@ func TestLoadStepDefinitions_SnapshotPreservesAllFields(t *testing.T) {
 
 	cb := NewStepCallback(snapshotStore, NewWorkflowEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())
 	wfRun := &domain.WorkflowRun{
+		ProjectID:          "proj-1",
 		ID:                 "wr-x",
 		WorkflowID:         "wf-1",
 		WorkflowSnapshotID: "snap-1",
@@ -225,6 +231,7 @@ func TestLoadWfCtx_UsesSnapshotSteps(t *testing.T) {
 		mockCallbackStore: &mockCallbackStore{
 			getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 				return &domain.WorkflowRun{
+					ProjectID:          "proj-1",
 					ID:                 "wr-1",
 					WorkflowID:         "wf-1",
 					WorkflowSnapshotID: "snap-1",
@@ -261,6 +268,7 @@ func TestLoadWfCtx_UsesSnapshotSteps(t *testing.T) {
 // snapshotMockCallbackStore wraps mockCallbackStore and overrides GetWorkflowSnapshot.
 type snapshotMockCallbackStore struct {
 	*mockCallbackStore
+
 	getWorkflowSnapshotFn func(ctx context.Context, projectID, id string) (*domain.WorkflowSnapshot, error)
 }
 
@@ -269,6 +277,10 @@ func (m *snapshotMockCallbackStore) GetWorkflowSnapshot(ctx context.Context, pro
 		return m.getWorkflowSnapshotFn(ctx, projectID, id)
 	}
 	return nil, nil
+}
+
+func (m *snapshotMockCallbackStore) GetWorkflowSnapshotScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowSnapshot, error) {
+	return m.GetWorkflowSnapshot(ctx, scope.ProjectID(), id)
 }
 
 // Ensure snapshotMockCallbackStore satisfies CallbackStore.

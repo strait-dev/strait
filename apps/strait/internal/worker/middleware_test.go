@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -14,6 +12,8 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	oteltrace "go.opentelemetry.io/otel/trace"
+
+	"strait/internal/domain"
 )
 
 // Chain() tests.
@@ -160,7 +160,7 @@ func TestChain_ExecutionContextModification(t *testing.T) {
 	}
 
 	Chain(mw)(handler)(context.Background(), &ExecutionContext{
-		Run: &domain.JobRun{ID: "run-1"},
+		Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 	require.Equal(t,
 		injectedJob,
@@ -171,8 +171,9 @@ func TestChain_ExecutionContextModification(t *testing.T) {
 // These tests share a global TracerProvider, so they run sequentially under a
 // single parent test to avoid races on the global OTel state.
 
+//nolint:paralleltest // swaps the global propagator
 func TestTracingMiddleware(t *testing.T) {
-	// Do NOT call t.Parallel() — these subtests mutate global OTel state.
+	// Do NOT call t.Parallel(): these subtests mutate global OTel state.
 
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))

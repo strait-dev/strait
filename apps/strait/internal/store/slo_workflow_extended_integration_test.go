@@ -8,21 +8,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 // ListJobSLOs.
 
-func TestSLO_ListJobSLOs_HappyPath(t *testing.T) {
+func TestSLO_ListJobSLOs_HappyPath_INS053(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-slo-list")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-slo-list"))
 	slo := &domain.JobSLO{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -42,7 +42,6 @@ func TestSLO_ListJobSLOs_HappyPath(t *testing.T) {
 
 		results[0].
 			Metric)
-
 }
 
 func TestSLO_ListJobSLOs_Empty(t *testing.T) {
@@ -52,10 +51,7 @@ func TestSLO_ListJobSLOs_Empty(t *testing.T) {
 
 	results, err := q.ListJobSLOs(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, results,
-
-		0)
-
+	require.Empty(t, results)
 }
 
 func TestSLO_ListJobSLOs_WithEvaluation(t *testing.T) {
@@ -63,7 +59,7 @@ func TestSLO_ListJobSLOs_WithEvaluation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-slo-eval")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-slo-eval"))
 	slo := &domain.JobSLO{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -93,7 +89,6 @@ func TestSLO_ListJobSLOs_WithEvaluation(t *testing.T) {
 		nil || *results[0].CurrentValue !=
 		4.5,
 	)
-
 }
 
 // DeleteJobSLO.
@@ -103,7 +98,7 @@ func TestSLO_DeleteJobSLO_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-slo-delete")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-slo-delete"))
 	slo := &domain.JobSLO{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -116,9 +111,8 @@ func TestSLO_DeleteJobSLO_HappyPath(t *testing.T) {
 	require.NoError(t, q.DeleteJobSLO(ctx, slo.ID))
 
 	got, err := q.GetJobSLO(ctx, slo.ID)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, store.ErrJobSLONotFound)
 	require.Nil(t, got)
-
 }
 
 func TestSLO_DeleteJobSLO_NotFound(t *testing.T) {
@@ -128,7 +122,6 @@ func TestSLO_DeleteJobSLO_NotFound(t *testing.T) {
 
 	err := q.DeleteJobSLO(ctx, newID())
 	require.Error(t, err)
-
 }
 
 func TestSLO_DeleteJobSLO_Idempotent(t *testing.T) {
@@ -136,7 +129,7 @@ func TestSLO_DeleteJobSLO_Idempotent(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-slo-delete-idem")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-slo-delete-idem"))
 	slo := &domain.JobSLO{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -152,7 +145,6 @@ func TestSLO_DeleteJobSLO_Idempotent(t *testing.T) {
 	)
 
 	// Second delete should error.
-
 }
 
 // GetJobSLO.
@@ -162,7 +154,7 @@ func TestSLO_GetJobSLO_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-slo-get")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-slo-get"))
 	slo := &domain.JobSLO{
 		ID:          newID(),
 		JobID:       job.ID,
@@ -180,9 +172,8 @@ func TestSLO_GetJobSLO_HappyPath(t *testing.T) {
 
 		got.Metric,
 	)
-	require.EqualValues(t, 1.0, got.
-		Target)
-
+	require.InDelta(t, 1.0, got.
+		Target, 1e-9)
 }
 
 func TestSLO_GetJobSLO_NotFound(t *testing.T) {
@@ -191,9 +182,8 @@ func TestSLO_GetJobSLO_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	got, err := q.GetJobSLO(ctx, newID())
-	require.NoError(t, err)
+	require.ErrorIs(t, err, store.ErrJobSLONotFound)
 	require.Nil(t, got)
-
 }
 
 // ListAllJobSLOs.
@@ -203,20 +193,19 @@ func TestSLO_ListAllJobSLOs_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job1 := mustCreateJob(t, ctx, q, "project-slo-all-1")
-	job2 := mustCreateJob(t, ctx, q, "project-slo-all-2")
+	job1 := mustCreateJob(t, ctx, q, testutil.ID("project-slo-all-1"))
+	job2 := mustCreateJob(t, ctx, q, testutil.ID("project-slo-all-2"))
 
 	for _, jid := range []string{job1.ID, job2.ID} {
 		slo := &domain.JobSLO{
 			ID:          newID(),
 			JobID:       jid,
-			ProjectID:   "project-slo-all-1",
+			ProjectID:   testutil.ID("project-slo-all-1"),
 			Metric:      "success_rate",
 			Target:      99.0,
 			WindowHours: 24,
 		}
 		require.NoError(t, q.CreateJobSLO(ctx, slo))
-
 	}
 
 	all, err := q.ListAllJobSLOs(ctx)
@@ -224,7 +213,6 @@ func TestSLO_ListAllJobSLOs_HappyPath(t *testing.T) {
 	require.GreaterOrEqual(
 		t,
 		len(all), 2)
-
 }
 
 func TestSLO_ListAllJobSLOs_Empty(t *testing.T) {
@@ -234,8 +222,56 @@ func TestSLO_ListAllJobSLOs_Empty(t *testing.T) {
 
 	all, err := q.ListAllJobSLOs(ctx)
 	require.NoError(t, err)
-	require.Len(t, all, 0)
+	require.Empty(t, all)
+}
 
+// An objective never looks back further than its project keeps finished runs:
+// a longer window is refused, and shortening retention afterwards shortens what
+// the evaluator reads without changing the objective.
+func TestSLO_WindowIsCappedByRunRetention_INS054(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	projectID := testutil.ID("project-slo-retention")
+	job := mustCreateJob(t, ctx, q, projectID)
+	objective := func(windowHours int) *domain.JobSLO {
+		return &domain.JobSLO{
+			ID: newID(), JobID: job.ID, ProjectID: projectID,
+			Metric: domain.SLOMetricSuccessRate, Target: 99, WindowHours: windowHours,
+		}
+	}
+	setRunDays := func(days int) {
+		require.NoError(t, q.UpdateProjectSettings(ctx, scopedProject(projectID),
+			domain.ProjectSettingsPatch{RetentionRunsDays: &days}))
+	}
+
+	// The table accepts only the three windows it knows.
+	for _, windowHours := range []int{-1, 0, 721} {
+		require.Error(t, q.CreateJobSLO(ctx, objective(windowHours)), "window_hours %d", windowHours)
+	}
+
+	// With no settings the default of 30 days applies.
+	require.NoError(t, q.CreateJobSLO(ctx, objective(720)))
+
+	setRunDays(7)
+	require.NoError(t, q.CreateJobSLO(ctx, objective(168)))
+	longer := objective(720)
+	longer.Metric = domain.SLOMetricP95LatencySecs
+	require.ErrorIs(t, q.CreateJobSLO(ctx, longer), store.ErrSLOWindowTooLong)
+
+	setRunDays(1)
+	all, err := q.ListAllJobSLOs(ctx)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	for _, slo := range all {
+		require.Equal(t, 24*time.Hour, slo.Window(), "window_hours %d", slo.WindowHours)
+	}
+	listed, err := q.ListJobSLOs(ctx, job.ID)
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
+	require.Equal(t, []int{168, 720}, []int{listed[0].WindowHours, listed[1].WindowHours})
+	require.Equal(t, 24*time.Hour, listed[1].Window())
 }
 
 // GetEndpointHealthScore.
@@ -259,14 +295,13 @@ func TestHealth_GetEndpointHealthScore_HappyPath(t *testing.T) {
 	got, err := q.GetEndpointHealthScore(ctx, "https://example.com/health-get")
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.EqualValues(t, 85.0,
+	require.InDelta(t, 85.0,
 		got.
-			HealthScore,
+			HealthScore, 1e-9,
 	)
 	require.EqualValues(t, 100, got.
 		TotalRequests,
 	)
-
 }
 
 func TestHealth_GetEndpointHealthScore_NotFound(t *testing.T) {
@@ -277,7 +312,6 @@ func TestHealth_GetEndpointHealthScore_NotFound(t *testing.T) {
 	got, err := q.GetEndpointHealthScore(ctx, "https://nonexistent.example.com/health")
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 // UpsertEndpointHealthScore.
@@ -301,11 +335,10 @@ func TestHealth_UpsertEndpointHealthScore_Insert(t *testing.T) {
 	got, err := q.GetEndpointHealthScore(ctx, score.EndpointURL)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.EqualValues(t, 0.98,
+	require.InDelta(t, 0.98,
 		got.
-			SuccessRate,
+			SuccessRate, 1e-9,
 	)
-
 }
 
 func TestHealth_UpsertEndpointHealthScore_Update(t *testing.T) {
@@ -387,14 +420,13 @@ func TestHealth_UpsertEndpointHealthScore_Update(t *testing.T) {
 
 	got, err := q.GetEndpointHealthScore(ctx, endpoint)
 	require.NoError(t, err)
-	require.EqualValues(t, 90.0,
+	require.InDelta(t, 90.0,
 		got.
-			HealthScore,
+			HealthScore, 1e-9,
 	)
 	require.EqualValues(t, 200, got.
 		TotalRequests,
 	)
-
 }
 
 func TestHealth_UpsertEndpointHealthScore_ZeroValues(t *testing.T) {
@@ -416,7 +448,6 @@ func TestHealth_UpsertEndpointHealthScore_ZeroValues(t *testing.T) {
 	got, err := q.GetEndpointHealthScore(ctx, score.EndpointURL)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-
 }
 
 // CreateWorkflowRunBootstrap.
@@ -426,7 +457,7 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-bootstrap-" + newID()
+	projectID := testutil.ID("project-wf-bootstrap-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -448,7 +479,7 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_HappyPath(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	require.NoError(t, q.CreateWorkflowRunBootstrap(ctx, run, stepRuns,
-		now),
+		now, 0),
 	)
 
 	got, err := q.GetWorkflowRun(ctx, run.ID)
@@ -458,7 +489,6 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_HappyPath(t *testing.T) {
 		got.
 			Status)
 	require.NotNil(t, got.StartedAt)
-
 }
 
 func TestWorkflowRun_CreateWorkflowRunBootstrap_MultipleSteps(t *testing.T) {
@@ -466,7 +496,7 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_MultipleSteps(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-bootstrap-multi-" + newID()
+	projectID := testutil.ID("project-wf-bootstrap-multi-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -487,7 +517,7 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_MultipleSteps(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWorkflowRunBootstrap(ctx, run, stepRuns,
 		time.
-			Now().UTC()))
+			Now().UTC(), 0))
 
 	got, err := q.GetWorkflowRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -495,7 +525,6 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_MultipleSteps(t *testing.T) {
 		WfStatusRunning,
 		got.
 			Status)
-
 }
 
 func TestWorkflowRun_CreateWorkflowRunBootstrap_NoSteps(t *testing.T) {
@@ -503,14 +532,14 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_NoSteps(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-bootstrap-no-steps-" + newID()
+	projectID := testutil.ID("project-wf-bootstrap-no-steps-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
 
 	run := testutil.BuildWorkflowRun(wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
 	require.NoError(t, q.CreateWorkflowRunBootstrap(ctx, run, nil,
-		time.Now().UTC()),
+		time.Now().UTC(), 0),
 	)
 
 	got, err := q.GetWorkflowRun(ctx, run.ID)
@@ -519,7 +548,6 @@ func TestWorkflowRun_CreateWorkflowRunBootstrap_NoSteps(t *testing.T) {
 		WfStatusRunning,
 		got.
 			Status)
-
 }
 
 // ListStalledWorkflowRuns.
@@ -529,7 +557,7 @@ func TestWorkflowRun_ListStalledWorkflowRuns_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-stalled-" + newID()
+	projectID := testutil.ID("project-wf-stalled-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -555,7 +583,6 @@ func TestWorkflowRun_ListStalledWorkflowRuns_HappyPath(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-
 }
 
 func TestWorkflowRun_ListStalledWorkflowRuns_ExcludesRecentRuns(t *testing.T) {
@@ -563,7 +590,7 @@ func TestWorkflowRun_ListStalledWorkflowRuns_ExcludesRecentRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-stalled-recent-" + newID()
+	projectID := testutil.ID("project-wf-stalled-recent-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -583,7 +610,6 @@ func TestWorkflowRun_ListStalledWorkflowRuns_ExcludesRecentRuns(t *testing.T) {
 	for _, r := range stalled {
 		require.NotEqual(t, run.
 			ID, r.ID)
-
 	}
 }
 
@@ -594,10 +620,7 @@ func TestWorkflowRun_ListStalledWorkflowRuns_Empty(t *testing.T) {
 
 	stalled, err := q.ListStalledWorkflowRuns(ctx, 1*time.Hour)
 	require.NoError(t, err)
-	require.Len(t, stalled,
-
-		0)
-
+	require.Empty(t, stalled)
 }
 
 // CountActiveWorkflowRunsByVersion.
@@ -607,7 +630,7 @@ func TestWorkflowRun_CountActiveWorkflowRunsByVersion_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-count-ver-" + newID()
+	projectID := testutil.ID("project-wf-count-ver-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -619,13 +642,11 @@ func TestWorkflowRun_CountActiveWorkflowRunsByVersion_HappyPath(t *testing.T) {
 		run.WorkflowVersionID = versionID
 		require.NoError(t, q.CreateWorkflowRun(ctx,
 			run))
-
 	}
 
 	count, err := q.CountActiveWorkflowRunsByVersion(ctx, wf.ID, versionID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestWorkflowRun_CountActiveWorkflowRunsByVersion_ExcludesTerminal(t *testing.T) {
@@ -633,7 +654,7 @@ func TestWorkflowRun_CountActiveWorkflowRunsByVersion_ExcludesTerminal(t *testin
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-count-terminal-" + newID()
+	projectID := testutil.ID("project-wf-count-terminal-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -655,8 +676,7 @@ func TestWorkflowRun_CountActiveWorkflowRunsByVersion_ExcludesTerminal(t *testin
 
 	count, err := q.CountActiveWorkflowRunsByVersion(ctx, wf.ID, versionID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 func TestWorkflowRun_CountActiveWorkflowRunsByVersion_Zero(t *testing.T) {
@@ -666,8 +686,7 @@ func TestWorkflowRun_CountActiveWorkflowRunsByVersion_Zero(t *testing.T) {
 
 	count, err := q.CountActiveWorkflowRunsByVersion(ctx, newID(), "v-nonexistent")
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
-
+	require.Equal(t, 0, count)
 }
 
 // ListActiveWorkflowVersions.
@@ -677,19 +696,18 @@ func TestWorkflowRun_ListActiveWorkflowVersions_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-active-ver-" + newID()
+	projectID := testutil.ID("project-wf-active-ver-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
-	vID1 := "v1-" + newID()
-	vID2 := "v2-" + newID()
+	vID1 := testutil.ID("v1-" + newID())
+	vID2 := testutil.ID("v2-" + newID())
 
 	for _, vid := range []string{vID1, vID2} {
 		run := testutil.BuildWorkflowRun(wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
 		run.WorkflowVersionID = vid
 		require.NoError(t, q.CreateWorkflowRun(ctx,
 			run))
-
 	}
 
 	versions, err := q.ListActiveWorkflowVersions(ctx, wf.ID)
@@ -697,7 +715,6 @@ func TestWorkflowRun_ListActiveWorkflowVersions_HappyPath(t *testing.T) {
 	require.GreaterOrEqual(
 		t,
 		len(versions), 2)
-
 }
 
 func TestWorkflowRun_ListActiveWorkflowVersions_Empty(t *testing.T) {
@@ -707,10 +724,7 @@ func TestWorkflowRun_ListActiveWorkflowVersions_Empty(t *testing.T) {
 
 	versions, err := q.ListActiveWorkflowVersions(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, versions,
-
-		0)
-
+	require.Empty(t, versions)
 }
 
 func TestWorkflowRun_ListActiveWorkflowVersions_StatusCounts(t *testing.T) {
@@ -718,7 +732,7 @@ func TestWorkflowRun_ListActiveWorkflowVersions_StatusCounts(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-ver-counts-" + newID()
+	projectID := testutil.ID("project-wf-ver-counts-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -747,14 +761,12 @@ func TestWorkflowRun_ListActiveWorkflowVersions_StatusCounts(t *testing.T) {
 	for _, v := range versions {
 		if v.VersionID == vid {
 			found = true
-			require.EqualValues(t, 1, v.Pending)
-			require.EqualValues(t, 1, v.Running)
-			require.EqualValues(t, 2, v.Total)
-
+			require.Equal(t, 1, v.Pending)
+			require.Equal(t, 1, v.Running)
+			require.Equal(t, 2, v.Total)
 		}
 	}
 	require.True(t, found)
-
 }
 
 // GetWorkflowSnapshot.
@@ -765,7 +777,7 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-snapshot-" + newID()
+	projectID := testutil.ID("project-wf-snapshot-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -792,7 +804,6 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_HappyPath(t *testing.T) {
 	require.NoError(t, json.
 		Unmarshal(got.Definition,
 			&def))
-
 }
 
 func TestWorkflowSnapshot_GetWorkflowSnapshot_NotFound(t *testing.T) {
@@ -801,9 +812,8 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	got, err := q.GetWorkflowSnapshot(ctx, newID(), newID())
-	require.NoError(t, err)
+	require.ErrorIs(t, err, store.ErrWorkflowSnapshotNotFound)
 	require.Nil(t, got)
-
 }
 
 // TestWorkflowSnapshot_GetWorkflowSnapshot_CrossTenant guards the tenant
@@ -814,7 +824,7 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_CrossTenant(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	ownerProject := "project-wf-snap-owner-" + newID()
+	ownerProject := testutil.ID("project-wf-snap-owner-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(ownerProject),
 	})
@@ -831,8 +841,8 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_CrossTenant(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, owned)
 
-	other, err := q.GetWorkflowSnapshot(ctx, "project-wf-snap-attacker-"+newID(), snapshot.ID)
-	require.NoError(t, err)
+	other, err := q.GetWorkflowSnapshot(ctx, testutil.ID("project-wf-snap-attacker-"+newID()), snapshot.ID)
+	require.ErrorIs(t, err, store.ErrWorkflowSnapshotNotFound)
 	require.Nil(t, other, "snapshot must not resolve under a different project")
 }
 
@@ -845,7 +855,7 @@ func TestWorkflowSnapshot_VersionlessDedup(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-wf-snap-versionless-" + newID()
+	projectID := testutil.ID("proj-wf-snap-versionless-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -872,7 +882,7 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_Dedup(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-snapshot-dedup-" + newID()
+	projectID := testutil.ID("project-wf-snapshot-dedup-" + newID())
 	versionID := "vid-" + newID()
 	require.NoError(t, q.SetProjectContext(ctx,
 		projectID))
@@ -899,7 +909,6 @@ func TestWorkflowSnapshot_GetWorkflowSnapshot_Dedup(t *testing.T) {
 		ID,
 		snap1.
 			ID)
-
 }
 
 func TestWorkflowSnapshot_DedupIncludesStepOverrides(t *testing.T) {
@@ -907,7 +916,7 @@ func TestWorkflowSnapshot_DedupIncludesStepOverrides(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-snapshot-override-" + newID()
+	projectID := testutil.ID("project-wf-snapshot-override-" + newID())
 	versionID := "vid-" + newID()
 	require.NoError(t, q.SetProjectContext(ctx,
 		projectID))
@@ -952,23 +961,23 @@ func TestWorkflowSnapshot_DedupIncludesStepOverrides(t *testing.T) {
 		1 || def.
 		Steps[0].StepRef !=
 		"a")
-
 }
 
 // ReplayWebhookDelivery.
 
-func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath(t *testing.T) {
+func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath_EVT145(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-replay")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-replay"))
 	run := mustCreateRun(t, ctx, q, job)
 
+	run.Status = domain.RunStateCompleted
 	original, err := q.EnqueueRunWebhook(ctx, job, run, 3)
 	require.NoError(t, err)
 
-	replayed, err := q.ReplayWebhookDelivery(ctx, job.ProjectID, original.ID)
+	replayed, err := q.ReplayWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), original.ID)
 	require.NoError(t, err)
 	require.NotEqual(t, original.
 		ID,
@@ -979,20 +988,18 @@ func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath(t *testing.T) {
 
 		replayed.Status,
 	)
-	require.EqualValues(t, 0, replayed.
+	require.Equal(t, 0, replayed.
 		Attempts,
 	)
-
 }
 
-func TestWebhookDelivery_ReplayWebhookDelivery_NotFound(t *testing.T) {
+func TestWebhookDelivery_ReplayWebhookDelivery_NotFound_EVT146(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.ReplayWebhookDelivery(ctx, "missing-project", newID())
+	_, err := q.ReplayWebhookDeliveryScoped(ctx, scopedProject(testutil.ID("missing-project")), newID())
 	require.Error(t, err)
-
 }
 
 func TestWebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing.T) {
@@ -1000,19 +1007,19 @@ func TestWebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-replay-job")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-replay-job"))
 	run := mustCreateRun(t, ctx, q, job)
 
+	run.Status = domain.RunStateCompleted
 	original, err := q.EnqueueRunWebhook(ctx, job, run, 3)
 	require.NoError(t, err)
 
-	replayed, err := q.ReplayWebhookDelivery(ctx, job.ProjectID, original.ID)
+	replayed, err := q.ReplayWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), original.ID)
 	require.NoError(t, err)
 	require.Equal(t, original.
 		JobID,
 		replayed.JobID,
 	)
-
 }
 
 // CountPendingWebhookDeliveries.
@@ -1022,9 +1029,10 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-count")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-count"))
 	run := mustCreateRun(t, ctx, q, job)
 
+	run.Status = domain.RunStateCompleted
 	if _, err := q.EnqueueRunWebhook(ctx, job, run, 3); err != nil {
 		require.Failf(t, "test failure",
 
@@ -1037,7 +1045,6 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_HappyPath(t *testing.T) {
 		t,
 		count,
 		int64(1))
-
 }
 
 func TestWebhookDelivery_CountPendingWebhookDeliveries_Zero(t *testing.T) {
@@ -1048,7 +1055,6 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_Zero(t *testing.T) {
 	count, err := q.CountPendingWebhookDeliveries(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }
 
 func TestWebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered(t *testing.T) {
@@ -1056,9 +1062,10 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered(t *test
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-count-delivered")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-count-delivered"))
 	run := mustCreateRun(t, ctx, q, job)
 
+	run.Status = domain.RunStateCompleted
 	delivery, err := q.EnqueueRunWebhook(ctx, job, run, 3)
 	require.NoError(t, err)
 
@@ -1072,5 +1079,4 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered(t *test
 	count, err := q.CountPendingWebhookDeliveries(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }

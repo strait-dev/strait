@@ -1,133 +1,82 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
-	"strait/internal/domain"
-
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-func TestBulkTriggerStateAppendRunResultsUpdatesCounters(t *testing.T) {
+func TestRUNS369_BulkTriggerIsOneIntake(t *testing.T) {
 	t.Parallel()
 
-	state := &bulkTriggerState{}
-
-	state.appendExistingRun(&domain.JobRun{
-		ID:     "run-existing",
-		Status: domain.StatusCompleted,
-	}, true)
-	state.appendCreatedRun(&domain.JobRun{
-		ID:     "run-new",
-		Status: domain.StatusQueued,
+	t.Run("every item goes in one call, with its result at its place", func(t *testing.T) {
+		t.Parallel()
+		p := newBulkParityServer(t, true)
+		w := p.bulk(`{"payload":{"n":1}},{"payload":{"n":2}},{"payload":{"n":3}}`, nil)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		assert.Equal(t, 1, p.intakes)
+		require.Len(t, p.enqueued, 3)
+		for i, run := range p.enqueued {
+			assert.JSONEq(t, []string{`{"n":1}`, `{"n":2}`, `{"n":3}`}[i], string(run.Payload))
+			assert.NotEmpty(t, run.BatchID)
+		}
 	})
-	require.Len(t,
-		state.results,
 
-		2)
-
-	require.Equal(t, BulkTriggerResult{
-		ID:             "run-existing",
-		Status:         string(domain.StatusCompleted),
-		IdempotencyHit: true,
-	}, state.results[0])
-	require.Equal(t, BulkTriggerResult{
-		ID:     "run-new",
-		Status: string(domain.StatusQueued),
-	}, state.results[1])
-	require.Equal(t, 1, state.
-		created)
-	require.Equal(t, 1, state.
-		enqueuedInBatch)
-}
-
-func TestBulkTriggerStateBuffersRunWhenBatchCanUseEnqueueBatch(t *testing.T) {
-	t.Parallel()
-
-	run := &domain.JobRun{ID: "run-buffered"}
-	state := &bulkTriggerState{
-		server: &Server{
-			queue: &mockQueue{
-				enqueueFn: func(context.Context, *domain.JobRun) error {
-					require.Fail(t,
-
-						"Enqueue must not be called for non-idempotent runs outside a transaction")
-					return nil
+	// The tokens guard the database from a flood of single writes. A request without keys or
+	// limits never spent them, and one with them always did.
+	for name, tt := range map[string]struct {
+		items     string
+		throttled bool
+	}{
+		"a plain request spends no enqueue token":              {items: `{},{}`},
+		"a request with an idempotency key spends one per run": {items: `{},{"idempotency_key":"k"}`, throttled: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var got []bool
+			srv := newTestServer(t, &APIStoreMock{
+				GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+					return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 				},
+			}, &mockQueue{createRunsFn: func(_ context.Context, _ store.DBTX, runs []*domain.JobRun, throttled bool) ([]string, error) {
+				got = append(got, throttled)
+				return make([]string, len(runs)), nil
+			}}, nil)
+			w := (&bulkParityServer{Server: srv}).bulk(tt.items, nil)
+			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+			assert.Equal(t, []bool{tt.throttled}, got)
+		})
+	}
+
+	t.Run("a key taken by another request while this one ran answers with that run", func(t *testing.T) {
+		t.Parallel()
+		taken := false
+		srv := newTestServer(t, &APIStoreMock{
+			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+				return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 			},
-		},
-		ctx:               context.Background(),
-		hasIdempotencyKey: false,
-	}
-
-	handled, err := state.enqueueOrBufferRun(run, BulkTriggerItem{}, 0)
-	require.NoError(t, err)
-	require.False(t, handled)
-	require.False(t, len(state.
-		pendingRuns) != 1 || state.
-		pendingRuns[0] != run)
-}
-
-func TestBulkTriggerStateEnqueuesImmediatelyWhenIdempotencyPresent(t *testing.T) {
-	t.Parallel()
-
-	run := &domain.JobRun{ID: "run-idempotent"}
-	var captured *domain.JobRun
-	state := &bulkTriggerState{
-		server: &Server{
-			queue: &mockQueue{
-				enqueueFn: func(_ context.Context, got *domain.JobRun) error {
-					captured = got
-					return nil
-				},
+			GetRunByIdempotencyKeyFunc: func(context.Context, string, string) (*domain.JobRun, error) {
+				if !taken {
+					return nil, nil
+				}
+				return &domain.JobRun{ID: "run-winner", Status: domain.RunStateRunning}, nil
 			},
-		},
-		ctx:               context.Background(),
-		hasIdempotencyKey: true,
-	}
-
-	handled, err := state.enqueueOrBufferRun(run, BulkTriggerItem{IdempotencyKey: "idem-1"}, 0)
-	require.NoError(t, err)
-	require.False(t, handled)
-	require.Equal(t, run, captured)
-	require.Empty(t,
-		state.pendingRuns)
-}
-
-func TestBulkTriggerStateEnqueuePendingRunsUsesBatch(t *testing.T) {
-	t.Parallel()
-
-	runs := []*domain.JobRun{{ID: "run-1"}, {ID: "run-2"}}
-	var captured []*domain.JobRun
-	state := &bulkTriggerState{
-		server: &Server{
-			queue: &mockQueue{
-				enqueueBatchFn: func(_ context.Context, got []*domain.JobRun) (int64, error) {
-					captured = got
-					return int64(len(got)), nil
-				},
-				enqueueFn: func(context.Context, *domain.JobRun) error {
-					require.Fail(t,
-
-						"Enqueue must not be called when EnqueueBatch is available")
-					return nil
-				},
-			},
-		},
-		ctx:         context.Background(),
-		pendingRuns: runs,
-	}
-	require.NoError(t, state.
-		enqueuePendingRuns())
-	require.Len(t,
-		captured,
-
-		len(runs))
-
-	for i := range runs {
-		require.Equal(t, runs[i],
-
-			captured[i])
-	}
+		}, &mockQueue{createRunsFn: func(_ context.Context, _ store.DBTX, runs []*domain.JobRun, _ bool) ([]string, error) {
+			taken = true
+			heldBy := make([]string, len(runs))
+			heldBy[1] = "run-winner"
+			return heldBy, nil
+		}}, nil)
+		w := (&bulkParityServer{Server: srv}).bulk(`{},{"idempotency_key":"raced"},{"idempotency_key":"raced"}`, nil)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), `{"id":"run-winner","status":"running","idempotency_hit":true},{"id":"run-winner","status":"running","idempotency_hit":true}`)
+		assert.Contains(t, w.Body.String(), `"created":1`)
+	})
 }

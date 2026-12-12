@@ -17,14 +17,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/queue"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // Queue Health Benchmark.
@@ -180,25 +181,20 @@ func mustHealthBenchQueue(t *testing.T, ctx context.Context, cfg benchConfig) he
 func completeHealthBenchRun(ctx context.Context, st *store.Queries, run domain.JobRun) error {
 	from := run.Status
 	if from == "" {
-		from = domain.StatusDequeued
+		from = domain.RunStateRunning
 	}
 	switch from {
-	case domain.StatusQueued:
-		if err := st.UpdateRunStatus(ctx, run.ID, domain.StatusQueued, domain.StatusExecuting, map[string]any{
+	case domain.RunStateQueued:
+		if err := st.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 			"started_at": time.Now(),
 		}); err != nil {
 			return err
 		}
-		from = domain.StatusExecuting
-	case domain.StatusDequeued:
-		if err := st.UpdateRunStatus(ctx, run.ID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{
-			"started_at": time.Now(),
-		}); err != nil {
-			return err
-		}
-		from = domain.StatusExecuting
+		from = domain.RunStateRunning
+	case domain.RunStateRunning:
+		from = domain.RunStateRunning
 	}
-	return st.UpdateRunStatus(ctx, run.ID, from, domain.StatusCompleted, map[string]any{
+	return st.UpdateRunStatus(ctx, run.ID, from, domain.RunStateCompleted, map[string]any{
 		"finished_at": time.Now(),
 	})
 }
@@ -329,15 +325,11 @@ func (c *snapshotCollector) collect() healthSnapshot {
 		       pg_total_relation_size(relid),
 		       pg_indexes_size(relid)
 		FROM pg_stat_user_tables
-		WHERE relname = 'job_run_state'
-		   OR relname = 'job_run_active_claims'
-		   OR relname = 'job_run_terminal_state'
-		   OR relname = 'job_active_counts'
-		   OR relname = 'job_run_lifecycle_events'
-		   OR relname = 'queue_entries'
+		WHERE relname = 'runs'
+		   OR relname = 'run_attempts'
+		   OR relname = 'run_slots'
+		   OR relname = 'run_events'
 		   OR relname = 'strait_pgque_routes'
-		   OR relname = 'job_runs'
-		   OR relname LIKE 'job_runs_%'
 		   OR relname = 'event_template'
 		   OR relname ~ '^event_[0-9]+(_[0-9]+)?$'
 		ORDER BY relname
@@ -377,15 +369,14 @@ func (c *snapshotCollector) collect() healthSnapshot {
 
 	_ = testDB.Pool.QueryRow(c.ctx, `
 		SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(created_at))), 0)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE COALESCE(s.status, jr.status) = 'queued'
+		FROM runs
+		WHERE state = 'queued'
 	`).Scan(&snap.OldestQueuedAge)
 
 	snap.IndexDeadItems = -1
 	_ = testDB.Pool.QueryRow(c.ctx, `
 		SELECT COALESCE(dead_items, -1)
-		FROM pgstatindex('idx_runs_queue_covering')
+		FROM pgstatindex('idx_runs_live')
 	`).Scan(&snap.IndexDeadItems)
 
 	_ = testDB.Pool.QueryRow(c.ctx, `
@@ -427,13 +418,13 @@ func TestQueueHealthBench(t *testing.T) {
 
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-health-bench")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-bench"))
 	benchQ := mustHealthBenchQueue(t, ctx, cfg)
 	if maxConns := testDB.Pool.Stat().MaxConns(); maxConns < int32(cfg.Workers+2) {
 		t.Logf("warning: DB pool max connections (%d) is lower than workers plus producer/sampler (%d); set STRAIT_TEST_DB_MAX_CONNS for capacity benchmarks", maxConns, cfg.Workers+2)
 	}
 
-	if _, err := testDB.Pool.Exec(ctx, "ANALYZE job_runs, job_run_state"); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "ANALYZE runs, run_slots"); err != nil {
 		require.Failf(t, "test failure",
 
 			"analyze: %v", err)
@@ -579,10 +570,10 @@ func TestQueueHealthBench_WithLongTxn(t *testing.T) {
 
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-health-longtxn")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-longtxn"))
 	benchQ := mustHealthBenchQueue(t, ctx, cfg)
 
-	if _, err := testDB.Pool.Exec(ctx, "ANALYZE job_runs, job_run_state"); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "ANALYZE runs, run_slots"); err != nil {
 		require.Failf(t, "test failure",
 
 			"analyze: %v", err)
@@ -600,7 +591,7 @@ func TestQueueHealthBench_WithLongTxn(t *testing.T) {
 	require.NoError(
 		t, err)
 
-	if _, err := longTx.Exec(ctx, "SELECT count(*) FROM job_runs LEFT JOIN job_run_state ON job_run_state.run_id = job_runs.id"); err != nil {
+	if _, err := longTx.Exec(ctx, "SELECT count(*) FROM runs"); err != nil {
 		require.Failf(t, "test failure",
 
 			"long txn read: %v", err)
@@ -744,7 +735,7 @@ func TestQueueHealthBench_WithLogicalSlot(t *testing.T) {
 
 	mustClean(t, ctx)
 	st := mustStore(t)
-	job := mustCreateJob(t, ctx, st, "project-health-logical-slot")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-health-logical-slot"))
 	benchQ := mustHealthBenchQueue(t, ctx, cfg)
 
 	var walLevel string
@@ -753,10 +744,9 @@ func TestQueueHealthBench_WithLogicalSlot(t *testing.T) {
 			"SHOW wal_level",
 		).
 			Scan(&walLevel))
-	require.Equal(t,
-
-		"logical", walLevel,
-	)
+	if walLevel != "logical" {
+		t.Skipf("wal_level is %s: a logical slot needs STRAIT_TEST_POSTGRES_ARGS=wal_level=logical", walLevel)
+	}
 
 	slotName := fmt.Sprintf("strait_bench_%d", time.Now().UnixNano())
 	if _, err := testDB.Pool.Exec(ctx,
@@ -775,7 +765,7 @@ func TestQueueHealthBench_WithLogicalSlot(t *testing.T) {
 		`, slotName)
 	}()
 
-	if _, err := testDB.Pool.Exec(ctx, "ANALYZE job_runs, job_run_state"); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "ANALYZE runs, run_slots"); err != nil {
 		require.Failf(t, "test failure",
 
 			"analyze: %v", err)
@@ -1094,7 +1084,6 @@ func enforceQueueHealthBenchThresholds(t *testing.T, snapshots []healthSnapshot)
 
 			maxMaxDequeueP99,
 		)
-
 	}
 	if maxLatestCompletionP99, ok := optionalBenchDurationThreshold(t, "BENCH_MAX_COMPLETION_P99"); ok {
 		assert.LessOrEqual(t, time.Duration(
@@ -1103,7 +1092,6 @@ func enforceQueueHealthBenchThresholds(t *testing.T, snapshots []healthSnapshot)
 		)*time.Microsecond,
 			maxLatestCompletionP99,
 		)
-
 	}
 	if maxMaxCompletionP99, ok := optionalBenchDurationThreshold(t, "BENCH_MAX_COMPLETION_MAX_P99"); ok {
 		assert.LessOrEqual(t, time.Duration(
@@ -1111,7 +1099,6 @@ func enforceQueueHealthBenchThresholds(t *testing.T, snapshots []healthSnapshot)
 		)*time.Microsecond,
 			maxMaxCompletionP99,
 		)
-
 	}
 	if maxOldestQueuedAge, ok := optionalBenchDurationThreshold(t, "BENCH_MAX_OLDEST_QUEUED_AGE"); ok {
 		assert.LessOrEqual(t, time.Duration(
@@ -1119,7 +1106,6 @@ func enforceQueueHealthBenchThresholds(t *testing.T, snapshots []healthSnapshot)
 				float64(time.
 					Second)), maxOldestQueuedAge,
 		)
-
 	}
 	if maxWAL, ok := optionalBenchFloatThreshold(t, "BENCH_MAX_WAL_PER_RUN"); ok && maxWALPerRun > maxWAL {
 		assert.Failf(t, "test failure",

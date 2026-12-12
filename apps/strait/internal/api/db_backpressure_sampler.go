@@ -3,6 +3,10 @@ package api
 import (
 	"sync/atomic"
 	"time"
+
+	"github.com/sourcegraph/conc"
+
+	"strait/internal/telemetry"
 )
 
 // poolBackpressureSampler decouples the connection-pool acquire-wait signal
@@ -13,14 +17,14 @@ import (
 // inside the middleware under a mutex and then immediately updated lastCount.
 // Under N concurrent requests, only the first request sees the real delta; all
 // others (microseconds later) read a near-zero delta against the just-updated
-// baseline and admit themselves — even when the underlying pool is in
+// baseline and admit themselves, even when the underlying pool is in
 // active wait. That defeated the whole purpose of acquire-wait-aware shedding
 // during the steady-state benchmark.
 //
 // The sampler fixes this by running a single goroutine that polls the pool's
 // cumulative acquire counters on a fixed interval, computes the average wait
 // over the elapsed window, and publishes a boolean verdict via an atomic. The
-// middleware just reads the atomic — so 1 VU and 1,000 VUs see the same answer
+// middleware just reads the atomic, so 1 VU and 1,000 VUs see the same answer
 // at the same instant.
 type poolBackpressureSampler struct {
 	poolStatter PoolStatter
@@ -36,9 +40,10 @@ type poolBackpressureSampler struct {
 	// run(); no synchronization needed because there is exactly one writer.
 	lastCount int64
 	lastWait  time.Duration
+	lastTotal int32
 
 	stop chan struct{}
-	done chan struct{}
+	loop conc.WaitGroup
 }
 
 const (
@@ -65,14 +70,13 @@ func newPoolBackpressureSampler(ps PoolStatter, interval, threshold time.Duratio
 		interval:    interval,
 		threshold:   threshold,
 		stop:        make(chan struct{}),
-		done:        make(chan struct{}),
 	}
 }
 
 // Start begins sampling. Must be called exactly once. The sampler runs until
 // Stop is invoked or the process exits.
 func (s *poolBackpressureSampler) Start() {
-	go s.run()
+	s.loop.Go(s.run)
 }
 
 // Stop halts the sampler and blocks until the goroutine has exited. Safe to
@@ -84,7 +88,7 @@ func (s *poolBackpressureSampler) Stop() {
 	default:
 		close(s.stop)
 	}
-	<-s.done
+	s.loop.Wait()
 }
 
 // Shedding returns true when the most recent sample window showed acquire-wait
@@ -95,14 +99,9 @@ func (s *poolBackpressureSampler) Shedding() bool {
 }
 
 func (s *poolBackpressureSampler) run() {
-	defer close(s.done)
-
-	// Establish the baseline. The first window after Start runs from now
-	// until the first tick; we don't have meaningful delta data yet so we
-	// stay in admit mode.
-	stats := poolBackpressureStats(s.poolStatter)
-	s.lastCount = stats.EmptyAcquireCount
-	s.lastWait = stats.EmptyAcquireWaitTime
+	// The first window runs from the baseline until the next tick. There is no
+	// delta before it ends, so requests are admitted.
+	baselined := s.runPass(s.readBaseline)
 
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
@@ -112,25 +111,56 @@ func (s *poolBackpressureSampler) run() {
 		case <-s.stop:
 			return
 		case <-t.C:
-			s.sampleOnce()
+			if baselined {
+				s.runPass(s.sampleOnce)
+			} else {
+				baselined = s.runPass(s.readBaseline)
+			}
 		}
 	}
+}
+
+// runPass runs one read of the pool and reports whether it finished. A read that
+// panicked says nothing about the pool, so requests are admitted, as they are
+// before the first window: the last verdict would otherwise stand, and a pool
+// that can no longer be read would refuse requests until the next restart.
+func (s *poolBackpressureSampler) runPass(read func()) bool {
+	if telemetry.RunRecovered("database pool sampler", read) {
+		s.shedding.Store(false)
+		return false
+	}
+	return true
+}
+
+// readBaseline stores the cumulative counters the first window starts from.
+func (s *poolBackpressureSampler) readBaseline() {
+	stats := poolBackpressureStats(s.poolStatter)
+	s.lastCount = stats.EmptyAcquireCount
+	s.lastWait = stats.EmptyAcquireWaitTime
+	s.lastTotal = stats.TotalConns
 }
 
 // sampleOnce reads the current cumulative counters, computes the average wait
 // over the window since the last sample, and publishes the shed/admit verdict.
 // Pulled out so unit tests can drive the sampler synchronously without timing
 // dependencies.
+//
+// The pool counts the opening of a connection as a wait. While it opens connections, a wait says
+// how long the database takes to accept one and not that requests wait for each other, so a window
+// in which the pool grew, or still could, sheds nothing: one slow connect on a busy host refused
+// every request of the next 100 ms with the pool nearly idle.
 func (s *poolBackpressureSampler) sampleOnce() {
 	stats := poolBackpressureStats(s.poolStatter)
 	count := stats.EmptyAcquireCount
 	wait := stats.EmptyAcquireWaitTime
 	deltaCount := count - s.lastCount
 	deltaWait := wait - s.lastWait
+	growing := stats.TotalConns > s.lastTotal || (stats.TotalConns > 0 && stats.TotalConns < stats.MaxConns)
 	s.lastCount = count
 	s.lastWait = wait
+	s.lastTotal = stats.TotalConns
 
-	if deltaCount <= 0 || deltaWait <= 0 {
+	if growing || deltaCount <= 0 || deltaWait <= 0 {
 		s.shedding.Store(false)
 		return
 	}

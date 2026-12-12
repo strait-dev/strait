@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/queue"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/queue"
 )
 
 // Integration tests for notifier reconnect/degraded behavior.

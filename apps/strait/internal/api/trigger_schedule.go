@@ -5,34 +5,22 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 	"strait/internal/store"
-
-	"github.com/robfig/cron/v3"
 )
 
 func alignToExecutionWindow(requested *time.Time, now time.Time, expr, tz string) (*time.Time, error) {
-	if tz == "" {
-		tz = "UTC"
-	}
-
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		return nil, err
-	}
-
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-	schedule, err := parser.Parse(expr)
-	if err != nil {
-		return nil, err
-	}
-
 	reference := now
 	if requested != nil && requested.After(reference) {
 		reference = *requested
 	}
-	referenceLocal := reference.In(loc)
 
-	if cronMatchesInstant(schedule, referenceLocal) {
+	opens, err := domain.ExecutionWindowOpensAt(expr, tz, reference)
+	if err != nil {
+		return nil, err
+	}
+
+	if !opens.After(reference) {
 		if requested != nil {
 			ts := requested.UTC()
 			return &ts, nil
@@ -40,15 +28,8 @@ func alignToExecutionWindow(requested *time.Time, now time.Time, expr, tz string
 		return nil, nil //nolint:nilnil // nil signals "trigger now" with no explicit time.
 	}
 
-	next := schedule.Next(referenceLocal)
-	nextUTC := next.UTC()
-	return &nextUTC, nil
-}
-
-func cronMatchesInstant(schedule cron.Schedule, ts time.Time) bool {
-	truncated := ts.Truncate(time.Minute)
-	previousMinute := truncated.Add(-time.Minute)
-	return schedule.Next(previousMinute).Equal(truncated)
+	opensUTC := opens.UTC()
+	return &opensUTC, nil
 }
 
 func triggerScheduledAt(
@@ -71,30 +52,24 @@ func triggerScheduledAt(
 	return scheduledAt, nil
 }
 
+// triggerTTL is the start deadline a trigger asks for, or zero.
+func triggerTTL(req TriggerRequest) time.Duration {
+	if req.TTLSecs == nil {
+		return 0
+	}
+	return time.Duration(*req.TTLSecs) * time.Second
+}
+
+func (s *Server) defaultRunTTL() time.Duration {
+	return time.Duration(s.config.DefaultRunTTLSecs) * time.Second
+}
+
+// triggerExpiresAt is the start deadline of the run a trigger would create, for
+// the dry run that creates none.
 func (s *Server) triggerExpiresAt(job *domain.Job, req TriggerRequest, scheduledAt *time.Time, now time.Time) time.Time {
-	expiresBase := triggerExpiryBase(now, scheduledAt)
-	if req.TTLSecs != nil && *req.TTLSecs > 0 {
-		return expiresBase.Add(time.Duration(*req.TTLSecs) * time.Second)
-	}
-	if job.RunTTLSecs > 0 {
-		return expiresBase.Add(time.Duration(job.RunTTLSecs) * time.Second)
-	}
-	if s.config.DefaultRunTTLSecs > 0 {
-		return expiresBase.Add(time.Duration(s.config.DefaultRunTTLSecs) * time.Second)
-	}
-	return expiresBase.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-}
-
-func triggerInitialStatus(scheduledAt *time.Time, now time.Time) domain.RunStatus {
+	due := now
 	if scheduledAt != nil && scheduledAt.After(now) {
-		return domain.StatusDelayed
+		due = *scheduledAt
 	}
-	return domain.StatusQueued
-}
-
-func triggerExpiryBase(now time.Time, scheduledAt *time.Time) time.Time {
-	if scheduledAt != nil && scheduledAt.After(now) {
-		return *scheduledAt
-	}
-	return now
+	return runs.StartDeadline(job, triggerTTL(req), s.defaultRunTTL(), due)
 }

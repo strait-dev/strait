@@ -3,14 +3,16 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http/httptrace"
 	"sync"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/dispatch"
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 type httpDispatchTraceRecorder struct {
@@ -85,10 +87,38 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 
 	tracedCtx := httptrace.WithClientTrace(ctx, traceRecorder.clientTrace())
 
-	// Secrets and checkpoint live in two independent cache entries and must
-	// be resolved independently. Resume headers depend on checkpoint being
-	// populated on every retry attempt, not just retries that also miss the
-	// secrets cache.
+	inputs, err := e.dispatchInputs(tracedCtx, job, run)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	target, opts, err := e.httpCall(job.EndpointURL, job, run, buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := e.recordCall(tracedCtx, run, store.CallPrimary); err != nil {
+		if errors.Is(err, domain.ErrRunCanceled) {
+			return nil, nil, err
+		}
+		// Nothing was sent, so the run waits like one whose inputs could not be read.
+		return nil, nil, newSetupError(false, "%w", err)
+	}
+
+	result, err := dispatch.Call(tracedCtx, target, run.Payload, opts)
+	gotLastByte := time.Now()
+	if result.NotSent {
+		e.withdrawCall(tracedCtx, run, store.CallPrimary)
+	}
+
+	return result.Output, traceRecorder.executionTrace(gotLastByte), err
+}
+
+// dispatchInputs reads what the request headers are built from. Secrets and checkpoint
+// live in two independent cache entries and must be resolved independently: resume
+// headers depend on the checkpoint being populated on every retry attempt, not just
+// retries that also miss the secrets cache.
+func (e *Executor) dispatchInputs(ctx context.Context, job *domain.Job, run *domain.JobRun) (dispatchHeaderInputs, error) {
 	var inputs dispatchHeaderInputs
 	var secretsErr error
 
@@ -97,7 +127,7 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 		inputs.secrets = cached
 	} else {
 		dispatchWG.Go(func() {
-			inputs.secrets, secretsErr = e.dispatchSecrets(tracedCtx, job)
+			inputs.secrets, secretsErr = e.dispatchSecrets(ctx, job)
 		})
 	}
 	if run.Attempt > 1 {
@@ -105,27 +135,16 @@ func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *dom
 		if cached, ok := dispatchCacheGet[*domain.RunCheckpoint](ctx, checkpointCacheKey); ok {
 			inputs.checkpoint = cached
 		} else {
-			dispatchWG.Go(func() {
-				inputs.checkpoint, _ = e.store.GetLatestCheckpoint(tracedCtx, run.ID)
-			})
+			if scope, scopeErr := store.NewProjectScope(run.ProjectID); scopeErr == nil {
+				dispatchWG.Go(func() {
+					inputs.checkpoint, _ = e.store.GetLatestCheckpointScoped(ctx, scope, run.ID)
+				})
+			}
 		}
 	}
 	dispatchWG.Wait()
 	if run.Attempt > 1 && inputs.checkpoint != nil {
 		dispatchCacheSet(ctx, "checkpoint:"+run.ID, inputs.checkpoint)
 	}
-
-	if secretsErr != nil {
-		return nil, nil, fmt.Errorf("load job %s secrets: %w", job.ID, secretsErr)
-	}
-
-	extraHeaders, err := e.buildDispatchHeaders(job, run, inputs.secrets, inputs.checkpoint)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	result, err := e.dispatchToEndpoint(tracedCtx, job.EndpointURL, run, extraHeaders)
-	gotLastByte := time.Now()
-
-	return result, traceRecorder.executionTrace(gotLastByte), err
+	return inputs, secretsErr
 }

@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestTriggerIdempotencyKeyPrefersPrimaryHeader(t *testing.T) {
+func TestTriggerIdempotencyKeyPrefersPrimaryHeader_RUNS030(t *testing.T) {
 	t.Parallel()
 
 	key, err := triggerIdempotencyKey(&TriggerJobInput{
@@ -56,45 +56,17 @@ func TestTriggerIdempotencyHitReturnsExistingRun(t *testing.T) {
 			require.Equal(t, "idem-key",
 				key)
 
-			return &domain.JobRun{ID: "run-existing", Status: domain.StatusQueued}, nil
+			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
 	}}
 
 	hit, err := srv.triggerIdempotencyHit(context.Background(), &domain.Job{ID: "job-1"}, "idem-key")
 	require.NoError(t, err)
 
-	assertIdempotencyResponse(t, hit, "run-existing", domain.StatusQueued)
+	assertIdempotencyResponse(t, hit, "run-existing", domain.RunStateQueued)
 }
 
-func TestResolveTriggerIdempotencyConflictReturnsWinningRun(t *testing.T) {
-	t.Parallel()
-
-	srv := &Server{store: &APIStoreMock{
-		GetRunByIdempotencyKeyFunc: func(_ context.Context, jobID, key string) (*domain.JobRun, error) {
-			require.Equal(t, "job-1",
-				jobID)
-			require.Equal(t, "idem-key",
-				key)
-
-			return &domain.JobRun{ID: "run-winner", Status: domain.StatusExecuting}, nil
-		},
-	}}
-
-	err := srv.resolveTriggerIdempotencyConflict(
-		context.Background(),
-		&domain.Job{ID: "job-1"},
-		"idem-key",
-		domain.ErrIdempotencyConflict,
-	)
-
-	var statusErr *rawStatusError
-	require.ErrorAs(
-		t, err, &statusErr)
-
-	assertIdempotencyResponse(t, statusErr, "run-winner", domain.StatusExecuting)
-}
-
-func assertIdempotencyResponse(t *testing.T, err *rawStatusError, runID string, status domain.RunStatus) {
+func assertIdempotencyResponse(t *testing.T, err *rawStatusError, runID string, status domain.RunStateName) {
 	t.Helper()
 	require.Error(t, err)
 	require.Equal(t, http.StatusOK,

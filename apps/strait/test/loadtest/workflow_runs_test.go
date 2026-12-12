@@ -1,23 +1,21 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
 import (
 	"context"
-	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/domain"
 )
 
 func TestWorkflowRuns_Get(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-run-get-" + newID()
+	projectID := newProject(t)
 	workflowRunID := seedWorkflowRun(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/workflow-runs/"+workflowRunID+"/", nil)
@@ -29,19 +27,18 @@ func TestWorkflowRuns_Get(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-workflow-run", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-workflow-run", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestWorkflowRuns_ListSteps(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-run-steps-" + newID()
+	projectID := newProject(t)
 	workflowRunID := seedWorkflowRun(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/workflow-runs/"+workflowRunID+"/steps", nil)
@@ -53,19 +50,18 @@ func TestWorkflowRuns_ListSteps(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-workflow-run-steps", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-workflow-run-steps", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestWorkflowRuns_GetLabels(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-run-labels-" + newID()
+	projectID := newProject(t)
 	workflowRunID := seedWorkflowRun(t, projectID)
 
 	tgt := newTargeter("GET", "/v1/workflow-runs/"+workflowRunID+"/labels", nil)
@@ -77,21 +73,20 @@ func TestWorkflowRuns_GetLabels(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-workflow-run-labels", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-workflow-run-labels", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestWorkflowRuns_Cancel(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-run-cancel-" + newID()
-	workflowRunIDs := make([]string, 200)
-	for i := range 200 {
+	projectID := newProject(t)
+	workflowRunIDs := make([]string, baselineRequests())
+	for i := range workflowRunIDs {
 		workflowRunIDs[i] = seedWorkflowRun(t, projectID)
 	}
 
@@ -101,9 +96,7 @@ func TestWorkflowRuns_Cancel(t *testing.T) {
 		pos := i % int64(len(workflowRunIDs))
 		tgt.Method = "DELETE"
 		tgt.URL = baseURL + "/v1/workflow-runs/" + workflowRunIDs[pos] + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -123,8 +116,7 @@ func TestWorkflowRuns_Cancel(t *testing.T) {
 }
 
 func TestWorkflowRuns_PauseResume(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-run-pause-resume-" + newID()
+	projectID := newProject(t)
 	workflowRunIDs := make([]string, 1000)
 	for i := range 1000 {
 		workflowRunIDs[i] = seedWorkflowRun(t, projectID)
@@ -148,7 +140,6 @@ func TestWorkflowRuns_PauseResume(t *testing.T) {
 						domain.WfStatusRunning,
 
 						nil))
-
 		}
 	}
 
@@ -158,10 +149,7 @@ func TestWorkflowRuns_PauseResume(t *testing.T) {
 		pos := i % int64(len(workflowRunIDs))
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/workflow-runs/" + workflowRunIDs[pos] + "/pause"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -171,10 +159,7 @@ func TestWorkflowRuns_PauseResume(t *testing.T) {
 		pos := i % int64(len(workflowRunIDs))
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/workflow-runs/" + workflowRunIDs[pos] + "/resume"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -188,7 +173,7 @@ func TestWorkflowRuns_PauseResume(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		pauseMetrics := runStress(t, "pause-workflow-run", pauseTargeter, withRate(200), withWorkers(20), withDuration(3*time.Second))
-		assertSuccessRate(t, pauseMetrics, 0.80)
+		assertAdmittedSuccessRate(t, pauseMetrics, 0.80)
 		assertNoServerErrors(t, pauseMetrics)
 
 		resumeMetrics := runStress(t, "resume-workflow-run", resumeTargeter, withRate(200), withWorkers(20), withDuration(3*time.Second))
@@ -196,7 +181,7 @@ func TestWorkflowRuns_PauseResume(t *testing.T) {
 	})
 	t.Run("spike", func(t *testing.T) {
 		pauseMetrics := runSpike(t, "pause-workflow-run", pauseTargeter, withWorkers(20), withDuration(3*time.Second))
-		assertSuccessRate(t, pauseMetrics, 0.80)
+		assertAdmittedSuccessRate(t, pauseMetrics, 0.80)
 		assertNoServerErrors(t, pauseMetrics)
 
 		resumeMetrics := runSpike(t, "resume-workflow-run", resumeTargeter, withWorkers(20), withDuration(3*time.Second))

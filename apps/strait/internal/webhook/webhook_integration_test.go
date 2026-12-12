@@ -17,15 +17,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/testutil"
-	"strait/internal/webhook"
-
 	"github.com/google/uuid"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
+	"strait/internal/webhook"
 )
 
 var testDB *testutil.TestDB
@@ -59,7 +59,6 @@ func mustClean(t *testing.T, ctx context.Context) {
 	t.Helper()
 	require.NoError(t, testDB.
 		CleanTables(ctx))
-
 }
 
 func newID() string {
@@ -91,13 +90,14 @@ func createPendingWebhookDelivery(t *testing.T, ctx context.Context, st *store.Q
 // TEXT column (no FK), so any value works.
 func stampDeliveryProject(t *testing.T, ctx context.Context, d *domain.WebhookDelivery) {
 	t.Helper()
-	d.ProjectID = "webhook-itest-proj"
+	d.ProjectID = testutil.ID("webhook-itest-proj")
 	_, err := testDB.Pool.Exec(ctx,
 		`UPDATE webhook_deliveries SET project_id = $1 WHERE id = $2`, d.ProjectID, d.ID)
 	require.NoError(t, err)
 }
 
 func runWebhookWorkerUntilDelivered(t *testing.T, ctx context.Context, worker *webhook.DeliveryWorker, st *store.Queries, projectID, deliveryID string) {
+	t.Helper()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	t.Helper()
@@ -113,7 +113,7 @@ func runWebhookWorkerUntilDelivered(t *testing.T, ctx context.Context, worker *w
 
 	deadline := time.After(5 * time.Second)
 	for {
-		got, err := st.GetWebhookDelivery(ctx, projectID, deliveryID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(projectID), deliveryID)
 		require.NoError(t, err)
 
 		if got.Status == domain.WebhookStatusDelivered {
@@ -128,7 +128,7 @@ func runWebhookWorkerUntilDelivered(t *testing.T, ctx context.Context, worker *w
 	}
 }
 
-func TestDeliveryWorker_AllowPrivateEndpointsWorksWithoutHTTPTransportOption(t *testing.T) {
+func TestDeliveryWorker_AllowPrivateEndpointsWorksWithoutHTTPTransportOption_EVT109(t *testing.T) {
 	ctx := context.Background()
 	st := mustStore(t)
 	mustClean(t, ctx)
@@ -149,7 +149,6 @@ func TestDeliveryWorker_AllowPrivateEndpointsWorksWithoutHTTPTransportOption(t *
 	require.EqualValues(t, 1, received.
 		Load(),
 	)
-
 }
 
 func TestDeliveryWorker_AllowPrivateEndpointsOrderInsensitiveWithHTTPTransport(t *testing.T) {
@@ -194,7 +193,6 @@ func TestDeliveryWorker_AllowPrivateEndpointsOrderInsensitiveWithHTTPTransport(t
 			require.EqualValues(t, 1, received.
 				Load(),
 			)
-
 		})
 	}
 }
@@ -238,7 +236,7 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 	require.NoError(t, st.CreateWebhookDelivery(ctx,
 		d))
 	stampDeliveryProject(t, ctx, d)
-	require.NotEqual(t, "", d.
+	require.NotEmpty(t, d.
 		ID)
 
 	worker := webhook.NewDeliveryWorker(st, slog.Default(), webhook.WithConcurrency(2))
@@ -267,7 +265,7 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 		receivedHeaders.
 			Get("Content-Type"))
 	require.Equal(t, d.ID, receivedHeaders.
-		Get("X-Strait-Delivery-ID"))
+		Get("X-Strait-Delivery-Id"))
 
 	var bodyMap map[string]any
 	require.NoError(t, json.Unmarshal(receivedBody,
@@ -284,7 +282,7 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 	// but the DB update happens asynchronously after the response.
 	dbDeadline := time.After(5 * time.Second)
 	for {
-		got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 		require.NoError(t, err)
 
 		if got.Status == domain.WebhookStatusDelivered {
@@ -301,14 +299,13 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 	cancel()
 	_ = worker.Shutdown(context.Background())
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WebhookStatusDelivered,
 
 		got.Status)
 	require.NotNil(t, got.DeliveredAt)
-	require.EqualValues(t, 1, got.Attempts)
-
+	require.Equal(t, 1, got.Attempts)
 }
 
 // TestRetryFlowWithRealPersistence verifies that a failed delivery is retried
@@ -349,7 +346,6 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 
 	worker := webhook.NewDeliveryWorker(st, slog.Default(),
 		webhook.WithConcurrency(1),
-		webhook.WithRetryPolicy(domain.WebhookRetryPolicyFixed),
 	)
 
 	// Manually poll so we can control timing and update next_retry_at
@@ -363,7 +359,7 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 		cancel()
 		_ = worker.Shutdown(context.Background())
 
-		got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 		require.NoError(t, err)
 
 		if got.Status == domain.WebhookStatusDelivered {
@@ -376,17 +372,15 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 			got.NextRetryAt = &resetTime
 			require.NoError(t, st.UpdateWebhookDelivery(ctx,
 				got))
-
 		}
 
 		// Need a fresh worker since the old one has been shut down.
 		worker = webhook.NewDeliveryWorker(st, slog.Default(),
 			webhook.WithConcurrency(1),
-			webhook.WithRetryPolicy(domain.WebhookRetryPolicyFixed),
 		)
 	}
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WebhookStatusDelivered,
 
@@ -399,12 +393,11 @@ func TestRetryFlowWithRealPersistence(t *testing.T) {
 
 		callCount.
 			Load(), int32(3))
-
 }
 
-// TestDeadLetterAfterMaxRetries verifies that a delivery is moved to "dead"
+// TestDeadLetterAfterMaxRetries_EVT095 verifies that a delivery is moved to "dead"
 // after exhausting all retry attempts, with the final state persisted.
-func TestDeadLetterAfterMaxRetries(t *testing.T) {
+func TestDeadLetterAfterMaxRetries_EVT095(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()
@@ -436,7 +429,6 @@ func TestDeadLetterAfterMaxRetries(t *testing.T) {
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		worker := webhook.NewDeliveryWorker(st, slog.Default(),
 			webhook.WithConcurrency(1),
-			webhook.WithRetryPolicy(domain.WebhookRetryPolicyFixed),
 		)
 
 		workerCtx, cancel := context.WithCancel(ctx)
@@ -456,10 +448,9 @@ func TestDeadLetterAfterMaxRetries(t *testing.T) {
 		got.NextRetryAt = &resetTime
 		require.NoError(t, st.UpdateWebhookDelivery(ctx,
 			got))
-
 	}
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WebhookStatusDead,
 
@@ -469,10 +460,9 @@ func TestDeadLetterAfterMaxRetries(t *testing.T) {
 
 		got.Attempts,
 	)
-	require.NotEqual(t, "", got.
+	require.NotEmpty(t, got.
 		LastError,
 	)
-
 }
 
 func waitForWebhookAttempt(t *testing.T, ctx context.Context, st *store.Queries, projectID, deliveryID string, attempts int) *domain.WebhookDelivery {
@@ -483,7 +473,7 @@ func waitForWebhookAttempt(t *testing.T, ctx context.Context, st *store.Queries,
 	defer ticker.Stop()
 
 	for {
-		got, err := st.GetWebhookDelivery(ctx, projectID, deliveryID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(projectID), deliveryID)
 		require.NoError(t, err)
 
 		if got.Attempts >= attempts || got.Status == domain.WebhookStatusDead {
@@ -512,7 +502,7 @@ func TestConcurrentWebhookDeliveries(t *testing.T) {
 	var totalRequests atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		deliveryID := r.Header.Get("X-Strait-Delivery-ID")
+		deliveryID := r.Header.Get("X-Strait-Delivery-Id")
 		if _, loaded := deliveredIDs.LoadOrStore(deliveryID, true); loaded {
 			assert.Failf(t, "test failure", "duplicate delivery for ID %s", deliveryID)
 		}
@@ -568,7 +558,7 @@ func TestConcurrentWebhookDeliveries(t *testing.T) {
 	for {
 		allDelivered := true
 		for _, id := range ids {
-			got, err := st.GetWebhookDelivery(ctx, "webhook-itest-proj", id)
+			got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(testutil.ID("webhook-itest-proj")), id)
 			require.NoError(t, err)
 
 			if got.Status != domain.WebhookStatusDelivered {
@@ -592,12 +582,11 @@ func TestConcurrentWebhookDeliveries(t *testing.T) {
 
 	// Final verification: all are marked delivered in the DB.
 	for _, id := range ids {
-		got, err := st.GetWebhookDelivery(ctx, "webhook-itest-proj", id)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(testutil.ID("webhook-itest-proj")), id)
 		require.NoError(t, err)
 		require.Equal(t, domain.WebhookStatusDelivered,
 
 			got.Status)
-
 	}
 }
 
@@ -619,7 +608,7 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 		Active:     true,
 	}
 	require.NoError(t, st.CreateWebhookSubscription(ctx, sub))
-	require.NotEqual(t, "", sub.
+	require.NotEmpty(t, sub.
 		ID)
 	require.False(t, sub.CreatedAt.
 		IsZero())
@@ -659,7 +648,7 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 	subs, err := st.ListWebhookSubscriptions(ctx, projectID)
 	require.NoError(t, err)
 	require.Len(t, subs, 2)
-	require.NoError(t, st.DeleteWebhookSubscription(ctx, sub.ID))
+	require.NoError(t, st.DeleteWebhookSubscription(ctx, testutil.AccessProjectScope(sub.ProjectID), sub.ID))
 
 	// Delete
 
@@ -668,13 +657,12 @@ func TestWebhookSubscriptionCRUD(t *testing.T) {
 	require.Len(t, subs, 1)
 
 	// Delete non-existent should return error.
-	err = st.DeleteWebhookSubscription(ctx, "non-existent-id")
+	err = st.DeleteWebhookSubscription(ctx, testutil.AccessProjectScope(sub.ProjectID), testutil.ID("non-existent-id"))
 	require.Error(t, err)
 
 	// Get deleted should return error.
 	_, err = st.GetWebhookSubscription(ctx, sub.ID)
 	require.Error(t, err)
-
 }
 
 // TestDeliveryStatusTracking verifies that the full lifecycle of a delivery
@@ -705,12 +693,12 @@ func TestDeliveryStatusTracking(t *testing.T) {
 		d))
 	stampDeliveryProject(t, ctx, d)
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WebhookStatusPending,
 
 		got.Status)
-	require.EqualValues(t, 0, got.Attempts)
+	require.Equal(t, 0, got.Attempts)
 	require.Nil(t, got.
 		DeliveredAt,
 	)
@@ -737,7 +725,7 @@ func TestDeliveryStatusTracking(t *testing.T) {
 
 	deadline := time.After(5 * time.Second)
 	for {
-		got, err = st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+		got, err = st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 		require.NoError(t, err)
 
 		if got.Status == domain.WebhookStatusDelivered {
@@ -755,9 +743,9 @@ func TestDeliveryStatusTracking(t *testing.T) {
 	require.Equal(t, domain.WebhookStatusDelivered,
 
 		got.Status)
-	require.EqualValues(t, 1, got.Attempts)
+	require.Equal(t, 1, got.Attempts)
 	require.NotNil(t, got.DeliveredAt)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		LastError,
 	)
 
@@ -771,25 +759,27 @@ func TestDeliveryStatusTracking(t *testing.T) {
 		require.NotEqual(t, d.ID,
 
 			p.ID)
-
 	}
 }
 
-// TestTimeoutHandlingWithSlowServer verifies that the worker correctly handles
+// TestTimeoutHandlingWithSlowServer_EVT102 verifies that the worker correctly handles
 // webhook endpoints that exceed the request timeout.
-func TestTimeoutHandlingWithSlowServer(t *testing.T) {
+func TestTimeoutHandlingWithSlowServer_EVT102(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()
 	st := mustStore(t)
 	mustClean(t, ctx)
 
+	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Sleep longer than the webhook timeout to force a context deadline exceeded.
-		time.Sleep(10 * time.Second)
+		// Answer only when the test is over, so the delivery runs into the
+		// webhook timeout.
+		<-release
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
+	defer close(release)
 
 	now := time.Now()
 	d := &domain.WebhookDelivery{
@@ -819,7 +809,7 @@ func TestTimeoutHandlingWithSlowServer(t *testing.T) {
 	// Wait for the first attempt (which will timeout).
 	deadline := time.After(30 * time.Second)
 	for {
-		got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 		require.NoError(t, err)
 
 		if got.Attempts >= 1 {
@@ -835,7 +825,7 @@ func TestTimeoutHandlingWithSlowServer(t *testing.T) {
 	cancel()
 	_ = worker.Shutdown(context.Background())
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.False(t, got.Status !=
 		domain.
@@ -845,7 +835,7 @@ func TestTimeoutHandlingWithSlowServer(t *testing.T) {
 			domain.
 				WebhookStatusDead,
 	)
-	require.NotEqual(t, "", got.
+	require.NotEmpty(t, got.
 		LastError,
 	)
 	require.GreaterOrEqual(t,
@@ -855,12 +845,11 @@ func TestTimeoutHandlingWithSlowServer(t *testing.T) {
 
 	// After a timeout, the delivery should still be pending (retryable)
 	// or dead if max attempts were reached.
-
 }
 
-// TestClientErrorDeadLetters verifies that a 4xx response (non-retryable)
+// TestClientErrorDeadLetters_EVT093 verifies that a 4xx response (non-retryable)
 // immediately dead-letters the delivery without retrying.
-func TestClientErrorDeadLetters(t *testing.T) {
+func TestClientErrorDeadLetters_EVT093(t *testing.T) {
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	ctx := context.Background()
@@ -896,7 +885,7 @@ func TestClientErrorDeadLetters(t *testing.T) {
 
 	deadline := time.After(5 * time.Second)
 	for {
-		got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+		got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 		require.NoError(t, err)
 
 		if got.Status == domain.WebhookStatusDead {
@@ -912,13 +901,13 @@ func TestClientErrorDeadLetters(t *testing.T) {
 	cancel()
 	_ = worker.Shutdown(context.Background())
 
-	got, err := st.GetWebhookDelivery(ctx, d.ProjectID, d.ID)
+	got, err := st.GetWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(d.ProjectID), d.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.WebhookStatusDead,
 
 		got.
 			Status)
-	require.EqualValues(t, 1, got.Attempts)
+	require.Equal(t, 1, got.Attempts)
 	require.EqualValues(t, 1, callCount.
 		Load())
 	require.False(t, got.LastStatusCode ==
@@ -929,91 +918,4 @@ func TestClientErrorDeadLetters(t *testing.T) {
 	)
 
 	// 4xx errors are not retryable, so only 1 attempt should have been made.
-
-}
-
-// TestEnqueueSubscriptionWebhooksIntegration verifies that subscription-based
-// webhooks are correctly enqueued and delivered for matching event types.
-func TestEnqueueSubscriptionWebhooksIntegration(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	ctx := context.Background()
-	st := mustStore(t)
-	mustClean(t, ctx)
-
-	var received atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		received.Add(1)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	projectID := newID()
-
-	// Create subscriptions: one matches, one does not, one is inactive.
-	matchingSub := &domain.WebhookSubscription{
-		ProjectID:  projectID,
-		WebhookURL: srv.URL,
-		EventTypes: []string{"run.completed"},
-		Secret:     "s1",
-		Active:     true,
-	}
-	nonMatchingSub := &domain.WebhookSubscription{
-		ProjectID:  projectID,
-		WebhookURL: srv.URL + "/nomatch",
-		EventTypes: []string{"run.failed"},
-		Secret:     "s2",
-		Active:     true,
-	}
-	inactiveSub := &domain.WebhookSubscription{
-		ProjectID:  projectID,
-		WebhookURL: srv.URL + "/inactive",
-		EventTypes: []string{"run.completed"},
-		Secret:     "s3",
-		Active:     false,
-	}
-
-	for _, sub := range []*domain.WebhookSubscription{matchingSub, nonMatchingSub, inactiveSub} {
-		require.NoError(t, st.CreateWebhookSubscription(ctx, sub))
-
-	}
-
-	// List subscriptions (only active ones are returned).
-	subs, err := st.ListWebhookSubscriptions(ctx, projectID)
-	require.NoError(t, err)
-
-	worker := webhook.NewDeliveryWorker(st, slog.Default(), webhook.WithConcurrency(2))
-	payload, _ := json.Marshal(map[string]string{"run_id": "test-run-1"})
-	worker.EnqueueSubscriptionWebhooks(ctx, subs, "run.completed", payload)
-
-	// Verify only one delivery was created (matching sub only).
-	pending, err := st.ListPendingWebhookRetries(ctx)
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	require.Equal(t, srv.URL,
-
-		pending[0].WebhookURL,
-	)
-
-	// Run the worker to deliver it.
-	workerCtx, cancel := context.WithCancel(ctx)
-	concWG.Go(func() {
-		_ = worker.RunWorker(workerCtx, 100*time.Millisecond)
-	})
-
-	deadline := time.After(5 * time.Second)
-	for received.Load() == 0 {
-		select {
-		case <-deadline:
-			require.Fail(t, "timed out waiting for subscription webhook delivery")
-		default:
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
-	cancel()
-	_ = worker.Shutdown(context.Background())
-	require.EqualValues(t, 1, received.
-		Load(),
-	)
-
 }

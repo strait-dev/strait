@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
 )
 
 type fakeServerSecretDecryptor struct{}
@@ -18,14 +18,14 @@ func (fakeServerSecretDecryptor) Decrypt(ciphertext []byte) ([]byte, error) {
 	return ciphertext, nil
 }
 
-type fakeServerPlanEnforcer struct{}
+type fakeServerConnectionLimit struct{}
 
-func (*fakeServerPlanEnforcer) CheckWorkerConnectionLimit(_ context.Context, _ string, _ int) error {
-	return nil
+func (*fakeServerConnectionLimit) ReserveConnection(_ context.Context, _, _ string, _ time.Duration) (func(), error) {
+	return func() {}, nil
 }
 
-func (*fakeServerPlanEnforcer) GetActiveProjectOrgID(_ context.Context, projectID string) (string, error) {
-	return "org-" + projectID, nil
+func (*fakeServerConnectionLimit) RenewConnections(_ context.Context, refs []domain.WorkerConnectionRef, _ time.Duration) []error {
+	return make([]error, len(refs))
 }
 
 type fakeServerReadyRunEnqueuer struct{}
@@ -43,7 +43,7 @@ func (*fakeServerRunFinalizer) FinalizeWorkerRunResult(_ context.Context, _, _, 
 // TestNewServer_NilPubRejected pins the precondition that NewServer must
 // refuse a nil publisher. The worker stream relies on pubsub for cross-
 // replica force-disconnect, API-key revocation broadcast, and run-result
-// fan-out — booting without it would panic on the first connect, far away
+// fan-out: booting without it would panic on the first connect, far away
 // from any signal a startup-time misconfiguration is the cause.
 func TestNewServer_NilPubRejected(t *testing.T) {
 	t.Parallel()
@@ -68,13 +68,15 @@ func testConfig() *config.Config {
 
 // TestBuildServer_Plaintext verifies that an empty TLS config produces a plaintext server.
 func TestBuildServer_Plaintext(t *testing.T) {
+	t.Parallel()
+
 	s := &Server{
 		cfg:            testConfig(),
 		registry:       NewConnectionRegistry(),
 		resultChannels: NewResultChannelRegistry(),
 	}
 
-	gs, err := s.buildServer()
+	gs, err := s.buildServer(s.newWorkerService())
 	require.NoError(t, err)
 	require.NotNil(t, gs)
 
@@ -92,7 +94,7 @@ func TestGRPCListenAddress_DefaultsToLoopback(t *testing.T) {
 		grpcListenAddress(cfg))
 }
 
-func TestValidateGRPCPlaintextExposure_BlocksPublicBind(t *testing.T) {
+func TestValidateGRPCPlaintextExposure_BlocksPublicBind_WRK120(t *testing.T) {
 	t.Parallel()
 
 	cfg := testConfig()
@@ -116,6 +118,8 @@ func TestValidateGRPCPlaintextExposure_AllowsLoopback(t *testing.T) {
 	tests := []string{"127.0.0.1", "::1", "localhost"}
 	for _, bind := range tests {
 		t.Run(bind, func(t *testing.T) {
+			t.Parallel()
+
 			cfg := testConfig()
 			cfg.GRPCBindAddr = bind
 			require.NoError(t, validateGRPCPlaintextExposure(cfg))
@@ -135,6 +139,8 @@ func TestValidateGRPCPlaintextExposure_AllowsTLSOnPublicBind(t *testing.T) {
 
 // TestBuildServer_OnlyCertPath_Error verifies that setting only cert path (not key) returns error.
 func TestBuildServer_OnlyCertPath_Error(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	cfg.GRPCTLSCertPath = "/tmp/cert.pem"
 	cfg.GRPCTLSKeyPath = ""
@@ -145,7 +151,7 @@ func TestBuildServer_OnlyCertPath_Error(t *testing.T) {
 		resultChannels: NewResultChannelRegistry(),
 	}
 
-	_, err := s.buildServer()
+	_, err := s.buildServer(s.newWorkerService())
 	require.Error(
 		t, err)
 	require.Contains(t, err.Error(), "both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH")
@@ -153,6 +159,8 @@ func TestBuildServer_OnlyCertPath_Error(t *testing.T) {
 
 // TestBuildServer_OnlyKeyPath_Error verifies that setting only key path (not cert) returns error.
 func TestBuildServer_OnlyKeyPath_Error(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	cfg.GRPCTLSCertPath = ""
 	cfg.GRPCTLSKeyPath = "/tmp/key.pem"
@@ -163,7 +171,7 @@ func TestBuildServer_OnlyKeyPath_Error(t *testing.T) {
 		resultChannels: NewResultChannelRegistry(),
 	}
 
-	_, err := s.buildServer()
+	_, err := s.buildServer(s.newWorkerService())
 	require.Error(
 		t, err)
 	require.Contains(t, err.Error(), "both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH")
@@ -171,6 +179,8 @@ func TestBuildServer_OnlyKeyPath_Error(t *testing.T) {
 
 // TestBuildServer_BothPathsSet_BadCert verifies that invalid cert/key files return an error.
 func TestBuildServer_BothPathsSet_BadCert(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	cfg.GRPCTLSCertPath = "/tmp/does-not-exist-cert.pem"
 	cfg.GRPCTLSKeyPath = "/tmp/does-not-exist-key.pem"
@@ -181,7 +191,7 @@ func TestBuildServer_BothPathsSet_BadCert(t *testing.T) {
 		resultChannels: NewResultChannelRegistry(),
 	}
 
-	_, err := s.buildServer()
+	_, err := s.buildServer(s.newWorkerService())
 	require.Error(
 		t, err)
 	require.Contains(t, err.Error(), "grpc tls: load cert")
@@ -189,6 +199,8 @@ func TestBuildServer_BothPathsSet_BadCert(t *testing.T) {
 
 // TestNewServer_Plaintext verifies NewServer succeeds with plaintext config.
 func TestNewServer_Plaintext(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
@@ -198,10 +210,12 @@ func TestNewServer_Plaintext(t *testing.T) {
 }
 
 func TestNewServer_AppliesOptionsAndSkipsNilOption(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	limiter := &fakeGRPCAuthLimiter{}
 	decryptor := fakeServerSecretDecryptor{}
-	enforcer := &fakeServerPlanEnforcer{}
+	limit := &fakeServerConnectionLimit{}
 	enqueuer := &fakeServerReadyRunEnqueuer{}
 
 	srv, err := NewServer(
@@ -212,7 +226,7 @@ func TestNewServer_AppliesOptionsAndSkipsNilOption(t *testing.T) {
 		WithAuthLimiter(limiter),
 		WithVersion("test-version"),
 		WithSecretDecryptor(decryptor),
-		WithBillingEnforcer(enforcer),
+		WithConnectionLimit(limit),
 		WithReadyRunEnqueuer(enqueuer),
 	)
 	require.NoError(t, err)
@@ -222,12 +236,14 @@ func TestNewServer_AppliesOptionsAndSkipsNilOption(t *testing.T) {
 	require.Same(t, limiter, srv.authLimiter)
 	require.Equal(t, "test-version", srv.version)
 	require.Equal(t, decryptor, srv.secretDecryptor)
-	require.Same(t, enforcer, srv.billingEnforcer)
+	require.Same(t, limit, srv.connectionLimit)
 	require.Same(t, enqueuer, srv.readyRunQueue)
 }
 
 // TestServer_Registry verifies Registry() returns the internal registry.
 func TestServer_Registry(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
@@ -240,6 +256,8 @@ func TestServer_Registry(t *testing.T) {
 
 // TestServer_WorkerDispatcher verifies WorkerDispatcher() returns a non-nil dispatcher.
 func TestServer_WorkerDispatcher(t *testing.T) {
+	t.Parallel()
+
 	cfg := testConfig()
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
@@ -271,7 +289,6 @@ func TestServer_SentryMetadata(t *testing.T) {
 		t.Parallel()
 
 		meta := (&Server{version: "test-version"}).sentryMetadata()
-		require.Equal(t, string(domain.BuildEdition()), meta.edition)
 		require.Equal(t, "test-version", meta.version)
 		require.Empty(t, meta.mode)
 		require.Empty(t, meta.region)
@@ -285,7 +302,6 @@ func TestServer_SentryMetadata(t *testing.T) {
 		cfg.DefaultRegion = "test-region"
 
 		meta := (&Server{cfg: cfg, version: "test-version"}).sentryMetadata()
-		require.Equal(t, string(domain.BuildEdition()), meta.edition)
 		require.Equal(t, "test-version", meta.version)
 		require.Equal(t, "all", meta.mode)
 		require.Equal(t, "test-region", meta.region)
@@ -359,5 +375,32 @@ func TestServer_ServeReturnsNilAfterGracefulStop(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		srv.GracefulStop()
 		t.Fatal("Serve did not return after context cancellation")
+	}
+}
+
+// TestServer_ServeReturnsNilWhenStoppedBeforeServing pins the shutdown race in
+// which a cancelled context reaches GracefulStop before Serve starts: Serve
+// reports a clean stop, not grpc.ErrServerStopped.
+func TestServer_ServeReturnsNilWhenStoppedBeforeServing(t *testing.T) {
+	t.Parallel()
+
+	cfg := testConfig()
+	cfg.GRPCAllowPlaintext = true
+	cfg.WorkerDBSyncInterval = time.Hour
+	cfg.WorkerDisconnectSweepInterval = time.Hour
+	srv, err := NewServer(cfg, nil, noopPub{})
+	require.NoError(t, err)
+	srv.GracefulStop()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Serve(ctx) }()
+
+	select {
+	case err := <-errCh:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Serve did not return on a stopped server")
 	}
 }

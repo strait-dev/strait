@@ -2,12 +2,8 @@ package api
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -27,20 +23,17 @@ func (s *Server) handleWorkflowStepDurations(ctx context.Context, input *Workflo
 	if err != nil {
 		return nil, err
 	}
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	if _, err := s.ownedWorkflow(ctx, input.WorkflowID); err != nil {
+		return nil, err
+	}
+	span.SetAttributes(attribute.String(fieldWorkflowID, input.WorkflowID), attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
+	backend, err := s.requireWorkflowAnalytics()
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowNotFound) {
-			return nil, huma.Error404NotFound("workflow not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	span.SetAttributes(attribute.String("workflow_id", input.WorkflowID), attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-	result, rErr := s.analytics().GetWorkflowStepDurations(ctx, projectID, input.WorkflowID, from, to)
+	result, rErr := backend.GetWorkflowStepDurations(ctx, projectID, input.WorkflowID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get workflow step durations")
+		return nil, internalError("failed to get workflow step durations", rErr)
 	}
 	return &WorkflowStepDurationsOutput{Body: result}, nil
 }
@@ -64,10 +57,14 @@ func (s *Server) handleWorkflowCompletionRates(ctx context.Context, input *Workf
 	if err != nil {
 		return nil, err
 	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
-	result, rErr := s.analytics().GetWorkflowCompletionRates(ctx, projectID, from, to, bucket)
+	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)), attribute.String("bucket", bucket))
+	backend, err := s.requireWorkflowAnalytics()
+	if err != nil {
+		return nil, err
+	}
+	result, rErr := backend.GetWorkflowCompletionRates(ctx, projectID, from, to, bucket)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get workflow completion rates")
+		return nil, internalError("failed to get workflow completion rates", rErr)
 	}
 	return &WorkflowCompletionRatesOutput{Body: result}, nil
 }
@@ -86,10 +83,14 @@ func (s *Server) handleWorkflowAnalyticsSummary(ctx context.Context, input *Work
 	if err != nil {
 		return nil, err
 	}
-	span.SetAttributes(attribute.String("from", from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
-	result, rErr := s.analytics().GetWorkflowSummary(ctx, projectID, from, to)
+	span.SetAttributes(attribute.String(fieldFrom, from.Format(time.RFC3339)), attribute.String("to", to.Format(time.RFC3339)))
+	backend, err := s.requireWorkflowAnalytics()
+	if err != nil {
+		return nil, err
+	}
+	result, rErr := backend.GetWorkflowSummary(ctx, projectID, from, to)
 	if rErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get workflow summary")
+		return nil, internalError("failed to get workflow summary", rErr)
 	}
 	return &WorkflowAnalyticsSummaryOutput{Body: result}, nil
 }

@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package scheduler
 
 import (
@@ -8,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 type mockBatchStore struct {
@@ -21,26 +22,21 @@ type mockBatchStore struct {
 	jobs              map[string]*domain.Job
 	getJobCalls       atomic.Int32
 	tryAdvisoryLockFn func(ctx context.Context, lockID int64) (bool, error)
+	withTxCalled      bool
+	drainTxCalled     bool
+	committed         bool
+	rolledBack        bool
+	// drained are the items of the open transaction, deleted only if it commits.
+	drained []string
 }
 
-func (m *mockBatchStore) ListFlushableBatches(_ context.Context) ([]store.FlushableBatch, error) {
-	return m.flushable, nil
+func (m *mockBatchStore) ListFlushableBatches(context.Context, store.HeldBatches) ([]store.FlushableBatch, error) {
+	batches := m.flushable
+	m.flushable = nil // each batch holds one run's items
+	return batches, nil
 }
 
-func (m *mockBatchStore) DrainBatchBuffer(_ context.Context, _, _ string, _ int) ([]domain.BatchBufferItem, error) {
-	return m.drainedItems, nil
-}
-
-func (m *mockBatchStore) ListBatchBufferItems(_ context.Context, _, _ string, _ int) ([]domain.BatchBufferItem, error) {
-	return m.drainedItems, nil
-}
-
-func (m *mockBatchStore) DeleteBatchBufferItems(_ context.Context, ids []string) error {
-	m.deletedItems = append(m.deletedItems, ids...)
-	return nil
-}
-
-func (m *mockBatchStore) GetJob(_ context.Context, id string) (*domain.Job, error) {
+func (m *mockBatchStore) GetJobScoped(_ context.Context, _ store.TenantScope, id string) (*domain.Job, error) {
 	m.getJobCalls.Add(1)
 	if m.jobs != nil {
 		if job, ok := m.jobs[id]; ok {
@@ -48,10 +44,6 @@ func (m *mockBatchStore) GetJob(_ context.Context, id string) (*domain.Job, erro
 		}
 	}
 	return nil, nil
-}
-
-func (m *mockBatchStore) CreateRun(_ context.Context, _ *domain.JobRun) error {
-	return nil
 }
 
 func (m *mockBatchStore) TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error) {
@@ -65,28 +57,27 @@ func (m *mockBatchStore) ReleaseAdvisoryLock(_ context.Context, _ int64) error {
 	return nil
 }
 
-type mockTransactionalBatchStore struct {
-	*mockBatchStore
-	withTxCalled  bool
-	drainTxCalled bool
-	committed     bool
-	rolledBack    bool
-}
-
-func (m *mockTransactionalBatchStore) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
+func (m *mockBatchStore) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
 	m.withTxCalled = true
-	err := fn(ctx, nil)
-	if err != nil {
+	m.drained = nil
+	if err := fn(ctx, nil); err != nil {
 		m.rolledBack = true
 		return err
 	}
 	m.committed = true
+	m.deletedItems = append(m.deletedItems, m.drained...)
 	return nil
 }
 
-func (m *mockTransactionalBatchStore) DrainBatchBufferInTx(ctx context.Context, _ store.DBTX, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error) {
+func (m *mockBatchStore) DrainBatchBufferInTx(
+	_ context.Context, _ store.DBTX, _, _ string, _ int,
+) ([]domain.BatchBufferItem, error) {
 	m.drainTxCalled = true
-	return m.DrainBatchBuffer(ctx, jobID, batchKey, limit)
+	for i := range m.drainedItems {
+		item := m.drainedItems[i]
+		m.drained = append(m.drained, item.ID)
+	}
+	return m.drainedItems, nil
 }
 
 func TestBatchFlusher_FlushesReadyBatch(t *testing.T) {
@@ -173,7 +164,7 @@ func TestBatchFlusher_FlushesReadyBatch(t *testing.T) {
 func TestBatchFlusher_TransactionalFlushDrainsAndEnqueuesInOneCommit(t *testing.T) {
 	t.Parallel()
 
-	bs := &mockTransactionalBatchStore{mockBatchStore: &mockBatchStore{
+	bs := &mockBatchStore{
 		flushable: []store.FlushableBatch{
 			{JobID: "job-1", ProjectID: "proj-1", BatchKey: "key", ItemCount: 2},
 		},
@@ -184,7 +175,7 @@ func TestBatchFlusher_TransactionalFlushDrainsAndEnqueuesInOneCommit(t *testing.
 		jobs: map[string]*domain.Job{
 			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 2},
 		},
-	}}
+	}
 	var enqueued []*domain.JobRun
 	q := &mockQueue{
 		enqueueFn: func(_ context.Context, run *domain.JobRun) error {
@@ -208,13 +199,13 @@ func TestBatchFlusher_TransactionalFlushDrainsAndEnqueuesInOneCommit(t *testing.
 		enqueued[0].
 			IdempotencyKey,
 	)
-	require.Empty(t, bs.deletedItems)
+	require.Equal(t, []string{"item-1", "item-2"}, bs.deletedItems, "the commit takes the items it carries")
 }
 
 func TestBatchFlusher_TransactionalRunTTLOverridesTimeout(t *testing.T) {
 	t.Parallel()
 
-	bs := &mockTransactionalBatchStore{mockBatchStore: &mockBatchStore{
+	bs := &mockBatchStore{
 		flushable: []store.FlushableBatch{
 			{JobID: "job-1", ProjectID: "proj-1", BatchKey: "key", ItemCount: 1},
 		},
@@ -224,7 +215,7 @@ func TestBatchFlusher_TransactionalRunTTLOverridesTimeout(t *testing.T) {
 		jobs: map[string]*domain.Job{
 			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, RunTTLSecs: 3600, BatchMaxSize: 1},
 		},
-	}}
+	}
 	var enqueued *domain.JobRun
 	q := &mockQueue{
 		enqueueFn: func(_ context.Context, run *domain.JobRun) error {
@@ -246,7 +237,7 @@ func TestBatchFlusher_TransactionalRunTTLOverridesTimeout(t *testing.T) {
 func TestBatchFlusher_TransactionalEnqueueFailureRollsBackDrain(t *testing.T) {
 	t.Parallel()
 
-	bs := &mockTransactionalBatchStore{mockBatchStore: &mockBatchStore{
+	bs := &mockBatchStore{
 		flushable: []store.FlushableBatch{
 			{JobID: "job-1", ProjectID: "proj-1", BatchKey: "key", ItemCount: 1},
 		},
@@ -256,7 +247,7 @@ func TestBatchFlusher_TransactionalEnqueueFailureRollsBackDrain(t *testing.T) {
 		jobs: map[string]*domain.Job{
 			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 1},
 		},
-	}}
+	}
 	q := &mockQueue{
 		enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
 			return errors.New("enqueue failed")
@@ -318,7 +309,7 @@ func BenchmarkMarshalBatchPayload(b *testing.B) {
 func TestBatchFlusher_TransactionalIdempotencyConflictCommitsDrain(t *testing.T) {
 	t.Parallel()
 
-	bs := &mockTransactionalBatchStore{mockBatchStore: &mockBatchStore{
+	bs := &mockBatchStore{
 		flushable: []store.FlushableBatch{
 			{JobID: "job-1", ProjectID: "proj-1", BatchKey: "key", ItemCount: 1},
 		},
@@ -328,7 +319,7 @@ func TestBatchFlusher_TransactionalIdempotencyConflictCommitsDrain(t *testing.T)
 		jobs: map[string]*domain.Job{
 			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 1},
 		},
-	}}
+	}
 	q := &mockQueue{
 		enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
 			return domain.ErrIdempotencyConflict
@@ -342,7 +333,9 @@ func TestBatchFlusher_TransactionalIdempotencyConflictCommitsDrain(t *testing.T)
 	)
 }
 
-func TestBatchFlusher_EnqueueFailureDoesNotDeleteBufferedItems(t *testing.T) {
+// A batch is drained only in the transaction that writes its run: there is no
+// path that deletes the items apart from it.
+func TestBatchFlusher_DUR372_ARefusedEnqueueRollsTheDrainBack(t *testing.T) {
 	t.Parallel()
 
 	bs := &mockBatchStore{
@@ -363,6 +356,8 @@ func TestBatchFlusher_EnqueueFailureDoesNotDeleteBufferedItems(t *testing.T) {
 	}
 	flusher := NewBatchFlusher(bs, q, time.Second)
 	flusher.poll(context.Background())
+	require.True(t, bs.drainTxCalled)
+	require.True(t, bs.rolledBack)
 	require.Empty(t, bs.deletedItems)
 }
 

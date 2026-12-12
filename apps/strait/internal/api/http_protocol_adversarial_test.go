@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestHTTPProtocol_CRLFInjectionInHeaders verifies that CRLF sequences in
+// TestHTTPProtocol_CRLFInjectionInHeaders_REST022 verifies that CRLF sequences in
 // header values do not cause header splitting in the response.
-func TestHTTPProtocol_CRLFInjectionInHeaders(t *testing.T) {
+func TestHTTPProtocol_CRLFInjectionInHeaders_REST022(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -33,9 +33,9 @@ func TestHTTPProtocol_CRLFInjectionInHeaders(t *testing.T) {
 	}
 }
 
-// TestHTTPProtocol_ExtremelyManyHeaders sends a request with 1000+ headers and
+// TestHTTPProtocol_ExtremelyManyHeaders_REST023 sends a request with 1000+ headers and
 // verifies the server does not crash.
-func TestHTTPProtocol_ExtremelyManyHeaders(t *testing.T) {
+func TestHTTPProtocol_ExtremelyManyHeaders_REST023(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -75,15 +75,15 @@ func TestHTTPProtocol_ExtremelyLargeHeaderValue(t *testing.T) {
 	// Any non-panic response is a pass.
 }
 
-// TestHTTPProtocol_ContentLengthMismatch sends a request where Content-Length
+// TestHTTPProtocol_ContentLengthMismatch_REST024 sends a request where Content-Length
 // exceeds the actual body size.
-func TestHTTPProtocol_ContentLengthMismatch(t *testing.T) {
+func TestHTTPProtocol_ContentLengthMismatch_REST024(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
 	body := strings.Repeat("x", 50)
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(body))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("Content-Type", "application/json")
 	req.ContentLength = 100 // Claim 100 bytes but only send 50.
@@ -96,14 +96,14 @@ func TestHTTPProtocol_ContentLengthMismatch(t *testing.T) {
 	// The server should respond with an error or handle it gracefully.
 }
 
-// TestHTTPProtocol_DuplicateContentType sends a request with two Content-Type
+// TestHTTPProtocol_DuplicateContentType_REST020 sends a request with two Content-Type
 // headers and verifies the server handles it without crashing.
-func TestHTTPProtocol_DuplicateContentType(t *testing.T) {
+func TestHTTPProtocol_DuplicateContentType_REST020(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(`{"name":"test"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(`{"name":"test"}`))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Add("Content-Type", "application/json")
 	req.Header.Add("Content-Type", "text/plain")
@@ -114,14 +114,14 @@ func TestHTTPProtocol_DuplicateContentType(t *testing.T) {
 		rec.Code)
 }
 
-// TestHTTPProtocol_MissingContentTypeOnPOST sends a POST request with a JSON
+// TestHTTPProtocol_MissingContentTypeOnPOST_REST019 sends a POST request with a JSON
 // body but no Content-Type header.
-func TestHTTPProtocol_MissingContentTypeOnPOST(t *testing.T) {
+func TestHTTPProtocol_MissingContentTypeOnPOST_REST019(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(`{"name":"test"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(`{"name":"test"}`))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	// Deliberately omit Content-Type.
 
@@ -140,7 +140,7 @@ func TestHTTPProtocol_ChunkedZeroLength(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(""))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Transfer-Encoding", "chunked")
@@ -163,7 +163,7 @@ func TestHTTPProtocol_UnexpectedMethods(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			t.Parallel()
 
-			req := httptest.NewRequest(method, "/v1/jobs", nil)
+			req := httptest.NewRequestWithContext(t.Context(), method, "/v1/jobs", nil)
 			req.Header.Set("X-Internal-Secret", "test-secret-value")
 
 			rec := httptest.NewRecorder()
@@ -181,7 +181,7 @@ func TestHTTPProtocol_UnexpectedMethods(t *testing.T) {
 	t.Run("OPTIONS", func(t *testing.T) {
 		t.Parallel()
 
-		req := httptest.NewRequest(http.MethodOptions, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/v1/jobs", nil)
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 
 		rec := httptest.NewRecorder()
@@ -191,15 +191,15 @@ func TestHTTPProtocol_UnexpectedMethods(t *testing.T) {
 	})
 }
 
-// TestHTTPProtocol_VeryLongURLPath sends a request with a 100KB URL path and
+// TestHTTPProtocol_VeryLongURLPath_REST025 sends a request with a 100KB URL path and
 // verifies the server does not crash.
-func TestHTTPProtocol_VeryLongURLPath(t *testing.T) {
+func TestHTTPProtocol_VeryLongURLPath_REST025(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
 	longPath := "/v1/jobs/" + strings.Repeat("a", 100*1024)
-	req := httptest.NewRequest(http.MethodGet, longPath, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, longPath, nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 
 	rec := httptest.NewRecorder()
@@ -226,7 +226,7 @@ func TestHTTPProtocol_MassiveQueryParameters(t *testing.T) {
 		fmt.Fprintf(&b, "key%d=val%d", i, i)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, b.String(), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, b.String(), nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 
 	rec := httptest.NewRecorder()
@@ -242,7 +242,7 @@ func TestHTTPProtocol_BodyOnGETRequest(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", strings.NewReader(`{"unexpected":"body"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", strings.NewReader(`{"unexpected":"body"}`))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("Content-Type", "application/json")
 
@@ -256,6 +256,8 @@ func TestHTTPProtocol_BodyOnGETRequest(t *testing.T) {
 
 // TestHTTPProtocol_KeepAliveAbuse sends 100 sequential requests to the same
 // server and verifies goroutine count remains stable.
+//
+//nolint:paralleltest // counts goroutines of the whole process.
 func TestHTTPProtocol_KeepAliveAbuse(t *testing.T) {
 	// Not parallel: measures global goroutine count.
 

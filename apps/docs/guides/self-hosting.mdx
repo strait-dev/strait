@@ -1,26 +1,16 @@
 ---
 title: "Self-Hosting"
-description: "Run the community edition on your own infrastructure with Docker Compose or a Vercel-hosted dashboard."
+description: "Run Strait on your own infrastructure with Docker Compose."
 icon: "server"
 ---
 
-Strait ships as a single Go binary, so self-hosting is mostly a matter of running that binary next to PostgreSQL, Redis, and Sequin. This guide covers the community edition. The hosted service at [strait.dev](https://strait.dev) is never required to run Strait yourself.
+Strait ships as a single Go binary, so self-hosting is mostly a matter of running that binary next to PostgreSQL and Redis. Strait is self-hosted only: there is no hosted service, and nothing here needs an account with anyone.
 
-The community edition has no cloud billing limits. It does not include the hosted cloud dashboard as a service, vendor support, BYO-cloud contracts, or launch-disabled roadmap features such as SSO/SAML.
-
-There are two common setups. Pick the one that matches where you want the dashboard to live.
-
-| | Vercel dashboard | Full Docker stack |
-|---|---|---|
-| Setup | One click, then environment variables | `make selfhost` |
-| Dashboard runs on | Your Vercel account | Your hardware |
-| API runs on | Any host the dashboard can reach | Docker Compose on the same host |
-| PostgreSQL | Neon, Supabase, or any hosted/self-hosted instance | Bundled `postgres:18-alpine` |
-| Best for | Teams that want a managed dashboard | On-prem or Docker-first teams |
+Self-hosting does not include vendor support or roadmap features such as SSO/SAML.
 
 For production scaling, region strategy, and splitting API and worker capacity, read [Deployment](/guides/deployment) after you have a stack running.
 
-## Option 1: Full Docker stack
+## Full Docker stack
 
 This is the fastest way to get everything running on one host.
 
@@ -28,7 +18,7 @@ This is the fastest way to get everything running on one host.
 
 - [Docker](https://docs.docker.com/get-docker/) and Docker Compose v2 or newer
 - 2 GB RAM minimum, 4 GB recommended
-- Ports 3000, 8080, 5432, and 6379 free
+- Ports 3000 and 8080 free
 
 ### Quick start
 
@@ -38,13 +28,13 @@ cd strait
 make selfhost
 ```
 
-`make selfhost` generates secrets with `./packages/scripts/selfhost-init.sh`, then starts the stack with `docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d`.
+`make selfhost` generates secrets with `./packages/scripts/selfhost-init.sh`, then starts the stack with `docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d`. The server and dashboard images are built from your checkout, so the first start takes a few minutes.
 
 Check the API and open the dashboard:
 
 ```bash
 curl http://localhost:8080/health
-# {"edition":"community","status":"ok"}
+# {"status":"ok"}
 
 open http://localhost:3000
 ```
@@ -58,33 +48,33 @@ make selfhost-reset   # stop and wipe data and secrets
 
 ### What runs
 
-| Service | Image | Port | Purpose |
+| Service | Image | Host port | Purpose |
 |---|---|---|---|
-| `strait-api` | `ghcr.io/strait-dev/strait` | 8080 | API server and worker |
-| `strait-app` | `ghcr.io/strait-dev/strait-app` | 3000 | Dashboard |
-| `strait-postgres` | `postgres:18-alpine` | 5432 | Source of truth and queue |
-| `strait-redis` | `redis:8-alpine` | 6379 | Pub/sub, SSE, worker-plane signalling |
-| `strait-sequin` | `sequin/sequin` | internal | Change data capture feeding real-time updates |
+| `strait-api` | Built from `apps/strait` | 8080 | API server and worker |
+| `strait-app` | Built from `apps/app` | 3000 | Dashboard |
+| `strait-postgres` | `postgres:19.0` | none | Source of truth and queue |
+| `strait-redis` | `redis:8.12.2-alpine` | none | Pub/sub, SSE, worker-plane signalling |
 
-`docker-compose.base.yml` defines the required runtime and `docker-compose.selfhost.yml` pins the self-host images to known-good release tags, so `docker compose up` reproduces the same combination every time. Override `STRAIT_IMAGE` or `STRAIT_APP_IMAGE` to track a different tag.
+`docker-compose.base.yml` defines the required runtime and `docker-compose.selfhost.yml` builds the server and dashboard from the checkout you start it in, so both always match it. To run images you already have, set `STRAIT_IMAGE`, `STRAIT_APP_IMAGE`, and `STRAIT_PULL_POLICY=missing` in `.env.selfhost`.
 
-## Option 2: Vercel dashboard
+Sign-up and password mail go through Resend. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in `.env.selfhost`: without a real key no verification mail is sent, so nobody can sign in to the dashboard. `RESEND_FROM_EMAIL` is the from address for the dashboard's mail and the API's notification email, on a domain verified in your Resend account. It has no default: with a real key and no address, the API refuses to start, and the dashboard logs `email_config_invalid` once at startup and fails each email with an error that names the setting.
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fstrait-dev%2Fstrait&project-name=strait-app&repository-name=strait-app&root-directory=apps%2Fapp&install-command=cd+..%2F..+%26%26+bun+install+--frozen-lockfile&build-command=cd+..%2F..+%26%26+cd+apps%2Fapp+%26%26+bun+run+build%3Avercel&env=AUTH_DATABASE_URL%2CBETTER_AUTH_URL%2CBETTER_AUTH_SECRET%2CSTRAIT_API_URL%2COIDC_ISSUER%2COIDC_AUDIENCE%2COIDC_PRIVATE_KEY_PEM)
+### Dashboard address and CORS
 
-The button forks the repo and starts a Vercel import. Keep the root directory set to `apps/app` and use the build command documented in [apps/app/README.md](https://github.com/strait-dev/strait/blob/master/apps/app/README.md).
+The stack serves the dashboard at `http://localhost:3000`. It sets the API's `CORS_ALLOWED_ORIGINS` to that origin, so only the dashboard can call the API from a browser. If you serve the dashboard from another address, for example behind a TLS proxy, set `DASHBOARD_ORIGIN=https://dashboard.example.com` in `.env.selfhost`. It sets the dashboard's `BETTER_AUTH_URL` and the API's `CORS_ALLOWED_ORIGINS` together. To allow more than one origin, set `CORS_ALLOWED_ORIGINS` itself to a comma-separated list; it overrides `DASHBOARD_ORIGIN` for the API.
 
-The dashboard still needs a Strait API server. Run the API with Option 1, on a VPS, or on any public host Vercel can reach, then point `STRAIT_API_URL` at it in Vercel environment variables. `AUTH_DATABASE_URL` must point at a PostgreSQL database reachable from Vercel. Set `BETTER_AUTH_URL` to the final dashboard origin so cookies and OAuth callback URLs are scoped correctly.
+### Run the dashboard on its own
+
+The dashboard image is the same one the stack builds: `docker build -f apps/app/Dockerfile -t strait-app .` from the repo root. Run it on any host that can reach your API and the dashboard's PostgreSQL database. It needs `AUTH_DATABASE_URL`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and `STRAIT_API_URL`; see [`apps/app/README.md`](https://github.com/strait-dev/strait/blob/master/apps/app/README.md). If `AUTH_DATABASE_URL` points at Strait's database, give the dashboard a [role of its own](/guides/deployment#dashboard-role).
 
 ## Dependencies
 
 | Dependency | Required for |
 |---|---|
-| PostgreSQL 18+ | Source of truth and PgQue-backed ready-event log |
+| PostgreSQL 19+ | Source of truth and PgQue-backed ready-event log |
 | Redis 8+ | Pub/sub, SSE streaming, gRPC worker-plane signalling |
-| Sequin v0.14.6 | CDC stream from PostgreSQL to Strait |
 
-All three are required. Strait fails fast when PostgreSQL, Redis, or Sequin is missing or unreachable. PostgreSQL must run with logical replication enabled (`wal_level=logical`) so Sequin can stream changes.
+Both are required. Strait fails fast when PostgreSQL or Redis is missing or unreachable, and when `ENCRYPTION_KEY` is not set.
 
 ## Resource sizing
 
@@ -94,28 +84,54 @@ All three are required. Strait fails fast when PostgreSQL, Redis, or Sequin is m
 | Small self-host | 2 CPU, 4 GB RAM | `WORKER_CONCURRENCY=25`, `DB_MAX_CONNS=50` |
 | Production single node | 4 CPU, 8 GB RAM | `WORKER_CONCURRENCY=50`, `DB_MAX_CONNS=100` |
 
-Keep `DB_MAX_CONNS` greater than or equal to `WORKER_CONCURRENCY`, then add headroom for API requests, migrations, Sequin, and the dashboard. If you scale Strait horizontally, multiply `DB_MAX_CONNS` by the number of Strait containers and make sure PostgreSQL `max_connections` can handle the total.
+`DB_MAX_CONNS` is split into [one pool per path](/configuration/environment-variables#connection-pools): API requests, run dispatch, background work, and analytics. A worker holds a database connection only while it runs a statement, not while it waits for your endpoint, so raise `DB_DISPATCH_MAX_CONNS` or `DB_MAX_CONNS` when `strait_db_pool_*` shows the dispatch pool full. Add headroom for migrations and the dashboard. If you scale Strait horizontally, multiply `DB_MAX_CONNS` by the number of Strait containers and make sure PostgreSQL `max_connections` can handle the total.
 
 ## Configuration
 
-Edit `.env.selfhost`, or add entries to the `environment:` block in `docker-compose.selfhost.yml`. The variables teams change most often:
+Set server settings in `.env.selfhost`. Each one reaches the API, including the sign-in settings (`OIDC_*`, `SESSION_*`) and the AWS credentials that `KEY_PROVIDER=aws-kms` and `BLOB_S3_BUCKET` use. A setting you leave out keeps its default.
+
+The API also gets the variables its libraries read: `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` (either case), `SSL_CERT_FILE` and `SSL_CERT_DIR`, the `OTEL_EXPORTER_OTLP_*` headers, timeout, compression, and certificates, `OTEL_RESOURCE_ATTRIBUTES`, the AWS SDK settings, and the Go runtime's `GOMEMLIMIT` and `GOMAXPROCS`. Compose reads the shell that runs it before `.env.selfhost`, so an exported `HTTPS_PROXY` or `AWS_SECRET_ACCESS_KEY` wins over the file. The proxy carries calls to your own services only, such as your collector and your mail provider; calls to project URLs never use it. Name services inside your network in `NO_PROXY`.
+
+The dashboard does not read `.env.selfhost` whole. It gets its own sign-in, mail, and Sentry settings and `INTERNAL_SECRET`, and none of the server's keys or database passwords. To give it another variable, add it under `strait-app` in `docker-compose.selfhost.yml`.
+
+The stack decides a few settings itself, and a value in `.env.selfhost` does not change them: `DATABASE_URL`, `DATABASE_PURGE_URL`, `DATABASE_ALLOW_INSECURE_LOCAL`, `REDIS_URL`, `PORT`, `MIGRATION_MODE`, and `ALLOW_PRIVATE_ENDPOINTS` (always `false`). It also never passes `STRAIT_ENV` or `ROUTE_RATE_LIMIT_MULTIPLIER`, so the API always runs as production. To change one of these, edit `docker-compose.selfhost.yml`.
+
+The variables teams change most often:
 
 | Variable | Default | Description |
 |---|---|---|
 | `WORKER_CONCURRENCY` | `25` | Maximum concurrent job executions |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
-| `SEQUIN_API_TOKEN` | generated | Bearer token shared by Strait and Sequin for CDC management API calls |
-| `RATE_LIMIT_REQUESTS` | `100` | Requests per minute per IP |
+| `RATE_LIMIT_REQUESTS` | `100` | Requests per minute per IP for requests with no API key. `0` turns the limit off |
 | `DEFAULT_JOB_TIMEOUT_SECS` | `300` | Default job timeout |
 | `DEFAULT_JOB_MAX_ATTEMPTS` | `3` | Default retry attempts |
 
 The full list lives in [Environment Variables](/configuration/environment-variables).
 
+## Database roles
+
+| Role | Used by | Can do |
+|---|---|---|
+| `strait` | Migrations and role setup | Everything; it owns the database. |
+| `strait_app` | The Strait server (`DATABASE_URL`) | Read and write rows. It is not a superuser, owns no table, and cannot change or delete audit log entries. |
+| `strait_purge` | The server's purge job (`DATABASE_PURGE_URL`) | Delete the audit log of a project that was purged, and nothing else. |
+| `strait_dashboard` | The dashboard (`AUTH_DATABASE_URL`) | Own the `strait_dashboard` schema, where the sign-in tables live. It cannot read Strait's tables, and `strait_app` cannot read its schema. |
+
+`./packages/scripts/selfhost-init.sh` writes their passwords into `.env.selfhost`, and the `strait-roles` service applies them after the migrations on every start. A backup does not carry database roles; after restoring onto a new PostgreSQL server, that service sets them up again.
+
+A session of `strait_app` reaches no project's rows until it names a project or asks for the platform scope, and the server does one or the other for everything it runs: see [tenant isolation](/guides/security#tenant-isolation-in-the-database).
+
+PostgreSQL and Redis publish no port on the host. For a database shell, use `docker exec -it strait-postgres psql -U strait strait`. If a tool on the host needs a connection, add a Compose file of your own that publishes `127.0.0.1:5432:5432` on the `postgres` service, and pass it with one more `-f`. Redis has no password, so never publish it on another address.
+
+## Audit logs of deleted projects
+
+A deleted project is purged 30 days after the delete, and its audit log with it. Place a legal hold to keep a log, or set `OPERATOR_ALERT_WEBHOOK_URL` in `.env.selfhost` to be [told of every delete](/guides/deployment#operator-alerts).
+
 ## Compose profiles
 
 | Profile | Included services | Command |
 |---|---|---|
-| `core` | PostgreSQL, Redis, Sequin, migrations, Strait API/worker | `make selfhost-core` |
+| `core` | PostgreSQL, Redis, migrations, Strait API/worker | `make selfhost-core` |
 | `dashboard` | Dashboard and dashboard migrations | `make selfhost` |
 | `observability` | Prometheus scrape endpoint | `make selfhost-observability` |
 
@@ -130,20 +146,20 @@ To skip the dashboard, drive the API directly with the internal secret from `.en
 ```bash
 SECRET="<INTERNAL_SECRET from .env.selfhost>"
 
-curl -X POST http://localhost:8080/v1/projects \
+PROJECT_ID=$(curl -s -X POST http://localhost:8080/v1/projects \
   -H "Content-Type: application/json" \
   -H "X-Internal-Secret: $SECRET" \
-  -d '{"id": "my-project", "org_id": "my-org", "name": "My Project"}'
+  -d '{"org_id": "my-org", "name": "My Project"}' | jq -r '.id')
 
 API_KEY=$(curl -s -X POST http://localhost:8080/v1/api-keys \
   -H "Content-Type: application/json" \
   -H "X-Internal-Secret: $SECRET" \
-  -d '{"project_id": "my-project", "name": "dev-key", "scopes": ["*"]}' | jq -r '.key')
+  -d "{\"project_id\": \"$PROJECT_ID\", \"name\": \"dev-key\", \"scopes\": [\"*\"], \"expires_in_days\": 90}" | jq -r '.key')
 
 curl -X POST http://localhost:8080/v1/jobs \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"project_id":"my-project","name":"My Job","slug":"my-job","endpoint_url":"https://httpbin.org/post","max_attempts":3,"timeout_secs":30}'
+  -d "{\"project_id\":\"$PROJECT_ID\",\"name\":\"My Job\",\"slug\":\"my-job\",\"endpoint_url\":\"https://httpbin.org/post\",\"max_attempts\":3,\"timeout_secs\":30}"
 ```
 
 ## Upgrading
@@ -151,11 +167,16 @@ curl -X POST http://localhost:8080/v1/jobs \
 For the full operator checklist, use [Self-Host Upgrades](/guides/self-host-upgrades).
 
 ```bash
-docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard pull
-docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d
+./packages/scripts/selfhost-backup.sh
+git pull
+make selfhost
 ```
 
 Migrations run automatically on startup.
+
+<Warning>
+Do not start this version on a data folder made by the Alpine image of PostgreSQL, which the stack used before. The Debian image sorts text differently, so the database needs a dump and restore: see [Move From the Alpine Image](/guides/self-host-upgrades#move-from-the-alpine-image).
+</Warning>
 
 ## Backups
 

@@ -1,0 +1,35 @@
+package workflow
+
+// Field names of the writes that move a step or pipeline run.
+const (
+	fieldError      = "error"
+	fieldFinishedAt = "finished_at"
+	fieldStartedAt  = "started_at"
+)
+
+// Keys of the event, audit and notification payloads.
+const (
+	keyApprovalID    = "approval_id"
+	keyDecision      = "decision"
+	keyExpiresAt     = "expires_at"
+	keyProjectID     = "project_id"
+	keyStepRef       = "step_ref"
+	keyStepRunID     = "step_run_id"
+	keyWorkflowID    = "workflow_id"
+	keyWorkflowRunID = "workflow_run_id"
+)
+
+const (
+	// actorSystem is the audit actor and actor type of what Strait does itself.
+	actorSystem = "system"
+	// outcomeError labels a metric of an operation that failed.
+	outcomeError = "error"
+	// labelUnknown stands for a metric label value outside the known set.
+	labelUnknown = "unknown"
+	// defaultResourceClass is the class of a step that names none.
+	defaultResourceClass = "small"
+	// Operators of a step condition that more than one switch names.
+	conditionContains = "contains"
+	conditionGTE      = "gte"
+	conditionRegex    = "regex"
+)

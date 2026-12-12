@@ -13,10 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/loadtest"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/loadtest"
+	"strait/internal/testutil"
 )
 
 func envOrDefault(key, def string) string {
@@ -26,7 +27,7 @@ func envOrDefault(key, def string) string {
 	return def
 }
 
-const loadtestProjectID = "loadtest-project"
+var loadtestProjectID = testutil.ID("loadtest-project")
 
 // jobIDs maps slug -> UUID for jobs created during setup.
 var (
@@ -56,7 +57,6 @@ func setupHarness(t *testing.T) *loadtest.Harness {
 
 	t.Cleanup(func() {
 		assert.NoError(t, h.Teardown())
-
 	})
 
 	// Create load test jobs once across all test functions
@@ -81,7 +81,7 @@ func resolveJobID(slug string) string {
 	return slug
 }
 
-// TestQuickValidation runs a reduced-scale throughput check in ~15 minutes.
+// TestQuickValidation runs a reduced-scale throughput check: 5 s steps, 3 minutes at most.
 // Use: LOADTEST_QUICK=true go test -tags=loadtest -run TestQuickValidation -timeout 15m ./internal/loadtest/...
 func TestQuickValidation(t *testing.T) {
 	if os.Getenv("LOADTEST_QUICK") == "" {
@@ -109,7 +109,7 @@ func TestQuickValidation(t *testing.T) {
 	t.Logf("total operations: %d", result.TotalOperations)
 	t.Logf("total errors: %d", result.TotalErrors)
 	t.Logf("duration: %s", result.Duration)
-	assert.NoError(t, h.WriteResult("quick_validation.json",
+	require.NoError(t, h.WriteResult("quick_validation.json",
 
 		result))
 	assert.GreaterOrEqual(t,
@@ -119,7 +119,6 @@ func TestQuickValidation(t *testing.T) {
 	)
 
 	// Basic assertions
-
 }
 
 // TestThroughputCeiling finds the maximum sustained throughput.
@@ -164,7 +163,6 @@ func TestThroughputCeiling(t *testing.T) {
 	assert.NoError(t, h.WriteResult("throughput_ceiling.json",
 
 		result))
-
 }
 
 // TestConcurrencyCeiling finds the maximum concurrent connections for HTTP-mode dispatch.
@@ -203,7 +201,6 @@ func TestConcurrencyCeiling(t *testing.T) {
 
 			result,
 		))
-
 	})
 }
 
@@ -212,7 +209,8 @@ func TestConcurrencyCeiling(t *testing.T) {
 func TestProductionSimulation(t *testing.T) {
 	tenantCount := 500
 	if v := os.Getenv("LOADTEST_TENANTS"); v != "" {
-		fmt.Sscanf(v, "%d", &tenantCount)
+		_, err := fmt.Sscanf(v, "%d", &tenantCount)
+		require.NoError(t, err, "LOADTEST_TENANTS is a number")
 	}
 
 	duration := 4 * time.Hour
@@ -270,7 +268,6 @@ func TestProductionSimulation(t *testing.T) {
 	assert.NoError(t, h.WriteResult("production_simulation.json",
 
 		result))
-
 }
 
 // TestBreakingPoint adds tenants until the system degrades.
@@ -307,8 +304,8 @@ func TestBreakingPoint(t *testing.T) {
 				TimeOfDayCurve: false, // Disable for consistent measurement
 				Duration:       30 * time.Minute,
 			},
-			func(ctx context.Context, tenant loadtest.TenantProfile, jobType string) error {
-				return h.TriggerJob(ctx, tenant.ID, "loadtest-fast-echo", map[string]any{
+			func(ctx context.Context, tenant loadtest.TenantProfile, _ string) error {
+				return h.TriggerJob(ctx, tenant.ID, testutil.ID("loadtest-fast-echo"), map[string]any{
 					"tenant":    tenant.ID,
 					"timestamp": time.Now().UnixMilli(),
 				})
@@ -343,7 +340,7 @@ func TestBreakingPoint(t *testing.T) {
 	}
 
 	result.MaxTenants = maxTenants
-	assert.NoError(t, h.WriteResult("breaking_point.json",
+	require.NoError(t, h.WriteResult("breaking_point.json",
 
 		result))
 
@@ -373,7 +370,8 @@ func TestEndurance(t *testing.T) {
 	}
 
 	if v := os.Getenv("LOADTEST_TARGET_RATE"); v != "" {
-		fmt.Sscanf(v, "%d", &targetRate)
+		_, err := fmt.Sscanf(v, "%d", &targetRate)
+		require.NoError(t, err, "LOADTEST_TARGET_RATE is a number")
 	}
 
 	h := setupHarness(t)
@@ -415,7 +413,6 @@ func TestEndurance(t *testing.T) {
 			alert.Severity ==
 				"DEGRADATION",
 		)
-
 	}
 
 	// Check for memory leaks: compare first and last metric snapshots
@@ -435,7 +432,6 @@ func TestEndurance(t *testing.T) {
 
 			2.0,
 		)
-
 	}
 	assert.NoError(t, h.WriteResult("endurance.json",
 
@@ -444,7 +440,6 @@ func TestEndurance(t *testing.T) {
 	assert.NoError(t, h.WriteResult("endurance_alerts.json",
 
 		alerts))
-
 }
 
 // TestErrorScenarios runs all error scenarios during production load.
@@ -501,12 +496,13 @@ func TestErrorScenarios(t *testing.T) {
 	assert.NoError(t, h.WriteResult("error_scenarios.json",
 
 		results))
-
 }
 
 // TestTestServerEndpoints validates the test HTTP server works correctly.
 func TestTestServerEndpoints(t *testing.T) {
-	srv := loadtest.NewTestServer(19000)
+	// The smoke test checks that each endpoint answers; signature verification has
+	// its own coverage in security_test.go.
+	srv := loadtest.NewTestServer(0, loadtest.WithUnsignedDispatch())
 	require.NoError(t, srv.
 		Start())
 
@@ -532,15 +528,15 @@ func TestTestServerEndpoints(t *testing.T) {
 
 	for _, ep := range endpoints {
 		t.Run(ep.name, func(t *testing.T) {
-			url := fmt.Sprintf("http://localhost:19000%s", ep.path)
+			url := fmt.Sprintf("http://%s%s", srv.Addr(), ep.path)
 			var req *http.Request
 			var err error
 
 			if ep.method == "POST" {
-				req, err = http.NewRequest("POST", url, bytes.NewBufferString(ep.body))
+				req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewBufferString(ep.body))
 				req.Header.Set("Content-Type", "application/json")
 			} else {
-				req, err = http.NewRequest("GET", url, nil)
+				req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, url, http.NoBody)
 			}
 			require.NoError(t, err)
 
@@ -556,7 +552,6 @@ func TestTestServerEndpoints(t *testing.T) {
 			)
 
 			// Flaky endpoint may return 500 - that's expected
-
 		})
 	}
 
@@ -575,7 +570,8 @@ var chaosScenarioTitles = map[string]string{
 	"database_failover":          "DUR-072 DUR-099 database_failover loses no run and is down under 30 s",
 	"redis_total_failure":        "DUR-067 DUR-100 redis_total_failure loses no run and realtime resumes under 10 s",
 	"connection_pool_exhaustion": "DUR-073 DUR-101 connection_pool_exhaustion backpressures without a crash and recovers under 30 s",
-	"run_event_flood":            "DUR-075 DUR-102 run_event_flood keeps runs working without a partial write",
+	"run_event_flood":            "DUR-075 run_event_flood keeps runs working without a partial write",
+	"disk_full":                  "DUR-102 disk_full refuses writes without corruption and recovers under 30 s",
 	"clock_skew":                 "DUR-091 DUR-103 clock_skew keeps future-dated runs and does not deliver them early",
 	"cascading_failure":          "DUR-104 cascading_failure loses no run and settles within 10 minutes",
 	"advisory_lock_hold":         "DUR-074 advisory_lock_hold does not deadlock and the leader returns under 45 s",
@@ -609,6 +605,7 @@ func logChaosResult(t *testing.T, r loadtest.ChaosResult) {
 // Or run a single scenario: go test -tags=loadtest -run TestChaosScenarios/worker_sigkill -timeout 30m.
 func TestChaosScenarios(t *testing.T) {
 	h := setupHarness(t)
+	require.NoError(t, jobIDsErr, "every chaos scenario triggers these jobs")
 	ce := newChaosEngine(h)
 
 	for _, scenario := range loadtest.AllChaosScenarios() {
@@ -629,6 +626,7 @@ func TestChaosScenarios(t *testing.T) {
 func TestChaosAll(t *testing.T) {
 	t.Run("DUR-105 every chaos scenario passes in sequence under background load", func(t *testing.T) {
 		h := setupHarness(t)
+		require.NoError(t, jobIDsErr, "every chaos scenario triggers these jobs")
 		ce := newChaosEngine(h)
 
 		results, err := ce.RunAll(context.Background())
@@ -668,7 +666,8 @@ func TestEnduranceWeekend(t *testing.T) {
 		}
 	}
 	if v := os.Getenv("LOADTEST_TARGET_RATE"); v != "" {
-		fmt.Sscanf(v, "%d", &targetRate)
+		_, err := fmt.Sscanf(v, "%d", &targetRate)
+		require.NoError(t, err, "LOADTEST_TARGET_RATE is a number")
 	}
 
 	h := setupHarness(t)
@@ -708,16 +707,14 @@ func TestEnduranceWeekend(t *testing.T) {
 			alert.Severity ==
 				"DEGRADATION",
 		)
-
 	}
 	assert.NoError(t, h.WriteResult("endurance_weekend.json",
 
 		result))
-
 }
 
-// TestProductionValidation runs load tests against a production deployment.
-// Use: LOADTEST_STRAIT_URL=https://api.strait.dev go test -tags=loadtest -run TestProductionValidation -timeout 2h ./internal/loadtest/...
+// TestProductionValidation runs load tests against a deployed Strait instance.
+// Use: LOADTEST_STRAIT_URL=https://strait.example.com go test -tags=loadtest -run TestProductionValidation -timeout 2h ./internal/loadtest/...
 func TestProductionValidation(t *testing.T) {
 	straitURL := os.Getenv("LOADTEST_STRAIT_URL")
 	if straitURL == "" || straitURL == "http://localhost:7676" {
@@ -763,5 +760,4 @@ func TestProductionValidation(t *testing.T) {
 	assert.NoError(t, h.WriteResult("production_validation.json",
 
 		result))
-
 }

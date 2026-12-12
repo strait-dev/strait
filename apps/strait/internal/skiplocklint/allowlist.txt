@@ -1,0 +1,6 @@
+# Where SKIP LOCKED still appears, one file per line:
+#
+#   file  uses  owner  reason
+#
+# "owner" is the work item or phase that removes the uses. The list only
+# shrinks: lower or remove a line when its uses go away. No new line is added.

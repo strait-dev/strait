@@ -10,9 +10,10 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // capturingHandler is a slog.Handler that captures all log records for inspection.
@@ -42,7 +43,8 @@ func (h *capturingHandler) allLogText() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var sb strings.Builder
-	for _, r := range h.records {
+	for i := range h.records {
+		r := &h.records[i]
 		sb.WriteString(r.Message)
 		sb.WriteString(" ")
 		r.Attrs(func(a slog.Attr) bool {
@@ -80,12 +82,12 @@ func TestSecrets_APIKeyHashNeverInLog(t *testing.T) {
 			key.ID = "key-001"
 			return nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServerWithEncryptor(t, mockStore, &mockQueue{}, &mockEncryptor{})
@@ -101,23 +103,23 @@ func TestSecrets_APIKeyHashNeverInLog(t *testing.T) {
 
 	// Revoke the key to exercise another logging path.
 	w2 := httptest.NewRecorder()
-	srv.ServeHTTP(w2, authedRequest(http.MethodDelete, "/v1/api-keys/key-001", ""))
+	srv.ServeHTTP(w2, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-001", "", "proj-1"))
 	// Status may be 200 or 204; we just want logs.
 
 	logText := handler.allLogText()
 	require.NotContains(t, logText, keyHash)
 }
 
-// TestSecrets_JWTKeyNotInErrors verifies that sending an invalid JWT to runTokenAuth
+// TestSecrets_JWTKeyNotInErrors_REST156 verifies that sending an invalid JWT to runTokenAuth
 // does not leak the signing key in the error response body.
-func TestSecrets_JWTKeyNotInErrors(t *testing.T) {
+func TestSecrets_JWTKeyNotInErrors_REST156(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	signingKey := srv.config.JWTSigningKey
 
 	// Send a request with a bogus JWT to the SDK run endpoint.
-	req := httptest.NewRequest(http.MethodGet, "/v1/sdk/runs/fake-run-id/dequeue", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/sdk/runs/fake-run-id/dequeue", nil)
 	req.Header.Set("Authorization", "Bearer totally-invalid-jwt-token")
 	req.Header.Set("Content-Type", "application/json")
 
@@ -166,9 +168,9 @@ func TestSecrets_WebhookSecretIsServerGenerated(t *testing.T) {
 		64 || got[:6] != "whsec_")
 }
 
-// TestSecrets_APIKeyPrefixOnlyInLog verifies that log entries contain at most the
+// TestSecrets_APIKeyPrefixOnlyInLog_ACC149 verifies that log entries contain at most the
 // first 12 characters of an API key (the prefix) and never the full raw key.
-func TestSecrets_APIKeyPrefixOnlyInLog(t *testing.T) {
+func TestSecrets_APIKeyPrefixOnlyInLog_ACC149(t *testing.T) {
 	t.Parallel()
 
 	handler := &capturingHandler{}
@@ -189,12 +191,12 @@ func TestSecrets_APIKeyPrefixOnlyInLog(t *testing.T) {
 			key.ID = "key-002"
 			return nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, mockStore, &mockQueue{}, nil)
@@ -206,7 +208,7 @@ func TestSecrets_APIKeyPrefixOnlyInLog(t *testing.T) {
 
 	// Revoke API key to trigger log entries.
 	w2 := httptest.NewRecorder()
-	srv.ServeHTTP(w2, authedRequest(http.MethodDelete, "/v1/api-keys/key-002", ""))
+	srv.ServeHTTP(w2, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-002", "", "proj-1"))
 
 	logText := handler.allLogText()
 	require.NotContains(t, logText, rawKey)
@@ -220,9 +222,9 @@ func TestSecrets_APIKeyPrefixOnlyInLog(t *testing.T) {
 	_ = prefix
 }
 
-// TestSecrets_PasswordFieldsNotSerialized verifies that domain objects with sensitive
+// TestSecrets_PasswordFieldsNotSerialized_PROJ066 verifies that domain objects with sensitive
 // fields tagged json:"-" properly omit those fields when marshaled to JSON.
-func TestSecrets_PasswordFieldsNotSerialized(t *testing.T) {
+func TestSecrets_PasswordFieldsNotSerialized_PROJ066(t *testing.T) {
 	t.Parallel()
 
 	// domain.APIKey has KeyHash tagged json:"-".
@@ -244,11 +246,11 @@ func TestSecrets_PasswordFieldsNotSerialized(t *testing.T) {
 
 	// domain.JobSecret has EncryptedValue tagged json:"-".
 	secret := domain.JobSecret{
-		ID:             "sec-001",
-		ProjectID:      "proj-1",
-		SecretKey:      "DATABASE_URL",
-		EncryptedValue: "enc:aes256gcm:base64ciphertext==",
-		Environment:    "production",
+		ID:          "sec-001",
+		ProjectID:   "proj-1",
+		SecretKey:   "DATABASE_URL",
+		Value:       domain.NewSecretValue([]byte("enc:aes256gcm:base64ciphertext==")),
+		Environment: "production",
 	}
 
 	data2, err := json.Marshal(secret)
@@ -256,5 +258,5 @@ func TestSecrets_PasswordFieldsNotSerialized(t *testing.T) {
 
 	jsonStr2 := string(data2)
 	require.NotContains(t, jsonStr2, "encrypted_value")
-	require.NotContains(t, jsonStr2, secret.EncryptedValue)
+	require.NotContains(t, jsonStr2, string(secret.Value.Reveal()))
 }

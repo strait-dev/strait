@@ -6,9 +6,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestEventSource_CreateRejectsSignatureWithoutAlgorithm guards the fail-open
@@ -42,7 +43,7 @@ func TestEventSource_DispatchFailsClosedWithoutAlgorithm(t *testing.T) {
 				// SignatureAlgorithm intentionally empty.
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			subsCalled = true
 			return nil, nil
 		},

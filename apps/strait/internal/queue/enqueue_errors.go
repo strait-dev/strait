@@ -34,8 +34,7 @@ func (e *TerminalEnqueueError) Unwrap() error {
 
 // AsTerminalEnqueue returns the wrapped terminal enqueue error when present.
 func AsTerminalEnqueue(err error) (*TerminalEnqueueError, bool) {
-	var terminal *TerminalEnqueueError
-	if errors.As(err, &terminal) {
+	if terminal, ok := errors.AsType[*TerminalEnqueueError](err); ok {
 		return terminal, true
 	}
 	return nil, false

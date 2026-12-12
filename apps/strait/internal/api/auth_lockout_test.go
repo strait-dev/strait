@@ -6,13 +6,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
 )
 
 func newTestServerWithRedis(t *testing.T, s APIStore) *Server {
@@ -32,9 +31,8 @@ func newTestServerWithRedis(t *testing.T, s APIStore) *Server {
 		Queue:       &mockQueue{},
 		PubSub:      &mockPublisher{},
 		RedisClient: rdb,
-		Edition:     domain.EditionCloud,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -99,7 +97,7 @@ func TestRealIP_XForwardedFor(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			r.RemoteAddr = tc.addr
 			if tc.xff != "" {
 				r.Header.Set("X-Forwarded-For", tc.xff)
@@ -118,11 +116,11 @@ func TestRealIP_LockoutSpoofingRegression(t *testing.T) {
 	// values must not be able to "rotate" the IP that the lockout limiter
 	// keys on. Without trusted proxies the IP must be stable across
 	// arbitrary XFF inputs.
-	r1 := httptest.NewRequest(http.MethodGet, "/", nil)
+	r1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	r1.RemoteAddr = "203.0.113.5:1234"
 	r1.Header.Set("X-Forwarded-For", "10.0.0.1")
 
-	r2 := httptest.NewRequest(http.MethodGet, "/", nil)
+	r2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	r2.RemoteAddr = "203.0.113.5:1234"
 	r2.Header.Set("X-Forwarded-For", "10.0.0.2")
 
@@ -133,14 +131,14 @@ func TestRealIP_LockoutSpoofingRegression(t *testing.T) {
 	}
 }
 
-func TestAuthLockout_429AfterThreshold(t *testing.T) {
+func TestAuthLockout_429AfterThreshold_ACC019(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServerWithRedis(t, &APIStoreMock{})
 
 	// Send 10 failed auth requests (bad API key).
 	for range 10 {
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		req.Header.Set("Authorization", "Bearer strait_invalid_key_attempt")
 		req.RemoteAddr = "10.0.0.99:1234"
 		w := httptest.NewRecorder()
@@ -151,7 +149,7 @@ func TestAuthLockout_429AfterThreshold(t *testing.T) {
 	}
 
 	// 11th request should be rate limited.
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("Authorization", "Bearer strait_another_invalid_key")
 	req.RemoteAddr = "10.0.0.99:1234"
 	w := httptest.NewRecorder()
@@ -162,14 +160,14 @@ func TestAuthLockout_429AfterThreshold(t *testing.T) {
 	assert.NotEmpty(t, w.Header().Get("Retry-After"))
 }
 
-func TestAuthLockout_DifferentIP_NotBlocked(t *testing.T) {
+func TestAuthLockout_DifferentIP_NotBlocked_ACC022(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServerWithRedis(t, &APIStoreMock{})
 
 	// Exhaust lockout for one IP.
 	for range 10 {
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		req.Header.Set("Authorization", "Bearer strait_bad_key")
 		req.RemoteAddr = "10.0.0.1:1234"
 		w := httptest.NewRecorder()
@@ -177,7 +175,7 @@ func TestAuthLockout_DifferentIP_NotBlocked(t *testing.T) {
 	}
 
 	// Different IP should not be blocked.
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("Authorization", "Bearer strait_bad_key")
 	req.RemoteAddr = "10.0.0.2:1234"
 	w := httptest.NewRecorder()
@@ -188,14 +186,14 @@ func TestAuthLockout_DifferentIP_NotBlocked(t *testing.T) {
 	)
 }
 
-func TestAuthLockout_InternalSecretSuccessDoesNotClearAPIKeyFailures(t *testing.T) {
+func TestAuthLockout_InternalSecretSuccessDoesNotClearAPIKeyFailures_ACC023(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServerWithRedis(t, &APIStoreMock{})
 	remoteAddr := "10.0.0.77:1234"
 
 	for range 10 {
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		req.Header.Set("Authorization", "Bearer strait_bad_key")
 		req.RemoteAddr = remoteAddr
 		w := httptest.NewRecorder()
@@ -205,7 +203,7 @@ func TestAuthLockout_InternalSecretSuccessDoesNotClearAPIKeyFailures(t *testing.
 			w.Code)
 	}
 
-	internalReq := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	internalReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	internalReq.Header.Set("X-Internal-Secret", "test-secret-value")
 	internalReq.RemoteAddr = remoteAddr
 	internalW := httptest.NewRecorder()
@@ -216,7 +214,7 @@ func TestAuthLockout_InternalSecretSuccessDoesNotClearAPIKeyFailures(t *testing.
 			http.StatusTooManyRequests,
 	)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("Authorization", "Bearer strait_bad_key")
 	req.RemoteAddr = remoteAddr
 	w := httptest.NewRecorder()
@@ -226,7 +224,7 @@ func TestAuthLockout_InternalSecretSuccessDoesNotClearAPIKeyFailures(t *testing.
 		w.Code)
 }
 
-func TestAuthLockout_NoRedis_FailsOpen(t *testing.T) {
+func TestAuthLockout_NoRedis_FailsOpen_ACC024(t *testing.T) {
 	t.Parallel()
 
 	// Server without Redis -- auth limiter should fail open.
@@ -234,7 +232,7 @@ func TestAuthLockout_NoRedis_FailsOpen(t *testing.T) {
 
 	// Even after many failed attempts, should get 401 not 429.
 	for range 20 {
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		req.Header.Set("Authorization", "Bearer strait_bad_key")
 		req.RemoteAddr = "10.0.0.99:1234"
 		w := httptest.NewRecorder()

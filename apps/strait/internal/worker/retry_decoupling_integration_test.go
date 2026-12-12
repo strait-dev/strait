@@ -10,17 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
-// TestRetry_WritesSideTableNotJobRuns verifies that after a transient failure
-// causes a retry, the retry timestamp lives in job_retries and
-// job_runs.next_retry_at is left untouched.
-func TestRetry_WritesSideTableNotJobRuns(t *testing.T) {
+// TestRetry_FailedAttemptSetsRetryTimer verifies that a transient failure
+// queues the next attempt with its retry time on the run.
+func TestRetry_FailedAttemptSetsRetryTimer(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t)
 	mustCleanEnv(t, ctx)
@@ -35,10 +34,9 @@ func TestRetry_WritesSideTableNotJobRuns(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-retry-side-table", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-retry-timer"), srv.URL)
 	job.MaxAttempts = 3
-	require.NoError(t, st.UpdateJob(ctx,
-		job))
+	require.NoError(t, st.UpdateJob(ctx, testutil.AccessProjectScope(job.ProjectID), job))
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx,
@@ -57,35 +55,25 @@ func TestRetry_WritesSideTableNotJobRuns(t *testing.T) {
 		default:
 		}
 
-		var hasSideTableRow bool
-		require.NoError(t, env.DB.
-			Pool.QueryRow(ctx,
-			`SELECT strait_run_retry_blocked($1)`,
-
-			run.ID).Scan(&hasSideTableRow))
-
-		if !hasSideTableRow {
+		var state domain.RunStateName
+		var attempt int
+		var scheduled bool
+		require.NoError(t, env.DB.Pool.QueryRow(ctx,
+			`SELECT state, attempt, next_retry_at IS NOT NULL FROM runs WHERE id = $1`,
+			run.ID).Scan(&state, &attempt, &scheduled))
+		if !scheduled {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
-
-		var jobRunsRetry *time.Time
-		require.NoError(t, env.DB.
-			Pool.QueryRow(ctx,
-			`SELECT next_retry_at FROM job_runs WHERE id = $1`,
-
-			run.ID).
-			Scan(&jobRunsRetry))
-		require.Nil(t, jobRunsRetry)
-
+		require.Equal(t, domain.RunStateQueued, state)
+		require.Equal(t, 2, attempt)
 		return
 	}
 }
 
-// TestRetry_DequeueRespectsSideTableSchedule verifies the dequeue predicate
-// honors a future retry stored in job_retries: the run is not claimable
-// before the timestamp passes, and becomes claimable after.
-func TestRetry_DequeueRespectsSideTableSchedule(t *testing.T) {
+// TestRetry_DequeueRespectsRetryTimer verifies a run with a future retry time is
+// not claimable before the time passes, and becomes claimable after.
+func TestRetry_DequeueRespectsRetryTimer(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t)
 	mustCleanEnv(t, ctx)
@@ -97,23 +85,19 @@ func TestRetry_DequeueRespectsSideTableSchedule(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-retry-dequeue-gate", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-retry-dequeue-gate"), srv.URL)
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx,
 		run))
 
-	if _, err := env.DB.Pool.Exec(ctx, `
-		INSERT INTO job_retries (run_id, next_retry_at, attempt, scheduled_at)
-		VALUES ($1, NOW() + INTERVAL '2 seconds', 1, NOW())`, run.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"schedule retry: %v", err)
-	}
+	_, err := env.DB.Pool.Exec(ctx,
+		`UPDATE runs SET next_retry_at = now() + interval '2 seconds' WHERE id = $1`, run.ID)
+	require.NoError(t, err)
 
 	batch, err := q.DequeueN(ctx, 1)
 	require.NoError(t, err)
-	require.Len(t, batch, 0)
+	require.Empty(t, batch)
 
 	time.Sleep(3 * time.Second)
 
@@ -131,52 +115,19 @@ func TestRetry_DequeueRespectsSideTableSchedule(t *testing.T) {
 
 		var dequeueErr error
 		batch2, dequeueErr = q.DequeueN(ctx, 1)
-		require.Nil(t, dequeueErr)
+		require.NoError(t, dequeueErr)
 
 		if len(batch2) == 0 {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	if len(batch2) != 1 || batch2[0].ID != run.ID {
-		var blocked bool
-		var readyEvents, readyEmits, activeClaims int
-		var latestRetryCleared bool
-		require.Nil(t, env.
-			DB.Pool.
-			QueryRow(ctx,
-				`
-			SELECT
-				strait_run_retry_blocked($1),
-				(SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = $1 AND reason = 'retry_ready'),
-				(SELECT COUNT(*) FROM strait_pgque_ready_events WHERE run_id = $1),
-				(SELECT COUNT(*) FROM job_run_active_claims WHERE run_id = $1),
-				COALESCE((SELECT cleared FROM job_retries WHERE run_id = $1 ORDER BY id DESC LIMIT 1), FALSE)`,
-
-				run.ID).Scan(
-			&blocked, &readyEvents,
-			&readyEmits, &activeClaims,
-
-			&latestRetryCleared,
-		))
-		require.Failf(t, "test failure",
-
-			"expected to claim %s after retry fires, got %v; blocked=%v ready_events=%d ready_emits=%d active_claims=%d latest_retry_cleared=%v",
-			run.ID,
-			batch2,
-			blocked,
-			readyEvents,
-			readyEmits,
-			activeClaims,
-			latestRetryCleared,
-		)
-	}
+	require.Len(t, batch2, 1, "the run is claimed once its retry is released")
+	require.Equal(t, run.ID, batch2[0].ID)
 }
 
-// TestRetry_ClearOnTerminal verifies that when a run reaches a terminal
-// state via the executor, its job_retries row (if any) is no longer a
-// dequeue gate. We assert dequeue claims behave correctly even with a
-// stale retry row present.
-func TestRetry_ClearOnTerminal(t *testing.T) {
+// TestRetry_CompletedRunIsFinal verifies a successful attempt ends the run
+// without passing through another terminal state.
+func TestRetry_CompletedRunIsFinal(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t)
 	mustCleanEnv(t, ctx)
@@ -188,7 +139,7 @@ func TestRetry_ClearOnTerminal(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-retry-clear-terminal", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-retry-completed"), srv.URL)
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx,
@@ -209,34 +160,12 @@ func TestRetry_ClearOnTerminal(t *testing.T) {
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status == domain.StatusCompleted {
+		if got.Status == domain.RunStateCompleted {
 			return
 		}
 		require.False(t, got.Status.
 			IsTerminal())
 
 		time.Sleep(50 * time.Millisecond)
-	}
-}
-
-// TestRetry_IndexDropped verifies migration 000254 actually dropped the
-// idx_job_runs_retry / idx_runs_retry partial indexes that previously
-// gated the dequeue path on job_runs.next_retry_at. With the side table
-// authoritative, those indexes were write amplification.
-func TestRetry_IndexDropped(t *testing.T) {
-	ctx := context.Background()
-	env := mustEnv(t)
-	mustCleanEnv(t, ctx)
-
-	for _, idx := range []string{"idx_job_runs_retry", "idx_runs_retry"} {
-		var exists bool
-		require.NoError(t, env.DB.
-			Pool.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = $1)`,
-
-			idx,
-		).Scan(&exists))
-		assert.False(t, exists)
-
 	}
 }

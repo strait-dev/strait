@@ -45,9 +45,9 @@ const DashboardContent = ({
   });
 
   const queued = stats?.queued ?? 0;
-  const executing = stats?.executing ?? 0;
-  const delayed = stats?.delayed ?? 0;
-  const totalActive = queued + executing + delayed;
+  const running = stats?.running ?? 0;
+  const scheduled = stats?.scheduled ?? 0;
+  const totalActive = queued + running + scheduled;
 
   const throughput = analytics?.throughput;
   const health = analytics?.health_summary;

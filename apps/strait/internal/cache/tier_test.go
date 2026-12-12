@@ -212,7 +212,7 @@ func TestNewCacheCore_FullMissLoadsAndNegativeCaches(t *testing.T) {
 
 	got, err := tier.Get(t.Context(), "missing", func(context.Context, string) (*int, error) {
 		loads.Add(1)
-		return nil, nil
+		return nil, nil //nolint:nilnil // the loader under test returns a nil value on purpose
 	})
 	require.NoError(t, err)
 	require.Nil(t, got)
@@ -407,7 +407,7 @@ func FuzzCacheEnvelopeJSON(f *testing.F) {
 	f.Add([]byte(`{"version":1,"value":"ok"}`))
 	f.Add([]byte(`{"version":-1,"negative":true}`))
 	f.Add([]byte(`not-json`))
-	f.Fuzz(func(t *testing.T, raw []byte) {
+	f.Fuzz(func(_ *testing.T, raw []byte) {
 		var entry cacheEntry[string]
 		_ = JSONCodec[cacheEntry[string]]{}.Unmarshal(raw, &entry)
 	})

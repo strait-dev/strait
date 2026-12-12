@@ -2,98 +2,124 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/telemetry"
-
+	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
-type retryReadyStep struct {
-	stepRun *domain.WorkflowStepRun
-	step    *domain.WorkflowStep
-}
-
-func (e *WorkflowEngine) buildRetryStepRuns(
-	ctx context.Context,
-	store EngineStore,
-	wfRun *domain.WorkflowRun,
+// retryStepRuns builds the step runs of a retry: the steps that completed in the
+// original run keep their output and the others start over, pending when they
+// need no step still to run.
+func retryStepRuns(
+	workflowRunID string,
 	steps []domain.WorkflowStep,
-	origStepRunByRef map[string]domain.WorkflowStepRun,
-	completedRefs map[string]struct{},
+	completed map[string]domain.WorkflowStepRun,
 	now time.Time,
-) ([]retryReadyStep, error) {
-	roots := make([]retryReadyStep, 0)
-
+) []domain.WorkflowStepRun {
+	stepRuns := make([]domain.WorkflowStepRun, len(steps))
 	for i := range steps {
 		step := &steps[i]
-		origSR, wasInOriginal := origStepRunByRef[step.StepRef]
-		_, wasCompleted := completedRefs[step.StepRef]
-
-		if wasInOriginal && wasCompleted {
-			// Pre-complete: copy output from original run.
-			finished := now
-			sr := &domain.WorkflowStepRun{
-				WorkflowRunID:  wfRun.ID,
-				WorkflowStepID: step.ID,
-				StepRef:        step.StepRef,
-				Status:         domain.StepCompleted,
-				DepsCompleted:  len(step.DependsOn),
-				DepsRequired:   len(step.DependsOn),
-				Output:         cloneRaw(origSR.Output),
-				StartedAt:      &finished,
-				FinishedAt:     &finished,
-			}
-			if err := store.CreateWorkflowStepRun(ctx, sr); err != nil {
-				return nil, fmt.Errorf("create pre-completed step run %s: %w", step.StepRef, err)
-			}
-			continue
-		}
-
-		// Fresh step run.
-		sr := &domain.WorkflowStepRun{
-			WorkflowRunID:  wfRun.ID,
+		sr := &stepRuns[i]
+		*sr = domain.WorkflowStepRun{
+			ID:             uuid.Must(uuid.NewV7()).String(),
+			WorkflowRunID:  workflowRunID,
 			WorkflowStepID: step.ID,
 			StepRef:        step.StepRef,
-			DepsCompleted:  0,
 			DepsRequired:   len(step.DependsOn),
 		}
 
-		// Check if all deps are in the completed set.
-		allDepsCompleted := true
-		for _, dep := range step.DependsOn {
-			if _, ok := completedRefs[dep]; !ok {
-				allDepsCompleted = false
-				break
-			}
+		if original, ok := completed[step.StepRef]; ok {
+			finished := now
+			sr.Status = domain.StepCompleted
+			sr.DepsCompleted = len(step.DependsOn)
+			sr.Output = cloneRaw(original.Output)
+			sr.StartedAt, sr.FinishedAt = &finished, &finished
+			sr.Counted = true
+			continue
 		}
 
-		if allDepsCompleted && len(step.DependsOn) == 0 {
+		// The pre-completed parents already count.
+		for _, dep := range step.DependsOn {
+			if _, ok := completed[dep]; ok {
+				sr.DepsCompleted++
+			}
+		}
+		if sr.DepsCompleted == len(step.DependsOn) {
 			sr.Status = domain.StepPending
-			roots = append(roots, retryReadyStep{stepRun: sr, step: step})
-		} else if allDepsCompleted {
-			sr.DepsCompleted = len(step.DependsOn)
-			sr.Status = domain.StepPending
-			roots = append(roots, retryReadyStep{stepRun: sr, step: step})
 		} else {
 			sr.Status = domain.StepWaiting
 		}
+	}
+	return stepRuns
+}
 
-		if err := store.CreateWorkflowStepRun(ctx, sr); err != nil {
-			return nil, fmt.Errorf("create step run %s: %w", step.StepRef, err)
+// retryDefinition returns the steps the original run executed and the snapshot
+// that holds them. A snapshot leaves out the steps the trigger disabled; a run
+// without one executed its version.
+func (e *WorkflowEngine) retryDefinition(
+	ctx context.Context,
+	scope store.ProjectScope,
+	original *domain.WorkflowRun,
+) ([]domain.WorkflowStep, string, error) {
+	if original.WorkflowSnapshotID != "" {
+		snapshot, err := e.store.GetWorkflowSnapshotScoped(ctx, scope, original.WorkflowSnapshotID)
+		switch {
+		case errors.Is(err, store.ErrWorkflowSnapshotNotFound):
+		case err != nil:
+			return nil, "", fmt.Errorf("get workflow snapshot: %w", err)
+		default:
+			parsed, err := store.ParseSnapshotDefinition(snapshot.Definition)
+			if err != nil {
+				return nil, "", fmt.Errorf("parse workflow snapshot: %w", err)
+			}
+			return parsed.Steps, snapshot.ID, nil
 		}
 	}
+	steps, err := e.listStepsByWorkflowVersion(ctx, original.ProjectID, original.WorkflowID, original.WorkflowVersion)
+	if err != nil {
+		return nil, "", fmt.Errorf("list workflow steps: %w", err)
+	}
+	return steps, "", nil
+}
 
-	return roots, nil
+// newRetryRun is a new run with the definition, tags, payload and trace of the
+// original. The run timeout is the workflow's current one.
+func newRetryRun(
+	ctx context.Context,
+	wf *domain.Workflow,
+	original *domain.WorkflowRun,
+	snapshotID string,
+) *domain.WorkflowRun {
+	then := *wf
+	then.Version = original.WorkflowVersion
+	then.VersionID = original.WorkflowVersionID
+	then.MaxParallelSteps = original.MaxParallelSteps
+	then.Tags = nil
+	run := newWorkflowRun(ctx, &then, original.WorkflowID, original.ProjectID, cloneRaw(original.Payload),
+		domain.TriggerRetry, "", "", &domain.WorkflowSnapshot{ID: snapshotID}, original.Tags)
+	run.RetryOfRunID = original.ID
+	if len(original.TraceContext) > 0 {
+		run.TraceContext = maps.Clone(original.TraceContext)
+	}
+	return run
 }
 
 // RetryWorkflowRun creates a new workflow run that replays from the first failed step.
 // Steps that completed successfully in the original run are copied as-is (pre-completed),
-// while the failed step and all downstream steps are re-executed from scratch.
+// while the failed step and all downstream steps are re-executed from scratch. The new
+// run, its step runs, their state and the first job runs are stored in one transaction.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // Creates the retry run and carries completed state in one transaction.
 func (e *WorkflowEngine) RetryWorkflowRun(
 	ctx context.Context,
 	originalRunID string,
@@ -104,7 +130,6 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		"original_workflow_run_id": originalRunID,
 	})
 
-	// 1. Fetch the original workflow run.
 	origRun, err := e.store.GetWorkflowRun(ctx, originalRunID)
 	if err != nil {
 		return nil, fmt.Errorf("get original workflow run: %w", err)
@@ -116,8 +141,11 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		return nil, fmt.Errorf("cannot retry workflow run %s: status is %s (must be terminal)", originalRunID, origRun.Status)
 	}
 
-	// 2. Fetch the workflow definition.
-	wf, err := e.store.GetWorkflow(ctx, origRun.WorkflowID)
+	scope, err := projectScopeOf(origRun.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	wf, err := e.store.GetWorkflowScoped(ctx, scope, origRun.WorkflowID)
 	if err != nil {
 		return nil, fmt.Errorf("get workflow: %w", err)
 	}
@@ -125,131 +153,80 @@ func (e *WorkflowEngine) RetryWorkflowRun(
 		return nil, fmt.Errorf("workflow not found: %s", origRun.WorkflowID)
 	}
 	if !wf.Enabled {
-		return nil, fmt.Errorf("workflow is disabled: %s", origRun.WorkflowID)
+		return nil, fmt.Errorf("%w: %s", domain.ErrWorkflowDisabled, origRun.WorkflowID)
+	}
+	if err := e.requireRunnableProject(ctx, origRun.ProjectID); err != nil {
+		return nil, err
 	}
 
-	// 3. Get step definitions for the original version.
-	steps, err := e.listStepsByWorkflowVersion(ctx, origRun.WorkflowID, origRun.WorkflowVersion)
+	steps, snapshotID, err := e.retryDefinition(ctx, scope, origRun)
 	if err != nil {
-		return nil, fmt.Errorf("list workflow steps: %w", err)
+		return nil, err
 	}
 	if err := ValidateDAG(steps); err != nil {
 		return nil, fmt.Errorf("validate workflow dag: %w", err)
 	}
 
-	// 4. Get original step runs to determine which completed.
-	origStepRuns, err := e.store.ListStepRunsByWorkflowRun(ctx, originalRunID, 10000, nil)
+	origStepRuns, err := e.store.ListStepRunsByWorkflowRunScoped(ctx, scope, originalRunID, maxStepRunsListed, nil)
 	if err != nil {
 		return nil, fmt.Errorf("list original step runs: %w", err)
 	}
-	origStepRunByRef := make(map[string]domain.WorkflowStepRun, len(origStepRuns))
-	for _, sr := range origStepRuns {
-		origStepRunByRef[sr.StepRef] = sr
-	}
-
-	// Build set of completed step refs from the original run.
-	completedRefs := make(map[string]struct{})
-	for _, sr := range origStepRuns {
+	completed := make(map[string]domain.WorkflowStepRun, len(origStepRuns))
+	for i := range origStepRuns {
+		sr := &origStepRuns[i]
 		if sr.Status == domain.StepCompleted {
-			completedRefs[sr.StepRef] = struct{}{}
+			completed[sr.StepRef] = *sr
 		}
 	}
 
-	// 5-6. Create the retry workflow run and step runs inside a transaction.
-	wfRun := &domain.WorkflowRun{
-		WorkflowID:       origRun.WorkflowID,
-		ProjectID:        origRun.ProjectID,
-		Status:           domain.WfStatusPending,
-		TriggeredBy:      domain.TriggerRetry,
-		WorkflowVersion:  origRun.WorkflowVersion,
-		MaxParallelSteps: origRun.MaxParallelSteps,
-		Payload:          cloneRaw(origRun.Payload),
-		RetryOfRunID:     originalRunID,
-	}
-	if wf.TimeoutSecs > 0 {
-		expiresAt := time.Now().Add(time.Duration(wf.TimeoutSecs) * time.Second)
-		wfRun.ExpiresAt = &expiresAt
-	}
+	var wfRun *domain.WorkflowRun
+	var readyCount int
+	err = e.inTransition(ctx, func(ctx context.Context, e *WorkflowEngine) error {
+		now := time.Now()
+		wfRun = newRetryRun(ctx, wf, origRun, snapshotID)
+		stepRuns := retryStepRuns(wfRun.ID, steps, completed, now)
+		readyCount = lo.CountBy(stepRuns, func(sr domain.WorkflowStepRun) bool { return sr.Status == domain.StepPending })
 
-	var roots []retryReadyStep
-	now := time.Now()
-	err = e.runInTx(ctx, func(txStore EngineStore) error {
-		if err := txStore.CreateWorkflowRun(ctx, wfRun); err != nil {
-			return fmt.Errorf("create retry workflow run: %w", err)
-		}
-		if err := txStore.UpdateWorkflowRunStatus(ctx, wfRun.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{"started_at": now}); err != nil {
+		// A retry is a new run, so it takes a place under the run limit.
+		if err := startWorkflowRun(ctx, e.store, wfRun, stepRuns, now, wf.MaxConcurrentRuns); err != nil {
 			return fmt.Errorf("start retry workflow run: %w", err)
 		}
-		var buildErr error
-		roots, buildErr = e.buildRetryStepRuns(ctx, txStore, wfRun, steps, origStepRunByRef, completedRefs, now)
-		if buildErr != nil {
-			return buildErr
-		}
+		wfRun.Status = domain.WfStatusRunning
+		wfRun.StartedAt = &now
+		e.after(ctx, func(ctx context.Context) { recordWorkflowActiveRunDelta(ctx, 1) })
 
-		// Copy run state KV from completed job runs so downstream steps retain context.
-		for ref := range completedRefs {
-			origSR := origStepRunByRef[ref]
-			if origSR.JobRunID != "" {
-				_ = txStore.CopyRunState(ctx, origSR.JobRunID, wfRun.ID)
+		// The state the completed steps left behind goes with their output.
+		for i := range origStepRuns {
+			sr := &origStepRuns[i]
+			if sr.Status != domain.StepCompleted || sr.JobRunID == "" {
+				continue
+			}
+			if err := e.store.CopyRunState(ctx, sr.JobRunID, wfRun.ID); err != nil {
+				return fmt.Errorf("copy run state of step %s: %w", sr.StepRef, err)
 			}
 		}
 
-		return nil
+		return e.startFirstSteps(ctx, wfRun, steps, stepRuns)
 	})
 	if err != nil {
 		return nil, err
 	}
-	wfRun.Status = domain.WfStatusRunning
-	wfRun.StartedAt = &now
+
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.state", "workflow retry started", map[string]any{
-		"workflow_id":              wfRun.WorkflowID,
-		"workflow_run_id":          wfRun.ID,
-		"project_id":               wfRun.ProjectID,
+		keyWorkflowID:              wfRun.WorkflowID, //nolint:nilaway // A transition that returns no error ran its function, which sets wfRun.
+		keyWorkflowRunID:           wfRun.ID,
+		keyProjectID:               wfRun.ProjectID,
 		"original_workflow_run_id": originalRunID,
-		"root_count":               len(roots),
+		"root_count":               readyCount,
 	})
-
-	// 7. Start ready steps (same logic as TriggerWorkflow).
-	runningStarts := 0
-	for _, root := range roots {
-		if wfRun.MaxParallelSteps > 0 && runningStarts >= wfRun.MaxParallelSteps {
-			if err := e.store.UpdateStepRunStatus(ctx, root.stepRun.ID, domain.StepWaiting, nil); err != nil {
-				return nil, fmt.Errorf("set retry step waiting %s: %w", root.step.StepRef, err)
-			}
-			root.stepRun.Status = domain.StepWaiting
-			continue
-		}
-
-		// Build parent outputs payload from pre-completed steps.
-		var parentOutputsPayload json.RawMessage
-		if len(root.step.DependsOn) > 0 {
-			outputs, getErr := e.store.GetStepOutputs(ctx, wfRun.ID, root.step.DependsOn)
-			if getErr != nil {
-				return nil, fmt.Errorf("get step outputs for retry %s: %w", root.step.StepRef, getErr)
-			}
-			payload, marshalErr := json.Marshal(outputs)
-			if marshalErr != nil {
-				return nil, fmt.Errorf("marshal parent outputs for retry %s: %w", root.step.StepRef, marshalErr)
-			}
-			parentOutputsPayload = payload
-		}
-
-		if err := e.startStep(ctx, root.stepRun, root.step, wfRun, parentOutputsPayload); err != nil {
-			return nil, fmt.Errorf("start retry step %s: %w", root.step.StepRef, err)
-		}
-		if root.stepRun.Status == domain.StepRunning {
-			runningStarts++
-		}
-	}
-
 	return wfRun, nil
 }
 
-// applyStepOverrides filters steps based on trigger-time overrides.
+// ApplyStepOverrides filters steps based on trigger-time overrides.
 // Steps whose step_ref appears in overrides with enabled=false are removed.
 // Remaining steps have their depends_on lists pruned of any removed refs.
 // Returns an error if an override references a non-existent step_ref.
-func applyStepOverrides(steps []domain.WorkflowStep, overrides []domain.StepOverride) ([]domain.WorkflowStep, error) {
+func ApplyStepOverrides(steps []domain.WorkflowStep, overrides []domain.StepOverride) ([]domain.WorkflowStep, error) {
 	if len(overrides) == 0 {
 		return steps, nil
 	}
@@ -268,38 +245,12 @@ func applyStepOverrides(steps []domain.WorkflowStep, overrides []domain.StepOver
 }
 
 func applyStepOverridesFiltered(steps []domain.WorkflowStep, overrides []domain.StepOverride) ([]domain.WorkflowStep, error) {
-	var disabledRefs []string
-	var disabledSet map[string]struct{}
-	if len(overrides) <= 8 {
-		for _, o := range overrides {
-			if !stepRefExists(steps, o.StepRef) {
-				return nil, fmt.Errorf("step override references unknown step_ref %q", o.StepRef)
-			}
-			if !o.Enabled {
-				disabledRefs = append(disabledRefs, o.StepRef)
-			}
-		}
-	} else {
-		knownRefs := make(map[string]struct{}, len(steps))
-		for _, s := range steps {
-			knownRefs[s.StepRef] = struct{}{}
-		}
-		disabledSet = make(map[string]struct{})
-
-		for _, o := range overrides {
-			if _, ok := knownRefs[o.StepRef]; !ok {
-				return nil, fmt.Errorf("step override references unknown step_ref %q", o.StepRef)
-			}
-			if !o.Enabled {
-				disabledSet[o.StepRef] = struct{}{}
-			}
-		}
+	disabledRefs, disabledSet, err := collectDisabledSteps(steps, overrides)
+	if err != nil {
+		return nil, err
 	}
 
-	disabledCount := len(disabledRefs)
-	if disabledSet != nil {
-		disabledCount = len(disabledSet)
-	}
+	disabledCount := max(len(disabledRefs), len(disabledSet))
 	if disabledCount == 0 {
 		return steps, nil
 	}
@@ -314,59 +265,91 @@ func applyStepOverridesFiltered(steps []domain.WorkflowStep, overrides []domain.
 		return applySingleDisabledStepOverride(steps, disabledRefs[0])
 	}
 
-	// Filter out disabled steps and prune depends_on.
-	filteredCap := max(len(steps)-disabledCount, 0)
-	filtered := make([]domain.WorkflowStep, 0, filteredCap)
-	for i := range steps {
-		s := steps[i]
-		if stepRefDisabled(disabledRefs, disabledSet, s.StepRef) {
-			continue
-		}
-
-		if len(s.DependsOn) > 0 {
-			removeAt := -1
-			for depIdx, dep := range s.DependsOn {
-				if stepRefDisabled(disabledRefs, disabledSet, dep) {
-					removeAt = depIdx
-					break
-				}
-			}
-			if removeAt >= 0 {
-				pruned := make([]string, 0, len(s.DependsOn)-1)
-				pruned = append(pruned, s.DependsOn[:removeAt]...)
-				for _, dep := range s.DependsOn[removeAt+1:] {
-					if !stepRefDisabled(disabledRefs, disabledSet, dep) {
-						pruned = append(pruned, dep)
-					}
-				}
-				s.DependsOn = pruned
-			}
-		}
-
-		filtered = append(filtered, s)
-	}
-
+	disabled := func(ref string) bool { return stepRefDisabled(disabledRefs, disabledSet, ref) }
+	filtered := withoutSteps(steps, disabled, max(len(steps)-disabledCount, 0))
 	if len(filtered) == 0 {
-		return nil, fmt.Errorf("all steps disabled by overrides")
+		return nil, errors.New("all steps disabled by overrides")
 	}
 
 	return filtered, nil
 }
 
-func applySingleDisabledStepOverride(steps []domain.WorkflowStep, disabledRef string) ([]domain.WorkflowStep, error) {
-	if len(steps) == 1 && steps[0].StepRef == disabledRef {
-		return nil, fmt.Errorf("all steps disabled by overrides")
+// collectDisabledSteps returns the refs the overrides disable and refuses an
+// override of an unknown step. Few overrides come back as a slice and many as a
+// set; the other result is nil.
+func collectDisabledSteps(steps []domain.WorkflowStep, overrides []domain.StepOverride) (refs []string, set map[string]struct{}, err error) {
+	// Up to this many overrides, scanning the steps is cheaper than indexing them.
+	const scanLimit = 8
+	if len(overrides) <= scanLimit {
+		for _, o := range overrides {
+			if !stepRefExists(steps, o.StepRef) {
+				return nil, nil, unknownOverrideError(o.StepRef)
+			}
+			if !o.Enabled {
+				refs = append(refs, o.StepRef)
+			}
+		}
+		return refs, nil, nil
 	}
 
-	disabledIdx := -1
+	knownRefs := make(map[string]struct{}, len(steps))
 	for i := range steps {
-		if steps[i].StepRef == disabledRef {
-			disabledIdx = i
-			break
+		knownRefs[steps[i].StepRef] = struct{}{}
+	}
+	set = make(map[string]struct{})
+	for _, o := range overrides {
+		if _, ok := knownRefs[o.StepRef]; !ok {
+			return nil, nil, unknownOverrideError(o.StepRef)
+		}
+		if !o.Enabled {
+			set[o.StepRef] = struct{}{}
 		}
 	}
+	return nil, set, nil
+}
+
+func unknownOverrideError(ref string) error {
+	return fmt.Errorf("step override references unknown step_ref %q", ref)
+}
+
+// withoutSteps drops the disabled steps and every dependency on one of them.
+func withoutSteps(steps []domain.WorkflowStep, disabled func(ref string) bool, size int) []domain.WorkflowStep {
+	filtered := make([]domain.WorkflowStep, 0, size)
+	for i := range steps {
+		if disabled(steps[i].StepRef) {
+			continue
+		}
+		s := steps[i]
+		s.DependsOn = withoutDependencies(s.DependsOn, disabled)
+		filtered = append(filtered, s)
+	}
+	return filtered
+}
+
+// withoutDependencies returns deps less the disabled ones. It copies before it
+// removes anything, so the caller's slice is never written.
+func withoutDependencies(deps []string, disabled func(ref string) bool) []string {
+	removeAt := slices.IndexFunc(deps, disabled)
+	if removeAt < 0 {
+		return deps
+	}
+	pruned := append(make([]string, 0, len(deps)-1), deps[:removeAt]...)
+	for _, dep := range deps[removeAt+1:] {
+		if !disabled(dep) {
+			pruned = append(pruned, dep)
+		}
+	}
+	return pruned
+}
+
+func applySingleDisabledStepOverride(steps []domain.WorkflowStep, disabledRef string) ([]domain.WorkflowStep, error) {
+	if len(steps) == 1 && steps[0].StepRef == disabledRef {
+		return nil, errors.New("all steps disabled by overrides")
+	}
+
+	disabledIdx := slices.IndexFunc(steps, func(s domain.WorkflowStep) bool { return s.StepRef == disabledRef })
 	if disabledIdx < 0 {
-		return nil, fmt.Errorf("step override references unknown step_ref %q", disabledRef)
+		return nil, unknownOverrideError(disabledRef)
 	}
 
 	filtered := make([]domain.WorkflowStep, len(steps)-1)
@@ -374,21 +357,12 @@ func applySingleDisabledStepOverride(steps []domain.WorkflowStep, disabledRef st
 	copy(filtered[disabledIdx:], steps[disabledIdx+1:])
 
 	for i := range filtered {
-		s := &filtered[i]
-		if len(s.DependsOn) > 0 {
-			removeAt := -1
-			for depIdx, dep := range s.DependsOn {
-				if dep == disabledRef {
-					removeAt = depIdx
-					break
-				}
-			}
-			if removeAt >= 0 {
-				pruned := make([]string, 0, len(s.DependsOn)-1)
-				pruned = append(pruned, s.DependsOn[:removeAt]...)
-				pruned = append(pruned, s.DependsOn[removeAt+1:]...)
-				s.DependsOn = pruned
-			}
+		deps := filtered[i].DependsOn
+		if at := slices.Index(deps, disabledRef); at >= 0 {
+			pruned := make([]string, 0, len(deps)-1)
+			pruned = append(pruned, deps[:at]...)
+			pruned = append(pruned, deps[at+1:]...)
+			filtered[i].DependsOn = pruned
 		}
 	}
 

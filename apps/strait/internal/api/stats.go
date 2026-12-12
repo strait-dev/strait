@@ -3,22 +3,32 @@ package api
 import (
 	"context"
 
-	"github.com/danielgtaylor/huma/v2"
+	"strait/internal/store"
 )
 
-type QueueStatsResponse struct {
-	Queued    int `json:"queued"`
-	Executing int `json:"executing"`
-	Delayed   int `json:"delayed"`
-}
-
 type StatsInput struct{}
-type StatsOutput struct{ Body any }
+
+// StatsOutput is typed so the OpenAPI document, and the types the dashboard
+// generates from it, name the three counts.
+type StatsOutput struct{ Body store.QueueStats }
 
 func (s *Server) handleStats(ctx context.Context, _ *StatsInput) (*StatsOutput, error) {
-	stats, err := s.store.QueueStats(ctx)
+	stats, err := s.queueStats(ctx)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get stats")
+		return nil, internalError("failed to get stats", err)
 	}
-	return &StatsOutput{Body: stats}, nil
+	return &StatsOutput{Body: *stats}, nil
+}
+
+// queueStats counts the project's runs, or only those of the environment the
+// key is bound to.
+func (s *Server) queueStats(ctx context.Context) (*store.QueueStats, error) {
+	if environmentIDFromContext(ctx) == "" {
+		return s.statsStore().QueueStats(ctx)
+	}
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.statsStore().GetQueueStatsScoped(ctx, scope)
 }

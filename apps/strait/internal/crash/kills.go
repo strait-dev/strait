@@ -4,6 +4,7 @@ package crash
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -16,7 +17,7 @@ import (
 )
 
 // KillsEnv names the environment variable that sets how many kills a kill
-// loop runs. The nightly run sets 1,000, the P0 pass bar.
+// loop runs. A phase exit sets 1,000, the P0 pass bar.
 const KillsEnv = "STRAIT_CRASH_KILLS"
 
 // KillsFromEnv returns the kill count from STRAIT_CRASH_KILLS, or def when it
@@ -58,7 +59,7 @@ type KillStats struct {
 	Crashpoint int
 	// ByPoint counts self-kills per kill point, including any that fired
 	// after the plan's last kill.
-	ByPoint map[string]int
+	ByPoint map[crashpoint.Point]int
 	// Unexpected counts exits that neither the loop nor a kill point caused,
 	// such as a panic or a failed start. Each one is a finding.
 	Unexpected int
@@ -77,27 +78,29 @@ func (k KillStats) String() string {
 // exits (killed by the loop or at a kill point), and returns once plan.Kills
 // kills happened and every target runs again with its kill points disarmed.
 // It runs in the caller's goroutine and polls, so it starts no goroutines.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx,nestif // crash harness: one scenario read top to bottom, proved only by the kill suite
 func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 	if plan.Kills <= 0 || len(plan.Targets) == 0 {
-		return KillStats{}, fmt.Errorf("kill plan needs kills > 0 and at least one target")
+		return KillStats{}, errors.New("kill plan needs kills > 0 and at least one target")
 	}
 	minGap, maxGap := plan.MinGap, plan.MaxGap
 	if minGap <= 0 {
 		minGap = 100 * time.Millisecond
 	}
 	if maxGap <= minGap {
-		maxGap = max(minGap*2, 1500*time.Millisecond)
+		maxGap = max(minGap*2, randomKillMaxGap)
 	}
 	restartWait := plan.RestartTimeout
 	if restartWait <= 0 {
-		restartWait = 60 * time.Second
+		restartWait = processReadyWait
 	}
-	before := make([]map[string]int, len(plan.Targets))
+	before := make([]map[crashpoint.Point]int, len(plan.Targets))
 	for i, p := range plan.Targets {
 		before[i] = p.CrashpointHits()
 	}
 
-	stats := KillStats{ByPoint: make(map[string]int)}
+	stats := KillStats{ByPoint: make(map[crashpoint.Point]int)}
 	start := time.Now()
 	nextGap := func() time.Duration {
 		return minGap + rand.N(maxGap-minGap) //nolint:gosec // kill timing needs no cryptographic randomness
@@ -141,21 +144,16 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 		if stats.Total < plan.Kills && time.Now().After(nextKill) {
 			victim := plan.Targets[rand.N(len(plan.Targets))] //nolint:gosec // victim choice needs no cryptographic randomness
 			if victim.Running() {
-				if err := victim.Kill(); err != nil {
+				if err := killVictim(victim, &stats); err != nil {
 					return stats, err
 				}
-				stats.Harness++
-				stats.Total = stats.Harness + stats.Crashpoint
 				if err := restart(victim); err != nil {
 					return stats, err
 				}
 			}
 			nextKill = time.Now().Add(nextGap())
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(20 * time.Millisecond):
-		}
+		_ = sleepCtx(ctx, killPoll)
 	}
 	// Disarm kill points and restart every target, so recovery is measured on
 	// a whole stack. These last kills and any kill point that fired after the
@@ -170,6 +168,7 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 		if err := p.Kill(); err != nil {
 			return stats, err
 		}
+		countCrash(p, &stats)
 		if err := restart(p); err != nil {
 			return stats, err
 		}
@@ -177,6 +176,37 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 	}
 	stats.Duration = time.Since(start)
 	return stats, nil
+}
+
+// countCrash counts a target that went down on its own while the loop waited for
+// no exit of it, such as between two blocks. A loop asks before it starts the
+// target again, which forgets how the last incarnation ended.
+func countCrash(p *Process, stats *KillStats) {
+	if p.diedOnItsOwn() {
+		stats.Unexpected++
+	}
+}
+
+// killVictim SIGKILLs a running target and counts what ended it. The victim can
+// reach a kill point and die between the caller's check and the signal; then
+// no signal is sent, and the exit counts as the self-kill it is, not as a
+// harness kill. An exit that neither the signal nor a kill point caused is
+// unexpected.
+func killVictim(p *Process, stats *KillStats) error {
+	sent, err := p.TryKill()
+	if err != nil {
+		return err
+	}
+	switch {
+	case sent:
+		stats.Harness++
+	case p.SelfKilled():
+		stats.Crashpoint++
+	default:
+		stats.Unexpected++
+	}
+	stats.Total = stats.Harness + stats.Crashpoint
+	return nil
 }
 
 // KillAll sends SIGKILL to every process before it waits for any of them,

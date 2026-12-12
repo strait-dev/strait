@@ -6,8 +6,8 @@ icon: "folder"
 
 ## Common Tasks
 
-- [Set up a Cloud project](/guides/cloud-project-setup)
-- [Use the Cloud dashboard](/guides/cloud-dashboard)
+- [Set up a project](/guides/project-setup)
+- [Use the dashboard](/guides/dashboard)
 - [Manage authentication](/guides/authentication)
 
 ## What is a Project?
@@ -17,23 +17,22 @@ A project is the top-level container in Strait. Every job, workflow, run, enviro
 Projects provide:
 
 - **Isolation**: jobs and workflows in one project cannot reference resources in another.
-- **Quotas**: per-project limits on concurrency, cost, and rate of API calls.
+- **Limits**: per-project limits on concurrency and rate of API calls.
 - **Scoped API keys**: each key grants access to a single project with fine-grained permission scopes.
 
 ---
 
 ## Creating a Project
 
-On Strait Cloud, create projects in the dashboard and copy the project ID from project settings. Cloud plans cap projects per organization: Free includes one project, Starter includes three, Pro includes ten, Scale includes fifty, and Business is unlimited. Project add-ons are not sold at launch.
+In the dashboard, create a project and copy the project ID from project settings.
 
-For community self-hosting and internal automation, create projects through the API. Creating a project is an org-level operation, so it authenticates with the internal management secret rather than a project-scoped API key. An API key only exists once a project does. The `id` is caller-supplied and must be unique within the org.
+For automation, create projects through the API. Creating a project is an org-level operation, so it authenticates with the internal management secret rather than a project-scoped API key. An API key only exists once a project does.
 
 ```bash
 curl -X POST "$STRAIT_BASE_URL/v1/projects" \
   -H "X-Internal-Secret: $INTERNAL_SECRET" \
   -H "Content-Type: application/json" \
   -d '{
-    "id": "payments",
     "org_id": "org_acme",
     "name": "Payments Service"
   }'
@@ -43,46 +42,128 @@ Response:
 
 ```json
 {
-  "id": "payments",
+  "id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "org_id": "org_acme",
   "name": "Payments Service",
+  "slug": "payments-service",
   "created_at": "2026-06-01T12:00:00Z",
   "updated_at": "2026-06-01T12:00:00Z"
 }
 ```
 
-A project has five fields: `id`, `org_id`, `name`, `created_at`, and `updated_at`.
+Strait generates the `id`. The `slug` is unique among the organization's live projects. Leave it out to derive it from the name, with a number added when the derived slug is taken. A `slug` you send that is already taken returns `409`.
+
+A new project comes with the `development`, `staging`, and `production` environments. These three cannot be deleted. The project, its environments, and its system roles are written together, so a failed create leaves nothing behind.
+
+---
+
+## Which project a request may name
+
+| Request | Own project | Another project of the same organization |
+| :--- | :--- | :--- |
+| Read the project | Key or user | Organization key or management secret |
+| Delete the project | Key or user | Management secret |
+| Read or change settings, read usage meters, read or change [cost budgets](/concepts/cost-budgets) | Key or user | Organization key or management secret |
+| Suspend or resume | Management secret | Management secret |
+
+`GET /v1/projects?org_id=` lists an organization's projects for an organization key or the management secret.
+
+Nobody reaches a project of another organization. A key bound to one environment names only its own project, and cannot delete it, change its settings, or read or change its budgets.
+
+The management secret names the project it acts in with `X-Project-Id`. Reading, deleting, and suspending work without that header; settings, usage, and budgets need it.
+
+---
+
+## Deleting a Project
+
+`DELETE /v1/projects/{projectID}` returns `409` while the project has runs that have not finished. Cancel or wait for them first. A key bound to one environment cannot delete the project and gets `403`.
+
+A deleted project is hidden, its API keys are removed, and its jobs and workflows are disabled. Creating a project with the same slug in the same organization within 30 days brings the deleted project back under its original `id`, with its environments, secrets, and settings.
+
+After 30 days the project is deleted for good, with everything in it, including its [audit log](/concepts/audit-logging#retention). If you need to keep the audit log, export it before you delete the project.
+
+---
+
+## Suspension
+
+An operator can suspend a project with `PUT /v1/projects/{projectID}/suspension` and lift it with `DELETE` on the same path. Both require the internal management secret. A suspended project can still be read and exported, runs can be cancelled, and API keys and member roles can be removed. New runs and other changes return `403`. Runs that were already queued still execute, and a workflow run that is already running goes on to its next steps.
+
+The API node that handles a suspension, resume, or delete acts on it as soon as it has committed. Every other node does so within 2 seconds, usually sooner.
 
 ---
 
 ## Organizations
 
-Projects can belong to an organization via the `org_id` field. An organization is a string identifier that groups projects for billing and cross-project queries. Set `org_id` when creating a project to associate it with an organization.
+A project belongs to the organization named by `org_id`, an identifier you choose. Strait creates the organization the first time it sees one.
 
-API keys can also carry an `org_id`, granting access across all projects in that organization instead of a single project.
+Only a member of a project's organization can be given a role in the project. Record and remove membership with the internal management secret:
+
+```bash
+curl -X PUT "$STRAIT_BASE_URL/v1/organizations/org_acme/members/user_123" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"role": "admin"}'
+```
+
+The organization role is `owner`, `admin`, or `member`, which is the default. Sending the request again changes the role. An organization role opens no project by itself: access comes only from a project role. An organization owner can [grant themselves one](/guides/rbac#organization-owners).
+
+`DELETE` on the same path ends the membership and, with it, every role and resource grant the user holds in the organization's projects.
+
+To record a whole organization at once, send its full member list. Strait adds and updates the members in the list and removes everyone else, as `DELETE` does:
+
+```bash
+curl -X PUT "$STRAIT_BASE_URL/v1/organizations/org_acme/members" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"members": [{"user_id": "user_123", "role": "owner"}, {"user_id": "user_456"}]}'
+```
+
+The list holds 1 to 10000 members, names each user once, and includes at least one owner. The response counts the members listed and removed. Sending the same list again changes nothing.
+
+A request with the internal secret that also names a project in `X-Project-Id` acts for that project, so it reaches only that project's organization. Suspension, membership, the organization's project, job, run, and API key listings, its budgets, and its usage routes answer `404` for any other organization. Without the header the request reaches every organization.
+
+API keys can also carry an `org_id`, granting read access across all projects in that organization instead of a single project. The `org_id` must be the organization of the key's project. Only an owner or admin of the organization, or the internal management secret, can create or rotate such a key.
 
 ---
 
-## Quotas and Limits
+## Settings
 
-Every project has a quota that caps concurrency, throughput, and cost. View your project's current limits:
+`GET` and `PUT /v1/projects/{projectID}/settings` read and change a project's settings. A `PUT` changes only the fields it names and ignores fields it does not know. Retention longer than the deployment's configured limit is refused with `400`.
 
-```bash
-curl "$STRAIT_BASE_URL/v1/projects/payments/settings" \
-  -H "Authorization: Bearer $STRAIT_API_KEY"
-```
+A key or user reaches only the settings of the project it is acting in. An organization API key reaches every project in its organization, unless it is bound to an environment. Settings apply to the whole project, so a key bound to one environment cannot change them. Both refusals return `403`.
 
-Key quota fields:
+| Field | Description |
+|---|---|
+| `timezone` | IANA time zone used by schedules that name none. |
+| `min_schedule_interval_secs` | The shortest interval a new or changed schedule may have. |
+| `max_key_lifetime_days` | The longest lifetime of a new API key. `0` sets no maximum. |
+| `max_reported_cost_per_run_microusd` | The most one run may [report to have spent](/concepts/cost-budgets#reporting-what-a-run-costs), in millionths of a US dollar. Defaults to `10000000000` ($10,000); from `1` to `1000000000000`. |
+| `max_child_runs` | The most runs one run can [spawn or continue into](/concepts/runs#child-runs). 1 to 10000, default 1000. |
+| `max_lineage_depth` | How far below the first run of its chain a run can be created. 1 to 50, default 10. |
+| `retention_runs_days` | Days a finished run is kept, counted from when it finished. `30` by default. A run is kept longer while it still answers its idempotency key or its job's dedup or rate limit window counts it. |
+| `retention_dead_letter_days` | Days a dead-letter run is kept, when it should differ. `0`, the default, uses `retention_runs_days`. |
+| `retention_events_days` | Days an inbound [event](/concepts/event-sources#event-dispatch) is kept, counted from when it arrived. 7 to 30, default 30. |
+| `retention_record_days` | How long Record entries are kept. |
+| `retention_record_forever` | Keeps Record entries with no end date. |
+| `preferences.description` | A free-text description of the project. |
+
+---
+
+## Limits
+
+Every project has limits that cap concurrency and throughput. They come from the deployment's configuration.
+
+Key limit fields:
 
 | Field | Description |
 |---|---|
 | `max_queued_runs` | Maximum runs waiting in the queue. |
 | `max_executing_runs` | Maximum runs executing concurrently. |
-| `max_jobs` | Maximum job definitions in the project. |
+| `max_jobs` | Maximum job definitions in the project. Creating, cloning or batch creating a job past it is refused. |
 | `max_workflows` | Maximum workflow definitions in the project. |
 | `rate_limit_requests` | Maximum API requests per second. |
 
-Cost ceiling fields are internal and not configurable in the launch product. Quotas are tied to your `plan_tier`. When a limit is reached, Strait rejects the operation with a clear error rather than silently dropping work. A trigger that would exceed the queued or executing-run quota returns `429` with the `enqueue_throttled` code:
+When a limit is reached, Strait rejects the operation with a clear error rather than silently dropping work. A trigger that would exceed the queued or executing-run quota returns `429` with the `enqueue_throttled` code:
 
 ```json
 {
@@ -93,6 +174,8 @@ Cost ceiling fields are internal and not configurable in the launch product. Quo
   "request_id": "req_abc123"
 }
 ```
+
+Creating a job when the project already holds `max_jobs` returns `429` with code [`limit_exceeded`](/api-reference/usage#limit-errors) and `kind` `jobs`, and nothing is stored. A batch create stores the jobs that fit and returns that message for each of the others. The jobs a project has keep running and can be changed, also when the limit is set below their number. A deleted job makes room for another.
 
 Back off and retry once capacity frees up, or raise the limit. See the [API error reference](/api-reference/overview) for the full code list.
 
@@ -111,7 +194,6 @@ Each API key is scoped to a project and carries a set of permission scopes. Assi
 | **API Keys** | `api-keys:manage` |
 | **Webhooks** | `webhooks:read`, `webhooks:write` |
 | **Dead-letter runs** | `dlq:read`, `dlq:replay`, `dlq:purge` |
-| **Outbox** | `outbox:read`, `outbox:retry`, `outbox:purge` |
 | **Stats** | `stats:read` |
 | **RBAC** | `rbac:manage` |
 | **Workers** | `workers:connect` |
@@ -126,7 +208,7 @@ curl -X POST "$STRAIT_BASE_URL/v1/api-keys" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "payments",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "ci-deploy",
     "scopes": ["jobs:trigger", "runs:read"]
   }'
@@ -142,6 +224,8 @@ curl -X POST "$STRAIT_BASE_URL/v1/api-keys/{keyID}/rotate" \
   -H "Content-Type: application/json" \
   -d '{ "grace_period_minutes": 120 }'
 ```
+
+A key can be rotated once. Rotating a key that is already rotated, or revoked, returns `409`, so two callers racing to rotate the same key produce one replacement. A key stops working at the instant of its `expires_at`, and a rotated key stops at the instant its grace period ends.
 
 Revoke a key immediately with `DELETE /v1/api-keys/{keyID}`. See [Authentication](/guides/authentication) for the full key lifecycle.
 
@@ -159,7 +243,9 @@ Organization (org_id)
         └── API Keys
 ```
 
-Everything lives inside a project. Organizations group projects but do not own resources directly. They exist for billing aggregation and cross-project API key access.
+Everything lives inside a project. Organizations group projects but do not own resources directly. They exist for cross-project queries and cross-project API key access.
+
+`GET /v1/organizations/{orgID}/runs` and `/jobs` list across every project, so they need an organization key that is not bound to an environment, or the management secret. The same holds for the organization's usage history, project costs, usage export, anomaly alerts, and anomaly settings.
 
 ## Related
 

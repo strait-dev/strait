@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -9,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
 )
 
 func TestHandleCreateSSEToken_Success(t *testing.T) {
@@ -25,7 +26,7 @@ func TestHandleCreateSSEToken_Success(t *testing.T) {
 		TypedHandler(srv, http.StatusCreated, srv.handleCreateSSEToken),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/sse-token", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sse-token", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRunsRead, domain.ScopeJobsRead})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -69,7 +70,7 @@ func TestHandleCreateSSEToken_PreservesEnvironmentScope(t *testing.T) {
 		TypedHandler(srv, http.StatusCreated, srv.handleCreateSSEToken),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/sse-token", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sse-token", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-prod")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeRunsRead})
@@ -113,7 +114,7 @@ func TestHandleCreateSSEToken_UserRBACPermissionsMintUsableToken(t *testing.T) {
 		TypedHandler(srv, http.StatusCreated, srv.handleCreateSSEToken),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/sse-token", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sse-token", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "user-1")
@@ -135,7 +136,7 @@ func TestHandleCreateSSEToken_UserRBACPermissionsMintUsableToken(t *testing.T) {
 	claims := srv.parseSSEToken(resp.Token)
 	require.NotNil(t, claims)
 	require.True(
-		t, domain.HasScopeStrict(claims.
+		t, domain.HasScope(claims.
 			Scopes, domain.ScopeRunsRead,
 		),
 	)
@@ -144,7 +145,7 @@ func TestHandleCreateSSEToken_UserRBACPermissionsMintUsableToken(t *testing.T) {
 	tokenCtx = context.WithValue(tokenCtx, ctxActorTypeKey, "sse_token")
 	tokenCtx = context.WithValue(tokenCtx, ctxActorIDKey, "sse:proj-1")
 	tokenCtx = context.WithValue(tokenCtx, ctxScopesKey, claims.Scopes)
-	tokenReq := httptest.NewRequest(http.MethodGet, "/v1/runs/run-1/stream", nil).WithContext(tokenCtx)
+	tokenReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/runs/run-1/stream", nil).WithContext(tokenCtx)
 	tokenW := httptest.NewRecorder()
 	srv.requirePermission(domain.ScopeRunsRead)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -167,7 +168,7 @@ func TestHandleCreateSSEToken_UserScopesRespectExplicitOIDCUpperBound(t *testing
 		TypedHandler(srv, http.StatusCreated, srv.handleCreateSSEToken),
 	)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/sse-token", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sse-token", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "user-1")
@@ -195,7 +196,7 @@ func TestHandleCreateSSEToken_UserScopesRespectExplicitOIDCUpperBound(t *testing
 	)
 }
 
-func TestParseSSEToken_Valid(t *testing.T) {
+func TestParseSSEToken_Valid_ACC093(t *testing.T) {
 	t.Parallel()
 
 	srv := NewServer(ServerDeps{
@@ -207,15 +208,13 @@ func TestParseSSEToken_Valid(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:    sseTokenIssuer,
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ProjectID: "proj-1",
 		Scopes:    []string{domain.ScopeRunsRead},
 	}
@@ -248,15 +247,13 @@ func TestParseSSEToken_Expired(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now().Add(-6 * time.Minute)),
-		},
+		Issuer:    sseTokenIssuer,
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now().Add(-6 * time.Minute)),
 		ProjectID: "proj-1",
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -278,15 +275,13 @@ func TestParseSSEToken_WrongIssuer(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "wrong-issuer",
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:    "wrong-issuer",
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ProjectID: "proj-1",
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -308,14 +303,12 @@ func TestParseSSEToken_WrongKey(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-		},
+		Issuer:    sseTokenIssuer,
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
 		ProjectID: "proj-1",
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -337,7 +330,7 @@ func TestParseSSEToken_GarbageInput(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	inputs := []string{"", "not-a-jwt", "a.b.c", "strait_realkey123", strings.Repeat("x", 1000)}
 	for _, input := range inputs {
@@ -353,21 +346,18 @@ func TestSSETokenAuth_ShortLivedJWT_BypassesAPIKeyAuth(t *testing.T) {
 			InternalSecret: "test-secret-value",
 			JWTSigningKey:  testJWTSigningKey,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	// Create a valid SSE token.
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:    sseTokenIssuer,
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ProjectID: "proj-1",
 		Scopes:    []string{domain.ScopeJobsRead},
 	}
@@ -376,7 +366,7 @@ func TestSSETokenAuth_ShortLivedJWT_BypassesAPIKeyAuth(t *testing.T) {
 
 	// Use the SSE token in the query param for an SSE endpoint.
 	// This should authenticate without needing an API key.
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/test-key/stream?token="+signed, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/test-key/stream?token="+signed, nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	assert.NotEqual(t, http.StatusUnauthorized,
@@ -394,20 +384,17 @@ func TestSSETokenAuth_ProjectActivityStreamBypassesAPIKeyAuth(t *testing.T) {
 			InternalSecret: "test-secret-value",
 			JWTSigningKey:  testJWTSigningKey,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  nil,
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: nil,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:    sseTokenIssuer,
+		Subject:   "proj-1",
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ProjectID: "proj-1",
 		Scopes: []string{
 			domain.ScopeJobsRead,
@@ -419,7 +406,7 @@ func TestSSETokenAuth_ProjectActivityStreamBypassesAPIKeyAuth(t *testing.T) {
 	signed, err := token.SignedString([]byte(testJWTSigningKey))
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/projects/proj-1/activity/stream/?token="+signed, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects/proj-1/activity/stream/?token="+signed, nil)
 	req.Header.Set("Accept", "text/event-stream")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -440,15 +427,13 @@ func TestSSETokenAuth_RestoresEnvironmentScope(t *testing.T) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	claims := SSETokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    sseTokenIssuer,
-			Subject:   "proj-1",
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:        sseTokenIssuer,
+		Subject:       "proj-1",
+		ExpiresAt:     jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:      jwt.NewNumericDate(time.Now()),
 		ProjectID:     "proj-1",
 		EnvironmentID: "env-prod",
 		Scopes:        []string{domain.ScopeJobsRead},
@@ -469,7 +454,7 @@ func TestSSETokenAuth_RestoresEnvironmentScope(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/test-key/stream?token="+signed, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/test-key/stream?token="+signed, nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNoContent,
@@ -490,7 +475,7 @@ func TestSSETokenAuth_RawAPIKeyQueryParamRejected(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/test-key/stream?token=strait_someapikey", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/test-key/stream?token=strait_someapikey", nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	assert.Equal(
@@ -509,7 +494,7 @@ func TestRequirePermission_SSETokenEmptyScopesRejected(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/key/stream", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "sse_token")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "sse:proj-1")
@@ -531,7 +516,7 @@ func TestRequirePermission_SSETokenNilScopesRejected(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/key/stream", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "sse_token")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "sse:proj-1")
@@ -552,7 +537,7 @@ func TestRequirePermission_SSETokenExplicitScopeAllowed(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/events/key/stream", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/key/stream", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "sse_token")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "sse:proj-1")
@@ -581,8 +566,9 @@ func FuzzParseSSEToken(f *testing.F) {
 		Queue:  &mockQueue{},
 		PubSub: &mockPublisher{},
 	})
+	closeOnCleanup(f, srv)
 
-	f.Fuzz(func(t *testing.T, token string) {
+	f.Fuzz(func(_ *testing.T, token string) {
 		// Should never panic.
 		srv.parseSSEToken(token)
 	})

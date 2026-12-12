@@ -10,22 +10,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWithReaperAdvisoryLocker_WiresReaper(t *testing.T) {
+func TestNew_TheStoreElectsTheReaperAndTheIndexMaintainer(t *testing.T) {
 	t.Parallel()
 
-	reaper := NewReaper(&mockReaperStore{}, time.Second, 30*time.Second, 0, 0, true, nil)
-	sched := &Scheduler{reaper: reaper}
-	locker := &mockAdvisoryLocker{}
+	st := &mockSchedulerStore{
+		cron:   &mockCronStore{},
+		poller: &mockPollerStore{},
+		reaper: &mockReaperStore{},
+		index:  &mockIndexMaintenanceStore{},
+	}
+	sched := New(context.Background(), testSchedulerConfig(), st, &mockQueue{}, nil, nil)
 
-	WithReaperAdvisoryLocker(locker)(sched)
-	require.Equal(t, locker,
-		sched.
-			reaper.
-			advisoryLocker,
-	)
+	require.Equal(t, st, sched.reaper.advisoryLocker)
+	require.Equal(t, st, sched.indexMaintainer.advisoryLocker)
 }
 
 func TestReaperRun_UsesPinnedAdvisoryLockRunner(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	store := &mockReaperStore{}
@@ -41,7 +42,7 @@ func TestReaperRun_UsesPinnedAdvisoryLockRunner(t *testing.T) {
 
 	done := make(chan struct{})
 	concWG.Go(func() {
-		r.Run(ctx)
+		r.Job().Run(ctx)
 		close(done)
 	})
 
@@ -65,6 +66,7 @@ func TestReaperRun_UsesPinnedAdvisoryLockRunner(t *testing.T) {
 }
 
 func TestReaperRun_SkipsWhenPinnedRunnerDoesNotAcquire(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	store := &mockReaperStore{}
@@ -80,7 +82,7 @@ func TestReaperRun_SkipsWhenPinnedRunnerDoesNotAcquire(t *testing.T) {
 
 	done := make(chan struct{})
 	concWG.Go(func() {
-		r.Run(ctx)
+		r.Job().Run(ctx)
 		close(done)
 	})
 
@@ -101,6 +103,7 @@ func TestReaperRun_SkipsWhenPinnedRunnerDoesNotAcquire(t *testing.T) {
 }
 
 func TestReaperRun_LogsFallbackAdvisoryLockCheckError(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 
@@ -118,7 +121,7 @@ func TestReaperRun_LogsFallbackAdvisoryLockCheckError(t *testing.T) {
 
 	done := make(chan struct{})
 	concWG.Go(func() {
-		r.Run(ctx)
+		r.Job().Run(ctx)
 		close(done)
 	})
 
@@ -138,6 +141,7 @@ func TestReaperRun_LogsFallbackAdvisoryLockCheckError(t *testing.T) {
 }
 
 func TestReaperRun_LogsFallbackAdvisoryLockReleaseError(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 
@@ -156,7 +160,7 @@ func TestReaperRun_LogsFallbackAdvisoryLockReleaseError(t *testing.T) {
 
 	done := make(chan struct{})
 	concWG.Go(func() {
-		r.Run(ctx)
+		r.Job().Run(ctx)
 		close(done)
 	})
 
@@ -195,7 +199,10 @@ func (m *reaperFallbackAdvisoryLocker) TryAdvisoryLock(_ context.Context, lockID
 		m.releaseSignal = make(chan struct{}, 1)
 	}
 	m.tryLockID = lockID
-	m.tryCalled <- struct{}{}
+	// The reaper ticks every millisecond, so a cycle can start after the
+	// test has read its signal and cancelled the context. A blocking send
+	// would park that cycle forever and hang the test cleanup.
+	signalReaperLockTest(m.tryCalled)
 	if m.tryErr != nil && m.cancel != nil {
 		m.cancel()
 	}
@@ -208,11 +215,20 @@ func (m *reaperFallbackAdvisoryLocker) ReleaseAdvisoryLock(_ context.Context, lo
 	}
 	m.releaseLockID = lockID
 	m.releaseCalled = true
-	m.releaseSignal <- struct{}{}
+	signalReaperLockTest(m.releaseSignal)
 	if m.cancel != nil {
 		m.cancel()
 	}
 	return m.releaseErr
+}
+
+// signalReaperLockTest notifies the test without blocking: the channel holds
+// one signal and later cycles add nothing.
+func signalReaperLockTest(ch chan<- struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
 }
 
 type mockAdvisoryLockRunner struct {

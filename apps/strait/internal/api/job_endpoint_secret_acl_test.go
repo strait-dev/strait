@@ -4,11 +4,11 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
-
-	"strait/internal/domain"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestSetJobEndpoint_SecretBearingJobRequiresSecretsWrite(t *testing.T) {
@@ -24,7 +24,8 @@ func TestSetJobEndpoint_SecretBearingJobRequiresSecretsWrite(t *testing.T) {
 				EndpointURL:   "https://old.example.com/run",
 			}, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, projectID, jobID, environment string, limit int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, environment string, limit int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
+			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||
 				jobID !=
@@ -33,7 +34,7 @@ func TestSetJobEndpoint_SecretBearingJobRequiresSecretsWrite(t *testing.T) {
 
 			return []domain.JobSecret{{ID: "sec-1", ProjectID: projectID, JobID: jobID, Environment: environment}}, nil
 		},
-		UpdateJobEndpointFunc: func(context.Context, string, string, string, string, string) error {
+		UpdateJobEndpointFunc: func(context.Context, store.TenantScope, string, string, string, string) error {
 			updateCalled = true
 			return nil
 		},
@@ -69,13 +70,13 @@ func TestSetJobEndpoint_SecretBearingJobAllowsSecretsWrite(t *testing.T) {
 				EndpointURL:   "https://old.example.com/run",
 			}, nil
 		},
-		ListJobSecretsFunc: func(context.Context, string, string, string, int, *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(context.Context, store.TenantScope, string, string, int, *domain.PageCursor) ([]domain.JobSecret, error) {
 			require.Fail(t,
 
 				"ListJobSecrets should not be called when caller has secrets:write")
 			return nil, nil
 		},
-		UpdateJobEndpointFunc: func(context.Context, string, string, string, string, string) error {
+		UpdateJobEndpointFunc: func(context.Context, store.TenantScope, string, string, string, string) error {
 			updateCalled = true
 			return nil
 		},
@@ -110,7 +111,8 @@ func TestUpdateJob_SecretBearingEndpointChangeRequiresSecretsWrite(t *testing.T)
 				Queue:         "default",
 			}, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, projectID, jobID, environment string, limit int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, jobID string, environment string, limit int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
+			projectID := scope.ProjectID()
 			require.False(t, projectID !=
 				"proj-1" ||
 				jobID !=
@@ -119,7 +121,7 @@ func TestUpdateJob_SecretBearingEndpointChangeRequiresSecretsWrite(t *testing.T)
 
 			return []domain.JobSecret{{ID: "sec-1", ProjectID: projectID, JobID: jobID, Environment: environment}}, nil
 		},
-		UpdateJobFunc: func(context.Context, *domain.Job) error {
+		UpdateJobFunc: func(context.Context, store.TenantScope, *domain.Job) error {
 			updateCalled = true
 			return nil
 		},

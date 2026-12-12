@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
-func TestHandleGetWorkflowRunTimeline_Success(t *testing.T) {
+func TestHandleGetWorkflowRunTimeline_Success_PIPE140(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	start := now.Add(-10 * time.Second)
@@ -26,15 +26,16 @@ func TestHandleGetWorkflowRunTimeline_Success(t *testing.T) {
 	end := now.Add(-1 * time.Second)
 
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
 				ID:         "wr-1",
+				ProjectID:  "proj-1",
 				Status:     domain.WfStatusCompleted,
 				StartedAt:  &start,
 				FinishedAt: &end,
 			}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{
 				{
 					ID:         "sr-1",
@@ -88,15 +89,16 @@ func TestHandleGetWorkflowRunTimeline_ParallelDetection(t *testing.T) {
 	end := now.Add(-1 * time.Second)
 
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
 				ID:         "wr-1",
+				ProjectID:  "proj-1",
 				Status:     domain.WfStatusCompleted,
 				StartedAt:  &start,
 				FinishedAt: &end,
 			}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			// Two overlapping steps (parallel).
 			return []domain.WorkflowStepRun{
 				{
@@ -145,7 +147,7 @@ func TestHandleGetWorkflowRunTimeline_ParallelDetection(t *testing.T) {
 func TestHandleGetWorkflowRunTimeline_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return nil, store.ErrWorkflowRunNotFound
 		},
 	}
@@ -163,14 +165,15 @@ func TestHandleGetWorkflowRunTimeline_EmptySteps(t *testing.T) {
 	now := time.Now().UTC()
 
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+		GetWorkflowRunFunc: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{
 				ID:        "wr-1",
+				ProjectID: "proj-1",
 				Status:    domain.WfStatusRunning,
 				StartedAt: &now,
 			}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{}, nil
 		},
 	}
@@ -273,7 +276,8 @@ func TestBuildWorkflowTimelineRelationships_NestedOverlapOrdering(t *testing.T) 
 	parallelMap, criticalRefs := buildWorkflowTimelineRelationships(windows)
 	require.True(
 		t, slices.Equal(parallelMap["outer"],
-			[]string{"inner-a",
+			[]string{
+				"inner-a",
 				"inner-b",
 			}))
 	require.True(
@@ -301,8 +305,10 @@ func TestEstimateWorkflowCriticalPath_DeterministicWideReadyQueue(t *testing.T) 
 	path, estimateMS, remainingMS := estimateWorkflowCriticalPath(steps, nil, now)
 	require.True(
 		t, slices.Equal(path,
-			[]string{"root-b",
-				"join"}))
+			[]string{
+				"root-b",
+				"join",
+			}))
 	require.EqualValues(t, 6_000, estimateMS)
 	require.EqualValues(t, 6_000, remainingMS)
 }
@@ -318,8 +324,10 @@ func TestEstimateWorkflowCriticalPath_IgnoresUnknownDependencies(t *testing.T) {
 	path, estimateMS, remainingMS := estimateWorkflowCriticalPath(steps, nil, now)
 	require.True(
 		t, slices.Equal(path,
-			[]string{"a",
-				"b"}))
+			[]string{
+				"a",
+				"b",
+			}))
 	require.EqualValues(t, 5_000, estimateMS)
 	require.EqualValues(t, 5_000, remainingMS)
 }
@@ -330,7 +338,7 @@ func TestEstimateStepTiming_RunningPastTimeoutClampsRemaining(t *testing.T) {
 	startedAt := now.Add(-3 * time.Second)
 
 	estimateMS, remainingMS := estimateStepTiming(
-		domain.WorkflowStep{StepRef: "slow", StepType: domain.WorkflowStepTypeJob, TimeoutSecsOverride: 2},
+		&domain.WorkflowStep{StepRef: "slow", StepType: domain.WorkflowStepTypeJob, TimeoutSecsOverride: 2},
 		domain.WorkflowStepRun{StepRef: "slow", Status: domain.StepRunning, StartedAt: &startedAt},
 		now,
 	)
@@ -351,10 +359,12 @@ func timelineStepByRef(t *testing.T, steps []domain.TimelineStep, ref string) do
 	return domain.TimelineStep{}
 }
 
-var timelineResponseSink domain.TimelineResponse
-var criticalPathSink []string
-var criticalPathEstimateSink int64
-var criticalPathRemainingSink int64
+var (
+	timelineResponseSink      domain.TimelineResponse
+	criticalPathSink          []string
+	criticalPathEstimateSink  int64
+	criticalPathRemainingSink int64
+)
 
 func BenchmarkEstimateWorkflowCriticalPath_WideReadyQueue(b *testing.B) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -473,7 +483,8 @@ func buildWorkflowRunTimelineOldForBenchmark(run *domain.WorkflowRun, stepRuns [
 	})
 
 	windows := make([]workflowTimelineWindow, 0, len(stepRuns))
-	for _, sr := range stepRuns {
+	for i := range stepRuns {
+		sr := &stepRuns[i]
 		if sr.StartedAt == nil {
 			continue
 		}
@@ -505,7 +516,8 @@ func buildWorkflowRunTimelineOldForBenchmark(run *domain.WorkflowRun, stepRuns [
 	}
 
 	timelineSteps := make([]domain.TimelineStep, 0, len(stepRuns))
-	for i, sr := range stepRuns {
+	for i := range stepRuns {
+		sr := &stepRuns[i]
 		var durationMs int64
 		if sr.StartedAt != nil {
 			if sr.FinishedAt != nil {
@@ -558,4 +570,22 @@ func buildWorkflowRunTimelineOldForBenchmark(run *domain.WorkflowRun, stepRuns [
 		TotalMs:       totalMs,
 		Steps:         timelineSteps,
 	}
+}
+
+// buildWorkflowTimelineParallelMap compares every pair of windows: the plain
+// form the sweep of buildWorkflowTimelineRelationships is measured against.
+func buildWorkflowTimelineParallelMap(windows []workflowTimelineWindow) map[string][]string {
+	parallelMap := make(map[string][]string, len(windows))
+	for i, a := range windows {
+		for j, b := range windows {
+			if i == j {
+				continue
+			}
+			// Two windows overlap if a.start < b.end AND b.start < a.end.
+			if a.start.Before(b.end) && b.start.Before(a.end) {
+				parallelMap[a.ref] = append(parallelMap[a.ref], b.ref)
+			}
+		}
+	}
+	return parallelMap
 }

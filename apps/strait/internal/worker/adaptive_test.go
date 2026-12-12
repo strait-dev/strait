@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAdaptiveConcurrency_TieredScaleUp_DeepQueue(t *testing.T) {
+func TestAdaptiveConcurrency_TieredScaleUp_DeepQueue_RUNS196(t *testing.T) {
 	t.Parallel()
 
 	// Queue > 1000: doubles concurrency (factor = 1.0).
@@ -48,11 +48,24 @@ func TestAdaptiveConcurrency_ScaleUp_UtilizationThreshold(t *testing.T) {
 	require.Equal(t, 20, next)
 }
 
+// burst takes a limit up to want, as a deep queue does.
+func burst(t *testing.T, a *AdaptiveConcurrency, want int) {
+	t.Helper()
+	for range 20 {
+		if a.CurrentLimit() >= want {
+			break
+		}
+		a.Observe(2000, 1)
+	}
+	require.Equal(t, want, a.CurrentLimit())
+}
+
 func TestAdaptiveConcurrency_FasterScaleDown(t *testing.T) {
 	t.Parallel()
 
 	// 33% decrease after 2 idle checks (was 25%).
-	a := NewAdaptiveConcurrency(5, 40, 30)
+	a := NewAdaptiveConcurrency(5, 30, 10)
+	burst(t, a, 30)
 	first := a.Observe(0, 0.10)
 	require.Equal(t, 30, first)
 
@@ -60,6 +73,42 @@ func TestAdaptiveConcurrency_FasterScaleDown(t *testing.T) {
 	require.Equal(t, 20, second)
 
 	// 30 * 0.33 = 9.9 -> ceil = 10; 30 - 10 = 20
+}
+
+func TestAdaptiveConcurrencyIsJudgedByWhatHappenedBetweenChecks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RUNS-410 a limit that held the backlog back grows though its slots are empty at the check", func(t *testing.T) {
+		t.Parallel()
+		a := NewAdaptiveConcurrency(5, 100, 25)
+		a.ObserveActive(25)
+		a.ObserveActive(3)
+		assert.Equal(t, 50, a.Observe(2000, a.PeakUtilization(0)))
+		assert.InDelta(t, 0.2, a.PeakUtilization(10), 0.001, "the peak is of the time since the last check")
+	})
+
+	t.Run("RUNS-410 an idle executor returns to the limit it started with and not below", func(t *testing.T) {
+		t.Parallel()
+		a := NewAdaptiveConcurrency(5, 100, 25)
+		burst(t, a, 100)
+		for range 20 {
+			a.Observe(0, 0.05)
+		}
+		assert.Equal(t, 25, a.CurrentLimit())
+	})
+
+	t.Run("RUNS-410 pressure takes the limit below its start and idling leaves it there", func(t *testing.T) {
+		t.Parallel()
+		a := NewAdaptiveConcurrency(5, 100, 25)
+		for range 20 {
+			a.ObserveWithPressure(2000, 1, true)
+		}
+		assert.Equal(t, 5, a.CurrentLimit())
+		for range 4 {
+			a.Observe(0, 0.05)
+		}
+		assert.Equal(t, 5, a.CurrentLimit())
+	})
 }
 
 func TestAdaptiveConcurrency_DoesNotShedAtColdIdle(t *testing.T) {
@@ -75,7 +124,8 @@ func TestAdaptiveConcurrency_DoesNotShedAtColdIdle(t *testing.T) {
 func TestAdaptiveConcurrency_ScaleDownRespectsMin(t *testing.T) {
 	t.Parallel()
 
-	a := NewAdaptiveConcurrency(5, 12, 6)
+	a := NewAdaptiveConcurrency(5, 6, 5)
+	burst(t, a, 6)
 	_ = a.Observe(0, 0.10)
 	next := a.Observe(0, 0.10)
 	require.Equal(t, 5, next)
@@ -184,13 +234,14 @@ func TestAdaptiveConcurrency_QueueNotDeepEnough(t *testing.T) {
 	next := a.Observe(39, 0.90)
 	require.Equal(t, 20, next)
 
-	// 39 <= 20*2 = 40
+	// 39 is within twice 20.
 }
 
 func TestAdaptiveConcurrency_IdleCheckResetOnActivity(t *testing.T) {
 	t.Parallel()
 
-	a := NewAdaptiveConcurrency(5, 100, 20)
+	a := NewAdaptiveConcurrency(5, 20, 5)
+	burst(t, a, 20)
 
 	// First idle check.
 	a.Observe(0, 0.10)

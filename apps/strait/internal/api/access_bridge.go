@@ -1,0 +1,248 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/access"
+	"strait/internal/domain"
+	"strait/internal/store"
+)
+
+// withActor puts an authenticated caller on the context. It is the one writer of
+// a caller's identity and grant, and accessActor reads back what it wrote. The
+// management secret does not use it: its requests are marked as internal and
+// carry no grant.
+func withActor(ctx context.Context, actor access.Actor) context.Context {
+	ctx = context.WithValue(ctx, ctxActorIDKey, actor.ID)
+	ctx = context.WithValue(ctx, ctxActorTypeKey, string(actor.Kind))
+	if actor.ProjectID != "" {
+		ctx = context.WithValue(ctx, ctxProjectIDKey, actor.ProjectID)
+	}
+	if actor.OrgID != "" {
+		ctx = context.WithValue(ctx, ctxOrgIDKey, actor.OrgID)
+	}
+	ctx = bindEnvironment(ctx, actor.EnvironmentID)
+	switch {
+	case actor.Kind != access.KindUser:
+		if actor.Scopes != nil {
+			ctx = context.WithValue(ctx, ctxScopesKey, actor.Scopes)
+		}
+	case actor.Ceiling != nil:
+		ctx = context.WithValue(ctx, ctxScopesKey, actor.Ceiling)
+		ctx = context.WithValue(ctx, ctxOIDCScopeClaimPresentKey, true)
+	default:
+		// Empty and not nil: a nil list reads as the management secret.
+		ctx = context.WithValue(ctx, ctxScopesKey, []string{})
+	}
+	return ctx
+}
+
+// accessActor is the caller of the request as the access module sees it.
+func accessActor(ctx context.Context) access.Actor {
+	scopes := scopesFromContext(ctx)
+	actor := access.Actor{
+		ID:            actorFromContext(ctx),
+		ProjectID:     projectIDFromContext(ctx),
+		OrgID:         orgIDFromContext(ctx),
+		EnvironmentID: environmentIDFromContext(ctx),
+	}
+	if scopes == nil && isInternalCaller(ctx) {
+		actor.Kind = access.KindInternal
+		return actor
+	}
+	actor.Kind = access.Kind(actorTypeFromContext(ctx))
+	if actor.Kind != access.KindUser {
+		actor.Scopes = scopes
+		return actor
+	}
+	switch {
+	case len(scopes) > 0:
+		actor.Ceiling = scopes
+	case oidcScopeClaimPresent(ctx):
+		actor.Ceiling = []string{}
+	}
+	return actor
+}
+
+// oidcScopeClaimPresent reports whether the caller's token named its scopes,
+// which then cap what its role grants.
+func oidcScopeClaimPresent(ctx context.Context) bool {
+	present, _ := ctx.Value(ctxOIDCScopeClaimPresentKey).(bool)
+	return present
+}
+
+// requestPermissions reads a person's grants for one check.
+type requestPermissions struct {
+	s *Server
+	// fresh reads the role past the permission cache.
+	fresh bool
+}
+
+var _ access.Permissions = requestPermissions{}
+
+func (p requestPermissions) RolePermissions(ctx context.Context, projectID, userID string) ([]string, error) {
+	if p.fresh {
+		scope, err := store.NewProjectScope(projectID)
+		if err != nil {
+			return nil, err
+		}
+		return p.s.roleStore().GetUserPermissionsScoped(ctx, scope, userID)
+	}
+	if perms, cached := p.s.permCache.GetContext(ctx, projectID, userID); cached {
+		return perms, nil
+	}
+	perms, version, err := p.s.loadUserPermissionsForCache(ctx, projectID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if perms != nil {
+		p.s.permCache.SetWithVersionContext(ctx, projectID, userID, perms, version)
+	}
+	return perms, nil
+}
+
+func (p requestPermissions) PolicyAllows(ctx context.Context, projectID, userID, permission string, resource access.Resource) bool {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return false
+	}
+	actions, err := p.s.policyStore().GetResourcePoliciesScoped(ctx, scope, resource.Type, resource.ID, userID)
+	if err == nil && domain.HasScope(actions, permission) {
+		return true
+	}
+	tags, ok := p.s.resourceTags(ctx, resource.Type, resource.ID)
+	if !ok {
+		return false
+	}
+	tagActions, err := p.s.policyStore().GetTagPolicyActionsScoped(ctx, scope, resource.Type, userID, tags)
+	return err == nil && domain.HasScope(tagActions, permission)
+}
+
+// authorizeContext checks one permission for the request's caller in the
+// request's project.
+func (s *Server) authorizeContext(ctx context.Context, perms access.Permissions, permission string, resource access.Resource) error {
+	return access.Authorize(ctx, perms, accessActor(ctx), access.Request{
+		Permission: permission,
+		ProjectID:  projectIDFromContext(ctx),
+		Resource:   resource,
+	})
+}
+
+// accessStatus is the HTTP status of an access refusal.
+func accessStatus(err error) int {
+	switch {
+	case errors.Is(err, access.ErrLockedOut):
+		return http.StatusTooManyRequests
+	case errors.Is(err, access.ErrUnauthenticated):
+		return http.StatusUnauthorized
+	case errors.Is(err, access.ErrUnavailable):
+		return http.StatusInternalServerError
+	default:
+		return http.StatusForbidden
+	}
+}
+
+// respondAccessError writes an authentication or authorization refusal.
+func respondAccessError(w http.ResponseWriter, r *http.Request, err error) {
+	writeTypedError(w, r, accessError(err))
+}
+
+// accessError is an access refusal as a typed handler returns it. A lockout
+// says when to retry.
+func accessError(err error) error {
+	status := accessStatus(err)
+	if status == http.StatusInternalServerError {
+		return internalError(access.Reason(err, "access denied"), err)
+	}
+	var denial *access.DeniedError
+	if errors.As(err, &denial) && denial.RetryAfter > 0 {
+		return &typedAPIError{
+			status:   status,
+			apiError: APIError{Code: defaultErrorCode(status), Message: access.Reason(err, "access denied")},
+			headers:  map[string]string{headerRetryAfter: strconv.Itoa(int(denial.RetryAfter.Seconds()))},
+		}
+	}
+	return huma.NewError(status, access.Reason(err, "access denied"))
+}
+
+// projectPathScope is the scope of a project the request names, under the one
+// rule for that.
+func (s *Server) projectPathScope(ctx context.Context, action access.ProjectAction, projectID string) (store.ProjectScope, error) {
+	if projectID == "" {
+		return store.ProjectScope{}, huma.Error400BadRequest("project_id is required")
+	}
+	scope, err := access.ProjectPaths{Store: s.store}.Scope(ctx, accessActor(ctx), action, projectID)
+	if err != nil {
+		return store.ProjectScope{}, accessError(err)
+	}
+	return scope, nil
+}
+
+func (s *Server) startTargets() access.StartTargets {
+	return access.StartTargets{Store: s.store}
+}
+
+// startEnvironmentError answers a key whose environment does not cover what it
+// asked to start as if that did not exist, as every environment mismatch is
+// answered.
+func startEnvironmentError(err error, notFound string) error {
+	if errors.Is(err, access.ErrForbidden) {
+		return huma.Error404NotFound(notFound)
+	}
+	return accessError(err)
+}
+
+// requireRunEnvironment refuses an environment-scoped key that would act on a
+// workflow run reaching outside its environment.
+func (s *Server) requireRunEnvironment(ctx context.Context, run *domain.WorkflowRun) error {
+	err := s.startTargets().CheckWorkflowRun(ctx, accessActor(ctx), run)
+	if err != nil {
+		return workflowRunActionError(ctx, run, err)
+	}
+	return nil
+}
+
+// workflowRunActionError answers a refused action on a workflow run as the same
+// refusal of a job run is answered: 403 to a key that reads the run, which one
+// pinned to its environment is, and not found to any other.
+func workflowRunActionError(ctx context.Context, run *domain.WorkflowRun, err error) error {
+	if errors.Is(err, access.ErrForbidden) && run.EnvironmentID == environmentIDFromContext(ctx) {
+		return huma.Error403Forbidden("the workflow runs jobs outside this environment; use a project-wide key")
+	}
+	return startEnvironmentError(err, "workflow run not found")
+}
+
+// requireWorkflowEnvironment refuses an environment-scoped key that would change
+// a workflow reaching outside its environment.
+func (s *Server) requireWorkflowEnvironment(ctx context.Context, workflowID string) error {
+	err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), fieldWorkflow, workflowID)
+	if err != nil {
+		return startEnvironmentError(err, "workflow not found")
+	}
+	return nil
+}
+
+// requireStepsEnvironment refuses an environment-scoped key that would save a
+// workflow definition reaching outside its environment.
+func (s *Server) requireStepsEnvironment(ctx context.Context, steps []domain.WorkflowStep) error {
+	err := s.startTargets().CheckStepsEnvironment(ctx, accessActor(ctx), steps)
+	if err != nil {
+		return startEnvironmentError(err, "workflow step target not found")
+	}
+	return nil
+}
+
+// requireChainEnvironment refuses an environment-scoped key that would save a
+// job chaining to a target outside its environment.
+func (s *Server) requireChainEnvironment(ctx context.Context, job *domain.Job) error {
+	err := s.startTargets().CheckChainEnvironment(ctx, accessActor(ctx), job)
+	if err != nil {
+		return startEnvironmentError(err, "chaining target not found")
+	}
+	return nil
+}

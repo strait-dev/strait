@@ -5,16 +5,17 @@ import (
 	"errors"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 func workflowVersionSnapshotID(workflowID string, version int) string {
 	return fmt.Sprintf("%s:v%d", workflowID, version)
 }
 
+//nolint:maintidx // The version row and its steps are written together.
 func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowVersionSnapshot")
 	defer span.End()
@@ -25,11 +26,11 @@ func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID 
 		INSERT INTO workflow_versions (
 			id, workflow_id, version, project_id, name, slug, description, enabled,
 			timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
-			version_id, created_by, updated_by
+			version_id, created_by, updated_by, environment_id
 		)
 		SELECT $1, id, version, project_id, name, slug, description, enabled,
 		       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
-		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, '')
+		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''), environment_id
 		FROM workflows
 		WHERE id = $2 AND version = $3
 		ON CONFLICT (workflow_id, version)
@@ -72,7 +73,8 @@ func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID 
 			concurrency_key, resource_class,
 			cost_gate_threshold_microusd, cost_gate_timeout_secs, cost_gate_default_action,
 			expected_duration_secs, stage_notifications,
-			compensation_job_id, compensation_timeout_secs
+			compensation_job_id, compensation_timeout_secs,
+			workflow_step_id, event_filter_expr
 		)
 		SELECT
 			$1 || ':' || step_ref,
@@ -107,7 +109,9 @@ func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID 
 			expected_duration_secs,
 			stage_notifications,
 			compensation_job_id,
-			compensation_timeout_secs
+			compensation_timeout_secs,
+			id,
+			event_filter_expr
 		FROM workflow_steps
 		WHERE workflow_id = $2`
 
@@ -118,13 +122,41 @@ func (q *Queries) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID 
 	return nil
 }
 
+// ListStepsByWorkflowVersion returns the steps one version holds, under the ids
+// that version's step runs name. It reads the snapshot alone: editing the
+// workflow replaces the live step rows, which a pinned run never sees.
 func (q *Queries) ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByWorkflowVersion")
 	defer span.End()
 
+	return q.listStepsByWorkflowVersion(ctx, workflowID, version, "")
+}
+
+// ListStepsByWorkflowVersionScoped is ListStepsByWorkflowVersion for a version of a workflow of
+// the project.
+func (q *Queries) ListStepsByWorkflowVersionScoped(ctx context.Context, scope ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByWorkflowVersionScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list steps by workflow version: %w", err)
+	}
+	return q.listStepsByWorkflowVersion(ctx, workflowID, version, projectID)
+}
+
+// listStepsByWorkflowVersion lists the steps of one version. A projectID holds the version to that
+// project.
+func (q *Queries) listStepsByWorkflowVersion(ctx context.Context, workflowID string, version int, projectID string) ([]domain.WorkflowStep, error) {
+	within := ""
+	args := []any{workflowID, version}
+	if projectID != "" {
+		within = " AND wv.project_id = $3 AND " + liveProject("$3")
+		args = append(args, projectID)
+	}
 	query := `
 		SELECT
-			ws.id,
+			wvs.workflow_step_id,
 			wv.workflow_id,
 			wvs.job_id,
 			wvs.step_ref,
@@ -146,6 +178,7 @@ func (q *Queries) ListStepsByWorkflowVersion(ctx context.Context, workflowID str
 			wvs.event_key,
 			wvs.event_timeout_secs,
 			wvs.event_notify_url,
+			wvs.event_filter_expr,
 			wvs.sleep_duration_secs,
 			wvs.event_emit_key,
 			wvs.concurrency_key,
@@ -160,11 +193,10 @@ func (q *Queries) ListStepsByWorkflowVersion(ctx context.Context, workflowID str
 			wvs.created_at
 		FROM workflow_version_steps wvs
 		JOIN workflow_versions wv ON wv.id = wvs.workflow_version_id
-		JOIN workflow_steps ws ON ws.workflow_id = wv.workflow_id AND ws.step_ref = wvs.step_ref
-		WHERE wv.workflow_id = $1 AND wv.version = $2
+		WHERE wv.workflow_id = $1 AND wv.version = $2` + within + `
 		ORDER BY wvs.created_at ASC`
 
-	rows, err := q.db.Query(ctx, query, workflowID, version)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list steps by workflow version: %w", err)
 	}
@@ -190,11 +222,32 @@ func (q *Queries) CountRunningWorkflowRuns(ctx context.Context, workflowID strin
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountRunningWorkflowRuns")
 	defer span.End()
 
+	return q.countRunningWorkflowRuns(ctx, workflowID, "")
+}
+
+// CountRunningWorkflowRunsScoped is CountRunningWorkflowRuns for a workflow of the project.
+func (q *Queries) CountRunningWorkflowRunsScoped(ctx context.Context, scope ProjectScope, workflowID string) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountRunningWorkflowRunsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return 0, fmt.Errorf("count running workflow runs: %w", err)
+	}
+	return q.countRunningWorkflowRuns(ctx, workflowID, projectID)
+}
+
+// countRunningWorkflowRuns counts the running runs of a workflow. A projectID holds them to that
+// project.
+func (q *Queries) countRunningWorkflowRuns(ctx context.Context, workflowID, projectID string) (int, error) {
+	args := sqlArgs{workflowID}
+	query := `SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = $1 AND status = 'running'`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += " AND project_id = " + project + " AND " + liveProject(project)
+	}
 	var count int
-	err := q.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = $1 AND status = 'running'`,
-		workflowID,
-	).Scan(&count)
+	err := q.db.QueryRow(ctx, query, args...).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count running workflow runs: %w", err)
 	}
@@ -207,6 +260,29 @@ func (q *Queries) ListWorkflowVersions(ctx context.Context, workflowID string, l
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowVersions")
 	defer span.End()
 
+	return q.listWorkflowVersions(ctx, workflowID, limit, "")
+}
+
+// ListWorkflowVersionsScoped is ListWorkflowVersions for a workflow of the project.
+func (q *Queries) ListWorkflowVersionsScoped(ctx context.Context, scope ProjectScope, workflowID string, limit int) ([]domain.WorkflowVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowVersionsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflow versions: %w", err)
+	}
+	return q.listWorkflowVersions(ctx, workflowID, limit, projectID)
+}
+
+// listWorkflowVersions lists the versions of a workflow. A projectID holds them to that project.
+func (q *Queries) listWorkflowVersions(ctx context.Context, workflowID string, limit int, projectID string) ([]domain.WorkflowVersion, error) {
+	within := ""
+	args := []any{workflowID, limit}
+	if projectID != "" {
+		within = " AND project_id = $3 AND " + liveProject("$3")
+		args = append(args, projectID)
+	}
 	query := `
 		SELECT id, workflow_id, version, project_id, name, slug,
 		       COALESCE(description, ''), enabled,
@@ -215,11 +291,11 @@ func (q *Queries) ListWorkflowVersions(ctx context.Context, workflowID string, l
 		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''),
 		       created_at
 		FROM workflow_versions
-		WHERE workflow_id = $1
+		WHERE workflow_id = $1` + within + `
 		ORDER BY version DESC
 		LIMIT $2`
 
-	rows, err := q.db.Query(ctx, query, workflowID, limit)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow versions: %w", err)
 	}
@@ -250,6 +326,24 @@ func (q *Queries) GetWorkflowVersion(ctx context.Context, workflowID string, ver
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowVersion")
 	defer span.End()
 
+	return q.getWorkflowVersion(ctx, workflowID, version, "")
+}
+
+// GetWorkflowVersionScoped is GetWorkflowVersion for a version of a workflow of the project.
+func (q *Queries) GetWorkflowVersionScoped(ctx context.Context, scope ProjectScope, workflowID string, version int) (*domain.WorkflowVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowVersionScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow version: %w", err)
+	}
+	return q.getWorkflowVersion(ctx, workflowID, version, projectID)
+}
+
+// getWorkflowVersion reads one version. A projectID holds it to that project.
+func (q *Queries) getWorkflowVersion(ctx context.Context, workflowID string, version int, projectID string) (*domain.WorkflowVersion, error) {
+	args := sqlArgs{workflowID, version}
 	query := `
 		SELECT id, workflow_id, version, project_id, name, slug,
 		       COALESCE(description, ''), enabled,
@@ -259,9 +353,13 @@ func (q *Queries) GetWorkflowVersion(ctx context.Context, workflowID string, ver
 		       created_at
 		FROM workflow_versions
 		WHERE workflow_id = $1 AND version = $2`
+	if projectID != "" {
+		project := args.add(projectID)
+		query += " AND project_id = " + project + " AND " + liveProject(project)
+	}
 
 	var v domain.WorkflowVersion
-	err := q.db.QueryRow(ctx, query, workflowID, version).Scan(
+	err := q.db.QueryRow(ctx, query, args...).Scan(
 		&v.ID, &v.WorkflowID, &v.Version, &v.ProjectID, &v.Name, &v.Slug,
 		&v.Description, &v.Enabled, &v.TimeoutSecs, &v.MaxConcurrentRuns,
 		&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning,
@@ -281,6 +379,30 @@ func (q *Queries) GetWorkflowVersionByVersionID(ctx context.Context, workflowID,
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowVersionByVersionID")
 	defer span.End()
 
+	return q.getWorkflowVersionByVersionID(ctx, workflowID, versionID, "")
+}
+
+// GetWorkflowVersionByVersionIDScoped is GetWorkflowVersionByVersionID for a version of a workflow
+// of the project.
+func (q *Queries) GetWorkflowVersionByVersionIDScoped(ctx context.Context, scope ProjectScope, workflowID, versionID string) (*domain.WorkflowVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowVersionByVersionIDScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow version by version_id: %w", err)
+	}
+	return q.getWorkflowVersionByVersionID(ctx, workflowID, versionID, projectID)
+}
+
+// getWorkflowVersionByVersionID reads one version. A projectID holds it to that project.
+func (q *Queries) getWorkflowVersionByVersionID(ctx context.Context, workflowID, versionID, projectID string) (*domain.WorkflowVersion, error) {
+	within := ""
+	args := []any{workflowID, versionID}
+	if projectID != "" {
+		within = " AND project_id = $3 AND " + liveProject("$3")
+		args = append(args, projectID)
+	}
 	query := `
 		SELECT id, workflow_id, version, project_id, name, slug,
 		       COALESCE(description, ''), enabled,
@@ -289,10 +411,10 @@ func (q *Queries) GetWorkflowVersionByVersionID(ctx context.Context, workflowID,
 		       COALESCE(version_id, ''), COALESCE(created_by, ''), COALESCE(updated_by, ''),
 		       created_at
 		FROM workflow_versions
-		WHERE workflow_id = $1 AND version_id = $2`
+		WHERE workflow_id = $1 AND version_id = $2` + within
 
 	var v domain.WorkflowVersion
-	err := q.db.QueryRow(ctx, query, workflowID, versionID).Scan(
+	err := q.db.QueryRow(ctx, query, args...).Scan(
 		&v.ID, &v.WorkflowID, &v.Version, &v.ProjectID, &v.Name, &v.Slug,
 		&v.Description, &v.Enabled, &v.TimeoutSecs, &v.MaxConcurrentRuns,
 		&v.MaxParallelSteps, &v.Cron, &v.CronTimezone, &v.SkipIfRunning,
@@ -305,41 +427,4 @@ func (q *Queries) GetWorkflowVersionByVersionID(ctx context.Context, workflowID,
 		return nil, fmt.Errorf("get workflow version by version_id: %w", err)
 	}
 	return &v, nil
-}
-
-func (q *Queries) ListTimedOutWorkflowRuns(ctx context.Context) ([]domain.WorkflowRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListTimedOutWorkflowRuns")
-	defer span.End()
-
-	query := `
-		SELECT id, workflow_id, project_id, status, triggered_by, payload,
-		       workflow_version, max_parallel_steps, error, started_at, finished_at, expires_at,
-		       retry_of_run_id, parent_workflow_run_id, parent_step_run_id, created_at, tags, workflow_version_id, created_by, trace_context, workflow_snapshot_id, expected_completion_at
-		FROM workflow_runs
-		WHERE status IN ('running', 'paused')
-		  AND expires_at IS NOT NULL
-		  AND expires_at <= NOW()
-		ORDER BY expires_at ASC
-		LIMIT 1000`
-
-	rows, err := q.db.Query(ctx, query)
-	if err != nil {
-		return nil, fmt.Errorf("list timed out workflow runs: %w", err)
-	}
-	defer rows.Close()
-
-	runs := make([]domain.WorkflowRun, 0, 16)
-	for rows.Next() {
-		run, scanErr := scanWorkflowRun(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list timed out workflow runs scan: %w", scanErr)
-		}
-		runs = append(runs, *run)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list timed out workflow runs rows: %w", err)
-	}
-
-	return runs, nil
 }

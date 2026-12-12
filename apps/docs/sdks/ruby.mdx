@@ -6,14 +6,14 @@ icon: "gem"
 
 The Ruby SDK repository is [strait-dev/strait-ruby](https://github.com/strait-dev/strait-ruby).
 
-Do not install the `strait` gem from RubyGems for Strait Cloud. As of the last verification for these docs, that RubyGems package is unrelated to Strait Cloud.
+Do not install the `strait` gem from RubyGems. As of the last verification for these docs, that RubyGems package is unrelated to Strait.
 
 ## Current Status
 
 | Item | Status |
 |---|---|
 | Source repository | Available |
-| RubyGems package | Not verified for Strait Cloud |
+| RubyGems package | Not verified as the Strait SDK |
 | Recommended production path | Use the REST API or another verified SDK |
 
 ## Use the REST API From Ruby
@@ -25,10 +25,11 @@ require "json"
 require "net/http"
 require "uri"
 
-base_url = ENV.fetch("STRAIT_BASE_URL", "https://api.strait.dev")
+base_url = ENV.fetch("STRAIT_BASE_URL", "http://localhost:8080")
 api_key = ENV.fetch("STRAIT_API_KEY")
+job_id = ENV.fetch("STRAIT_JOB_ID") # the job id, not its slug
 
-uri = URI("#{base_url}/v1/jobs/send-welcome-email/trigger")
+uri = URI("#{base_url}/v1/jobs/#{job_id}/trigger")
 request = Net::HTTP::Post.new(uri)
 request["Authorization"] = "Bearer #{api_key}"
 request["Content-Type"] = "application/json"

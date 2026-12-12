@@ -6,17 +6,17 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
-func TestHandleGetRole_CrossProjectBlocked(t *testing.T) {
+func TestHandleGetRole_CrossProjectBlocked_ACC113(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			if id == "role_other" {
 				return &domain.ProjectRole{ID: id, ProjectID: "proj-other", Name: "admin", Permissions: []string{"*"}}, nil
 			}
@@ -36,7 +36,7 @@ func TestHandleGetRole_SameProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			return &domain.ProjectRole{ID: id, ProjectID: "proj-mine", Name: "admin", Permissions: []string{"*"}}, nil
 		},
 	}
@@ -53,7 +53,7 @@ func TestHandleUpdateRole_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			return &domain.ProjectRole{ID: id, ProjectID: "proj-other", Name: "old", Permissions: []string{"jobs:read"}}, nil
 		},
 	}
@@ -72,10 +72,10 @@ func TestHandleDeleteRole_CrossProjectBlocked(t *testing.T) {
 
 	deleteCalled := false
 	ms := &APIStoreMock{
-		GetProjectRoleFunc: func(_ context.Context, id string) (*domain.ProjectRole, error) {
+		GetProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 			return &domain.ProjectRole{ID: id, ProjectID: "proj-other", Name: "admin", Permissions: []string{"*"}}, nil
 		},
-		DeleteProjectRoleFunc: func(_ context.Context, _ string) error {
+		DeleteProjectRoleFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			deleteCalled = true
 			return nil
 		},
@@ -90,15 +90,15 @@ func TestHandleDeleteRole_CrossProjectBlocked(t *testing.T) {
 	require.False(t, deleteCalled)
 }
 
-func TestHandleDeleteSecret_CrossProjectBlocked(t *testing.T) {
+func TestHandleDeleteSecret_CrossProjectBlocked_PROJ050(t *testing.T) {
 	t.Parallel()
 
 	deleteCalled := false
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id string, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{ID: id, ProjectID: "proj-other", SecretKey: "KEY"}, nil
 		},
-		DeleteJobSecretFunc: func(_ context.Context, _ string, _ string) error {
+		DeleteJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			deleteCalled = true
 			return nil
 		},
@@ -117,10 +117,10 @@ func TestHandleDeleteSecret_SameProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id string, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{ID: id, ProjectID: "proj-mine", SecretKey: "KEY"}, nil
 		},
-		DeleteJobSecretFunc: func(_ context.Context, _ string, _ string) error {
+		DeleteJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 	}

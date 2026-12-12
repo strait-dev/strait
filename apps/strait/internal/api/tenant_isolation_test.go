@@ -1,19 +1,20 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 const (
@@ -27,7 +28,8 @@ const (
 func newIsolationStore() *APIStoreMock {
 	now := time.Now()
 	return &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
+			projectID := scope.ProjectID()
 			if projectID == projectA {
 				return []domain.Job{{ID: "job-a", ProjectID: projectA, Name: "Job A", Slug: "job-a", CreatedAt: now}}, nil
 			}
@@ -36,16 +38,17 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			if projectID == projectA {
-				return []domain.JobRun{{ID: "run-a", ProjectID: projectA, JobID: "job-a", Status: domain.StatusCompleted, CreatedAt: now}}, nil
+				return []domain.JobRun{{ID: "run-a", ProjectID: projectA, JobID: "job-a", Status: domain.RunStateCompleted, CreatedAt: now}}, nil
 			}
 			if projectID == projectB {
-				return []domain.JobRun{{ID: "run-b", ProjectID: projectB, JobID: "job-b", Status: domain.StatusCompleted, CreatedAt: now}}, nil
+				return []domain.JobRun{{ID: "run-b", ProjectID: projectB, JobID: "job-b", Status: domain.RunStateCompleted, CreatedAt: now}}, nil
 			}
 			return nil, nil
 		},
-		ListJobSecretsFunc: func(_ context.Context, projectID, _, _ string, _ int, _ *time.Time) ([]domain.JobSecret, error) {
+		ListJobSecretsFunc: func(_ context.Context, scope store.TenantScope, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.JobSecret, error) {
+			projectID := scope.ProjectID()
 			if projectID == projectA {
 				return []domain.JobSecret{{ID: "secret-a", ProjectID: projectA, SecretKey: "KEY_A", CreatedAt: now, UpdatedAt: now}}, nil
 			}
@@ -54,7 +57,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListWorkflowsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Workflow, error) {
+		ListWorkflowsFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.Workflow, error) {
 			if projectID == projectA {
 				return []domain.Workflow{{ID: "wf-a", ProjectID: projectA, Name: "Workflow A", Slug: "wf-a", CreatedAt: now, UpdatedAt: now}}, nil
 			}
@@ -72,7 +75,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, _, _, _, _ string, _ int, _ *time.Time) ([]domain.EventTrigger, error) {
+		ListEventTriggersByProjectFunc: func(_ context.Context, projectID, _, _, _, _ string, _ int, _ *domain.PageCursor) ([]domain.EventTrigger, error) {
 			if projectID == projectA {
 				return []domain.EventTrigger{{ID: "et-a", ProjectID: projectA, EventKey: "event.a", Status: "waiting", RequestedAt: now}}, nil
 			}
@@ -81,7 +84,8 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListEnvironmentsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.Environment, error) {
+		ListEnvironmentsFunc: func(_ context.Context, tenant store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Environment, error) {
+			projectID := tenant.ProjectID()
 			if projectID == projectA {
 				return []domain.Environment{{ID: "env-a", ProjectID: projectA, Name: "production", Slug: "production", CreatedAt: now, UpdatedAt: now}}, nil
 			}
@@ -90,7 +94,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListAuditEventsFunc: func(_ context.Context, projectID, _, _, _ string, _ int, _ *time.Time, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(_ context.Context, projectID, _, _, _ string, _ int, _ *domain.PageCursor, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
 			if projectID == projectA {
 				return []domain.AuditEvent{{ID: "audit-a", ProjectID: projectA, Action: "job.created", CreatedAt: now}}, nil
 			}
@@ -110,10 +114,10 @@ func newIsolationStore() *APIStoreMock {
 		},
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			if id == "run-a" {
-				return &domain.JobRun{ID: "run-a", ProjectID: projectA, JobID: "job-a", Status: domain.StatusCompleted, CreatedAt: now}, nil
+				return &domain.JobRun{ID: "run-a", ProjectID: projectA, JobID: "job-a", Status: domain.RunStateCompleted, CreatedAt: now}, nil
 			}
 			if id == "run-b" {
-				return &domain.JobRun{ID: "run-b", ProjectID: projectB, JobID: "job-b", Status: domain.StatusCompleted, CreatedAt: now}, nil
+				return &domain.JobRun{ID: "run-b", ProjectID: projectB, JobID: "job-b", Status: domain.RunStateCompleted, CreatedAt: now}, nil
 			}
 			return nil, nil
 		},
@@ -135,7 +139,7 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		GetEnvironmentFunc: func(_ context.Context, id string, _ string) (*domain.Environment, error) {
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
 			if id == "env-a" {
 				return &domain.Environment{ID: "env-a", ProjectID: projectA, Name: "production", Slug: "production", CreatedAt: now, UpdatedAt: now}, nil
 			}
@@ -153,10 +157,10 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		DeleteJobFunc: func(_ context.Context, _ string) error {
+		DeleteJobFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
-		DeleteWebhookSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteWebhookSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return nil
 		},
 	}
@@ -192,9 +196,9 @@ func decodeDataCount(tb testing.TB, body []byte) int {
 	return len(arr)
 }
 
-// TestTenantIsolation_JobsNeverCrossProject verifies that listing jobs with
+// TestTenantIsolation_JobsNeverCrossProject_REST036 verifies that listing jobs with
 // project B key returns no jobs from project A.
-func TestTenantIsolation_JobsNeverCrossProject(t *testing.T) {
+func TestTenantIsolation_JobsNeverCrossProject_REST036(t *testing.T) {
 	t.Parallel()
 	ms := newIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -230,9 +234,9 @@ func TestTenantIsolation_JobsNeverCrossProject(t *testing.T) {
 	}
 }
 
-// TestTenantIsolation_RunsNeverCrossProject verifies that runs from project A
+// TestTenantIsolation_RunsNeverCrossProject_ACC134 verifies that runs from project A
 // are not visible when listing with project B context.
-func TestTenantIsolation_RunsNeverCrossProject(t *testing.T) {
+func TestTenantIsolation_RunsNeverCrossProject_ACC134(t *testing.T) {
 	t.Parallel()
 	ms := newIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -343,13 +347,13 @@ func TestTenantIsolation_EventTriggersNeverCrossProject(t *testing.T) {
 	}
 }
 
-// TestTenantIsolation_OIDCProjectHeaderSpoofing verifies that an OIDC-authed
+// TestTenantIsolation_OIDCProjectHeaderSpoofing_REST032 verifies that an OIDC-authed
 // request cannot spoof the project context via X-Project-Id to access another
 // project. Since OIDC auth trusts the header, the middleware should use the
 // project from the header and the store filters by it. This test verifies
 // that the internal secret auth path uses X-Project-Id as well, but the
 // important thing is the store receives the correct project ID.
-func TestTenantIsolation_OIDCProjectHeaderSpoofing(t *testing.T) {
+func TestTenantIsolation_OIDCProjectHeaderSpoofing_REST032(t *testing.T) {
 	t.Parallel()
 	ms := newIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -383,10 +387,10 @@ func TestTenantIsolation_OIDCProjectHeaderSpoofing(t *testing.T) {
 			"job-b")
 }
 
-// TestTenantIsolation_APIKeyProjectMismatch verifies that when project context
+// TestTenantIsolation_APIKeyProjectMismatch_REST033 verifies that when project context
 // is set, only that project's data is returned even if the underlying run
 // belongs to a different project.
-func TestTenantIsolation_APIKeyProjectMismatch(t *testing.T) {
+func TestTenantIsolation_APIKeyProjectMismatch_REST033(t *testing.T) {
 	t.Parallel()
 	ms := newIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -666,7 +670,7 @@ func TestTenantIsolation_SDKTokenScopedToRun(t *testing.T) {
 	// Heartbeat is simpler (no store calls needed) so middleware rejection
 	// is tested cleanly without needing extra mock setup.
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/run-b/heartbeat", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/run-b/heartbeat", nil)
 	req.Header.Set("Authorization", "Bearer "+tokenA)
 	req.Header.Set("Content-Type", "application/json")
 	srv.ServeHTTP(w, req)
@@ -683,16 +687,16 @@ func TestTenantIsolation_RevokeAPIKey_CrossProject(t *testing.T) {
 	now := time.Now()
 	expiresAt := now.Add(24 * time.Hour)
 	ms := newIsolationStore()
-	ms.GetAPIKeyByIDFunc = func(_ context.Context, id string) (*domain.APIKey, error) {
+	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		switch id {
 		case "key-a":
-			return &domain.APIKey{ID: "key-a", ProjectID: projectA, Name: "Key A", KeyHash: "h", KeyPrefix: "strait_a", CreatedAt: now, ExpiresAt: &expiresAt}, nil
+			return &domain.APIKey{ID: "key-a", ProjectID: projectA, Name: "Key A", KeyHash: "h", KeyPrefix: "strait_a", Scopes: []string{domain.ScopeJobsRead}, CreatedAt: now, ExpiresAt: &expiresAt}, nil
 		case "key-b":
-			return &domain.APIKey{ID: "key-b", ProjectID: projectB, Name: "Key B", KeyHash: "h", KeyPrefix: "strait_b", CreatedAt: now, ExpiresAt: &expiresAt}, nil
+			return &domain.APIKey{ID: "key-b", ProjectID: projectB, Name: "Key B", KeyHash: "h", KeyPrefix: "strait_b", Scopes: []string{domain.ScopeJobsRead}, CreatedAt: now, ExpiresAt: &expiresAt}, nil
 		}
 		return nil, nil
 	}
-	ms.RevokeAPIKeyFunc = func(_ context.Context, _ string) error {
+	ms.RevokeAPIKeyFunc = func(_ context.Context, _ store.ProjectScope, _ string) error {
 		return nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -705,11 +709,13 @@ func TestTenantIsolation_RevokeAPIKey_CrossProject(t *testing.T) {
 	}{
 		{"own project key", "key-b", projectB, http.StatusOK},
 		{"cross project key", "key-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "key-a", "", http.StatusOK},
+		{"no project context is refused", "key-a", "", http.StatusBadRequest},
 		{"non-existent key", "key-nope", projectB, http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/"+tt.keyID, "", tt.projectID))
 			assert.Equal(
@@ -719,20 +725,20 @@ func TestTenantIsolation_RevokeAPIKey_CrossProject(t *testing.T) {
 	}
 }
 
-// TestTenantIsolation_RotateAPIKey_CrossProject verifies that rotating an API
+// TestTenantIsolation_RotateAPIKey_CrossProject_ACC050 verifies that rotating an API
 // key belonging to another project returns 404.
-func TestTenantIsolation_RotateAPIKey_CrossProject(t *testing.T) {
+func TestTenantIsolation_RotateAPIKey_CrossProject_ACC050(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()
 	expiresAt := now.Add(24 * time.Hour)
 	ms := newIsolationStore()
-	ms.GetAPIKeyByIDFunc = func(_ context.Context, id string) (*domain.APIKey, error) {
+	ms.GetAPIKeyByIDFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 		switch id {
 		case "key-a":
-			return &domain.APIKey{ID: "key-a", ProjectID: projectA, Name: "Key A", KeyHash: "h", KeyPrefix: "strait_a", CreatedAt: now, ExpiresAt: &expiresAt}, nil
+			return &domain.APIKey{ID: "key-a", ProjectID: projectA, Name: "Key A", KeyHash: "h", KeyPrefix: "strait_a", Scopes: []string{domain.ScopeJobsRead}, CreatedAt: now, ExpiresAt: &expiresAt}, nil
 		case "key-b":
-			return &domain.APIKey{ID: "key-b", ProjectID: projectB, Name: "Key B", KeyHash: "h", KeyPrefix: "strait_b", CreatedAt: now, ExpiresAt: &expiresAt}, nil
+			return &domain.APIKey{ID: "key-b", ProjectID: projectB, Name: "Key B", KeyHash: "h", KeyPrefix: "strait_b", Scopes: []string{domain.ScopeJobsRead}, CreatedAt: now, ExpiresAt: &expiresAt}, nil
 		}
 		return nil, nil
 	}
@@ -752,11 +758,13 @@ func TestTenantIsolation_RotateAPIKey_CrossProject(t *testing.T) {
 	}{
 		{"own project key", "key-b", projectB, http.StatusCreated},
 		{"cross project key", "key-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "key-a", "", http.StatusCreated},
+		{"no project context is refused", "key-a", "", http.StatusBadRequest},
 		{"non-existent key", "key-nope", projectB, http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/api-keys/"+tt.keyID+"/rotate", `{}`, tt.projectID))
 			assert.Equal(
@@ -772,7 +780,7 @@ func TestTenantIsolation_DeleteEnvironment_CrossProject(t *testing.T) {
 	t.Parallel()
 
 	ms := newIsolationStore()
-	ms.DeleteEnvironmentFunc = func(_ context.Context, _ string, _ string) error {
+	ms.DeleteEnvironmentFunc = func(_ context.Context, _ store.TenantScope, _ string) error {
 		return nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -785,10 +793,12 @@ func TestTenantIsolation_DeleteEnvironment_CrossProject(t *testing.T) {
 	}{
 		{"own project env", "env-b", projectB, http.StatusNoContent},
 		{"cross project env", "env-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "env-a", "", http.StatusNoContent},
+		{"no project context (internal)", "env-a", "", http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/environments/"+tt.envID, "", tt.projectID))
 			assert.Equal(
@@ -800,14 +810,17 @@ func TestTenantIsolation_DeleteEnvironment_CrossProject(t *testing.T) {
 
 // TestTenantIsolation_GetResolvedVariables_CrossProject verifies that getting
 // resolved variables for an environment belonging to another project returns 404.
+//
+//nolint:tparallel // the cases share the project the store was asked for.
 func TestTenantIsolation_GetResolvedVariables_CrossProject(t *testing.T) {
 	t.Parallel()
 
 	ms := newIsolationStore()
 	var gotProjectID string
-	ms.GetResolvedEnvironmentVariablesFunc = func(_ context.Context, projectID string, _ string) (map[string]string, error) {
+	ms.ListResolvedEnvironmentVariableNamesFunc = func(_ context.Context, tenant store.TenantScope, _ string) ([]string, error) {
+		projectID := tenant.ProjectID()
 		gotProjectID = projectID
-		return map[string]string{"FOO": "bar"}, nil
+		return []string{"FOO"}, nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -819,8 +832,9 @@ func TestTenantIsolation_GetResolvedVariables_CrossProject(t *testing.T) {
 	}{
 		{"own project env", "env-b", projectB, http.StatusOK},
 		{"cross project env", "env-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "env-a", "", http.StatusOK},
+		{"no project context (internal)", "env-a", "", http.StatusBadRequest},
 	}
+	//nolint:paralleltest // the cases share the project the store was asked for.
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			gotProjectID = ""
@@ -830,11 +844,11 @@ func TestTenantIsolation_GetResolvedVariables_CrossProject(t *testing.T) {
 				t, tt.wantCode, w.
 					Code)
 			// Regression guard (I1): when the resolve runs, it must be scoped to
-			// the caller's project so the secret-decrypting query cannot resolve
-			// another tenant's environment chain.
+			// the caller's project so it cannot walk another tenant's environment
+			// chain.
 			if tt.wantCode == http.StatusOK {
 				assert.Equal(t, tt.projectID, gotProjectID,
-					"GetResolvedEnvironmentVariables must be called with the request's project")
+					"variables must be listed with the request's project")
 			}
 		})
 	}
@@ -855,7 +869,7 @@ func TestTenantIsolation_ListEventSourceSubscriptions_CrossProject(t *testing.T)
 		}
 		return nil, store.ErrEventSourceNotFound
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 		return []domain.EventSubscription{}, nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -872,6 +886,8 @@ func TestTenantIsolation_ListEventSourceSubscriptions_CrossProject(t *testing.T)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/event-sources/"+tt.sourceID+"/subscriptions", "", tt.projectID))
 			assert.Equal(
@@ -896,7 +912,7 @@ func TestTenantIsolation_DeleteEventSubscription_CrossProject(t *testing.T) {
 		}
 		return nil, store.ErrEventSourceNotFound
 	}
-	ms.GetEventSubscriptionFunc = func(_ context.Context, subID string) (*domain.EventSubscription, error) {
+	ms.GetEventSubscriptionFunc = func(_ context.Context, _ store.TenantScope, subID string) (*domain.EventSubscription, error) {
 		// sub-1 belongs to src-a, sub-2 belongs to src-b.
 		if subID == "sub-1" {
 			return &domain.EventSubscription{ID: "sub-1", SourceID: "src-a"}, nil
@@ -906,7 +922,7 @@ func TestTenantIsolation_DeleteEventSubscription_CrossProject(t *testing.T) {
 		}
 		return nil, store.ErrEventSubscriptionNotFound
 	}
-	ms.DeleteEventSubscriptionFunc = func(_ context.Context, _ string) error {
+	ms.DeleteEventSubscriptionFunc = func(_ context.Context, _ store.TenantScope, _ string) error {
 		return nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -924,6 +940,8 @@ func TestTenantIsolation_DeleteEventSubscription_CrossProject(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/event-sources/"+tt.sourceID+"/subscriptions/"+tt.subID, "", tt.projectID))
 			assert.Equal(
@@ -946,7 +964,7 @@ func TestTenantIsolation_DispatchEvent_CrossProject(t *testing.T) {
 			"GetEventSourceByName must not be called for mismatched project_id")
 		return nil, nil
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 		require.Fail(t,
 
 			"ListEventSubscriptionsBySource must not be called for mismatched project_id")
@@ -973,13 +991,14 @@ func TestTenantIsolation_DispatchEvent_OwnProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := newIsolationStore()
+	ms.AreJobDependenciesSatisfiedFunc = dependenciesMet
 	ms.GetEventSourceByNameFunc = func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 		require.Equal(t, projectB, projectID)
 		require.Equal(t, "source-b", name)
 
 		return &domain.EventSource{ID: "src-b", ProjectID: projectB, Name: "source-b", Enabled: true}, nil
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 		require.Equal(t, "src-b", sourceID)
 
 		return []domain.EventSubscription{
@@ -1017,7 +1036,7 @@ func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectJobSubscription(t *
 	ms.GetEventSourceByNameFunc = func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 		return &domain.EventSource{ID: "src-a", ProjectID: projectID, Name: name, Enabled: true}, nil
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 		return []domain.EventSubscription{
 			{ID: "sub-cross-job", SourceID: sourceID, TargetType: "job", TargetID: "job-b", FilterExpr: json.RawMessage(`{"eq":[["type","deploy"]]}`), Enabled: true},
 		}, nil
@@ -1047,7 +1066,7 @@ func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectJobSubscription(t *
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 0, int(resp["dispatched"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 }
 
 func TestTenantIsolation_DispatchEvent_SkipsNilJobSubscription(t *testing.T) {
@@ -1057,7 +1076,7 @@ func TestTenantIsolation_DispatchEvent_SkipsNilJobSubscription(t *testing.T) {
 	ms.GetEventSourceByNameFunc = func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 		return &domain.EventSource{ID: "src-a", ProjectID: projectID, Name: name, Enabled: true}, nil
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 		return []domain.EventSubscription{
 			{ID: "sub-missing-job", SourceID: sourceID, TargetType: "job", TargetID: "job-missing", FilterExpr: json.RawMessage(`{"eq":[["type","deploy"]]}`), Enabled: true},
 		}, nil
@@ -1088,7 +1107,7 @@ func TestTenantIsolation_DispatchEvent_SkipsNilJobSubscription(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 0, int(resp["dispatched"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 }
 
 func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectWorkflowSubscription(t *testing.T) {
@@ -1098,7 +1117,7 @@ func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectWorkflowSubscriptio
 	ms.GetEventSourceByNameFunc = func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 		return &domain.EventSource{ID: "src-a", ProjectID: projectID, Name: name, Enabled: true}, nil
 	}
-	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 		return []domain.EventSubscription{
 			{ID: "sub-cross-wf", SourceID: sourceID, TargetType: "workflow", TargetID: "wf-b", FilterExpr: json.RawMessage(`{"eq":[["type","deploy"]]}`), Enabled: true},
 		}, nil
@@ -1129,7 +1148,7 @@ func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectWorkflowSubscriptio
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 0, int(resp["dispatched"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 }
 
 // TestTenantIsolation_GetWebhookDelivery_CrossProject verifies that getting a
@@ -1146,7 +1165,7 @@ func TestTenantIsolation_GetWebhookDelivery_CrossProject(t *testing.T) {
 		case "del-b":
 			return &domain.WebhookDelivery{ID: "del-b", JobID: "job-b", WebhookURL: "https://b.example.com", Status: domain.WebhookStatusDelivered, CreatedAt: now, UpdatedAt: now}, nil
 		}
-		return nil, fmt.Errorf("webhook delivery not found")
+		return nil, store.ErrWebhookDeliveryNotFound
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -1158,11 +1177,13 @@ func TestTenantIsolation_GetWebhookDelivery_CrossProject(t *testing.T) {
 	}{
 		{"own project delivery", "del-b", projectB, http.StatusOK},
 		{"cross project delivery", "del-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "del-a", "", http.StatusOK},
+		{"no project context (internal) is refused", "del-a", "", http.StatusBadRequest},
 		{"non-existent delivery", "del-nope", projectB, http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/webhooks/deliveries/"+tt.deliveryID, "", tt.projectID))
 			assert.Equal(
@@ -1182,13 +1203,13 @@ func TestTenantIsolation_RetryWebhookDelivery_CrossProject(t *testing.T) {
 	ms.GetWebhookDeliveryFunc = func(_ context.Context, _ string, id string) (*domain.WebhookDelivery, error) {
 		switch id {
 		case "del-a":
-			return &domain.WebhookDelivery{ID: "del-a", JobID: "job-a", WebhookURL: "https://a.example.com", Status: domain.WebhookStatusFailed, CreatedAt: now, UpdatedAt: now}, nil
+			return &domain.WebhookDelivery{ID: "del-a", ProjectID: projectA, JobID: "job-a", WebhookURL: "https://a.example.com", Status: domain.WebhookStatusFailed, CreatedAt: now, UpdatedAt: now}, nil
 		case "del-b":
-			return &domain.WebhookDelivery{ID: "del-b", JobID: "job-b", WebhookURL: "https://b.example.com", Status: domain.WebhookStatusFailed, CreatedAt: now, UpdatedAt: now}, nil
+			return &domain.WebhookDelivery{ID: "del-b", ProjectID: projectB, JobID: "job-b", WebhookURL: "https://b.example.com", Status: domain.WebhookStatusFailed, CreatedAt: now, UpdatedAt: now}, nil
 		}
-		return nil, fmt.Errorf("webhook delivery not found")
+		return nil, errors.New("webhook delivery not found")
 	}
-	ms.RetryWebhookDeliveryFunc = func(_ context.Context, id string) (*domain.WebhookDelivery, error) {
+	ms.RetryWebhookDeliveryFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.WebhookDelivery, error) {
 		return &domain.WebhookDelivery{ID: id, Status: domain.WebhookStatusPending, CreatedAt: now, UpdatedAt: now}, nil
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -1201,10 +1222,12 @@ func TestTenantIsolation_RetryWebhookDelivery_CrossProject(t *testing.T) {
 	}{
 		{"own project delivery", "del-b", projectB, http.StatusOK},
 		{"cross project delivery", "del-a", projectB, http.StatusNotFound},
-		{"no project context (internal)", "del-a", "", http.StatusOK},
+		{"no project context (internal) is refused", "del-a", "", http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/webhooks/deliveries/"+tt.deliveryID+"/retry", "", tt.projectID))
 			assert.Equal(

@@ -1,0 +1,96 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+)
+
+func TestRunsInvalidRetryPolicyIsRejected(t *testing.T) {
+	t.Parallel()
+
+	const base = `"project_id":"proj-1","name":"Test Job","slug":"test-job","endpoint_url":"https://example.com/webhook"`
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"a negative delay", `{` + base + `,"retry_strategy":"custom","retry_delays_secs":[-5,10]}`},
+		{"a zero delay", `{` + base + `,"retry_strategy":"custom","retry_delays_secs":[0,10]}`},
+		{"a negative max attempts", `{` + base + `,"max_attempts":-1}`},
+		{"more max attempts than the cap", `{` + base + `,"max_attempts":101}`},
+		{"a function as the strategy", `{` + base + `,"retry_strategy":"function(){return 1}"}`},
+		{"an unknown strategy name", `{` + base + `,"retry_strategy":"banana"}`},
+		{"a string where a number belongs", `{` + base + `,"max_attempts":"many"}`},
+		{"a huge retry priority boost", `{` + base + `,"retry_priority_boost":1000000}`},
+	}
+
+	for _, tc := range cases {
+		t.Run("RUNS-108 "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			var created atomic.Int32
+			ms := &APIStoreMock{
+				CreateJobFunc: func(_ context.Context, _ *domain.Job) error {
+					created.Add(1)
+					return nil
+				},
+			}
+			srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs", tc.body))
+
+			assert.GreaterOrEqual(t, w.Code, http.StatusBadRequest, "body: %s", w.Body.String())
+			assert.Less(t, w.Code, http.StatusInternalServerError, "body: %s", w.Body.String())
+			assert.Zero(t, created.Load(), "the engine never stores an unchecked policy")
+		})
+	}
+
+	t.Run("RUNS-108 a zero max attempts and an unknown key never reach the engine as a policy", func(t *testing.T) {
+		t.Parallel()
+		var stored *domain.Job
+		ms := &APIStoreMock{
+			CreateJobFunc: func(_ context.Context, j *domain.Job) error {
+				stored = j
+				return nil
+			},
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs",
+			`{`+base+`,"max_attempts":0,"retry_policy":{"max":9999}}`))
+		require.Equal(t, http.StatusCreated, w.Code, "body: %s", w.Body.String())
+		require.NotNil(t, stored)
+		assert.Equal(t, 3, stored.MaxAttempts, "a zero max is replaced by the default, never stored as zero")
+		assert.Empty(t, stored.RetryStrategy, "the unknown key sets nothing")
+	})
+
+	t.Run("RUNS-108 a valid policy is stored", func(t *testing.T) {
+		t.Parallel()
+		var stored *domain.Job
+		ms := &APIStoreMock{
+			CreateJobFunc: func(_ context.Context, j *domain.Job) error {
+				stored = j
+				return nil
+			},
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs",
+			`{`+base+`,"max_attempts":5,"retry_strategy":"custom","retry_delays_secs":[5,10,30]}`))
+		require.Equal(t, http.StatusCreated, w.Code, "body: %s", w.Body.String())
+		require.NotNil(t, stored)
+		assert.Equal(t, 5, stored.MaxAttempts)
+		assert.Equal(t, "custom", stored.RetryStrategy)
+		assert.Equal(t, []int{5, 10, 30}, stored.RetryDelaysSecs)
+	})
+}

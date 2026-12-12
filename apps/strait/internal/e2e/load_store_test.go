@@ -9,17 +9,18 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 func TestLoadStore_CreateJobThroughput(t *testing.T) {
 	mustClean(t)
 	volume := loadVolume()
-	projectID := "proj-ls-cjob-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-cjob-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	start := time.Now()
 	for i := range volume {
@@ -27,10 +28,9 @@ func TestLoadStore_CreateJobThroughput(t *testing.T) {
 			`{"project_id":"%s","name":"store-job-%d","slug":"store-job-%d-%d","endpoint_url":"https://example.com/store","max_attempts":1,"timeout_secs":30}`,
 			projectID, i, time.Now().UnixNano(), i,
 		))
-		require.EqualValues(t, 201,
+		require.Equal(t, 201,
 
 			w.Code)
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Created %d jobs in %v (%.0f/sec)", volume, elapsed, float64(volume)/elapsed.Seconds())
@@ -38,7 +38,7 @@ func TestLoadStore_CreateJobThroughput(t *testing.T) {
 
 func TestLoadStore_ConcurrentJobCreation(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-ls-ccjob-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-ccjob-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	const workers = 20
 	perWorker := loadVolume() / workers
@@ -74,19 +74,18 @@ func TestLoadStore_ConcurrentJobCreation(t *testing.T) {
 			Load(), total/
 			10,
 	)
-
 }
 
 func TestLoadStore_EventTriggerThroughput(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
 	volume := loadVolume()
-	projectID := "proj-ls-evt-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-evt-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	start := time.Now()
 	for i := range volume {
 		trigger := &domain.EventTrigger{
-			ID:          fmt.Sprintf("ls-evt-%d-%d", time.Now().UnixNano(), i),
+			ID:          testutil.ID(fmt.Sprintf("ls-evt-%d-%d", time.Now().UnixNano(), i)),
 			EventKey:    fmt.Sprintf("ls:evt:%d:%d", time.Now().UnixNano(), i),
 			ProjectID:   projectID,
 			SourceType:  domain.EventSourceJobRun,
@@ -99,7 +98,6 @@ func TestLoadStore_EventTriggerThroughput(t *testing.T) {
 		require.NoError(t, testStore.
 			CreateEventTrigger(ctx,
 				trigger))
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Created %d event triggers in %v (%.0f/sec)", volume, elapsed, float64(volume)/elapsed.Seconds())
@@ -109,13 +107,13 @@ func TestLoadStore_RunStatusTransitions(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
 	volume := loadVolume() / 5
-	projectID := "proj-ls-trans-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-trans-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"store-trans","slug":"store-trans-%d","endpoint_url":"https://example.com/trans","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -136,17 +134,13 @@ func TestLoadStore_RunStatusTransitions(t *testing.T) {
 		if id == "" {
 			continue
 		}
-		err := testStore.UpdateRunStatus(ctx, id, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+		err := testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 			"started_at": time.Now().UTC(),
 		})
 		if err != nil {
 			continue
 		}
-		err = testStore.UpdateRunStatus(ctx, id, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-		if err != nil {
-			continue
-		}
-		err = testStore.UpdateRunStatus(ctx, id, domain.StatusExecuting, domain.StatusCompleted, map[string]any{
+		err = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
 			"finished_at": time.Now().UTC(),
 		})
 		if err == nil {
@@ -162,13 +156,13 @@ func TestLoadStore_ConcurrentStatusTransitions(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
 	volume := loadVolume() / 5
-	projectID := "proj-ls-ctrans-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-ctrans-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"store-ctrans","slug":"store-ctrans-%d","endpoint_url":"https://example.com/ctrans","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -201,12 +195,9 @@ func TestLoadStore_ConcurrentStatusTransitions(t *testing.T) {
 				if id == "" {
 					continue
 				}
-				err := testStore.UpdateRunStatus(ctx, id, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+				err := testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 					"started_at": time.Now().UTC(),
 				})
-				if err == nil {
-					err = testStore.UpdateRunStatus(ctx, id, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-				}
 				if err == nil {
 					successes.Add(1)
 				} else {
@@ -224,7 +215,7 @@ func TestLoadStore_ConcurrentStatusTransitions(t *testing.T) {
 
 func TestLoadStore_ListingWithPagination(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-ls-page-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-ls-page-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume()
 
 	for i := range volume {

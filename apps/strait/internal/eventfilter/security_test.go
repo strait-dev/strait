@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestEval_UnknownOperatorFailsClosed(t *testing.T) {
+func TestEval_UnknownOperatorFailsClosed_RULE048_TRIG070(t *testing.T) {
 	t.Parallel()
 
 	match, err := Eval(

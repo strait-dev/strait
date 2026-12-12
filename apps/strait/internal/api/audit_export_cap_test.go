@@ -7,19 +7,24 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/record"
+	"strait/internal/store"
 )
 
 // TestStreamAuditJSON_EmitsCapMarker verifies that the JSON streaming
 // path stops at maxExportRows and emits a trailing _capped marker.
 func TestStreamAuditJSON_EmitsCapMarker(t *testing.T) {
-	const cap int64 = 5
+	t.Parallel()
+
+	const rowCap int64 = 5
 
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			for i := range 20 {
 				ev := &domain.AuditEvent{
 					ID:        "ev-" + itoaBench(i),
@@ -37,11 +42,11 @@ func TestStreamAuditJSON_EmitsCapMarker(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	var buf bytes.Buffer
-	exported, capped, err := srv.streamAuditJSON(context.Background(), &buf, nil, false,
-		"proj-1", "", "", time.Now().Add(-time.Hour), time.Now(), cap)
+	page, err := srv.streamAuditJSON(context.Background(), &buf, nil, false,
+		"proj-1", record.ExportRequest{From: time.Now().Add(-time.Hour), To: time.Now(), Limit: rowCap})
 	require.NoError(t, err)
-	assert.True(t, capped)
-	assert.Equal(t, 5, exported)
+	assert.NotEmpty(t, page.Next)
+	assert.Equal(t, 5, page.Count)
 
 	var parsed []map[string]any
 	require.NoError(t, json.
@@ -50,19 +55,19 @@ func TestStreamAuditJSON_EmitsCapMarker(t *testing.T) {
 		6)
 
 	last := parsed[len(parsed)-1]
-	if capped, _ := last["_capped"].(bool); !capped {
-		assert.Failf(t, "test failure",
-
-			"last element missing _capped marker: %v", last)
-	}
+	assert.Equal(t, true, last["_capped"])
+	assert.Equal(t, page.Next, last["next"])
 }
 
 // TestStreamAuditNDJSON_EmitsCapMarker same for ndjson path.
 func TestStreamAuditNDJSON_EmitsCapMarker(t *testing.T) {
-	const cap int64 = 3
+	t.Parallel()
+
+	const rowCap int64 = 3
 
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, _, _, _ string, _, _ time.Time, fn func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, _ string, _ store.AuditStreamFilter, fn func(*domain.AuditEvent) error) error {
 			for i := range 10 {
 				ev := &domain.AuditEvent{
 					ID:     "ev-" + itoaBench(i),
@@ -78,11 +83,11 @@ func TestStreamAuditNDJSON_EmitsCapMarker(t *testing.T) {
 	srv := newTestServer(t, ms, nil, nil)
 
 	var buf bytes.Buffer
-	exported, capped, err := srv.streamAuditNDJSON(context.Background(), &buf, nil, false,
-		"proj-1", "", "", time.Now().Add(-time.Hour), time.Now(), cap)
+	page, err := srv.streamAuditNDJSON(context.Background(), &buf, nil, false,
+		"proj-1", record.ExportRequest{From: time.Now().Add(-time.Hour), To: time.Now(), Limit: rowCap})
 	require.NoError(t, err)
-	assert.True(t, capped)
-	assert.Equal(t, 3, exported)
+	assert.NotEmpty(t, page.Next)
+	assert.Equal(t, 3, page.Count)
 }
 
 // itoaBench is a local int-to-string helper.

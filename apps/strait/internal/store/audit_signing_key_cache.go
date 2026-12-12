@@ -41,6 +41,15 @@ func (c *auditSigningKeyCache) Set(projectID string, epoch int, key []byte) {
 	c.mu.Unlock()
 }
 
+func (c *auditSigningKeyCache) Delete(projectID string, epoch int) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	delete(c.keys, auditSigningKeyCacheKey{projectID: projectID, epoch: epoch})
+	c.mu.Unlock()
+}
+
 func (c *auditSigningKeyCache) Clear() {
 	if c == nil {
 		return

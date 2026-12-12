@@ -4,16 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
-
-	"strait/internal/dbscan"
-	"strait/internal/domain"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
+//nolint:maintidx // One insert with a parameter per column.
 func (q *Queries) CreateWorkflow(ctx context.Context, w *domain.Workflow) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflow")
 	defer span.End()
@@ -21,6 +23,9 @@ func (q *Queries) CreateWorkflow(ctx context.Context, w *domain.Workflow) error 
 	if err := q.requireCurrentProjectContext(ctx, w.ProjectID); err != nil {
 		return fmt.Errorf("create workflow: %w", err)
 	}
+	// The check above reads the project the transaction was held to, so it runs
+	// before the write binds the record's own.
+	q = q.forRecord(ctx, w.ProjectID)
 	if w.ID == "" {
 		w.ID = uuid.Must(uuid.NewV7()).String()
 	}
@@ -41,10 +46,10 @@ func (q *Queries) CreateWorkflow(ctx context.Context, w *domain.Workflow) error 
 		INSERT INTO workflows (
 			id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
 			max_parallel_steps, cron, cron_timezone, skip_if_running,
-			tags, version_id, version_policy, backwards_compatible, created_by, updated_by
+			tags, version_id, version_policy, backwards_compatible, created_by, updated_by, environment_id
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $9, $10, $11, $12,
-			$13::jsonb, $14, $15, $16, $17, $18)
+			$13::jsonb, $14, $15, $16, $17, $18, NULLIF($19::text, '')::uuid)
 		RETURNING created_at, updated_at, version`
 
 	err = q.db.QueryRow(
@@ -68,12 +73,23 @@ func (q *Queries) CreateWorkflow(ctx context.Context, w *domain.Workflow) error 
 		w.BackwardsCompatible,
 		dbscan.NilIfEmptyString(w.CreatedBy),
 		dbscan.NilIfEmptyString(w.UpdatedBy),
+		callerEnvironment(ctx),
 	).Scan(&w.CreatedAt, &w.UpdatedAt, &w.Version)
 	if err != nil {
-		return fmt.Errorf("create workflow: %w", err)
+		return fmt.Errorf("create workflow: %w", workflowSlugError(err, w.Slug))
 	}
 
 	return nil
+}
+
+// workflowSlugError names a write that claims a slug another workflow of the
+// project holds.
+func workflowSlugError(err error, slug string) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "workflows_project_id_slug_key" {
+		return fmt.Errorf("workflow with slug %q: %w", slug, ErrWorkflowSlugConflict)
+	}
+	return err
 }
 
 func (q *Queries) requireCurrentProjectContext(ctx context.Context, projectID string) error {
@@ -87,14 +103,17 @@ func (q *Queries) requireCurrentProjectContext(ctx context.Context, projectID st
 	return nil
 }
 
+// workflowSelect is the columns scanWorkflow reads.
+const workflowSelect = `
+		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		FROM workflows`
+
 func (q *Queries) GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflow")
 	defer span.End()
 
-	query := `
-		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
-		FROM workflows
+	query := workflowSelect + `
 		WHERE id = $1`
 
 	w, err := scanWorkflow(q.db.QueryRow(ctx, query, id))
@@ -114,7 +133,7 @@ func (q *Queries) GetWorkflowBySlug(ctx context.Context, projectID, slug string)
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM workflows
 		WHERE project_id = $1 AND slug = $2`
 
@@ -129,27 +148,28 @@ func (q *Queries) GetWorkflowBySlug(ctx context.Context, projectID, slug string)
 	return w, nil
 }
 
-func (q *Queries) ListWorkflows(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Workflow, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflows")
+// ListWorkflowsScoped lists the workflows of the project, newest first. A soft-deleted project lists
+// none.
+func (q *Queries) ListWorkflowsScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsScoped")
 	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list workflows: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
 		FROM workflows
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += inEnvironment(&args, "environment_id", environmentID)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -177,6 +197,24 @@ func (q *Queries) UpdateWorkflow(ctx context.Context, w *domain.Workflow) error 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateWorkflow")
 	defer span.End()
 
+	if _, ok := q.db.(TxBeginner); ok {
+		return q.withTx(ctx, func(tx *Queries) error {
+			return tx.updateWorkflowLocked(ctx, w)
+		})
+	}
+	return q.updateWorkflowLocked(ctx, w)
+}
+
+//nolint:maintidx // One transaction: lock, snapshot the old version, write the new one.
+func (q *Queries) updateWorkflowLocked(ctx context.Context, w *domain.Workflow) error {
+	var locked bool
+	if err := q.db.QueryRow(ctx, `SELECT TRUE FROM workflows WHERE id = $1 FOR UPDATE`, w.ID).Scan(&locked); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrWorkflowNotFound
+		}
+		return fmt.Errorf("update workflow lock: %w", err)
+	}
+
 	newVersionID := domain.NewVersionID()
 
 	tagsJSON, err := marshalTags(w.Tags)
@@ -184,20 +222,22 @@ func (q *Queries) UpdateWorkflow(ctx context.Context, w *domain.Workflow) error 
 		return fmt.Errorf("update workflow: %w", err)
 	}
 
-	snapshotID := fmt.Sprintf("%s:v%d-pre", w.ID, w.Version)
-
+	// The snapshot is named from the row's version, not the caller's copy, and
+	// the row is locked before the statement starts. Two concurrent edits then
+	// queue on the row and each snapshots the version it actually replaces,
+	// instead of colliding on the snapshot key.
 	query := `
 		WITH snapshot AS (
 			INSERT INTO workflow_versions (
 				id, workflow_id, version, project_id, name, slug, description, enabled,
 				timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
-				backwards_compatible, created_by, updated_by
+				backwards_compatible, created_by, updated_by, environment_id
 			)
-			SELECT $17, id, version, project_id, name, slug, description, enabled,
+			SELECT id || ':v' || version || '-pre', id, version, project_id, name, slug, description, enabled,
 			       timeout_secs, max_concurrent_runs, max_parallel_steps, cron, cron_timezone, skip_if_running,
-			       backwards_compatible, created_by, updated_by
+			       backwards_compatible, created_by, updated_by, environment_id
 			FROM workflows WHERE id = $11
-			ON CONFLICT (workflow_id, version) DO NOTHING
+			ON CONFLICT DO NOTHING
 		)
 		UPDATE workflows
 		SET name = $1,
@@ -239,13 +279,12 @@ func (q *Queries) UpdateWorkflow(ctx context.Context, w *domain.Workflow) error 
 		dbscan.NilIfEmptyString(w.UpdatedBy),
 		string(w.VersionPolicy),
 		w.BackwardsCompatible,
-		snapshotID,
 	).Scan(&w.UpdatedAt, &w.Version, &w.VersionID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrWorkflowNotFound
 		}
-		return fmt.Errorf("update workflow: %w", err)
+		return fmt.Errorf("update workflow: %w", workflowSlugError(err, w.Slug))
 	}
 
 	return nil
@@ -347,20 +386,15 @@ func scanWorkflow(scanner scanTarget) (*domain.Workflow, error) {
 		&updatedBy,
 		&workflow.CreatedAt,
 		&workflow.UpdatedAt,
+		&workflow.EnvironmentID,
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	if description != nil {
-		workflow.Description = *description
-	}
-	if cron != nil {
-		workflow.Cron = *cron
-	}
-	if cronTimezone != nil {
-		workflow.CronTimezone = *cronTimezone
-	}
+	workflow.Description = lo.FromPtr(description)
+	workflow.Cron = lo.FromPtr(cron)
+	workflow.CronTimezone = lo.FromPtr(cronTimezone)
 	if len(tagsJSON) > 0 {
 		tags, tagErr := unmarshalTags(tagsJSON)
 		if tagErr != nil {
@@ -368,41 +402,48 @@ func scanWorkflow(scanner scanTarget) (*domain.Workflow, error) {
 		}
 		workflow.Tags = tags
 	}
-	if versionID != nil {
-		workflow.VersionID = *versionID
-	}
-	if versionPolicy != nil {
-		workflow.VersionPolicy = domain.VersionPolicy(*versionPolicy)
-	}
-	if createdBy != nil {
-		workflow.CreatedBy = *createdBy
-	}
-	if updatedBy != nil {
-		workflow.UpdatedBy = *updatedBy
-	}
+	workflow.VersionID = lo.FromPtr(versionID)
+	workflow.VersionPolicy = domain.VersionPolicy(lo.FromPtr(versionPolicy))
+	workflow.CreatedBy = lo.FromPtr(createdBy)
+	workflow.UpdatedBy = lo.FromPtr(updatedBy)
 
 	return &workflow, nil
 }
+
+// ListCronWorkflows returns the workflow schedules that may fire. The timezone
+// of a workflow with none of its own is the project's.
+// cronWorkflowColumns are the columns of a workflow as the schedule leader reads
+// it: a workflow without a time zone of its own takes the project's.
+const cronWorkflowColumns = `w.id, w.project_id, w.name, w.slug, w.description, w.enabled, w.version, w.timeout_secs, w.max_concurrent_runs,
+		       w.max_parallel_steps, w.cron,
+		       COALESCE(NULLIF(w.cron_timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = w.project_id)),
+		       w.skip_if_running, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at, COALESCE(w.environment_id::text, '')`
 
 func (q *Queries) ListCronWorkflows(ctx context.Context) ([]domain.Workflow, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCronWorkflows")
 	defer span.End()
 
-	query := `
-		SELECT w.id, w.project_id, w.name, w.slug, w.description, w.enabled, w.version, w.timeout_secs, w.max_concurrent_runs,
-		       w.max_parallel_steps, w.cron, w.cron_timezone, w.skip_if_running, w.tags, w.version_id, w.version_policy, w.backwards_compatible, w.created_by, w.updated_by, w.created_at, w.updated_at
+	workflows, err := q.queryCronWorkflows(ctx, "list cron workflows", `
+		SELECT `+cronWorkflowColumns+`
 		FROM workflows w
 		JOIN projects p ON p.id = w.project_id
 		WHERE w.enabled = TRUE
 		  AND w.cron IS NOT NULL
 		  AND w.cron <> ''
 		  AND p.deleted_at IS NULL
-		  AND COALESCE(p.suspended, false) = false
-		ORDER BY w.created_at DESC`
-
-	rows, err := q.db.Query(ctx, query)
+		  AND p.suspended_at IS NULL
+		ORDER BY w.created_at DESC`)
 	if err != nil {
-		return nil, fmt.Errorf("list cron workflows: %w", err)
+		return nil, err
+	}
+	return workflows, nil
+}
+
+// queryCronWorkflows runs a query of the schedule columns. op names the caller in errors.
+func (q *Queries) queryCronWorkflows(ctx context.Context, op, query string, args ...any) ([]domain.Workflow, error) {
+	rows, err := q.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	defer rows.Close()
 
@@ -410,65 +451,33 @@ func (q *Queries) ListCronWorkflows(ctx context.Context) ([]domain.Workflow, err
 	for rows.Next() {
 		workflow, scanErr := scanWorkflow(rows)
 		if scanErr != nil {
-			return nil, fmt.Errorf("list cron workflows scan: %w", scanErr)
+			return nil, fmt.Errorf("%s scan: %w", op, scanErr)
 		}
 		workflows = append(workflows, *workflow)
 	}
-
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list cron workflows rows: %w", err)
+		return nil, fmt.Errorf("%s rows: %w", op, err)
 	}
-
 	return workflows, nil
 }
 
-func (q *Queries) ListWorkflowsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Workflow, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsByTag")
+// ListWorkflowsByTagScoped lists the workflows of the project that carry the tag, newest first. An
+// empty tagValue matches any value of the key.
+func (q *Queries) ListWorkflowsByTagScoped(ctx context.Context, scope TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkflowsByTagScoped")
 	defer span.End()
 
-	base := `
-		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at
-		FROM workflows
-		WHERE project_id = $1`
-
-	args := []any{projectID, tagKey}
-	param := 3
-	if tagValue == "" {
-		base += ` AND tags ? $2`
-	} else {
-		base += ` AND tags ->> $2 = $3`
-		args = append(args, tagValue)
-		param++
-	}
-
-	if cursor != nil {
-		base += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	base += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
-
-	rows, err := q.db.Query(ctx, base, args...)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workflows by tag: %w", err)
 	}
-	defer rows.Close()
 
-	workflows := make([]domain.Workflow, 0, limit)
-	for rows.Next() {
-		wf, scanErr := scanWorkflow(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list workflows by tag scan: %w", scanErr)
-		}
-		workflows = append(workflows, *wf)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list workflows by tag rows: %w", err)
-	}
-
-	return workflows, nil
+	query := `
+		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
+		       max_parallel_steps, cron, cron_timezone, skip_if_running, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		FROM workflows
+		WHERE project_id = $1 AND ` + liveProject("$1")
+	return listTagged(ctx, q.db, taggedQuery[domain.Workflow]{
+		op: "list workflows by tag", query: query, scan: scanWorkflow, environmentID: environmentID,
+	}, sqlArgs{projectID, tagKey}, tagValue, limit, cursor)
 }

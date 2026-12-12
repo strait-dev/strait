@@ -5,18 +5,17 @@ import (
 	"strings"
 	"testing"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
-// TestBounds_Constants pins the worker-plane resource bounds. These caps are
+// TestBounds_Constants_PROTO005_PROTO038 pins the worker-plane resource bounds. These caps are
 // the only thing standing between a malicious or buggy worker and unbounded
 // memory / DB / pubsub-channel growth on the server. Any change to a cap
 // should be deliberate and reviewed.
-func TestBounds_Constants(t *testing.T) {
+func TestBounds_Constants_PROTO005_PROTO038(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
@@ -49,7 +48,7 @@ func TestBounds_Constants(t *testing.T) {
 	}
 }
 
-func TestDeepSecHandleAck_OversizedRunIDRejectedBeforeStore(t *testing.T) {
+func TestDeepSecHandleAck_OversizedRunIDRejectedBeforeStore_PROTO021(t *testing.T) {
 	t.Parallel()
 
 	svc := &workerService{}
@@ -112,30 +111,6 @@ func TestHandleTaskResult_RejectsInvalidIdentityBeforeStore(t *testing.T) {
 			t.Parallel()
 
 			require.NoError(t, svc.handleTaskResult(context.Background(), "worker-1", "proj-1", tt.result))
-		})
-	}
-}
-
-func TestCanAcknowledgeWorkerTaskStatus(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		status domain.WorkerTaskStatus
-		want   bool
-	}{
-		{name: "assigned", status: domain.WorkerTaskStatusAssigned, want: true},
-		{name: "accepted", status: domain.WorkerTaskStatusAccepted, want: false},
-		{name: "result received", status: domain.WorkerTaskStatusResultReceived, want: false},
-		{name: "completed", status: domain.WorkerTaskStatusCompleted, want: false},
-		{name: "failed", status: domain.WorkerTaskStatusFailed, want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tt.want, canAcknowledgeWorkerTaskStatus(tt.status))
 		})
 	}
 }

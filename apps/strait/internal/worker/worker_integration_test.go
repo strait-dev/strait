@@ -5,6 +5,7 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -14,16 +15,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
-	"strait/internal/pubsub"
+	"strait/internal/events"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
-
-	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // Lazy init for testcontainers so we do not conflict with the existing
@@ -34,8 +35,8 @@ var (
 	testEnvErr  error
 )
 
-func mustEnv(t *testing.T) *testutil.TestEnv {
-	t.Helper()
+func mustEnv(tb testing.TB) *testutil.TestEnv {
+	tb.Helper()
 	testEnvOnce.Do(func() {
 		ctx := context.Background()
 		testEnv, testEnvErr = testutil.SetupSharedTestEnv(ctx, "../../migrations", "worker")
@@ -43,7 +44,7 @@ func mustEnv(t *testing.T) *testutil.TestEnv {
 			log.Fatalf("setup test env: %v", testEnvErr)
 		}
 	})
-	require.Nil(t, testEnvErr)
+	require.NoError(tb, testEnvErr)
 
 	return testEnv
 }
@@ -52,15 +53,20 @@ func mustCleanEnv(t *testing.T, ctx context.Context) {
 	t.Helper()
 	env := mustEnv(t)
 	require.NoError(t, env.Clean(ctx))
-
 }
 
 func newID() string {
 	return uuid.Must(uuid.NewV7()).String()
 }
 
-func mustCreateJob(t *testing.T, ctx context.Context, st *store.Queries, projectID, endpointURL string) *domain.Job {
-	t.Helper()
+// A call is sent only with a run token and a signature.
+const (
+	integrationRunTokenKey  = "integration-run-token-key-0123456789"
+	integrationSigningValue = "integration-endpoint-signing-secret"
+)
+
+func mustCreateJob(tb testing.TB, ctx context.Context, st *store.Queries, projectID, endpointURL string) *domain.Job {
+	tb.Helper()
 	job := &domain.Job{
 		ID:          newID(),
 		ProjectID:   projectID,
@@ -70,22 +76,27 @@ func mustCreateJob(t *testing.T, ctx context.Context, st *store.Queries, project
 		MaxAttempts: 3,
 		TimeoutSecs: 30,
 		Enabled:     true,
+
+		EndpointSigningSecret: integrationSigningValue,
 	}
-	require.NoError(t, st.CreateJob(ctx,
+	require.NoError(tb, st.CreateJob(ctx,
 		job))
 
 	return job
 }
 
-func newWorkerQueue(t *testing.T, env *testutil.TestEnv) *queue.PgQueQueue {
-	t.Helper()
+// newWorkerQueue returns a queue of the test's own consumer. Every queue of one test shares that
+// consumer, as processes share one in production: a consumer registered after an event was ticked
+// never sees it.
+func newWorkerQueue(tb testing.TB, env *testutil.TestEnv) *queue.PgQueQueue {
+	tb.Helper()
 	q := queue.NewPgQueQueue(env.DB.Pool, queue.NewPostgresRunWriter(env.DB.Pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
-		ConsumerName:  "worker-" + newID(),
+		ConsumerName:  "worker-" + tb.Name(),
 		ReceiveWindow: 100,
 	})
 	tickerCtx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	tb.Cleanup(cancel)
 	go q.RunTicker(tickerCtx)
 	return q
 }
@@ -103,8 +114,6 @@ func newExecutor(
 
 	q := newWorkerQueue(t, env)
 	st := store.New(env.DB.Pool)
-	pub := pubsub.NewRedisPublisher(env.Redis.Client)
-
 	pool := worker.NewPool(concurrency)
 	wake := make(chan struct{}, 1)
 
@@ -118,18 +127,16 @@ func newExecutor(
 		Wake:                wake,
 		Store:               st,
 		TxPool:              env.DB.Pool,
-		Publisher:           pub,
 		HTTPClient:          httpClient,
 		PollInterval:        100 * time.Millisecond,
 		HeartbeatInterval:   200 * time.Millisecond,
 		WebhookMaxAttempts:  1,
 		MaxDequeueBatchSize: 10,
+		JWTSigningKey:       integrationRunTokenKey,
 	})
 
 	t.Cleanup(func() {
 		exec.CloseCache()
-		// Do not call pub.Close() -- it closes the shared env.Redis.Client
-		// which breaks subsequent tests that reuse the same TestEnv.
 		_ = pool.Shutdown(context.Background())
 	})
 
@@ -149,7 +156,6 @@ func newExecutorWithQueue(
 	t.Helper()
 
 	st := store.New(env.DB.Pool)
-	pub := pubsub.NewRedisPublisher(env.Redis.Client)
 	pool := worker.NewPool(concurrency)
 
 	if httpClient == nil {
@@ -162,12 +168,12 @@ func newExecutorWithQueue(
 		Wake:                wake,
 		Store:               st,
 		TxPool:              env.DB.Pool,
-		Publisher:           pub,
 		HTTPClient:          httpClient,
 		PollInterval:        pollInterval,
 		HeartbeatInterval:   time.Hour,
 		WebhookMaxAttempts:  1,
 		MaxDequeueBatchSize: maxDequeueBatchSize,
+		JWTSigningKey:       integrationRunTokenKey,
 	})
 
 	t.Cleanup(func() {
@@ -206,7 +212,7 @@ func waitForRunsCompleted(t *testing.T, ctx context.Context, st *store.Queries, 
 			if err != nil {
 				return false
 			}
-			if got.Status != domain.StatusCompleted {
+			if got.Status != domain.RunStateCompleted {
 				require.False(t, got.Status.IsTerminal(), "run %s reached terminal status %q", id, got.Status)
 				return false
 			}
@@ -229,7 +235,7 @@ func TestExecutorDrainsBurstWithoutRepeatedWake(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-burst-drain", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-burst-drain"), srv.URL)
 
 	const (
 		runCount  = 24
@@ -286,7 +292,7 @@ func TestExecutorDrainsBurstAfterSaturatedBatchCompletes(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-saturated-burst-drain", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-saturated-burst-drain"), srv.URL)
 	runIDs := enqueueHTTPRuns(t, ctx, q, job, runCount)
 	require.NoError(t, q.ForceTick(ctx,
 		"http"))
@@ -323,7 +329,9 @@ func TestExecutorDrainsBurstAfterSaturatedBatchCompletes(t *testing.T) {
 	}
 }
 
-func TestExecutorEnqueuesRunCompletedWebhookSubscription(t *testing.T) {
+// A completed run reaches its subscription once, through the event the
+// completion commits and the relay publishes.
+func TestExecutorCompletionReachesRunSubscription(t *testing.T) {
 	ctx := context.Background()
 	env := mustEnv(t)
 	mustCleanEnv(t, ctx)
@@ -336,7 +344,7 @@ func TestExecutorEnqueuesRunCompletedWebhookSubscription(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-run-webhook-subscription", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-run-webhook-subscription"), srv.URL)
 	sub := &domain.WebhookSubscription{
 		ID:         newID(),
 		ProjectID:  job.ProjectID,
@@ -362,7 +370,17 @@ func TestExecutorEnqueuesRunCompletedWebhookSubscription(t *testing.T) {
 	wake <- struct{}{}
 	waitForRunsCompleted(t, ctx, st, runIDs, 10*time.Second)
 
-	deliveries, err := st.ListWebhookDeliveries(ctx, job.ProjectID, "", 10, nil)
+	written, err := st.ListWebhookDeliveriesScoped(ctx, testutil.AccessProjectScope(job.ProjectID), "", 10, nil)
+	require.NoError(t, err)
+	require.Empty(t, written, "the executor writes no subscription delivery")
+	relay, err := events.NewRelay(events.Config{
+		Store: events.NewStore(st),
+		Dial:  func(context.Context) (events.Listener, error) { return nil, errors.New("the test drains by hand") },
+	})
+	require.NoError(t, err)
+	require.NoError(t, relay.Drain(ctx))
+
+	deliveries, err := st.ListWebhookDeliveriesScoped(ctx, testutil.AccessProjectScope(job.ProjectID), "", 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)
 	require.Equal(t, sub.ID, deliveries[0].SubscriptionID)
@@ -399,7 +417,7 @@ func TestJobExecutionEndToEnd(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-e2e", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-e2e"), srv.URL)
 
 	run := &domain.JobRun{
 		ID:        newID(),
@@ -428,7 +446,7 @@ func TestJobExecutionEndToEnd(t *testing.T) {
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status == domain.StatusCompleted {
+		if got.Status == domain.RunStateCompleted {
 			require.True(t, dispatched.
 				Load())
 			require.NotNil(t, got.FinishedAt)
@@ -451,7 +469,7 @@ func TestHeartbeatWithRealRedis(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-heartbeat", "https://example.com/noop")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-heartbeat"), "https://example.com/noop")
 
 	// Create a run in executing state so heartbeats can be written.
 	run := &domain.JobRun{
@@ -469,13 +487,6 @@ func TestHeartbeatWithRealRedis(t *testing.T) {
 		dequeued ==
 			nil,
 	)
-	require.NoError(t, st.UpdateRunStatus(ctx, dequeued.
-		ID, domain.
-		StatusDequeued,
-
-		domain.StatusExecuting,
-		map[string]any{"started_at": time.Now()},
-	))
 
 	// Transition to executing.
 
@@ -492,7 +503,6 @@ func TestHeartbeatWithRealRedis(t *testing.T) {
 	got, err := st.GetRun(ctx, dequeued.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.HeartbeatAt)
-
 }
 
 // TestDispatchWithRealQueue verifies the executor dequeues from the real
@@ -512,7 +522,7 @@ func TestDispatchWithRealQueue(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-dispatch", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-dispatch"), srv.URL)
 
 	const runCount = 5
 	runIDs := make([]string, runCount)
@@ -527,7 +537,6 @@ func TestDispatchWithRealQueue(t *testing.T) {
 		}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	exec, _ := newExecutor(t, env, srv.URL, 4, srv.Client())
@@ -554,11 +563,10 @@ func TestDispatchWithRealQueue(t *testing.T) {
 				break
 			}
 			require.Equal(t, domain.
-				StatusCompleted,
+				RunStateCompleted,
 
 				got.
 					Status)
-
 		}
 		if allDone {
 			break
@@ -604,7 +612,7 @@ func TestConcurrentJobExecution(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-concurrent", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-concurrent"), srv.URL)
 
 	const runCount = 8
 	for i := range runCount {
@@ -616,7 +624,6 @@ func TestConcurrentJobExecution(t *testing.T) {
 		}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	poolSize := 4
@@ -634,8 +641,8 @@ func TestConcurrentJobExecution(t *testing.T) {
 		default:
 		}
 
-		status := domain.StatusCompleted
-		completed, err := st.ListRunsByProject(ctx, job.ProjectID, &status, nil, nil, nil, nil, nil, nil, nil, 20, nil)
+		status := domain.RunStateCompleted
+		completed, err := st.ListRunsByProjectScoped(ctx, testutil.AccessProjectScope(job.ProjectID), store.RunListFilter{Status: &status, Limit: 20})
 		require.NoError(t, err)
 
 		if len(completed) >= runCount {
@@ -649,7 +656,6 @@ func TestConcurrentJobExecution(t *testing.T) {
 
 		observed,
 		int32(2))
-
 }
 
 // TestFailedJobHandling verifies that when the endpoint returns an error,
@@ -670,13 +676,15 @@ func TestFailedJobHandling(t *testing.T) {
 	// Create a job with max_attempts=1 so it immediately fails without retries.
 	job := &domain.Job{
 		ID:          newID(),
-		ProjectID:   "project-failed",
+		ProjectID:   testutil.ID("project-failed"),
 		Name:        "failing-job-" + newID(),
 		Slug:        "slug-fail-" + newID(),
 		EndpointURL: srv.URL,
 		MaxAttempts: 1,
 		TimeoutSecs: 30,
 		Enabled:     true,
+
+		EndpointSigningSecret: integrationSigningValue,
 	}
 	require.NoError(t, st.CreateJob(ctx,
 		job))
@@ -710,10 +718,9 @@ func TestFailedJobHandling(t *testing.T) {
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status == domain.StatusDeadLetter {
-			require.NotEqual(t, "",
-				got.
-					Error)
+		if got.Status == domain.RunStateDeadLetter {
+			require.NotEmpty(t, got.
+				Error)
 			require.NotNil(t, got.FinishedAt)
 
 			return
@@ -745,7 +752,7 @@ func TestWorkerGracefulShutdown(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-shutdown", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-shutdown"), srv.URL)
 
 	run := &domain.JobRun{
 		ID:        newID(),
@@ -800,7 +807,7 @@ func TestWorkerGracefulShutdown(t *testing.T) {
 	require.True(t, got.Status.
 		IsTerminal())
 
-	if got.Status == domain.StatusCompleted {
+	if got.Status == domain.RunStateCompleted {
 		// Best case: the in-flight job finished.
 		return
 	}
@@ -832,7 +839,7 @@ func TestEndToEndWithPayloadAndResult(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	q := newWorkerQueue(t, env)
-	job := mustCreateJob(t, ctx, st, "project-payload", srv.URL)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-payload"), srv.URL)
 
 	payload := json.RawMessage(`{"key":"value","numbers":[1,2,3]}`)
 	run := &domain.JobRun{
@@ -861,7 +868,7 @@ func TestEndToEndWithPayloadAndResult(t *testing.T) {
 		got, err := st.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 
-		if got.Status == domain.StatusCompleted {
+		if got.Status == domain.RunStateCompleted {
 			require.NotNil(t, receivedPayload)
 
 			var p map[string]any

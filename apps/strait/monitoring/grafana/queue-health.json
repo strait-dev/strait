@@ -13,7 +13,7 @@
     },
     "panels": [
       {
-        "title": "Depth by queue",
+        "title": "Depth by status",
         "type": "timeseries",
         "gridPos": {
           "h": 8,
@@ -24,8 +24,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (queue) (strait_queue_depth)",
-            "legendFormat": "{{queue}}",
+            "expr": "max by (status) (strait_queue_depth)",
+            "legendFormat": "{{status}}",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -33,7 +33,7 @@
           },
           {
             "refId": "B",
-            "expr": "sum by (status) (strait_queue_depth_by_status)",
+            "expr": "max by (status) (strait_queue_depth_by_status)",
             "legendFormat": "status {{status}}",
             "datasource": {
               "type": "prometheus",
@@ -64,8 +64,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "histogram_quantile(0.95, sum by (le, queue, result) (rate(strait_queue_claim_duration_seconds_bucket[$interval])))",
-            "legendFormat": "p95 {{queue}} {{result}}",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(strait_queue_claim_duration_seconds_bucket[$interval])))",
+            "legendFormat": "p95",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -95,8 +95,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "histogram_quantile(0.95, sum by (le, project) (rate(strait_queue_lag_seconds_bucket[$interval])))",
-            "legendFormat": "p95 {{project}}",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(strait_queue_lag_seconds_bucket[$interval])))",
+            "legendFormat": "p95",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -104,8 +104,8 @@
           },
           {
             "refId": "B",
-            "expr": "histogram_quantile(0.95, sum by (le, project) (rate(strait_queue_oldest_queued_age_seconds_bucket[$interval])))",
-            "legendFormat": "oldest {{project}}",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(strait_queue_oldest_queued_age_seconds_bucket[$interval])))",
+            "legendFormat": "oldest",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -124,7 +124,7 @@
         }
       },
       {
-        "title": "Contention and visibility",
+        "title": "Lost runs",
         "type": "timeseries",
         "gridPos": {
           "h": 8,
@@ -134,27 +134,9 @@
         },
         "targets": [
           {
-            "refId": "A",
-            "expr": "sum by (queue) (rate(strait_queue_lock_skipped_total[$interval]))",
-            "legendFormat": "lock skipped {{queue}}",
-            "datasource": {
-              "type": "prometheus",
-              "uid": "${datasource}"
-            }
-          },
-          {
-            "refId": "B",
-            "expr": "sum by (queue) (rate(strait_queue_visibility_timeout_expirations_total[$interval]))",
-            "legendFormat": "visibility expired {{queue}}",
-            "datasource": {
-              "type": "prometheus",
-              "uid": "${datasource}"
-            }
-          },
-          {
             "refId": "C",
-            "expr": "sum by (queue) (rate(strait_queue_heartbeat_reclaims_total[$interval]))",
-            "legendFormat": "heartbeat reclaims {{queue}}",
+            "expr": "sum(rate(strait_queue_heartbeat_reclaims_total[$interval]))",
+            "legendFormat": "heartbeat reclaims",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -184,8 +166,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (project) (strait_queue_backpressure_tokens_available)",
-            "legendFormat": "tokens {{project}}",
+            "expr": "min(strait_queue_backpressure_tokens_available)",
+            "legendFormat": "tokens",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -193,8 +175,8 @@
           },
           {
             "refId": "B",
-            "expr": "max by (queue) (strait_queue_dlq_oldest_unmasked_age_seconds)",
-            "legendFormat": "oldest dlq {{queue}}",
+            "expr": "max(strait_queue_dlq_oldest_unmasked_age_seconds)",
+            "legendFormat": "oldest dlq",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

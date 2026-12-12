@@ -32,7 +32,10 @@ test.describe("Dogfood gRPC worker journey", () => {
       await page.getByRole("option", { name: "gRPC worker" }).click();
       await page.getByLabel("Queue name").fill(queueName);
       await page.getByLabel("Timeout seconds").fill("10");
-      await page.getByRole("button", { name: "Create job" }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Create job" })
+        .click();
 
       await page.getByLabel("Search").fill(jobName);
       await expect(page.getByText(jobName).first()).toBeVisible({
@@ -72,7 +75,11 @@ async function openCreateDialog(
   await expect(button).toBeVisible({ timeout: 15_000 });
   for (let attempt = 0; attempt < 3; attempt++) {
     await button.click();
-    if (await heading.isVisible({ timeout: 3000 }).catch(() => false)) {
+    const opened = await expect(heading)
+      .toBeVisible({ timeout: 3000 })
+      .then(() => true)
+      .catch(() => false);
+    if (opened) {
       return;
     }
   }

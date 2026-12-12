@@ -7,10 +7,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestNewValidationError_UsesJSONFieldNames is the regression guard for the
+// TestNewValidationError_UsesJSONFieldNames_REST026 is the regression guard for the
 // internal-field-name disclosure: validation messages must reference the public
 // JSON field name, not the Go struct field name.
-func TestNewValidationError_UsesJSONFieldNames(t *testing.T) {
+func TestNewValidationError_UsesJSONFieldNames_REST026(t *testing.T) {
 	t.Parallel()
 	type reqBody struct {
 		ProjectID string `json:"project_id" validate:"required"`

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestUnmarshalYAML_NormalSize_Passes(t *testing.T) {
+func TestUnmarshalYAML_NormalSize_Passes_BUN029(t *testing.T) {
 	t.Parallel()
 
 	yaml := `version: "1"
@@ -56,14 +56,14 @@ func TestUnmarshalYAML_OverMaxSize_Rejected(t *testing.T) {
 	assert.Contains(t, err.Error(), "exceeds maximum size")
 }
 
-func FuzzUnmarshalYAML(f *testing.F) {
+func FuzzUnmarshalYAML_BUN031(f *testing.F) {
 	f.Add([]byte(`version: "1"`))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(``))
 	f.Add([]byte(`invalid yaml: [`))
 	f.Add([]byte(`version: "99"`))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		// Should never panic regardless of input.
 		_, _ = UnmarshalYAML(data)
 	})

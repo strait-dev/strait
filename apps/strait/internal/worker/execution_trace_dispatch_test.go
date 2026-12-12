@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestExecutor_ExecutionTracing_Enabled_CapturesTrace(t *testing.T) {
@@ -35,9 +35,9 @@ func TestExecutor_ExecutionTracing_Enabled_CapturesTrace(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 
-	traceValue, ok := calls[1].fields["execution_trace"]
+	traceValue, ok := calls[0].fields["dispatch_trace"]
 	require.True(t,
 		ok)
 
@@ -75,12 +75,12 @@ func TestExecutor_ExecutionTracing_OnFailure_CapturesTrace(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusDeadLetter,
-		calls[1].to)
+		domain.RunStateDeadLetter,
+		calls[0].to)
 
-	traceValue, ok := calls[1].fields["execution_trace"]
+	traceValue, ok := calls[0].fields["dispatch_trace"]
 	require.True(t,
 		ok)
 
@@ -118,13 +118,13 @@ func TestExecutor_ExecutionTracing_OnTimeout_CapturesTrace(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusTimedOut,
-		calls[1].
+		domain.RunStateDeadLetter,
+		calls[0].
 			to)
 
-	traceValue, ok := calls[1].fields["execution_trace"]
+	traceValue, ok := calls[0].fields["dispatch_trace"]
 	require.True(t,
 		ok)
 

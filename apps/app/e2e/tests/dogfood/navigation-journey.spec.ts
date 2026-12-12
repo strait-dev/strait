@@ -64,16 +64,16 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
     try {
       await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
       await expect(page.getByText("Total runs (24h)")).toBeVisible();
-      await expect(page.getByText("Queued")).toBeVisible();
+      await expect(page.getByText("Queued", { exact: true })).toBeVisible();
 
       await navigateViaSidebar(page, "Jobs", "/app/jobs");
       await page.getByLabel("Search").fill(job.name);
       await expect(page.getByText(job.name)).toBeVisible({ timeout: 15_000 });
 
       await navigateViaSidebar(page, "Runs", "/app/runs");
-      await page.getByLabel("Search").fill(completedRun.id.slice(0, 8));
+      await page.getByLabel("Search").fill(completedRun.id);
       await expect(
-        page.getByRole("link", { name: completedRun.id.slice(0, 8) }).first()
+        page.getByRole("link", { name: completedRun.id.slice(-8) }).first()
       ).toBeVisible({ timeout: 15_000 });
       await expect(
         page.getByText(/completed|succeeded/i).first()
@@ -92,9 +92,11 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
       });
 
       await navigateViaSidebar(page, "Dead letter", "/app/dlq");
-      await page.getByLabel("Search").fill(dlq.run.id.slice(0, 8));
+      await page.getByLabel("Search").fill(dlq.run.id);
       await expect(
-        page.getByRole("row", { name: new RegExp(dlq.run.id.slice(0, 8)) })
+        page
+          .getByRole("row", { name: new RegExp(dlq.run.id.slice(-8)) })
+          .first()
       ).toBeVisible({
         timeout: 15_000,
       });

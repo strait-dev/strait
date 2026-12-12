@@ -1,6 +1,6 @@
 ---
 title: 'SLOs and Anomaly Detection'
-description: 'Track reliability signals and detect cost anomalies automatically.'
+description: 'Evaluate job reliability objectives and detect cost anomalies automatically.'
 icon: 'chart-line'
 ---
 
@@ -12,26 +12,53 @@ icon: 'chart-line'
 
 ## Service Level Objectives
 
-Strait tracks reliability signals from workflow and run execution and exposes them so you can define SLO targets and alerts in your own monitoring stack. Strait does not evaluate SLO targets or fire breach alerts itself; it provides the signals, and you set the thresholds in Prometheus, Grafana, or whatever you already run.
+A service level objective (SLO) belongs to one job. It names a metric, a target, and a window of 24, 168, or 720 hours. Strait evaluates each objective itself, records the result, and raises a warning when the error budget runs low.
 
-| Signal | What it measures |
+<Note>
+No API endpoint or dashboard screen creates an objective yet. Strait evaluates the objectives stored for a job; until you can create them yourself, set your targets in [your own monitoring](#alerting-in-your-own-monitoring).
+</Note>
+
+| Metric | What it measures | Target |
+|---|---|---|
+| `success_rate` | Completed runs as a share of all finished runs. A canceled or expired run counts against it. | A fraction, such as `0.995` |
+| `p95_latency_secs` | 95th percentile run duration | Seconds |
+| `p99_latency_secs` | 99th percentile run duration | Seconds |
+
+### When an objective is evaluated
+
+Every objective is evaluated every 5 minutes. A job that finishes runs is also evaluated about 15 seconds later, so a burst of failures does not wait for the timer. A window with no finished runs records nothing.
+
+A window longer than the time your project keeps finished runs covers only the runs still kept.
+
+### Where the figures come from
+
+Strait does not scan your run history to evaluate an objective. As each run finishes, it is added to a rollup of that job's finished runs: counts by outcome and a histogram of durations, in buckets of 5 minutes for windows up to 48 hours and of 1 hour for longer ones. This has three effects:
+
+- A window starts on a bucket edge, so it can include up to one bucket more than its length.
+- A percentile is within 5% of the exact value.
+- A run counts a moment after it finishes, not at the instant it does.
+
+### Error budget and warnings
+
+Each evaluation records the current value and the share of the error budget that remains, from 0 to 1. Evaluations are kept for 90 days.
+
+| Metric | Budget remaining |
 |---|---|
-| `success_rate` | Percentage of runs that complete without error |
-| `p95_latency_secs` | 95th percentile run duration in seconds |
-| `p99_latency_secs` | 99th percentile run duration in seconds |
+| `success_rate` | `1 - (1 - current) / (1 - target)` |
+| Latency | `1 - current / target` |
 
-Query these signals over a window with the `period_hours` parameter, which accepts 1 to 720 hours (up to 30 days) and defaults to 24:
+A success rate objective with a budget under 0.2 raises `slo.budget_warning` to the [webhook subscriptions](/concepts/webhook-subscriptions) of the project that ask for it. A latency objective raises no warning: its budget is recorded with each evaluation. The warning repeats at each 5 minute evaluation while the budget stays low. Its body has `event`, `slo_id`, `job_id`, `metric`, `target`, `current_value`, and `budget_remaining`.
+
+## Alerting in your own monitoring
+
+Strait exports run counts and durations as Prometheus metrics at `GET /metrics`, so you can also define a target (for example, 99.5% success over 30 days) as an alerting rule in Prometheus or Grafana and route it through the alerting you already run. See [Observability](/operations/observability) for the metric catalog and scrape setup.
+
+To review the same signals across your project, use the performance endpoint. `period_hours` accepts 1 to 720 hours and defaults to 24:
 
 ```bash
-curl "https://api.strait.dev/v1/analytics/performance?period_hours=168" \
+curl "http://localhost:8080/v1/analytics/performance?period_hours=168" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
-
-## Setting Targets and Alerts
-
-The same signals are exported as Prometheus metrics at `GET /metrics`. Define your SLO target (for example, 99.5% success over 30 days) as an alerting rule in Prometheus or Grafana against those metrics, and route the breach notification through your existing alerting. See [Observability](/operations/observability) for the metric catalog and scrape setup.
-
-This keeps SLO ownership where the rest of your alerting already lives, rather than splitting it across another product's thresholds.
 
 ## API Surface
 
@@ -39,59 +66,84 @@ This keeps SLO ownership where the rest of your alerting already lives, rather t
 |---|---|
 | `GET /v1/analytics/performance` | Review run duration, throughput, and success trends (`period_hours` 1-720). |
 | `GET /v1/usage/anomalies` | List detected usage and spend anomalies. |
-| `GET /v1/anomaly-config` | Read anomaly detection thresholds. |
-| `PUT /v1/anomaly-config` | Update anomaly detection thresholds. |
+| `GET /v1/anomaly-config` | Read the anomaly detection thresholds and minimum amount. |
+| `PUT /v1/anomaly-config` | Update the anomaly detection thresholds and minimum amount. |
 | `GET /metrics` | Export Prometheus metrics for external alerting. |
 
 ## Anomaly Detection
 
-Strait monitors spending patterns across your usage and flags unusual spikes. Two severity levels:
+Strait compares an organization's cost today with its daily average over the 7 days before, and flags unusual spikes. Two amounts are watched, each on its own and never added together:
 
-- **Warning**: spending exceeded the warning threshold compared to the recent baseline.
-- **Critical**: spending exceeded the critical threshold.
+| `kind` | Amount |
+|---|---|
+| `spend` | The run cost. |
+| `reported_cost` | What runs [reported they spent themselves](/concepts/cost-budgets#reporting-what-a-run-costs). |
+
+Both use the same thresholds and minimum amount, and can be raised on the same day. A day whose
+amount is below the minimum raises no alert, however large the multiple is. The alert list and
+the notifications apply the same rules. Three severity levels:
+
+- **Warning**: the amount reached the warning threshold compared to the recent baseline.
+- **High**: it reached 5x with the default thresholds, or the midpoint of your own warning and critical thresholds.
+- **Critical**: it reached the critical threshold.
+
+Notifications (`cost.anomaly_detected`) carry the `kind`, the severity, the project, and whether that project is the top contributor, but no organization amounts.
 
 ## Configuring anomaly detection
 
-Set your thresholds with a multiplier. A `warning_threshold` of `1.5` means spending 1.5x above the baseline triggers a warning.
+The settings belong to the organization, so every request names it with `org_id`. Reading and changing them needs an organization key that is not bound to an environment, or the management secret.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `warning_threshold` | `3.0` | The multiple of the baseline that raises a warning. Must be greater than 1. |
+| `critical_threshold` | `10.0` | The multiple that is critical. Must be greater than the warning threshold. |
+| `min_amount_microusd` | `1000000` ($1) | What a day's amount must reach to raise an alert, from `0` (no minimum) to `1000000000000`. |
+
+Both thresholds are required on every update. Leave `min_amount_microusd` out to keep its current value.
 
 ```bash
-curl -X PUT https://api.strait.dev/v1/anomaly-config \
+curl -X PUT "http://localhost:8080/v1/anomaly-config?org_id=$ORG_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -d '{
     "warning_threshold": 1.5,
-    "critical_threshold": 3.0
+    "critical_threshold": 3.0,
+    "min_amount_microusd": 5000000
   }'
 ```
+
+With these settings a day raises a warning once it is 1.5x the baseline and at least $5.
 
 Retrieve current configuration:
 
 ```bash
-curl https://api.strait.dev/v1/anomaly-config \
+curl "http://localhost:8080/v1/anomaly-config?org_id=$ORG_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 ## Checking for anomalies
 
 ```bash
-curl https://api.strait.dev/v1/usage/anomalies \
+curl "http://localhost:8080/v1/usage/anomalies?org_id=$ORG_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 ```json
-{
-  "anomalies": [
-    {
-      "detected_at": "2026-01-15T08:30:00Z",
-      "severity": "warning",
-      "current_spend": 42.50,
-      "baseline_spend": 25.00,
-      "ratio": 1.7
-    }
-  ]
-}
+[
+  {
+    "org_id": "org_123",
+    "kind": "reported_cost",
+    "severity": "high",
+    "spike_ratio": 5.0,
+    "top_contributor": "0197a1c2-7d1e-7c3a-9f10-2b6d5e8a4c11",
+    "today_spend": 20000,
+    "avg_7d_spend": 19000,
+    "reported_cost_microusd": 25000000,
+    "avg_7d_reported_cost_microusd": 5000000
+  }
+]
 ```
 
-An empty `anomalies` array means spending is within normal bounds.
+`spike_ratio`, `severity`, and `top_contributor` are about the amount `kind` names. Amounts are in millionths of a US dollar. An empty array means both are within normal bounds, or there are fewer than 7 days of history.
 
 ## Related
 

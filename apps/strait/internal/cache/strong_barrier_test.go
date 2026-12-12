@@ -54,7 +54,8 @@ func TestStrongBarrierAllowsEqualVersionValueReplacement(t *testing.T) {
 	require.NoError(t, tier.StrongInvalidate(t.
 		Context(),
 		StrongNamespacePolicy{Namespace: "barrier_replace"}, "k", "k", VersionBarrier{
-			Version: 10}, nil))
+			Version: 10,
+		}, nil))
 
 	ok, err := tier.StrongWriteThrough(
 		t.Context(),

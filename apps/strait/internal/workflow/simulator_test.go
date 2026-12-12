@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestSimulate_DryRun_LinearDAG(t *testing.T) {
+func TestSimulate_DryRun_LinearDAG_PIPE166(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job", ExpectedDurationSecs: 10},
@@ -103,7 +103,7 @@ func TestSimulate_DryRun_NonLinearConditionalBranches(t *testing.T) {
 	assert.NotNil(t, result.ExecutionPlan[2].ConditionMet)
 }
 
-func TestSimulate_CostEstimation(t *testing.T) {
+func TestSimulate_CostEstimation_PIPE167(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job", JobID: "job-1"},
@@ -122,7 +122,7 @@ func TestSimulate_CostEstimation(t *testing.T) {
 	)
 }
 
-func TestSimulate_FailureInjection_SingleStep(t *testing.T) {
+func TestSimulate_FailureInjection_SingleStep_PIPE168(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job"},
@@ -189,7 +189,7 @@ func TestSimulate_DAGVisualizationData(t *testing.T) {
 		2)
 }
 
-func TestSimulate_EmptyPayload(t *testing.T) {
+func TestSimulate_EmptyPayload_PIPE170(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", StepType: "job"},
@@ -274,7 +274,7 @@ func BenchmarkSimulateWorkflow_Chain1000(b *testing.B) {
 
 // ValidateSimulateRequest tests.
 
-func TestValidateSimulateRequest_Valid(t *testing.T) {
+func TestValidateSimulateRequest_Valid_PIPE169(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{{StepRef: "a"}}
 	req := &SimulateRequest{Mode: SimModeDryRun}
@@ -371,7 +371,7 @@ func FuzzSimulate_RandomPayloads(f *testing.F) {
 	f.Add([]byte(`[1,2,3]`))
 	f.Add([]byte(``))
 
-	f.Fuzz(func(t *testing.T, payload []byte) {
+	f.Fuzz(func(_ *testing.T, payload []byte) {
 		steps := []domain.WorkflowStep{
 			{StepRef: "a", StepType: "job"},
 			{StepRef: "b", StepType: "job", DependsOn: []string{"a"}},
@@ -390,7 +390,7 @@ func FuzzSimulate_RandomFailureInjection(f *testing.F) {
 	f.Add("b", "")
 	f.Add("nonexistent", "boom")
 
-	f.Fuzz(func(t *testing.T, stepRef, errMsg string) {
+	f.Fuzz(func(_ *testing.T, stepRef, errMsg string) {
 		steps := []domain.WorkflowStep{
 			{StepRef: "a", StepType: "job"},
 			{StepRef: "b", StepType: "job", DependsOn: []string{"a"}},

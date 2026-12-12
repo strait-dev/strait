@@ -2,14 +2,15 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync"
 
-	"strait/internal/domain"
-
 	"github.com/tidwall/gjson"
+
+	"strait/internal/domain"
 )
 
 const (
@@ -22,6 +23,12 @@ const (
 	maxRegexInputLen = 10000
 
 	maxConditionRegexCacheEntries = 128
+
+	// maxConditionJSONDepth bounds how deeply a condition document may nest
+	// objects and arrays. Evaluation re-reads each nested document, so cost
+	// grows with the square of the depth; a condition within the request body
+	// limit could otherwise hold a worker for tens of seconds.
+	maxConditionJSONDepth = 128
 )
 
 var conditionRegexCache = struct {
@@ -70,11 +77,52 @@ func EvaluateCondition(cond json.RawMessage, stepStatuses map[string]domain.Step
 	if len(cond) == 0 {
 		return true, nil
 	}
-	condType, err := conditionType(cond)
-	if err != nil {
-		return false, err
+	if conditionJSONDepth(cond) > maxConditionJSONDepth {
+		return false, fmt.Errorf("condition nests deeper than %d levels", maxConditionJSONDepth)
 	}
+	if !gjson.ValidBytes(cond) {
+		var envelope conditionEnvelope
+		if err := json.Unmarshal(cond, &envelope); err != nil {
+			return false, fmt.Errorf("unmarshal condition envelope: %w", err)
+		}
+	}
+	return evaluateConditionResult(gjson.ParseBytes(cond), stepStatuses)
+}
 
+// conditionJSONDepth returns the deepest nesting of objects and arrays in raw
+// in one pass, without decoding it. Brackets inside strings do not count.
+func conditionJSONDepth(raw []byte) int {
+	depth, deepest := 0, 0
+	inString, escaped := false, false
+	for _, c := range raw {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > deepest {
+				deepest = depth
+			}
+		case '}', ']':
+			depth--
+		}
+	}
+	return deepest
+}
+
+func evaluateConditionResult(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
+	condType := cond.Get("type").String()
 	switch condType {
 	case "step_status":
 		return evaluateStepStatusCondition(cond, stepStatuses)
@@ -86,7 +134,7 @@ func EvaluateCondition(cond json.RawMessage, stepStatuses map[string]domain.Step
 		return evaluateAllOfCondition(cond, stepStatuses)
 	case "any_of":
 		return evaluateAnyOfCondition(cond, stepStatuses)
-	case "eq", "ne", "gt", "gte", "lt", "lte", "contains", "in", "regex":
+	case "eq", "ne", "gt", conditionGTE, "lt", "lte", conditionContains, "in", conditionRegex:
 		return evaluateBinaryCondition(condType, cond, stepStatuses)
 	case "exists":
 		return evaluateExistsCondition(cond, stepStatuses)
@@ -95,59 +143,28 @@ func EvaluateCondition(cond json.RawMessage, stepStatuses map[string]domain.Step
 	}
 }
 
-func conditionType(cond json.RawMessage) (string, error) {
-	if !gjson.ValidBytes(cond) {
-		var envelope conditionEnvelope
-		if err := json.Unmarshal(cond, &envelope); err != nil {
-			return "", fmt.Errorf("unmarshal condition envelope: %w", err)
-		}
+// decodeCondition reads cond into out, naming the condition type when it does not fit.
+func decodeCondition(cond gjson.Result, condType string, out any) error {
+	if err := json.Unmarshal([]byte(cond.Raw), out); err != nil {
+		return fmt.Errorf("unmarshal %s condition: %w", condType, err)
 	}
-
-	condType := gjson.GetBytes(cond, "type").String()
-	if condType == "" {
-		return "", fmt.Errorf("unknown condition type: %q", "")
-	}
-	return condType, nil
+	return nil
 }
 
-func evaluateStepStatusCondition(cond json.RawMessage, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
-	stepRefValue := gjson.GetBytes(cond, "step_ref")
-	statusValue := gjson.GetBytes(cond, "status")
-	invalidShape := stepRefValue.Exists() && stepRefValue.Type != gjson.String
-	invalidShape = invalidShape || (statusValue.Exists() && statusValue.Type != gjson.String)
-	if invalidShape {
-		var c stepStatusCondition
-		if err := json.Unmarshal(cond, &c); err != nil {
-			return false, fmt.Errorf("unmarshal step_status condition: %w", err)
-		}
-	}
-
-	stepRef := stepRefValue.Str
-	if stepRef == "" {
-		return false, fmt.Errorf("step_ref is required for step_status condition")
-	}
-	actualStatus, found := stepStatuses[stepRef]
-	if !found {
-		return false, fmt.Errorf("step %q not found in statuses", stepRef)
-	}
-	return actualStatus == domain.StepRunStatus(statusValue.Str), nil
-}
-
-func evaluateStepStatusConditionResult(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
+func evaluateStepStatusCondition(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
 	stepRefValue := cond.Get("step_ref")
 	statusValue := cond.Get("status")
 	invalidShape := stepRefValue.Exists() && stepRefValue.Type != gjson.String
 	invalidShape = invalidShape || (statusValue.Exists() && statusValue.Type != gjson.String)
 	if invalidShape {
-		var c stepStatusCondition
-		if err := json.Unmarshal([]byte(cond.Raw), &c); err != nil {
-			return false, fmt.Errorf("unmarshal step_status condition: %w", err)
+		if err := decodeCondition(cond, "step_status", &stepStatusCondition{}); err != nil {
+			return false, err
 		}
 	}
 
 	stepRef := stepRefValue.Str
 	if stepRef == "" {
-		return false, fmt.Errorf("step_ref is required for step_status condition")
+		return false, errors.New("step_ref is required for step_status condition")
 	}
 	actualStatus, found := stepStatuses[stepRef]
 	if !found {
@@ -156,64 +173,20 @@ func evaluateStepStatusConditionResult(cond gjson.Result, stepStatuses map[strin
 	return actualStatus == domain.StepRunStatus(statusValue.Str), nil
 }
 
-func evaluateStepStatusInCondition(cond json.RawMessage, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
-	stepRefValue := gjson.GetBytes(cond, "step_ref")
-	allowedStatuses := gjson.GetBytes(cond, "statuses")
-	invalidShape := stepRefValue.Exists() && stepRefValue.Type != gjson.String
-	invalidShape = invalidShape || (allowedStatuses.Exists() && !allowedStatuses.IsArray())
-	if invalidShape {
-		var c stepStatusInCondition
-		if err := json.Unmarshal(cond, &c); err != nil {
-			return false, fmt.Errorf("unmarshal step_status_in condition: %w", err)
-		}
-	}
-
-	stepRef := stepRefValue.Str
-	if stepRef == "" {
-		return false, fmt.Errorf("step_ref is required for step_status_in condition")
-	}
-	actualStatus, found := stepStatuses[stepRef]
-	if !found {
-		return false, fmt.Errorf("step %q not found in statuses", stepRef)
-	}
-
-	var invalidAllowedStatus bool
-	var matched bool
-	allowedStatuses.ForEach(func(_, status gjson.Result) bool {
-		if status.Type != gjson.String {
-			invalidAllowedStatus = true
-			return false
-		}
-		if actualStatus == domain.StepRunStatus(status.Str) {
-			matched = true
-			return false
-		}
-		return true
-	})
-	if invalidAllowedStatus {
-		var c stepStatusInCondition
-		if err := json.Unmarshal(cond, &c); err != nil {
-			return false, fmt.Errorf("unmarshal step_status_in condition: %w", err)
-		}
-	}
-	return matched, nil
-}
-
-func evaluateStepStatusInConditionResult(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
+func evaluateStepStatusInCondition(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
 	stepRefValue := cond.Get("step_ref")
 	allowedStatuses := cond.Get("statuses")
 	invalidShape := stepRefValue.Exists() && stepRefValue.Type != gjson.String
 	invalidShape = invalidShape || (allowedStatuses.Exists() && !allowedStatuses.IsArray())
 	if invalidShape {
-		var c stepStatusInCondition
-		if err := json.Unmarshal([]byte(cond.Raw), &c); err != nil {
-			return false, fmt.Errorf("unmarshal step_status_in condition: %w", err)
+		if err := decodeCondition(cond, "step_status_in", &stepStatusInCondition{}); err != nil {
+			return false, err
 		}
 	}
 
 	stepRef := stepRefValue.Str
 	if stepRef == "" {
-		return false, fmt.Errorf("step_ref is required for step_status_in condition")
+		return false, errors.New("step_ref is required for step_status_in condition")
 	}
 	actualStatus, found := stepStatuses[stepRef]
 	if !found {
@@ -234,18 +207,17 @@ func evaluateStepStatusInConditionResult(cond gjson.Result, stepStatuses map[str
 		return true
 	})
 	if invalidAllowedStatus {
-		var c stepStatusInCondition
-		if err := json.Unmarshal([]byte(cond.Raw), &c); err != nil {
-			return false, fmt.Errorf("unmarshal step_status_in condition: %w", err)
+		if err := decodeCondition(cond, "step_status_in", &stepStatusInCondition{}); err != nil {
+			return false, err
 		}
 	}
 	return matched, nil
 }
 
-func evaluateNotCondition(cond json.RawMessage, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
-	nested := gjson.GetBytes(cond, "condition")
+func evaluateNotCondition(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
+	nested := cond.Get("condition")
 	if !nested.Exists() {
-		return false, fmt.Errorf("condition is required for not condition")
+		return false, errors.New("condition is required for not condition")
 	}
 	ok, err := evaluateConditionResult(nested, stepStatuses)
 	if err != nil {
@@ -254,7 +226,7 @@ func evaluateNotCondition(cond json.RawMessage, stepStatuses map[string]domain.S
 	return !ok, nil
 }
 
-func evaluateAllOfCondition(cond json.RawMessage, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
+func evaluateAllOfCondition(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
 	conditions, err := compositeConditions(cond, "all_of")
 	if err != nil {
 		return false, err
@@ -280,7 +252,7 @@ func evaluateAllOfCondition(cond json.RawMessage, stepStatuses map[string]domain
 	return allMet, nil
 }
 
-func evaluateAnyOfCondition(cond json.RawMessage, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
+func evaluateAnyOfCondition(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
 	conditions, err := compositeConditions(cond, "any_of")
 	if err != nil {
 		return false, err
@@ -306,113 +278,11 @@ func evaluateAnyOfCondition(cond json.RawMessage, stepStatuses map[string]domain
 	return anyMet, nil
 }
 
-func compositeConditions(cond json.RawMessage, condType string) (gjson.Result, error) {
-	conditions := gjson.GetBytes(cond, "conditions")
-	if conditions.Exists() && !conditions.IsArray() {
-		var c compositeCondition
-		if err := json.Unmarshal(cond, &c); err != nil {
-			return gjson.Result{}, fmt.Errorf("unmarshal %s condition: %w", condType, err)
-		}
-	}
-	return conditions, nil
-}
-
-func evaluateConditionResult(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
-	condType := cond.Get("type").String()
-	if condType == "" {
-		return false, fmt.Errorf("unknown condition type: %q", "")
-	}
-
-	switch condType {
-	case "step_status":
-		return evaluateStepStatusConditionResult(cond, stepStatuses)
-	case "step_status_in":
-		return evaluateStepStatusInConditionResult(cond, stepStatuses)
-	case "not":
-		return evaluateNotConditionResult(cond, stepStatuses)
-	case "all_of":
-		return evaluateAllOfConditionResult(cond, stepStatuses)
-	case "any_of":
-		return evaluateAnyOfConditionResult(cond, stepStatuses)
-	case "eq", "ne", "gt", "gte", "lt", "lte", "contains", "in", "regex":
-		return evaluateBinaryConditionResult(condType, cond, stepStatuses)
-	case "exists":
-		return evaluateExistsConditionResult(cond, stepStatuses)
-	default:
-		return false, fmt.Errorf("unknown condition type: %q", condType)
-	}
-}
-
-func evaluateNotConditionResult(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
-	nested := cond.Get("condition")
-	if !nested.Exists() {
-		return false, fmt.Errorf("condition is required for not condition")
-	}
-	ok, err := evaluateConditionResult(nested, stepStatuses)
-	if err != nil {
-		return false, err
-	}
-	return !ok, nil
-}
-
-func evaluateAllOfConditionResult(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
-	conditions, err := compositeConditionsResult(cond, "all_of")
-	if err != nil {
-		return false, err
-	}
-
-	var evalErr error
-	allMet := true
-	conditions.ForEach(func(_, subCondition gjson.Result) bool {
-		var ok bool
-		ok, evalErr = evaluateConditionResult(subCondition, stepStatuses)
-		if evalErr != nil {
-			return false
-		}
-		if !ok {
-			allMet = false
-			return false
-		}
-		return true
-	})
-	if evalErr != nil {
-		return false, evalErr
-	}
-	return allMet, nil
-}
-
-func evaluateAnyOfConditionResult(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
-	conditions, err := compositeConditionsResult(cond, "any_of")
-	if err != nil {
-		return false, err
-	}
-
-	var evalErr error
-	var anyMet bool
-	conditions.ForEach(func(_, subCondition gjson.Result) bool {
-		var ok bool
-		ok, evalErr = evaluateConditionResult(subCondition, stepStatuses)
-		if evalErr != nil {
-			return false
-		}
-		if ok {
-			anyMet = true
-			return false
-		}
-		return true
-	})
-	if evalErr != nil {
-		return false, evalErr
-	}
-	return anyMet, nil
-}
-
-func compositeConditionsResult(cond gjson.Result, condType string) (gjson.Result, error) {
+func compositeConditions(cond gjson.Result, condType string) (gjson.Result, error) {
 	conditions := cond.Get("conditions")
 	if conditions.Exists() && !conditions.IsArray() {
-		var c compositeCondition
-		if err := json.Unmarshal([]byte(cond.Raw), &c); err != nil {
-			return gjson.Result{}, fmt.Errorf("unmarshal %s condition: %w", condType, err)
+		if err := decodeCondition(cond, condType, &compositeCondition{}); err != nil {
+			return gjson.Result{}, err
 		}
 	}
 	return conditions, nil
@@ -420,7 +290,7 @@ func compositeConditionsResult(cond gjson.Result, condType string) (gjson.Result
 
 func evaluateBinaryCondition(
 	condType string,
-	cond json.RawMessage,
+	cond gjson.Result,
 	stepStatuses map[string]domain.StepRunStatus,
 ) (bool, error) {
 	if handled, ok, err := evaluateFastStringBinaryCondition(condType, cond, stepStatuses); ok || err != nil {
@@ -428,8 +298,8 @@ func evaluateBinaryCondition(
 	}
 
 	var c binaryCondition
-	if err := json.Unmarshal(cond, &c); err != nil {
-		return false, fmt.Errorf("unmarshal %s condition: %w", condType, err)
+	if err := decodeCondition(cond, condType, &c); err != nil {
+		return false, err
 	}
 	left := resolveOperand(c.Left, stepStatuses)
 	right := resolveOperand(c.Right, stepStatuses)
@@ -439,47 +309,13 @@ func evaluateBinaryCondition(
 		return fmt.Sprint(left) == fmt.Sprint(right), nil
 	case "ne":
 		return fmt.Sprint(left) != fmt.Sprint(right), nil
-	case "gt", "gte", "lt", "lte":
+	case "gt", conditionGTE, "lt", "lte":
 		return evaluateNumericCondition(condType, left, right)
-	case "contains":
+	case conditionContains:
 		return strings.Contains(fmt.Sprint(left), fmt.Sprint(right)), nil
 	case "in":
 		return evaluateInCondition(left, right)
-	case "regex":
-		return evaluateRegexCondition(fmt.Sprint(left), fmt.Sprint(right))
-	default:
-		return false, nil
-	}
-}
-
-func evaluateBinaryConditionResult(
-	condType string,
-	cond gjson.Result,
-	stepStatuses map[string]domain.StepRunStatus,
-) (bool, error) {
-	if handled, ok, err := evaluateFastStringBinaryConditionResult(condType, cond, stepStatuses); ok || err != nil {
-		return handled, err
-	}
-
-	var c binaryCondition
-	if err := json.Unmarshal([]byte(cond.Raw), &c); err != nil {
-		return false, fmt.Errorf("unmarshal %s condition: %w", condType, err)
-	}
-	left := resolveOperand(c.Left, stepStatuses)
-	right := resolveOperand(c.Right, stepStatuses)
-
-	switch condType {
-	case "eq":
-		return fmt.Sprint(left) == fmt.Sprint(right), nil
-	case "ne":
-		return fmt.Sprint(left) != fmt.Sprint(right), nil
-	case "gt", "gte", "lt", "lte":
-		return evaluateNumericCondition(condType, left, right)
-	case "contains":
-		return strings.Contains(fmt.Sprint(left), fmt.Sprint(right)), nil
-	case "in":
-		return evaluateInCondition(left, right)
-	case "regex":
+	case conditionRegex:
 		return evaluateRegexCondition(fmt.Sprint(left), fmt.Sprint(right))
 	default:
 		return false, nil
@@ -490,12 +326,12 @@ func evaluateNumericCondition(condType string, left, right any) (bool, error) {
 	lf, lok := asFloat(left)
 	rf, rok := asFloat(right)
 	if !lok || !rok {
-		return false, fmt.Errorf("numeric comparison requires numeric left/right")
+		return false, errors.New("numeric comparison requires numeric left/right")
 	}
 	switch condType {
 	case "gt":
 		return lf > rf, nil
-	case "gte":
+	case conditionGTE:
 		return lf >= rf, nil
 	case "lt":
 		return lf < rf, nil
@@ -507,7 +343,7 @@ func evaluateNumericCondition(condType string, left, right any) (bool, error) {
 func evaluateInCondition(left, right any) (bool, error) {
 	items, ok := right.([]any)
 	if !ok {
-		return false, fmt.Errorf("in requires right operand array")
+		return false, errors.New("in requires right operand array")
 	}
 	needle := fmt.Sprint(left)
 	for _, item := range items {
@@ -532,75 +368,24 @@ func evaluateRegexCondition(input, pattern string) (bool, error) {
 	return re.MatchString(input), nil
 }
 
-func evaluateExistsCondition(cond json.RawMessage, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
+func evaluateExistsCondition(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
 	var c unaryCondition
-	if err := json.Unmarshal(cond, &c); err != nil {
-		return false, fmt.Errorf("unmarshal exists condition: %w", err)
+	if err := decodeCondition(cond, "exists", &c); err != nil {
+		return false, err
 	}
 	v := resolveOperand(c.Operand, stepStatuses)
 	return fmt.Sprint(v) != "", nil
 }
 
-func evaluateExistsConditionResult(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
-	var c unaryCondition
-	if err := json.Unmarshal([]byte(cond.Raw), &c); err != nil {
-		return false, fmt.Errorf("unmarshal exists condition: %w", err)
-	}
-	v := resolveOperand(c.Operand, stepStatuses)
-	return fmt.Sprint(v) != "", nil
-}
-
+// evaluateFastStringBinaryCondition compares scalar operands without decoding the condition,
+// keeping a number as the document spells it. It reports false for what it cannot compare.
 func evaluateFastStringBinaryCondition(
-	condType string,
-	cond json.RawMessage,
-	stepStatuses map[string]domain.StepRunStatus,
-) (bool, bool, error) {
-	switch condType {
-	case "eq", "ne", "contains", "regex":
-	default:
-		return false, false, nil
-	}
-
-	left, ok := conditionOperandString(gjson.GetBytes(cond, "left"), stepStatuses)
-	if !ok {
-		return false, false, nil
-	}
-	right, ok := conditionOperandString(gjson.GetBytes(cond, "right"), stepStatuses)
-	if !ok {
-		return false, false, nil
-	}
-
-	switch condType {
-	case "eq":
-		return left == right, true, nil
-	case "ne":
-		return left != right, true, nil
-	case "contains":
-		return strings.Contains(left, right), true, nil
-	case "regex":
-		if len(right) > maxRegexPatternLen {
-			return false, true, fmt.Errorf("regex pattern exceeds maximum length of %d characters", maxRegexPatternLen)
-		}
-		if len(left) > maxRegexInputLen {
-			return false, true, fmt.Errorf("regex input exceeds maximum length of %d characters", maxRegexInputLen)
-		}
-		re, err := cachedConditionRegex(right)
-		if err != nil {
-			return false, true, fmt.Errorf("invalid regex: %w", err)
-		}
-		return re.MatchString(left), true, nil
-	default:
-		return false, false, nil
-	}
-}
-
-func evaluateFastStringBinaryConditionResult(
 	condType string,
 	cond gjson.Result,
 	stepStatuses map[string]domain.StepRunStatus,
-) (bool, bool, error) {
+) (matched, handled bool, evalErr error) {
 	switch condType {
-	case "eq", "ne", "contains", "regex":
+	case "eq", "ne", conditionContains, conditionRegex:
 	default:
 		return false, false, nil
 	}
@@ -619,22 +404,11 @@ func evaluateFastStringBinaryConditionResult(
 		return left == right, true, nil
 	case "ne":
 		return left != right, true, nil
-	case "contains":
+	case conditionContains:
 		return strings.Contains(left, right), true, nil
-	case "regex":
-		if len(right) > maxRegexPatternLen {
-			return false, true, fmt.Errorf("regex pattern exceeds maximum length of %d characters", maxRegexPatternLen)
-		}
-		if len(left) > maxRegexInputLen {
-			return false, true, fmt.Errorf("regex input exceeds maximum length of %d characters", maxRegexInputLen)
-		}
-		re, err := cachedConditionRegex(right)
-		if err != nil {
-			return false, true, fmt.Errorf("invalid regex: %w", err)
-		}
-		return re.MatchString(left), true, nil
 	default:
-		return false, false, nil
+		matched, err := evaluateRegexCondition(left, right)
+		return matched, true, err
 	}
 }
 
@@ -642,36 +416,34 @@ func conditionOperandString(result gjson.Result, stepStatuses map[string]domain.
 	if !result.Exists() {
 		return "", false
 	}
-	switch result.Type {
+	if result.Type != gjson.JSON {
+		return scalarOperandString(result)
+	}
+	if !result.IsObject() {
+		return "", false
+	}
+	if stepRef := result.Get("step_ref"); stepRef.Type == gjson.String {
+		// A step with no status compares as the empty string.
+		return string(stepStatuses[stepRef.Str]), true
+	}
+	if value := result.Get("value"); value.Exists() {
+		return scalarOperandString(value)
+	}
+	return "", false
+}
+
+// scalarOperandString spells a scalar the way the document does. It reports
+// false for an object or an array.
+func scalarOperandString(value gjson.Result) (string, bool) {
+	switch value.Type {
 	case gjson.Null:
 		return "", true
 	case gjson.String:
-		return result.Str, true
+		return value.Str, true
 	case gjson.Number, gjson.True, gjson.False:
-		return result.Raw, true
+		return value.Raw, true
 	case gjson.JSON:
-		if !result.IsObject() {
-			return "", false
-		}
-		if stepRef := result.Get("step_ref"); stepRef.Type == gjson.String {
-			status, found := stepStatuses[stepRef.Str]
-			if !found {
-				return "", true
-			}
-			return string(status), true
-		}
-		if value := result.Get("value"); value.Exists() {
-			switch value.Type {
-			case gjson.Null:
-				return "", true
-			case gjson.String:
-				return value.Str, true
-			case gjson.Number, gjson.True, gjson.False:
-				return value.Raw, true
-			case gjson.JSON:
-				return "", false
-			}
-		}
+		return "", false
 	}
 	return "", false
 }

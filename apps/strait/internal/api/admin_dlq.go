@@ -4,79 +4,52 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"time"
-
-	"strait/internal/domain"
-	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/access"
+	"strait/internal/domain"
+	"strait/internal/record"
+	"strait/internal/store"
 )
 
 // Admin DLQ endpoints expose audited, RBAC-gated replacements for the
 // manual SQL previously required to recover dead-lettered runs. All
-// mutations write an audit_events row with the actor, run id, action,
+// mutations write an audit entry with the actor, run id, action,
 // and before/after state. Listing and replay reuse the existing
-// ListDeadLetterRuns / ReplayDeadLetterRun helpers; unmask and purge
+// ListDeadLetterRuns and ReplayDeadLetter helpers; unmask and purge
 // use the new helpers in internal/store/dlq.go.
 
-// requireAdminScope enforces that the caller's API-key/user scopes
-// include the requested DLQ scope. Internal-secret callers — and only
-// internal-secret callers — bypass the check (fully trusted); those
-// requests are marked by a nil scopes slice on the context. An
-// explicitly empty slice (len == 0, non-nil) represents an API key that
-// was provisioned with no scopes and MUST NOT bypass: the wildcard
-// compatibility in domain.HasScope is not appropriate for admin
-// endpoints, so we reject such callers with 403.
+// requireAdminScope enforces that a key, person, or mapped machine holds the
+// admin scope. Roles are read past the permission cache.
 func (s *Server) requireAdminScope(ctx context.Context, scope string) error {
-	if isInternalCaller(ctx) {
-		return nil
+	actor := accessActor(ctx)
+	if actor.Kind == access.KindSSEToken {
+		return huma.Error403Forbidden("unknown actor type")
 	}
-
-	projectID := projectIDFromContext(ctx)
-	if projectID == "" {
+	if actor.Kind != access.KindInternal && actor.ProjectID == "" {
 		return huma.Error403Forbidden("admin scope requires project context")
 	}
-
-	actorType := actorTypeFromContext(ctx)
-	callerScopes := scopesFromContext(ctx)
-	switch actorType {
-	case "api_key":
-		if !domain.HasScopeStrict(callerScopes, scope) {
-			return huma.Error403Forbidden("missing required scope: " + scope)
-		}
+	err := s.authorizeContext(ctx, requestPermissions{s: s, fresh: true}, scope, access.Resource{})
+	switch {
+	case err == nil:
 		return nil
-	case "user":
-		actorID := actorFromContext(ctx)
-		if actorID == "" {
-			return huma.Error403Forbidden("admin scope requires actor context")
-		}
-		if ctx.Value(ctxOIDCScopeClaimPresentKey) == true && len(callerScopes) == 0 {
-			return huma.Error403Forbidden("missing required scope: " + scope)
-		}
-		if len(callerScopes) > 0 && !domain.HasScopeStrict(callerScopes, scope) {
-			return huma.Error403Forbidden("missing required scope: " + scope)
-		}
-		perms, err := s.store.GetUserPermissions(ctx, projectID, actorID)
-		if err != nil {
-			return huma.Error500InternalServerError("failed to load permissions")
-		}
-		if !domain.HasScopeStrict(perms, scope) {
-			return huma.Error403Forbidden("missing required scope: " + scope)
-		}
-		return nil
+	case errors.Is(err, access.ErrUnavailable):
+		return internalError("failed to load permissions", err)
 	default:
-		return huma.Error403Forbidden("unknown actor type")
+		return huma.Error403Forbidden("missing required scope: " + scope)
 	}
 }
 
 func newDLQAuditEvent(ctx context.Context, projectID, action, runID string, before, after any) (*domain.AuditEvent, error) {
 	details := map[string]any{
-		"run_id": runID,
-		"before": before,
-		"after":  after,
+		fieldRunID:  runID,
+		fieldBefore: before,
+		fieldAfter:  after,
 	}
 	raw, err := json.Marshal(details)
 	if err != nil {
@@ -85,8 +58,9 @@ func newDLQAuditEvent(ctx context.Context, projectID, action, runID string, befo
 	actorID := actorFromContext(ctx)
 	actorType, _ := ctx.Value(ctxActorTypeKey).(string)
 	if actorType == "" {
-		actorType = "api_key"
+		actorType = fieldAPIKey
 	}
+	markRequestAudited(ctx)
 	return &domain.AuditEvent{
 		ProjectID:    projectID,
 		ActorID:      actorID,
@@ -110,7 +84,7 @@ type ListAdminDLQInput struct {
 
 // ListAdminDLQOutput is the typed output for the admin DLQ listing endpoint.
 type ListAdminDLQOutput struct {
-	Body PaginatedResponse
+	Body RunListResponse
 }
 
 func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInput) (*ListAdminDLQOutput, error) {
@@ -128,88 +102,45 @@ func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInpu
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	// Parse the optional masked filter. Accept "true"/"false" explicitly;
-	// empty string means "no filter". Reject everything else so callers
-	// don't silently get unfiltered results from a typo.
-	var maskedFilter *bool
-	switch input.Masked {
-	case "true":
-		v := true
-		maskedFilter = &v
-	case "false":
-		v := false
-		maskedFilter = &v
-	case "":
-		// no filter
-	default:
-		return nil, huma.Error400BadRequest("masked must be 'true', 'false', or omitted")
+	maskedFilter, err := parseMaskedFilter(input.Masked)
+	if err != nil {
+		return nil, err
 	}
-
 	var jobFilter *string
 	if input.JobID != "" {
-		job := input.JobID
-		jobFilter = &job
+		jobFilter = new(input.JobID)
+	}
+
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
 	}
 
 	var runs []domain.JobRun
-	if environmentIDFromContext(ctx) != "" {
-		runs, err = s.listAdminDeadLetterRunsForEnvironment(ctx, projectID, jobFilter, maskedFilter, limit+1, cursor)
-	} else if jobFilter != nil || maskedFilter != nil {
-		runs, err = s.store.ListDeadLetterRunsFiltered(ctx, projectID, jobFilter, maskedFilter, limit+1, cursor)
+	if jobFilter != nil || maskedFilter != nil {
+		runs, err = s.deadLetterStore().ListDeadLetterRunsFilteredScoped(ctx, scope, jobFilter, maskedFilter, limit+1, cursor)
 	} else {
-		runs, err = s.store.ListDeadLetterRuns(ctx, projectID, limit+1, cursor)
+		runs, err = s.deadLetterStore().ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list dead letter runs")
+		return nil, internalError("failed to list dead letter runs", err)
 	}
 
-	return &ListAdminDLQOutput{Body: paginatedResult(runs, limit, func(run domain.JobRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
-	})}, nil
+	return &ListAdminDLQOutput{Body: runListPage(runs, limit)}, nil
 }
 
-func (s *Server) listAdminDeadLetterRunsForEnvironment(ctx context.Context, projectID string, jobFilter *string, maskedFilter *bool, limit int, cursor *time.Time) ([]domain.JobRun, error) {
-	jobEnvCache := make(map[string]bool)
-	filtered := make([]domain.JobRun, 0, limit)
-	pageCursor := cursor
-	fetchLimit := max(limit, 25)
-
-	for {
-		var (
-			page []domain.JobRun
-			err  error
-		)
-		if jobFilter != nil || maskedFilter != nil {
-			page, err = s.store.ListDeadLetterRunsFiltered(ctx, projectID, jobFilter, maskedFilter, fetchLimit, pageCursor)
-		} else {
-			page, err = s.store.ListDeadLetterRuns(ctx, projectID, fetchLimit, pageCursor)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if len(page) == 0 {
-			return filtered, nil
-		}
-
-		for _, run := range page {
-			allowed, err := s.runMatchesEnvironment(ctx, run, jobEnvCache)
-			if err != nil {
-				return nil, err
-			}
-			if !allowed {
-				continue
-			}
-			filtered = append(filtered, run)
-			if len(filtered) >= limit {
-				return filtered, nil
-			}
-		}
-
-		if len(page) < fetchLimit {
-			return filtered, nil
-		}
-		lastCreatedAt := page[len(page)-1].CreatedAt
-		pageCursor = &lastCreatedAt
+// parseMaskedFilter reads the optional masked filter, nil for none. Anything
+// else is refused, so a typo never reads as no filter.
+func parseMaskedFilter(masked string) (*bool, error) {
+	switch masked {
+	case "true":
+		return new(true), nil
+	case "false":
+		return new(false), nil
+	case "":
+		return nil, nil //nolint:nilnil // No filter was asked for.
+	default:
+		return nil, huma.Error400BadRequest("masked must be 'true', 'false', or omitted")
 	}
 }
 
@@ -225,6 +156,7 @@ type AdminReplayDLQOutput struct {
 	Body *domain.JobRun
 }
 
+//nolint:maintidx // Dead letter replay is a durability path; its checks and writes stay in one place.
 func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInput) (*AdminReplayDLQOutput, error) {
 	ctx, span := otel.Tracer("api").Start(ctx, "api.AdminDLQReplay")
 	defer span.End()
@@ -238,19 +170,25 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 	if err := s.requireAdminScope(ctx, domain.ScopeDLQReplay); err != nil {
 		return nil, err
 	}
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
+	original, err := s.ownedRun(ctx, input.RunID)
+	if err != nil {
+		return nil, err
+	}
+	span.SetAttributes(attribute.String("project.id", original.ProjectID))
+	if !original.Status.IsDeadLetter() {
+		return nil, invalidRunState(original.Status, runOperationReplay) //nolint:nilaway // the store answers a missing run with an error, never nil without one
+	}
+	run, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/admin/dlq/{runID}/replay"})
+	if err != nil {
 		return nil, err
 	}
 
-	// Single-transaction replay: CAS the row back to queued, stamp
-	// replayed_run_id, and write the audit event in one round-trip tx.
-	// The project id on the audit row is derived from the CAS result, so
-	// we pre-build the audit envelope with the actor/action and let the
-	// store fill in details + project id after the update returns.
 	actorType, _ := ctx.Value(ctxActorTypeKey).(string)
 	if actorType == "" {
-		actorType = "api_key"
+		actorType = fieldAPIKey
 	}
+	markRequestAudited(ctx)
+	// The audit row commits with the replay, or neither does.
 	audit := &domain.AuditEvent{
 		ActorID:      actorID,
 		ActorType:    actorType,
@@ -258,37 +196,22 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 		ResourceType: "job_run",
 		ResourceID:   input.RunID,
 	}
-
-	run, err := s.store.ReplayDeadLetterRunWithAudit(ctx, input.RunID, audit)
-	if err != nil {
-		switch {
-		case errors.Is(err, store.ErrRunNotFound):
-			return nil, huma.Error404NotFound("run not found")
-		case errors.Is(err, store.ErrRunConflict):
-			return nil, huma.Error409Conflict("run is not in dead_letter status")
-		default:
+	if err := s.replayDeadLetter(ctx, original, run, audit); err != nil {
+		if !errors.Is(err, store.ErrRunConflict) {
 			slog.Error("dlq replay failed",
 				"action", "dlq.replay",
-				"run_id", input.RunID,
+				fieldRunID, input.RunID,
 				"actor_id", actorID,
 				"err", err,
 			)
-			return nil, huma.Error500InternalServerError("failed to replay dead letter run")
 		}
-	}
-	span.SetAttributes(attribute.String("project.id", run.ProjectID))
-
-	if err := s.enqueueExistingRunIfSupported(ctx, run); err != nil {
-		if apiErr := enqueueAPIError(err); apiErr != nil {
-			return nil, apiErr
-		}
-		return nil, huma.Error500InternalServerError("failed to enqueue replayed run")
+		return nil, replayError(err)
 	}
 
 	slog.Info("dlq replay",
 		"action", "dlq.replay",
-		"run_id", input.RunID,
-		"project_id", run.ProjectID,
+		fieldRunID, input.RunID,
+		fieldProjectID, run.ProjectID,
 		"actor_id", actorID,
 	)
 
@@ -306,133 +229,105 @@ type AdminDLQAckOutput struct {
 }
 
 func (s *Server) handleAdminUnmaskDLQ(ctx context.Context, input *AdminDLQRunInput) (*AdminDLQAckOutput, error) {
-	ctx, span := otel.Tracer("api").Start(ctx, "api.AdminDLQUnmask")
-	defer span.End()
-
-	actorID := actorFromContext(ctx)
-	span.SetAttributes(
-		attribute.String("run.id", input.RunID),
-		attribute.String("actor.id", actorID),
-	)
-
-	if err := s.requireAdminScope(ctx, domain.ScopeDLQReplay); err != nil {
-		return nil, err
-	}
-
-	original, err := s.getRunForAccess(ctx, input.RunID)
-	if err != nil {
-		return nil, err
-	}
-	span.SetAttributes(attribute.String("project.id", original.ProjectID))
-
-	audit, err := newDLQAuditEvent(ctx, original.ProjectID, "dlq.unmask", input.RunID,
-		map[string]any{"masked": true},
-		map[string]any{"masked": false},
-	)
-	if err != nil {
-		slog.Error("dlq audit marshal failed", "action", "dlq.unmask", "run_id", input.RunID, "project_id", original.ProjectID, "actor_id", actorID, "err", err)
-		return nil, huma.Error500InternalServerError("failed to audit dlq unmask")
-	}
-
-	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.UnmaskDLQRun(ctx, input.RunID); err != nil {
-			return err
-		}
-		return txStore.CreateAuditEvent(ctx, audit)
-	}); err != nil {
-		switch {
-		case errors.Is(err, store.ErrRunNotFound):
-			return nil, huma.Error404NotFound("run not found")
-		case errors.Is(err, store.ErrRunConflict):
-			return nil, huma.Error409Conflict("run is not in dead_letter status")
-		default:
-			slog.Error("dlq unmask failed",
-				"action", "dlq.unmask",
-				"run_id", input.RunID,
-				"project_id", original.ProjectID,
-				"actor_id", actorID,
-				"err", err,
-			)
-			return nil, huma.Error500InternalServerError("failed to unmask dlq run")
-		}
-	}
-
-	slog.Info("dlq unmask",
-		"action", "dlq.unmask",
-		"run_id", input.RunID,
-		"project_id", original.ProjectID,
-		"actor_id", actorID,
-	)
-
-	out := &AdminDLQAckOutput{}
-	out.Body.RunID = input.RunID
-	out.Body.OK = true
-	return out, nil
+	return s.changeDLQRun(ctx, input.RunID, dlqChange{
+		scope: domain.ScopeDLQReplay,
+		span:  "api.AdminDLQUnmask",
+		name:  "unmask",
+		apply: DeadLetterStore.UnmaskDLQRun,
+		snapshots: func(*domain.JobRun) (map[string]any, map[string]any) {
+			return map[string]any{"masked": true}, map[string]any{"masked": false}
+		},
+	})
 }
 
 // POST /v1/admin/dlq/{run_id}/purge.
 
 func (s *Server) handleAdminPurgeDLQ(ctx context.Context, input *AdminDLQRunInput) (*AdminDLQAckOutput, error) {
-	ctx, span := otel.Tracer("api").Start(ctx, "api.AdminDLQPurge")
+	return s.changeDLQRun(ctx, input.RunID, dlqChange{
+		scope: domain.ScopeDLQPurge,
+		span:  "api.AdminDLQPurge",
+		name:  "purge",
+		apply: DeadLetterStore.PurgeDLQRun,
+		snapshots: func(original *domain.JobRun) (map[string]any, map[string]any) {
+			return map[string]any{fieldStatus: string(original.Status), fieldJobID: original.JobID}, map[string]any{fieldDeleted: true}
+		},
+	})
+}
+
+// dlqChange is an unmask or a purge of a dead letter: the permission it needs,
+// its names, the store write and what the audit entry shows before and after.
+type dlqChange struct {
+	scope     string
+	span      string
+	name      string
+	apply     func(DeadLetterStore, context.Context, store.TenantScope, string) error
+	snapshots func(original *domain.JobRun) (before, after map[string]any)
+}
+
+// changeDLQRun applies a change to a dead letter. The audit row commits with the
+// change, or neither does.
+func (s *Server) changeDLQRun(ctx context.Context, runID string, change dlqChange) (*AdminDLQAckOutput, error) {
+	ctx, span := otel.Tracer("api").Start(ctx, change.span)
 	defer span.End()
 
 	actorID := actorFromContext(ctx)
 	span.SetAttributes(
-		attribute.String("run.id", input.RunID),
+		attribute.String("run.id", runID),
 		attribute.String("actor.id", actorID),
 	)
 
-	if err := s.requireAdminScope(ctx, domain.ScopeDLQPurge); err != nil {
+	if err := s.requireAdminScope(ctx, change.scope); err != nil {
 		return nil, err
 	}
 
-	original, err := s.getRunForAccess(ctx, input.RunID)
+	original, err := s.ownedRun(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
 	span.SetAttributes(attribute.String("project.id", original.ProjectID))
 
-	audit, err := newDLQAuditEvent(ctx, original.ProjectID, "dlq.purge", input.RunID,
-		map[string]any{"status": original.Status, "job_id": original.JobID},
-		map[string]any{"deleted": true},
-	)
+	action := "dlq." + change.name
+	before, afterwards := change.snapshots(original)
+	audit, err := newDLQAuditEvent(ctx, original.ProjectID, action, runID, before, afterwards)
 	if err != nil {
-		slog.Error("dlq audit marshal failed", "action", "dlq.purge", "run_id", input.RunID, "project_id", original.ProjectID, "actor_id", actorID, "err", err)
-		return nil, huma.Error500InternalServerError("failed to audit dlq purge")
+		return nil, internalError("failed to audit dlq "+change.name, fmt.Errorf("run %s of project %s, actor %q: %w", runID, original.ProjectID, actorID, err))
 	}
 
-	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.PurgeDLQRun(ctx, input.RunID); err != nil {
-			return err
-		}
-		return txStore.CreateAuditEvent(ctx, audit)
-	}); err != nil {
-		switch {
-		case errors.Is(err, store.ErrRunNotFound):
-			return nil, huma.Error404NotFound("run not found")
-		case errors.Is(err, store.ErrRunConflict):
-			return nil, huma.Error409Conflict("run is not in dead_letter status")
-		default:
-			slog.Error("dlq purge failed",
-				"action", "dlq.purge",
-				"run_id", input.RunID,
-				"project_id", original.ProjectID,
-				"actor_id", actorID,
-				"err", err,
-			)
-			return nil, huma.Error500InternalServerError("failed to purge dlq run")
-		}
+	if err := s.commitDLQChange(ctx, change, runID, original.ProjectID, audit); err != nil {
+		return nil, err
 	}
 
-	slog.Info("dlq purge",
-		"action", "dlq.purge",
-		"run_id", input.RunID,
-		"project_id", original.ProjectID,
+	slog.Info("dlq "+change.name,
+		"action", action,
+		fieldRunID, runID,
+		fieldProjectID, original.ProjectID,
 		"actor_id", actorID,
 	)
-
 	out := &AdminDLQAckOutput{}
-	out.Body.RunID = input.RunID
+	out.Body.RunID = runID
 	out.Body.OK = true
 	return out, nil
+}
+
+func (s *Server) commitDLQChange(ctx context.Context, change dlqChange, runID, projectID string, audit *domain.AuditEvent) error {
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	err = s.runInTx(ctx, func(txStore APIStore) error {
+		if err := change.apply(txStore, ctx, scope, runID); err != nil {
+			return err
+		}
+		return record.Append(ctx, txStore, audit)
+	})
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, store.ErrRunNotFound):
+		return huma.Error404NotFound("run not found")
+	case errors.Is(err, store.ErrRunConflict):
+		return huma.Error409Conflict("run is not in dead_letter status")
+	default:
+		return internalError("failed to "+change.name+" dlq run", fmt.Errorf("run %s of project %s, actor %q: %w", runID, projectID, actorFromContext(ctx), err))
+	}
 }

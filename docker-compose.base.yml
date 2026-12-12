@@ -1,14 +1,13 @@
 # Shared Strait runtime definition for local development and self-hosting.
-# Override files select build vs published images, host ports, and dashboard services.
+# Override files select the images, host ports, and dashboard services.
 
 name: strait
 
+# DATABASE_URL here is the database owner, which migrations need. The self-host
+# override gives the running server and the dashboard roles of their own.
 x-strait-env: &strait-env
-  DATABASE_URL: postgres://strait:strait@postgres:5432/strait?sslmode=disable
+  DATABASE_URL: postgres://strait:${POSTGRES_PASSWORD:-strait}@postgres:5432/strait?sslmode=disable
   REDIS_URL: redis://redis:6379
-  SEQUIN_BASE_URL: http://sequin:7376
-  SEQUIN_CONSUMER_NAME: strait-cdc
-  SEQUIN_API_TOKEN: ${SEQUIN_API_TOKEN:-local-dev-sequin-api-token-change-me}
   INTERNAL_SECRET: ${INTERNAL_SECRET:-local-dev-internal-secret-change-me}
   JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-local-dev-jwt-signing-key-change-me-32chars}
   ENCRYPTION_KEY: ${ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef}
@@ -34,24 +33,18 @@ services:
   postgres:
     profiles: ["core"]
     container_name: strait-postgres
-    image: postgres:18-alpine
+    image: postgres:19.0
     restart: unless-stopped
     shm_size: 256mb
     environment:
       POSTGRES_USER: strait
-      POSTGRES_PASSWORD: strait
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-strait}
       POSTGRES_DB: strait
     volumes:
       - pgdata:/var/lib/postgresql
-      - ./packages/configs/postgres-init.sql:/docker-entrypoint-initdb.d/01-sequin.sql:ro
+      - ./packages/configs/postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
     command:
       - postgres
-      - -c
-      - wal_level=logical
-      - -c
-      - max_replication_slots=10
-      - -c
-      - max_wal_senders=10
       - -c
       - max_connections=100
       - -c
@@ -62,8 +55,20 @@ services:
       - work_mem=8MB
       - -c
       - maintenance_work_mem=128MB
+      # WAL settings: apps/strait/internal/pgtuning is the table these come from, and the
+      # deployment guide gives the measurements.
       - -c
-      - checkpoint_timeout=10min
+      - wal_level=replica
+      - -c
+      - wal_compression=lz4
+      - -c
+      - checkpoint_timeout=15min
+      - -c
+      - max_wal_size=4GB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
       - -c
       - idle_in_transaction_session_timeout=30s
     healthcheck:
@@ -83,7 +88,7 @@ services:
   redis:
     profiles: ["core"]
     container_name: strait-redis
-    image: redis:8-alpine
+    image: redis:8.12.2-alpine
     restart: unless-stopped
     command:
       - redis-server
@@ -115,7 +120,6 @@ services:
   strait-migrate:
     profiles: ["core"]
     container_name: strait-migrate
-    image: ${STRAIT_IMAGE:-ghcr.io/strait-dev/strait:0.1.6}
     restart: "no"
     command: ["migrate", "up"]
     environment:
@@ -126,68 +130,9 @@ services:
       redis:
         condition: service_healthy
 
-  postgres-cdc-init:
-    profiles: ["core"]
-    container_name: strait-postgres-cdc-init
-    image: postgres:18-alpine
-    restart: "no"
-    command:
-      - sh
-      - -c
-      - psql "$$DATABASE_URL" -v ON_ERROR_STOP=1 -f /config/postgres-init.sql
-    environment:
-      DATABASE_URL: postgres://strait:strait@postgres:5432/strait?sslmode=disable
-    volumes:
-      - ./packages/configs/postgres-init.sql:/config/postgres-init.sql:ro
-    depends_on:
-      postgres:
-        condition: service_healthy
-      strait-migrate:
-        condition: service_completed_successfully
-
-  sequin:
-    profiles: ["core"]
-    container_name: strait-sequin
-    image: sequin/sequin:v0.14.6
-    restart: unless-stopped
-    environment:
-      PG_HOSTNAME: postgres
-      PG_PORT: "5432"
-      PG_USERNAME: strait
-      PG_PASSWORD: strait
-      PG_DATABASE: strait
-      REDIS_URL: redis://redis:6379
-      SEQUIN_API_TOKEN: ${SEQUIN_API_TOKEN:-local-dev-sequin-api-token-change-me}
-      SECRET_KEY_BASE: ${SEQUIN_SECRET_KEY_BASE:-tONJRnB3NMPNPSbvLsKzE/r6lklVO+04MfFNWPBzBtBt2G5H0rrn8bwdHcRXiSQ3}
-      VAULT_KEY: ${SEQUIN_VAULT_KEY:-Gw1VfMPCshBaUeXrOvIPFTVtW/d5xlv93F7BPfVo7Ys=}
-      CONFIG_FILE_PATH: /etc/sequin/config.yml
-    volumes:
-      - ./packages/configs/sequin.yml:/etc/sequin/config.yml:ro
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      postgres-cdc-init:
-        condition: service_completed_successfully
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:7376/health || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 60s
-    deploy:
-      resources:
-        reservations:
-          memory: 256M
-        limits:
-          memory: 768M
-          cpus: "1.0"
-
   strait:
     profiles: ["core"]
     container_name: strait
-    image: ${STRAIT_IMAGE:-ghcr.io/strait-dev/strait:0.1.6}
     restart: unless-stopped
     command: ["serve", "--mode", "${MODE:-all}"]
     environment:
@@ -196,8 +141,6 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_healthy
-      sequin:
         condition: service_healthy
       strait-migrate:
         condition: service_completed_successfully
@@ -218,7 +161,7 @@ services:
   prometheus:
     profiles: ["observability"]
     container_name: strait-prometheus
-    image: prom/prometheus:v3.5.0
+    image: prom/prometheus:v3.17.0
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
     command:

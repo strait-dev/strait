@@ -1,7 +1,9 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,7 +29,7 @@ func TestStatusReadModel_GetRunTerminalCacheUsesRedisBeforeStore(t *testing.T) {
 		Clone:     cloneJobRunForStatusCache,
 		Sanitize:  cloneJobRunForStatusCache,
 	})
-	if ok, err := model.CompareAndSet(context.Background(), "run-1", &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Status: domain.StatusCompleted}, 3); err != nil || !ok {
+	if ok, err := model.CompareAndSet(context.Background(), "run-1", &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Status: domain.RunStateCompleted}, 3); err != nil || !ok {
 		require.Failf(t, "test failure",
 
 			"CompareAndSet() = %v, %v; want true, nil", ok, err)
@@ -45,7 +47,7 @@ func TestStatusReadModel_GetRunTerminalCacheUsesRedisBeforeStore(t *testing.T) {
 
 	got, err := srv.getRunWithStatusReadModel(context.Background(), "run-1")
 	require.NoError(t, err)
-	require.Equal(t, domain.StatusCompleted, got.Status)
+	require.Equal(t, domain.RunStateCompleted, got.Status)
 	require.EqualValues(t, 0, storeCalls.Load())
 }
 
@@ -65,7 +67,7 @@ func TestStatusReadModel_GetRunRefreshesNonTerminalCacheFromStore(t *testing.T) 
 	ok, err := model.CompareAndSet(context.Background(), "run-1", &domain.JobRun{
 		ID:           "run-1",
 		ProjectID:    "proj-1",
-		Status:       domain.StatusQueued,
+		Status:       domain.RunStateQueued,
 		CacheVersion: 2,
 	}, 2)
 	require.NoError(t, err)
@@ -80,7 +82,7 @@ func TestStatusReadModel_GetRunRefreshesNonTerminalCacheFromStore(t *testing.T) 
 				return &domain.JobRun{
 					ID:           id,
 					ProjectID:    "proj-1",
-					Status:       domain.StatusDeadLetter,
+					Status:       domain.RunStateDeadLetter,
 					CacheVersion: 3,
 				}, 3, nil
 			},
@@ -90,13 +92,13 @@ func TestStatusReadModel_GetRunRefreshesNonTerminalCacheFromStore(t *testing.T) 
 
 	got, err := srv.getRunWithStatusReadModel(context.Background(), "run-1")
 	require.NoError(t, err)
-	require.Equal(t, domain.StatusDeadLetter, got.Status)
+	require.Equal(t, domain.RunStateDeadLetter, got.Status)
 	require.EqualValues(t, 1, storeCalls.Load())
 
 	cached, err := model.Get(context.Background(), "run-1")
 	require.NoError(t, err)
 	require.EqualValues(t, 3, cached.Version)
-	require.Equal(t, domain.StatusDeadLetter, cached.Value.Status)
+	require.Equal(t, domain.RunStateDeadLetter, cached.Value.Status)
 }
 
 func TestStatusReadModel_GetRunColdFallbackFillsRedis(t *testing.T) {
@@ -117,7 +119,7 @@ func TestStatusReadModel_GetRunColdFallbackFillsRedis(t *testing.T) {
 		store: &APIStoreMock{
 			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 				storeCalls.Add(1)
-				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusCompleted}, nil
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateCompleted}, nil
 			},
 		},
 		runStatusReadModel: model,
@@ -126,7 +128,7 @@ func TestStatusReadModel_GetRunColdFallbackFillsRedis(t *testing.T) {
 	for range 2 {
 		got, err := srv.getRunWithStatusReadModel(context.Background(), "run-1")
 		require.NoError(t, err)
-		require.Equal(t, domain.StatusCompleted, got.Status)
+		require.Equal(t, domain.RunStateCompleted, got.Status)
 	}
 	require.EqualValues(t, 1, storeCalls.Load())
 }
@@ -150,7 +152,7 @@ func TestStatusReadModel_GetRunColdFallbackUsesStoreCacheVersion(t *testing.T) {
 			APIStoreMock: &APIStoreMock{},
 			getRunWithVersion: func(_ context.Context, id string) (*domain.JobRun, int64, error) {
 				storeCalls.Add(1)
-				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusExecuting, CacheVersion: 9}, 9, nil
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning, CacheVersion: 9}, 9, nil
 			},
 		},
 		runStatusReadModel: model,
@@ -158,16 +160,16 @@ func TestStatusReadModel_GetRunColdFallbackUsesStoreCacheVersion(t *testing.T) {
 
 	got, err := srv.getRunWithStatusReadModel(context.Background(), "run-1")
 	require.NoError(t, err)
-	require.Equal(t, domain.StatusExecuting, got.Status)
+	require.Equal(t, domain.RunStateRunning, got.Status)
 
-	ok, err := model.CompareAndSet(context.Background(), "run-1", &domain.JobRun{ID: "run-1", Status: domain.StatusQueued}, 7)
+	ok, err := model.CompareAndSet(context.Background(), "run-1", &domain.JobRun{ID: "run-1", Status: domain.RunStateQueued}, 7)
 	require.NoError(t, err)
 	require.False(t, ok)
 
 	cached, err := model.Get(context.Background(), "run-1")
 	require.NoError(t, err)
 	require.EqualValues(t, 9, cached.Version)
-	require.Equal(t, domain.StatusExecuting, cached.Value.Status)
+	require.Equal(t, domain.RunStateRunning, cached.Value.Status)
 	require.EqualValues(t, 1, storeCalls.Load())
 }
 
@@ -263,6 +265,7 @@ func TestStatusReadModel_GetWorkflowRunRefreshesNonTerminalCacheFromStore(t *tes
 
 type versionedStatusStore struct {
 	*APIStoreMock
+
 	getRunWithVersion         func(context.Context, string) (*domain.JobRun, int64, error)
 	getWorkflowRunWithVersion func(context.Context, string) (*domain.WorkflowRun, int64, error)
 }
@@ -273,4 +276,39 @@ func (s *versionedStatusStore) GetRunWithCacheVersion(ctx context.Context, id st
 
 func (s *versionedStatusStore) GetWorkflowRunWithCacheVersion(ctx context.Context, id string) (*domain.WorkflowRun, int64, error) {
 	return s.getWorkflowRunWithVersion(ctx, id)
+}
+
+// A run that is still live is worth more stale than not at all: when the
+// database cannot be read, the cached one is served.
+func TestREST391_ALiveCachedRunIsServedWhenTheDatabaseCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	models := newStatusReadModels(rdb, time.Minute)
+	_, err := models.run.CompareAndSet(context.Background(), "run-1", &domain.JobRun{ID: "run-1", Status: domain.RunStateRunning}, 3)
+	require.NoError(t, err)
+	_, err = models.workflowRun.CompareAndSet(context.Background(), "wfr-1", &domain.WorkflowRun{ID: "wfr-1", Status: domain.WfStatusRunning}, 3)
+	require.NoError(t, err)
+
+	down := errors.New("database is down")
+	srv := &Server{
+		store: &APIStoreMock{
+			GetRunFunc:         func(context.Context, string) (*domain.JobRun, error) { return nil, down },
+			GetWorkflowRunFunc: func(context.Context, string) (*domain.WorkflowRun, error) { return nil, down },
+		},
+		runStatusReadModel:         models.run,
+		workflowRunStatusReadModel: models.workflowRun,
+	}
+
+	run, err := srv.getRunWithStatusReadModel(context.Background(), "run-1")
+	require.NoError(t, err)
+	require.Equal(t, domain.RunStateRunning, run.Status)
+	workflowRun, err := srv.getWorkflowRunWithStatusReadModel(context.Background(), "wfr-1")
+	require.NoError(t, err)
+	require.Equal(t, domain.WfStatusRunning, workflowRun.Status)
+
+	_, err = srv.getRunWithStatusReadModel(context.Background(), "run-cold")
+	require.ErrorIs(t, err, down)
 }

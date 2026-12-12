@@ -1,125 +1,113 @@
+import type { Page } from "@playwright/test";
 import { ApiHelper, expect, test } from "../../fixtures";
+import { checkUntilChecked, clickUntilVisible } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Webhooks", () => {
-  let data: TestDataFactory;
+  const api = new ApiHelper();
+  const data = new TestDataFactory(api);
+  let webhookId: string;
+  let endpointName: string;
 
   test.beforeAll(async () => {
-    data = new TestDataFactory(new ApiHelper());
-    await data.webhook("webhooks-list");
+    endpointName = data.name("webhooks-list");
+    const webhook = await data.webhook(endpointName);
+    webhookId = webhook.id;
   });
 
   test.afterAll(async () => {
-    await data?.cleanup.run();
+    await data.cleanup.run();
   });
 
   test.beforeEach(async ({ page }) => {
-    await page.goto("/app/webhooks");
+    await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("main").getByRole("table")).toBeVisible();
   });
 
-  test("webhooks page loads", async ({ page }) => {
+  const webhookRow = (page: Page) =>
+    page.getByRole("main").getByRole("row", { name: new RegExp(endpointName) });
+
+  test("lists the seeded webhook with its event type", async ({ page }) => {
     await expect(page).toHaveURL(/\/app\/webhooks/);
-  });
-
-  test("page renders content", async ({ page }) => {
-    const content = page
-      .locator("table")
-      .or(page.getByText(/no project|no webhooks|went wrong/i));
-    await expect(content.first()).toBeVisible({ timeout: 10_000 });
-  });
-
-  test("search input exists when project is active", async ({ page }) => {
-    const searchInput = page.getByPlaceholder("Search webhooks...");
-    if (await searchInput.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(searchInput).toBeVisible();
-    }
-  });
-
-  test("status filter exists when project is active", async ({ page }) => {
-    const btn = page.getByRole("button", { name: "Status" });
-    if (await btn.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(btn).toBeVisible();
-    }
-  });
-
-  test("table or empty state renders", async ({ page }) => {
-    const table = page.locator("table");
-    const emptyState = page.getByText(/no project|no webhooks|went wrong/i);
-    await expect(table.or(emptyState).first()).toBeVisible({ timeout: 10_000 });
-  });
-
-  test("delete button in floating bar when selected", async ({ page }) => {
-    const checkbox = page.getByRole("checkbox", { name: "Select row" }).first();
-    if (await checkbox.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(checkbox).toBeVisible();
-    }
-  });
-
-  test("search filters webhooks when available", async ({ page }) => {
-    const searchInput = page.getByPlaceholder("Search webhooks...");
-    if (await searchInput.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await searchInput.fill("nonexistent-webhook");
-      await page.waitForTimeout(500);
-      await expect(page.locator("main")).toBeVisible();
-    }
+    await expect(webhookRow(page)).toBeVisible();
+    await expect(webhookRow(page)).toContainText("run.completed");
   });
 
   test("table columns include endpoint info", async ({ page }) => {
-    const table = page.locator("table");
-    if (await table.isVisible({ timeout: 5000 }).catch(() => false)) {
+    const table = page.getByRole("main").getByRole("table");
+    for (const name of ["Endpoint", "Status", "Events", "Created"]) {
       await expect(
-        table
-          .getByRole("columnheader", { name: "Endpoint" })
-          .or(table.getByRole("columnheader", { name: "URL" }))
+        table.getByRole("columnheader", { name, exact: true })
       ).toBeVisible();
     }
   });
 
-  test("row click opens detail sheet", async ({ page }) => {
-    const firstRow = page.locator("table tbody tr").first();
-    if (await firstRow.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await firstRow.click();
-      await page.waitForTimeout(500);
-    }
+  test("search narrows the list to the matching webhook and clears", async ({
+    page,
+  }) => {
+    const search = page.getByLabel("Search");
+    await expect(search).toHaveAttribute("placeholder", "Search webhooks");
+
+    await search.fill("no-such-webhook-endpoint");
+    await expect(webhookRow(page)).toHaveCount(0);
+
+    await search.fill(endpointName);
+    await expect(webhookRow(page)).toBeVisible();
+
+    await search.clear();
+    await expect(webhookRow(page)).toBeVisible();
   });
 
-  test("status filter dropdown opens when available", async ({ page }) => {
-    const filterButton = page.getByRole("button", { name: "Status" });
-    if (await filterButton.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(filterButton).toBeEnabled();
-    }
+  test("the status filter offers Active and Inactive and narrows the list", async ({
+    page,
+  }) => {
+    const filter = page.getByRole("button", { name: "Filter" });
+    await expect(filter).toBeVisible();
+    await expect(filter).toBeEnabled();
+
+    await clickUntilVisible(
+      filter,
+      page.getByRole("option", { name: "Status" })
+    );
+    await page.getByRole("option", { name: "Status" }).click();
+    await page.getByRole("option", { name: "Inactive" }).click();
+    await page.keyboard.press("Escape");
+    await expect(webhookRow(page)).toHaveCount(0);
   });
 
-  test("select all checkbox works", async ({ page }) => {
-    const table = page.locator("table");
-    if (!(await table.isVisible({ timeout: 5000 }).catch(() => false))) {
-      return;
-    }
-    const selectAll = table.getByRole("checkbox", { name: "Select all" });
-    if (await selectAll.isVisible()) {
-      await expect(selectAll).toBeVisible();
-    }
+  test("selecting the webhook shows the view and delete actions", async ({
+    page,
+  }) => {
+    await checkUntilChecked(
+      webhookRow(page).getByRole("checkbox", { name: "Select row" })
+    );
+
+    const selectionBar = (name: string) =>
+      page
+        .getByRole("button", { name })
+        .and(page.locator("[data-slot=tooltip-trigger]"));
+    await expect(selectionBar("View")).toBeVisible();
+    await expect(selectionBar("Delete")).toBeVisible();
   });
 
-  test("page loads without crashing", async ({ page }) => {
-    await expect(page.locator("body")).toBeVisible();
+  test("select all selects every row on the page", async ({ page }) => {
+    const table = page.getByRole("main").getByRole("table");
+    await checkUntilChecked(
+      table.getByRole("checkbox", { name: "Select all" })
+    );
+
+    await expect(
+      webhookRow(page).getByRole("checkbox", { name: "Select row" })
+    ).toBeChecked();
   });
 
-  test("view button appears for single selection", async ({ page }) => {
-    const checkbox = page.getByRole("checkbox", { name: "Select row" }).first();
-    if (await checkbox.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await expect(checkbox).toBeVisible();
-    }
-  });
-
-  test("search clears properly when available", async ({ page }) => {
-    const searchInput = page.getByPlaceholder("Search webhooks...");
-    if (await searchInput.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await searchInput.fill("test");
-      await page.waitForTimeout(300);
-      await searchInput.clear();
-      await page.waitForTimeout(300);
-      await expect(page.locator("main")).toBeVisible();
-    }
+  test("clicking the row opens the webhook detail page", async ({ page }) => {
+    await expect(webhookRow(page)).toBeVisible();
+    await expect(async () => {
+      await webhookRow(page).click({ timeout: 2000 });
+      await expect(page).toHaveURL(new RegExp(`/app/webhooks/${webhookId}`), {
+        timeout: 2000,
+      });
+    }).toPass({ timeout: 30_000 });
   });
 });

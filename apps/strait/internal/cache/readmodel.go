@@ -3,7 +3,6 @@ package cache
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -79,7 +78,7 @@ func (r *ReadModel[V]) CompareAndSet(ctx context.Context, key string, value V, v
 		return false, nil
 	}
 	if version <= 0 {
-		return false, fmt.Errorf("read model version must be positive")
+		return false, errors.New("read model version must be positive")
 	}
 	entry := cacheEntry[V]{
 		Version: version,
@@ -105,7 +104,7 @@ func (r *ReadModel[V]) SetIfColdVersion(ctx context.Context, key string, value V
 		return nil
 	}
 	if version <= 0 {
-		return fmt.Errorf("read model cold fill version must be positive")
+		return errors.New("read model cold fill version must be positive")
 	}
 	entry := cacheEntry[V]{
 		Version: version,
@@ -127,7 +126,7 @@ func (r *ReadModel[V]) DeleteVersion(ctx context.Context, key string, version in
 		return false, nil
 	}
 	if version <= 0 {
-		return false, fmt.Errorf("read model delete version must be positive")
+		return false, errors.New("read model delete version must be positive")
 	}
 	ok, err := r.l2.CompareAndSet(ctx, key, cacheEntry[V]{Version: version, Barrier: true}, r.ttl)
 	if err != nil {

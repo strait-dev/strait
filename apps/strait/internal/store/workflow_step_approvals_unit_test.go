@@ -3,15 +3,14 @@ package store
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
-
-	"strait/internal/domain"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 type workflowStepApprovalScanFunc func(dest ...any) error
@@ -26,31 +25,22 @@ func fillWorkflowStepApprovalDest(dest []any, id string, requestedAt time.Time) 
 	expiresAt := requestedAt.Add(time.Hour)
 	errText := "approval rejected"
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "workflow-run-1"
-	*(dest[2].(*string)) = "step-run-1"
-	*(dest[3].(*[]string)) = []string{"user-1", "user-2"}
-	*(dest[4].(*string)) = domain.ApprovalStatusRejected
-	*(dest[5].(**string)) = &approvedBy
-	*(dest[6].(*time.Time)) = requestedAt
-	*(dest[7].(**time.Time)) = &approvedAt
-	*(dest[8].(**time.Time)) = &expiresAt
-	*(dest[9].(**string)) = &errText
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "workflow-run-1"
+	*mustBe[*string](dest[2]) = "step-run-1"
+	*mustBe[*[]string](dest[3]) = []string{"user-1", "user-2"}
+	*mustBe[*string](dest[4]) = domain.ApprovalStatusRejected
+	*mustBe[**string](dest[5]) = &approvedBy
+	*mustBe[*time.Time](dest[6]) = requestedAt
+	*mustBe[**time.Time](dest[7]) = &approvedAt
+	*mustBe[**time.Time](dest[8]) = &expiresAt
+	*mustBe[**string](dest[9]) = &errText
 }
 
 func TestCreateWorkflowStepApprovalStore(t *testing.T) {
-	origHook := OnApprovalChanged
-	t.Cleanup(func() { OnApprovalChanged = origHook })
-
-	t.Run("stores nullable fields and calls hook", func(t *testing.T) {
-		var captured *domain.WorkflowStepApproval
-		var mu sync.Mutex
-		OnApprovalChanged = func(_ context.Context, approval *domain.WorkflowStepApproval) {
-			mu.Lock()
-			defer mu.Unlock()
-			captured = approval
-		}
-
+	t.Parallel()
+	t.Run("stores nullable fields", func(t *testing.T) {
+		t.Parallel()
 		requestedAt := time.Now().UTC()
 		expiresAt := requestedAt.Add(time.Hour)
 		var execArgs []any
@@ -84,14 +74,10 @@ func TestCreateWorkflowStepApprovalStore(t *testing.T) {
 			&expiresAt,
 			nil,
 		}, execArgs)
-
-		mu.Lock()
-		defer mu.Unlock()
-		require.Same(t, approval, captured)
 	})
 
 	t.Run("wraps insert errors", func(t *testing.T) {
-		OnApprovalChanged = nil
+		t.Parallel()
 		insertErr := errors.New("insert failed")
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -106,7 +92,9 @@ func TestCreateWorkflowStepApprovalStore(t *testing.T) {
 }
 
 func TestGetWorkflowStepApprovalByStepRunIDStore(t *testing.T) {
+	t.Parallel()
 	t.Run("returns nil for missing row", func(t *testing.T) {
+		t.Parallel()
 		db := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
 				return &mockRow{scanFn: func(...any) error {
@@ -121,6 +109,7 @@ func TestGetWorkflowStepApprovalByStepRunIDStore(t *testing.T) {
 	})
 
 	t.Run("scans approval and returns other errors", func(t *testing.T) {
+		t.Parallel()
 		requestedAt := time.Now().UTC()
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
@@ -153,18 +142,9 @@ func TestGetWorkflowStepApprovalByStepRunIDStore(t *testing.T) {
 }
 
 func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
-	origHook := OnApprovalChanged
-	t.Cleanup(func() { OnApprovalChanged = origHook })
-
-	t.Run("updates pending approval and calls hook", func(t *testing.T) {
-		var captured *domain.WorkflowStepApproval
-		var mu sync.Mutex
-		OnApprovalChanged = func(_ context.Context, approval *domain.WorkflowStepApproval) {
-			mu.Lock()
-			defer mu.Unlock()
-			captured = approval
-		}
-
+	t.Parallel()
+	t.Run("updates pending approval", func(t *testing.T) {
+		t.Parallel()
 		approvedAt := time.Now().UTC()
 		var execArgs []any
 		db := &mockDBTX{
@@ -178,19 +158,10 @@ func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
 		err := New(db).UpdateWorkflowStepApproval(context.Background(), "approval-1", domain.ApprovalStatusApproved, "user-1", &approvedAt, "")
 		require.NoError(t, err)
 		require.Equal(t, []any{domain.ApprovalStatusApproved, "user-1", &approvedAt, nil, "approval-1"}, execArgs)
-
-		mu.Lock()
-		defer mu.Unlock()
-		require.NotNil(t, captured)
-		require.Equal(t, "approval-1", captured.ID)
-		require.Equal(t, domain.ApprovalStatusApproved, captured.Status)
-		require.Equal(t, "user-1", captured.ApprovedBy)
-		require.Same(t, &approvedAt, captured.ApprovedAt)
-		require.Empty(t, captured.Error)
 	})
 
 	t.Run("wraps update errors", func(t *testing.T) {
-		OnApprovalChanged = nil
+		t.Parallel()
 		updateErr := errors.New("update failed")
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -204,6 +175,7 @@ func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
 	})
 
 	t.Run("maps zero affected rows to not found, status check error, or conflict", func(t *testing.T) {
+		t.Parallel()
 		tests := []struct {
 			name       string
 			scanFn     func(dest ...any) error
@@ -227,7 +199,7 @@ func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
 			{
 				name: "conflict",
 				scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = domain.ApprovalStatusApproved
+					*mustBe[*string](dest[0]) = domain.ApprovalStatusApproved
 					return nil
 				},
 				wantIs: ErrRunConflict,
@@ -236,7 +208,7 @@ func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
 
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
-				OnApprovalChanged = nil
+				t.Parallel()
 				db := &mockDBTX{
 					execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 						return pgconn.NewCommandTag("UPDATE 0"), nil
@@ -260,31 +232,9 @@ func TestUpdateWorkflowStepApprovalStore(t *testing.T) {
 }
 
 func TestWorkflowStepApprovalLists(t *testing.T) {
-	t.Run("expired approvals scan rows and wrap row errors", func(t *testing.T) {
-		requestedAt := time.Now().UTC()
-		rowErr := errors.New("rows failed")
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "expires_at <= NOW()")
-				require.Empty(t, args)
-				return &mockRows{
-					scanFns: []func(dest ...any) error{
-						func(dest ...any) error {
-							fillWorkflowStepApprovalDest(dest, "approval-1", requestedAt)
-							return nil
-						},
-					},
-					err: rowErr,
-				}, nil
-			},
-		}
-
-		_, err := New(db).ListExpiredWorkflowStepApprovals(context.Background())
-		require.ErrorContains(t, err, "list expired workflow step approvals rows")
-		require.ErrorIs(t, err, rowErr)
-	})
-
+	t.Parallel()
 	t.Run("past reminder approvals scan rows and wrap row errors", func(t *testing.T) {
+		t.Parallel()
 		requestedAt := time.Now().UTC()
 		rowErr := errors.New("rows failed")
 		db := &mockDBTX{
@@ -308,6 +258,7 @@ func TestWorkflowStepApprovalLists(t *testing.T) {
 	})
 
 	t.Run("list functions wrap query and scan errors", func(t *testing.T) {
+		t.Parallel()
 		tests := []struct {
 			name       string
 			call       func(*Queries) ([]domain.WorkflowStepApproval, error)
@@ -315,22 +266,6 @@ func TestWorkflowStepApprovalLists(t *testing.T) {
 			scanErr    error
 			wantString string
 		}{
-			{
-				name: "expired query",
-				call: func(q *Queries) ([]domain.WorkflowStepApproval, error) {
-					return q.ListExpiredWorkflowStepApprovals(context.Background())
-				},
-				queryErr:   errors.New("query failed"),
-				wantString: "list expired workflow step approvals",
-			},
-			{
-				name: "expired scan",
-				call: func(q *Queries) ([]domain.WorkflowStepApproval, error) {
-					return q.ListExpiredWorkflowStepApprovals(context.Background())
-				},
-				scanErr:    errors.New("scan failed"),
-				wantString: "scan workflow step approval",
-			},
 			{
 				name: "reminder query",
 				call: func(q *Queries) ([]domain.WorkflowStepApproval, error) {
@@ -351,6 +286,7 @@ func TestWorkflowStepApprovalLists(t *testing.T) {
 
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				db := &mockDBTX{
 					queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 						if tc.queryErr != nil {
@@ -372,15 +308,17 @@ func TestWorkflowStepApprovalLists(t *testing.T) {
 }
 
 func TestWorkflowStepApprovalScanAndStats(t *testing.T) {
+	t.Parallel()
 	t.Run("scan keeps missing optional fields empty", func(t *testing.T) {
+		t.Parallel()
 		requestedAt := time.Now().UTC()
 		got, err := scanWorkflowStepApproval(workflowStepApprovalScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "approval-1"
-			*(dest[1].(*string)) = "workflow-run-1"
-			*(dest[2].(*string)) = "step-run-1"
-			*(dest[3].(*[]string)) = []string{"user-1"}
-			*(dest[4].(*string)) = domain.ApprovalStatusPending
-			*(dest[6].(*time.Time)) = requestedAt
+			*mustBe[*string](dest[0]) = "approval-1"
+			*mustBe[*string](dest[1]) = "workflow-run-1"
+			*mustBe[*string](dest[2]) = "step-run-1"
+			*mustBe[*[]string](dest[3]) = []string{"user-1"}
+			*mustBe[*string](dest[4]) = domain.ApprovalStatusPending
+			*mustBe[*time.Time](dest[6]) = requestedAt
 			return nil
 		}))
 		require.NoError(t, err)
@@ -391,6 +329,7 @@ func TestWorkflowStepApprovalScanAndStats(t *testing.T) {
 	})
 
 	t.Run("scan returns errors", func(t *testing.T) {
+		t.Parallel()
 		scanErr := errors.New("scan failed")
 		_, err := scanWorkflowStepApproval(workflowStepApprovalScanFunc(func(...any) error {
 			return scanErr
@@ -399,24 +338,25 @@ func TestWorkflowStepApprovalScanAndStats(t *testing.T) {
 	})
 
 	t.Run("gets approval stats", func(t *testing.T) {
+		t.Parallel()
 		from := time.Now().UTC().Add(-time.Hour)
 		to := time.Now().UTC()
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "COUNT(*) AS total_requested")
-				require.Equal(t, []any{"project-1", from, to}, args)
+				require.Equal(t, []any{unitScopeProjectID, from, to}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 10
-					*(dest[1].(*int)) = 7
-					*(dest[2].(*int)) = 1
-					*(dest[3].(*int)) = 2
-					*(dest[4].(*float64)) = 12.5
+					*mustBe[*int](dest[0]) = 10
+					*mustBe[*int](dest[1]) = 7
+					*mustBe[*int](dest[2]) = 1
+					*mustBe[*int](dest[3]) = 2
+					*mustBe[*float64](dest[4]) = 12.5
 					return nil
 				}}
 			},
 		}
 
-		got, err := New(db).GetApprovalStats(context.Background(), "project-1", from, to)
+		got, err := New(db).GetApprovalStatsScoped(context.Background(), scopedProject(unitScopeProjectID), from, to)
 		require.NoError(t, err)
 		require.Equal(t, &ApprovalStats{
 			TotalRequested:      10,
@@ -428,6 +368,7 @@ func TestWorkflowStepApprovalScanAndStats(t *testing.T) {
 	})
 
 	t.Run("wraps approval stats errors", func(t *testing.T) {
+		t.Parallel()
 		scanErr := errors.New("scan failed")
 		db := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
@@ -437,18 +378,20 @@ func TestWorkflowStepApprovalScanAndStats(t *testing.T) {
 			},
 		}
 
-		_, err := New(db).GetApprovalStats(context.Background(), "project-1", time.Now(), time.Now())
+		_, err := New(db).GetApprovalStatsScoped(context.Background(), scopedProject(unitScopeProjectID), time.Now(), time.Now())
 		require.ErrorContains(t, err, "get approval stats")
 		require.ErrorIs(t, err, scanErr)
 	})
 
 	t.Run("nilIfEmptyString distinguishes empty and non-empty values", func(t *testing.T) {
+		t.Parallel()
 		require.Nil(t, nilIfEmptyString(""))
 		require.Equal(t, "value", nilIfEmptyString("value"))
 	})
 }
 
 func TestGetStepRunByWorkflowRunAndRefStore(t *testing.T) {
+	t.Parallel()
 	createdAt := time.Now().UTC()
 	db := &mockDBTX{
 		queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {

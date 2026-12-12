@@ -9,13 +9,15 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
-// TestCanonicalizeIdempotencyPath is the unit-level table for the
+// TestCanonicalizeIdempotencyPath_REST056 is the unit-level table for the
 // canonicalization rules: same logical resource regardless of trailing
 // slash, double slashes, or dot segments. Case is preserved because route
 // matching is case-sensitive.
-func TestCanonicalizeIdempotencyPath(t *testing.T) {
+func TestCanonicalizeIdempotencyPath_REST056(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -68,13 +70,13 @@ func TestIdempotencyKeySurvivesPathCosmetics(t *testing.T) {
 				acquireKeys []string
 			)
 			ms := &APIStoreMock{
-				TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+				TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 					mu.Lock()
 					defer mu.Unlock()
 					acquireKeys = append(acquireKeys, key)
 					return "acquired", 0, nil, nil, nil
 				},
-				CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+				CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 					return nil
 				},
 			}
@@ -85,7 +87,7 @@ func TestIdempotencyKeySurvivesPathCosmetics(t *testing.T) {
 			wrapped := srv.idempotencyMiddleware(handler)
 
 			for _, p := range pair {
-				r := httptest.NewRequest(http.MethodPost, p, nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, p, nil)
 				r.Header.Set("Idempotency-Key", "shared")
 				ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-1")
 				ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:alice")
@@ -124,13 +126,13 @@ func TestIdempotencyKeyDistinguishesDifferentResources(t *testing.T) {
 				acquireKeys []string
 			)
 			ms := &APIStoreMock{
-				TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+				TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 					mu.Lock()
 					defer mu.Unlock()
 					acquireKeys = append(acquireKeys, key)
 					return "acquired", 0, nil, nil, nil
 				},
-				CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+				CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 					return nil
 				},
 			}
@@ -139,7 +141,7 @@ func TestIdempotencyKeyDistinguishesDifferentResources(t *testing.T) {
 			wrapped := srv.idempotencyMiddleware(handler)
 
 			for _, p := range pair {
-				r := httptest.NewRequest(http.MethodPost, p, nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, p, nil)
 				r.Header.Set("Idempotency-Key", "shared")
 				ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-1")
 				ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:alice")

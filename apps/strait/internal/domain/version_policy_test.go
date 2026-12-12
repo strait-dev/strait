@@ -2,7 +2,6 @@ package domain
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -90,27 +89,13 @@ func TestSystemRolePermissions_ViewerCannotWrite(t *testing.T) {
 	}
 }
 
-func TestSystemRolePermissions_OperatorHasRBACManage(t *testing.T) {
+// Managing roles and members stays with admin: an operator that could do it
+// could remove admins and rewrite roles.
+func TestSystemRolePermissions_OnlyAdminManagesRBAC_ACC151(t *testing.T) {
 	t.Parallel()
 
-	operatorPerms := SystemRolePermissions["operator"]
-	require.True(t, slices.
-		Contains(
-			operatorPerms,
-
-			ScopeRBACManage))
-}
-
-func TestSystemRolePermissions_OperatorHasOutboxMutationScopes(t *testing.T) {
-	t.Parallel()
-
-	operatorPerms := SystemRolePermissions["operator"]
-	for _, scope := range []string{ScopeOutboxRead, ScopeOutboxRetry, ScopeOutboxPurge} {
-		require.True(t, slices.
-			Contains(
-				operatorPerms,
-
-				scope))
+	for name, permissions := range SystemRolePermissions {
+		assert.Equal(t, name == "admin", HasScope(permissions, ScopeRBACManage), name)
 	}
 }
 

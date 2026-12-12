@@ -51,7 +51,7 @@ strait login
 strait create job
 
 # Trigger the job with a payload
-strait trigger my-job --payload '{"id": "123"}'
+strait trigger <job-id> --payload '{"id": "123"}'
 
 # Watch the run in real time
 strait runs watch <run-id>
@@ -332,7 +332,7 @@ strait config
 strait config set output json
 
 # Set the default project
-strait config set project my-project
+strait config set project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f
 ```
 
 ### Contexts
@@ -377,14 +377,14 @@ strait jobs list --output json | jq '.[].name'
 strait create job -f job.yaml
 
 # Trigger and wait for completion
-strait trigger my-job --payload '{"key": "value"}' --wait
+strait trigger <job-id> --payload '{"key": "value"}' --wait
 ```
 
 ### Watch a run in real time
 
 ```bash
 # Trigger and immediately watch
-RUN_ID=$(strait trigger my-job --output json | jq -r '.id')
+RUN_ID=$(strait trigger "$STRAIT_JOB_ID" --output json | jq -r '.id')
 strait runs watch $RUN_ID
 ```
 

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func parseInputFile(path string) (map[string]*testResult, map[string]string, error) {
+func parseInputFile(path string) (tests map[string]*testResult, packages map[string]string, err error) {
 	cleanPath := filepath.Clean(path)
 	f, err := os.Open(cleanPath)
 	if err != nil {
@@ -72,12 +72,12 @@ func parseInputFile(path string) (map[string]*testResult, map[string]string, err
 }
 
 type testEvent struct {
-	Time    time.Time `json:"Time"`
-	Action  string    `json:"Action"`
-	Package string    `json:"Package"`
-	Test    string    `json:"Test"`
-	Elapsed float64   `json:"Elapsed"`
-	Output  string    `json:"Output"`
+	Time    time.Time `json:"Time"`    //nolint:tagliatelle // a go test -json field name
+	Action  string    `json:"Action"`  //nolint:tagliatelle // a go test -json field name
+	Package string    `json:"Package"` //nolint:tagliatelle // a go test -json field name
+	Test    string    `json:"Test"`    //nolint:tagliatelle // a go test -json field name
+	Elapsed float64   `json:"Elapsed"` //nolint:tagliatelle // a go test -json field name
+	Output  string    `json:"Output"`  //nolint:tagliatelle // a go test -json field name
 }
 
 type testResult struct {
@@ -93,7 +93,7 @@ func main() {
 
 type writeFileFunc func(string, []byte, os.FileMode) error
 
-func exitCode(args []string, stdout io.Writer, stderr io.Writer, writeFile writeFileFunc) int {
+func exitCode(args []string, stdout, stderr io.Writer, writeFile writeFileFunc) int {
 	flags := flag.NewFlagSet("summary", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	inputFile := flags.String("input", "", "path to go test -json output (jsonl)")

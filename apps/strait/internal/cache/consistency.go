@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"strait/internal/store"
 )
 
 var ErrStaleVersion = errors.New("cache loader returned stale version")
@@ -28,7 +30,7 @@ func (t *Tier[K, V]) GetConsistentVersioned(
 ) (Versioned[V], error) {
 	if t == nil {
 		var zero Versioned[V]
-		return zero, fmt.Errorf("cache tier is nil")
+		return zero, errors.New("cache tier is nil")
 	}
 	if t.l1Available() {
 		if entry, ok := t.l1.GetIfPresent(key); ok && entry.Version >= minVersion {
@@ -36,19 +38,19 @@ func (t *Tier[K, V]) GetConsistentVersioned(
 		}
 	}
 
-	entry, err, _ := t.loadGroup.Do(tierSingleflightKey(t.name, key, minVersion, true), func() (any, error) {
+	flight := t.flight(ctx, key, minVersion, true)
+	entry, err := LoadOnce(ctx, &t.loadGroup, flight, func(ctx context.Context) (cacheEntry[V], error) {
 		return t.loadVersionedThroughL2(ctx, key, minVersion, loader)
 	})
 	if err != nil {
 		var zero Versioned[V]
 		return zero, err
 	}
-	cacheEntry := entry.(cacheEntry[V])
-	if cacheEntry.Negative {
+	if entry.Negative {
 		var zero V
-		return Versioned[V]{Value: zero, Version: cacheEntry.Version}, nil
+		return Versioned[V]{Value: zero, Version: entry.Version}, nil
 	}
-	return Versioned[V]{Value: t.clone(cacheEntry.Value), Version: cacheEntry.Version}, nil
+	return Versioned[V]{Value: t.clone(entry.Value), Version: entry.Version}, nil
 }
 
 func (t *Tier[K, V]) WriteThrough(
@@ -61,7 +63,7 @@ func (t *Tier[K, V]) WriteThrough(
 	busKey string,
 ) (bool, error) {
 	if t == nil {
-		return false, fmt.Errorf("cache tier is nil")
+		return false, errors.New("cache tier is nil")
 	}
 	ok, err := t.CompareAndSet(ctx, key, value, version)
 	if err != nil || !ok {
@@ -94,11 +96,11 @@ func (t *Tier[K, V]) InvalidateThrough(
 	if t == nil {
 		return nil
 	}
-	t.applyBarrier(ctx, key, version)
+	barrierErr := t.applyBarrier(ctx, key, version)
 	if cacheBusPublishConfigured(bus, namespace, busKey) {
-		return bus.PublishInvalidate(ctx, namespace, busKey, version)
+		return errors.Join(barrierErr, bus.PublishInvalidate(ctx, namespace, busKey, version))
 	}
-	return nil
+	return barrierErr
 }
 
 func cacheBusPublishConfigured(bus *Bus, namespace, busKey string) bool {
@@ -121,7 +123,7 @@ func (t *Tier[K, V]) StrongWriteThrough(
 	bus *Bus,
 ) (bool, error) {
 	if t == nil {
-		return false, fmt.Errorf("cache tier is nil")
+		return false, errors.New("cache tier is nil")
 	}
 	if policy.Namespace == "" {
 		policy.Namespace = t.name
@@ -146,45 +148,18 @@ func (t *Tier[K, V]) StrongInvalidate(
 	return t.InvalidateThrough(ctx, key, bus, policy.Namespace, busKey, barrier.Version)
 }
 
-//nolint:gocyclo,cyclop // Keep the consistency decisions in one ordered path.
+//nolint:cyclop,gocognit,gocyclo // the consistency decisions stay in one ordered path
 func (t *Tier[K, V]) loadVersionedThroughL2(
 	ctx context.Context,
 	key K,
 	minVersion int64,
 	loader VersionedLoadFunc[K, V],
 ) (cacheEntry[V], error) {
-	if !t.disableL2 && t.l2 != nil {
-		entry, err := t.l2.Get(ctx, key)
-		if err == nil && entry.Barrier {
-			recordCacheOperation(ctx, t.name, "barrier")
-			if minVersion < entry.Version {
-				minVersion = entry.Version
-			}
-			if t.cfg.OnL2Miss != nil {
-				t.cfg.OnL2Miss()
-			}
-		} else if err == nil && entry.Version >= minVersion {
-			recordCacheOperation(ctx, t.name, "hit")
-			if t.l1Available() {
-				t.l1.Set(key, entry)
-			}
-			if t.cfg.OnL2Hit != nil {
-				t.cfg.OnL2Hit()
-			}
-			return entry, nil
-		} else if err == nil {
-			recordCacheOperation(ctx, t.name, "stale")
-			if t.cfg.OnL2Miss != nil {
-				t.cfg.OnL2Miss()
-			}
-		} else if errors.Is(err, ErrCacheMiss) {
-			recordCacheOperation(ctx, t.name, "miss")
-			if t.cfg.OnL2Miss != nil {
-				t.cfg.OnL2Miss()
-			}
-		} else {
-			t.failOpen(ctx, "get", err)
-		}
+	since, writes := t.flushes.Load(), t.writes.Load()
+	minVersion = max(minVersion, t.floors.get(key))
+	cached, minVersion, hit := t.readL2(ctx, key, minVersion, since)
+	if hit {
+		return cached, nil
 	}
 	if loader == nil {
 		return cacheEntry[V]{}, ErrCacheMiss
@@ -203,26 +178,23 @@ func (t *Tier[K, V]) loadVersionedThroughL2(
 	if t.negEnabled && t.isNegative(loaded.Value) {
 		entry.Negative = true
 	}
+	if store.HoldsConnection(ctx) {
+		t.keepAfterCommit(ctx, key, entry, since, writes)
+		return entry, nil
+	}
 	if !t.disableL2 && t.l2 != nil {
 		ok, casErr := t.l2.CompareAndSet(ctx, key, entry, t.ttl)
 		if casErr != nil {
 			t.failOpen(ctx, "cas_fill", casErr)
 		} else if !ok {
-			recordCacheCASReject(ctx, t.name)
-			if t.cfg.OnCASRejected != nil {
-				t.cfg.OnCASRejected()
-			}
+			t.rejectedCAS(ctx)
 			newer, getErr := t.l2.Get(ctx, key)
 			if getErr == nil && newer.Version >= minVersion {
-				if t.l1Available() {
-					t.l1.Set(key, newer)
-				}
+				t.storeLoaded(key, newer, since)
 				return newer, nil
 			}
 		}
 	}
-	if t.l1Available() {
-		t.l1.Set(key, entry)
-	}
+	t.storeLoaded(key, entry, since)
 	return entry, nil
 }

@@ -5,14 +5,15 @@ import (
 	"errors"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 func (q *Queries) UpsertWorkflowPolicy(ctx context.Context, p *domain.WorkflowPolicy) error {
+	q = q.forRecord(ctx, p.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpsertWorkflowPolicy")
 	defer span.End()
 	if p.ID == "" {
@@ -65,18 +66,23 @@ func (q *Queries) UpsertWorkflowPolicy(ctx context.Context, p *domain.WorkflowPo
 	return nil
 }
 
-func (q *Queries) GetWorkflowPolicyByProject(ctx context.Context, projectID string) (*domain.WorkflowPolicy, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowPolicyByProject")
+func (q *Queries) GetWorkflowPolicyByProjectScoped(ctx context.Context, scope ProjectScope) (*domain.WorkflowPolicy, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowPolicyByProjectScoped")
 	defer span.End()
+
+	projectID, _, bindErr := bindScope(scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("get workflow policy by project: %w", bindErr)
+	}
 	var p domain.WorkflowPolicy
 	err := q.db.QueryRow(ctx, `
 		SELECT id, project_id, max_fan_out, max_depth, forbidden_step_types, require_approval_for_deploy, created_at, updated_at
 		FROM workflow_policies
-		WHERE project_id = $1`, projectID).
+		WHERE project_id = $1 AND `+liveProject("$1"), projectID).
 		Scan(&p.ID, &p.ProjectID, &p.MaxFanOut, &p.MaxDepth, &p.ForbiddenStepTypes, &p.RequireApprovalForDeploy, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 		}
 		return nil, fmt.Errorf("get workflow policy by project: %w", err)
 	}

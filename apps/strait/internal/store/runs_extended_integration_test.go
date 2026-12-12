@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 // GetLatestCheckpoint.
@@ -22,7 +22,7 @@ func TestRuns_GetLatestCheckpoint_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-latest-checkpoint")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-latest-checkpoint"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	cp1 := &domain.RunCheckpoint{RunID: run.ID, Source: "sdk", State: json.RawMessage(`{"step":1}`)}
@@ -36,10 +36,9 @@ func TestRuns_GetLatestCheckpoint_HappyPath(t *testing.T) {
 	latest, err := q.GetLatestCheckpoint(ctx, run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, latest)
-	require.EqualValues(t, 2, latest.
+	require.Equal(t, 2, latest.
 		Sequence,
 	)
-
 }
 
 func TestRuns_GetLatestCheckpoint_NoCheckpoints(t *testing.T) {
@@ -47,13 +46,12 @@ func TestRuns_GetLatestCheckpoint_NoCheckpoints(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-latest-checkpoint-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-latest-checkpoint-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	latest, err := q.GetLatestCheckpoint(ctx, run.ID)
 	require.NoError(t, err)
 	require.Nil(t, latest)
-
 }
 
 func TestRuns_GetLatestCheckpoint_NonexistentRun(t *testing.T) {
@@ -64,92 +62,6 @@ func TestRuns_GetLatestCheckpoint_NonexistentRun(t *testing.T) {
 	latest, err := q.GetLatestCheckpoint(ctx, newID())
 	require.NoError(t, err)
 	require.Nil(t, latest)
-
-}
-
-// ListFinishedRunsSince.
-
-func TestRuns_ListFinishedRunsSince_HappyPath(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "project-finished-runs-since"
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	cutoff := time.Now().UTC().Add(-1 * time.Hour)
-
-	// Create a completed run with finished_at after cutoff.
-	r1 := baseRun(job, newID())
-	r1.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		r1))
-
-	finishedAt := time.Now().UTC()
-	require.NoError(t, q.UpdateRunStatus(ctx, r1.
-		ID, domain.StatusExecuting,
-
-		domain.
-			StatusCompleted,
-		map[string]any{"finished_at": finishedAt}))
-
-	runs, err := q.ListFinishedRunsSince(ctx, projectID, cutoff, "", 100)
-	require.NoError(t, err)
-	require.Len(t, runs, 1)
-	require.Equal(t, r1.ID,
-
-		runs[0].ID,
-	)
-
-}
-
-func TestRuns_ListFinishedRunsSince_ExcludesBeforeCutoff(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "project-finished-runs-before"
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	// Create a run finished before cutoff - use direct SQL to control finished_at.
-	r1 := baseRun(job, newID())
-	r1.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		r1))
-
-	pastFinish := time.Now().UTC().Add(-2 * time.Hour)
-	require.NoError(t, q.UpdateRunStatus(ctx, r1.
-		ID, domain.StatusExecuting,
-
-		domain.
-			StatusCompleted,
-		map[string]any{"finished_at": pastFinish}))
-
-	cutoff := time.Now().UTC().Add(-1 * time.Hour)
-	runs, err := q.ListFinishedRunsSince(ctx, projectID, cutoff, "", 100)
-	require.NoError(t, err)
-	require.Len(t, runs, 0)
-
-}
-
-func TestRuns_ListFinishedRunsSince_ExcludesNonTerminal(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "project-finished-runs-nonterminal"
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	r1 := baseRun(job, newID())
-	r1.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		r1))
-
-	cutoff := time.Now().UTC().Add(-1 * time.Hour)
-	runs, err := q.ListFinishedRunsSince(ctx, projectID, cutoff, "", 100)
-	require.NoError(t, err)
-	require.Len(t, runs, 0)
-
 }
 
 // ListDLQDepthByJob.
@@ -159,7 +71,7 @@ func TestRuns_ListDLQDepthByJob_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-dlq-depth"
+	projectID := testutil.ID("project-dlq-depth")
 	job := baseJob(newID(), projectID)
 	threshold := 2
 	job.DLQAlertThreshold = &threshold
@@ -169,16 +81,15 @@ func TestRuns_ListDLQDepthByJob_HappyPath(t *testing.T) {
 	// Create dead_letter runs. Need to go through executing -> dead_letter.
 	for range 3 {
 		r := baseRun(job, newID())
-		r.Status = domain.StatusExecuting
+		r.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx,
 			r))
 		require.NoError(t, q.UpdateRunStatus(ctx, r.
-			ID, domain.StatusExecuting,
+			ID, domain.RunStateRunning,
 
-			domain.StatusDeadLetter,
+			domain.RunStateDeadLetter,
 
-			nil))
-
+			map[string]any{"failure_reason": domain.FailureReasonJobError}))
 	}
 
 	depths, err := q.ListDLQDepthByJob(ctx)
@@ -189,8 +100,39 @@ func TestRuns_ListDLQDepthByJob_HappyPath(t *testing.T) {
 	require.Equal(t, job.ID,
 
 		depths[0].JobID)
-	require.EqualValues(t, 3, depths[0].DLQCount)
+	require.Equal(t, 3, depths[0].DLQCount)
+}
 
+func TestRuns_ListDLQDepthByJob_CountsWhatTheCapCounts(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	t.Run("RUNS-142 a hidden dead letter counts toward neither the cap nor the alert", func(t *testing.T) {
+		projectID := testutil.ID("project-dlq-masked")
+		job := baseJob(newID(), projectID)
+		threshold := 2
+		job.DLQAlertThreshold = &threshold
+		require.NoError(t, q.CreateJob(ctx, job))
+		for range threshold {
+			r := baseRun(job, newID())
+			r.Status = domain.RunStateRunning
+			require.NoError(t, q.CreateRun(ctx, r))
+			require.NoError(t, q.UpdateRunStatus(ctx, r.ID, domain.RunStateRunning, domain.RunStateDeadLetter,
+				map[string]any{"failure_reason": domain.FailureReasonJobError}))
+		}
+
+		masked, err := q.MaskOldestDLQRow(ctx, projectID, job.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, masked)
+
+		depth, err := q.DLQDepth(ctx, projectID, job.ID)
+		require.NoError(t, err)
+		require.Equal(t, threshold-1, depth)
+		depths, err := q.ListDLQDepthByJob(ctx)
+		require.NoError(t, err)
+		require.Empty(t, depths)
+	})
 }
 
 func TestRuns_ListDLQDepthByJob_Empty(t *testing.T) {
@@ -200,10 +142,7 @@ func TestRuns_ListDLQDepthByJob_Empty(t *testing.T) {
 
 	depths, err := q.ListDLQDepthByJob(ctx)
 	require.NoError(t, err)
-	require.Len(t, depths,
-		0,
-	)
-
+	require.Empty(t, depths)
 }
 
 func TestRuns_ListDLQDepthByJob_BelowThreshold(t *testing.T) {
@@ -211,7 +150,7 @@ func TestRuns_ListDLQDepthByJob_BelowThreshold(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-dlq-below-threshold"
+	projectID := testutil.ID("project-dlq-below-threshold")
 	job := baseJob(newID(), projectID)
 	threshold := 5
 	job.DLQAlertThreshold = &threshold
@@ -221,24 +160,20 @@ func TestRuns_ListDLQDepthByJob_BelowThreshold(t *testing.T) {
 	// Only 2 dead_letter runs, threshold is 5.
 	for range 2 {
 		r := baseRun(job, newID())
-		r.Status = domain.StatusExecuting
+		r.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx,
 			r))
 		require.NoError(t, q.UpdateRunStatus(ctx, r.
-			ID, domain.StatusExecuting,
+			ID, domain.RunStateRunning,
 
-			domain.StatusDeadLetter,
+			domain.RunStateDeadLetter,
 
-			nil))
-
+			map[string]any{"failure_reason": domain.FailureReasonJobError}))
 	}
 
 	depths, err := q.ListDLQDepthByJob(ctx)
 	require.NoError(t, err)
-	require.Len(t, depths,
-		0,
-	)
-
+	require.Empty(t, depths)
 }
 
 // ListQueueDepthByJob.
@@ -248,7 +183,7 @@ func TestRuns_ListQueueDepthByJob_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-queue-depth"
+	projectID := testutil.ID("project-queue-depth")
 	job := baseJob(newID(), projectID)
 	threshold := 2
 	job.QueueDepthAlertThreshold = &threshold
@@ -257,10 +192,9 @@ func TestRuns_ListQueueDepthByJob_HappyPath(t *testing.T) {
 
 	for range 3 {
 		r := baseRun(job, newID())
-		r.Status = domain.StatusQueued
+		r.Status = domain.RunStateQueued
 		require.NoError(t, q.CreateRun(ctx,
 			r))
-
 	}
 
 	depths, err := q.ListQueueDepthByJob(ctx)
@@ -268,8 +202,7 @@ func TestRuns_ListQueueDepthByJob_HappyPath(t *testing.T) {
 	require.Len(t, depths,
 		1,
 	)
-	require.EqualValues(t, 3, depths[0].QueuedCount)
-
+	require.Equal(t, 3, depths[0].QueuedCount)
 }
 
 func TestRuns_ListQueueDepthByJob_Empty(t *testing.T) {
@@ -279,10 +212,7 @@ func TestRuns_ListQueueDepthByJob_Empty(t *testing.T) {
 
 	depths, err := q.ListQueueDepthByJob(ctx)
 	require.NoError(t, err)
-	require.Len(t, depths,
-		0,
-	)
-
+	require.Empty(t, depths)
 }
 
 func TestRuns_ListQueueDepthByJob_ExcludesExecuting(t *testing.T) {
@@ -290,7 +220,7 @@ func TestRuns_ListQueueDepthByJob_ExcludesExecuting(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-queue-depth-exclude"
+	projectID := testutil.ID("project-queue-depth-exclude")
 	job := baseJob(newID(), projectID)
 	threshold := 1
 	job.QueueDepthAlertThreshold = &threshold
@@ -299,16 +229,13 @@ func TestRuns_ListQueueDepthByJob_ExcludesExecuting(t *testing.T) {
 
 	// Only executing runs, not queued.
 	r := baseRun(job, newID())
-	r.Status = domain.StatusExecuting
+	r.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 
 	depths, err := q.ListQueueDepthByJob(ctx)
 	require.NoError(t, err)
-	require.Len(t, depths,
-		0,
-	)
-
+	require.Empty(t, depths)
 }
 
 // GetRunsByIDs.
@@ -318,7 +245,7 @@ func TestRuns_GetRunsByIDs_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-runs-by-ids")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-by-ids"))
 	r1 := mustCreateRun(t, ctx, q, job)
 	r2 := mustCreateRun(t, ctx, q, job)
 
@@ -330,48 +257,6 @@ func TestRuns_GetRunsByIDs_HappyPath(t *testing.T) {
 	require.False(t, result[r1.ID] ==
 		nil || result[r2.ID] == nil,
 	)
-
-}
-
-func TestRuns_GetRunsByIDs_ReadsSplitRunState(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-runs-by-ids-state")
-	run := mustCreateRun(t, ctx, q, job)
-	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE job_runs SET status = 'executing', priority = 1 WHERE id = $1`,
-		run.ID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"force ledger state: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE job_run_state
-		 SET status = 'queued', priority = 77, scheduled_at = NULL, updated_at = NOW()
-		 WHERE run_id = $1`,
-		run.ID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"force mutable state: %v", err)
-	}
-
-	result, err := q.GetRunsByIDs(ctx, []string{run.ID})
-	require.NoError(t, err)
-
-	got := result[run.ID]
-	require.NotNil(t, got)
-	require.Equal(t, domain.
-		StatusQueued,
-		got.Status,
-	)
-	require.EqualValues(t, 77, got.
-		Priority,
-	)
-
 }
 
 func TestRuns_GetRunsByIDs_SomeMissing(t *testing.T) {
@@ -379,7 +264,7 @@ func TestRuns_GetRunsByIDs_SomeMissing(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-runs-by-ids-missing")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-runs-by-ids-missing"))
 	r1 := mustCreateRun(t, ctx, q, job)
 	missingID := newID()
 
@@ -390,7 +275,6 @@ func TestRuns_GetRunsByIDs_SomeMissing(t *testing.T) {
 	)
 	require.NotNil(t, result[r1.ID])
 	require.Nil(t, result[missingID])
-
 }
 
 func TestRuns_GetRunsByIDs_EmptySlice(t *testing.T) {
@@ -401,62 +285,34 @@ func TestRuns_GetRunsByIDs_EmptySlice(t *testing.T) {
 	result, err := q.GetRunsByIDs(ctx, []string{})
 	require.NoError(t, err)
 	require.Nil(t, result)
-
 }
 
-// GetRunErrorClass.
+// Failure reason.
 
-func TestRuns_GetRunErrorClass_WithErrorClass(t *testing.T) {
+func TestRuns_GetRun_FailureReason(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-error-class")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-failure-reason"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		run))
-	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+	run.Status = domain.RunStateRunning
+	require.NoError(t, q.CreateRun(ctx, run))
 
-		domain.
-			StatusFailed, map[string]any{"error": "something broke",
-			"error_class": domain.
-				ErrorClassRateLimited,
-
-			"finished_at": time.Now().UTC()}))
-
-	ec, err := q.GetRunErrorClass(ctx, run.ID)
+	before, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, domain.
-		ErrorClassRateLimited,
+	require.Equal(t, domain.FailureReasonNone, before.FailureReason)
 
-		ec)
+	require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateFailed, map[string]any{
+		"error":          "something broke",
+		"failure_reason": domain.FailureReasonNonRetryable,
+		"finished_at":    time.Now().UTC(),
+	}))
 
-}
-
-func TestRuns_GetRunErrorClass_WithoutErrorClass(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-error-class-empty")
-	run := mustCreateRun(t, ctx, q, job)
-
-	ec, err := q.GetRunErrorClass(ctx, run.ID)
+	after, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, "", ec)
-
-}
-
-func TestRuns_GetRunErrorClass_NotFound(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	_, err := q.GetRunErrorClass(ctx, newID())
-	require.Error(t, err)
-
+	require.Equal(t, domain.RunStateFailed, after.Status)
+	require.Equal(t, domain.FailureReasonNonRetryable, after.FailureReason)
 }
 
 // CancelJobRunsByWorkflowRun.
@@ -466,7 +322,7 @@ func TestRuns_CancelJobRunsByWorkflowRun_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cancel-wf-runs"
+	projectID := testutil.ID("project-cancel-wf-runs")
 
 	// Create workflow, step, run, step run linked to a job run.
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
@@ -482,7 +338,7 @@ func TestRuns_CancelJobRunsByWorkflowRun_HappyPath(t *testing.T) {
 
 	// Create a job run and link it via workflow_step_run.
 	jobRun := baseRun(stepJob, newID())
-	jobRun.Status = domain.StatusExecuting
+	jobRun.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		jobRun))
 
@@ -498,33 +354,11 @@ func TestRuns_CancelJobRunsByWorkflowRun_HappyPath(t *testing.T) {
 	got, err := q.GetRun(ctx, jobRun.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusCanceled,
+		RunStateCanceled,
 		got.
 			Status)
 
-	assertBulkCanceledViaTerminalState(t, ctx, jobRun.ID, domain.StatusExecuting, "workflow canceled")
-}
-
-func TestRuns_CancelJobRunsByWorkflowRun_PgQueActiveClaimDoesNotTouchActiveCounter(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	fixture := seedPgQueClaimedWorkflowStepRun(t, ctx, q, "cancel")
-	count, err := q.CancelJobRunsByWorkflowRun(ctx, fixture.workflowRunID, time.Now().UTC(), "workflow canceled")
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
-	got, err := q.GetRun(ctx, fixture.runID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		StatusCanceled,
-		got.
-			Status)
-
-	assertActiveCountTimestampUnchanged(t, ctx, fixture.jobID, fixture.counterUpdatedAt, "workflow cancel")
-	assertBulkCanceledViaTerminalState(t, ctx, fixture.runID, domain.StatusQueued, "workflow canceled")
-	assertRunLifecycleTransition(t, ctx, fixture.runID, domain.StatusExecuting, domain.StatusCanceled)
+	assertRunCanceled(t, ctx, jobRun.ID, domain.RunStateRunning, "workflow canceled")
 }
 
 func TestRuns_CancelJobRunsByWorkflowRun_SkipsAlreadyTerminal(t *testing.T) {
@@ -532,7 +366,7 @@ func TestRuns_CancelJobRunsByWorkflowRun_SkipsAlreadyTerminal(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cancel-wf-terminal"
+	projectID := testutil.ID("project-cancel-wf-terminal")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -546,14 +380,14 @@ func TestRuns_CancelJobRunsByWorkflowRun_SkipsAlreadyTerminal(t *testing.T) {
 
 	// Create already-completed job run.
 	jobRun := baseRun(stepJob, newID())
-	jobRun.Status = domain.StatusExecuting
+	jobRun.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		jobRun))
 	require.NoError(t, q.UpdateRunStatus(ctx, jobRun.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
 		domain.
-			StatusCompleted, map[string]any{"finished_at": time.
+			RunStateCompleted, map[string]any{"finished_at": time.
 			Now().UTC()}))
 
 	testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{
@@ -563,7 +397,6 @@ func TestRuns_CancelJobRunsByWorkflowRun_SkipsAlreadyTerminal(t *testing.T) {
 	count, err := q.CancelJobRunsByWorkflowRun(ctx, wfRun.ID, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }
 
 func TestRuns_CancelJobRunsByWorkflowRun_UnrelatedUntouched(t *testing.T) {
@@ -571,12 +404,12 @@ func TestRuns_CancelJobRunsByWorkflowRun_UnrelatedUntouched(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cancel-wf-unrelated"
+	projectID := testutil.ID("project-cancel-wf-unrelated")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	// Create an unrelated executing run.
 	unrelated := baseRun(job, newID())
-	unrelated.Status = domain.StatusExecuting
+	unrelated.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		unrelated,
 	))
@@ -589,10 +422,9 @@ func TestRuns_CancelJobRunsByWorkflowRun_UnrelatedUntouched(t *testing.T) {
 	got, err := q.GetRun(ctx, unrelated.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusExecuting,
+		RunStateRunning,
 		got.
 			Status)
-
 }
 
 // MarkJobRunsPausedByWorkflowRun.
@@ -602,7 +434,7 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-pause-wf-runs"
+	projectID := testutil.ID("project-pause-wf-runs")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -615,7 +447,7 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_HappyPath(t *testing.T) {
 	})
 
 	jobRun := baseRun(stepJob, newID())
-	jobRun.Status = domain.StatusExecuting
+	jobRun.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		jobRun))
 
@@ -630,74 +462,13 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_HappyPath(t *testing.T) {
 	got, err := q.GetRun(ctx, jobRun.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusPaused,
+		RunStatePaused,
 		got.Status,
 	)
 
-	var ledgerStatus, stateStatus domain.RunStatus
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT jr.status, s.status
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		WHERE jr.id = $1`,
-
-		jobRun.
-			ID).Scan(&ledgerStatus,
-
-		&stateStatus))
-	require.Equal(t, domain.
-		StatusExecuting,
-		ledgerStatus,
-	)
-	require.Equal(t, domain.
-		StatusPaused,
-		stateStatus,
-	)
-
-}
-
-func TestRuns_MarkJobRunsPausedByWorkflowRun_PgQueActiveClaimDoesNotTouchActiveCounter(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	fixture := seedPgQueClaimedWorkflowStepRun(t, ctx, q, "pause")
-	count, err := q.MarkJobRunsPausedByWorkflowRun(ctx, fixture.workflowRunID)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
-	got, err := q.GetRun(ctx, fixture.runID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		StatusPaused,
-		got.Status,
-	)
-
-	assertActiveCountTimestampUnchanged(t, ctx, fixture.jobID, fixture.counterUpdatedAt, "workflow pause")
-
-	var activeClaims int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM job_run_active_claims WHERE run_id = $1`,
-
-		fixture.runID).Scan(&activeClaims))
-	require.EqualValues(t, 1, activeClaims)
-
-	deleted, err := q.DeleteInactiveActiveClaims(ctx, 100)
-	require.NoError(t, err)
-	require.GreaterOrEqual(
-		t,
-		deleted,
-		int64(1))
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM job_run_active_claims WHERE run_id = $1`,
-
-		fixture.runID).Scan(&activeClaims))
-	require.EqualValues(t, 0, activeClaims)
-
+	slots, openAttempts := runSlotsAndOpenAttempts(t, ctx, jobRun.ID)
+	require.Zero(t, slots, "a paused run holds no concurrency slot")
+	require.Equal(t, 1, openAttempts, "the same attempt continues when the run runs again")
 }
 
 func TestRuns_MarkJobRunsPausedByWorkflowRun_SkipsNonExecuting(t *testing.T) {
@@ -705,7 +476,7 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_SkipsNonExecuting(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-pause-wf-skip"
+	projectID := testutil.ID("project-pause-wf-skip")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -719,7 +490,7 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_SkipsNonExecuting(t *testing.T) {
 
 	// Queued run should not be paused.
 	jobRun := baseRun(stepJob, newID())
-	jobRun.Status = domain.StatusQueued
+	jobRun.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		jobRun))
 
@@ -730,7 +501,6 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_SkipsNonExecuting(t *testing.T) {
 	count, err := q.MarkJobRunsPausedByWorkflowRun(ctx, wfRun.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }
 
 func TestRuns_MarkJobRunsPausedByWorkflowRun_Empty(t *testing.T) {
@@ -741,117 +511,28 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_Empty(t *testing.T) {
 	count, err := q.MarkJobRunsPausedByWorkflowRun(ctx, newID())
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }
 
-type pgQueClaimedWorkflowFixture struct {
-	workflowRunID    string
-	jobID            string
-	runID            string
-	counterUpdatedAt time.Time
-}
-
-func seedPgQueClaimedWorkflowStepRun(
-	t *testing.T,
-	ctx context.Context,
-	q *store.Queries,
-	suffix string,
-) pgQueClaimedWorkflowFixture {
-	t.Helper()
-
-	projectID := "project-pgque-workflow-" + suffix
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: new(projectID)})
-	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(stepJob.ID)})
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
-
-	jobRun := baseRun(stepJob, newID())
-	jobRun.Status = domain.StatusQueued
-	require.NoError(t, q.CreateRun(ctx,
-		jobRun))
-
-	testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{JobRunID: new(jobRun.ID)})
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_run_state SET job_max_concurrency = 1 WHERE run_id = $1`, jobRun.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"mark limited workflow run: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_active_claims (run_id, ready_generation, attempt, started_at)
-		SELECT run_id, ready_generation, attempt, NOW()
-		FROM job_run_state
-		WHERE run_id = $1`,
-		jobRun.ID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert active claim: %v", err)
-	}
-	counterUpdatedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_active_counts (job_id, concurrency_key, count, updated_at)
-		VALUES ($1, '', 0, $2)
-		ON CONFLICT (job_id, concurrency_key)
-		DO UPDATE SET count = 0, updated_at = EXCLUDED.updated_at`,
-		stepJob.ID, counterUpdatedAt,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed active count row: %v", err)
-	}
-
-	return pgQueClaimedWorkflowFixture{
-		workflowRunID:    wfRun.ID,
-		jobID:            stepJob.ID,
-		runID:            jobRun.ID,
-		counterUpdatedAt: counterUpdatedAt,
-	}
-}
-
-func assertActiveCountTimestampUnchanged(
-	t *testing.T,
-	ctx context.Context,
-	jobID string,
-	want time.Time,
-	action string,
-) {
-	t.Helper()
-
-	var got time.Time
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT updated_at
-		FROM job_active_counts
-		WHERE job_id = $1 AND concurrency_key = ''`,
-
-		jobID).Scan(&got))
-	require.True(t, got.Equal(want))
-
-}
-
-func assertRunLifecycleTransition(
-	t *testing.T,
-	ctx context.Context,
-	runID string,
-	from domain.RunStatus,
-	to domain.RunStatus,
-) {
+func assertRunTimelineMove(t *testing.T, ctx context.Context, runID string, from, to domain.RunStateName) {
 	t.Helper()
 
 	var count int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_lifecycle_events
-		WHERE run_id = $1
-		  AND from_status = $2
-		  AND to_status = $3`,
-
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM run_events
+		WHERE run_id = $1 AND type = 'state_changed' AND data->>'from' = $2 AND data->>'to' = $3`,
 		runID, from, to).Scan(&count))
-	require.EqualValues(t, 1, count)
+	require.Equal(t, 1, count, "one timeline event for %s to %s", from, to)
+}
 
+// runSlotsAndOpenAttempts counts what a run still holds from its claim.
+func runSlotsAndOpenAttempts(t *testing.T, ctx context.Context, runID string) (slots, openAttempts int) {
+	t.Helper()
+
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM run_slots WHERE run_id = $1),
+		       (SELECT count(*) FROM run_attempts WHERE run_id = $1 AND outcome IS NULL)`,
+		runID).Scan(&slots, &openAttempts))
+	return slots, openAttempts
 }
 
 // RequeuePausedJobRuns.
@@ -859,75 +540,43 @@ func assertRunLifecycleTransition(
 func TestRuns_RequeuePausedJobRuns_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
-	mustClean(t, ctx)
 
-	projectID := "project-requeue-paused"
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
-		ProjectID: new(projectID),
+	t.Run("R1 a requeued paused run is stored queued with a new generation", func(t *testing.T) {
+		mustClean(t, ctx)
+		projectID := testutil.ID("project-requeue-paused")
+		wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: new(projectID)})
+		stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
+		step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(stepJob.ID)})
+		wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
+
+		jobRun := baseRun(stepJob, newID())
+		jobRun.Status = domain.RunStateRunning
+		require.NoError(t, q.CreateRun(ctx, jobRun))
+		testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{JobRunID: new(jobRun.ID)})
+
+		_, err := q.MarkJobRunsPausedByWorkflowRun(ctx, wfRun.ID)
+		require.NoError(t, err)
+
+		var beforeGeneration, afterGeneration int64
+		var state domain.RunStateName
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT ready_generation FROM runs WHERE id = $1`, jobRun.ID).Scan(&beforeGeneration))
+
+		count, err := q.RequeuePausedJobRuns(ctx, wfRun.ID)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count)
+
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT state, ready_generation FROM runs WHERE id = $1`, jobRun.ID).Scan(&state, &afterGeneration))
+		require.Equal(t, domain.RunStateQueued, state)
+		require.Equal(t, beforeGeneration+1, afterGeneration)
+		assertRunTimelineMove(t, ctx, jobRun.ID, domain.RunStatePaused, domain.RunStateQueued)
+
+		// The next failed attempt can requeue the run again.
+		require.NoError(t, q.UpdateRunStatus(ctx, jobRun.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+		require.NoError(t, q.UpdateRunStatus(ctx, jobRun.ID, domain.RunStateRunning, domain.RunStateQueued,
+			map[string]any{"attempt": 2}))
 	})
-	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
-		JobID: new(stepJob.ID),
-	})
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
-		ProjectID: new(projectID),
-	})
-
-	// Create executing run, pause it, then requeue.
-	jobRun := baseRun(stepJob, newID())
-	jobRun.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		jobRun))
-
-	testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{
-		JobRunID: new(jobRun.ID),
-	})
-
-	_, err := q.MarkJobRunsPausedByWorkflowRun(ctx, wfRun.ID)
-	require.NoError(t, err)
-
-	var beforeGeneration int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT ready_generation FROM job_run_state WHERE run_id = $1`,
-
-		jobRun.ID).Scan(&beforeGeneration))
-
-	count, err := q.RequeuePausedJobRuns(ctx, wfRun.ID)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
-	got, err := q.GetRun(ctx, jobRun.ID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		StatusQueued,
-		got.Status,
-	)
-
-	var ledgerStatus, stateStatus domain.RunStatus
-	var afterGeneration int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT jr.status, s.status, s.ready_generation
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		WHERE jr.id = $1`,
-
-		jobRun.ID,
-	).Scan(&ledgerStatus, &stateStatus, &afterGeneration))
-	require.Equal(t, domain.
-		StatusExecuting,
-		ledgerStatus,
-	)
-	require.Equal(t, domain.
-		StatusQueued,
-		stateStatus,
-	)
-	require.Equal(t, beforeGeneration+
-		1, afterGeneration,
-	)
-
 }
 
 func TestRuns_RequeuePausedJobRuns_SkipsNonPaused(t *testing.T) {
@@ -938,7 +587,6 @@ func TestRuns_RequeuePausedJobRuns_SkipsNonPaused(t *testing.T) {
 	count, err := q.RequeuePausedJobRuns(ctx, newID())
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }
 
 // ActivateDueRuns.
@@ -948,13 +596,13 @@ func TestRuns_ActivateDueRuns_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-activate-due")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-activate-due"))
 
 	// Create a delayed run scheduled in the past.
 	r := baseRun(job, newID())
 	past := time.Now().UTC().Add(-10 * time.Minute)
 	r.ScheduledAt = &past
-	r.Status = domain.StatusDelayed
+	r.Status = domain.RunStateScheduled
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 
@@ -965,55 +613,16 @@ func TestRuns_ActivateDueRuns_HappyPath(t *testing.T) {
 	got, err := q.GetRun(ctx, r.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		got.Status,
 	)
 
-	var ledgerStatus, stateStatus, readStatus domain.RunStatus
-	var readyEvents, lifecycleEvents int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT jr.status, s.status, rs.status,
-		       (SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = jr.id AND reason = 'delayed_due'),
-		       (SELECT COUNT(*) FROM job_run_lifecycle_events WHERE run_id = jr.id AND from_status = 'delayed' AND to_status = 'queued')
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		JOIN job_run_read_state rs ON rs.run_id = jr.id
-		WHERE jr.id = $1`,
-
-		r.ID).Scan(&ledgerStatus, &stateStatus, &readStatus, &readyEvents,
-		&lifecycleEvents))
-	require.Equal(t, domain.
-		StatusDelayed,
-		ledgerStatus,
-	)
-	require.Equal(t, domain.
-		StatusDelayed,
-		stateStatus,
-	)
-	require.Equal(t, domain.
-		StatusQueued,
-		readStatus,
-	)
-	require.EqualValues(t, 1, readyEvents)
-	require.EqualValues(t, 1, lifecycleEvents)
+	assertRunTimelineMove(t, ctx, r.ID, domain.RunStateScheduled, domain.RunStateQueued)
 
 	count, err = q.ActivateDueRuns(ctx, 100)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
-	var duplicateReadyEvents int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_ready_events
-		WHERE run_id = $1 AND reason = 'delayed_due'`,
-
-		r.ID).Scan(&duplicateReadyEvents))
-	require.EqualValues(t, 1, duplicateReadyEvents)
-
+	assertRunTimelineMove(t, ctx, r.ID, domain.RunStateScheduled, domain.RunStateQueued)
 }
 
 func TestRuns_ActivateDueRuns_KeepsFuture(t *testing.T) {
@@ -1021,19 +630,18 @@ func TestRuns_ActivateDueRuns_KeepsFuture(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-activate-future")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-activate-future"))
 
 	future := time.Now().UTC().Add(1 * time.Hour)
 	r := baseRun(job, newID())
 	r.ScheduledAt = &future
-	r.Status = domain.StatusDelayed
+	r.Status = domain.RunStateScheduled
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 
 	count, err := q.ActivateDueRuns(ctx, 100)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }
 
 func TestRuns_ActivateDueRuns_Empty(t *testing.T) {
@@ -1044,7 +652,6 @@ func TestRuns_ActivateDueRuns_Empty(t *testing.T) {
 	count, err := q.ActivateDueRuns(ctx, 100)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }
 
 // BulkCancelRuns.
@@ -1054,14 +661,14 @@ func TestRuns_BulkCancelRuns_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-bulk-cancel")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-bulk-cancel"))
 	r1 := baseRun(job, newID())
-	r1.Status = domain.StatusExecuting
+	r1.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		r1))
 
 	r2 := baseRun(job, newID())
-	r2.Status = domain.StatusQueued
+	r2.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		r2))
 
@@ -1072,119 +679,8 @@ func TestRuns_BulkCancelRuns_HappyPath(t *testing.T) {
 
 		2)
 
-	assertBulkCanceledViaTerminalState(t, ctx, r1.ID, domain.StatusExecuting, "bulk cancel")
-	assertBulkCanceledViaTerminalState(t, ctx, r2.ID, domain.StatusQueued, "bulk cancel")
-}
-
-func TestRuns_BulkCancelRuns_ReleasesActiveCounterWithoutMutatingHotState(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-bulk-cancel-counter")
-	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		run))
-
-	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE job_run_state
-		SET job_max_concurrency = 1
-		WHERE run_id = $1`, run.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"mark constrained state: %v", err)
-	}
-
-	var before int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COALESCE(SUM(count), 0)
-		FROM job_active_counts
-		WHERE job_id = $1`,
-
-		job.ID,
-	).Scan(&before))
-	require.EqualValues(t, 1, before)
-
-	results, err := q.BulkCancelRuns(ctx, []string{run.ID}, time.Now().UTC(), "bulk cancel")
-	require.NoError(t, err)
-	require.Len(t, results,
-
-		1)
-
-	var after int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COALESCE(SUM(count), 0)
-		FROM job_active_counts
-		WHERE job_id = $1`,
-
-		job.ID,
-	).Scan(&after))
-	require.EqualValues(t, 0, after)
-
-	assertBulkCanceledViaTerminalState(t, ctx, run.ID, domain.StatusExecuting, "bulk cancel")
-}
-
-func TestRuns_BulkCancelRuns_DoesNotRewriteZeroActiveCounter(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-bulk-cancel-zero-counter")
-	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		run))
-
-	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE job_run_state
-		SET job_max_concurrency = 1
-		WHERE run_id = $1`, run.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"mark constrained state: %v", err)
-	}
-
-	counterUpdatedAt := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_active_counts (job_id, concurrency_key, count, updated_at)
-		VALUES ($1, '', 0, $2)
-		ON CONFLICT (job_id, concurrency_key)
-		DO UPDATE SET count = 0, updated_at = EXCLUDED.updated_at`,
-		job.ID, counterUpdatedAt,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed zero active count: %v", err)
-	}
-
-	results, err := q.BulkCancelRuns(ctx, []string{run.ID}, time.Now().UTC(), "bulk cancel")
-	require.NoError(t, err)
-	require.Len(t, results,
-
-		1)
-
-	var count int
-	var updatedAt time.Time
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT count, updated_at
-		FROM job_active_counts
-		WHERE job_id = $1
-		  AND concurrency_key = ''`,
-
-		job.ID).Scan(
-		&count, &updatedAt))
-	require.EqualValues(t, 0, count)
-	require.True(t, updatedAt.
-		Equal(counterUpdatedAt))
-
-	assertBulkCanceledViaTerminalState(t, ctx, run.ID, domain.StatusExecuting, "bulk cancel")
+	assertRunCanceled(t, ctx, r1.ID, domain.RunStateRunning, "bulk cancel")
+	assertRunCanceled(t, ctx, r2.ID, domain.RunStateQueued, "bulk cancel")
 }
 
 func TestRuns_BulkCancelRuns_SkipsTerminal(t *testing.T) {
@@ -1192,24 +688,21 @@ func TestRuns_BulkCancelRuns_SkipsTerminal(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-bulk-cancel-terminal")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-bulk-cancel-terminal"))
 	r := baseRun(job, newID())
-	r.Status = domain.StatusExecuting
+	r.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 	require.NoError(t, q.UpdateRunStatus(ctx, r.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		map[string]any{"finished_at": time.Now().UTC()}))
 
 	results, err := q.BulkCancelRuns(ctx, []string{r.ID}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
-	require.Len(t, results,
-
-		0)
-
+	require.Empty(t, results)
 }
 
 func TestRuns_BulkCancelRuns_EmptyIDs(t *testing.T) {
@@ -1220,62 +713,21 @@ func TestRuns_BulkCancelRuns_EmptyIDs(t *testing.T) {
 	results, err := q.BulkCancelRuns(ctx, []string{}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.Nil(t, results)
-
 }
 
-func assertBulkCanceledViaTerminalState(
-	t *testing.T,
-	ctx context.Context,
-	runID string,
-	wantHotStatus domain.RunStatus,
-	wantReason string,
-) {
+func assertRunCanceled(t *testing.T, ctx context.Context, runID string, from domain.RunStateName, wantReason string) {
 	t.Helper()
-
-	var hotStatus domain.RunStatus
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT status
-		FROM job_run_state
-		WHERE run_id = $1`,
-		runID,
-	).Scan(&hotStatus))
-	require.Equal(t, wantHotStatus,
-
-		hotStatus,
-	)
-
-	var terminalStatus domain.RunStatus
-	var terminalFinishedAt time.Time
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT status, finished_at
-		FROM job_run_terminal_state
-		WHERE run_id = $1`,
-
-		runID,
-	).Scan(&terminalStatus, &terminalFinishedAt))
-	require.Equal(t, domain.
-		StatusCanceled,
-		terminalStatus,
-	)
-	require.False(t, terminalFinishedAt.
-		IsZero(),
-	)
 
 	got, err := mustStore(t).GetRun(ctx, runID)
 	require.NoError(t, err)
-	require.Equal(t, domain.
-		StatusCanceled,
-		got.
-			Status)
-	require.False(t, wantReason !=
-		"" &&
-		got.Error !=
-			wantReason)
+	require.Equal(t, domain.RunStateCanceled, got.Status)
+	require.NotNil(t, got.FinishedAt)
+	require.Equal(t, wantReason, got.Error)
+	assertRunTimelineMove(t, ctx, runID, from, domain.RunStateCanceled)
 
+	slots, openAttempts := runSlotsAndOpenAttempts(t, ctx, runID)
+	require.Zero(t, slots)
+	require.Zero(t, openAttempts)
 }
 
 // CancelChildRunsByParentIDs.
@@ -1285,12 +737,12 @@ func TestRuns_CancelChildRunsByParentIDs_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cancel-children")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cancel-children"))
 	parent := mustCreateRun(t, ctx, q, job)
 
 	child := baseRun(job, newID())
 	child.ParentRunID = parent.ID
-	child.Status = domain.StatusExecuting
+	child.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		child))
 
@@ -1301,11 +753,11 @@ func TestRuns_CancelChildRunsByParentIDs_HappyPath(t *testing.T) {
 	got, err := q.GetRun(ctx, child.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusCanceled,
+		RunStateCanceled,
 		got.
 			Status)
 
-	assertBulkCanceledViaTerminalState(t, ctx, child.ID, domain.StatusExecuting, "parent canceled")
+	assertRunCanceled(t, ctx, child.ID, domain.RunStateRunning, "parent canceled")
 }
 
 func TestRuns_CancelChildRunsByParentIDs_NoChildren(t *testing.T) {
@@ -1316,7 +768,6 @@ func TestRuns_CancelChildRunsByParentIDs_NoChildren(t *testing.T) {
 	count, err := q.CancelChildRunsByParentIDs(ctx, []string{newID()}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
 }
 
 func TestRuns_CancelChildRunsByParentIDs_EmptyParentIDs(t *testing.T) {
@@ -1327,78 +778,6 @@ func TestRuns_CancelChildRunsByParentIDs_EmptyParentIDs(t *testing.T) {
 	count, err := q.CancelChildRunsByParentIDs(ctx, []string{}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
-
-}
-
-// BulkReplayDeadLetterRuns.
-
-func TestRuns_BulkReplayDeadLetterRuns_HappyPath(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-bulk-replay")
-
-	r := baseRun(job, newID())
-	r.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		r))
-	require.NoError(t, q.UpdateRunStatus(ctx, r.
-		ID, domain.StatusExecuting,
-
-		domain.StatusDeadLetter,
-
-		nil))
-
-	replayed, err := q.BulkReplayDeadLetterRuns(ctx, []string{r.ID}, "", 0)
-	require.NoError(t, err)
-	require.Len(t, replayed,
-
-		1)
-	require.Equal(t, domain.
-		StatusQueued,
-		replayed[0].Status)
-
-}
-
-func TestRuns_BulkReplayDeadLetterRuns_ByProjectID(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "project-bulk-replay-project"
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	for range 3 {
-		r := baseRun(job, newID())
-		r.Status = domain.StatusExecuting
-		require.NoError(t, q.CreateRun(ctx,
-			r))
-		require.NoError(t, q.UpdateRunStatus(ctx, r.
-			ID, domain.StatusExecuting,
-
-			domain.StatusDeadLetter,
-
-			nil))
-
-	}
-
-	replayed, err := q.BulkReplayDeadLetterRuns(ctx, nil, projectID, 100)
-	require.NoError(t, err)
-	require.Len(t, replayed,
-
-		3)
-
-}
-
-func TestRuns_BulkReplayDeadLetterRuns_NoneAvailable(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	_, err := q.BulkReplayDeadLetterRuns(ctx, nil, "nonexistent-project", 100)
-	require.Error(t, err)
-
 }
 
 // BatchUpdateHeartbeat.
@@ -1408,22 +787,23 @@ func TestRuns_BatchUpdateHeartbeat_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-heartbeat")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-heartbeat"))
 	r1 := mustCreateRun(t, ctx, q, job)
 	r2 := mustCreateRun(t, ctx, q, job)
+	mustStartStaleRun(t, ctx, q, r1.ID)
+	mustStartStaleRun(t, ctx, q, r2.ID)
 	require.NoError(t, q.BatchUpdateHeartbeat(ctx,
-		[]string{r1.ID,
-			r2.ID}))
+		[]string{
+			r1.ID,
+			r2.ID,
+		}))
 
-	got1, _ := q.GetRun(ctx, r1.ID)
-	got2, _ := q.GetRun(ctx, r2.ID)
-	require.NotNil(t, got1.
-		HeartbeatAt,
-	)
-	require.NotNil(t, got2.
-		HeartbeatAt,
-	)
-
+	for _, id := range []string{r1.ID, r2.ID} {
+		got, err := q.GetRun(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, got.HeartbeatAt)
+		require.WithinDuration(t, time.Now(), *got.HeartbeatAt, time.Minute)
+	}
 }
 
 func TestRuns_BatchUpdateHeartbeat_EmptyIDs(t *testing.T) {
@@ -1432,7 +812,6 @@ func TestRuns_BatchUpdateHeartbeat_EmptyIDs(t *testing.T) {
 	mustClean(t, ctx)
 	require.NoError(t, q.BatchUpdateHeartbeat(ctx,
 		[]string{}))
-
 }
 
 func TestRuns_BatchUpdateHeartbeat_NonexistentIDs(t *testing.T) {
@@ -1443,7 +822,6 @@ func TestRuns_BatchUpdateHeartbeat_NonexistentIDs(t *testing.T) {
 		[]string{newID(), newID()}))
 
 	// Should not error even with nonexistent IDs.
-
 }
 
 func BenchmarkHeartbeatWritePath(b *testing.B) {
@@ -1456,7 +834,7 @@ func BenchmarkHeartbeatWritePath(b *testing.B) {
 		b.Fatalf("CleanTables() error = %v", err)
 	}
 
-	job := baseJob(newID(), "project-heartbeat-bench")
+	job := baseJob(newID(), testutil.ID("project-heartbeat-bench"))
 	if err := q.CreateJob(ctx, job); err != nil {
 		b.Fatalf("CreateJob() error = %v", err)
 	}
@@ -1465,7 +843,7 @@ func BenchmarkHeartbeatWritePath(b *testing.B) {
 	ids := make([]string, 0, runCount)
 	for range runCount {
 		run := baseRun(job, newID())
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		now := time.Now().UTC()
 		run.StartedAt = &now
 		run.HeartbeatAt = &now
@@ -1474,27 +852,13 @@ func BenchmarkHeartbeatWritePath(b *testing.B) {
 		}
 		ids = append(ids, run.ID)
 	}
-	if err := q.BatchUpsertHeartbeatSideTable(ctx, ids); err != nil {
-		b.Fatalf("seed side-table heartbeats: %v", err)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := q.BatchUpdateHeartbeat(ctx, ids); err != nil {
+			b.Fatalf("BatchUpdateHeartbeat() error = %v", err)
+		}
 	}
-
-	b.Run("job_runs_heartbeat_at", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			if err := q.BatchUpdateHeartbeat(ctx, ids); err != nil {
-				b.Fatalf("BatchUpdateHeartbeat() error = %v", err)
-			}
-		}
-	})
-
-	b.Run("side_table_upsert", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			if err := q.BatchUpsertHeartbeatSideTable(ctx, ids); err != nil {
-				b.Fatalf("BatchUpsertHeartbeatSideTable() error = %v", err)
-			}
-		}
-	})
 }
 
 // ResetRunIdempotencyKey.
@@ -1504,20 +868,20 @@ func TestRuns_ResetRunIdempotencyKey_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reset-idemp")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reset-idemp"))
 	r := baseRun(job, newID())
 	r.IdempotencyKey = "unique-key-123"
-	require.NoError(t, q.CreateRun(ctx,
-		r))
-	require.NoError(t, q.ResetRunIdempotencyKey(
-		ctx, r.ID))
+	mustCreateKeyedRun(t, ctx, q, r)
+	require.NoError(t, q.ResetRunIdempotencyKey(ctx, scopedProject(r.ProjectID), r.ID))
 
 	got, err := q.GetRun(ctx, r.ID)
 	require.NoError(t, err)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		IdempotencyKey,
 	)
-
+	free, err := q.GetRunByIdempotencyKey(ctx, job.ID, "unique-key-123")
+	require.NoError(t, err)
+	require.Nil(t, free, "a reset key is free again")
 }
 
 func TestRuns_ResetRunIdempotencyKey_AlreadyEmpty(t *testing.T) {
@@ -1525,13 +889,11 @@ func TestRuns_ResetRunIdempotencyKey_AlreadyEmpty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reset-idemp-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reset-idemp-empty"))
 	r := mustCreateRun(t, ctx, q, job)
-	require.NoError(t, q.ResetRunIdempotencyKey(
-		ctx, r.ID))
+	require.NoError(t, q.ResetRunIdempotencyKey(ctx, scopedProject(r.ProjectID), r.ID))
 
 	// Should be a no-op when idempotency_key is already empty.
-
 }
 
 func TestRuns_ResetRunIdempotencyKey_NotFound(t *testing.T) {
@@ -1539,9 +901,8 @@ func TestRuns_ResetRunIdempotencyKey_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.ResetRunIdempotencyKey(ctx, newID())
+	err := q.ResetRunIdempotencyKey(ctx, scopedProject(newID()), newID())
 	require.Error(t, err)
-
 }
 
 // RescheduleRun.
@@ -1551,307 +912,54 @@ func TestRuns_RescheduleRun_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reschedule")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reschedule"))
 	r := baseRun(job, newID())
-	r.Status = domain.StatusQueued
+	r.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 
 	newSchedule := time.Now().UTC().Add(2 * time.Hour)
-	require.NoError(t, q.RescheduleRun(ctx, r.ID,
+	require.NoError(t, q.RescheduleRun(ctx, scopedProject(r.ProjectID), r.ID,
 		newSchedule, nil,
 	))
 
 	got, err := q.GetRun(ctx, r.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusDelayed,
+		RunStateScheduled,
 		got.Status,
 	)
 	require.False(t, got.ScheduledAt ==
 		nil || got.
 		ScheduledAt.Before(time.Now().UTC()))
 
-	var ledgerStatus domain.RunStatus
-	var ledgerScheduledAt *time.Time
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT status, scheduled_at
-		FROM job_runs
-		WHERE id = $1
-	`,
-		r.ID).Scan(&ledgerStatus,
-		&ledgerScheduledAt))
-	require.Equal(t, domain.
-		StatusQueued,
-		ledgerStatus,
-	)
-	require.Nil(t, ledgerScheduledAt)
-
+	assertRunTimelineMove(t, ctx, r.ID, domain.RunStateQueued, domain.RunStateScheduled)
 }
 
-func TestRuns_RescheduleRun_SameDelayedScheduleDoesNotRewriteState(t *testing.T) {
+func TestRuns_RescheduleRun_SameScheduleIsNotAMove(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reschedule-noop")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reschedule-noop"))
 	scheduledAt := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Microsecond)
 	r := baseRun(job, newID())
-	r.Status = domain.StatusDelayed
+	r.Status = domain.RunStateScheduled
 	r.ScheduledAt = &scheduledAt
-	require.NoError(t, q.CreateRun(ctx,
-		r))
+	require.NoError(t, q.CreateRun(ctx, r))
 
-	var beforeUpdatedAt time.Time
-	var beforeReadyGeneration int64
-	var beforeCacheVersions int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT s.updated_at, s.ready_generation,
-		       (SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id = s.run_id)
-		FROM job_run_state s
-		WHERE s.run_id = $1
-	`,
+	require.NoError(t, q.RescheduleRun(ctx, scopedProject(r.ProjectID), r.ID, scheduledAt, nil))
 
-		r.ID).Scan(&beforeUpdatedAt, &beforeReadyGeneration, &beforeCacheVersions))
-
-	time.Sleep(2 * time.Millisecond)
-	require.NoError(t, q.RescheduleRun(ctx, r.ID,
-		scheduledAt, nil,
-	))
-
-	var afterUpdatedAt time.Time
-	var afterReadyGeneration int64
-	var afterCacheVersions int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT s.updated_at, s.ready_generation,
-		       (SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id = s.run_id)
-		FROM job_run_state s
-		WHERE s.run_id = $1
-	`,
-
-		r.ID).Scan(&afterUpdatedAt, &afterReadyGeneration,
-		&afterCacheVersions,
-	))
-	require.True(t, afterUpdatedAt.
-		Equal(beforeUpdatedAt))
-	require.Equal(t, beforeReadyGeneration,
-
-		afterReadyGeneration,
-	)
-	require.Equal(t, beforeCacheVersions,
-
-		afterCacheVersions,
-	)
-
-}
-
-func TestRuns_RescheduleRun_SamePayloadDoesNotRewriteLedger(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-reschedule-payload-noop")
-	scheduledAt := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Microsecond)
-	payload := json.RawMessage(`{"kind":"same","value":1}`)
-	r := baseRun(job, newID())
-	r.Status = domain.StatusDelayed
-	r.ScheduledAt = &scheduledAt
-	r.Payload = payload
-	require.NoError(t, q.CreateRun(ctx,
-		r))
-
-	var beforeLedgerXmin string
-	var beforeStateXmin string
-	var beforeCacheVersions int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT
-			jr.xmin::text,
-			s.xmin::text,
-			(SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id = jr.id)
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		WHERE jr.id = $1
-	`,
-
-		r.
-			ID).Scan(&beforeLedgerXmin, &beforeStateXmin, &beforeCacheVersions),
-	)
-	require.NoError(t, q.RescheduleRun(ctx, r.ID,
-		scheduledAt, payload,
-	))
-
-	var afterLedgerXmin string
-	var afterStateXmin string
-	var afterCacheVersions int
-	var gotPayload json.RawMessage
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT
-			jr.xmin::text,
-			s.xmin::text,
-			(SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id = jr.id),
-			jr.payload
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		WHERE jr.id = $1
-	`,
-
-		r.ID).Scan(&afterLedgerXmin,
-		&afterStateXmin,
-		&afterCacheVersions,
-
-		&gotPayload))
-	require.Equal(t, beforeLedgerXmin,
-
-		afterLedgerXmin,
-	)
-	require.Equal(t, beforeStateXmin,
-
-		afterStateXmin,
-	)
-	require.Equal(t, beforeCacheVersions,
-
-		afterCacheVersions,
-	)
-	require.True(t, jsonEqual(gotPayload,
-		payload,
-	))
-
-	changedPayload := json.RawMessage(`{"kind":"changed","value":2}`)
-	require.NoError(t, q.RescheduleRun(ctx, r.ID,
-		scheduledAt, changedPayload,
-	))
-
-	var changedLedgerXmin string
-	var changedCacheVersions int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT
-			jr.xmin::text,
-			(SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id = jr.id)
-		FROM job_runs jr
-		WHERE jr.id = $1
-	`,
-
-		r.
-			ID).Scan(&changedLedgerXmin, &changedCacheVersions))
-	require.NotEqual(t, afterLedgerXmin,
-
-		changedLedgerXmin,
-	)
-	require.Equal(t, afterCacheVersions+
-		1, changedCacheVersions,
-	)
-
-}
-
-func TestRuns_UpdateRunStatus_SameLedgerPayloadDoesNotRewriteJobRuns(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-status-ledger-payload-noop")
-	payload := json.RawMessage(`{"kind":"same","value":1}`)
-	unchanged := baseRun(job, newID())
-	unchanged.Status = domain.StatusExecuting
-	unchanged.Payload = payload
-	require.NoError(t, q.CreateRun(ctx,
-		unchanged,
-	))
-
-	var beforeXmin string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text
-		FROM job_runs
-		WHERE id = $1`,
-		unchanged.
-			ID).Scan(&beforeXmin),
-	)
-	require.NoError(t, q.UpdateRunStatus(ctx, unchanged.
-		ID, domain.
-		StatusExecuting,
-
-		domain.
-			StatusCompleted, map[string]any{"payload": payload,
-			"finished_at": time.Now().UTC()}))
-
-	var afterXmin string
-	var terminalStatus domain.RunStatus
-	var gotPayload json.RawMessage
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT jr.xmin::text, rs.status, jr.payload
-		FROM job_runs jr
-		JOIN job_run_read_state rs ON rs.run_id = jr.id
-		WHERE jr.id = $1`,
-
-		unchanged.
-			ID).Scan(&afterXmin, &terminalStatus, &gotPayload))
-	require.Equal(t, beforeXmin,
-
-		afterXmin,
-	)
-	require.Equal(t, domain.
-		StatusCompleted,
-		terminalStatus,
-	)
-	require.True(t, jsonEqual(gotPayload,
-		payload,
-	))
-
-	changed := baseRun(job, newID())
-	changed.Status = domain.StatusExecuting
-	changed.Payload = payload
-	require.NoError(t, q.CreateRun(ctx,
-		changed),
-	)
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text
-		FROM job_runs
-		WHERE id = $1`,
-		changed.
-			ID).Scan(&beforeXmin))
-
-	changedPayload := json.RawMessage(`{"kind":"changed","value":2}`)
-	require.NoError(t, q.UpdateRunStatus(ctx, changed.
-		ID, domain.
-		StatusExecuting,
-		domain.
-			StatusCompleted, map[string]any{"payload": changedPayload,
-			"finished_at": time.
-				Now().UTC()}))
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text, payload
-		FROM job_runs
-		WHERE id = $1`,
-
-		changed.ID).Scan(&afterXmin,
-		&gotPayload))
-	require.NotEqual(t, beforeXmin,
-
-		afterXmin,
-	)
-	require.True(t, jsonEqual(gotPayload,
-		changedPayload,
-	))
-
+	var generation int64
+	var events, outbox int
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `
+		SELECT ready_generation,
+		       (SELECT count(*) FROM run_events WHERE run_id = runs.id),
+		       (SELECT count(*) FROM event_outbox WHERE aggregate_id = runs.id::text AND topic = 'run.state_changed')
+		FROM runs WHERE id = $1`, r.ID).Scan(&generation, &events, &outbox))
+	require.EqualValues(t, 1, generation)
+	require.Zero(t, events)
+	require.Zero(t, outbox)
 }
 
 func TestRuns_RescheduleRun_NotFound(t *testing.T) {
@@ -1859,9 +967,8 @@ func TestRuns_RescheduleRun_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.RescheduleRun(ctx, newID(), time.Now().UTC().Add(time.Hour), nil)
+	err := q.RescheduleRun(ctx, scopedProject(newID()), newID(), time.Now().UTC().Add(time.Hour), nil)
 	require.Error(t, err)
-
 }
 
 func TestRuns_RescheduleRun_CannotRescheduleExecuting(t *testing.T) {
@@ -1869,15 +976,14 @@ func TestRuns_RescheduleRun_CannotRescheduleExecuting(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-reschedule-exec")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-reschedule-exec"))
 	r := baseRun(job, newID())
-	r.Status = domain.StatusExecuting
+	r.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 
-	err := q.RescheduleRun(ctx, r.ID, time.Now().UTC().Add(time.Hour), nil)
+	err := q.RescheduleRun(ctx, scopedProject(r.ProjectID), r.ID, time.Now().UTC().Add(time.Hour), nil)
 	require.Error(t, err)
-
 }
 
 // BulkCancelByFilter.
@@ -1887,25 +993,25 @@ func TestRuns_BulkCancelByFilter_ByJobID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-bulk-cancel-filter"
+	projectID := testutil.ID("project-bulk-cancel-filter")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	r1 := baseRun(job, newID())
-	r1.Status = domain.StatusQueued
+	r1.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		r1))
 
 	r2 := baseRun(job, newID())
-	r2.Status = domain.StatusQueued
+	r2.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		r2))
 
-	ids, err := q.BulkCancelByFilter(ctx, projectID, store.BulkCancelFilter{JobID: job.ID}, time.Now().UTC(), "filter cancel")
+	ids, err := q.BulkCancelByFilterScoped(ctx, scopedProject(projectID), store.BulkCancelFilter{JobID: job.ID}, time.Now().UTC(), "filter cancel")
 	require.NoError(t, err)
 	require.Len(t, ids, 2)
 
-	assertBulkCanceledViaTerminalState(t, ctx, r1.ID, domain.StatusQueued, "filter cancel")
-	assertBulkCanceledViaTerminalState(t, ctx, r2.ID, domain.StatusQueued, "filter cancel")
+	assertRunCanceled(t, ctx, r1.ID, domain.RunStateQueued, "filter cancel")
+	assertRunCanceled(t, ctx, r2.ID, domain.RunStateQueued, "filter cancel")
 }
 
 func TestRuns_BulkCancelByFilter_Empty(t *testing.T) {
@@ -1913,10 +1019,9 @@ func TestRuns_BulkCancelByFilter_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	ids, err := q.BulkCancelByFilter(ctx, "nonexistent-project", store.BulkCancelFilter{}, time.Now().UTC(), "cancel")
+	ids, err := q.BulkCancelByFilterScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), store.BulkCancelFilter{}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
-	require.Len(t, ids, 0)
-
+	require.Empty(t, ids)
 }
 
 func TestRuns_BulkCancelByFilter_ExcludesExecuting(t *testing.T) {
@@ -1924,18 +1029,17 @@ func TestRuns_BulkCancelByFilter_ExcludesExecuting(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-bulk-cancel-filter-exec"
+	projectID := testutil.ID("project-bulk-cancel-filter-exec")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	r := baseRun(job, newID())
-	r.Status = domain.StatusExecuting
+	r.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 
-	ids, err := q.BulkCancelByFilter(ctx, projectID, store.BulkCancelFilter{}, time.Now().UTC(), "cancel")
+	ids, err := q.BulkCancelByFilterScoped(ctx, scopedProject(projectID), store.BulkCancelFilter{}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
-	require.Len(t, ids, 0)
-
+	require.Empty(t, ids)
 }
 
 // CountActiveRunsForJob.
@@ -1945,27 +1049,27 @@ func TestRuns_CountActiveRunsForJob_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-count-active")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-count-active"))
 
 	r1 := baseRun(job, newID())
-	r1.Status = domain.StatusQueued
+	r1.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		r1))
 
 	r2 := baseRun(job, newID())
-	r2.Status = domain.StatusExecuting
+	r2.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		r2))
 
 	r3 := baseRun(job, newID())
-	r3.Status = domain.StatusExecuting
+	r3.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		r3))
 	require.NoError(t, q.UpdateRunStatus(ctx, r3.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 		map[string]any{"finished_at": time.
 			Now().UTC()}))
 
@@ -1973,8 +1077,7 @@ func TestRuns_CountActiveRunsForJob_HappyPath(t *testing.T) {
 
 	count, err := q.CountActiveRunsForJob(ctx, job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestRuns_CountActiveRunsForJob_Zero(t *testing.T) {
@@ -1984,8 +1087,7 @@ func TestRuns_CountActiveRunsForJob_Zero(t *testing.T) {
 
 	count, err := q.CountActiveRunsForJob(ctx, newID())
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
-
+	require.Equal(t, 0, count)
 }
 
 func TestRuns_CountActiveRunsForJob_CrossJobIsolation(t *testing.T) {
@@ -1993,23 +1095,22 @@ func TestRuns_CountActiveRunsForJob_CrossJobIsolation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job1 := mustCreateJob(t, ctx, q, "project-count-active-iso")
-	job2 := mustCreateJob(t, ctx, q, "project-count-active-iso")
+	job1 := mustCreateJob(t, ctx, q, testutil.ID("project-count-active-iso"))
+	job2 := mustCreateJob(t, ctx, q, testutil.ID("project-count-active-iso"))
 
 	r1 := baseRun(job1, newID())
-	r1.Status = domain.StatusQueued
+	r1.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		r1))
 
 	r2 := baseRun(job2, newID())
-	r2.Status = domain.StatusQueued
+	r2.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		r2))
 
 	count, err := q.CountActiveRunsForJob(ctx, job1.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
 // CancelActiveRunsForJob.
@@ -2019,17 +1120,17 @@ func TestRuns_CancelActiveRunsForJob_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cancel-active")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cancel-active"))
 
 	r1 := baseRun(job, newID())
-	r1.Status = domain.StatusQueued
-	r1.WorkflowStepRunID = "step-run-cancel-active"
+	r1.Status = domain.RunStateQueued
+	r1.WorkflowStepRunID = testutil.ID("step-run-cancel-active")
 	r1.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
 		r1))
 
 	r2 := baseRun(job, newID())
-	r2.Status = domain.StatusExecuting
+	r2.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		r2))
 
@@ -2043,13 +1144,13 @@ func TestRuns_CancelActiveRunsForJob_HappyPath(t *testing.T) {
 	for _, cr := range canceled {
 		byID[cr.ID] = cr
 	}
-	if got := byID[r1.ID]; got.WorkflowStepRunID != "step-run-cancel-active" || got.JobID != job.ID || got.ProjectID != job.ProjectID || got.ExecutionMode != domain.ExecutionModeWorker {
+	if got := byID[r1.ID]; got.WorkflowStepRunID != testutil.ID("step-run-cancel-active") || got.JobID != job.ID || got.ProjectID != job.ProjectID || got.ExecutionMode != domain.ExecutionModeWorker {
 		require.Failf(t, "test failure",
 
 			"canceled run metadata = %+v", got)
 	}
-	assertBulkCanceledViaTerminalState(t, ctx, r1.ID, domain.StatusQueued, "cron overlap")
-	assertBulkCanceledViaTerminalState(t, ctx, r2.ID, domain.StatusExecuting, "cron overlap")
+	assertRunCanceled(t, ctx, r1.ID, domain.RunStateQueued, "cron overlap")
+	assertRunCanceled(t, ctx, r2.ID, domain.RunStateRunning, "cron overlap")
 }
 
 func TestRuns_CancelActiveRunsForJobExcept_PreservesReplacementRun(t *testing.T) {
@@ -2057,15 +1158,15 @@ func TestRuns_CancelActiveRunsForJobExcept_PreservesReplacementRun(t *testing.T)
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cancel-active-except")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cancel-active-except"))
 
 	oldRun := baseRun(job, newID())
-	oldRun.Status = domain.StatusExecuting
+	oldRun.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		oldRun))
 
 	replacement := baseRun(job, newID())
-	replacement.Status = domain.StatusQueued
+	replacement.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		replacement,
 	))
@@ -2079,10 +1180,9 @@ func TestRuns_CancelActiveRunsForJobExcept_PreservesReplacementRun(t *testing.T)
 	gotReplacement, err := q.GetRun(ctx, replacement.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		gotReplacement.
 			Status)
-
 }
 
 func TestRuns_CancelActiveRunsForJob_NoActiveRuns(t *testing.T) {
@@ -2092,10 +1192,7 @@ func TestRuns_CancelActiveRunsForJob_NoActiveRuns(t *testing.T) {
 
 	canceled, err := q.CancelActiveRunsForJob(ctx, newID(), "cancel")
 	require.NoError(t, err)
-	require.Len(t, canceled,
-
-		0)
-
+	require.Empty(t, canceled)
 }
 
 func TestRuns_CancelActiveRunsForJob_SkipsTerminal(t *testing.T) {
@@ -2103,24 +1200,21 @@ func TestRuns_CancelActiveRunsForJob_SkipsTerminal(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-cancel-active-terminal")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-cancel-active-terminal"))
 	r := baseRun(job, newID())
-	r.Status = domain.StatusExecuting
+	r.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		r))
 	require.NoError(t, q.UpdateRunStatus(ctx, r.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
 		map[string]any{"finished_at": time.Now().UTC()}))
 
 	canceled, err := q.CancelActiveRunsForJob(ctx, job.ID, "cancel")
 	require.NoError(t, err)
-	require.Len(t, canceled,
-
-		0)
-
+	require.Empty(t, canceled)
 }
 
 // CountRunIterations.
@@ -2130,20 +1224,18 @@ func TestRuns_CountRunIterations_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-count-iterations")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-count-iterations"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	for i := range 3 {
 		iter := &domain.RunIteration{RunID: run.ID, Iteration: i + 1, Description: "step"}
 		require.NoError(t, q.CreateRunIteration(ctx,
 			iter))
-
 	}
 
 	count, err := q.CountRunIterations(ctx, run.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, count)
-
+	require.Equal(t, 3, count)
 }
 
 func TestRuns_CountRunIterations_NoIterations(t *testing.T) {
@@ -2151,13 +1243,12 @@ func TestRuns_CountRunIterations_NoIterations(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-count-iterations-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-count-iterations-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	count, err := q.CountRunIterations(ctx, run.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
-
+	require.Equal(t, 0, count)
 }
 
 func TestRuns_CountRunIterations_NonexistentRun(t *testing.T) {
@@ -2167,8 +1258,7 @@ func TestRuns_CountRunIterations_NonexistentRun(t *testing.T) {
 
 	count, err := q.CountRunIterations(ctx, newID())
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
-
+	require.Equal(t, 0, count)
 }
 
 // CreateRunIteration.
@@ -2178,18 +1268,15 @@ func TestRuns_CreateRunIteration_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-create-iteration")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-create-iteration"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	iter := &domain.RunIteration{RunID: run.ID, Iteration: 1, Description: "first iteration"}
 	require.NoError(t, q.CreateRunIteration(ctx,
 		iter))
-	require.NotEqual(t, "",
-
-		iter.ID)
+	require.NotEmpty(t, iter.ID)
 	require.False(t, iter.CreatedAt.
 		IsZero())
-
 }
 
 func TestRuns_CreateRunIteration_AutoID(t *testing.T) {
@@ -2197,16 +1284,13 @@ func TestRuns_CreateRunIteration_AutoID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-create-iteration-autoid")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-create-iteration-autoid"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	iter := &domain.RunIteration{RunID: run.ID, Iteration: 1}
 	require.NoError(t, q.CreateRunIteration(ctx,
 		iter))
-	require.NotEqual(t, "",
-
-		iter.ID)
-
+	require.NotEmpty(t, iter.ID)
 }
 
 func TestRuns_CreateRunIteration_CustomID(t *testing.T) {
@@ -2214,7 +1298,7 @@ func TestRuns_CreateRunIteration_CustomID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-create-iteration-custom")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-create-iteration-custom"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	customID := newID()
@@ -2225,7 +1309,6 @@ func TestRuns_CreateRunIteration_CustomID(t *testing.T) {
 
 		iter.ID,
 	)
-
 }
 
 // ListRunState.
@@ -2235,7 +1318,7 @@ func TestRunState_ListRunState_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-run-state")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-run-state"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	s1 := &domain.RunState{RunID: run.ID, StateKey: "alpha", Value: json.RawMessage(`"hello"`)}
@@ -2256,7 +1339,6 @@ func TestRunState_ListRunState_HappyPath(t *testing.T) {
 			StateKey)
 
 	// Ordered by state_key ASC.
-
 }
 
 func TestRunState_UpsertSameValueDoesNotRewrite(t *testing.T) {
@@ -2264,7 +1346,7 @@ func TestRunState_UpsertSameValueDoesNotRewrite(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-state-noop")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-state-noop"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	state := &domain.RunState{RunID: run.ID, StateKey: "cursor", Value: json.RawMessage(`{"page":1}`)}
@@ -2322,7 +1404,6 @@ func TestRunState_UpsertSameValueDoesNotRewrite(t *testing.T) {
 
 		afterChangedXmin,
 	)
-
 }
 
 func TestRunState_ListRunState_Empty(t *testing.T) {
@@ -2330,13 +1411,12 @@ func TestRunState_ListRunState_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-run-state-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-run-state-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	items, err := q.ListRunState(ctx, run.ID)
 	require.NoError(t, err)
-	require.Len(t, items, 0)
-
+	require.Empty(t, items)
 }
 
 func TestRunState_ListRunState_CrossRunIsolation(t *testing.T) {
@@ -2344,7 +1424,7 @@ func TestRunState_ListRunState_CrossRunIsolation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-run-state-iso")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-run-state-iso"))
 	run1 := mustCreateRun(t, ctx, q, job)
 	run2 := mustCreateRun(t, ctx, q, job)
 
@@ -2357,7 +1437,6 @@ func TestRunState_ListRunState_CrossRunIsolation(t *testing.T) {
 	items, err := q.ListRunState(ctx, run1.ID)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
-
 }
 
 // CopyRunState.
@@ -2367,7 +1446,7 @@ func TestRunState_CopyRunState_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-copy-run-state")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-copy-run-state"))
 	source := mustCreateRun(t, ctx, q, job)
 	target := mustCreateRun(t, ctx, q, job)
 
@@ -2382,7 +1461,6 @@ func TestRunState_CopyRunState_HappyPath(t *testing.T) {
 	items, err := q.ListRunState(ctx, target.ID)
 	require.NoError(t, err)
 	require.Len(t, items, 2)
-
 }
 
 func TestRunState_CopyRunState_DoesNotOverwriteExisting(t *testing.T) {
@@ -2390,7 +1468,7 @@ func TestRunState_CopyRunState_DoesNotOverwriteExisting(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-copy-no-overwrite")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-copy-no-overwrite"))
 	source := mustCreateRun(t, ctx, q, job)
 	target := mustCreateRun(t, ctx, q, job)
 
@@ -2409,7 +1487,6 @@ func TestRunState_CopyRunState_DoesNotOverwriteExisting(t *testing.T) {
 	require.NotNil(t, got)
 	require.True(t, jsonEqual(got.Value,
 		json.RawMessage(`"original"`)))
-
 }
 
 func TestRunState_CopyRunState_EmptySource(t *testing.T) {
@@ -2417,7 +1494,7 @@ func TestRunState_CopyRunState_EmptySource(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-copy-empty-source")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-copy-empty-source"))
 	source := mustCreateRun(t, ctx, q, job)
 	target := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.CopyRunState(ctx, source.
@@ -2425,8 +1502,7 @@ func TestRunState_CopyRunState_EmptySource(t *testing.T) {
 
 	items, err := q.ListRunState(ctx, target.ID)
 	require.NoError(t, err)
-	require.Len(t, items, 0)
-
+	require.Empty(t, items)
 }
 
 // CreateRunResourceSnapshot.
@@ -2436,7 +1512,7 @@ func TestRunResource_CreateRunResourceSnapshot_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-resource-snapshot")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-resource-snapshot"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	snap := &domain.RunResourceSnapshot{
@@ -2448,12 +1524,9 @@ func TestRunResource_CreateRunResourceSnapshot_HappyPath(t *testing.T) {
 		NetworkTxBytes: 2048,
 	}
 	require.NoError(t, q.CreateRunResourceSnapshot(ctx, snap))
-	require.NotEqual(t, "",
-
-		snap.ID)
+	require.NotEmpty(t, snap.ID)
 	require.False(t, snap.CreatedAt.
 		IsZero())
-
 }
 
 func TestRunResource_CreateRunResourceSnapshot_AutoID(t *testing.T) {
@@ -2461,15 +1534,12 @@ func TestRunResource_CreateRunResourceSnapshot_AutoID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-resource-snapshot-autoid")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-resource-snapshot-autoid"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	snap := &domain.RunResourceSnapshot{RunID: run.ID, CPUPercent: 10}
 	require.NoError(t, q.CreateRunResourceSnapshot(ctx, snap))
-	require.NotEqual(t, "",
-
-		snap.ID)
-
+	require.NotEmpty(t, snap.ID)
 }
 
 func TestRunResource_CreateRunResourceSnapshot_CustomID(t *testing.T) {
@@ -2477,7 +1547,7 @@ func TestRunResource_CreateRunResourceSnapshot_CustomID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-resource-snapshot-custom")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-resource-snapshot-custom"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	customID := newID()
@@ -2487,7 +1557,6 @@ func TestRunResource_CreateRunResourceSnapshot_CustomID(t *testing.T) {
 
 		snap.ID,
 	)
-
 }
 
 // ListRunResourceSnapshots.
@@ -2497,7 +1566,7 @@ func TestRunResource_ListRunResourceSnapshots_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-snapshots")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-snapshots"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	for i := range 3 {
@@ -2507,7 +1576,6 @@ func TestRunResource_ListRunResourceSnapshots_HappyPath(t *testing.T) {
 			MemoryMB:   float64(i * 100),
 		}
 		require.NoError(t, q.CreateRunResourceSnapshot(ctx, snap))
-
 	}
 
 	snapshots, err := q.ListRunResourceSnapshots(ctx, run.ID, nil, nil, 10)
@@ -2515,7 +1583,6 @@ func TestRunResource_ListRunResourceSnapshots_HappyPath(t *testing.T) {
 	require.Len(t, snapshots,
 
 		3)
-
 }
 
 func TestRunResource_ListRunResourceSnapshots_Empty(t *testing.T) {
@@ -2523,15 +1590,12 @@ func TestRunResource_ListRunResourceSnapshots_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-snapshots-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-snapshots-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	snapshots, err := q.ListRunResourceSnapshots(ctx, run.ID, nil, nil, 10)
 	require.NoError(t, err)
-	require.Len(t, snapshots,
-
-		0)
-
+	require.Empty(t, snapshots)
 }
 
 func TestRunResource_ListRunResourceSnapshots_TimeFilter(t *testing.T) {
@@ -2539,13 +1603,12 @@ func TestRunResource_ListRunResourceSnapshots_TimeFilter(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-snapshots-time")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-snapshots-time"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	for range 3 {
 		snap := &domain.RunResourceSnapshot{RunID: run.ID, CPUPercent: 50}
 		require.NoError(t, q.CreateRunResourceSnapshot(ctx, snap))
-
 	}
 
 	now := time.Now().UTC()
@@ -2563,8 +1626,5 @@ func TestRunResource_ListRunResourceSnapshots_TimeFilter(t *testing.T) {
 	pastTo := now.Add(-2 * time.Hour)
 	snapshots, err = q.ListRunResourceSnapshots(ctx, run.ID, &pastFrom, &pastTo, 10)
 	require.NoError(t, err)
-	require.Len(t, snapshots,
-
-		0)
-
+	require.Empty(t, snapshots)
 }

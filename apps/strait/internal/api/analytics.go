@@ -2,19 +2,39 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/store"
 )
+
+// requireProjectWideAnalytics rejects an environment-scoped key on every
+// analytics route. Analytics rows are keyed by project and carry no environment
+// column, so a query cannot be narrowed to one environment; a key bound to one
+// environment must not read the totals of the others.
+func (s *Server) requireProjectWideAnalytics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if environmentIDFromContext(r.Context()) != "" {
+			respondError(w, r, http.StatusForbidden, "analytics requires a project-wide key")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 type PerformanceAnalyticsInput struct {
 	PeriodHours int `query:"period_hours"`
 }
 
+// PerformanceAnalyticsOutput is typed so the OpenAPI document, and the types the
+// dashboard generates from it, name the slowest jobs, the throughput and the health
+// summary.
 type PerformanceAnalyticsOutput struct {
-	Body any
+	Body *store.PerformanceAnalytics
 }
 
 func (s *Server) handleGetPerformanceAnalytics(ctx context.Context, input *PerformanceAnalyticsInput) (*PerformanceAnalyticsOutput, error) {
@@ -36,19 +56,23 @@ func (s *Server) handleGetPerformanceAnalytics(ctx context.Context, input *Perfo
 
 	span.SetAttributes(attribute.Int("period_hours", periodHours))
 
-	as, asErr := s.requireAnalytics()
+	as, asErr := s.requireCostRollups()
 	if asErr != nil {
 		return nil, asErr
 	}
-	analytics, err := as.GetPerformanceAnalytics(ctx, projectID, periodHours)
+	scope, scopeErr := requestProjectScope(projectID)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	analytics, err := as.GetPerformanceAnalyticsScoped(ctx, scope, periodHours)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get analytics")
+		return nil, internalError("failed to get analytics", err)
 	}
 
 	return &PerformanceAnalyticsOutput{Body: analytics}, nil
 }
 
-func parseCostTimeRangeTyped(fromStr, toStr string) (time.Time, time.Time, error) {
+func parseCostTimeRangeTyped(fromStr, toStr string) (start, end time.Time, err error) {
 	if fromStr == "" || toStr == "" {
 		return time.Time{}, time.Time{}, huma.Error400BadRequest("from and to query parameters are required (RFC3339 format)")
 	}

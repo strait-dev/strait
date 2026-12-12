@@ -1,0 +1,340 @@
+package scheduler
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+
+	straitcrypto "strait/internal/crypto"
+	"strait/internal/domain"
+	"strait/internal/httputil"
+	"strait/internal/store"
+)
+
+// Automatic rotation of API keys: the replacement is delivered to the key's
+// webhook before the old key is marked rotated.
+
+// rotatedKeyGracePeriod is how long the replaced key keeps working.
+const rotatedKeyGracePeriod = 24 * time.Hour
+
+// AutoRotateAPIKeysStore is what automatic API key rotation reads and writes.
+type AutoRotateAPIKeysStore interface {
+	ListAPIKeysDueRotation(ctx context.Context) ([]domain.APIKey, error)
+	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
+	CreateAPIKey(ctx context.Context, key *domain.APIKey) error
+	CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error
+	MarkAPIKeyRotated(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
+	RevokeAPIKey(ctx context.Context, scope store.ProjectScope, id string) error
+	DisableAPIKeyAutoRotation(ctx context.Context, id string) error
+	AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error
+}
+
+// SecretDecryptor decrypts at-rest secrets such as rotation webhook signing
+// keys. The reaper uses it to sign outbound rotation webhooks.
+type SecretDecryptor interface {
+	Decrypt(ciphertext []byte) ([]byte, error)
+}
+
+// WithRotationSecretDecryptor sets the decryptor used to recover at-rest
+// rotation webhook signing secrets. When unset, rotation webhooks fail closed
+// because the new API key can only be delivered over a signed request.
+func (r *Reaper) WithRotationSecretDecryptor(d SecretDecryptor) *Reaper {
+	r.rotationSecretDecryptor = d
+	return r
+}
+
+// outboundGuard is the destination policy of the rotation webhooks the reaper
+// sends.
+func (r *Reaper) outboundGuard() httputil.Guard {
+	return httputil.AllowPrivate(r.allowPrivateEndpoints)
+}
+
+// WithAllowPrivateEndpoints allows scheduler-originated webhooks to target
+// private addresses. It is intended for explicitly configured self-hosted
+// deployments and tests; production defaults to the SSRF-safe external policy.
+func (r *Reaper) WithAllowPrivateEndpoints(allow bool) *Reaper {
+	r.allowPrivateEndpoints = allow
+	return r
+}
+
+//nolint:cyclop,gocognit,gocyclo,maintidx // API key rotation stays whole: the order of validate, create, deliver, mark and revoke is the guarantee
+func (r *Reaper) autoRotateAPIKeys(ctx context.Context) {
+	rotateStore := r.store
+	keys, err := rotateStore.ListAPIKeysDueRotation(ctx)
+	if err != nil {
+		r.logger.Error("failed to list api keys due rotation", "error", err)
+		return
+	}
+
+	for _, oldKey := range keys { //nolint:gocritic // rotation works on its own copy of each key
+		if oldKey.RotationWebhookURL == "" {
+			r.logger.Warn("skipping api key auto-rotation without rotation webhook", "key_id", oldKey.ID, "project_id", oldKey.ProjectID)
+			if err := rotateStore.DisableAPIKeyAutoRotation(ctx, oldKey.ID); err != nil {
+				r.logger.Error("failed to disable api key auto-rotation without webhook", "key_id", oldKey.ID, "project_id", oldKey.ProjectID, "error", err)
+			}
+			continue
+		}
+		if _, err := r.rotationWebhookSigningSecret(oldKey.RotationWebhookSecret, oldKey.ID, oldKey.ProjectID); err != nil {
+			r.logger.Warn(
+				"skipping api key auto-rotation without a usable rotation webhook signing secret",
+				"key_id", oldKey.ID,
+				"project_id", oldKey.ProjectID,
+				"error", err,
+			)
+			continue
+		}
+		if err := r.outboundGuard().ValidateHTTPS(ctx, oldKey.RotationWebhookURL); err != nil {
+			r.logger.Warn("skipping api key auto-rotation with invalid rotation webhook URL",
+				"key_id", oldKey.ID,
+				"project_id", oldKey.ProjectID,
+				"url", httputil.RedactURLForLog(oldKey.RotationWebhookURL),
+				"error", err,
+			)
+			continue
+		}
+
+		expiresAt, err := autoRotatedAPIKeyExpiry(ctx, rotateStore, oldKey)
+		if err != nil {
+			r.logger.Warn("skipping api key auto-rotation that violates lifetime policy", "key_id", oldKey.ID, "project_id", oldKey.ProjectID, "error", err)
+			continue
+		}
+
+		// Generate new key material.
+		rawBytes := make([]byte, 32)
+		if _, err := rand.Read(rawBytes); err != nil {
+			r.logger.Error("failed to generate random key for rotation", "key_id", oldKey.ID, "error", err)
+			continue
+		}
+		rawKey := "strait_" + hex.EncodeToString(rawBytes)
+
+		newKey := &domain.APIKey{
+			ID:                    uuid.Must(uuid.NewV7()).String(),
+			ProjectID:             oldKey.ProjectID,
+			OrgID:                 oldKey.OrgID,
+			Name:                  oldKey.Name + " (auto-rotated)",
+			KeyHash:               straitcrypto.HashAPIKey(rawKey),
+			KeyPrefix:             rawKey[:domain.APIKeyPrefixLen],
+			Scopes:                oldKey.Scopes,
+			ExpiresAt:             expiresAt,
+			EnvironmentID:         oldKey.EnvironmentID,
+			RotationIntervalDays:  oldKey.RotationIntervalDays,
+			RotationWebhookURL:    oldKey.RotationWebhookURL,
+			RotationWebhookSecret: oldKey.RotationWebhookSecret,
+		}
+		// Set next_rotation_at for the new key.
+		if oldKey.RotationIntervalDays != nil && *oldKey.RotationIntervalDays > 0 {
+			nextRotation := time.Now().Add(time.Duration(*oldKey.RotationIntervalDays) * 24 * time.Hour)
+			newKey.NextRotationAt = &nextRotation
+		}
+
+		graceExpiresAt := time.Now().Add(rotatedKeyGracePeriod)
+		if err := rotateStore.CreateAPIKey(ctx, newKey); err != nil {
+			r.logger.Error("failed to create auto-rotated api key before webhook delivery", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", err)
+			continue
+		}
+
+		if err := r.notifyRotationWebhook(
+			ctx,
+			oldKey.RotationWebhookURL,
+			oldKey.RotationWebhookSecret,
+			oldKey.ID,
+			newKey.ID,
+			rawKey,
+			newKey.KeyPrefix,
+			oldKey.ProjectID,
+		); err != nil {
+			r.logger.Warn(
+				"rotation webhook notification failed; revoking undelivered new key and keeping old key active",
+				"key_id", oldKey.ID,
+				"new_key_id", newKey.ID,
+				"error", err,
+			)
+			if revokeErr := revokeRotatedKey(ctx, rotateStore, newKey); revokeErr != nil {
+				r.logger.Error("failed to revoke undelivered auto-rotated api key", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", revokeErr)
+			}
+			continue
+		}
+
+		if err := rotateStore.MarkAPIKeyRotated(ctx, oldKey.ID, newKey.ID, graceExpiresAt); err != nil {
+			r.logger.Error("failed to mark old api key rotated; revoking delivered replacement", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", err)
+			if revokeErr := revokeRotatedKey(ctx, rotateStore, newKey); revokeErr != nil {
+				r.logger.Error("failed to revoke auto-rotated api key after mark failure", "key_id", oldKey.ID, "new_key_id", newKey.ID, "error", revokeErr)
+			}
+			continue
+		}
+
+		r.logger.Info("auto-rotated api key", "old_key_id", oldKey.ID, "new_key_id", newKey.ID)
+
+		// Record audit event.
+		details, _ := json.Marshal(map[string]any{ //nolint:errchkjson // two strings and a current time always marshal
+			"old_key_id":       oldKey.ID,
+			"new_key_id":       newKey.ID,
+			"grace_expires_at": graceExpiresAt,
+		})
+		_ = rotateStore.AppendAuditEvents(ctx, &domain.AuditEvent{
+			ProjectID:    oldKey.ProjectID,
+			ActorID:      "system",
+			ActorType:    "system",
+			Action:       "api_key.auto_rotated",
+			ResourceType: "api_key",
+			ResourceID:   oldKey.ID,
+			Details:      details,
+		})
+	}
+}
+
+func autoRotatedAPIKeyExpiry(ctx context.Context, rotateStore AutoRotateAPIKeysStore, oldKey domain.APIKey) (*time.Time, error) {
+	scope, err := store.NewProjectScope(oldKey.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("scope project: %w", err)
+	}
+	quota, err := rotateStore.GetProjectQuota(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("load project quota: %w", err)
+	}
+	maxLifetimeDays := 0
+	if quota != nil {
+		maxLifetimeDays = quota.MaxKeyLifetimeDays
+	}
+	return domain.ApplyAPIKeyLifetimePolicy(time.Now(), oldKey.ExpiresAt, maxLifetimeDays)
+}
+
+type apiKeyRotationWebhook struct {
+	URL             string
+	EncryptedSecret []byte
+	OldKeyID        string
+	NewKeyID        string
+	NewKey          string
+	NewKeyPrefix    string
+	ProjectID       string
+}
+
+func (r *Reaper) notifyRotationWebhook(
+	ctx context.Context,
+	webhookURL string,
+	encryptedSecret []byte,
+	oldKeyID string,
+	newKeyID string,
+	newKey string,
+	newKeyPrefix string,
+	projectID string,
+) error {
+	return r.notifyRotationWebhookRequest(ctx, apiKeyRotationWebhook{
+		URL:             webhookURL,
+		EncryptedSecret: encryptedSecret,
+		OldKeyID:        oldKeyID,
+		NewKeyID:        newKeyID,
+		NewKey:          newKey,
+		NewKeyPrefix:    newKeyPrefix,
+		ProjectID:       projectID,
+	})
+}
+
+func (r *Reaper) notifyRotationWebhookRequest(ctx context.Context, webhook apiKeyRotationWebhook) error {
+	logURL := httputil.RedactURLForLog(webhook.URL)
+	if err := r.outboundGuard().ValidateHTTPS(ctx, webhook.URL); err != nil {
+		r.logger.Warn("rotation webhook URL blocked", "url", logURL, "error", err)
+		return err
+	}
+
+	payload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // strings and a current time always marshal
+		payloadEventKey:  "api_key.auto_rotated",
+		"old_key_id":     webhook.OldKeyID,
+		"new_key_id":     webhook.NewKeyID,
+		"new_key":        webhook.NewKey,
+		"new_key_prefix": webhook.NewKeyPrefix,
+		"project_id":     webhook.ProjectID,
+		"rotated_at":     time.Now().UTC(),
+	})
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhook.URL, bytes.NewReader(payload))
+	if err != nil {
+		r.logger.Error("failed to create rotation webhook request", "url", logURL, "error", err)
+		return fmt.Errorf("create rotation webhook request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Strait-Event", "api_key.auto_rotated")
+
+	signingSecret, err := r.rotationWebhookSigningSecret(webhook.EncryptedSecret, webhook.OldKeyID, webhook.ProjectID)
+	if err != nil {
+		return err
+	}
+	deliveryID := uuid.Must(uuid.NewV7()).String()
+	timestamp := time.Now().UTC().Format(time.RFC3339)
+	if err := straitcrypto.SignWebhookRequest(req, signingSecret, payload, deliveryID, timestamp); err != nil {
+		return fmt.Errorf("sign rotation webhook request: %w", err)
+	}
+
+	client := r.rotationWebhookClientForRequest()
+	requestClient := *client
+	requestClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	resp, err := requestClient.Do(req)
+	if err != nil {
+		safeErr := httputil.SanitizeHTTPClientError(err)
+		r.logger.Warn("rotation webhook notification failed", "url", logURL, "error", safeErr)
+		return fmt.Errorf("send rotation webhook: %s", safeErr)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= http.StatusMultipleChoices {
+		r.logger.Warn("rotation webhook returned non-success", "url", logURL, "status", resp.StatusCode)
+		return fmt.Errorf("rotation webhook returned status %d", resp.StatusCode)
+	}
+
+	return nil
+}
+
+func (r *Reaper) rotationWebhookClientForRequest() *http.Client {
+	if r.rotationWebhookClient != nil {
+		return r.rotationWebhookClient
+	}
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: httputil.NewExternalTransport(r.outboundGuard()),
+	}
+}
+
+func (r *Reaper) rotationWebhookSigningSecret(encryptedSecret []byte, oldKeyID, projectID string) ([]byte, error) {
+	if len(encryptedSecret) == 0 {
+		return nil, fmt.Errorf("api key %s in project %s has no rotation webhook signing secret", oldKeyID, projectID)
+	}
+	if r.rotationSecretDecryptor == nil {
+		return nil, fmt.Errorf("rotation webhook signing secret decryptor is not configured for api key %s in project %s", oldKeyID, projectID)
+	}
+	plaintext, err := r.rotationSecretDecryptor.Decrypt(encryptedSecret)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt rotation webhook signing secret for api key %s in project %s: %w", oldKeyID, projectID, err)
+	}
+	if len(plaintext) == 0 {
+		return nil, fmt.Errorf("rotation webhook signing secret is empty for api key %s in project %s", oldKeyID, projectID)
+	}
+	return canonicalRotationWebhookSecret(plaintext), nil
+}
+
+func canonicalRotationWebhookSecret(plaintext []byte) []byte {
+	if bytes.HasPrefix(plaintext, []byte("whsec_")) {
+		return plaintext
+	}
+	out := make([]byte, len("whsec_")+hex.EncodedLen(len(plaintext)))
+	copy(out, "whsec_")
+	hex.Encode(out[len("whsec_"):], plaintext)
+	return out
+}
+
+// revokeRotatedKey revokes a replacement key that must not stay usable.
+func revokeRotatedKey(ctx context.Context, keys AutoRotateAPIKeysStore, key *domain.APIKey) error {
+	scope, err := store.NewProjectScope(key.ProjectID)
+	if err != nil {
+		return fmt.Errorf("revoke rotated api key: %w", err)
+	}
+	return keys.RevokeAPIKey(ctx, scope, key.ID)
+}

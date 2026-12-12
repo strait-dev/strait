@@ -1,6 +1,6 @@
 ---
 title: "Self-Host Backup and Restore"
-description: "Back up and restore the PostgreSQL database for a community self-hosted Strait stack."
+description: "Back up and restore the PostgreSQL database for a self-hosted Strait stack."
 icon: "database-backup"
 ---
 
@@ -16,7 +16,9 @@ Run the bundled backup script from the repo root:
 ./packages/scripts/selfhost-backup.sh
 ```
 
-The script writes a gzipped SQL dump to `./backups` and prunes backups older than 30 days.
+The script writes a gzipped SQL dump to `./backups` and prunes backups older than 30 days. The dump holds the database and the roles it grants rights to, without their passwords, which stay in `.env.selfhost`.
+
+When PostgreSQL cannot be dumped, the script prints the reason, exits with status 1, writes no backup, and removes none. A file named `strait_*.sql.gz` is always a complete backup.
 
 Check the result:
 
@@ -32,7 +34,7 @@ Example cron entry:
 0 3 * * * cd /path/to/strait && ./packages/scripts/selfhost-backup.sh
 ```
 
-Send backup logs to the same place as your host logs. A backup that fails silently is not a backup.
+Send backup logs to the same place as your host logs, and alert on an exit status other than 0. A backup that fails silently is not a backup.
 
 ## 3. Copy Backups Off the Host
 
@@ -50,14 +52,16 @@ Protect backups like production data. They contain job payloads, run metadata, a
 
 ## 4. Restore Into a Running Stack
 
-Stop application traffic first. Then restore the dump into PostgreSQL:
+A dump holds no statement that deletes what is there, so restore it into an empty database: a new host, or a stack whose `strait_pgdata` volume you removed. Start PostgreSQL alone first, as in [Move From the Alpine Image](/guides/self-host-upgrades#move-from-the-alpine-image), so that no migration runs before the restore. Then restore the dump:
 
 ```bash
 gunzip -c backups/strait_20260325_120000.sql.gz | \
   docker exec -i strait-postgres psql -U strait strait
 ```
 
-Restart Strait after restore:
+The errors `role "strait" already exists` and `role "strait_app" already exists` are expected. Any other error means the restore is not complete.
+
+Start the rest of the stack after the restore. It sets the role passwords again:
 
 ```bash
 docker compose --env-file .env.selfhost \
@@ -72,7 +76,7 @@ docker compose --env-file .env.selfhost \
 
 ```bash
 curl -sS http://localhost:8080/health | jq
-curl -sS http://localhost:8080/ready | jq
+curl -sS http://localhost:8080/health/ready | jq
 ```
 
 Then open the dashboard and verify:

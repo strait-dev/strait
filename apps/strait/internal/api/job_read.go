@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -22,22 +21,9 @@ type GetJobOutput struct {
 }
 
 func (s *Server) handleGetJob(ctx context.Context, input *GetJobInput) (*GetJobOutput, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
-	}
-	if job == nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
+		return nil, err
 	}
 
 	return &GetJobOutput{Body: job}, nil
@@ -71,26 +57,13 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	// Slug lookup: return a single-item list when ?slug= is provided.
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+
 	if input.Slug != "" {
-		emptyPage := func() *ListJobsOutput {
-			return &ListJobsOutput{Body: paginatedResult([]domain.Job{}, limit, func(j domain.Job) string {
-				return j.CreatedAt.Format(time.RFC3339Nano)
-			})}
-		}
-		job, jobErr := s.store.GetJobBySlug(ctx, projectID, input.Slug)
-		if jobErr != nil {
-			if errors.Is(jobErr, store.ErrJobNotFound) {
-				return emptyPage(), nil
-			}
-			return nil, huma.Error500InternalServerError("failed to look up job by slug")
-		}
-		if callerEnv := environmentIDFromContext(ctx); callerEnv != "" && job.EnvironmentID != callerEnv {
-			return emptyPage(), nil
-		}
-		return &ListJobsOutput{Body: paginatedResult([]domain.Job{*job}, limit, func(j domain.Job) string {
-			return j.CreatedAt.Format(time.RFC3339Nano)
-		})}, nil
+		return s.listJobsBySlug(ctx, scope, input.Slug, limit)
 	}
 
 	var (
@@ -98,30 +71,31 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 		listErr error
 	)
 	if input.TagKey != "" {
-		jobs, listErr = s.store.ListJobsByTag(ctx, projectID, input.TagKey, input.TagValue, limit+1, cursor)
+		jobs, listErr = s.jobStore().ListJobsByTag(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
 	} else {
-		jobs, listErr = s.store.ListJobs(ctx, projectID, limit+1, cursor)
+		jobs, listErr = s.jobStore().ListJobs(ctx, scope, limit+1, cursor)
 	}
 	if listErr != nil {
-		return nil, huma.Error500InternalServerError("failed to list jobs")
+		return nil, internalError("failed to list jobs", listErr)
 	}
-	jobs = filterJobsForEnvironment(ctx, jobs)
 
 	return &ListJobsOutput{Body: paginatedResult(jobs, limit, func(j domain.Job) string {
-		return j.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(j.CreatedAt, j.ID)
 	})}, nil
 }
 
-func filterJobsForEnvironment(ctx context.Context, jobs []domain.Job) []domain.Job {
-	callerEnv := environmentIDFromContext(ctx)
-	if callerEnv == "" {
-		return jobs
+// listJobsBySlug answers ?slug= with a page of one job, or none.
+func (s *Server) listJobsBySlug(ctx context.Context, scope store.TenantScope, slug string, limit int) (*ListJobsOutput, error) {
+	found := []domain.Job{}
+	job, err := s.jobStore().GetJobBySlug(ctx, scope, slug)
+	switch {
+	case errors.Is(err, store.ErrJobNotFound):
+	case err != nil:
+		return nil, internalError("failed to look up job by slug", err)
+	default:
+		found = append(found, *job)
 	}
-	filtered := jobs[:0]
-	for _, job := range jobs {
-		if job.EnvironmentID == callerEnv {
-			filtered = append(filtered, job)
-		}
-	}
-	return filtered
+	return &ListJobsOutput{Body: paginatedResult(found, limit, func(j domain.Job) string {
+		return rowCursor(j.CreatedAt, j.ID)
+	})}, nil
 }

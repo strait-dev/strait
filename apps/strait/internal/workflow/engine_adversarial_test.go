@@ -3,15 +3,16 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // newTestEngine creates a WorkflowEngine with the given mock store and queue.
@@ -153,9 +154,9 @@ func TestWorkflowNesting_OverMaxDepth(t *testing.T) {
 		Error(), "nesting depth")
 }
 
-// TestWorkflowNesting_ZeroDepth verifies that WithMaxNestingDepth(0) is ignored
+// TestWorkflowNesting_ZeroDepth_PIPE143 verifies that WithMaxNestingDepth(0) is ignored
 // and the engine falls back to DefaultMaxNestingDepth.
-func TestWorkflowNesting_ZeroDepth(t *testing.T) {
+func TestWorkflowNesting_ZeroDepth_PIPE143(t *testing.T) {
 	t.Parallel()
 
 	engine := newTestEngine(&mockEngineStore{}, &mockEngineQueue{})
@@ -211,9 +212,9 @@ func TestWorkflowTrigger_HugePayload(t *testing.T) {
 	require.GreaterOrEqual(t, len(capturedPayload), 1<<20)
 }
 
-// TestWorkflowTrigger_NullPayload verifies that TriggerWorkflow handles a nil
+// TestWorkflowTrigger_NullPayload_PIPE062 verifies that TriggerWorkflow handles a nil
 // payload without errors.
-func TestWorkflowTrigger_NullPayload(t *testing.T) {
+func TestWorkflowTrigger_NullPayload_PIPE062(t *testing.T) {
 	t.Parallel()
 
 	ms := minimalWorkflowStore("wf-1", "proj-1", singleJobStep())
@@ -439,7 +440,7 @@ func TestSnapshotEnforcement_ConcurrentUpdate(t *testing.T) {
 	snapshotStore := &snapshotTrackingEngineStore{
 		mockEngineStore: ms,
 		getOrCreateWorkflowSnapshotFn: func(_ context.Context, _ *domain.Workflow, _ []domain.WorkflowStep) (*domain.WorkflowSnapshot, error) {
-			return nil, fmt.Errorf("concurrent modification: version changed")
+			return nil, errors.New("concurrent modification: version changed")
 		},
 	}
 
@@ -468,7 +469,7 @@ func FuzzWorkflowPayload(f *testing.F) {
 	ms := minimalWorkflowStore("wf-1", "proj-1", singleJobStep())
 	engine := newTestEngine(ms, &mockEngineQueue{})
 
-	f.Fuzz(func(t *testing.T, payload []byte) {
+	f.Fuzz(func(_ *testing.T, payload []byte) {
 		// We only care that TriggerWorkflow does not panic.
 		// Errors are acceptable for malformed payloads.
 		_, _ = engine.TriggerWorkflow(
@@ -490,7 +491,7 @@ func FuzzStepOverrides(f *testing.F) {
 	ms := minimalWorkflowStore("wf-1", "proj-1", singleJobStep())
 	engine := newTestEngine(ms, &mockEngineQueue{})
 
-	f.Fuzz(func(t *testing.T, stepRef string, enabled bool) {
+	f.Fuzz(func(_ *testing.T, stepRef string, enabled bool) {
 		// We only care that TriggerWorkflow does not panic.
 		_, _ = engine.TriggerWorkflow(
 			context.Background(), "wf-1", "proj-1",
@@ -505,6 +506,7 @@ func FuzzStepOverrides(f *testing.F) {
 // GetOrCreateWorkflowSnapshot with custom behavior.
 type snapshotTrackingEngineStore struct {
 	*mockEngineStore
+
 	getOrCreateWorkflowSnapshotFn func(ctx context.Context, wf *domain.Workflow, steps []domain.WorkflowStep) (*domain.WorkflowSnapshot, error)
 }
 

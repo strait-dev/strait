@@ -3,6 +3,7 @@ import {
   AlertIcon,
   BriefcaseIcon,
   ClockIcon,
+  CoinsIcon,
   DashboardIcon,
   FileTextIcon,
   LayersIcon,
@@ -60,6 +61,7 @@ export const observabilityNav: NavItem[] = [
   { title: "Logs", url: "/app/logs", icon: FileTextIcon },
   { title: "Events", url: "/app/events", icon: LayersIcon },
   { title: "Webhooks", url: "/app/webhooks", icon: WebhookIcon },
+  { title: "Usage", url: "/app/usage", icon: CoinsIcon },
 ];
 
 export function buildQuickCreateCommands(
@@ -126,7 +128,7 @@ export function buildSidebarCommandGroups(
           label: "Organization settings",
           url: orgSettingsRoute,
           icon: SettingsOutlineIcon,
-          keywords: ["org", "team", "billing", "subscription", "members"],
+          keywords: ["org", "team", "members"],
         },
       ],
     },

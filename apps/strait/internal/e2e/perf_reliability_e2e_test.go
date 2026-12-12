@@ -4,6 +4,7 @@ package e2e_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,11 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/webhook"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
+	"strait/internal/webhook"
 )
 
 func TestE2E_WebhookDeliveryWorker_ProcessesPendingDeliveries(t *testing.T) {
@@ -24,7 +26,7 @@ func TestE2E_WebhookDeliveryWorker_ProcessesPendingDeliveries(t *testing.T) {
 	defer concWG.Wait()
 	mustClean(t)
 
-	projectID := "proj-webhook-worker-" + newID()
+	projectID := testutil.ID("proj-webhook-worker-" + newID())
 	job := createJob(t, projectID, "Webhook Worker", "webhook-worker-"+newID())
 	jobID := asString(t, job, "id")
 	run := triggerJob(t, jobID, `{"payload":{"webhook":true}}`, "")
@@ -74,12 +76,11 @@ func TestE2E_WebhookDeliveryWorker_ProcessesPendingDeliveries(t *testing.T) {
 		}
 	}
 
-	deliveries, err := testStore.ListWebhookDeliveries(context.Background(), projectID, domain.WebhookStatusDelivered, 10, nil)
+	deliveries, err := testStore.ListWebhookDeliveriesScoped(context.Background(), testutil.AccessProjectScope(projectID), domain.WebhookStatusDelivered, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries,
 
 		1)
-
 }
 
 func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {
@@ -87,7 +88,7 @@ func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {
 	defer concWG.Wait()
 	t.Parallel()
 
-	store := &mockDeliveryStoreE2E{deliveries: []domain.WebhookDelivery{newPendingDelivery("blocked", "http://example.com/hook")}}
+	store := &mockDeliveryStoreE2E{deliveries: []domain.WebhookDelivery{newPendingDelivery(testutil.ID("blocked"), "http://example.com/hook")}}
 	breaker := &alwaysOpenBreaker{}
 	worker := webhook.NewDeliveryWorker(store, slog.Default(), webhook.WithCircuitBreaker(breaker))
 
@@ -116,87 +117,86 @@ func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {
 
 		d.Status,
 	)
-	require.EqualValues(t, 0, d.
+	require.Equal(t, 0, d.
 		Attempts)
-
 }
 
-func TestE2E_BulkDLQReplay_RequeuesRuns(t *testing.T) {
-	mustClean(t)
+func TestE2E_BulkDLQReplay_MakesLinkedRuns(t *testing.T) {
+	t.Run("E2E-006 replayed dead letters link back to the original runs", func(t *testing.T) {
+		mustClean(t)
 
-	projectID := "proj-bulk-dlq-" + newID()
-	job := createJob(t, projectID, "Bulk DLQ", "bulk-dlq-"+newID())
-	jobID := asString(t, job, "id")
+		projectID := testutil.ID("proj-bulk-dlq-" + newID())
+		job := createJob(t, projectID, "Bulk DLQ", "bulk-dlq-"+newID())
+		jobID := asString(t, job, "id")
 
-	first := triggerJob(t, jobID, `{"payload":{"n":1}}`, "")
-	second := triggerJob(t, jobID, `{"payload":{"n":2}}`, "")
+		first := triggerJob(t, jobID, `{"payload":{"n":1}}`, "")
+		second := triggerJob(t, jobID, `{"payload":{"n":2}}`, "")
 
-	runIDs := []string{asString(t, first, "id"), asString(t, second, "id")}
-	for _, runID := range runIDs {
-		require.NoError(t, testStore.
-			UpdateRunStatus(context.
-				Background(), runID,
-				domain.StatusQueued,
-				domain.StatusDequeued,
-				nil,
-			))
-		require.NoError(t, testStore.
-			UpdateRunStatus(context.
-				Background(), runID,
-				domain.StatusDequeued,
-				domain.StatusExecuting,
+		runIDs := []string{asString(t, first, "id"), asString(t, second, "id")}
+		for _, runID := range runIDs {
+			require.NoError(t, testStore.
+				UpdateRunStatus(context.
+					Background(), runID,
+					domain.RunStateQueued,
+					domain.RunStateRunning,
+					nil,
+				))
+			require.NoError(t, testStore.
+				UpdateRunStatus(context.
+					Background(), runID,
+					domain.RunStateRunning,
+					domain.RunStateDeadLetter,
 
-				nil))
-		require.NoError(t, testStore.
-			UpdateRunStatus(context.
-				Background(), runID,
-				domain.StatusExecuting,
-				domain.StatusDeadLetter,
+					map[string]any{"failure_reason": domain.FailureReasonJobError}))
+		}
 
-				nil))
+		body := fmt.Sprintf(`{"run_ids":["%s","%s"]}`, runIDs[0], runIDs[1])
+		w := doRequest(t, http.MethodPost, "/v1/runs/bulk-dlq-replay", body)
+		require.Equal(t, http.
+			StatusOK,
+			w.Code)
 
-	}
+		var response struct {
+			Replayed []domain.JobRun `json:"replayed"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		require.Len(t, response.Replayed, len(runIDs))
 
-	body := fmt.Sprintf(`{"run_ids":["%s","%s"]}`, runIDs[0], runIDs[1])
-	w := doRequest(t, http.MethodPost, "/v1/runs/bulk-dlq-replay", body)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
+		for i, runID := range runIDs {
+			original, err := testStore.GetRun(context.Background(), runID)
+			require.NoError(t, err)
+			require.Equal(t, domain.RunStateDeadLetter, original.Status)
 
-	for _, runID := range runIDs {
-		run, err := testStore.GetRun(context.Background(), runID)
-		require.NoError(t, err)
-		require.Equal(t, domain.
-			StatusQueued,
-			run.
-				Status)
-		require.EqualValues(t, 1, run.
-			Attempt,
-		)
-
-	}
+			replay, err := testStore.GetRun(context.Background(), response.Replayed[i].ID)
+			require.NoError(t, err)
+			require.Equal(t, domain.RunStateQueued, replay.Status)
+			require.Equal(t, runID, replay.ReplayOfRunID)
+			require.Equal(t, 1, replay.Attempt)
+		}
+	})
 }
 
 func TestE2E_APIResponsesIncludeSecurityHeaders(t *testing.T) {
-	w := doRequest(t, http.MethodGet, "/health", "")
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-	require.Equal(t, "nosniff",
+	t.Run("E2E-036 API responses carry the security headers", func(t *testing.T) {
+		w := doRequest(t, http.MethodGet, "/health", "")
+		require.Equal(t, http.
+			StatusOK,
+			w.Code)
+		require.Equal(t, "nosniff",
 
-		w.Header().Get("X-Content-Type-Options"))
-	require.Equal(t, "DENY",
+			w.Header().Get("X-Content-Type-Options"))
+		require.Equal(t, "DENY",
 
-		w.Header().Get("X-Frame-Options"))
-	require.Equal(t, "default-src 'none'",
+			w.Header().Get("X-Frame-Options"))
+		require.Equal(t, "default-src 'none'",
 
-		w.Header().
-			Get("Content-Security-Policy"))
-	require.Equal(t, "no-referrer",
+			w.Header().
+				Get("Content-Security-Policy"))
+		require.Equal(t, "no-referrer",
 
-		w.Header().
-			Get("Referrer-Policy"))
-
+			w.Header().
+				Get("Referrer-Policy"))
+	})
 }
 
 type alwaysOpenBreaker struct {
@@ -226,7 +226,7 @@ func (m *mockDeliveryStoreE2E) UpdateWebhookDelivery(_ context.Context, d *domai
 	return nil
 }
 
-func (m *mockDeliveryStoreE2E) ListPendingWebhookRetries(context.Context) ([]domain.WebhookDelivery, error) {
+func (m *mockDeliveryStoreE2E) ClaimDueWebhookDeliveries(context.Context, domain.WebhookClaim) ([]domain.WebhookDelivery, error) {
 	var pending []domain.WebhookDelivery
 	for _, d := range m.deliveries {
 		if d.Status == domain.WebhookStatusPending {

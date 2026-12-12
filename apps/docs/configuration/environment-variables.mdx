@@ -17,12 +17,9 @@ random secrets.
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string. |
 | `REDIS_URL` | Redis connection string. Required unless `REDIS_SENTINEL_MASTER` and `REDIS_SENTINEL_ADDRS` are configured. |
-| `SEQUIN_BASE_URL` | Sequin API base URL. |
-| `SEQUIN_CONSUMER_NAME` | Sequin HTTP pull consumer name. |
-| `SEQUIN_API_TOKEN` | Sequin API token provisioned in the Sequin config. |
 | `INTERNAL_SECRET` | Secret for trusted service-to-service access. Minimum 16 characters; 32 or more recommended. |
 | `JWT_SIGNING_KEY` | Secret used to sign run tokens for SDK calls. 32 or more characters recommended. |
-| `ENCRYPTION_KEY` | Key used for encrypted data at rest. |
+| `ENCRYPTION_KEY` | Key used for encrypted data at rest. Startup fails without it. Generate one with `openssl rand -base64 32`. |
 | `SECRET_ENCRYPTION_KEY` | Key used to encrypt stored secrets. |
 | `STRAIT_ENV` | Deployment environment for runtime safety checks. Use `development` or `test` only outside production-like deployments. |
 
@@ -34,10 +31,6 @@ Example:
 ```bash
 export DATABASE_URL="postgres://strait:strait@localhost:15432/strait?sslmode=disable"
 export REDIS_URL="redis://localhost:16379"
-export SEQUIN_BASE_URL="http://localhost:7376"
-export SEQUIN_CONSUMER_NAME="strait-cdc"
-export SEQUIN_API_TOKEN="$(openssl rand -hex 32)"
-export SEQUIN_WEBHOOK_SECRET="$(openssl rand -hex 32)"
 export INTERNAL_SECRET="$(openssl rand -base64 32)"
 export JWT_SIGNING_KEY="$(openssl rand -base64 32)"
 export ENCRYPTION_KEY="$(openssl rand -base64 32)"
@@ -53,25 +46,26 @@ export STRAIT_ENV="production"
 | `PORT` | `8080` | HTTP API port. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 | `LOG_FORMAT` | `json` | Log output format. Use `json` in production and `text` for local development. |
-| `STRAIT_EDITION` | `community` | Logged for compatibility only. The actual edition is selected at compile time with build tags. |
 | `REQUEST_TIMEOUT` | `30s` | Max time for incoming HTTP requests. |
 | `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. |
-| `MIGRATION_MODE` | `auto` | Startup migration behavior. Use `auto`, `manual`, or `validate`. |
+| `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. `auto` and `validate` refuse a `DATABASE_URL` on a connection pooler port (`6432` or `6543`), because migrations need a direct connection; behind a pooler, use `manual` and run `strait migrate up` against the direct port. Every mode refuses a database created by Strait v1. Migrations need PostgreSQL 19 or newer. |
 | `MIGRATION_LOCK_TIMEOUT` | `30s` | How long startup waits for the migration advisory lock. |
+| `DATABASE_ALLOW_INSECURE_LOCAL` | `false` | Allow `sslmode=disable` outside development, only in a `postgres://` URL whose every host is a loopback address, a unix socket, or a name with no dot such as a Compose service. It covers `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_PURGE_URL`, and `strait migrate`. Leave it off where a single-label name can resolve to another machine. |
 
 ## Scheduler
 
 | Variable | Default | Description |
 |---|---|---|
-| `HEARTBEAT_INTERVAL` | `10s` | Worker heartbeat write interval. |
-| `REAPER_INTERVAL` | `30s` | Scheduler reaper interval for stale and terminal work. |
-| `STALE_THRESHOLD` | `1m` | Age after which missing heartbeats are considered stale. |
-| `POLLER_INTERVAL` | `5s` | Scheduler poller interval. |
+| `HEARTBEAT_INTERVAL` | `5s` | Worker heartbeat write interval. `STALE_THRESHOLD` must be at least three times it. |
+| `REAPER_INTERVAL` | `30s` | Scheduler reaper interval for terminal work and the other maintenance passes. Runs whose heartbeat stopped are looked for more often: four times in each `STALE_THRESHOLD`. |
+| `STALE_THRESHOLD` | `20s` | Age after which missing heartbeats are considered stale: a run whose process died is taken over by another process after this time plus up to a quarter of it. It is also the lease a claim gives a run. A process that stops for longer than this loses its runs; its late writes are refused. |
+| `POLLER_INTERVAL` | `1s` | Ticker poll of the worker's claim loop, and the longest the delayed-run poller sleeps before it looks for new delayed runs. Must be shorter than `HEARTBEAT_INTERVAL`. |
 | `SCHEDULER_COMPONENT_SHUTDOWN_TIMEOUT` | `15s` | Per-component shutdown timeout for scheduler background loops. |
 | `BACKPRESSURE_SAMPLER_INTERVAL` | `15s` | Interval for sampling per-project backpressure buckets. Set `0` to disable. |
-| `BACKPRESSURE_SAMPLER_N` | `100` | Max project rate-limit rows sampled per tick. |
-| `LOG_DRAIN_WORKER_INTERVAL` | `1m` | Scheduler interval for log drain delivery work. |
+| `LOG_DRAIN_WORKER_INTERVAL` | `1s` | How often a log drain worker looks for finished runs when nothing else prompts it. It looks at once when new runs are ready and when a send of its own ends. |
+| `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS` | - | Private destinations a log drain may reach, as comma-separated host names, IP addresses, or CIDR ranges. Empty refuses every private and loopback drain endpoint. It applies to log drains only; webhooks, job dispatch, and notifications keep refusing them. Link-local, cloud metadata, and unspecified addresses stay refused even when a listed range spans them, and a listed name never reaches loopback unless a loopback address or range (`127.0.0.0/8`, `::1`) is listed too. A bad entry refuses startup, naming the setting. See [Log drains](/concepts/log-drains#reach-a-private-collector). |
 | `DEBOUNCE_POLLER_INTERVAL` | `1s` | Poll interval for debounced delayed work. |
+| `CRON_FIRE_WORKERS` | `3` | How many schedule fire transactions the schedule leader runs at once, 1 to 32. Each worker owns the projects of one shard, so a project is never fired by two workers, and holds one connection of the background pool (20% of `DB_MAX_CONNS`) while it fires. The runs that workflow schedules start count toward the same limit. Raise it when many schedules are due in the same minute and the fire lag grows. The workers never take more than half of the background pool (a quarter of the one pool when `DB_MAX_CONNS` is below 16), so the other background loops always find a connection: a larger value is lowered at start and a warning says to what. Raise `DB_MAX_CONNS` or `DB_BACKGROUND_MAX_CONNS` to allow more. The default of 3 is the most the default `DB_MAX_CONNS` of 50 allows. |
 | `DEFAULT_REGION` | `iad` | Default region label for new regional metadata. |
 
 ## Worker Settings
@@ -81,6 +75,7 @@ export STRAIT_ENV="production"
 | `WORKER_CONCURRENCY` | `25` | Max jobs a worker can execute at the same time. |
 | `WORKER_QUEUE_SIZE` | `0` | Local queue size per worker. `0` means unbounded. |
 | `WORKER_DRAIN_TIMEOUT` | `30s` | Grace period for active work during worker shutdown. |
+| `WORKER_COMPLETION_WINDOW` | `5ms` | How long a finished run waits for others so their results are written in one batch, from `0` to `5ms`. A lone result is written at once. `0` writes each result alone. |
 | `WORKER_EVENT_CHANNEL_SIZE` | `1024` | Buffered capacity for internal run-lifecycle events. Raise only after measuring subscriber lag. |
 | `WORKER_PARTITIONS` | - | Optional comma-separated partitions this worker should claim. |
 | `WORKER_PARTITION_WEIGHTS` | - | Optional partition weight map for multi-node dequeue distribution. |
@@ -95,7 +90,7 @@ export STRAIT_ENV="production"
 | `DEFAULT_JOB_MAX_CONCURRENCY` | `0` | Default per-job concurrency cap. `0` means no default cap. |
 | `DEFAULT_RUN_TTL_SECS` | `0` | Default run TTL in seconds. `0` keeps runs until retention jobs remove them. |
 | `MAX_RESULT_SIZE` | `1048576` | Max bytes accepted for stored run results. |
-| `MAX_SNOOZE_COUNT` | `50` | Max number of delayed requeue operations for one run. |
+| `MAX_SNOOZE_COUNT` | `50` | Max number of times one run is snoozed for a setup error that may pass. Waiting for an endpoint or for job capacity is not counted. |
 | `BATCH_FLUSH_INTERVAL` | `1s` | Interval for flushing buffered batch work. |
 | `MEMORY_PRESSURE_THRESHOLD_PCT` | `0` | Optional memory pressure threshold. `0` disables this guard. |
 
@@ -109,17 +104,49 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 | `VERSION_CACHE_TTL` | `30m` | Immutable job and workflow definition cache TTL. |
 | `RUN_VERSION_CACHE_TTL` | `10m` | TTL for immutable workflow run version lookups used by worker execution policy resolution. |
 | `API_KEY_CACHE_TTL` | `60s` | API key auth cache TTL. Revocation and rotation invalidate immediately; cached values exclude secret material. |
-| `ADAPTIVE_TIMEOUT_ENABLED` | `false` | Enables worker adaptive HTTP timeouts from job health percentiles. Keep disabled on high-cardinality job pools unless the extra DB aggregate cost is acceptable. |
-| `JOB_HEALTH_CACHE_TTL` | `5m` | TTL for adaptive job health aggregates used on hot worker paths. |
+| `ADAPTIVE_TIMEOUT_ENABLED` | `false` | Enables worker adaptive HTTP timeouts from job health percentiles: a job whose p95 times 1.5 is above its timeout gets that instead, and a run without a run timeout gets a run token that lasts as long plus 60 seconds. The percentiles come from a per-job rollup of finished runs and are within 5% of the exact value. |
+| `JOB_HEALTH_CACHE_TTL` | `5m` | How long, at most, a worker keeps a job's health figures for adaptive timeouts. A job dispatched often is reloaded in the background after about half of it. |
 | `JOB_HEALTH_STATS_CACHE_TTL` | `5m` | Compatibility alias for older job health stats cache users. |
 | `ENDPOINT_GUARD_CACHE_TTL` | `1s` | TTL for worker-local allowed endpoint circuit and health guard decisions. Set `0` to disable. |
 | `ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint health writes per worker and endpoint. Failures always write immediately. |
 | `ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint circuit writes per worker and endpoint. Failures always write immediately. |
 | `JOB_DEPS_CACHE_TTL` | `5m` | Job dependency list cache TTL. Dependency create and delete invalidate affected entries. |
-| `CACHE_STATUS_READMODEL_TTL` | `5m` | Redis status read-model TTL for job runs and workflow runs. CDC updates use version compare-and-set so status does not move backward. |
-| `CACHE_SHARED_DEDUPE_TTL` | `10m` | Redis duplicate suppression TTL for CDC side effects and Sequin push webhooks. |
+| `CACHE_STATUS_READMODEL_TTL` | `5m` | Redis status read-model TTL for job runs and workflow runs. Updates use version compare-and-set so status does not move backward. |
 | `PERMISSION_CACHE_TTL` | `5m` | RBAC permission cache TTL. |
 | `PROJECT_QUOTA_CACHE_TTL` | `60s` | Project quota cache TTL. |
+
+## Usage limits
+
+Strait counts usage meters per project (runs, turns, actions, compute cost, token cost) and refuses work past a limit you set here. There are no plans or tiers. A project with no limit, and no `default`, is not limited, and its meters are still recorded. The one limit with a built-in value is `subscriptions_per_source`, `100`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `USAGE_LIMITS` | empty | JSON object with a `default` set of limits and a `projects` map keyed by project id. A project value overrides `default`. Start fails on a bad value and names the key. |
+| `USAGE_ENFORCEMENT` | `enforce` | `enforce` refuses a call past a limit, `warn` allows it and logs the breach, `disabled` skips the check and still records meters. |
+
+A limit value is a positive integer or the word `"unlimited"`. Zero, negative, fractional, and unknown keys are rejected. Meter limits use the UTC calendar day and month. Counted resources have no period.
+
+| Key | Limits |
+|---|---|
+| `runs_per_day`, `runs_per_month` | Runs started. Retries and idempotent repeats do not count. |
+| `turns_per_day`, `turns_per_month`, `actions_per_day`, `actions_per_month` | Model turns and actions. |
+| `compute_cost_per_day`, `compute_cost_per_month`, `token_cost_per_day`, `token_cost_per_month`, `reported_cost_per_day`, `reported_cost_per_month` | Cost in microusd. |
+| `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules`, `workers` | Rows a project may hold at once. A create at the limit returns `429` with code `limit_exceeded`. |
+| `subscriptions_per_source` | Subscriptions one event source may hold, so that one event starts at most that many targets. `100` when not set; `"unlimited"` removes it. A subscribe at the limit returns `409` with code `limit_exceeded`. |
+| `event_triggers` | Event waits the jobs of a project may hold open at once. A job that calls wait-for-event, or spawns with `await_completion`, at the limit gets `429` with code `limit_exceeded` and nothing is written. Waits opened by workflow steps do not count and are not refused. |
+| `projects` | Live projects an organization may hold. Set it under `default`; the count is per organization. |
+| `max_dispatch_priority` | The highest dispatch priority a project may use. A higher priority returns `429`. |
+| `pipeline_steps` | The most steps one pipeline may have. |
+| `concurrency` | Runs executing at once. |
+| `run_retention_days`, `record_retention_days` | Days finished runs and the Record are kept. |
+| `rest_requests_per_minute` | REST requests per minute for the project, shared by all of its keys. It replaces the quota and default limits for that project, and a key limit can lower it but never raise it. |
+
+```json
+{
+  "default": { "runs_per_month": 100000, "rest_requests_per_minute": 600 },
+  "projects": { "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f": { "jobs": 50, "concurrency": "unlimited" } }
+}
+```
 
 ## Queue
 
@@ -127,6 +154,10 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
+| `QUEUE_PGQUE_TICK_INTERVAL` | `50ms` | How often the ready-event log closes a batch while events are arriving. |
+| `QUEUE_PGQUE_TICK_IDLE_INTERVAL` | `1s` | The longest the ticker waits between ticks when nothing is arriving. The wait doubles from `QUEUE_PGQUE_TICK_INTERVAL` after each tick that made no tick and returns to it after one that did. A claim forces its own tick, so this bounds only how late an event is found when no claim comes, such as the one a replica makes. It cannot be set below `QUEUE_PGQUE_TICK_INTERVAL`. |
+| `QUEUE_WAKE_POLL_GAP` | `40ms` | The least time between two claim polls that a wake causes. A claim costs the database the same fixed statements for one run as for many, so wakes inside the gap become one poll; a run that arrives among others waits up to this long for its poll, and the first wake after a quiet spell polls at once. |
+| `QUEUE_WAKE_POLL_GAP_MAX` | `40ms` | How wide the gap may grow while polls claim many runs. At the default it equals `QUEUE_WAKE_POLL_GAP`, so the gap does not grow: a wider gap claims a backlog in fewer, larger polls, but a poll can claim no more runs than the pool has free slots, so a gap wider than slots divided by the arrival rate lets the backlog grow without bound. It halves back to `QUEUE_WAKE_POLL_GAP` as polls claim few. |
 | `QUEUE_PGQUE_MAINTENANCE_INTERVAL` | `30s` | PgQue maintenance interval. Strait runs PgQue maintenance from its ticker so ready-event tables rotate without operator-managed cron. |
 | `QUEUE_PGQUE_ROTATION_PERIOD` | `5m` | PgQue event-table rotation period for Strait queue routes. Shorter periods reclaim acknowledged ready-event rows sooner. |
 
@@ -134,11 +165,12 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `RATE_LIMIT_REQUESTS` | `100` | Global requests allowed per window. |
+| `RATE_LIMIT_REQUESTS` | `100` | Requests allowed per IP per window, for requests with no API key. `0` turns the limit off. |
 | `RATE_LIMIT_WINDOW` | `1m` | Global rate-limit window. |
 | `TRIGGER_RATE_LIMIT_REQUESTS` | `10` | Trigger requests allowed per window. |
 | `TRIGGER_RATE_LIMIT_WINDOW` | `1m` | Trigger rate-limit window. |
-| `DEFAULT_API_KEY_RATE_LIMIT` | `1000` | Default requests per API key window when no lower quota applies. |
+| `ROUTE_RATE_LIMIT_MULTIPLIER` | `1` | Scales the fixed per-route limits, such as 30 job creations a minute per address. For a test backend that serves a whole suite from one address. The server refuses to start with a value below `1` or above `1000`, and with a value above `1` unless `STRAIT_ENV` is `development`, `dev`, or `test`. |
+| `DEFAULT_API_KEY_RATE_LIMIT` | `0` | Requests per API key window for a key whose project has no configured limit. `0` turns the limit off. |
 | `DEFAULT_API_KEY_RATE_WINDOW_SECS` | `60` | Default API key rate-limit window in seconds. |
 | `MAX_BULK_TRIGGER_ITEMS` | `500` | Max items in one bulk trigger request. |
 | `IDEMPOTENCY_FAIL_OPEN` | `false` | When `false`, idempotent writes return `503` if the idempotency store is unavailable instead of risking duplicate execution. |
@@ -146,37 +178,67 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `BACKPRESSURE_ENABLED` | `true` | Enable the per-project enqueue token bucket. Keep enabled unless an upstream limiter enforces equivalent tenant isolation. |
 | `BACKPRESSURE_DEFAULT_MAX_TOKENS` | `1000` | Initial enqueue burst capacity for projects without an explicit project rate-limit row. |
 | `BACKPRESSURE_DEFAULT_REFILL_PER_SEC` | `500` | Steady-state accepted enqueue refill rate per project for projects without an explicit project rate-limit row. |
-| `BACKPRESSURE_LOCAL_LEASE_SIZE` | `32` | DB-backed token lease size reserved per process before serving single-run admissions from memory. Set to `1` for strict per-trigger DB accounting. |
+| `BACKPRESSURE_LOCAL_LEASE_SIZE` | `32` | DB-backed token lease size reserved per process before serving single-run admissions from memory. A single job trigger takes its token before its request transaction begins, in a statement of its own, so the bucket row is locked for that statement and not until the request commits; the lease fills then. A run enqueued inside a request transaction that took no token in advance fills the lease when that transaction commits, and a rollback never leaves tokens in memory. A token taken for a request that then fails is not given back. Set to `1` for strict per-trigger DB accounting. |
 | `DB_BACKPRESSURE_DISABLED` | `false` | Disable API database admission backpressure. Use only for controlled capacity tests or when an upstream limiter protects Postgres. |
 | `DB_BACKPRESSURE_SAMPLE_INTERVAL` | `100ms` | Interval for sampling Postgres pool acquire-wait pressure. |
-| `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD` | `50ms` | Average connection acquire wait that starts database admission shedding. |
-| `DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` | `0.90` | Pool occupancy ratio that starts database admission shedding. |
+| `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD` | `50ms` | Average wait for a connection of a fully opened pool that starts database admission shedding. |
+| `DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` | `0.90` | Share of the database pool that write requests (POST, PUT, PATCH, DELETE) may occupy. A write over the share waits in line for `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429. |
+| `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` | `0.85` | Share of the database pool that read requests (GET, HEAD, OPTIONS) may occupy. Lower than the write share so reads are shed first. |
+| `DB_BACKPRESSURE_MAX_WAIT` | `75ms` | Longest a request waits in line for a database slot before it is shed. `0` sheds a request that finds the pool full at once. The 429 carries a `Retry-After` taken from the queue depth, 1 to 30 seconds. |
 
 ## Security
 
 | Variable | Default | Description |
 |---|---|---|
-| `CORS_ALLOWED_ORIGINS` | `*` | Comma-separated list of allowed origins. |
+| `CORS_ALLOWED_ORIGINS` | - | Comma-separated list of browser origins that may call the API. Blank entries and spaces around an origin are dropped. Empty denies all cross-origin access, except when `STRAIT_ENV` is `development` or `test`, where an empty list allows every origin. The wildcard `*` is accepted only in `development` or `test`. |
 | `CORS_ALLOW_CREDENTIALS` | `false` | Whether CORS requests may include credentials. |
 | `TRUSTED_PROXIES` | - | CIDR or IP list allowed to provide `X-Forwarded-For`. Leave empty unless Strait is behind trusted load balancers. |
-| `STRAIT_ENV` | `production` | Runtime environment used by safety checks. Wildcard CORS and `DATABASE_URL` with `sslmode=disable` are allowed only when this is `development` or `test`. |
+| `STRAIT_ENV` | `production` | Runtime environment used by safety checks. Wildcard CORS and database URLs without TLS are allowed only when this is `development` or `test`, or for local database hosts with `DATABASE_ALLOW_INSECURE_LOCAL`. |
 | `OIDC_ENABLED` | `false` | Enable OIDC bearer-token authentication. |
 | `OIDC_ISSUER` | - | Expected OIDC issuer. |
 | `OIDC_AUDIENCE` | - | Expected OIDC audience. |
-| `OIDC_PUBLIC_KEY_PEM` | - | Public key used to verify OIDC tokens. |
+| `OIDC_PUBLIC_KEY_PEM` | - | Static public key used to verify OIDC tokens. Set this or `OIDC_JWKS_URL`. |
+| `OIDC_JWKS_URL` | - | Key set of the OIDC issuer. Keys are fetched again every 5 minutes, and when a token names an unknown one, so the issuer can rotate them. Must be `https`, or `http` to a loopback address. |
+| `SESSION_JWKS_URL` | - | Key set of the dashboard, for the session tokens of signed-in users. Set with `SESSION_ISSUER` and `SESSION_AUDIENCE`, or leave all three empty. Must be `https`, or `http` to a loopback address. |
+| `SESSION_ISSUER` | - | Expected issuer of session tokens. |
+| `SESSION_AUDIENCE` | - | Expected audience of session tokens. Must differ from `OIDC_AUDIENCE`. |
 | `ENCRYPTION_KEY_OLD` | - | Comma-separated old encryption keys used during key rotation. |
+| `KEY_PROVIDER` | `local` | Key provider for envelope encryption: `local`, a key derived from `SECRET_ENCRYPTION_KEY` (or `ENCRYPTION_KEY` when it is unset), or `aws-kms`. It wraps the data key of every stored secret, environment variable, and connection token. With `local`, the server does not start when that key is shorter than 32 bytes. |
+| `KMS_REQUIRED` | `false` | When `true`, the server does not start unless `KEY_PROVIDER` is `aws-kms`. |
+| `KMS_KEY_ID` | - | Default KMS key id or ARN; an environment may name its own key. Required with `aws-kms`, and refused with `local`. Region and credentials come from the standard AWS variables, such as `AWS_REGION`. |
+
+## Object storage
+
+A bucket for values that are too large for a database row (over 256 KB, up to 10 MB). No API
+endpoint stores a value there, so these settings can stay empty.
+
+| Variable | Default | Description |
+|---|---|---|
+| `BLOB_S3_BUCKET` | - | Bucket name. Empty means no object storage. The other `BLOB_S3_` variables are refused without it. |
+| `BLOB_S3_ENDPOINT` | - | `http` or `https` URL of an S3-compatible store, addressed path style. It cannot carry credentials or a query. Empty means AWS S3. |
+| `BLOB_S3_REGION` | - | Region of the bucket. Empty uses `AWS_REGION`. |
+| `BLOB_S3_KMS_KEY_ID` | - | KMS key that encrypts each object (SSE-KMS). Empty leaves encryption to the bucket default. |
+
+Credentials come from the standard AWS variables, such as `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`, or from an attached role. They need to put, tag, and get objects, and to
+list the bucket so that a missing object is reported as missing.
+
+Every object is uploaded with the tag `retention=<days>`, so the store must accept object tags on
+upload, and not every S3-compatible store does. Strait never deletes an object: add one lifecycle
+rule to the bucket for each retention value. A rule counts from the upload, so set its expiry
+longer than the tag value by the longest time a record can wait before its retention starts.
 
 ## Monitoring
 
 | Variable | Default | Description |
 |---|---|---|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | - | OpenTelemetry endpoint for traces and logs. |
-| `OTEL_LOGS_EXPORTER` | `none` recommended locally | Set to `none` for local development when no OTLP logs endpoint is available, otherwise the collector may emit repeated OTLP log ingestion errors. |
-| `OTLP_METRIC_ENDPOINT` | - | OpenTelemetry endpoint for metrics, if different. |
-| `OTLP_METRIC_ENABLED` | `false` | Enable OTLP metric export. |
+| `OTEL_TRACES_SAMPLE_RATE` | `1` | Fraction of traces exported, from `0.0` to `1.0`. The choice is made by trace id, so one trace is exported whole or not at all. Spans that end in error are exported whatever the rate. The export queue holds 4096 spans and drops the oldest when a collector is slow or down; drops are counted in `strait_trace_spans_dropped_total`. |
+| `OTLP_METRIC_ENDPOINT` | - | Reserved. Metrics are exposed on `/metrics` in Prometheus format and are not pushed over OTLP. |
+| `OTLP_METRIC_ENABLED` | `false` | Reserved. Has no effect; metrics are exposed on `/metrics`. |
 | `DB_TRACE_STATEMENTS` | `false` | Enable per-SQL-statement pgx tracing and Sentry breadcrumbs. Keep disabled on hot production paths unless diagnosing database behavior. |
 | `SENTRY_DSN` | - | Sentry DSN for error reporting. |
-| `SENTRY_ENVIRONMENT` | - | Environment tag for Sentry and OTel resources, such as `production` or `staging`. |
+| `SENTRY_ENVIRONMENT` | `development` | Environment tag for Sentry and OTel resources, such as `production` or `staging`. |
 | `SENTRY_TRACES_SAMPLE_RATE` | `0.1` | Sentry trace sample rate from `0.0` to `1.0`. Tracing is enabled when this is greater than zero, and high-volume stream transactions are dropped by the Sentry sampler before send. |
 | `SENTRY_RELEASE` | - | Release identifier attached to Sentry events. Defaults to the binary version when unset. Use the same value for frontend sourcemap uploads. |
 | `SENTRY_DEBUG` | `false` | Enable Sentry SDK debug logging for troubleshooting. Keep disabled in production unless actively diagnosing ingestion. |
@@ -186,27 +248,29 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `SENTRY_STRICT_TRACE_CONTINUATION` | `false` | Require incoming Sentry baggage org IDs to match before continuing third-party traces. |
 | `SENTRY_SCHEDULER_CHECKINS` | `false` | Emit Sentry monitor check-ins for scheduler components when enabled. |
 | `SENTRY_SCHEDULER_CHECKIN_PREFIX` | `strait-scheduler` | Prefix used for scheduler component monitor slugs. |
-| `STRAIT_PROFILING_ENABLED` | `false` | Expose internal-secret-protected Go pprof endpoints under `/debug/pprof`. |
+| `STRAIT_PROFILING_ENABLED` | `false` | Expose secret-protected Go pprof endpoints under `/debug/pprof`. Requires `STRAIT_PROFILING_SECRET`. |
 | `STRAIT_PROFILING_API_ENABLED` | `true` | Expose pprof on the API listener when profiling is enabled. |
 | `STRAIT_PROFILING_MANAGEMENT_ENABLED` | `false` | Start a separate listener that serves only pprof routes. |
 | `STRAIT_PROFILING_MANAGEMENT_BIND_ADDR` | `127.0.0.1` | Bind address for the pprof management listener. |
 | `STRAIT_PROFILING_MANAGEMENT_PORT` | `18080` | Port for the pprof management listener. |
 | `STRAIT_PROFILING_MUTEX_FRACTION` | `100` | Go runtime mutex profile sampling fraction. `0` disables mutex profiling after restart. |
 | `STRAIT_PROFILING_BLOCK_RATE` | `100000` | Go runtime block profile sampling rate. `0` disables block profiling after restart. |
-| `STRAIT_PROFILING_SECRET` | - | Optional pprof-specific secret. When set, pprof requires this secret instead of `INTERNAL_SECRET`. |
+| `STRAIT_PROFILING_SECRET` | - | Secret that pprof callers present instead of `INTERNAL_SECRET`. At least 16 characters, and required when `STRAIT_PROFILING_ENABLED` is `true`. |
 | `STRAIT_PROFILING_ALLOWED_CIDRS` | - | Optional comma-separated CIDR/IP allowlist for pprof callers. |
 | `PYROSCOPE_ENDPOINT` | - | Pyroscope endpoint for profiling. |
-| `PYROSCOPE_AUTH_TOKEN` | - | Optional Pyroscope authentication token. |
-| `DEBUG_STATSVIZ` | `false` | Enables internal-secret-protected statsviz debug routes. Keep disabled in production unless diagnosing runtime behavior. |
+| `PYROSCOPE_AUTH_TOKEN` | - | Optional Pyroscope authentication token. Strait sends it to the Pyroscope server as an `Authorization: Bearer <token>` header on every profile upload. |
+| `STRAIT_CONFIG_STRICT` | `false` | Fail start when an environment variable starting with `STRAIT_` is not one Strait reads. When `false`, each unknown name is logged as a warning and ignored. |
+| `DEBUG_STATSVIZ` | `false` | Admin debug flag for the live runtime charts at `/debug/statsviz/`. Off by default, and the routes are not registered while it is off. When on, every request needs the internal secret. Keep it off in production unless diagnosing runtime behavior. |
 
 ## SSE
 
 | Variable | Default | Description |
 |---|---|---|
 | `SSE_KEEPALIVE_INTERVAL` | `15s` | Interval for SSE keepalive comments. |
-| `SSE_MAX_CONNS` | `5000` | Global max concurrent SSE connections. |
+| `SSE_MAX_CONNS` | `5000` | Global max concurrent SSE connections. Raise it to hold more, for example 10,000: a stream costs about 65 KB, each holds one file descriptor, and `SSE_MAX_CONNS_PER_PROJECT` still applies. See [sizing a node for 10,000 streams](/concepts/real-time#sizing-a-node-for-10000-streams). |
 | `SSE_MAX_CONNS_PER_PROJECT` | `100` | Max concurrent SSE connections per project. |
 | `SSE_MAX_CONN_DURATION` | `30m` | Maximum lifetime for one SSE connection before the client must reconnect. |
+| `SSE_WRITE_TIMEOUT` | `10s` | How long one write to a stream may take before the client is disconnected. |
 
 ## Worker DLQ
 
@@ -214,16 +278,17 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 |---|---|---|
 | `DLQ_MAX_PER_PROJECT` | `10000` | Maximum visible dead-letter runs per project. Set `0` to disable the project cap. |
 | `DLQ_MAX_PER_JOB` | `1000` | Maximum visible dead-letter runs per job. Set `0` to disable the job cap. |
-| `DLQ_OVERFLOW_POLICY` | `drop_oldest` | `drop_oldest` masks the oldest visible DLQ row before adding a new one. `reject` marks the new terminal failure `system_failed` with `error_class=dlq_overflow`. |
+| `DLQ_OVERFLOW_POLICY` | `drop_oldest` | `drop_oldest` masks the oldest visible DLQ row before adding a new one. `reject` ends the new run `failed` instead, keeping its `failure_reason` and starting its `error` with `dlq overflow`, and refuses new triggers of that job with 409 while the cap is full. |
 
 ## Audit Events
 
 | Variable | Default | Description |
 |---|---|---|
-| `AUDIT_ASYNC_BUFFER_SIZE` | `4096` | In-memory buffer size for asynchronous audit emission. |
-| `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Default audit event retention. |
-| `AUDIT_EXPORT_ROW_CAP_DEFAULT` | `1000000` | Default maximum rows returned by one audit export. |
-| `AUDIT_SIEM_ENDPOINT` | - | Optional SIEM forwarding endpoint. |
+| `AUDIT_ASYNC_BUFFER_SIZE` | `16384` | Audit events that can wait in memory for the batched writer, at least `256`. When it is more than three quarters full, requests that emit an event wait up to 5s for it to be written, and when it is full they wait for room. `strait_audit_events_backpressure_total` counts those events. |
+| `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Shortest audit event retention: `0` (keep forever) or at least `365`. A project setting can only lengthen it. |
+| `AUDIT_EXPORT_ROW_CAP_DEFAULT` | `1000000` | Default maximum rows in one audit export response. A capped export returns a cursor to continue it. |
+| `OPERATOR_ALERT_WEBHOOK_URL` | - | Receives a `POST` when a project is deleted ([operator alerts](/guides/deployment#operator-alerts)). Must be `https` outside development. Set it on nodes that run in `worker` or `all` mode. |
+| `AUDIT_SIEM_ENDPOINT` | - | Optional SIEM forwarding endpoint. Set it on nodes that run in `worker` or `all` mode. |
 | `AUDIT_SIEM_AUTH_TOKEN` | - | Bearer token for SIEM forwarding. Required when `AUDIT_SIEM_ENDPOINT` is set. |
 | `AUDIT_SIEM_BATCH_SIZE` | `100` | Max audit events per SIEM forwarding batch. |
 | `AUDIT_SIEM_FLUSH_INTERVAL` | `10s` | Max wait before flushing a non-empty SIEM batch. |
@@ -235,52 +300,22 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `RESEND_API_KEY` | - | Required for email notifications. |
-| `RESEND_FROM_EMAIL` | `noreply@strait.dev` | From address for Go-triggered billing and notification emails. Set this on the Go service and dashboard so sender behavior is consistent. |
-| `RESEND_SUPPORT_EMAIL` | `noreply@strait.dev` | Fallback sender for dashboard-owned auth, support, and transactional emails. |
-| `APP_INTERNAL_URL` | - | Dashboard base URL used by the Go service to call `POST /internal/transactional-email` for Go-triggered emails. Required in hosted cloud environments where billing, notification, or usage-report emails are enabled. |
-| `TRANSACTIONAL_EMAIL_TIMEOUT` | `5s` | Go HTTP client timeout for calls to the dashboard transactional email endpoint. |
+| `RESEND_API_KEY` | - | API key for the Resend email service. Setting it turns on the email notification channel. Without it, creating an email channel is rejected with `email transport is not configured`, and any existing email delivery ends `failed` with that reason. |
+| `RESEND_FROM_EMAIL` | - | From address for every email: the server's notification emails and the dashboard's own (sign-in, password reset, invitations, organization notices). Required when `RESEND_API_KEY` is set: the server refuses to start without it, and the dashboard logs `email_config_invalid` once at startup and fails each email with an error that names it, because there is no default sender. The address must belong to a domain verified in Resend. A display name works, for example `Strait <noreply@example.com>`. The value must be a plain address or `Name <address>` (or `<address>`), on a domain with a dot; comments, quoted local parts and IP address literals are not accepted, and a name with a comma goes in quotes. Only ASCII spaces, tabs, and line breaks around the value are ignored; an invisible character, such as a byte order mark or a zero-width space, is refused. The server and the dashboard apply the same rule: anything else refuses the server's startup, naming `RESEND_FROM_EMAIL`. |
 | `WEBHOOK_REQUIRE_TLS` | `false` | Require HTTPS webhook URLs. |
 | `ENDPOINT_REQUIRE_TLS` | `false` | Require HTTPS for job endpoint and fallback endpoint URLs. Job dispatch injects decrypted secrets and the run-token JWT, so enable this to reject plaintext HTTP endpoints. |
-| `ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow private endpoint URLs. Not recommended unless the network is trusted. |
+| `ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow private endpoint URLs. Not recommended unless the network is trusted. Cloud metadata and link-local addresses (`169.254.0.0/16`, `fe80::/10`) are never reachable, with this on or off; see [Cloud metadata and link-local addresses](/guides/security#cloud-metadata-and-link-local-addresses). With it on, a host name that does not resolve yet is accepted when a URL is saved, and checked on every connection. IPv4 addresses written in any form other than four decimal numbers (for example `2130706433` or `127.1`) are refused either way. |
 | `WEBHOOK_TIMEOUT` | `10s` | HTTP client timeout for webhook setup checks. |
 | `WEBHOOK_IDLE_CONN_TIMEOUT` | `1m` | Idle connection timeout for webhook transports. |
 | `WEBHOOK_DISPATCH_TIMEOUT` | `15s` | Max time for one webhook delivery attempt. |
 | `WEBHOOK_MAX_PAYLOAD_BYTES` | `1048576` | Max webhook payload size. |
 | `WEBHOOK_MAX_ATTEMPTS` | `3` | Max attempts for webhook delivery. |
-| `WEBHOOK_CONCURRENCY` | `50` | Max concurrent webhook deliveries per process. |
+| `WEBHOOK_CONCURRENCY` | `50` | Max concurrent webhook deliveries per process. A fifth of these slots, and at least one, are kept for endpoint hosts with no delivery in progress, so a few slow hosts cannot take them all. |
+| `WEBHOOK_HOST_CONCURRENCY` | `10` | Max concurrent webhook deliveries per process to one endpoint host, so a slow host cannot take every delivery slot. It also caps the size of a batch when `WEBHOOK_BATCH_ENABLED` is set. |
 | `WEBHOOK_BATCH_ENABLED` | `false` | Enable batch webhook delivery when supported by the target. |
 | `WEBHOOK_MAX_BATCH_SIZE` | `50` | Max webhook events in one batch. |
 | `WEBHOOK_MAX_IDLE_CONNS` | `100` | Max idle webhook HTTP connections. |
-| `WEBHOOK_MAX_IDLE_CONNS_PER_HOST` | `50` | Max idle webhook HTTP connections per host. |
-
-For Go-triggered emails, `INTERNAL_SECRET` must match between the Go service and
-dashboard. The dashboard validates `X-Internal-Secret` before rendering templates
-or calling Resend. Keep `APP_INTERNAL_URL`, `INTERNAL_SECRET`,
-`TRANSACTIONAL_EMAIL_TIMEOUT`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and
-`RESEND_SUPPORT_EMAIL` present in each Infisical environment used for hosted
-deployments.
-
-## Billing
-
-| Variable | Default | Description |
-|---|---|---|
-| `BILLING_ENFORCEMENT_ENABLED` | `false` | Enables cloud plan gates, run-limit enforcement, spending-cap enforcement, and worker billing hooks. Required for cloud builds outside development and test environments. |
-| `BILLING_ENTITLEMENTS_AUTHORITATIVE` | `true` | Read persisted billing entitlement snapshots on hot paths. Set `false` only as an escape hatch for a bad snapshot migration. |
-| `STRIPE_SECRET_KEY` | - | Stripe API key used for metered usage reporting and billing operations. |
-| `STRIPE_WEBHOOK_SECRET` | - | Stripe webhook signing secret. Required for cloud builds outside development and test environments. |
-| `STRIPE_METER_ID` | - | Stripe meter ID for usage reporting. |
-| `STRIPE_STARTER_MONTHLY_PRICE_ID` / `STRIPE_STARTER_YEARLY_PRICE_ID` | - | Legacy Starter Stripe price IDs kept for compatibility with older billing paths. |
-| `STRIPE_PRO_MONTHLY_PRICE_ID` / `STRIPE_PRO_YEARLY_PRICE_ID` | - | Legacy Pro Stripe price IDs kept for compatibility with older billing paths. |
-| `STRIPE_SCALE_MONTHLY_PRICE_ID` / `STRIPE_SCALE_YEARLY_PRICE_ID` | - | Legacy Scale Stripe price IDs kept for compatibility with older billing paths. |
-| `STRIPE_BUSINESS_MONTHLY_PRICE_ID` / `STRIPE_BUSINESS_YEARLY_PRICE_ID` | - | Legacy Business Stripe price IDs kept for compatibility with older billing paths. |
-| `STRIPE_ENTERPRISE_STARTER_YEARLY_PRICE_ID` / `STRIPE_ENTERPRISE_GROWTH_YEARLY_PRICE_ID` / `STRIPE_ENTERPRISE_LARGE_YEARLY_PRICE_ID` | - | Legacy Enterprise Stripe price IDs kept for compatibility with older billing paths. |
-| `STRIPE_STARTER_PRICE_ID` / `STRIPE_PRO_PRICE_ID` / `STRIPE_SCALE_PRICE_ID` / `STRIPE_ENTERPRISE_PRICE_ID` | - | Flat subscription price IDs for the current orchestration-tier billing model. |
-| `STRIPE_STARTER_OVERAGE_PRICE_ID` / `STRIPE_PRO_OVERAGE_PRICE_ID` / `STRIPE_SCALE_OVERAGE_PRICE_ID` | - | Overage meter price IDs for paid tiers. |
-| `PROMETHEUS_QUERY_URL` | - | Prometheus query endpoint for SLA credit calculation. When unset, the calculator uses a static 100 percent uptime source. |
-| `PROMETHEUS_UPTIME_QUERY` | `avg_over_time(up{job="strait"}[30d]) * 100` | PromQL expression used for SLA uptime calculation. |
-| `POSTHOG_API_KEY` | - | Server-side PostHog project analytics key. |
-| `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog ingestion host. |
+| `WEBHOOK_MAX_IDLE_CONNS_PER_HOST` | `50` | Max idle webhook HTTP connections per host. Raised to `WEBHOOK_HOST_CONCURRENCY` when lower, so a burst to one endpoint reuses its connections instead of dialing again. |
 
 ## ClickHouse
 
@@ -293,31 +328,32 @@ deployments.
 | `CLICKHOUSE_FLUSH_INTERVAL` | `5s` | Max wait before flushing buffered ClickHouse events. |
 | `CLICKHOUSE_EXPORT_ENABLED` | `false` | Enable asynchronous export of run and workflow events to ClickHouse. |
 
-## CDC / Sequin
+## Event relay
 
 | Variable | Default | Description |
 |---|---|---|
-| `SEQUIN_BASE_URL` | - | Required Sequin API base URL. Strait starts the CDC pull consumer and exposes the push receiver during startup. |
-| `SEQUIN_CONSUMER_NAME` | - | Required Sequin HTTP pull consumer name. |
-| `SEQUIN_DATABASE_NAME` | `strait-db` | Sequin database name from the mounted Sequin config. |
-| `SEQUIN_API_TOKEN` | - | Bearer token used for Sequin API calls. |
-| `SEQUIN_WEBHOOK_SECRET` | - | HMAC-SHA256 secret used to verify Sequin push webhook request bodies. Required outside development and test environments. |
-| `SEQUIN_BATCH_SIZE` | `200` | Max CDC messages fetched per pull request. `CDC_BATCH_SIZE` is accepted as an alias. |
-| `SEQUIN_WAIT_TIME_MS` | `5000` | Sequin long-poll wait time in milliseconds. `CDC_WAIT_TIME_MS` is accepted as an alias. |
+| `DATABASE_DIRECT_URL` | `DATABASE_URL` | Direct PostgreSQL connection for the sessions that listen for wake-ups: the job executors, one listener in every process that hears of new job dependencies, and the event relay and the timer leader, which also hold a session lock. Required when `DB_PGBOUNCER_MODE=true`, because a transaction-mode pooler keeps neither. Its role needs `UPDATE` on `event_outbox_relay`: the relay raises a fence there when it takes over and locks that row before it marks events published. |
 
 ## Retention
 
+How long finished runs are kept is a project setting, `retention_runs_days` (30 by default), with
+an optional `retention_dead_letter_days` for dead-letter runs. The `run_retention_days` limit caps
+both. A run is never deleted while it still answers its idempotency key (24 hours) or while its
+job's dedup or rate limit window counts it. Inbound events are kept for `retention_events_days`, 7 to
+30 and 30 by default. A deleted project is purged 30 days after the delete.
+
 | Variable | Default | Description |
 |---|---|---|
-| `RUN_RETENTION_SHORT` | `30d` | Retention for common terminal runs. |
-| `RUN_RETENTION_LONG` | `90d` | Retention for timeout, crash, and system-failure runs. |
+| `DATABASE_PURGE_URL` | - | PostgreSQL connection as the `strait_purge` role, which deletes the audit log of a purged project. Unset keeps those logs. Needs the same `sslmode` as `DATABASE_URL`. See [the purge role](/guides/deployment#purge-role). |
+| `RUN_RETENTION_SHORT` | `30d` | Longest job `dedup_window_secs` and rate limit window, and the age at which consumed enqueue outbox rows move to history. |
+| `RUN_RETENTION_LONG` | `90d` | Age at which enqueue outbox history and quarantined rows are deleted. |
 | `WORKFLOW_RUN_RETENTION_DAYS` | `30` | Retention for workflow run data. |
 | `WORKFLOW_RETENTION` | `30d` | Legacy workflow retention duration used by scheduler cleanup. |
 | `EVENT_TRIGGER_RETENTION` | - | Duration for event trigger retention. |
 | `EVENT_TRIGGER_RETENTION_DAYS` | - | Legacy day-based event trigger retention setting. |
 | `INDEX_MAINTENANCE_INTERVAL` | `24h` | Interval for scheduler index maintenance. |
 | `REAPER_DELETE_BATCH_SIZE` | `5000` | Max rows removed per retention reaper batch. |
-| `TERMINAL_ARCHIVE_ENABLED` | `true` | Archive terminal runs out of hot tables when retention jobs run. |
+| `TERMINAL_ARCHIVE_ENABLED` | `true` | Move consumed enqueue outbox rows to history. When `false`, they are not moved and history is not trimmed. |
 | `PARTITION_RECLAIM_ENABLED` | `false` | Enable periodic partition reclaim. |
 | `PARTITION_RECLAIM_INTERVAL` | `24h` | Partition reclaim interval when enabled. |
 | `PARTITION_RECLAIM_SAFETY_MONTHS` | `2` | Minimum months retained before reclaiming partitions. |
@@ -327,9 +363,7 @@ deployments.
 | Variable | Default | Description |
 |---|---|---|
 | `WF_STALL_THRESHOLD` | `15m` | How long a running workflow can make no progress before the reaper treats it as stalled. |
-| `WF_STALL_ACTION` | `reconcile` | Action for stalled workflows. `reconcile` resumes persisted workflow state, `log_only` only logs, and `fail_workflow` marks the workflow failed. |
-| `WF_MAX_STEP_CAP` | `100` | Max workflow steps accepted by default. |
-| `WF_STEP_CONCURRENCY_LIMIT` | `0` | Global workflow step concurrency limit. `0` means no global limit. |
+| `WF_STALL_ACTION` | `reconcile` | Action for stalled workflows. `reconcile` resumes persisted workflow state, `log_only` only logs, and `fail_workflow` marks the workflow failed and cancels its open steps, job runs, and event waits. |
 | `MAX_WORKFLOW_NESTING_DEPTH` | `10` | Max sub-workflow nesting depth. |
 | `DEPENDENCY_STATUS_CACHE_TTL` | `5s` | Cache TTL for dependency status lookups. |
 
@@ -347,9 +381,9 @@ Use these when running connected workers.
 | `GRPC_TLS_KEY_PATH` | - | TLS private key path. |
 | `GRPC_KEEPALIVE_TIME` | `30s` | gRPC keepalive ping interval. |
 | `GRPC_KEEPALIVE_TIMEOUT` | `10s` | gRPC keepalive timeout. |
-| `WORKER_DB_SYNC_INTERVAL` | `15s` | Interval at which connected worker state is flushed to the database. Must be greater than `HEARTBEAT_INTERVAL` and less than `STALE_THRESHOLD`. |
-| `WORKER_HEARTBEAT_TIMEOUT` | `30s` | Max worker heartbeat silence before the stream is considered unhealthy. |
-| `WORKER_DISCONNECT_SWEEP_INTERVAL` | `30s` | Interval for sweeping disconnected worker records. |
+| `WORKER_DB_SYNC_INTERVAL` | `15s` | How often the `last_seen_at` of each connected worker is refreshed. Heartbeats are recorded separately: each node writes the stream leases of its workers in one statement every 2 seconds. Must be greater than `HEARTBEAT_INTERVAL` and less than `STALE_THRESHOLD`. |
+| `WORKER_HEARTBEAT_TIMEOUT` | `30s` | Max time a worker stream may send nothing before the gateway closes it, marks the worker offline, and retries its open runs. |
+| `WORKER_DISCONNECT_SWEEP_INTERVAL` | `10s` | How often the server looks for lost workers, and for runs whose server died while it waited for the worker's result, and retries them. |
 | `WORKER_DISCONNECT_ACK_TIMEOUT` | `5s` | Maximum time `DELETE /workers/{id}` waits for worker-plane disconnect acknowledgement before returning `503` with `Retry-After`. |
 | `GRPC_PUBSUB_STARTUP_TIMEOUT` | `30s` | Maximum time gRPC startup waits for pubsub readiness before refusing to serve worker streams. |
 | `EXTERNAL_API_URL` | - | Base URL workers use to call back to the Strait API. |
@@ -358,11 +392,19 @@ Use these when running connected workers.
 
 | Variable | Default | Description |
 |---|---|---|
-| `DB_MAX_CONNS` | `50` | Maximum PostgreSQL pool size per Strait process. Keep this above `WORKER_CONCURRENCY` and multiply by replicas when sizing PostgreSQL. |
-| `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process. |
+| `DB_MAX_CONNS` | `50` | PostgreSQL connection budget of one Strait process, split into [one pool per path](#connection-pools). Multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside this budget for the database health check. |
+| `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, split in the same proportions. |
+| `DB_API_MAX_CONNS` | `0` | Size of the pool for HTTP requests, triggers included. `0` takes its share of `DB_MAX_CONNS`. |
+| `DB_DISPATCH_MAX_CONNS` | `0` | Size of the pool for claims, heartbeats, and completions. `0` takes its share. |
+| `DB_BACKGROUND_MAX_CONNS` | `0` | Size of the pool for the scheduler, the event relay, and the delivery workers. `0` takes its share. |
+| `DB_ANALYTICS_MAX_CONNS` | `0` | Size of the pool for analytics reads. `0` takes its share. |
+| `DB_LOCK_MAX_CONNS` | `0` | Sessions for the scheduler's leader locks. `0` takes between 4 and 8 of `DB_MAX_CONNS`. |
+| `DATABASE_PLATFORM_URL` | - | PostgreSQL connection of the dispatch and background pools, as a role with `app.platform_scope = 'on'`. Unset connects to `DATABASE_DIRECT_URL`, or `DATABASE_URL`, and asks for the setting at connect time. Required only when those go through a transaction-mode pooler, or the setting is refused. See [the platform connection](/guides/deployment#platform-connection). |
 | `DB_MAX_CONN_LIFETIME` | `30m` | Maximum lifetime for one PostgreSQL connection. |
 | `DB_MAX_CONN_IDLE_TIME` | `5m` | Maximum idle time for one PostgreSQL connection. |
 | `DB_HEALTH_CHECK_PERIOD` | `30s` | PostgreSQL pool health-check period. |
+| `HEALTH_SAMPLE_INTERVAL` | `2s` | How often each API node checks its dependencies for `/health` and `/health/ready`. |
+| `HEALTH_CHECK_TIMEOUT` | `2s` | Deadline of one pass over those checks. |
 | `DB_STATEMENT_TIMEOUT` | `30s` | Default PostgreSQL statement timeout set by Strait sessions. |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT` | `30s` | PostgreSQL idle-in-transaction timeout set by Strait sessions. |
 | `DB_LOCK_TIMEOUT` | `5s` | PostgreSQL lock timeout set by Strait sessions. |
@@ -370,16 +412,42 @@ Use these when running connected workers.
 | `DB_LONG_TXN_ALERT_THRESHOLD` | `60s` | Age threshold for long-transaction warnings. |
 | `DB_WATCHDOG_INTERVAL` | `15s` | Interval for the database watchdog sampler. |
 | `DB_WATCHDOG_ENABLED` | `true` | Enable database guardrail monitoring. |
-| `DB_PGBOUNCER_MODE` | `false` | Use simple protocol for PgBouncer transaction pooling when prepared statements are not available. |
-| `DB_PGBOUNCER_PREPARED_STATEMENTS` | `false` | Keep pgx prepared statement caching on when PgBouncer 1.21 or newer has `max_prepared_statements` configured. |
+| `DB_PGBOUNCER_MODE` | `false` | Run behind a transaction-mode PgBouncer. The pool sends no timeouts in the startup message and issues no session `SET`, because the pooler drops the first and shares each server connection between clients. Set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the database role with `ALTER ROLE ... SET`; startup logs a warning when a pooled connection does not carry the configured values. Without `DB_PGBOUNCER_PREPARED_STATEMENTS`, pgx uses the simple protocol, which fails queries that bind raw JSON to a `jsonb` column. |
+| `DB_PGBOUNCER_PREPARED_STATEMENTS` | `false` | Keep pgx prepared statement caching on when PgBouncer 1.21 or newer has `max_prepared_statements` configured. Use this with `DB_PGBOUNCER_MODE=true`. |
 | `REDIS_POOL_SIZE` | `30` | Maximum Redis connections per Strait process. |
 | `REDIS_MIN_IDLE_CONNS` | `5` | Minimum warm Redis connections per Strait process. |
-| `REDIS_READ_TIMEOUT` | `3s` | Redis read timeout. |
+| `REDIS_READ_TIMEOUT` | `3s` | Redis read timeout. Also the deadline of the failed-authentication lockout, cache invalidation, and revocation signals. |
 | `REDIS_WRITE_TIMEOUT` | `3s` | Redis write timeout. |
 | `REDIS_CONN_MAX_LIFETIME` | `30m` | Maximum lifetime for one Redis connection. |
+| `REDIS_CALL_TIMEOUT` | `50ms` | Deadline of a Redis command a request can do without: the general rate limit, cache reads and fills (usage counts included), realtime publishes a request waits for, concurrency slots, and the webhook endpoint breaker. |
+| `REDIS_GUARDED_CALL_TIMEOUT` | `500ms` | Deadline of every other Redis command, including the sensitive rate limits, connection limits, and the live updates the event relay sends. |
+| `REDIS_BREAKER_FAILURES` | `5` | Consecutive Redis commands without an answer that open the breaker. |
+| `REDIS_BREAKER_COOLDOWN` | `1s` | How long an open breaker waits before it probes Redis again. |
 | `REDIS_SENTINEL_MASTER` | - | Redis Sentinel master name. |
 | `REDIS_SENTINEL_ADDRS` | - | Comma-separated Redis Sentinel addresses. |
 | `WORKER_CONCURRENCY` | `25` | Maximum concurrent job executions per worker process. |
+
+## Connection pools
+
+Each path of a Strait process has a connection pool of its own, so a path that holds every connection cannot stall the others. A slow retention pass fills the background pool while claims and heartbeats keep their own.
+
+| Pool | Share in `all` mode | Share in `api` mode | Share in `worker` mode |
+|---|---|---|---|
+| Leader lock sessions | `DB_MAX_CONNS / 8`, between 4 and 8 | none | `DB_MAX_CONNS / 8`, between 4 and 8 |
+| API | 50% of the rest | 70% | uses the background pool |
+| Dispatch | 25% of the rest | 10% | 60% of the rest |
+| Background | 15% of the rest | 10% | 40% of the rest |
+| Analytics | 10% of the rest | 10% | uses the background pool |
+
+With `DB_MAX_CONNS=50` in `all` mode that is 6 lock sessions, 23 API, 11 dispatch, 6 background, and 4 analytics connections.
+
+A trigger holds an API connection from its first statement to its commit, so the API pool sets how many run at once. For a node that runs every path under API load, `DB_MAX_CONNS=70` gives 32 API connections; an `api` node needs about half that for the same API pool. See [database admission](/operations/database-saturation) for what happens when the pool is full.
+
+- A per-pool variable replaces that pool's share, and the process then opens the sum of the pools.
+- Below 16 connections one pool serves every path, and the per-pool variables are refused at startup.
+- Two sessions stay outside the budget in a worker: the event relay's listener and the queue wake-up listener. `DATABASE_PURGE_URL` adds a pool of 2.
+- The dispatch and background pools serve work that spans projects, so they connect with [the platform connection](/guides/deployment#platform-connection). With `DATABASE_DIRECT_URL` set they reach PostgreSQL directly, not through a pooler: size `max_connections` for them.
+- Connections report `strait-api`, `strait-dispatch`, `strait-background`, `strait-analytics`, or `strait-locks` as `application_name` (not with `DB_PGBOUNCER_MODE`), and the `strait_db_pool_*` metrics carry a `pool` label.
 
 ## Related
 

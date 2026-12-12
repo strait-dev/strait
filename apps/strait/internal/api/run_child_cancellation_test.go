@@ -7,9 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestCancelChildRunsRecursive_PaginatesChildrenForNextDepth(t *testing.T) {
@@ -18,14 +20,14 @@ func TestCancelChildRunsRecursive_PaginatesChildrenForNextDepth(t *testing.T) {
 	var canceledBatches [][]string
 	childPageCalls := 0
 	ms := &APIStoreMock{
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
 			canceledBatches = append(canceledBatches, slices.Clone(parentIDs))
 			if len(canceledBatches) == 1 {
 				return 3, nil
 			}
 			return 0, nil
 		},
-		ListChildRunsFunc: func(_ context.Context, parentRunID string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if parentRunID != "run-parent" {
 				return nil, nil
 			}
@@ -47,10 +49,10 @@ func TestCancelChildRunsRecursive_PaginatesChildrenForNextDepth(t *testing.T) {
 					{ID: "child-2", CreatedAt: time.Date(2026, 6, 3, 12, 0, 1, 0, time.UTC)},
 				}, nil
 			case 2:
-				if cursor == nil || !cursor.Equal(time.Date(2026, 6, 3, 12, 0, 1, 0, time.UTC)) {
+				if cursor == nil || cursor.ID != "child-2" || !cursor.CreatedAt.Equal(time.Date(2026, 6, 3, 12, 0, 1, 0, time.UTC)) {
 					require.Failf(t, "test failure",
 
-						"second cursor = %v, want last first-page created_at", cursor)
+						"second cursor = %v, want the last row of the first page", cursor)
 				}
 				return []domain.JobRun{
 					{ID: "child-3", CreatedAt: time.Date(2026, 6, 3, 12, 0, 2, 0, time.UTC)},
@@ -62,7 +64,7 @@ func TestCancelChildRunsRecursive_PaginatesChildrenForNextDepth(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	total := srv.cancelChildRunsRecursive(context.Background(), "run-parent")
+	total := srv.cancelChildRunsRecursive(context.Background(), testProjectScope(t, "proj-1"), "run-parent")
 	require.EqualValues(t, 3, total)
 
 	wantBatches := [][]string{{"run-parent"}, {"child-1", "child-2", "child-3"}}
@@ -80,14 +82,14 @@ func TestCancelChildRunsRecursive_StopsOnCancelError(t *testing.T) {
 
 	cancelCalls := 0
 	ms := &APIStoreMock{
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			cancelCalls++
 			if cancelCalls == 1 {
 				return 2, nil
 			}
 			return 0, errors.New("cancel failed")
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if cursor != nil {
 				return nil, nil
 			}
@@ -96,7 +98,7 @@ func TestCancelChildRunsRecursive_StopsOnCancelError(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	total := srv.cancelChildRunsRecursive(context.Background(), "run-parent")
+	total := srv.cancelChildRunsRecursive(context.Background(), testProjectScope(t, "proj-1"), "run-parent")
 	require.EqualValues(t, 2, total)
 	require.Equal(t, 2, cancelCalls)
 }
@@ -106,11 +108,11 @@ func TestCancelChildRunsRecursive_StopsAtDepthLimit(t *testing.T) {
 
 	cancelCalls := 0
 	ms := &APIStoreMock{
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			cancelCalls++
 			return 1, nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if cursor != nil {
 				return nil, nil
 			}
@@ -119,7 +121,7 @@ func TestCancelChildRunsRecursive_StopsAtDepthLimit(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	total := srv.cancelChildRunsRecursive(context.Background(), "run-parent")
+	total := srv.cancelChildRunsRecursive(context.Background(), testProjectScope(t, "proj-1"), "run-parent")
 	require.Equal(t, int64(
 		maxCancelDepth,
 	), total,
@@ -135,7 +137,7 @@ func TestNextChildCancellationParents_StopsParentOnListError(t *testing.T) {
 
 	var listedParents []string
 	ms := &APIStoreMock{
-		ListChildRunsFunc: func(_ context.Context, parentRunID string, _ int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, parentRunID string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			listedParents = append(listedParents, parentRunID)
 			if parentRunID == "parent-a" {
 				return nil, errors.New("list failed")
@@ -148,7 +150,8 @@ func TestNextChildCancellationParents_StopsParentOnListError(t *testing.T) {
 	}
 	srv := &Server{store: ms}
 
-	nextParents := srv.nextChildCancellationParents(context.Background(), []string{"parent-a", "parent-b"})
+	children := srv.nextChildCancellationParents(context.Background(), testProjectScope(t, "proj-1"), []string{"parent-a", "parent-b"})
+	nextParents := lo.Map(children, func(child domain.JobRun, _ int) string { return child.ID })
 	require.True(
 		t, slices.
 			Equal(nextParents,

@@ -32,6 +32,7 @@ type QueueBloatGateResult struct {
 	Failures []string `json:"failures,omitempty"`
 }
 
+//nolint:gocritic // a report is built once per benchmark; by value, the reader cannot change it
 func EvaluateQueueBloatGate(comparison QueueBenchmarkComparison, gate QueueBloatGate) QueueBloatGateResult {
 	var failures []string
 
@@ -81,7 +82,7 @@ func EvaluateQueueBloatGate(comparison QueueBenchmarkComparison, gate QueueBloat
 	for _, relGate := range gate.RelationGates {
 		delta, ok := deltasByName[relGate.Name]
 		if !ok {
-			failures = append(failures, fmt.Sprintf("missing relation delta for %s", relGate.Name))
+			failures = append(failures, "missing relation delta for "+relGate.Name)
 			continue
 		}
 		if delta.DeadTuplesDelta > relGate.MaxDeadTupleDelta {
@@ -111,7 +112,7 @@ func EvaluateQueueBloatGate(comparison QueueBenchmarkComparison, gate QueueBloat
 		if relGate.MaxDeadTupleRatio > 0 {
 			rel, ok := candidateRelations[relGate.Name]
 			if !ok {
-				failures = append(failures, fmt.Sprintf("missing candidate relation sample for %s", relGate.Name))
+				failures = append(failures, "missing candidate relation sample for "+relGate.Name)
 				continue
 			}
 			if ratio := rel.DeadTupleRatio(); ratio > relGate.MaxDeadTupleRatio {
@@ -126,7 +127,7 @@ func EvaluateQueueBloatGate(comparison QueueBenchmarkComparison, gate QueueBloat
 		if relGate.MinHOTUpdateRatio > 0 {
 			rel, ok := candidateRelations[relGate.Name]
 			if !ok {
-				failures = append(failures, fmt.Sprintf("missing candidate relation sample for %s", relGate.Name))
+				failures = append(failures, "missing candidate relation sample for "+relGate.Name)
 				continue
 			}
 			if ratio := rel.HOTUpdateRatio(); ratio < relGate.MinHOTUpdateRatio {

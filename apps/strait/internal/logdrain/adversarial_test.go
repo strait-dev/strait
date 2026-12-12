@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestProtectedHeaders_AllBlocked verifies every entry in ProtectedHeaders is filtered.
-func TestProtectedHeaders_AllBlocked(t *testing.T) {
+// TestProtectedHeaders_AllBlocked_EVT187 verifies every entry in ProtectedHeaders is filtered.
+func TestProtectedHeaders_AllBlocked_EVT187(t *testing.T) {
 	t.Parallel()
 
 	expected := []string{

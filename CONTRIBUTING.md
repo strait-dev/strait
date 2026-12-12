@@ -6,7 +6,7 @@ If you only want to run Strait, not develop on it, follow [SELFHOST.md](SELFHOST
 
 ## Prerequisites
 
-- [Go](https://go.dev/dl/) 1.26+
+- [Go](https://go.dev/dl/) 1.27+
 - [Bun](https://bun.sh/) 1.3+
 - [Docker](https://docs.docker.com/get-docker/) and Docker Compose v2
 - [golangci-lint](https://golangci-lint.run/welcome/install/)
@@ -31,10 +31,10 @@ cp .env.example .env
 #   DATABASE_URL=postgres://strait:strait@localhost:15432/strait?sslmode=disable
 #   REDIS_URL=redis://localhost:16379
 
-# Start Postgres, Redis, and Sequin (CDC).
+# Start Postgres and Redis.
 # Postgres maps to host port 15432, Redis to 16379 (avoids clashing
 # with Postgres/Redis already running on your machine).
-cd apps/strait && docker compose up -d
+docker compose -f docker-compose.base.yml -f apps/strait/docker-compose.yml --profile core up --wait -d postgres redis
 ```
 
 ## Running Locally
@@ -78,12 +78,11 @@ cd apps/app && bun run test
 
 ## Building
 
-Both editions must compile before pushing (edition is a compile-time build tag):
+The server must compile before pushing:
 
 ```bash
 cd apps/strait
-go build ./...            # community
-go build -tags cloud ./...  # cloud
+go build ./...
 ```
 
 ## Linting
@@ -108,13 +107,13 @@ bun run --cwd apps/docs lint
 git diff --check
 ```
 
-The docs linter checks MDX structure, internal links, anchors, example hosts, billing catalog drift, documented routes, documented environment variables, run states, webhook events, and first-party Markdown links.
+The docs linter checks MDX structure, internal links, anchors, example hosts, documented routes, documented environment variables, run states, webhook events, and first-party Markdown links.
 
 ## Markdown scope
 
 Keep customer documentation in `apps/docs`, `README.md`, and `SELFHOST.md`. These files should explain what customers can do with Strait and how to do it.
 
-Package READMEs are for contributors and should stay short: purpose, entry points, commands, and ownership context. Do not add launch plans, billing cutovers, incident notes, private checklists, or internal runbooks to the repo. Keep those outside the public repository.
+Package READMEs are for contributors and follow [module READMEs](apps/strait/docs/contributing/module-readme.md). Do not add launch plans, cutover plans, incident notes, private checklists, or internal runbooks to the repo. Keep those outside the public repository.
 
 ## Support expectations
 
@@ -141,19 +140,19 @@ Do not add AI attribution or "Co-Authored-By" lines. Do not skip git hooks (`--n
 
 ## Pull requests
 
-Branch from `master`, make your changes, run `lefthook run pre-commit`, and open a PR with a clear description. CI runs the test, lint, and security suites for you.
+Branch from `master`, make your changes, run `lefthook run pre-commit`, and open a PR with a clear description. CI runs the fast checks; add a `ci:` label for a slower suite ([CI](apps/strait/docs/contributing/ci.md)).
 
 If the change is large or touches multiple subsystems, open an issue first so we can agree on the approach before you write the code.
 
 ## Architecture
 
-See the [architecture docs](apps/docs/architecture.mdx) and [AGENTS.md](AGENTS.md) for a system overview.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the system, [GLOSSARY.md](GLOSSARY.md) for its words, and [AGENTS.md](AGENTS.md) for the rules.
 
 Key directories:
 - `apps/strait/`: Go API server, worker, scheduler.
 - `apps/app/`: TanStack Start dashboard (React).
 - `apps/docs/`: Documentation site.
-- `packages/`: Shared TS workspaces (`billing`, `config`, `transactional`) plus repo config and ops helpers (`configs`, `monitoring`, `scripts`). The `@strait/ui` component library is an external npm package.
+- `packages/`: Shared TS workspaces (`config`) plus repo config and ops helpers (`configs`, `monitoring`, `scripts`). The `@strait/ui` component library is an external npm package.
 
 The marketing website lives in its own repo: <https://github.com/strait-dev/website>
 

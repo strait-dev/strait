@@ -6,10 +6,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestSDKResourceSnapshot_OOMRisk_InsertsEvent(t *testing.T) {

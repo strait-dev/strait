@@ -2,17 +2,12 @@ package scheduler
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/sourcegraph/conc"
 
-	"time"
-
-	"strait/internal/billing"
-	"strait/internal/clickhouse"
 	"strait/internal/config"
-	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 )
@@ -24,7 +19,6 @@ type SchedulerStore interface {
 	ReaperStore
 	IndexMaintenanceStore
 	StatsAggregatorStore
-	MemoryCleanupStore
 	store.DebounceStore
 	store.BatchStore
 }
@@ -37,45 +31,20 @@ type Scheduler struct {
 	debouncePoller           *DebouncePoller
 	batchFlusher             *BatchFlusher
 	statsAggregator          *StatsAggregator
-	budgetMonitor            *BudgetMonitor
-	anomalyMonitor           *AnomalyMonitor
-	usageFlusher             *UsageFlusher
-	concurrentReconciler     *ConcurrentReconciler
-	downgradeApplier         *DowngradeApplier
-	memoryCleanup            *MemoryCleanup
-	gracePeriodEnforcer      *GracePeriodEnforcer
-	quotaResumeEnforcer      *QuotaResumeEnforcer
-	staleSubscriptionChecker *StaleSubscriptionChecker
-	webhookMessageCleanup    *WebhookMessageCleanup
-	contractExpiryChecker    *ContractExpiryChecker
-	usageReportEmailer       *UsageReportEmailer
-	priorityPromoter         *PriorityPromoter
-	dunner                   DunnerRunner
-	slaCalculator            SLACalculatorRunner
-	counterReconciler        *CounterReconciler
-	readyRunReconciler       *ReadyRunReconciler
-	partitionEnsurer         *PartitionEnsurer
-	partitionTuner           *PartitionTuner
-	partitionReclaimer       *PartitionReclaimer
-	dlqAgeOut                *DLQAgeOut
-	outboxFlusher            *OutboxFlusher
-	outboxArchiver           *OutboxArchiver
+	timers                   TimerRunner
 	sloEvaluator             *SLOEvaluator
-	planDriftMonitor         *PlanDriftMonitor
-	backpressureSampler      *BackpressureSampler
-	idempotencyGC            *IdempotencyGC
-	heartbeatGC              *HeartbeatGC
+	jobs                     []Job
 	wg                       conc.WaitGroup
 	tracker                  componentTracker
 	componentShutdownTimeout time.Duration
-	cronReloadInterval       time.Duration
 }
 
-// New creates a new scheduler that runs the cron, poller, and reaper.
-func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queue, wfCallback WorkflowCallback, wfTrigger WorkflowTrigger, opts ...SchedulerOption) *Scheduler {
+// New creates a scheduler with the loops every worker runs. WithJobs adds more.
+func New(_ context.Context, cfg *config.Config, s SchedulerStore, q CronQueue, wfCallback WorkflowCallback, wfTrigger WorkflowTrigger, opts ...SchedulerOption) *Scheduler {
 	sched := &Scheduler{
-		cron: NewCronScheduler(ctx, s, q, wfTrigger).
+		cron: NewCronScheduler(s, q, wfTrigger).
 			WithDefaultRunTTLSecs(cfg.DefaultRunTTLSecs).
+			WithFireWorkers(cronFireWorkers(cfg)).
 			WithWorkflowCallback(wfCallback),
 		poller: delayedPollerForQueue(s, q, cfg.PollerInterval),
 		reaper: NewReaper(s, cfg.ReaperInterval, cfg.StaleThreshold, cfg.RunRetentionShort, cfg.RunRetentionLong, true, wfCallback).
@@ -84,7 +53,6 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queu
 			WithDeleteBatchSize(cfg.ReaperDeleteBatchSize).
 			WithStalledThreshold(cfg.StalledWorkflowThreshold).
 			WithStalledAction(cfg.StalledWorkflowAction).
-			WithAuditRetention(cfg.AuditRetentionDefaultDays).
 			WithAuditDLQReclaimBatch(cfg.AuditDLQReclaimBatch).
 			WithAuditDLQMaxAgeDays(cfg.AuditDLQMaxAgeDays).
 			WithAuditDLQMaxReclaimAttempts(cfg.AuditDLQMaxReclaimAttempts).
@@ -94,8 +62,6 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queu
 		debouncePoller:  NewDebouncePoller(s, q, cfg.DebouncePollerInterval),
 		batchFlusher:    NewBatchFlusher(s, q, cfg.BatchFlushInterval),
 		statsAggregator: NewStatsAggregator(s),
-		budgetMonitor:   NewBudgetMonitor(s, nil, 5*time.Minute),
-		memoryCleanup:   NewMemoryCleanup(s, 5*time.Minute),
 		tracker: componentTracker{sentry: sentrySchedulerMetadata{
 			mode:                 cfg.Mode,
 			region:               cfg.DefaultRegion,
@@ -103,7 +69,11 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queu
 			checkInMonitorPrefix: cfg.SentrySchedulerCheckInPrefix,
 		}},
 		componentShutdownTimeout: cfg.SchedulerComponentShutdownTimeout,
-		cronReloadInterval:       time.Minute,
+	}
+	if locker, ok := s.(AdvisoryLocker); ok {
+		sched.cron.WithAdvisoryLocker(locker)
+		sched.reaper.WithAdvisoryLocker(locker)
+		sched.indexMaintainer.WithAdvisoryLocker(locker)
 	}
 	for _, opt := range opts {
 		opt(sched)
@@ -111,9 +81,9 @@ func New(ctx context.Context, cfg *config.Config, s SchedulerStore, q queue.Queu
 	return sched
 }
 
-func delayedPollerForQueue(s SchedulerStore, q queue.Queue, interval time.Duration) *DelayedPoller {
+func delayedPollerForQueue(s SchedulerStore, q CronQueue, interval time.Duration) *DelayedPoller {
 	poller := NewDelayedPoller(s, slog.Default(), interval)
-	if promoter, ok := q.(PollerStore); ok {
+	if promoter, ok := q.(RunActivator); ok {
 		poller.WithPromoter(promoter)
 	}
 	return poller
@@ -121,6 +91,16 @@ func delayedPollerForQueue(s SchedulerStore, q queue.Queue, interval time.Durati
 
 // SchedulerOption configures a Scheduler.
 type SchedulerOption func(*Scheduler)
+
+// TimerRunner fires the timers table for as long as its context lasts.
+type TimerRunner interface {
+	Run(ctx context.Context)
+}
+
+// WithTimers runs the timer leader beside the other components.
+func WithTimers(timers TimerRunner) SchedulerOption {
+	return func(s *Scheduler) { s.timers = timers }
+}
 
 // WithSentryRuntime attaches low-cardinality runtime tags to scheduler panic events.
 func WithSentryRuntime(mode, region, version string) SchedulerOption {
@@ -131,31 +111,13 @@ func WithSentryRuntime(mode, region, version string) SchedulerOption {
 	}
 }
 
-// WithSentryCheckIns enables Sentry monitor check-ins for tracked scheduler components.
-func WithSentryCheckIns(enabled bool, monitorPrefix string) SchedulerOption {
-	return func(s *Scheduler) {
-		s.tracker.sentry.checkInsEnabled = enabled
-		s.tracker.sentry.checkInMonitorPrefix = monitorPrefix
-	}
-}
-
-// WithSchedulerMetrics attaches telemetry metrics to the reaper.
+// WithSchedulerMetrics attaches telemetry metrics to the delayed poller, the
+// reaper and the schedule leader.
 func WithSchedulerMetrics(m *telemetry.Metrics) SchedulerOption {
 	return func(s *Scheduler) {
+		s.poller.WithMetrics(m)
 		s.reaper.WithMetrics(m)
-	}
-}
-
-func WithCronReloadInterval(interval time.Duration) SchedulerOption {
-	return func(s *Scheduler) {
-		s.cronReloadInterval = interval
-	}
-}
-
-// WithChExporter attaches the ClickHouse exporter to the reaper for event trigger analytics.
-func WithChExporter(e *clickhouse.Exporter) SchedulerOption {
-	return func(s *Scheduler) {
-		s.reaper.WithChExporter(e)
+		s.cron.WithMetrics(m)
 	}
 }
 
@@ -167,177 +129,12 @@ func WithRotationSecretDecryptor(d SecretDecryptor) SchedulerOption {
 	}
 }
 
-// WithBudgetWebhookEnqueuer sets the webhook enqueuer for the budget monitor.
-func WithBudgetWebhookEnqueuer(enqueuer BudgetMonitorWebhookEnqueuer) SchedulerOption {
+// WithDeadLetterCap applies the dead-letter queue cap to runs the reaper ends.
+func WithDeadLetterCap(limit DeadLetterCap) SchedulerOption {
 	return func(s *Scheduler) {
-		s.budgetMonitor.enqueuer = enqueuer
-	}
-}
-
-// WithBudgetMonitoringStores wires the concrete billing stores into the
-// always-running budget monitor. Without this option the monitor loop runs but
-// has no spending/run-limit producers to evaluate.
-func WithBudgetMonitoringStores(spending SpendingLimitStore, runLimits RunLimitStore, enforcer *billing.Enforcer) SchedulerOption {
-	return func(s *Scheduler) {
-		if spending != nil {
-			s.budgetMonitor.WithSpendingLimitStore(spending)
+		if s.reaper != nil {
+			s.reaper.WithDeadLetterCap(limit)
 		}
-		if runLimits != nil && enforcer != nil {
-			s.budgetMonitor.WithRunLimitNotifications(runLimits, enforcer)
-		}
-	}
-}
-
-// WithConcurrentReconciler enables periodic reconciliation of concurrent run counters.
-func WithConcurrentReconciler(reconciler *ConcurrentReconciler) SchedulerOption {
-	return func(s *Scheduler) {
-		s.concurrentReconciler = reconciler
-	}
-}
-
-// WithPriorityPromoter enables priority aging via a dedicated
-// scheduler goroutine instead of a mutable dequeue ORDER BY.
-func WithPriorityPromoter(p *PriorityPromoter) SchedulerOption {
-	return func(s *Scheduler) {
-		s.priorityPromoter = p
-	}
-}
-
-// WithCounterReconciler enables counter drift reconciliation.
-func WithCounterReconciler(r *CounterReconciler) SchedulerOption {
-	return func(s *Scheduler) {
-		s.counterReconciler = r
-	}
-}
-
-// WithReadyRunReconciler enables periodic ready-event repair.
-func WithReadyRunReconciler(r *ReadyRunReconciler) SchedulerOption {
-	return func(s *Scheduler) {
-		s.readyRunReconciler = r
-	}
-}
-
-// WithPartitionEnsurer enables partition self-heal.
-func WithPartitionEnsurer(p *PartitionEnsurer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.partitionEnsurer = p
-	}
-}
-
-// WithPartitionTuner enables per-partition autovacuum tuning.
-func WithPartitionTuner(p *PartitionTuner) SchedulerOption {
-	return func(s *Scheduler) {
-		s.partitionTuner = p
-	}
-}
-
-func WithPartitionReclaimer(p *PartitionReclaimer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.partitionReclaimer = p
-	}
-}
-
-// WithDLQAgeOut enables DLQ archival.
-func WithDLQAgeOut(a *DLQAgeOut) SchedulerOption {
-	return func(s *Scheduler) {
-		s.dlqAgeOut = a
-	}
-}
-
-// WithOutboxFlusher enables outbox promotion.
-func WithOutboxFlusher(f *OutboxFlusher) SchedulerOption {
-	return func(s *Scheduler) {
-		s.outboxFlusher = f
-	}
-}
-
-func WithOutboxArchiver(a *OutboxArchiver) SchedulerOption {
-	return func(s *Scheduler) {
-		s.outboxArchiver = a
-	}
-}
-
-// WithPlanDriftMonitor enables daily plan drift detection.
-func WithPlanDriftMonitor(m *PlanDriftMonitor) SchedulerOption {
-	return func(s *Scheduler) {
-		s.planDriftMonitor = m
-	}
-}
-
-// WithIdempotencyGC enables periodic deletion of expired
-// job_run_idempotency rows.
-func WithIdempotencyGC(g *IdempotencyGC) SchedulerOption {
-	return func(s *Scheduler) {
-		s.idempotencyGC = g
-	}
-}
-
-// WithHeartbeatGC enables periodic deletion of orphaned heartbeat rows.
-func WithHeartbeatGC(g *HeartbeatGC) SchedulerOption {
-	return func(s *Scheduler) {
-		s.heartbeatGC = g
-	}
-}
-
-// WithBackpressureSampler enables the periodic sampler that populates
-// the strait.queue.backpressure_tokens_available gauge from the
-// project_rate_limits table. Pass nil (or a nil sampler built by
-// NewBackpressureSampler when disabled) to skip registration.
-func WithBackpressureSampler(s *BackpressureSampler) SchedulerOption {
-	return func(sched *Scheduler) {
-		sched.backpressureSampler = s
-	}
-}
-
-// WithDowngradeApplier enables periodic application of pending plan downgrades.
-func WithDowngradeApplier(applier *DowngradeApplier) SchedulerOption {
-	return func(s *Scheduler) {
-		s.downgradeApplier = applier
-	}
-}
-
-// WithAnomalyMonitor sets an anomaly monitor for periodic cost anomaly detection.
-func WithAnomalyMonitor(monitor *AnomalyMonitor) SchedulerOption {
-	return func(s *Scheduler) {
-		s.anomalyMonitor = monitor
-	}
-}
-
-// DunnerRunner is the narrow interface the scheduler needs from a Dunner
-// (defined in internal/billing). Kept here so the scheduler does not have to
-// import the billing package just for a concrete type.
-type DunnerRunner interface {
-	Run(ctx context.Context)
-}
-
-// WithDunner registers a dunning-state-machine driver. The dunner is woken
-// on its own internal cadence; the scheduler only owns its lifecycle.
-func WithDunner(d DunnerRunner) SchedulerOption {
-	return func(s *Scheduler) {
-		s.dunner = d
-	}
-}
-
-// SLACalculatorRunner is the narrow interface the scheduler needs from the
-// SLA credit calculator (defined in internal/billing). Kept here so the
-// scheduler does not have to import the billing package.
-type SLACalculatorRunner interface {
-	Run(ctx context.Context)
-}
-
-// WithSLACalculator registers the SLA-credit calculator. Each tick reads
-// the previous month's per-org uptime, issues credit notes for breached
-// SLAs, and dispatches sla.credit_issued. Lifecycle owned by the scheduler.
-func WithSLACalculator(c SLACalculatorRunner) SchedulerOption {
-	return func(s *Scheduler) {
-		s.slaCalculator = c
-	}
-}
-
-// WithUsageFlusher sets a usage flusher for periodic usage record materialization.
-func WithUsageFlusher(flusher *UsageFlusher) SchedulerOption {
-	return func(s *Scheduler) {
-		s.usageFlusher = flusher
 	}
 }
 
@@ -348,109 +145,17 @@ func WithSLOEvaluator(evaluator *SLOEvaluator) SchedulerOption {
 	}
 }
 
-// WithGracePeriodEnforcer enables periodic enforcement of expired payment grace periods.
-func WithGracePeriodEnforcer(enforcer *GracePeriodEnforcer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.gracePeriodEnforcer = enforcer
-	}
-}
-
-// WithQuotaResumeEnforcer enables periodic resumption of jobs paused due to quota
-// exhaustion at the billing-period boundary.
-func WithQuotaResumeEnforcer(enforcer *QuotaResumeEnforcer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.quotaResumeEnforcer = enforcer
-	}
-}
-
-// WithStaleSubscriptionChecker enables periodic detection of stale subscriptions.
-func WithStaleSubscriptionChecker(checker *StaleSubscriptionChecker) SchedulerOption {
-	return func(s *Scheduler) {
-		s.staleSubscriptionChecker = checker
-	}
-}
-
-// WithWebhookMessageCleanup enables periodic cleanup of old processed webhook messages.
-func WithWebhookMessageCleanup(cleanup *WebhookMessageCleanup) SchedulerOption {
-	return func(s *Scheduler) {
-		s.webhookMessageCleanup = cleanup
-	}
-}
-
-// WithOrgRetentionResolver enables per-org plan-based data retention in the reaper.
-func WithOrgRetentionResolver(resolver OrgRetentionResolver) SchedulerOption {
-	return func(s *Scheduler) {
-		s.reaper = s.reaper.WithOrgRetention(resolver)
-	}
-}
-
-// WithContractExpiryChecker enables periodic enterprise contract expiry reminders.
-func WithContractExpiryChecker(checker *ContractExpiryChecker) SchedulerOption {
-	return func(s *Scheduler) {
-		s.contractExpiryChecker = checker
-	}
-}
-
-// WithUsageReportEmailer enables monthly usage report emails for opted-in paid orgs.
-func WithUsageReportEmailer(emailer *UsageReportEmailer) SchedulerOption {
-	return func(s *Scheduler) {
-		s.usageReportEmailer = emailer
-	}
-}
-
-// WithIndexMaintainerAdvisoryLocker enables single-leader execution of the
-// periodic REINDEX loop across multiple worker instances sharing a database.
-// Without this, every worker runs REINDEX independently, which is safe (the
-// underlying REINDEX INDEX CONCURRENTLY takes its own heavy lock) but wastes
-// work.
-func WithIndexMaintainerAdvisoryLocker(locker AdvisoryLocker) SchedulerOption {
-	return func(s *Scheduler) {
-		s.indexMaintainer.WithAdvisoryLocker(locker)
-	}
-}
-
-// WithReaperAdvisoryLocker enables single-leader execution of side-effectful
-// reaper maintenance across scheduler replicas.
-func WithReaperAdvisoryLocker(locker AdvisoryLocker) SchedulerOption {
-	return func(s *Scheduler) {
-		s.reaper.WithAdvisoryLocker(locker)
-	}
-}
-
 func (s *Scheduler) Start(ctx context.Context) error {
-	if err := s.cron.LoadJobs(ctx); err != nil {
-		return fmt.Errorf("load cron jobs: %w", err)
-	}
-
-	s.cron.Start()
 	s.trackComponents(ctx, s.components())
 
 	slog.Info("scheduler started")
 	return nil
 }
 
-func (s *Scheduler) runCronReloader(ctx context.Context) {
-	ticker := time.NewTicker(s.cronReloadInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := s.cron.LoadJobs(ctx); err != nil {
-				slog.Warn("cron reload failed", "error", err)
-			}
-		}
-	}
-}
-
 func (s *Scheduler) Stop() {
-	stopCtx := s.cron.Stop()
-	<-stopCtx.Done()
-
 	timeout := s.componentShutdownTimeout
 	if timeout <= 0 {
-		timeout = defaultComponentShutdownTimeout()
+		timeout = defaultComponentShutdownTimeout
 	}
 
 	// Wait per-component with a bounded deadline so a single stuck goroutine

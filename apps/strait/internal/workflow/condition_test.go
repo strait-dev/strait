@@ -6,14 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestEvaluateCondition(t *testing.T) {
+func TestEvaluateCondition_PIPE033(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name         string
@@ -351,7 +351,7 @@ func mustJSON(s string) json.RawMessage {
 	return json.RawMessage(s)
 }
 
-func TestCondition_Regex_PatternLengthLimit(t *testing.T) {
+func TestCondition_Regex_PatternLengthLimit_RULE055(t *testing.T) {
 	t.Parallel()
 
 	// Build a pattern that exceeds the max length.
@@ -377,7 +377,7 @@ func TestCondition_Regex_InputLengthLimit(t *testing.T) {
 		Error(), "exceeds maximum length")
 }
 
-func TestCondition_Regex_ReDoS_DoesNotHang(t *testing.T) {
+func TestCondition_Regex_ReDoS_DoesNotHang_PIPE039_RULE054(t *testing.T) {
 	var concWG conc.WaitGroup
 
 	// Note: Go's regexp engine (RE2-based) does not backtrack, so this pattern
@@ -402,7 +402,7 @@ func TestCondition_Regex_ReDoS_DoesNotHang(t *testing.T) {
 	}
 }
 
-func TestCondition_Regex_ValidPattern(t *testing.T) {
+func TestCondition_Regex_ValidPattern_PIPE040(t *testing.T) {
 	t.Parallel()
 
 	cond := mustJSON(`{"type":"regex","left":"hello-world-123","right":"^hello-.*-\\d+$"}`)

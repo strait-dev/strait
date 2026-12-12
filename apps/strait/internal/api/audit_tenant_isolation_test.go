@@ -9,24 +9,25 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-// TestAuditList_CrossTenantIsolation verifies that a caller querying
+// TestAuditList_CrossTenantIsolation_ACC138 verifies that a caller querying
 // the audit log for a project they don't own never sees the other
-// project's rows. The handler uses projectIDFromContext — the cross-
+// project's rows. The handler uses projectIDFromContext: the cross-
 // tenant query param path is not exposed, but we assert the store is
 // called with the authenticated project id, not whatever the caller
 // might have passed.
-func TestAuditList_CrossTenantIsolation(t *testing.T) {
+func TestAuditList_CrossTenantIsolation_ACC138(t *testing.T) {
 	t.Parallel()
 
 	var storeProjectID atomic.Value
 	storeProjectID.Store("")
 	ms := &APIStoreMock{
-		ListAuditEventsFunc: func(_ context.Context, projectID, _, _, _ string, _ int, _, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(_ context.Context, projectID, _, _, _ string, _ int, _ *domain.PageCursor, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
 			storeProjectID.Store(projectID)
 			return nil, nil
 		},
@@ -38,14 +39,14 @@ func TestAuditList_CrossTenantIsolation(t *testing.T) {
 	srv.ServeHTTP(w, req)
 	assert.Equal(
 		t, "proj-a",
-		storeProjectID.Load().(string))
+		mustBe[string](t, storeProjectID.Load()))
 
 	// The store must have been called with proj-a (from the context),
 	// not anything the URL might have attempted to inject.
 }
 
 // TestAuditList_InjectsFiltersParameterized verifies that resource_type
-// and resource_id query params are passed as parameterized arguments —
+// and resource_id query params are passed as parameterized arguments,
 // the store interface accepts them as strings, not concatenated into
 // raw SQL, so injection is impossible at the API layer. This test
 // locks the behavior in case someone refactors to string-concat.
@@ -55,14 +56,14 @@ func TestAuditList_InjectsFiltersParameterized(t *testing.T) {
 	var storeResourceID atomic.Value
 	storeResourceID.Store("")
 	ms := &APIStoreMock{
-		ListAuditEventsFunc: func(_ context.Context, _, _, _, resourceID string, _ int, _, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
+		ListAuditEventsFunc: func(_ context.Context, _, _, _, resourceID string, _ int, _ *domain.PageCursor, _, _ *time.Time, _ bool) ([]domain.AuditEvent, error) {
 			storeResourceID.Store(resourceID)
 			return nil, nil
 		},
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	// Attempt classic SQL injection payload — the store should receive
+	// Attempt classic SQL injection payload: the store should receive
 	// the literal value, not a parsed SQL fragment.
 	payload := "'; DROP TABLE audit_events --"
 	req := authedProjectRequest(http.MethodGet,
@@ -71,7 +72,7 @@ func TestAuditList_InjectsFiltersParameterized(t *testing.T) {
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 
-	got := storeResourceID.Load().(string)
+	got := mustBe[string](t, storeResourceID.Load())
 	assert.Equal(
 		t, payload,
 		got)
@@ -85,7 +86,8 @@ func TestAuditExport_CrossTenantIsolation(t *testing.T) {
 	var streamProject atomic.Value
 	streamProject.Store("")
 	ms := &APIStoreMock{
-		StreamAuditEventsFunc: func(_ context.Context, projectID, _, _ string, _, _ time.Time, _ func(*domain.AuditEvent) error) error {
+		GetRecordHeadFunc: auditTestRecordHead,
+		StreamAuditEventsFunc: func(_ context.Context, projectID string, _ store.AuditStreamFilter, _ func(*domain.AuditEvent) error) error {
 			streamProject.Store(projectID)
 			return nil
 		},
@@ -99,7 +101,7 @@ func TestAuditExport_CrossTenantIsolation(t *testing.T) {
 	srv.ServeHTTP(w, req)
 	assert.Equal(
 		t, "proj-export",
-		streamProject.Load().(string))
+		mustBe[string](t, streamProject.Load()))
 }
 
 // TestAuditVerify_CrossTenantIsolation verifies the verify path uses
@@ -122,5 +124,5 @@ func TestAuditVerify_CrossTenantIsolation(t *testing.T) {
 	srv.ServeHTTP(w, req)
 	assert.Equal(
 		t, "proj-verify",
-		verifyProject.Load().(string))
+		mustBe[string](t, verifyProject.Load()))
 }

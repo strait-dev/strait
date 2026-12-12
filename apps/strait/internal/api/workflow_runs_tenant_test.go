@@ -3,16 +3,17 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/store"
 )
 
 // newWorkflowRunIsolationStore creates a mock store with workflow runs scoped
@@ -28,7 +29,7 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 			case "wf-b":
 				return &domain.Workflow{ID: "wf-b", ProjectID: projectB, Name: "Workflow B", Slug: "wf-b", Version: 1, CreatedAt: now, UpdatedAt: now}, nil
 			}
-			return nil, fmt.Errorf("workflow not found")
+			return nil, errors.New("workflow not found")
 		},
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			switch id {
@@ -45,15 +46,15 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 			case "wfr-b-failed":
 				return &domain.WorkflowRun{ID: "wfr-b-failed", ProjectID: projectB, WorkflowID: "wf-b", WorkflowVersion: 1, Status: domain.WfStatusFailed, StartedAt: &startedAt, CreatedAt: now}, nil
 			}
-			return nil, fmt.Errorf("workflow run not found")
+			return nil, errors.New("workflow run not found")
 		},
-		ListWorkflowRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowRun, error) {
+		ListWorkflowRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowRun, error) {
 			return []domain.WorkflowRun{}, nil
 		},
 		ListWorkflowRunLabelsFunc: func(_ context.Context, _ string) (map[string]string, error) {
 			return map[string]string{"env": "prod"}, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{}, nil
 		},
 		ListStepsByWorkflowVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
@@ -61,19 +62,19 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 				{ID: "step-1", StepRef: "step-one", WorkflowID: "wf-a"},
 			}, nil
 		},
-		ListWorkflowStepDecisionsFunc: func(_ context.Context, _ string, _ string, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepDecision, error) {
+		ListWorkflowStepDecisionsFunc: func(_ context.Context, _ string, _ string, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepDecision, error) {
 			return []domain.WorkflowStepDecision{}, nil
 		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {
+		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.WorkflowRunStatus, _ domain.WorkflowRunStatus, _ map[string]any) error {
 			return nil
 		},
-		CancelNonTerminalStepRunsFunc: func(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
+		CancelNonTerminalStepRunsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
-		CancelJobRunsByWorkflowRunFunc: func(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
+		CancelJobRunsByWorkflowRunScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
-		CancelEventTriggersByWorkflowRunFunc: func(_ context.Context, _ string) (int64, error) {
+		CancelEventTriggersByWorkflowRunScopedFunc: func(_ context.Context, _ store.TenantScope, _ string) (int64, error) {
 			return 0, nil
 		},
 		MarkJobRunsPausedByWorkflowRunFunc: func(_ context.Context, _ string) (int64, error) {
@@ -82,7 +83,7 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 		GetStepRunByWorkflowRunAndRefFunc: func(_ context.Context, _ string, _ string) (*domain.WorkflowStepRun, error) {
 			return &domain.WorkflowStepRun{ID: "sr-1", StepRef: "step-one", Status: domain.StepFailed}, nil
 		},
-		UpdateStepRunStatusFunc: func(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
+		UpdateStepRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 			return nil
 		},
 		GetWorkflowStepApprovalByStepRunIDFunc: func(_ context.Context, _ string) (*domain.WorkflowStepApproval, error) {
@@ -94,7 +95,7 @@ func newWorkflowRunIsolationStore() *APIStoreMock {
 func newWorkflowRunTestServerWithCallback(t *testing.T, s APIStore) *Server {
 	t.Helper()
 	trigger := &mockWorkflowTrigger{
-		retryWorkflowRunFn: func(_ context.Context, originalRunID string) (*domain.WorkflowRun, error) {
+		retryWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
 			return &domain.WorkflowRun{ID: "wfr-new", ProjectID: projectA, WorkflowID: "wf-a", Status: domain.WfStatusRunning}, nil
 		},
 	}
@@ -109,15 +110,14 @@ func newWorkflowRunTestServerWithCallback(t *testing.T, s APIStore) *Server {
 		Queue:            &mockQueue{},
 		WorkflowCallback: trigger,
 		WorkflowEngine:   trigger,
-		Edition:          domain.EditionCloud,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
 // handleListWorkflowRuns tenant isolation.
 
-func TestTenantIsolation_ListWorkflowRuns_OwnProject(t *testing.T) {
+func TestTenantIsolation_ListWorkflowRuns_OwnProject_PIPE068(t *testing.T) {
 	t.Parallel()
 	ms := newWorkflowRunIsolationStore()
 	srv := newWorkflowRunTestServerWithCallback(t, ms)
@@ -181,7 +181,7 @@ func TestTenantIsolation_CancelWorkflowRun_OwnProject(t *testing.T) {
 	)
 }
 
-func TestTenantIsolation_CancelWorkflowRun_CrossProject(t *testing.T) {
+func TestTenantIsolation_CancelWorkflowRun_CrossProject_WFL105(t *testing.T) {
 	t.Parallel()
 	ms := newWorkflowRunIsolationStore()
 	srv := newWorkflowRunTestServerWithCallback(t, ms)
@@ -497,7 +497,7 @@ func TestTenantIsolation_BulkReplayWorkflowRuns_OwnProject(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 1, int(resp["replayed"].(float64)))
+	require.Equal(t, 1, int(mustBe[float64](t, resp["replayed"])))
 }
 
 func TestTenantIsolation_BulkReplayWorkflowRuns_CrossProject(t *testing.T) {
@@ -517,7 +517,7 @@ func TestTenantIsolation_BulkReplayWorkflowRuns_CrossProject(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(),
 		&resp))
-	require.Equal(t, 0, int(resp["replayed"].(float64)))
+	require.Equal(t, 0, int(mustBe[float64](t, resp["replayed"])))
 
 	// Cross-project run should NOT be replayed.
 }

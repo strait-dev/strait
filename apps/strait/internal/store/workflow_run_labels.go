@@ -8,6 +8,9 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
+// labelColumns is the number of parameters one label takes in the insert.
+const labelColumns = 3
+
 func (q *Queries) CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRunLabels")
 	defer span.End()
@@ -18,13 +21,13 @@ func (q *Queries) CreateWorkflowRunLabels(ctx context.Context, workflowRunID str
 
 	var sb strings.Builder
 	sb.WriteString(`INSERT INTO workflow_run_labels (workflow_run_id, label_key, label_value) VALUES `)
-	args := make([]any, 0, len(labels)*3)
+	args := make([]any, 0, len(labels)*labelColumns)
 	i := 0
 	for k, v := range labels {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		fmt.Fprintf(&sb, "($%d, $%d, $%d)", i*3+1, i*3+2, i*3+3)
+		fmt.Fprintf(&sb, "($%d, $%d, $%d)", i*labelColumns+1, i*labelColumns+2, i*labelColumns+3)
 		args = append(args, workflowRunID, k, v)
 		i++
 	}

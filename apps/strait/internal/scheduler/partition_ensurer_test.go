@@ -17,7 +17,7 @@ type fakePartitionStore struct {
 	calls    int
 }
 
-func (f *fakePartitionStore) EnsureJobRunsPartitions(_ context.Context, _ int) error {
+func (f *fakePartitionStore) EnsureOutboxHistoryPartitions(_ context.Context, _ int) error {
 	f.calls++
 	if f.panicRun {
 		panic("partition store panic")
@@ -25,11 +25,8 @@ func (f *fakePartitionStore) EnsureJobRunsPartitions(_ context.Context, _ int) e
 	return f.err
 }
 
-func (f *fakePartitionStore) EnsureOutboxHistoryPartitions(_ context.Context, _ int) error {
-	return f.err
-}
-
 func TestPartitionEnsurer_Defaults(t *testing.T) {
+	t.Parallel()
 	p := NewPartitionEnsurer(&fakePartitionStore{}, PartitionEnsurerConfig{})
 	assert.Equal(t, 24*
 		time.Hour,
@@ -41,6 +38,7 @@ func TestPartitionEnsurer_Defaults(t *testing.T) {
 }
 
 func TestPartitionEnsurer_RunOnceHappyPath(t *testing.T) {
+	t.Parallel()
 	s := &fakePartitionStore{}
 	p := NewPartitionEnsurer(s, PartitionEnsurerConfig{MonthsAhead: 3})
 	require.NoError(t,
@@ -57,6 +55,7 @@ func TestPartitionEnsurer_RunOnceHappyPath(t *testing.T) {
 }
 
 func TestPartitionEnsurer_StoreErrorAccumulates(t *testing.T) {
+	t.Parallel()
 	s := &fakePartitionStore{err: errors.New("create partition failed")}
 	p := NewPartitionEnsurer(s, PartitionEnsurerConfig{})
 	_ = p.runOnce(context.Background())
@@ -67,6 +66,7 @@ func TestPartitionEnsurer_StoreErrorAccumulates(t *testing.T) {
 }
 
 func TestPartitionEnsurer_PanicReturnsError(t *testing.T) {
+	t.Parallel()
 	s := &fakePartitionStore{panicRun: true}
 	p := NewPartitionEnsurer(s, PartitionEnsurerConfig{})
 	require.Error(t, p.
@@ -78,6 +78,7 @@ func TestPartitionEnsurer_PanicReturnsError(t *testing.T) {
 }
 
 func TestPartitionEnsurer_RunOnceForTestPropagatesRecoveredPanic(t *testing.T) {
+	t.Parallel()
 	s := &fakePartitionStore{panicRun: true}
 	p := NewPartitionEnsurer(s, PartitionEnsurerConfig{})
 	require.Error(t, p.
@@ -90,6 +91,7 @@ func TestPartitionEnsurer_RunOnceForTestPropagatesRecoveredPanic(t *testing.T) {
 }
 
 func TestPartitionEnsurer_LockNotAcquired(t *testing.T) {
+	t.Parallel()
 	s := &fakePartitionStore{}
 	locker := &fakeLocker{acquireOK: false}
 	p := NewPartitionEnsurer(s, PartitionEnsurerConfig{}).WithAdvisoryLocker(locker)
@@ -99,6 +101,7 @@ func TestPartitionEnsurer_LockNotAcquired(t *testing.T) {
 }
 
 func TestPartitionEnsurer_LockAcquiredAndReleased(t *testing.T) {
+	t.Parallel()
 	s := &fakePartitionStore{}
 	locker := &fakeLocker{acquireOK: true}
 	p := NewPartitionEnsurer(s, PartitionEnsurerConfig{}).WithAdvisoryLocker(locker)
@@ -111,6 +114,7 @@ func TestPartitionEnsurer_LockAcquiredAndReleased(t *testing.T) {
 }
 
 func TestPartitionEnsurer_RunExitsOnCancel(t *testing.T) {
+	t.Parallel()
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	s := &fakePartitionStore{}
@@ -118,7 +122,7 @@ func TestPartitionEnsurer_RunExitsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		p.Run(ctx)
+		p.Job().Run(ctx)
 		close(done)
 	})
 	time.Sleep(30 * time.Millisecond)

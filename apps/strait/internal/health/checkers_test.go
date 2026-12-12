@@ -18,19 +18,6 @@ type mockPool struct {
 func (m *mockPool) Available() int   { return m.available }
 func (m *mockPool) ActiveCount() int { return m.active }
 
-type mockSequinReadinessClient struct {
-	healthErr       error
-	sinkConsumerErr error
-}
-
-func (m mockSequinReadinessClient) Health(context.Context) error {
-	return m.healthErr
-}
-
-func (m mockSequinReadinessClient) SinkConsumerHealth(context.Context) error {
-	return m.sinkConsumerErr
-}
-
 func TestNewPoolChecker(t *testing.T) {
 	t.Parallel()
 
@@ -160,41 +147,12 @@ func TestNewRedisChecker(t *testing.T) {
 				if tt.wantErrPart != "" {
 					assert.Contains(t, err.Error(), tt.wantErrPart)
 				}
-				assert.True(t, IsCritical(checker))
+				assert.False(t, IsCritical(checker))
 				return
 			}
 			require.NoError(t, err)
 		})
 	}
-}
-
-func TestNewSequinChecker(t *testing.T) {
-	t.Parallel()
-
-	t.Run("healthy sequin", func(t *testing.T) {
-		t.Parallel()
-		checker := NewSequinChecker(mockSequinReadinessClient{})
-		require.NoError(t, checker.Check(context.Background()))
-		assert.True(t, IsCritical(checker))
-	})
-
-	t.Run("unhealthy sequin process", func(t *testing.T) {
-		t.Parallel()
-		checker := NewSequinChecker(mockSequinReadinessClient{healthErr: errors.New("HTTP 503")})
-		err := checker.Check(context.Background())
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "sequin health failed")
-		assert.True(t, IsCritical(checker))
-	})
-
-	t.Run("unhealthy sink consumer", func(t *testing.T) {
-		t.Parallel()
-		checker := NewSequinChecker(mockSequinReadinessClient{sinkConsumerErr: errors.New("consumer paused")})
-		err := checker.Check(context.Background())
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "sequin sink consumer health failed")
-		assert.True(t, IsCritical(checker))
-	})
 }
 
 func TestNewQueueDepthChecker(t *testing.T) {
@@ -235,4 +193,31 @@ func TestNewQueueDepthChecker(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestREST168_OnlyTheDatabaseTakesANodeOutOfRotation(t *testing.T) {
+	t.Parallel()
+
+	failing := map[string]Checker{
+		"REST-168 Redis down is degraded":          NewRedisChecker(&mockRedisPinger{err: errors.New("down")}),
+		"REST-168 a full worker pool is degraded":  NewPoolChecker(&mockPool{available: 0, active: 1}),
+		"REST-168 a deep queue is degraded":        NewQueueDepthChecker(func(context.Context) (int64, error) { return 11, nil }, 10),
+		"REST-168 audit dead letters are degraded": NewAuditProbe(deadletterCount(1)),
+	}
+	for name, checker := range failing {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			registry := NewRegistry()
+			registry.Register(NewChecker("database", func(context.Context) error { return nil }))
+			registry.Register(checker)
+
+			assert.Equal(t, StatusDegraded, registry.CheckAll(t.Context()).Status)
+		})
+	}
+}
+
+type deadletterCount int64
+
+func (n deadletterCount) CountAuditEventsDeadletter(context.Context) (int64, error) {
+	return int64(n), nil
 }

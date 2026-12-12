@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/dispatch"
+	"strait/internal/domain"
 )
 
 func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
@@ -23,6 +24,7 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 	defer server.Close()
 
 	retryAt := time.Now().UTC().Add(45 * time.Second)
+	q := &mockExecQueue{}
 	store := &mockExecutorStore{}
 	store.getJobFn = func(context.Context, string) (*domain.Job, error) {
 		return testJob(server.URL, 3, 5), nil
@@ -32,8 +34,9 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              NewPool(2),
-		Queue:             &mockExecQueue{},
+		Queue:             q,
 		Store:             store,
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
@@ -45,27 +48,12 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 	exec.execute(context.Background(), run)
 	require.EqualValues(t, 0, called.Load())
 
-	calls := store.statusUpdates()
-	require.Len(t, calls,
-		1)
-	require.False(t,
-		calls[0].from !=
-			domain.StatusDequeued ||
-			calls[0].to != domain.
-				StatusQueued,
-	)
-
-	if _, ok := calls[0].fields["next_retry_at"]; ok {
-		require.Failf(t, "test failure",
-
-			"next_retry_at must not be in job_runs UPDATE fields; lives in job_retries side table now")
-	}
-	scheduled := store.scheduleRetries()
-	require.Len(t, scheduled,
-		1)
-	require.True(t,
-		scheduled[0].
-			at.Equal(retryAt))
+	require.Equal(t, []gatePark{{
+		runID:  run.ID,
+		gate:   dispatch.EndpointKey("proj-1", server.URL),
+		reason: "endpoint circuit breaker open",
+	}}, q.gateParks(), "DISP-120 the run waits behind the endpoint's gate")
+	require.Empty(t, store.statusUpdates(), "DISP-120 parking is the queue's one move; no snooze is spent")
 }
 
 func TestExecutor_CircuitBreaker_RecordsFailure(t *testing.T) {
@@ -93,7 +81,7 @@ func TestExecutor_CircuitBreaker_RecordsFailure(t *testing.T) {
 		Load())
 }
 
-func TestExecutor_CircuitBreakerFailureUsesProjectScopedEndpointKey(t *testing.T) {
+func TestExecutor_CircuitBreakerFailureUsesProjectScopedEndpointKey_DISP122(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
@@ -120,7 +108,7 @@ func TestExecutor_CircuitBreakerFailureUsesProjectScopedEndpointKey(t *testing.T
 	run := testRun(1)
 	exec.execute(context.Background(), run)
 
-	want := endpointStateKey("proj-1", server.URL)
+	want := dispatch.EndpointKey("proj-1", server.URL)
 	require.Equal(t,
 		want, precheckKey,
 	)
@@ -135,7 +123,7 @@ func TestExecutor_CircuitBreakerFailureUsesProjectScopedEndpointKey(t *testing.T
 			1])
 }
 
-func TestExecutor_TimeoutFailureUsesProjectScopedEndpointKey(t *testing.T) {
+func TestExecutor_TimeoutFailureUsesProjectScopedEndpointKey_RUNS134(t *testing.T) {
 	t.Parallel()
 
 	var failureKey string
@@ -147,13 +135,13 @@ func TestExecutor_TimeoutFailureUsesProjectScopedEndpointKey(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://timeout.test", 3, 30)
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	exec.handleTimeout(context.Background(), run, job, policy, nil)
 
-	want := endpointStateKey("proj-1", job.EndpointURL)
+	want := dispatch.EndpointKey("proj-1", job.EndpointURL)
 	require.Equal(t,
 		want, failureKey,
 	)
@@ -165,7 +153,7 @@ func TestExecutor_TimeoutFailureUsesProjectScopedEndpointKey(t *testing.T) {
 			1])
 }
 
-func TestExecutor_CircuitBreaker_RecordsSuccess(t *testing.T) {
+func TestExecutor_CircuitBreaker_RecordsSuccess_DISP119(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

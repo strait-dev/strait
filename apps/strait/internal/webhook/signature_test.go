@@ -191,7 +191,7 @@ func TestValidateSignature_HMACSHA256_EmptySecret(t *testing.T) {
 	body := []byte(`test payload`)
 	sig := computeHMACSHA256("", body)
 	err := ValidateSignature("hmac-sha256", "", body, "sha256="+sig)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "signing secret is missing")
 }
 
 func TestValidateSignature_StripeV1_InvalidTimestamp(t *testing.T) {
@@ -212,7 +212,7 @@ func TestValidateSignature_LargeBody(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestComputeHMACSHA256_KnownVector(t *testing.T) {
+func TestComputeHMACSHA256_KnownVector_EVT113(t *testing.T) {
 	t.Parallel()
 	// Pre-computed: HMAC-SHA256("test-secret", "hello world")
 	secret := "test-secret"
@@ -239,7 +239,7 @@ func TestComputeHMACSHA256_EmptySecret(t *testing.T) {
 	require.Len(t, got, 64)
 }
 
-func TestComputeHMACSHA256_DifferentSecretsProduceDifferentSignatures(t *testing.T) {
+func TestComputeHMACSHA256_DifferentSecretsProduceDifferentSignatures_CRY002(t *testing.T) {
 	t.Parallel()
 	body := []byte(`{"event":"test"}`)
 	sig1 := ComputeHMACSHA256("secret-a", body)
@@ -315,7 +315,7 @@ func BenchmarkComputeHMACSHA256(b *testing.B) {
 
 	for range b.N {
 		sig := ComputeHMACSHA256(secret, body)
-		if len(sig) == 0 {
+		if sig == "" {
 			b.Fatal("ComputeHMACSHA256() returned empty signature")
 		}
 	}
@@ -331,7 +331,7 @@ func BenchmarkComputeTimestampedHMACSHA256(b *testing.B) {
 
 	for range b.N {
 		sig := ComputeTimestampedHMACSHA256(secret, ts, body)
-		if len(sig) == 0 {
+		if sig == "" {
 			b.Fatal("ComputeTimestampedHMACSHA256() returned empty signature")
 		}
 	}

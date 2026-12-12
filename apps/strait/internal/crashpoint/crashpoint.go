@@ -7,6 +7,11 @@
 // probability given there. See README.md for the spec format.
 package crashpoint
 
+// Point names one kill point. Hit takes a Point, so a caller outside this
+// package can only pass one of the constants below or an untyped string
+// literal; TestEveryPointHasOneCallSite rejects a literal at a call site.
+type Point string
+
 // EnvVar names the environment variable a crash build reads its kill points
 // from.
 const EnvVar = "STRAIT_CRASHPOINTS"
@@ -19,42 +24,119 @@ const HitMarker = "strait crashpoint hit: "
 const (
 	// WorkerAfterClaim fires after the executor claimed a batch of runs from
 	// the queue and before any of them is handed to the pool.
-	WorkerAfterClaim = "worker.after_claim"
+	WorkerAfterClaim Point = "worker.after_claim"
 	// WorkerBeforeDispatch fires after the run moved to executing and before
 	// the HTTP call to the endpoint.
-	WorkerBeforeDispatch = "worker.before_dispatch"
+	WorkerBeforeDispatch Point = "worker.before_dispatch"
 	// WorkerAfterDispatch fires after the endpoint replied and before the
 	// result is saved.
-	WorkerAfterDispatch = "worker.after_dispatch"
-	// WorkerBeforeComplete fires inside the terminal completion write, before
-	// the transaction that saves the final state.
-	WorkerBeforeComplete = "worker.before_complete"
-	// WorkerAfterComplete fires after the terminal completion write committed.
-	WorkerAfterComplete = "worker.after_complete"
+	WorkerAfterDispatch Point = "worker.after_dispatch"
+	// WorkerBeforeComplete fires before the terminal completion write, for
+	// every outcome (completed, failed, timed out, and the rest), so it also
+	// fires when the write then fails and is retried.
+	WorkerBeforeComplete Point = "worker.before_complete"
+	// WorkerAfterComplete fires only after the terminal completion write
+	// succeeded, for every outcome.
+	WorkerAfterComplete Point = "worker.after_complete"
 	// WorkerBeforeRetrySchedule fires before a retry is scheduled for a failed
 	// attempt.
-	WorkerBeforeRetrySchedule = "worker.before_retry_schedule"
+	WorkerBeforeRetrySchedule Point = "worker.before_retry_schedule"
 	// WorkerAfterRetrySchedule fires after the retry row is written and before
 	// the run moves back to queued.
-	WorkerAfterRetrySchedule = "worker.after_retry_schedule"
+	WorkerAfterRetrySchedule Point = "worker.after_retry_schedule"
+)
+
+// Kill points around the statements that move many runs.
+const (
+	// WorkerBeforeCompletionBatch fires when two or more finished runs were
+	// gathered into one batch and its statement has not been sent.
+	WorkerBeforeCompletionBatch Point = "worker.before_completion_batch"
+	// WorkerAfterCompletionBatch fires after such a batch committed and before
+	// any of the callers waiting on it is answered.
+	WorkerAfterCompletionBatch Point = "worker.after_completion_batch"
+	// SchedulerBeforeStaleMoves fires after the reaper decided where its stale
+	// runs go and before the statement that moves them.
+	SchedulerBeforeStaleMoves Point = "scheduler.before_stale_moves"
+	// SchedulerAfterStaleMoves fires after the stale runs moved and before the
+	// workflow callbacks of the pass.
+	SchedulerAfterStaleMoves Point = "scheduler.after_stale_moves"
 )
 
 // Kill points on the trigger and requeue paths, outside the worker.
 const (
-	// QueueBeforeReadyEvent fires inside the enqueue transaction, after the
-	// run row is written and before its PgQue ready event is sent.
-	QueueBeforeReadyEvent = "queue.before_ready_event"
+	// QueueBeforeEnqueueCommit fires inside an enqueue transaction, after the
+	// run and its ready event are written and before the commit. An enqueue that
+	// is a single statement has no such moment and does not reach it.
+	QueueBeforeEnqueueCommit Point = "queue.before_enqueue_commit"
+	// APIAfterIdempotencyCommit fires after a request that holds a pending
+	// idempotency key succeeded inside a request transaction and that
+	// transaction committed: the work and the key's saved result are both
+	// durable, and the response has not been written.
+	APIAfterIdempotencyCommit Point = "api.after_idempotency_commit"
 	// APIBeforeIdempotencyComplete fires after a request that holds a pending
-	// idempotency key succeeded and before its result is saved on the key.
-	APIBeforeIdempotencyComplete = "api.before_idempotency_complete"
+	// idempotency key succeeded without a request transaction, before the
+	// result is saved on the key.
+	APIBeforeIdempotencyComplete Point = "api.before_idempotency_complete"
 	// QueueBeforeEnqueueExisting fires when a run already moved back to
 	// queued is about to get its ready event, before the event is sent.
-	QueueBeforeEnqueueExisting = "queue.before_enqueue_existing"
+	QueueBeforeEnqueueExisting Point = "queue.before_enqueue_existing"
+)
+
+// Kill points on the workflow transition and timer paths.
+const (
+	// WorkflowBeforeStartReady fires inside a step transition, after the
+	// finished steps are counted and before the job runs of the dependents that
+	// became ready are created.
+	WorkflowBeforeStartReady Point = "workflow.before_start_ready"
+	// WorkflowAfterEventsReceived fires inside the transaction that resumes a batch of event
+	// waits, after the waits were marked received and their steps completed and before those
+	// steps are counted and advanced.
+	WorkflowAfterEventsReceived Point = "workflow.after_events_received"
+	// TimersBeforeWaitedRunTimeout fires after an expired event wait is marked timed
+	// out and before the run it holds is ended.
+	TimersBeforeWaitedRunTimeout Point = "timers.before_waited_run_timeout"
+	// TimersBeforeCommit fires in the transaction of a timer batch, after every
+	// timer in it took effect and before the commit.
+	TimersBeforeCommit Point = "timers.before_commit"
+)
+
+// Kill points on the schedule fire path, both inside the fire transaction.
+const (
+	// SchedulerAfterScheduleAdvance fires after a batch with job fires moved its
+	// schedules to their next times and before any fire is claimed or admitted.
+	SchedulerAfterScheduleAdvance Point = "scheduler.after_schedule_advance"
+	// SchedulerBeforeFireCommit fires after a batch claimed its fires and wrote
+	// their runs, before the transaction commits.
+	SchedulerBeforeFireCommit Point = "scheduler.before_fire_commit"
+)
+
+// Kill points on the delivery paths. A claim leases rows for a fixed time and the
+// outcome write gives the lease back, so a kill between the two leaves the rows
+// to the next claim after the lease expires.
+const (
+	// WebhookAfterClaim fires after a webhook delivery claim leased rows and
+	// before any request for them starts.
+	WebhookAfterClaim Point = "webhook.after_claim"
+	// WebhookAfterSend fires after a webhook attempt got its answer, or its
+	// error, and before the outcome is written. The endpoint has seen the request.
+	WebhookAfterSend Point = "webhook.after_send"
+	// NotificationAfterClaim fires after a claim leased notification deliveries
+	// and before any is sent.
+	NotificationAfterClaim Point = "notification.after_claim"
+	// NotificationAfterSend fires after a notification was sent and before its
+	// outcome is written.
+	NotificationAfterSend Point = "notification.after_send"
+	// LogDrainAfterClaim fires after a claim leased a log drain and before its
+	// batch is read.
+	LogDrainAfterClaim Point = "logdrain.after_claim"
+	// LogDrainAfterSend fires after a log drain batch was sent and before its
+	// cursor moves.
+	LogDrainAfterSend Point = "logdrain.after_send"
 )
 
 // Names returns every kill point, in run path order.
-func Names() []string {
-	return []string{
+func Names() []Point {
+	return []Point{
 		WorkerAfterClaim,
 		WorkerBeforeDispatch,
 		WorkerAfterDispatch,
@@ -62,8 +144,25 @@ func Names() []string {
 		WorkerAfterComplete,
 		WorkerBeforeRetrySchedule,
 		WorkerAfterRetrySchedule,
-		QueueBeforeReadyEvent,
+		QueueBeforeEnqueueCommit,
+		APIAfterIdempotencyCommit,
 		APIBeforeIdempotencyComplete,
 		QueueBeforeEnqueueExisting,
+		WorkerBeforeCompletionBatch,
+		WorkerAfterCompletionBatch,
+		SchedulerBeforeStaleMoves,
+		SchedulerAfterStaleMoves,
+		WorkflowAfterEventsReceived,
+		WorkflowBeforeStartReady,
+		TimersBeforeWaitedRunTimeout,
+		TimersBeforeCommit,
+		SchedulerAfterScheduleAdvance,
+		SchedulerBeforeFireCommit,
+		WebhookAfterClaim,
+		WebhookAfterSend,
+		NotificationAfterClaim,
+		NotificationAfterSend,
+		LogDrainAfterClaim,
+		LogDrainAfterSend,
 	}
 }

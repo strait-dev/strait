@@ -1,5 +1,5 @@
 {
-  "project_id": "proj_acme_production",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "name": "production-ci",
   "scopes": ["jobs:read", "jobs:write", "runs:read", "runs:write"],
   "expires_in_days": 90

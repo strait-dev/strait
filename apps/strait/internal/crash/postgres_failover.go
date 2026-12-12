@@ -39,17 +39,18 @@ type PostgresProxy struct {
 // PostgresProxy and restarts each process so it reconnects through it. Call
 // it before load starts. The proxy closes on test cleanup.
 func (s *Stack) ProxyPostgres(ctx context.Context) (*PostgresProxy, error) {
-	u, err := url.Parse(s.dbURL)
+	u, err := url.Parse(s.appURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse stack database url: %w", err)
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	var listener net.ListenConfig
+	l, err := listener.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("listen for postgres proxy: %w", err)
 	}
 	p := &PostgresProxy{listener: l, target: u.Host, conns: make(map[net.Conn]struct{})}
 	p.wg.Go(p.acceptLoop)
-	s.tb.Cleanup(p.Close)
+	s.addCloser(p.Close)
 
 	proxied := *u
 	proxied.Host = l.Addr().String()
@@ -107,6 +108,10 @@ func (p *PostgresProxy) Close() {
 	p.wg.Wait()
 }
 
+// acceptBackoff is how long the proxy waits after an accept error that is not
+// its own close.
+const acceptBackoff = 50 * time.Millisecond
+
 func (p *PostgresProxy) acceptLoop() {
 	for {
 		client, err := p.listener.Accept()
@@ -114,6 +119,9 @@ func (p *PostgresProxy) acceptLoop() {
 			if errors.Is(err, net.ErrClosed) {
 				return
 			}
+			// A transient accept error, such as running out of file
+			// descriptors, would spin this loop without a pause.
+			time.Sleep(acceptBackoff)
 			continue
 		}
 		p.mu.Lock()
@@ -134,7 +142,8 @@ func (p *PostgresProxy) acceptLoop() {
 // serve pipes one client connection to Postgres. Either side closing, or a
 // failover closing both, ends both copies.
 func (p *PostgresProxy) serve(client net.Conn) {
-	server, err := net.DialTimeout("tcp", p.target, 5*time.Second)
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	server, err := dialer.DialContext(context.Background(), "tcp", p.target)
 	if err != nil {
 		_ = client.Close()
 		return

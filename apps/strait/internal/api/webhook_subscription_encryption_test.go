@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"net/http"
@@ -8,12 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // mockEncryptor is a deterministic encryptor for testing that prepends a known
@@ -26,7 +27,7 @@ func (m *mockEncryptor) Encrypt(plaintext []byte) ([]byte, error) {
 
 func (m *mockEncryptor) Decrypt(ciphertext []byte) ([]byte, error) {
 	prefix := []byte("encrypted:")
-	if len(ciphertext) > len(prefix) && string(ciphertext[:len(prefix)]) == string(prefix) {
+	if len(ciphertext) > len(prefix) && bytes.Equal(ciphertext[:len(prefix)], prefix) {
 		return ciphertext[len(prefix):], nil
 	}
 	return ciphertext, nil
@@ -47,9 +48,8 @@ func newTestServerWithEncryptor(t *testing.T, s APIStore, q *mockQueue, enc Encr
 		Queue:     q,
 		PubSub:    p,
 		Encryptor: enc,
-		Edition:   domain.EditionCommunity,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -104,11 +104,11 @@ func TestHandleCreateWebhookSubscription_EncryptsSecret(t *testing.T) {
 	)
 }
 
-func TestHandleCreateWebhookSubscription_WithoutEncryptorFailsClosed(t *testing.T) {
+func TestHandleCreateWebhookSubscription_WithoutEncryptorFailsClosed_EVT072(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateWebhookSubscriptionFunc: func(_ context.Context, sub *domain.WebhookSubscription) error {
+		CreateWebhookSubscriptionFunc: func(_ context.Context, _ *domain.WebhookSubscription) error {
 			require.Fail(t,
 
 				"CreateWebhookSubscription should not be called without webhook secret encryption")
@@ -127,7 +127,7 @@ func TestHandleCreateWebhookSubscription_WithoutEncryptorFailsClosed(t *testing.
 		w.Code)
 }
 
-func TestHandleRotateWebhookSecret_EncryptsSecret(t *testing.T) {
+func TestHandleRotateWebhookSecret_EncryptsSecret_EVT086(t *testing.T) {
 	t.Parallel()
 
 	var rotatedSecret string
@@ -142,7 +142,7 @@ func TestHandleRotateWebhookSecret_EncryptsSecret(t *testing.T) {
 			}
 			return nil, store.ErrWebhookSubscriptionNotFound
 		},
-		RotateWebhookSecretFunc: func(_ context.Context, _ string, newSecret string, _ time.Time) error {
+		RotateWebhookSecretFunc: func(_ context.Context, _ store.ProjectScope, _ string, newSecret string, _ time.Time) error {
 			rotatedSecret = newSecret
 			return nil
 		},

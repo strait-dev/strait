@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestGetAuditEvent_EmitsSingleReadAudit verifies GET /v1/audit-events/{id}
@@ -51,13 +51,13 @@ func TestGetAuditEvent_EmitsSingleReadAudit(t *testing.T) {
 				CreatedAt: time.Now().UTC(),
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			emitted = append(emitted, &clone)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -144,26 +144,26 @@ func TestGetSecret_EmitsSecretReadAudit(t *testing.T) {
 		emitted []*domain.AuditEvent
 	)
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, id, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobSecret, error) {
 			assert.Equal(
 				t, secretID, id)
 
 			return &domain.JobSecret{
-				ID:             secretID,
-				ProjectID:      projectID,
-				SecretKey:      keyName,
-				EncryptedValue: "ENC:ciphertext-never-returned",
-				Environment:    "production",
-				KeyVersion:     1,
+				ID:          secretID,
+				ProjectID:   projectID,
+				SecretKey:   keyName,
+				Value:       domain.NewSecretValue([]byte("ENC:ciphertext-never-returned")),
+				Environment: "production",
+				KeyVersion:  "v1",
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			emitted = append(emitted, &clone)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -223,22 +223,22 @@ func TestSecretReadAudit_NeverContainsKeyMaterial(t *testing.T) {
 		emitted []*domain.AuditEvent
 	)
 	ms := &APIStoreMock{
-		GetJobSecretFunc: func(_ context.Context, _, _ string) (*domain.JobSecret, error) {
+		GetJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.JobSecret, error) {
 			return &domain.JobSecret{
-				ID:             secretID,
-				ProjectID:      projectID,
-				SecretKey:      "AWS_SECRET_KEY",
-				EncryptedValue: "ENC:super-secret-value",
-				Environment:    "production",
+				ID:          secretID,
+				ProjectID:   projectID,
+				SecretKey:   "AWS_SECRET_KEY",
+				Value:       domain.NewSecretValue([]byte("ENC:super-secret-value")),
+				Environment: "production",
 			}, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			emitted = append(emitted, &clone)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -274,7 +274,7 @@ func TestSecretReadAudit_NeverContainsKeyMaterial(t *testing.T) {
 	}
 
 	// And the raw marshaled payload must not contain the plaintext value or
-	// ciphertext — defense in depth against a future emitter accidentally
+	// ciphertext: defense in depth against a future emitter accidentally
 	// stuffing it under a renamed key.
 	raw := string(found.Details)
 	for _, needle := range []string{"super-secret-value", "ENC:super-secret-value"} {

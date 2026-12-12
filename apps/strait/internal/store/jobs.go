@@ -7,18 +7,20 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 const defaultJobQueueName = "default"
 
+//nolint:maintidx // One insert with a parameter per column.
 func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
+	q = q.forRecord(ctx, job.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJob")
 	defer span.End()
 
@@ -27,9 +29,7 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 	}
 	job.Version = 1
 
-	if job.VersionID == "" {
-		job.VersionID = domain.NewVersionID()
-	}
+	job.VersionID = uuid.Must(uuid.NewV7()).String()
 	if job.VersionPolicy == "" {
 		job.VersionPolicy = domain.VersionPolicyPin
 	}
@@ -44,27 +44,36 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 	}
 
 	query := `
+		WITH created AS (
 		INSERT INTO jobs (
 			id, project_id, group_id, name, slug, description, cron, payload_schema,
-			tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
+			tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, run_window_cron, timezone,
 			rate_limit_max, rate_limit_window_secs, dedup_window_secs, enabled,
 			webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version,
 			version_id, version_policy, backwards_compatible, created_by, updated_by,
-			max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema,
-			debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name,
+			max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema,
+			debounce_window_secs, batch_window_secs, batch_max_size, dispatch_mode, preferred_regions, queue_name,
 			on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
 			on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			paused, paused_at, pause_reason, endpoint_signing_secret
+			paused, paused_at, pause_reason, endpoint_signing_secret, retry_policy, run_timeout_secs
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, 1,
 			$27, $28, $29, $30, $31,
-			$32, $33::jsonb, $34::jsonb, $35, $36, $37, $38, $39,
-			$40, $41, $42, $43, $44, $45,
-			$46, $47, $48, $49, $50, $51,
-			$52, $53, $54, $55, $56)
-			RETURNING created_at, updated_at, version, cache_version`
+			$32, $33::jsonb, $34, $35, $36, $37, $38,
+			$39, $40, $41, $42, $43, $44,
+			$45, $46, $47, $48, $49, $50,
+			$51, $52, $53, $54, $55, $56::jsonb, $57)
+			RETURNING *
+		), versioned AS (
+			` + jobVersionRow("created", "uuidv7()") + `
+		)
+		SELECT created_at, updated_at, version, cache_version FROM created`
 
 	tagsJSON, err := marshalTags(job.Tags)
+	if err != nil {
+		return fmt.Errorf("create job: %w", err)
+	}
+	retryPolicy, err := marshalRetryPolicy(job.RetryPolicy)
 	if err != nil {
 		return fmt.Errorf("create job: %w", err)
 	}
@@ -109,7 +118,6 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 		dbscan.NilIfEmptyString(job.CreatedBy),
 		dbscan.NilIfEmptyString(job.UpdatedBy),
 		dbscan.NilIfZeroInt(job.MaxConcurrencyPerKey),
-		marshalJSONBOrDefault(job.RateLimitKeys, "[]"),
 		marshalJSONBOrDefault(job.DefaultRunMetadata, "{}"),
 		job.RetryPriorityBoost,
 		job.DLQAlertThreshold,
@@ -133,11 +141,12 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 		job.PausedAt,
 		dbscan.NilIfEmptyString(job.PauseReason),
 		job.EndpointSigningSecret,
+		retryPolicy,
+		dbscan.NilIfZeroInt(job.RunTimeoutSecs),
 	).Scan(&job.CreatedAt, &job.UpdatedAt, &job.Version, &job.CacheVersion)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return fmt.Errorf("job with slug %q already exists: %w", job.Slug, ErrJobSlugConflict)
+		if violatesUnique(err, jobSlugUniqueIndex) {
+			return fmt.Errorf("job with slug %q already exists: %w", job.Slug, refusedAs(ErrJobSlugConflict, err))
 		}
 		return fmt.Errorf("create job: %w", err)
 	}
@@ -177,18 +186,21 @@ func (q *Queries) createJobWithCronScheduleLimitLocked(ctx context.Context, job 
 	return q.CreateJob(ctx, job)
 }
 
+// jobSelect reads the columns scanJob expects.
+const jobSelect = `
+		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
+		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, run_window_cron, timezone,
+		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
+		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, dispatch_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
+		FROM jobs`
+
 func (q *Queries) GetJob(ctx context.Context, id string) (*domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJob")
 	defer span.End()
 
-	query := `
-		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
-		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
-		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
-		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
-		FROM jobs
+	query := jobSelect + `
 		WHERE id = $1`
 
 	job, err := scanJob(q.db.QueryRow(ctx, query, id))
@@ -202,21 +214,62 @@ func (q *Queries) GetJob(ctx context.Context, id string) (*domain.Job, error) {
 	return job, nil
 }
 
-func (q *Queries) GetJobBySlug(ctx context.Context, projectID, slug string) (*domain.Job, error) {
+// GetJobsByIDs returns the jobs that exist among ids, keyed by ID, across every
+// project. An empty or unknown ID has no entry.
+func (q *Queries) GetJobsByIDs(ctx context.Context, system SystemScope, ids []string) (map[string]*domain.Job, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobsByIDs")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("get jobs by ids: %w", err)
+	}
+	ids = lo.Compact(lo.Uniq(ids))
+	jobs := make(map[string]*domain.Job, len(ids))
+	if len(ids) == 0 {
+		return jobs, nil
+	}
+	rows, err := q.db.Query(ctx, jobSelect+`
+		WHERE id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("get jobs by ids: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		job, err := scanJob(rows)
+		if err != nil {
+			return nil, fmt.Errorf("get jobs by ids: %w", err)
+		}
+		jobs[job.ID] = job
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("get jobs by ids: %w", err)
+	}
+	return jobs, nil
+}
+
+// GetJobBySlug returns the job of the scope that has this slug.
+func (q *Queries) GetJobBySlug(ctx context.Context, scope TenantScope, slug string) (*domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobBySlug")
 	defer span.End()
 
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get job by slug: %w", err)
+	}
+
 	query := `
 		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
-		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
+		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, run_window_cron, timezone,
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, dispatch_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
-		WHERE project_id = $1 AND slug = $2`
+		WHERE project_id = $1 AND slug = $2
+		  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+		  AND ` + liveProject("$1")
 
-	job, err := scanJob(q.db.QueryRow(ctx, query, projectID, slug))
+	job, err := scanJob(q.db.QueryRow(ctx, query, projectID, slug, environmentID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrJobNotFound
@@ -227,59 +280,59 @@ func (q *Queries) GetJobBySlug(ctx context.Context, projectID, slug string) (*do
 	return job, nil
 }
 
-func (q *Queries) ListJobs(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.Job, error) {
+// ListJobs lists the jobs of the scope, newest first.
+func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobs")
 	defer span.End()
 
-	query := `
-		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
-		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
-		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
-		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
-		FROM jobs
-		WHERE project_id = $1`
-
-	args := []any{projectID}
-	param := 2
-
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list jobs: %w", err)
 	}
 
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query := `
+		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
+		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, run_window_cron, timezone,
+		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
+		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, dispatch_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
+		FROM jobs
+		WHERE project_id = $1
+		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
+		  AND ` + liveProject("$1")
+
+	args := sqlArgs{projectID, environmentID}
+
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list jobs: %w", err)
 	}
-	defer rows.Close()
-
-	jobs := make([]domain.Job, 0, limit)
-	for rows.Next() {
-		job, err := scanJob(rows)
-		if err != nil {
-			return nil, fmt.Errorf("list jobs scan: %w", err)
-		}
-		jobs = append(jobs, *job)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list jobs rows: %w", err)
-	}
-
-	return jobs, nil
+	return collectList(rows, "list jobs", limit, scanJob)
 }
 
-func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
+// UpdateJob writes the job of the scope that has the version job was read at.
+// A scope bound to an environment cannot move the job out of it. It returns
+// ErrJobVersionConflict when the scope has no such job at that version.
+//
+//nolint:maintidx // One versioned update with a parameter per column.
+func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.Job) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJob")
 	defer span.End()
 
-	newVersionID := domain.NewVersionID()
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update job: %w", err)
+	}
+	if environmentID != "" && job.EnvironmentID != environmentID {
+		return q.refusedJobUpdate(ctx, projectID, environmentID, job.ID,
+			fmt.Errorf("update job environment_id: %w", ErrScopeMismatch))
+	}
+
+	newVersionID := uuid.Must(uuid.NewV7()).String()
 	if job.Queue == "" {
 		job.Queue = defaultJobQueueName
 	}
@@ -288,31 +341,13 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		WITH current_job AS (
 			SELECT *
 			FROM jobs
-			WHERE id = $25 AND version = $52
+			WHERE id = $25 AND version = $51 AND project_id = $55
+			  AND ($56::text = '' OR environment_id = NULLIF($56::text, '')::uuid)
+			  AND ` + liveProject("$55") + `
 			FOR UPDATE
-		), snapshot AS (
-			INSERT INTO job_versions (id, job_id, version, version_id, name, slug, description, cron, payload_schema,
-				tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
-				rate_limit_max, rate_limit_window_secs, dedup_window_secs, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id,
-				group_id, project_id, enabled, backwards_compatible, created_by, updated_by,
-				max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold,
-				poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size,
-				execution_mode, preferred_regions, queue_name,
-				on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
-				on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-				paused, paused_at, pause_reason, endpoint_signing_secret)
-			SELECT $29, id, version, version_id, name, slug, description, cron, payload_schema,
-				tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
-				rate_limit_max, rate_limit_window_secs, dedup_window_secs, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id,
-				group_id, project_id, enabled, backwards_compatible, created_by, updated_by,
-				max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold,
-				poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size,
-				COALESCE(execution_mode, 'http'), COALESCE(preferred_regions, '{}'), COALESCE(NULLIF(queue_name, ''), 'default'),
-				on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping,
-				on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-				COALESCE(paused, false), paused_at, pause_reason, COALESCE(endpoint_signing_secret, '')
-			FROM current_job
-		)
+		), superseded AS (
+			` + jobVersionRow("current_job", "uuidv7()") + `
+		), updated AS (
 		UPDATE jobs AS j
 		SET group_id = $1,
 		    name = $2,
@@ -326,7 +361,7 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		    max_attempts = $10,
 		    timeout_secs = $11,
 		    max_concurrency = $12,
-		    execution_window_cron = $13,
+		    run_window_cron = $13,
 		    timezone = $14,
 		    rate_limit_max = $15,
 		    rate_limit_window_secs = $16,
@@ -344,33 +379,42 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		    version_policy = $28,
 		    backwards_compatible = $30,
 		    max_concurrency_per_key = $31,
-		    rate_limit_keys = $32::jsonb,
-		    default_run_metadata = $33::jsonb,
-		    retry_priority_boost = $34,
-		    dlq_alert_threshold = $35,
-		    queue_depth_alert_threshold = $36,
-		    poison_pill_threshold = $37,
-		    cron_overlap_policy = $38,
-		    result_schema = $39,
-		    debounce_window_secs = $40,
-		    batch_window_secs = $41,
-		    batch_max_size = $42,
-		    execution_mode = $43,
-		    preferred_regions = $44,
-		    queue_name = $45,
-		    on_complete_trigger_workflow = $46,
-		    on_complete_trigger_job = $47,
-		    on_complete_payload_mapping = $48,
-		    on_failure_trigger_job = $49,
-		    on_failure_trigger_workflow = $50,
-		    on_failure_payload_mapping = $51,
-		    endpoint_signing_secret = $53,
+		    default_run_metadata = $32::jsonb,
+		    retry_priority_boost = $33,
+		    dlq_alert_threshold = $34,
+		    queue_depth_alert_threshold = $35,
+		    poison_pill_threshold = $36,
+		    cron_overlap_policy = $37,
+		    result_schema = $38,
+		    debounce_window_secs = $39,
+		    batch_window_secs = $40,
+		    batch_max_size = $41,
+		    dispatch_mode = $42,
+		    preferred_regions = $43,
+		    queue_name = $44,
+		    on_complete_trigger_workflow = $45,
+		    on_complete_trigger_job = $46,
+		    on_complete_payload_mapping = $47,
+		    on_failure_trigger_job = $48,
+		    on_failure_trigger_workflow = $49,
+		    on_failure_payload_mapping = $50,
+		    endpoint_signing_secret = $52,
+		    retry_policy = $53::jsonb,
+		    run_timeout_secs = $54,
 		    updated_at = NOW()
 		FROM current_job
 		WHERE j.id = current_job.id
-			RETURNING j.updated_at, j.version, j.version_id, j.cache_version`
+		RETURNING j.*
+		), versioned AS (
+			` + jobVersionRow("updated", "$29::uuid") + `
+		)
+		SELECT updated_at, version, version_id, cache_version FROM updated`
 
 	tagsJSON, err := marshalTags(job.Tags)
+	if err != nil {
+		return fmt.Errorf("update job: %w", err)
+	}
+	retryPolicy, err := marshalRetryPolicy(job.RetryPolicy)
 	if err != nil {
 		return fmt.Errorf("update job: %w", err)
 	}
@@ -414,7 +458,6 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		uuid.Must(uuid.NewV7()).String(),
 		job.BackwardsCompatible,
 		dbscan.NilIfZeroInt(job.MaxConcurrencyPerKey),
-		marshalJSONBOrDefault(job.RateLimitKeys, "[]"),
 		marshalJSONBOrDefault(job.DefaultRunMetadata, "{}"),
 		job.RetryPriorityBoost,
 		job.DLQAlertThreshold,
@@ -436,10 +479,14 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 		dbscan.NilIfEmptyRawMessage(job.OnFailurePayloadMapping),
 		job.Version,
 		job.EndpointSigningSecret,
+		retryPolicy,
+		dbscan.NilIfZeroInt(job.RunTimeoutSecs),
+		projectID,
+		environmentID,
 	).Scan(&job.UpdatedAt, &job.Version, &job.VersionID, &job.CacheVersion)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrJobVersionConflict
+			return q.refusedJobUpdate(ctx, projectID, environmentID, job.ID, ErrJobVersionConflict)
 		}
 		return fmt.Errorf("update job: %w", err)
 	}
@@ -447,65 +494,99 @@ func (q *Queries) UpdateJob(ctx context.Context, job *domain.Job) error {
 	return nil
 }
 
+// refusedJobUpdate answers ErrJobNotFound for a job outside the scope and
+// inScope for one in it. It runs only after an update was refused.
+func (q *Queries) refusedJobUpdate(ctx context.Context, projectID, environmentID, id string, inScope error) error {
+	var found int
+	err := q.db.QueryRow(ctx, `SELECT 1 FROM jobs WHERE id = $1 AND project_id = $2
+		AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+		AND `+liveProject("$2"), id, projectID, environmentID).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrJobNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("update job: %w", err)
+	}
+	return inScope
+}
+
 // UpdateJobWithCronScheduleLimit serializes org-wide cron schedule quota
 // enforcement with a job update that adds a cron expression.
-func (q *Queries) UpdateJobWithCronScheduleLimit(ctx context.Context, job *domain.Job, orgID string, maxSchedules int) error {
+func (q *Queries) UpdateJobWithCronScheduleLimit(ctx context.Context, scope TenantScope, job *domain.Job, orgID string, maxSchedules int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJobWithCronScheduleLimit")
 	defer span.End()
 
 	if job.Cron == "" || orgID == "" || maxSchedules < 0 {
-		return q.UpdateJob(ctx, job)
+		return q.UpdateJob(ctx, scope, job)
 	}
 
 	if _, ok := TxFromContext(ctx); ok {
-		return q.updateJobWithCronScheduleLimitLocked(ctx, job, orgID, maxSchedules)
+		return q.updateJobWithCronScheduleLimitLocked(ctx, scope, job, orgID, maxSchedules)
 	}
 	if _, ok := q.db.(pgx.Tx); ok {
-		return q.updateJobWithCronScheduleLimitLocked(ctx, job, orgID, maxSchedules)
+		return q.updateJobWithCronScheduleLimitLocked(ctx, scope, job, orgID, maxSchedules)
 	}
 	if _, ok := q.db.(TxBeginner); !ok {
-		return q.updateJobWithCronScheduleLimitLocked(ctx, job, orgID, maxSchedules)
+		return q.updateJobWithCronScheduleLimitLocked(ctx, scope, job, orgID, maxSchedules)
 	}
 
 	return q.withTx(ctx, func(txq *Queries) error {
-		return txq.updateJobWithCronScheduleLimitLocked(ctx, job, orgID, maxSchedules)
+		return txq.updateJobWithCronScheduleLimitLocked(ctx, scope, job, orgID, maxSchedules)
 	})
 }
 
-func (q *Queries) updateJobWithCronScheduleLimitLocked(ctx context.Context, job *domain.Job, orgID string, maxSchedules int) error {
+func (q *Queries) updateJobWithCronScheduleLimitLocked(ctx context.Context, scope TenantScope, job *domain.Job, orgID string, maxSchedules int) error {
 	if err := q.EnforceCronScheduleLimit(ctx, orgID, maxSchedules); err != nil {
 		return err
 	}
-	return q.UpdateJob(ctx, job)
+	return q.UpdateJob(ctx, scope, job)
 }
 
 // ErrJobVersionConflict is returned when an UpdateJob call fails because the
 // job was modified concurrently (optimistic locking via version column).
 var ErrJobVersionConflict = errors.New("job version conflict")
 
+// ErrJobVersionNotFound is returned when a job has no such version. It is also an
+// ErrJobNotFound: what the caller named does not exist.
+var ErrJobVersionNotFound = fmt.Errorf("job version not found: %w", ErrJobNotFound)
+
 // ErrJobHasActiveRuns is returned when attempting to delete a job that has
 // queued, dequeued, or executing runs.
 var ErrJobHasActiveRuns = errors.New("job has active runs")
 
-func (q *Queries) DeleteJob(ctx context.Context, id string) error {
+// DeleteJob removes a job of the scope with its finished runs and versions.
+func (q *Queries) DeleteJob(ctx context.Context, scope TenantScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJob")
 	defer span.End()
+
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete job: %w", err)
+	}
 
 	// If the underlying connection supports transactions, wrap the whole
 	// delete in one so a crash mid-way doesn't leave orphaned data.
 	if _, ok := q.db.(TxBeginner); ok {
 		return q.withTx(ctx, func(tx *Queries) error {
-			return tx.deleteJobTx(ctx, id)
+			return tx.deleteJobTx(ctx, projectID, environmentID, id)
 		})
 	}
-	// Already inside a transaction — execute directly.
-	return q.deleteJobTx(ctx, id)
+	// Already inside a transaction: execute directly.
+	return q.deleteJobTx(ctx, projectID, environmentID, id)
 }
 
-func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
+// deleteJobTx deletes a job inside the caller's transaction. The locking read
+// is what holds the delete to the tenant: every later statement is keyed by the
+// id it matched.
+func (q *Queries) deleteJobTx(ctx context.Context, projectID, environmentID, id string) error {
 	// Lock the job row first to prevent concurrent enqueues while we check and delete.
 	var exists bool
-	err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE)`, id).Scan(&exists)
+	err := q.db.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM jobs
+			WHERE id = $1 AND project_id = $2
+			  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+			  AND `+liveProject("$2")+`
+			FOR UPDATE)`, id, projectID, environmentID).Scan(&exists)
 	if err != nil {
 		return fmt.Errorf("delete job lock: %w", err)
 	}
@@ -517,10 +598,9 @@ func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
 	var activeCount int
 	err = q.db.QueryRow(ctx,
 		`SELECT COUNT(*)
-		 FROM job_runs jr
-		 LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		 WHERE jr.job_id = $1
-		   AND COALESCE(s.status, jr.status) IN ('queued','delayed','dequeued','executing','waiting')`,
+		 FROM runs jr
+		 WHERE jr.definition_id = $1
+		   AND jr.state IN `+runUnfinishedStates,
 		id,
 	).Scan(&activeCount)
 	if err != nil {
@@ -531,52 +611,9 @@ func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
 	}
 
 	// Delete related data before removing the job (FK constraints).
-	if _, err := q.db.Exec(ctx, `
-		WITH target_runs AS MATERIALIZED (
-			SELECT id
-			FROM job_runs
-			WHERE job_id = $1
-		),
-		deleted_active_claims AS (
-			DELETE FROM job_run_active_claims
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_lifecycle_events AS (
-			DELETE FROM job_run_lifecycle_events
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_ready_events AS (
-			DELETE FROM job_run_ready_events
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_retries AS (
-			DELETE FROM job_retries
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_priority_events AS (
-			DELETE FROM job_run_priority_events
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_visibility_events AS (
-			DELETE FROM job_run_visibility_events
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_cache_versions AS (
-			DELETE FROM job_run_cache_versions
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_heartbeats AS (
-			DELETE FROM job_run_heartbeats
-			WHERE run_id IN (SELECT id FROM target_runs)
-		),
-		deleted_terminal_state AS (
-			DELETE FROM job_run_terminal_state
-			WHERE run_id IN (SELECT id FROM target_runs)
-		)
-		SELECT 1`, id); err != nil {
-		return fmt.Errorf("delete job run side rows: %w", err)
-	}
-	if _, err := q.db.Exec(ctx, `DELETE FROM job_runs WHERE job_id = $1`, id); err != nil {
+	var deletedRuns int64
+	deleteRuns := runDeleteSQL(`SELECT id FROM runs WHERE definition_id = $1 ORDER BY id FOR UPDATE`)
+	if err := q.db.QueryRow(ctx, deleteRuns, id).Scan(&deletedRuns); err != nil {
 		return fmt.Errorf("delete job runs: %w", err)
 	}
 	if _, err := q.db.Exec(ctx, `DELETE FROM job_versions WHERE job_id = $1`, id); err != nil {
@@ -585,7 +622,7 @@ func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
 	if _, err := q.db.Exec(ctx, `DELETE FROM job_dependencies WHERE job_id = $1 OR depends_on_job_id = $1`, id); err != nil {
 		return fmt.Errorf("delete job dependencies: %w", err)
 	}
-	if _, err := q.db.Exec(ctx, `DELETE FROM job_memory WHERE job_id = $1`, id); err != nil {
+	if _, err := q.db.Exec(ctx, `DELETE FROM job_memory WHERE job_id = $1 AND project_id = $2`, id, projectID); err != nil {
 		return fmt.Errorf("delete job memory: %w", err)
 	}
 
@@ -600,25 +637,33 @@ func (q *Queries) deleteJobTx(ctx context.Context, id string) error {
 	return nil
 }
 
-func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, ids []string, enabled bool, projectID string) (int64, error) {
+func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, scope TenantScope, ids []string, enabled bool) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.BatchUpdateJobsEnabled")
 	defer span.End()
 
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("batch update jobs enabled: %w", err)
+	}
 	if len(ids) == 0 {
 		return 0, nil
 	}
 
-	var (
-		tag pgconn.CommandTag
-		err error
-	)
-	if projectID == "" {
-		query := `UPDATE jobs SET enabled = $1, updated_at = NOW() WHERE id = ANY($2)`
-		tag, err = q.db.Exec(ctx, query, enabled, ids)
-	} else {
-		query := `UPDATE jobs SET enabled = $1, updated_at = NOW() WHERE id = ANY($2) AND project_id = $3`
-		tag, err = q.db.Exec(ctx, query, enabled, ids, projectID)
-	}
+	// A plain UPDATE locks rows in the order its scan returns them, which differs between
+	// batches and made overlapping ones deadlock. Every batch locks in id order first, with
+	// the lock the UPDATE itself takes, so runs can still be created for these jobs.
+	tag, err := q.db.Exec(ctx, `
+		WITH locked AS MATERIALIZED (
+			SELECT id FROM jobs
+			WHERE id = ANY($2) AND project_id = $3
+			  AND ($4::text = '' OR environment_id = NULLIF($4::text, '')::uuid)
+			  AND `+liveProject("$3")+`
+			ORDER BY id
+			FOR NO KEY UPDATE
+		)
+		UPDATE jobs SET enabled = $1, updated_at = NOW()
+		FROM locked
+		WHERE jobs.id = locked.id`, enabled, ids, projectID, environmentID)
 	if err != nil {
 		return 0, fmt.Errorf("batch update jobs enabled: %w", err)
 	}
@@ -626,24 +671,46 @@ func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, ids []string, enab
 	return tag.RowsAffected(), nil
 }
 
-func (q *Queries) ListCronJobs(ctx context.Context) ([]domain.Job, error) {
+// cronJobColumns are the columns of a job as the schedule leader reads it: a
+// job without a time zone of its own takes the project's.
+const cronJobColumns = `id, project_id, group_id, name, slug, description, cron, payload_schema,
+		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, run_window_cron,
+		       COALESCE(NULLIF(timezone, ''), (SELECT s.timezone FROM project_settings s WHERE s.project_id = jobs.project_id)),
+		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
+		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, dispatch_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs`
+
+// ListCronJobs returns the job schedules that may fire. The timezone of a job
+// with none of its own is the project's.
+func (q *Queries) ListCronJobs(ctx context.Context, system SystemScope) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCronJobs")
 	defer span.End()
 
-	query := `
-		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
-		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
-		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
-		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list cron jobs: %w", err)
+	}
+
+	jobs, err := q.queryCronJobs(ctx, "list cron jobs", `
+		SELECT `+cronJobColumns+`
 		FROM jobs
 		WHERE enabled = TRUE AND NOT paused AND cron IS NOT NULL AND cron <> ''
-		ORDER BY created_at DESC`
-
-	rows, err := q.db.Query(ctx, query)
+		  AND NOT EXISTS (
+		    SELECT 1 FROM projects p
+		    WHERE p.id = jobs.project_id AND (p.deleted_at IS NOT NULL OR p.suspended_at IS NOT NULL)
+		  )
+		ORDER BY created_at DESC`)
 	if err != nil {
-		return nil, fmt.Errorf("list cron jobs: %w", err)
+		return nil, err
+	}
+	return jobs, nil
+}
+
+// queryCronJobs runs a query of the schedule columns. op names the caller in errors.
+func (q *Queries) queryCronJobs(ctx context.Context, op, query string, args ...any) ([]domain.Job, error) {
+	rows, err := q.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	defer rows.Close()
 
@@ -651,123 +718,35 @@ func (q *Queries) ListCronJobs(ctx context.Context) ([]domain.Job, error) {
 	for rows.Next() {
 		job, err := scanJob(rows)
 		if err != nil {
-			return nil, fmt.Errorf("list cron jobs scan: %w", err)
+			return nil, fmt.Errorf("%s scan: %w", op, err)
 		}
 		jobs = append(jobs, *job)
 	}
-
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list cron jobs rows: %w", err)
+		return nil, fmt.Errorf("%s rows: %w", op, err)
 	}
-
 	return jobs, nil
 }
 
-func (q *Queries) GetProjectQuota(ctx context.Context, projectID string) (*ProjectQuota, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetProjectQuota")
-	defer span.End()
-
-	query := `
-		SELECT project_id, max_queued_runs, max_executing_runs, max_jobs, timezone, max_cost_per_run_microusd, max_daily_cost_microusd,
-		       rate_limit_requests, rate_limit_window_secs, default_region, plan_tier,
-		       max_memory_per_key_bytes, max_memory_per_job_bytes, max_key_lifetime_days, cache_version
-		FROM project_quotas
-		WHERE project_id = $1`
-
-	quota := &ProjectQuota{}
-	var maxQueued *int
-	var maxExecuting *int
-	var maxJobs *int
-	var timezone *string
-	var maxCostPerRun *int64
-	var maxDailyCost *int64
-	var rateLimitRequests *int
-	var rateLimitWindowSecs *int
-	var defaultRegion *string
-	var planTier *string
-	var maxMemoryPerKeyBytes *int
-	var maxMemoryPerJobBytes *int
-	var maxKeyLifetimeDays *int
-	err := q.db.QueryRow(ctx, query, projectID).Scan(
-		&quota.ProjectID,
-		&maxQueued,
-		&maxExecuting,
-		&maxJobs,
-		&timezone,
-		&maxCostPerRun,
-		&maxDailyCost,
-		&rateLimitRequests,
-		&rateLimitWindowSecs,
-		&defaultRegion,
-		&planTier,
-		&maxMemoryPerKeyBytes,
-		&maxMemoryPerJobBytes,
-		&maxKeyLifetimeDays,
-		&quota.CacheVersion,
-	)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("get project quota: %w", err)
-	}
-
-	if maxQueued != nil {
-		quota.MaxQueuedRuns = *maxQueued
-	}
-	if maxExecuting != nil {
-		quota.MaxExecutingRuns = *maxExecuting
-	}
-	if maxJobs != nil {
-		quota.MaxJobs = *maxJobs
-	}
-	if timezone != nil {
-		quota.Timezone = *timezone
-	}
-	if maxCostPerRun != nil {
-		quota.MaxCostPerRunMicrousd = *maxCostPerRun
-	}
-	if maxDailyCost != nil {
-		quota.MaxDailyCostMicrousd = *maxDailyCost
-	}
-	if rateLimitRequests != nil {
-		quota.RateLimitRequests = *rateLimitRequests
-	}
-	if rateLimitWindowSecs != nil {
-		quota.RateLimitWindowSecs = *rateLimitWindowSecs
-	}
-	if defaultRegion != nil {
-		quota.DefaultRegion = *defaultRegion
-	}
-	if planTier != nil {
-		quota.PlanTier = *planTier
-	}
-	if maxMemoryPerKeyBytes != nil {
-		quota.MaxMemoryPerKeyBytes = *maxMemoryPerKeyBytes
-	}
-	if maxMemoryPerJobBytes != nil {
-		quota.MaxMemoryPerJobBytes = *maxMemoryPerJobBytes
-	}
-	if maxKeyLifetimeDays != nil {
-		quota.MaxKeyLifetimeDays = *maxKeyLifetimeDays
-	}
-
-	return quota, nil
-}
+const (
+	countProjectQueuedRunsSQL = `
+		SELECT COUNT(*)
+		FROM runs jr
+		WHERE jr.project_id = $1
+		  AND jr.state IN ('queued', 'scheduled')`
+	countProjectActiveRunsSQL = `
+		SELECT COUNT(*)
+		FROM runs jr
+		WHERE jr.project_id = $1
+		  AND jr.state = 'running'`
+)
 
 func (q *Queries) CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectQueuedRuns")
 	defer span.End()
 
-	query := `
-		SELECT COUNT(*)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE jr.project_id = $1
-		  AND COALESCE(s.status, jr.status) IN ('queued', 'delayed')`
-
 	var count int
-	if err := q.db.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
+	if err := q.db.QueryRow(ctx, countProjectQueuedRunsSQL, projectID).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count project queued runs: %w", err)
 	}
 
@@ -778,19 +757,31 @@ func (q *Queries) CountProjectActiveRuns(ctx context.Context, projectID string) 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectActiveRuns")
 	defer span.End()
 
-	query := `
-		SELECT COUNT(*)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE jr.project_id = $1
-		  AND COALESCE(s.status, jr.status) IN ('dequeued', 'executing')`
-
 	var count int
-	if err := q.db.QueryRow(ctx, query, projectID).Scan(&count); err != nil {
+	if err := q.db.QueryRow(ctx, countProjectActiveRunsSQL, projectID).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count project active runs: %w", err)
 	}
 
 	return count, nil
+}
+
+// CountProjectAdmissionRuns returns the project's queued and scheduled runs and
+// its running runs in one statement, for an admission that checks both quotas.
+func (q *Queries) CountProjectAdmissionRuns(ctx context.Context, projectID string) (queued, executing int, err error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectAdmissionRuns")
+	defer span.End()
+
+	query := `
+		SELECT COUNT(*) FILTER (WHERE jr.state IN ('queued', 'scheduled')),
+		       COUNT(*) FILTER (WHERE jr.state = 'running')
+		FROM runs jr
+		WHERE jr.project_id = $1
+		  AND jr.state IN ('queued', 'scheduled', 'running')`
+
+	if err := q.db.QueryRow(ctx, query, projectID).Scan(&queued, &executing); err != nil {
+		return 0, 0, fmt.Errorf("count project admission runs: %w", err)
+	}
+	return queued, executing, nil
 }
 
 // CountExecutingRunsByOrg counts runs in executing status across all projects in an org.
@@ -800,10 +791,9 @@ func (q *Queries) CountExecutingRunsByOrg(ctx context.Context, orgID string) (in
 
 	query := `
 		SELECT COUNT(*)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE jr.project_id IN (SELECT id FROM projects WHERE org_id = $1)
-		  AND COALESCE(s.status, jr.status) = 'executing'`
+		FROM runs jr
+		WHERE jr.project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1))
+		  AND jr.state = 'running'`
 
 	var count int
 	if err := q.db.QueryRow(ctx, query, orgID).Scan(&count); err != nil {
@@ -824,12 +814,11 @@ func (q *Queries) BulkCountExecutingRunsByOrg(ctx context.Context, orgIDs []stri
 	}
 
 	rows, err := q.db.Query(ctx, `
-		SELECT p.org_id, COUNT(jr.id)::int
-		FROM job_runs jr
+		SELECT org_ref_of(p.org_id), COUNT(jr.id)::int
+		FROM runs jr
 		JOIN projects p ON p.id = jr.project_id
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE p.org_id = ANY($1)
-		  AND COALESCE(s.status, jr.status) = 'executing'
+		WHERE p.org_id IN (SELECT o.id FROM organizations o WHERE o.external_ref = ANY($1))
+		  AND jr.state = 'running'
 		GROUP BY p.org_id
 	`, orgIDs)
 	if err != nil {
@@ -855,11 +844,10 @@ func (q *Queries) ListOrgsWithExecutingRuns(ctx context.Context) ([]string, erro
 	defer span.End()
 
 	query := `
-		SELECT DISTINCT p.org_id
-		FROM job_runs jr
+		SELECT DISTINCT org_ref_of(p.org_id)
+		FROM runs jr
 		JOIN projects p ON p.id = jr.project_id
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		WHERE COALESCE(s.status, jr.status) = 'executing'
+		WHERE jr.state = 'running'
 		  AND p.org_id IS NOT NULL`
 
 	rows, err := q.db.Query(ctx, query)
@@ -879,46 +867,22 @@ func (q *Queries) ListOrgsWithExecutingRuns(ctx context.Context) ([]string, erro
 	return orgIDs, rows.Err()
 }
 
-// UpdateProjectDefaultRegion sets the default_region for a project's quota row.
-// It upserts the row if it does not exist.
-func (q *Queries) UpdateProjectDefaultRegion(ctx context.Context, projectID, defaultRegion string) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateProjectDefaultRegion")
-	defer span.End()
-
-	query := `
-		INSERT INTO project_quotas (project_id, default_region)
-		VALUES ($1, $2)
-		ON CONFLICT (project_id) DO UPDATE SET default_region = EXCLUDED.default_region
-		WHERE project_quotas.default_region IS DISTINCT FROM EXCLUDED.default_region`
-
-	_, err := q.db.Exec(ctx, query, projectID, defaultRegion)
-	if err != nil {
-		return fmt.Errorf("update project default region: %w", err)
-	}
-	return nil
-}
-
-func (q *Queries) UpdateProjectMaxKeyLifetimeDays(ctx context.Context, projectID string, days int) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateProjectMaxKeyLifetimeDays")
-	defer span.End()
-
-	query := `
-		INSERT INTO project_quotas (project_id, max_key_lifetime_days)
-		VALUES ($1, $2)
-		ON CONFLICT (project_id) DO UPDATE SET max_key_lifetime_days = EXCLUDED.max_key_lifetime_days
-		WHERE project_quotas.max_key_lifetime_days IS DISTINCT FROM EXCLUDED.max_key_lifetime_days`
-
-	_, err := q.db.Exec(ctx, query, projectID, days)
-	if err != nil {
-		return fmt.Errorf("update project max key lifetime days: %w", err)
-	}
-	return nil
-}
-
 type scanTarget interface {
 	Scan(dest ...any) error
 }
 
+func marshalRetryPolicy(policy *domain.RetryPolicy) ([]byte, error) {
+	if policy == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(policy)
+	if err != nil {
+		return nil, fmt.Errorf("marshal retry_policy: %w", err)
+	}
+	return encoded, nil
+}
+
+//nolint:maintidx // One variable and one destination per column of the row.
 func scanJob(scanner scanTarget) (*domain.Job, error) {
 	var job domain.Job
 	var description *string
@@ -944,7 +908,6 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 	var createdBy *string
 	var updatedBy *string
 	var maxConcurrencyPerKey *int
-	var rateLimitKeysJSON []byte
 	var defaultRunMetadataJSON []byte
 	var cronOverlapPolicy *string
 	var resultSchema []byte
@@ -962,6 +925,8 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 	var onFailurePayloadMapping []byte
 	var pausedAt *time.Time
 	var pauseReason *string
+	var retryPolicyJSON []byte
+	var runTimeoutSecs *int
 
 	err := scanner.Scan(
 		&job.ID,
@@ -999,7 +964,6 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 		&job.CreatedAt,
 		&job.UpdatedAt,
 		&maxConcurrencyPerKey,
-		&rateLimitKeysJSON,
 		&defaultRunMetadataJSON,
 		&job.RetryPriorityBoost,
 		&job.DLQAlertThreshold,
@@ -1024,10 +988,18 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 		&pauseReason,
 		&job.EndpointSigningSecret,
 		&job.CacheVersion,
+		&retryPolicyJSON,
+		&runTimeoutSecs,
 	)
 	if err != nil {
 		return nil, err
 	}
+	if len(retryPolicyJSON) > 0 {
+		if err := json.Unmarshal(retryPolicyJSON, &job.RetryPolicy); err != nil {
+			return nil, fmt.Errorf("unmarshal retry_policy: %w", err)
+		}
+	}
+	job.RunTimeoutSecs = lo.FromPtr(runTimeoutSecs)
 
 	return applyScannedJobNullables(&job, scannedJobNullables{
 		pausedAt: pausedAt, pauseReason: pauseReason,
@@ -1042,8 +1014,7 @@ func scanJob(scanner scanTarget) (*domain.Job, error) {
 		retryDelaysSecs: retryDelaysSecs, environmentID: environmentID,
 		versionID: versionID, versionPolicy: versionPolicy,
 		createdBy: createdBy, updatedBy: updatedBy,
-		maxConcurrencyPerKey: maxConcurrencyPerKey,
-		rateLimitKeysJSON:    rateLimitKeysJSON, defaultRunMetadataJSON: defaultRunMetadataJSON,
+		maxConcurrencyPerKey: maxConcurrencyPerKey, defaultRunMetadataJSON: defaultRunMetadataJSON,
 		cronOverlapPolicy: cronOverlapPolicy, resultSchema: resultSchema,
 		debounceWindowSecs: debounceWindowSecs, batchWindowSecs: batchWindowSecs,
 		batchMaxSize: batchMaxSize, executionMode: executionMode,
@@ -1083,7 +1054,6 @@ type scannedJobNullables struct {
 	createdBy                 *string
 	updatedBy                 *string
 	maxConcurrencyPerKey      *int
-	rateLimitKeysJSON         []byte
 	defaultRunMetadataJSON    []byte
 	cronOverlapPolicy         *string
 	resultSchema              []byte
@@ -1101,26 +1071,14 @@ type scannedJobNullables struct {
 	onFailurePayloadMapping   []byte
 }
 
-//nolint:gocyclo,cyclop,funlen // flat nullable-to-field assignments, not meaningfully splittable.
+//nolint:maintidx // One assignment per nullable column of the row.
 func applyScannedJobNullables(job *domain.Job, n scannedJobNullables) (*domain.Job, error) {
-	if n.pausedAt != nil {
-		job.PausedAt = n.pausedAt
-	}
-	if n.pauseReason != nil {
-		job.PauseReason = *n.pauseReason
-	}
-	if n.description != nil {
-		job.Description = *n.description
-	}
-	if n.groupID != nil {
-		job.GroupID = *n.groupID
-	}
-	if n.cron != nil {
-		job.Cron = *n.cron
-	}
-	if n.payloadSchema != nil {
-		job.PayloadSchema = json.RawMessage(n.payloadSchema)
-	}
+	job.PausedAt = n.pausedAt
+	job.PauseReason = lo.FromPtr(n.pauseReason)
+	job.Description = lo.FromPtr(n.description)
+	job.GroupID = lo.FromPtr(n.groupID)
+	job.Cron = lo.FromPtr(n.cron)
+	job.PayloadSchema = n.payloadSchema
 	if len(n.tagsJSON) > 0 {
 		tags, err := unmarshalTags(n.tagsJSON)
 		if err != nil {
@@ -1128,85 +1086,36 @@ func applyScannedJobNullables(job *domain.Job, n scannedJobNullables) (*domain.J
 		}
 		job.Tags = tags
 	}
-	if n.fallbackEndpointURL != nil {
-		job.FallbackEndpointURL = *n.fallbackEndpointURL
-	}
-	if n.webhookURL != nil {
-		job.WebhookURL = *n.webhookURL
-	}
-	if n.webhookSecret != nil {
-		job.WebhookSecret = *n.webhookSecret
-	}
-	if n.runTTLSecs != nil {
-		job.RunTTLSecs = *n.runTTLSecs
-	}
-	if n.maxConcurrency != nil {
-		job.MaxConcurrency = *n.maxConcurrency
-	}
-	if n.executionWindowCron != nil {
-		job.ExecutionWindowCron = *n.executionWindowCron
-	}
-	if n.timezone != nil {
-		job.Timezone = *n.timezone
-	}
-	if n.rateLimitMax != nil {
-		job.RateLimitMax = *n.rateLimitMax
-	}
-	if n.rateLimitWindowSecs != nil {
-		job.RateLimitWindowSecs = *n.rateLimitWindowSecs
-	}
-	if n.dedupWindowSecs != nil {
-		job.DedupWindowSecs = *n.dedupWindowSecs
-	}
-	if n.retryStrategy != nil {
-		job.RetryStrategy = *n.retryStrategy
-	}
+	job.FallbackEndpointURL = lo.FromPtr(n.fallbackEndpointURL)
+	job.WebhookURL = lo.FromPtr(n.webhookURL)
+	job.WebhookSecret = lo.FromPtr(n.webhookSecret)
+	job.RunTTLSecs = lo.FromPtr(n.runTTLSecs)
+	job.MaxConcurrency = lo.FromPtr(n.maxConcurrency)
+	job.ExecutionWindowCron = lo.FromPtr(n.executionWindowCron)
+	job.Timezone = lo.FromPtr(n.timezone)
+	job.RateLimitMax = lo.FromPtr(n.rateLimitMax)
+	job.RateLimitWindowSecs = lo.FromPtr(n.rateLimitWindowSecs)
+	job.DedupWindowSecs = lo.FromPtr(n.dedupWindowSecs)
+	job.RetryStrategy = lo.FromPtr(n.retryStrategy)
 	if len(n.retryDelaysSecs) > 0 {
 		job.RetryDelaysSecs = n.retryDelaysSecs
 	}
-	if n.environmentID != nil {
-		job.EnvironmentID = *n.environmentID
-	}
-	if n.versionID != nil {
-		job.VersionID = *n.versionID
-	}
-	if n.versionPolicy != nil {
-		job.VersionPolicy = domain.VersionPolicy(*n.versionPolicy)
-	}
-	if n.createdBy != nil {
-		job.CreatedBy = *n.createdBy
-	}
-	if n.updatedBy != nil {
-		job.UpdatedBy = *n.updatedBy
-	}
-	if n.maxConcurrencyPerKey != nil {
-		job.MaxConcurrencyPerKey = *n.maxConcurrencyPerKey
-	}
-	if hasNonEmptyJSONArray(n.rateLimitKeysJSON) {
-		if err := json.Unmarshal(n.rateLimitKeysJSON, &job.RateLimitKeys); err != nil {
-			return nil, fmt.Errorf("unmarshal rate_limit_keys: %w", err)
-		}
-	}
+	job.EnvironmentID = lo.FromPtr(n.environmentID)
+	job.VersionID = lo.FromPtr(n.versionID)
+	job.VersionPolicy = domain.VersionPolicy(lo.FromPtr(n.versionPolicy))
+	job.CreatedBy = lo.FromPtr(n.createdBy)
+	job.UpdatedBy = lo.FromPtr(n.updatedBy)
+	job.MaxConcurrencyPerKey = lo.FromPtr(n.maxConcurrencyPerKey)
 	if hasNonEmptyJSONObject(n.defaultRunMetadataJSON) {
 		if err := json.Unmarshal(n.defaultRunMetadataJSON, &job.DefaultRunMetadata); err != nil {
 			return nil, fmt.Errorf("unmarshal default_run_metadata: %w", err)
 		}
 	}
-	if n.cronOverlapPolicy != nil {
-		job.CronOverlapPolicy = domain.CronOverlapPolicy(*n.cronOverlapPolicy)
-	}
-	if n.resultSchema != nil {
-		job.ResultSchema = json.RawMessage(n.resultSchema)
-	}
-	if n.debounceWindowSecs != nil {
-		job.DebounceWindowSecs = *n.debounceWindowSecs
-	}
-	if n.batchWindowSecs != nil {
-		job.BatchWindowSecs = *n.batchWindowSecs
-	}
-	if n.batchMaxSize != nil {
-		job.BatchMaxSize = *n.batchMaxSize
-	}
+	job.CronOverlapPolicy = domain.CronOverlapPolicy(lo.FromPtr(n.cronOverlapPolicy))
+	job.ResultSchema = n.resultSchema
+	job.DebounceWindowSecs = lo.FromPtr(n.debounceWindowSecs)
+	job.BatchWindowSecs = lo.FromPtr(n.batchWindowSecs)
+	job.BatchMaxSize = lo.FromPtr(n.batchMaxSize)
 	if n.executionMode != nil && *n.executionMode != "" {
 		job.ExecutionMode = domain.ExecutionMode(*n.executionMode)
 	}
@@ -1219,34 +1128,14 @@ func applyScannedJobNullables(job *domain.Job, n scannedJobNullables) (*domain.J
 	if n.queueName != nil && *n.queueName != "" {
 		job.Queue = *n.queueName
 	}
-	if n.onCompleteTriggerWorkflow != nil {
-		job.OnCompleteTriggerWorkflow = *n.onCompleteTriggerWorkflow
-	}
-	if n.onCompleteTriggerJob != nil {
-		job.OnCompleteTriggerJob = *n.onCompleteTriggerJob
-	}
-	if n.onCompletePayloadMapping != nil {
-		job.OnCompletePayloadMapping = json.RawMessage(n.onCompletePayloadMapping)
-	}
-	if n.onFailureTriggerJob != nil {
-		job.OnFailureTriggerJob = *n.onFailureTriggerJob
-	}
-	if n.onFailureTriggerWorkflow != nil {
-		job.OnFailureTriggerWorkflow = *n.onFailureTriggerWorkflow
-	}
-	if n.onFailurePayloadMapping != nil {
-		job.OnFailurePayloadMapping = json.RawMessage(n.onFailurePayloadMapping)
-	}
+	job.OnCompleteTriggerWorkflow = lo.FromPtr(n.onCompleteTriggerWorkflow)
+	job.OnCompleteTriggerJob = lo.FromPtr(n.onCompleteTriggerJob)
+	job.OnCompletePayloadMapping = n.onCompletePayloadMapping
+	job.OnFailureTriggerJob = lo.FromPtr(n.onFailureTriggerJob)
+	job.OnFailureTriggerWorkflow = lo.FromPtr(n.onFailureTriggerWorkflow)
+	job.OnFailurePayloadMapping = n.onFailurePayloadMapping
 
 	return job, nil
-}
-
-func hasNonEmptyJSONArray(raw []byte) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	value := string(raw)
-	return value != "[]" && value != "null"
 }
 
 func hasNonEmptyJSONObject(raw []byte) bool {
@@ -1257,38 +1146,38 @@ func hasNonEmptyJSONObject(raw []byte) bool {
 	return value != "{}" && value != "null"
 }
 
-func (q *Queries) ListJobsByTag(ctx context.Context, projectID, tagKey, tagValue string, limit int, cursor *time.Time) ([]domain.Job, error) {
+// ListJobsByTag lists the jobs of the scope that carry the tag key, and the
+// value when one is given, newest first.
+func (q *Queries) ListJobsByTag(ctx context.Context, scope TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobsByTag")
 	defer span.End()
 
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list jobs by tag: %w", err)
+	}
+
 	base := `
 		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
-		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
+		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, run_window_cron, timezone,
 		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
 		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, execution_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size, dispatch_mode, preferred_regions, queue_name, on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+			       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
 		FROM jobs
-		WHERE project_id = $1`
+		WHERE project_id = $1
+		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
+		  AND ` + liveProject("$1")
 
-	args := []any{projectID, tagKey}
-	param := 3
+	args := sqlArgs{projectID, environmentID, tagKey}
 	if tagValue == "" {
-		base += ` AND tags ? $2`
+		base += ` AND tags ? $3`
 	} else {
-		base += ` AND tags ->> $2 = $3`
-		args = append(args, tagValue)
-		param++
+		base += ` AND tags ->> $3 = ` + args.add(tagValue)
 	}
 
-	if cursor != nil {
-		base += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	base += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	base += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	base += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, base, args...)
 	if err != nil {
@@ -1326,7 +1215,7 @@ func marshalTags(tags map[string]string) ([]byte, error) {
 
 func unmarshalTags(raw []byte) (map[string]string, error) {
 	if len(raw) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No tags is a nil map.
 	}
 
 	var tags map[string]string
@@ -1334,7 +1223,7 @@ func unmarshalTags(raw []byte) (map[string]string, error) {
 		return nil, fmt.Errorf("unmarshal job tags: %w", err)
 	}
 	if len(tags) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // No tags is a nil map.
 	}
 	return tags, nil
 }
@@ -1345,10 +1234,6 @@ func marshalJSONBOrDefault(v any, defaultVal string) []byte {
 	switch val := v.(type) {
 	case nil:
 		return []byte(defaultVal)
-	case []domain.RateLimitKey:
-		if len(val) == 0 {
-			return []byte(defaultVal)
-		}
 	case map[string]string:
 		if len(val) == 0 {
 			return []byte(defaultVal)
@@ -1361,9 +1246,15 @@ func marshalJSONBOrDefault(v any, defaultVal string) []byte {
 	return b
 }
 
-func (q *Queries) PauseJob(ctx context.Context, id, reason string) error {
+// PauseJob pauses a job of the scope.
+func (q *Queries) PauseJob(ctx context.Context, scope TenantScope, id, reason string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PauseJob")
 	defer span.End()
+
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("pause job: %w", err)
+	}
 
 	query := `
 		WITH updated AS (
@@ -1372,19 +1263,23 @@ func (q *Queries) PauseJob(ctx context.Context, id, reason string) error {
 			    paused_at = NOW(),
 			    pause_reason = $2,
 			    updated_at = NOW()
-			WHERE id = $1
+			WHERE id = $1 AND project_id = $3
+			  AND ($4::text = '' OR environment_id = NULLIF($4::text, '')::uuid)
+			  AND ` + liveProject("$3") + `
 			  AND (paused IS DISTINCT FROM TRUE OR pause_reason IS DISTINCT FROM $2)
 			RETURNING 1
 		),
 		existing AS (
 			SELECT 1
 			FROM jobs
-			WHERE id = $1
+			WHERE id = $1 AND project_id = $3
+			  AND ($4::text = '' OR environment_id = NULLIF($4::text, '')::uuid)
+			  AND ` + liveProject("$3") + `
 			  AND NOT EXISTS (SELECT 1 FROM updated)
 		)
 		SELECT EXISTS (SELECT 1 FROM updated UNION ALL SELECT 1 FROM existing)`
 	var found bool
-	err := q.db.QueryRow(ctx, query, id, reason).Scan(&found)
+	err = q.db.QueryRow(ctx, query, id, reason, projectID, environmentID).Scan(&found)
 	if err != nil {
 		return fmt.Errorf("pause job: %w", err)
 	}
@@ -1394,9 +1289,15 @@ func (q *Queries) PauseJob(ctx context.Context, id, reason string) error {
 	return nil
 }
 
-func (q *Queries) ResumeJob(ctx context.Context, id string) error {
+// ResumeJob resumes a job of the scope.
+func (q *Queries) ResumeJob(ctx context.Context, scope TenantScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResumeJob")
 	defer span.End()
+
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("resume job: %w", err)
+	}
 
 	query := `
 		WITH updated AS (
@@ -1405,19 +1306,23 @@ func (q *Queries) ResumeJob(ctx context.Context, id string) error {
 			    paused_at = NULL,
 			    pause_reason = NULL,
 			    updated_at = NOW()
-			WHERE id = $1
+			WHERE id = $1 AND project_id = $2
+			  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+			  AND ` + liveProject("$2") + `
 			  AND (paused IS DISTINCT FROM FALSE OR paused_at IS NOT NULL OR pause_reason IS NOT NULL)
 			RETURNING 1
 		),
 		existing AS (
 			SELECT 1
 			FROM jobs
-			WHERE id = $1
+			WHERE id = $1 AND project_id = $2
+			  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+			  AND ` + liveProject("$2") + `
 			  AND NOT EXISTS (SELECT 1 FROM updated)
 		)
 		SELECT EXISTS (SELECT 1 FROM updated UNION ALL SELECT 1 FROM existing)`
 	var found bool
-	err := q.db.QueryRow(ctx, query, id).Scan(&found)
+	err = q.db.QueryRow(ctx, query, id, projectID, environmentID).Scan(&found)
 	if err != nil {
 		return fmt.Errorf("resume job: %w", err)
 	}
@@ -1430,27 +1335,43 @@ func (q *Queries) ResumeJob(ctx context.Context, id string) error {
 // UpdateJobEndpoint persists a new endpoint URL, optional fallback URL, and
 // signing secret for a job. Callers are responsible for SSRF-validating the
 // URLs and generating a fresh signing secret before calling this method.
-func (q *Queries) UpdateJobEndpoint(ctx context.Context, jobID, projectID, endpointURL, fallbackURL, signingSecret string) error {
+func (q *Queries) UpdateJobEndpoint(ctx context.Context, scope TenantScope, jobID, endpointURL, fallbackURL, signingSecret string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJobEndpoint")
 	defer span.End()
 
-	// project_id is scoped explicitly (in addition to RLS) per the dual-layer
-	// tenant-isolation standard, so the row updated is the job the caller already
-	// fetched and authorized even if the RLS context is ever absent.
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update job endpoint: %w", err)
+	}
+
 	query := `
-		UPDATE jobs
-		SET endpoint_url            = $3,
-		    fallback_endpoint_url   = $4,
-		    endpoint_signing_secret = $5,
-		    updated_at              = NOW()
-		WHERE id = $1 AND project_id = $2`
+		WITH current_job AS (
+			SELECT * FROM jobs WHERE id = $1 AND project_id = $2
+			  AND ($6::text = '' OR environment_id = NULLIF($6::text, '')::uuid)
+			  AND ` + liveProject("$2") + `
+			FOR UPDATE
+		), superseded AS (
+			` + jobVersionRow("current_job", "uuidv7()") + `
+		), updated AS (
+			UPDATE jobs AS j
+			SET endpoint_url            = $3,
+			    fallback_endpoint_url   = $4,
+			    endpoint_signing_secret = $5,
+			    version                 = j.version + 1,
+			    version_id              = uuidv7(),
+			    updated_at              = NOW()
+			FROM current_job
+			WHERE j.id = current_job.id
+			RETURNING j.*
+		)
+		` + jobVersionRow("updated", "uuidv7()")
 
 	var fallback *string
 	if fallbackURL != "" {
 		fallback = &fallbackURL
 	}
 
-	tag, err := q.db.Exec(ctx, query, jobID, projectID, endpointURL, fallback, signingSecret)
+	tag, err := q.db.Exec(ctx, query, jobID, projectID, endpointURL, fallback, signingSecret, environmentID)
 	if err != nil {
 		return fmt.Errorf("update job endpoint: %w", err)
 	}

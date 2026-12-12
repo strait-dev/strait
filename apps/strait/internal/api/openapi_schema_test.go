@@ -4,29 +4,32 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-// TestOpenAPISchema_IncludesAuditAdminEndpoints is a drift guard asserting
+// TestOpenAPISchema_IncludesAuditAdminEndpoints_REST146 is a drift guard asserting
 // the audit admin endpoints added in the audit hardening work (DLQ inspection,
-// per-project export cap, per-project retention override) are registered with
+// per-project export cap, per-project audit retention) are registered with
 // Huma and therefore included in the runtime-generated OpenAPI spec served at
 // /reference/openapi.json.
 //
 // The spec is generated on server startup from Huma operation registrations
-// (see huma_registry.go). No committed OpenAPI file exists — Huma is the
+// (see huma_registry.go). No committed OpenAPI file exists: Huma is the
 // source of truth. If someone removes or renames these routes this test
 // must fail.
-func TestOpenAPISchema_IncludesAuditAdminEndpoints(t *testing.T) {
+func TestOpenAPISchema_IncludesAuditAdminEndpoints_REST146(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -74,7 +77,7 @@ func TestOpenAPISchema_DoesNotExposeRemovedLaunchSurfaces(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -120,7 +123,7 @@ func TestOpenAPISchema_DoesNotExposeRemovedLaunchSurfaces(t *testing.T) {
 		"compute_cost_microusd",
 		"compute_microusd",
 		"by_model",
-		strings.Join([]string{"BY", "OK"}, ""),
+		"BY" + "OK",
 		"OpenAI",
 		"Anthropic",
 		"LLM",
@@ -158,7 +161,7 @@ func TestOpenAPISchema_DoesNotExposeLaunchInactiveRegionSurface(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -177,12 +180,12 @@ func TestOpenAPISchema_DoesNotExposeLaunchInactiveRegionSurface(t *testing.T) {
 	}
 }
 
-func TestOpenAPISchema_TriggerJobIncludesTraceHeaders(t *testing.T) {
+func TestOpenAPISchema_TriggerJobIncludesTraceHeaders_REST143(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -226,7 +229,7 @@ func TestOpenAPISchema_PlanGatedOperationsDeclareForbidden(t *testing.T) {
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -258,6 +261,8 @@ func TestOpenAPISchema_PlanGatedOperationsDeclareForbidden(t *testing.T) {
 
 	for _, tt := range want {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			methods, ok := spec.Paths[tt.path]
 			require.True(t, ok)
 
@@ -273,7 +278,7 @@ func TestOpenAPISchema_PlanGatedOperationsDeclareForbidden(t *testing.T) {
 	}
 }
 
-// TestOpenAPISchema_ErrorEnvelope guards the error contract surfaced through
+// TestOpenAPISchema_ErrorEnvelope_REST142 guards the error contract surfaced through
 // /reference/openapi.json:
 //   - the canonical APIError schema is present with the full code enum
 //   - the canonical ErrorResponse envelope wraps APIError under "error"
@@ -282,12 +287,12 @@ func TestOpenAPISchema_PlanGatedOperationsDeclareForbidden(t *testing.T) {
 //
 // This is the regression guard that protects SDK codegen pipelines from
 // silently regenerating against the wrong shape.
-func TestOpenAPISchema_ErrorEnvelope(t *testing.T) {
+func TestOpenAPISchema_ErrorEnvelope_REST142(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/reference/openapi.json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil)
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.
 		StatusOK,
@@ -373,4 +378,175 @@ func TestOpenAPISchema_ErrorEnvelope(t *testing.T) {
 		}
 	}
 	require.True(t, found)
+}
+
+// The dashboard types its queue counts from the generated document, so the
+// stats response has to name them there.
+func TestOpenAPISchema_NamesTheQueueStats(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					} `json:"schema"`
+				} `json:"content"`
+			} `json:"responses"`
+		} `json:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]any `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &spec))
+
+	t.Run("REST-148 the stats response is a named schema", func(t *testing.T) {
+		t.Parallel()
+
+		ref := spec.Paths["/v1/stats"]["get"].Responses["200"].Content["application/json"].Schema.Ref
+		require.NotEmpty(t, ref, "the stats response has no schema")
+		schema := spec.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]
+		properties := make([]string, 0, len(schema.Properties))
+		for name := range schema.Properties {
+			if name != "$schema" {
+				properties = append(properties, name)
+			}
+		}
+		assert.ElementsMatch(t, []string{"queued", "running", "scheduled"}, properties)
+	})
+}
+
+// TestOpenAPISchema_NamesTheValuesTheDashboardReads holds the enums in the document
+// to the Go constants, so the types the dashboard generates from the document list
+// every state and every reason, and a new constant fails here until the tag follows.
+func TestOpenAPISchema_NamesTheValuesTheDashboardReads(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					} `json:"schema"`
+				} `json:"content"`
+			} `json:"responses"`
+		} `json:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]struct {
+					Enum []string `json:"enum"`
+				} `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &spec))
+
+	enumOf := func(schema, property string) []string {
+		return spec.Components.Schemas[schema].Properties[property].Enum
+	}
+
+	t.Run("REST-148 a run's state is an enum of the eleven states", func(t *testing.T) {
+		t.Parallel()
+
+		assert.ElementsMatch(t, enumNames(domain.RunStates()...), enumOf("JobRun", "status"))
+	})
+
+	t.Run("REST-148 a run's failure reason is an enum of the reasons", func(t *testing.T) {
+		t.Parallel()
+
+		assert.ElementsMatch(t, enumNames(domain.FailureReasons()...), enumOf("JobRun", "failure_reason"))
+	})
+
+	t.Run("REST-148 a workflow run's status is an enum", func(t *testing.T) {
+		t.Parallel()
+
+		assert.ElementsMatch(t, enumNames(
+			domain.WfStatusPending, domain.WfStatusRunning, domain.WfStatusPaused, domain.WfStatusCompleted,
+			domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled, domain.WfStatusCompensating,
+			domain.WfStatusCompensated, domain.WfStatusCompensationFailed,
+		), enumOf("WorkflowRun", "status"))
+	})
+
+	t.Run("REST-148 a workflow step's type is an enum", func(t *testing.T) {
+		t.Parallel()
+
+		assert.ElementsMatch(t, enumNames(
+			domain.WorkflowStepTypeJob, domain.WorkflowStepTypeApproval, domain.WorkflowStepTypeSubWorkflow,
+			domain.WorkflowStepTypeWaitForEvent, domain.WorkflowStepTypeSleep,
+		), enumOf("WorkflowStep", "step_type"))
+	})
+
+	t.Run("REST-148 a version policy is an enum", func(t *testing.T) {
+		t.Parallel()
+
+		want := enumNames(domain.VersionPolicyPin, domain.VersionPolicyLatest, domain.VersionPolicyMinor)
+		assert.ElementsMatch(t, want, enumOf("Job", "version_policy"))
+		assert.ElementsMatch(t, want, enumOf("WorkflowResponse", "version_policy"))
+	})
+
+	t.Run("REST-148 the performance analytics response is a named schema", func(t *testing.T) {
+		t.Parallel()
+
+		ref := spec.Paths["/v1/analytics/performance"]["get"].Responses["200"].Content["application/json"].Schema.Ref
+		require.NotEmpty(t, ref, "the performance analytics response has no schema")
+		schema := spec.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]
+		for _, property := range []string{"slowest_jobs", "throughput", "health_summary"} {
+			_, ok := schema.Properties[property]
+			assert.True(t, ok, "missing %s", property)
+		}
+	})
+}
+
+// enumNames is the wire names of a list of string constants of one type.
+func enumNames[T ~string](values ...T) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		out = append(out, string(v))
+	}
+	return out
+}
+
+func TestOpenAPISchema_PathsThatTakeAnIDDeclareBadRequest(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/reference/openapi.json", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]any `json:"responses"`
+		} `json:"paths"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &spec))
+
+	t.Run("REST-465 every route whose path holds a UUID declares the 400 of a malformed one", func(t *testing.T) {
+		t.Parallel()
+		checked := 0
+		for path, operations := range spec.Paths {
+			if strings.HasPrefix(path, "/sdk/") || !slices.ContainsFunc(pathParam.FindAllStringSubmatch(path, -1), func(param []string) bool {
+				return !isTextPathParam(path, param[1])
+			}) {
+				continue
+			}
+			for method, operation := range operations {
+				checked++
+				assert.Contains(t, operation.Responses, "400", "%s %s", method, path)
+			}
+		}
+		assert.Positive(t, checked)
+	})
 }

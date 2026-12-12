@@ -8,6 +8,8 @@ import (
 )
 
 func TestEvaluateQueueBloatGate_PassesBloatFirstCandidate(t *testing.T) {
+	t.Parallel()
+
 	baseline := QueueBenchmarkReport{
 		Engine: "previous",
 		Counters: QueueBenchmarkCounters{
@@ -57,6 +59,8 @@ func TestEvaluateQueueBloatGate_PassesBloatFirstCandidate(t *testing.T) {
 }
 
 func TestEvaluateQueueBloatGate_FailsWALAndBloatRegression(t *testing.T) {
+	t.Parallel()
+
 	baseline := QueueBenchmarkReport{
 		Engine:         "previous",
 		Counters:       QueueBenchmarkCounters{Completed: 1000, WALBytes: 10_000},
@@ -87,6 +91,8 @@ func TestEvaluateQueueBloatGate_FailsWALAndBloatRegression(t *testing.T) {
 }
 
 func TestEvaluateQueueBloatGate_FailsLowHOTRatio(t *testing.T) {
+	t.Parallel()
+
 	baseline := QueueBenchmarkReport{
 		Engine:         "legacy",
 		Counters:       QueueBenchmarkCounters{Completed: 1000, WALBytes: 10_000},
@@ -128,6 +134,8 @@ func TestEvaluateQueueBloatGate_FailsLowHOTRatio(t *testing.T) {
 }
 
 func TestEvaluateQueueBloatGate_FailsMissingRequiredRelation(t *testing.T) {
+	t.Parallel()
+
 	baseline := QueueBenchmarkReport{
 		Engine:         "legacy",
 		Counters:       QueueBenchmarkCounters{Completed: 1000, WALBytes: 10_000},
@@ -166,6 +174,8 @@ func TestEvaluateQueueBloatGate_FailsMissingRequiredRelation(t *testing.T) {
 }
 
 func TestEvaluateQueueBloatGate_FailsLogicalSlotWALRegression(t *testing.T) {
+	t.Parallel()
+
 	baseline := QueueBenchmarkReport{
 		Engine: "legacy",
 		Counters: QueueBenchmarkCounters{

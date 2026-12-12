@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -67,7 +68,7 @@ func BenchmarkHandleTriggerJob(b *testing.B) {
 		Store:  ms,
 		Queue:  mq,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 	body := `{"payload":{"key":"value"}}`
 	var reqCount atomic.Uint64
 
@@ -76,7 +77,7 @@ func BenchmarkHandleTriggerJob(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			r.RemoteAddr = uniqueRemoteAddr(&reqCount)
@@ -105,7 +106,7 @@ func BenchmarkHandleTriggerJob_EmptyPayload(b *testing.B) {
 		Store:  ms,
 		Queue:  mq,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 	body := `{}`
 	var reqCount atomic.Uint64
 
@@ -114,7 +115,7 @@ func BenchmarkHandleTriggerJob_EmptyPayload(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/job-123/trigger", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			r.RemoteAddr = uniqueRemoteAddr(&reqCount)
@@ -143,7 +144,7 @@ func BenchmarkHandleBulkTrigger(b *testing.B) {
 		Store:  ms,
 		Queue:  mq,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 	body := `{"items":[{},{},{},{},{},{},{},{},{},{}]}`
 
 	b.ReportAllocs()
@@ -151,7 +152,7 @@ func BenchmarkHandleBulkTrigger(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/job-123/trigger/bulk", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			srv.ServeHTTP(w, r)
@@ -181,7 +182,7 @@ func BenchmarkHandleBulkTrigger_500Items(b *testing.B) {
 		Store:  ms,
 		Queue:  mq,
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	// Build a 500-item JSON body.
 	var sb strings.Builder
@@ -200,7 +201,7 @@ func BenchmarkHandleBulkTrigger_500Items(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/jobs/job-123/trigger/bulk", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/job-123/trigger/bulk", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			srv.ServeHTTP(w, r)
@@ -214,12 +215,12 @@ func BenchmarkHandleBulkTrigger_500Items(b *testing.B) {
 func BenchmarkHandleBulkCancel(b *testing.B) {
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.StatusExecuting}, nil
+			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, nil
 		},
 	}
@@ -228,7 +229,7 @@ func BenchmarkHandleBulkCancel(b *testing.B) {
 		Store:  ms,
 		Queue:  &mockQueue{},
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 	body := `{"run_ids":["run-1","run-2","run-3","run-4","run-5","run-6","run-7","run-8","run-9","run-10"]}`
 
 	b.ReportAllocs()
@@ -236,7 +237,7 @@ func BenchmarkHandleBulkCancel(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "/v1/runs/bulk-cancel", strings.NewReader(body))
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/runs/bulk-cancel", strings.NewReader(body))
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("Content-Type", "application/json")
 			srv.ServeHTTP(w, r)
@@ -250,7 +251,7 @@ func BenchmarkHandleBulkCancel(b *testing.B) {
 func BenchmarkHandleStats(b *testing.B) {
 	ms := &APIStoreMock{
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 10, Executing: 4, Delayed: 2}, nil
+			return &store.QueueStats{Queued: 10, Running: 4, Scheduled: 2}, nil
 		},
 	}
 	srv := NewServer(ServerDeps{
@@ -258,14 +259,14 @@ func BenchmarkHandleStats(b *testing.B) {
 		Store:  ms,
 		Queue:  &mockQueue{},
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/v1/stats", nil)
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			srv.ServeHTTP(w, r)
 			if w.Code != http.StatusOK {
@@ -288,7 +289,7 @@ func BenchmarkHandleListJobs(b *testing.B) {
 	}
 
 	ms := &APIStoreMock{
-		ListJobsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsFunc: func(_ context.Context, _ store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return jobs, nil
 		},
 	}
@@ -297,14 +298,14 @@ func BenchmarkHandleListJobs(b *testing.B) {
 		Store:  ms,
 		Queue:  &mockQueue{},
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/v1/jobs/", nil)
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/v1/jobs/", nil)
 			r.Header.Set("X-Internal-Secret", "test-secret-value")
 			r.Header.Set("X-Project-Id", "proj-1")
 			srv.ServeHTTP(w, r)
@@ -321,13 +322,13 @@ func BenchmarkAPIKeyAuth(b *testing.B) {
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, gotHash string) (*domain.APIKey, error) {
 			if gotHash != keyHash {
-				return nil, fmt.Errorf("unexpected hash")
+				return nil, errors.New("unexpected hash")
 			}
-			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 1, Executing: 1, Delayed: 1}, nil
+			return &store.QueueStats{Queued: 1, Running: 1, Scheduled: 1}, nil
 		},
 	}
 	srv := NewServer(ServerDeps{
@@ -335,7 +336,7 @@ func BenchmarkAPIKeyAuth(b *testing.B) {
 		Store:  ms,
 		Queue:  &mockQueue{},
 	})
-	b.Cleanup(srv.Close)
+	closeOnCleanup(b, srv)
 	auth := "Bearer " + rawKey
 
 	b.ReportAllocs()
@@ -343,7 +344,7 @@ func BenchmarkAPIKeyAuth(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+			r := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/v1/stats", nil)
 			r.Header.Set("Authorization", auth)
 			srv.ServeHTTP(w, r)
 			if w.Code != http.StatusOK {
@@ -354,6 +355,8 @@ func BenchmarkAPIKeyAuth(b *testing.B) {
 }
 
 func TestConcurrentTrigger(t *testing.T) {
+	t.Parallel()
+
 	var enqueueCount atomic.Int64
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -399,6 +402,8 @@ func TestConcurrentTrigger(t *testing.T) {
 }
 
 func TestConcurrentBulkTrigger(t *testing.T) {
+	t.Parallel()
+
 	var enqueueCount atomic.Int64
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -447,6 +452,8 @@ func TestConcurrentBulkTrigger(t *testing.T) {
 }
 
 func TestConcurrentBulkCancel(t *testing.T) {
+	t.Parallel()
+
 	const goroutines = 20
 	const runsPerRequest = 5
 	totalRuns := goroutines * runsPerRequest
@@ -454,7 +461,7 @@ func TestConcurrentBulkCancel(t *testing.T) {
 	runs := make(map[string]*domain.JobRun, totalRuns)
 	for i := range totalRuns {
 		id := fmt.Sprintf("run-%d", i)
-		runs[id] = &domain.JobRun{ID: id, Status: domain.StatusExecuting}
+		runs[id] = &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateRunning}
 	}
 
 	var mu sync.Mutex
@@ -471,7 +478,7 @@ func TestConcurrentBulkCancel(t *testing.T) {
 			}
 			return result, nil
 		},
-		BulkCancelRunsFunc: func(_ context.Context, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
+		BulkCancelRunsScopedFunc: func(_ context.Context, _ store.TenantScope, ids []string, _ time.Time, _ string) ([]store.BulkCancelResult, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			results := make([]store.BulkCancelResult, 0, len(ids))
@@ -481,7 +488,7 @@ func TestConcurrentBulkCancel(t *testing.T) {
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsFunc: func(_ context.Context, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
 			return 0, nil
 		},
 	}
@@ -525,15 +532,17 @@ func TestConcurrentBulkCancel(t *testing.T) {
 }
 
 func TestConcurrentMixedOperations(t *testing.T) {
+	t.Parallel()
+
 	const goroutines = 100
 	const bulkCancelOps = goroutines / 4
 	const runsPerBulkCancel = 5
 	var reqCount atomic.Uint64
 
 	var enqueueCount atomic.Int64
-	runs := make(map[string]domain.RunStatus, bulkCancelOps*runsPerBulkCancel)
+	runs := make(map[string]domain.RunStateName, bulkCancelOps*runsPerBulkCancel)
 	for i := range bulkCancelOps * runsPerBulkCancel {
-		runs[fmt.Sprintf("mix-run-%d", i)] = domain.StatusExecuting
+		runs[fmt.Sprintf("mix-run-%d", i)] = domain.RunStateRunning
 	}
 
 	var mu sync.Mutex
@@ -549,11 +558,11 @@ func TestConcurrentMixedOperations(t *testing.T) {
 			defer mu.Unlock()
 			st, ok := runs[id]
 			if !ok {
-				return nil, fmt.Errorf("run not found")
+				return nil, errors.New("run not found")
 			}
 			return &domain.JobRun{ID: id, Status: st}, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, _, to domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, id string, _, to domain.RunStateName, _ map[string]any) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if _, ok := runs[id]; ok {
@@ -561,18 +570,18 @@ func TestConcurrentMixedOperations(t *testing.T) {
 			}
 			return nil
 		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, nil
 		},
-		ListRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.RunStatus, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *string, limit int, _ *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, projectID string, _ *domain.RunStateName, _, _, _, _ *string, _ json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, limit int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			out := make([]domain.JobRun, 0, limit)
 			for i := range limit {
-				out = append(out, domain.JobRun{ID: fmt.Sprintf("list-%d", i), ProjectID: projectID, Status: domain.StatusQueued})
+				out = append(out, domain.JobRun{ID: fmt.Sprintf("list-%d", i), ProjectID: projectID, Status: domain.RunStateQueued})
 			}
 			return out, nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 5, Executing: 2, Delayed: 1}, nil
+			return &store.QueueStats{Queued: 5, Running: 2, Scheduled: 1}, nil
 		},
 	}
 	mq := &mockQueue{
@@ -642,6 +651,8 @@ func TestConcurrentMixedOperations(t *testing.T) {
 }
 
 func TestBurstTraffic(t *testing.T) {
+	t.Parallel()
+
 	var enqueueCount atomic.Int64
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -675,6 +686,8 @@ func TestBurstTraffic(t *testing.T) {
 }
 
 func TestSustainedLoad(t *testing.T) {
+	t.Parallel()
+
 	var enqueueCount atomic.Int64
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -727,6 +740,8 @@ func TestSustainedLoad(t *testing.T) {
 }
 
 func TestAPIKeyAuthConcurrent(t *testing.T) {
+	t.Parallel()
+
 	rawKey := "strait_" + strings.Repeat("ab", 32)
 	wantHash := hashAPIKey(rawKey)
 	var touchCount atomic.Int64
@@ -734,16 +749,16 @@ func TestAPIKeyAuthConcurrent(t *testing.T) {
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, keyHash string) (*domain.APIKey, error) {
 			if keyHash != wantHash {
-				return nil, fmt.Errorf("unexpected hash")
+				return nil, errors.New("unexpected hash")
 			}
-			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			touchCount.Add(1)
 			return nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 1, Executing: 1, Delayed: 1}, nil
+			return &store.QueueStats{Queued: 1, Running: 1, Scheduled: 1}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -756,7 +771,7 @@ func TestAPIKeyAuthConcurrent(t *testing.T) {
 		idx := i
 		wg.Go(func() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 			r.Header.Set("Authorization", "Bearer "+rawKey)
 			srv.ServeHTTP(w, r)
 			if w.Code != http.StatusOK {

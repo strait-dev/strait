@@ -2,13 +2,12 @@ package api
 
 import (
 	"context"
-	"log/slog"
 
 	"github.com/danielgtaylor/huma/v2"
 )
 
 // Admin-only endpoint for rotating the per-project audit HMAC signing key.
-// Access is restricted to internal-secret callers (requireAdmin) — the same
+// Access is restricted to internal-secret callers (requireAdmin), the same
 // pattern used by the DLQ and retention admin surfaces. Tenant isolation is
 // structural: the project_id used for rotation is taken from the
 // authenticated request context, so an admin key scoped to project A cannot
@@ -17,7 +16,7 @@ import (
 // The store's RotateAuditSigningKey performs the full rotation atomically:
 // advisory-lock → derive new epoch key → store encrypted → emit
 // is_anchor=TRUE audit.key_rotated event under the new key. The handler
-// therefore emits no additional audit event — doing so would either
+// therefore emits no additional audit event; doing so would either
 // duplicate the anchor or log under the old key.
 
 // RotateAuditSigningKeyInput carries the path-bound project id. The
@@ -55,10 +54,9 @@ func (s *Server) handleRotateAuditSigningKey(ctx context.Context, input *RotateA
 	}
 
 	actorID := actorFromContext(ctx)
-	newEpoch, err := s.store.RotateAuditSigningKey(ctx, projectID, actorID)
+	newEpoch, err := s.auditStore().RotateAuditSigningKey(ctx, projectID, actorID)
 	if err != nil {
-		slog.Error("failed to rotate audit signing key", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to rotate audit signing key")
+		return nil, internalError("failed to rotate audit signing key", err)
 	}
 
 	return &RotateAuditSigningKeyOutput{Body: RotateAuditSigningKeyResponse{

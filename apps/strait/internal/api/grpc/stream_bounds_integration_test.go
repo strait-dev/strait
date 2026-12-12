@@ -15,13 +15,14 @@ import (
 	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
-// TestIntegration_HandleTaskResult_OversizedRunIDRejected ensures a malicious
+// TestIntegration_HandleTaskResult_OversizedRunIDRejected_WRK083 ensures a malicious
 // worker cannot use an oversized RunId to amplify pubsub channel names or
 // blow up DB-key allocations: the result must be silently dropped before any
 // store call.
-func TestIntegration_HandleTaskResult_OversizedRunIDRejected(t *testing.T) {
+func TestIntegration_HandleTaskResult_OversizedRunIDRejected_WRK083(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -49,11 +50,10 @@ func TestIntegration_HandleTaskResult_OversizedRunIDRejected(t *testing.T) {
 
 		got.Status,
 	)
-
 }
 
 // TestIntegration_HandleTaskResult_OversizedErrorTruncated ensures a worker
-// cannot bloat DB rows with an unbounded error message — the message is
+// cannot bloat DB rows with an unbounded error message: the message is
 // truncated to maxErrorMsgBytes before the run is updated.
 func TestIntegration_HandleTaskResult_OversizedErrorTruncated(t *testing.T) {
 	ctx := context.Background()
@@ -77,27 +77,26 @@ func TestIntegration_HandleTaskResult_OversizedErrorTruncated(t *testing.T) {
 	require.NoError(t,
 
 		err)
-	require.NotEqual(
+	require.NotEmpty(
 		t,
-		"", got.
+		got.
 			Error)
 	require.LessOrEqual(t, len(
 		got.Error),
 		maxErrorMsgBytes,
 	)
-
 }
 
-// TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry
+// TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry_WRK032
 // verifies registration-size checks run before the stream mutates in-memory
 // worker state. These fields are SDK-controlled and otherwise persist in the
 // registry, audit payloads, and DB sync path.
-func TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry(t *testing.T) {
+func TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry_WRK032(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	const projectID = "proj-registration-bounds"
+	projectID := testutil.ID("proj-registration-bounds")
 
 	cases := []struct {
 		name   string
@@ -130,7 +129,7 @@ func TestIntegration_StreamTasks_InvalidRegistrationBoundsRejectedBeforeRegistry
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			workerID := fmt.Sprintf("worker-registration-bounds-%d", i)
-			apiKeyID := fmt.Sprintf("key-registration-bounds-%d", i)
+			apiKeyID := testutil.ID(fmt.Sprintf("key-registration-bounds-%d", i))
 			rawKey := fmt.Sprintf("strait_registrationBoundsKey%d", i)
 			seedGRPCAPIKey(t, ctx, q, projectID, apiKeyID, rawKey)
 

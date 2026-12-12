@@ -4,27 +4,28 @@ package crash
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"sync"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
 	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
 // WorkerScope is the API key scope a connected worker needs.
 const WorkerScope = "workers:connect"
 
 // GatewayProcesses returns n processes in all mode with the gRPC worker
-// plane on, and the gRPC address of each. Today a worker-mode run is
-// dispatched only by the executor in the process whose gRPC server holds the
-// worker's stream, so the gateway is an all process.
+// plane on, and the gRPC address of each. A worker-mode run is dispatched only
+// by the executor in the process whose gRPC server holds the worker's stream,
+// so the gateway is an all process.
 func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
 	specs := make([]ProcessSpec, 0, n)
 	addrs := make([]string, 0, n)
@@ -37,10 +38,10 @@ func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
 			Name: fmt.Sprintf("gateway-%d", i+1),
 			Mode: ModeAll,
 			Env: map[string]string{
-				"GRPC_ENABLED":         "true",
+				"GRPC_ENABLED":         trueValue,
 				"GRPC_BIND_ADDR":       "127.0.0.1",
 				"GRPC_PORT":            strconv.Itoa(port),
-				"GRPC_ALLOW_PLAINTEXT": "true",
+				"GRPC_ALLOW_PLAINTEXT": trueValue,
 			},
 		})
 		addrs = append(addrs, fmt.Sprintf("127.0.0.1:%d", port))
@@ -49,25 +50,39 @@ func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
 }
 
 // CreateAPIKey creates an API key in the stack's project and returns the raw
-// key.
+// key. A stack that just started can answer 429 while the API's database
+// admission control warms up, so it retries a throttled or unreachable
+// request for up to a minute; any other answer ends it.
 func (s *Stack) CreateAPIKey(ctx context.Context, name string, scopes []string) (string, error) {
-	var out struct {
-		Key string `json:"key"`
-	}
-	status, err := s.post(ctx, "/v1/api-keys", "", map[string]any{
-		"project_id": s.projectID,
-		"name":       name,
-		"scopes":     scopes,
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	body := map[string]any{
+		bodyProjectID: s.projectID,
+		bodyName:      name,
+		"scopes":      scopes,
 		// A key needs a lifetime unless the project sets a maximum.
 		"expires_in_days": 1,
-	}, &out)
-	if err != nil {
-		return "", fmt.Errorf("create api key %s: %w", name, err)
 	}
-	if status != http.StatusCreated && status != http.StatusOK || out.Key == "" {
-		return "", fmt.Errorf("create api key %s: status %d", name, status)
+	backoff := 100 * time.Millisecond
+	for {
+		var out struct {
+			Key string `json:"key"`
+		}
+		status, err := s.post(ctx, "/v1/api-keys", "", body, &out)
+		if err == nil && (status == http.StatusCreated || status == http.StatusOK) && out.Key != "" {
+			return out.Key, nil
+		}
+		if status != 0 && status != http.StatusTooManyRequests && status != http.StatusServiceUnavailable {
+			if err == nil {
+				err = errors.New("the response has no key")
+			}
+			return "", fmt.Errorf("create api key %s: status %d: %w", name, status, err)
+		}
+		if serr := sleepCtx(ctx, backoff); serr != nil {
+			return "", fmt.Errorf("create api key %s: %w (last status %d, last error: %w)", name, serr, status, errors.Join(err))
+		}
+		backoff = min(backoff*2, time.Second)
 	}
-	return out.Key, nil
 }
 
 // WorkerClientConfig describes a fake connected worker.
@@ -89,7 +104,9 @@ type WorkerClientConfig struct {
 type Task struct {
 	RunID        string
 	AssignmentID string
-	Attempt      int32
+	// IdempotencyKey is the dedupe key the assignment carried.
+	IdempotencyKey string
+	Attempt        int32
 	// Gateway is the address of the stream the task arrived on.
 	Gateway string
 	At      time.Time
@@ -110,15 +127,18 @@ type WorkerClient struct {
 	cancel context.CancelFunc
 	loop   conc.WaitGroup
 
+	// gate holds the tasks the worker receives; the call recorders hold calls
+	// the same way.
+	gate hold
+
 	mu       sync.Mutex
 	tasks    []Task
-	held     bool
-	release  chan struct{}
 	streams  int
 	gateway  string
 	dropNext bool
 	drop     context.CancelFunc
-	notify   chan struct{}
+	// progress wakes the waiters on every change to tasks or streams.
+	progress signal
 }
 
 // StartWorkerClient connects a fake worker and keeps it connected until Kill
@@ -128,32 +148,18 @@ func StartWorkerClient(ctx context.Context, cfg WorkerClientConfig) *WorkerClien
 		cfg.Slots = 1
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	w := &WorkerClient{cfg: cfg, cancel: cancel, release: make(chan struct{}), notify: make(chan struct{})}
+	w := &WorkerClient{cfg: cfg, cancel: cancel}
 	w.loop.Go(func() { w.run(ctx) })
 	return w
 }
 
 // Hold makes the worker keep every task it receives from now on open,
 // without a result, until Release.
-func (w *WorkerClient) Hold() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if !w.held {
-		w.held = true
-		w.release = make(chan struct{})
-	}
-}
+func (w *WorkerClient) Hold() { w.gate.Hold() }
 
 // Release answers every held task on the stream it arrived on, if that
 // stream is still open, and stops holding new ones.
-func (w *WorkerClient) Release() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.held {
-		w.held = false
-		close(w.release)
-	}
-}
+func (w *WorkerClient) Release() { w.gate.Release() }
 
 // DropAfterNextResult makes the worker close its connection right after it
 // sends its next result, before the server can acknowledge it.
@@ -193,7 +199,7 @@ func (w *WorkerClient) Tasks() []Task {
 	return out
 }
 
-// Streams counts the streams the worker opened, reconnects included.
+// Streams counts the streams the server acknowledged, reconnects included.
 func (w *WorkerClient) Streams() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -212,7 +218,7 @@ func (w *WorkerClient) WaitTasks(ctx context.Context, n int) ([]Task, error) {
 	return w.waitFor(ctx, fmt.Sprintf("%d tasks", n), func() bool { return len(w.tasks) >= n })
 }
 
-// WaitStreams waits until the worker opened at least n streams.
+// WaitStreams waits until the server acknowledged at least n streams.
 func (w *WorkerClient) WaitStreams(ctx context.Context, n int) error {
 	_, err := w.waitFor(ctx, fmt.Sprintf("%d streams", n), func() bool { return w.streams >= n })
 	return err
@@ -222,7 +228,7 @@ func (w *WorkerClient) waitFor(ctx context.Context, what string, done func() boo
 	for {
 		w.mu.Lock()
 		ok := done()
-		notify := w.notify
+		progress := w.progress.wait()
 		w.mu.Unlock()
 		if ok {
 			return w.Tasks(), nil
@@ -230,15 +236,9 @@ func (w *WorkerClient) waitFor(ctx context.Context, what string, done func() boo
 		select {
 		case <-ctx.Done():
 			return w.Tasks(), fmt.Errorf("worker %s: waiting for %s: %w", w.cfg.WorkerID, what, ctx.Err())
-		case <-notify:
+		case <-progress:
 		}
 	}
-}
-
-// changed wakes every waiter. The caller holds w.mu.
-func (w *WorkerClient) changed() {
-	close(w.notify)
-	w.notify = make(chan struct{})
 }
 
 func (w *WorkerClient) run(ctx context.Context) {
@@ -248,16 +248,15 @@ func (w *WorkerClient) run(ctx context.Context) {
 		if w.cfg.NoReconnect {
 			return
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(200 * time.Millisecond):
-		}
+		_ = sleepCtx(ctx, reconnectPause)
 	}
 }
 
 // session runs one stream until it fails or the worker is killed. Stream
 // sends happen only in this goroutine; task goroutines hand results back
 // through results.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (w *WorkerClient) session(ctx context.Context, addr string) {
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -302,10 +301,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 	for _, i := range reported {
 		w.tasks[i].Abandoned = true
 	}
-	w.streams++
-	w.gateway = addr
 	w.drop = drop
-	w.changed()
 	w.mu.Unlock()
 
 	var tasks conc.WaitGroup
@@ -319,6 +315,15 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			if err != nil {
 				drop()
 				return
+			}
+			// The server acknowledges after the stream replaced any older one,
+			// so only then is the stream open for the tests that order two.
+			if msg.GetAck() != nil {
+				w.mu.Lock()
+				w.streams++
+				w.gateway = addr
+				w.progress.broadcast()
+				w.mu.Unlock()
 			}
 			if a := msg.GetTaskAssignment(); a != nil {
 				select {
@@ -347,17 +352,16 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			running++
 			w.mu.Lock()
 			idx := len(w.tasks)
-			w.tasks = append(w.tasks, Task{RunID: a.GetRunId(), AssignmentID: a.GetAssignmentId(), Attempt: a.GetAttempt(), Gateway: addr, At: time.Now()})
-			held, release := w.held, w.release
-			w.changed()
+			w.tasks = append(w.tasks, Task{
+				RunID: a.GetRunId(), AssignmentID: a.GetAssignmentId(), IdempotencyKey: a.GetIdempotencyKey(),
+				Attempt: a.GetAttempt(), Gateway: addr, At: time.Now(),
+			})
+			w.progress.broadcast()
 			w.mu.Unlock()
+			attempt := int(a.GetAttempt())
 			tasks.Go(func() {
-				if held {
-					select {
-					case <-sctx.Done():
-						return
-					case <-release:
-					}
+				if !w.gate.wait(sctx, attempt) {
+					return
 				}
 				select {
 				case results <- idx:
@@ -379,7 +383,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			w.tasks[idx].Answered = true
 			dropNow := w.dropNext
 			w.dropNext = false
-			w.changed()
+			w.progress.broadcast()
 			w.mu.Unlock()
 			if dropNow {
 				// Close the connection without waiting for anything the

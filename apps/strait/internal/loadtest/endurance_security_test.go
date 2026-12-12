@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +15,8 @@ import (
 )
 
 func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
+	t.Parallel()
+
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	var wg conc.WaitGroup
@@ -47,9 +48,9 @@ func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
+	// The second trigger joins wg once the first frees its slot, so wg is
+	// waited on only after that join.
 	close(release)
-	wg.Wait()
-
 	select {
 	case <-secondReturned:
 	case <-time.After(time.Second):
@@ -59,6 +60,8 @@ func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 }
 
 func TestSleepWithContextReturnsOnCancellation(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -84,7 +87,6 @@ func TestRecordLongRunOutcomeCountsOnlyCompletedTerminalStatus(t *testing.T) {
 	require.EqualValues(t, 2,
 
 		failed.Load())
-
 }
 
 func TestRecordLongRunOutcomeDoesNotCountAcceptedSubmissionAsCompleted(t *testing.T) {
@@ -99,7 +101,6 @@ func TestRecordLongRunOutcomeDoesNotCountAcceptedSubmissionAsCompleted(t *testin
 	require.EqualValues(t, 1,
 
 		failed.Load())
-
 }
 
 func TestEnduranceLongRunsUseTriggerAndWait(t *testing.T) {
@@ -111,12 +112,6 @@ func TestEnduranceLongRunsUseTriggerAndWait(t *testing.T) {
 		err)
 
 	source := string(data)
-	require.True(t, strings.Contains(source,
-		"h.TriggerAndWait(ctx, \"loadtest-project\", slowProcessJobID",
-	))
-	require.False(t, strings.Contains(source,
-		"h.TriggerJob(ctx, \"loadtest-project\", slowProcessJobID",
-	),
-	)
-
+	require.Contains(t, source, "h.TriggerAndWait(ctx, testutil.ID(\"loadtest-project\"), slowProcessJobID")
+	require.NotContains(t, source, "h.TriggerJob(ctx, testutil.ID(\"loadtest-project\"), slowProcessJobID")
 }

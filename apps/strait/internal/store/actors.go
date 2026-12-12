@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 func (q *Queries) UpsertKnownActor(ctx context.Context, id, email, name string) error {
@@ -42,7 +42,7 @@ func (q *Queries) GetKnownActor(ctx context.Context, id string) (*domain.KnownAc
 	err := q.db.QueryRow(ctx, query, id).Scan(&actor.ID, &email, &name, &avatarURL, &actor.SyncedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, ErrKnownActorNotFound
 		}
 		return nil, fmt.Errorf("get known actor: %w", err)
 	}

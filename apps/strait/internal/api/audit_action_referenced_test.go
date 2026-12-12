@@ -18,43 +18,42 @@ import (
 // (internal/store/audit_events.go for audit.retention_trimmed,
 // internal/store/audit_key_rotation.go for audit.key_rotated, and
 // internal/scheduler/audit_reaper.go for audit.deadletter_aged). Every
-// entry in this map needs a reason — the default stance is "a defined
+// entry in this map needs a reason: the default stance is "a defined
 // audit action const must be emitted by at least one call site".
 var auditActionReferenceAllowlist = map[string]string{
 	// Worker connected/disconnected are emitted from internal/api/grpc/stream.go
 	// which lives in a subdirectory not scanned by this test.
-	"AuditActionWorkerConnected":    "emitted from internal/api/grpc/stream.go (grpc subdirectory not scanned)",
-	"AuditActionWorkerDisconnected": "emitted from internal/api/grpc/stream.go (grpc subdirectory not scanned)",
-	"AuditActionWorkerTaskRouted":   "emitted from internal/api/grpc/dispatch.go (grpc subdirectory not scanned)",
-	"AuditActionDeadletterAged":     "emitted from internal/store/audit_deadletter.go (outside scanned audit emitter set)",
+	"AuditActionWorkerConnected":     "emitted from internal/api/grpc/stream.go (grpc subdirectory not scanned)",
+	"AuditActionWorkerDisconnected":  "emitted from internal/api/grpc/stream.go (grpc subdirectory not scanned)",
+	"AuditActionDeadletterAged":      "emitted from internal/store/audit_deadletter.go (outside scanned audit emitter set)",
+	"AuditActionLogDrainRunsDropped": "emitted from internal/store/log_drain_cursors.go (outside scanned audit emitter set)",
 
 	// The following actions are defined for future use in billing/scheduler
 	// hooks and are not yet wired to call sites.
-	"AuditActionSubscriptionChanged":   "planned for billing subscription-changed hook (not yet wired)",
-	"AuditActionUsageThresholdReached": "emitted from internal/billing/threshold_warning.go via billing event channel (not directly from internal/api/)",
 }
 
-// TestEveryAuditActionConstHasCallSite walks the full set of files that are
+// TestEveryAuditActionConstHasCallSite_REC011 walks the full set of files that are
 // allowed to emit audit events and asserts that every AuditAction* constant
 // defined in internal/domain/audit_actions.go is referenced by at least one
-// of them. This guards against "phantom" constants — entries that live in
+// of them. This guards against "phantom" constants: entries that live in
 // the taxonomy and schema but are never emitted in practice.
 //
 // Scanned files (non-test):
 //   - apps/strait/internal/api/*.go (all handlers)
-//   - apps/strait/internal/store/audit_events.go (retention tombstone)
+//   - apps/strait/internal/store/audit_events.go
+//   - apps/strait/internal/store/audit_record_retention.go (retention tombstone)
 //   - apps/strait/internal/store/audit_key_rotation.go (key rotation anchor)
 //   - apps/strait/internal/scheduler/audit_reaper.go (DLQ retention reaper)
 //
 // A constant that is emitted only from a file outside that set must be added
 // to auditActionReferenceAllowlist with a documented reason.
-func TestEveryAuditActionConstHasCallSite(t *testing.T) {
+func TestEveryAuditActionConstHasCallSite_REC011(t *testing.T) {
 	t.Parallel()
 
 	apiDir, err := filepath.Abs(".")
 	require.NoError(t, err)
 
-	// apiDir = .../apps/strait/internal/api — walk up to apps/strait.
+	// apiDir = .../apps/strait/internal/api; walk up to apps/strait.
 	straitRoot := filepath.Clean(filepath.Join(apiDir, "..", ".."))
 
 	defined := collectAuditActionConsts(t, filepath.Join(straitRoot, "internal", "domain", "audit_actions.go"))
@@ -62,7 +61,10 @@ func TestEveryAuditActionConstHasCallSite(t *testing.T) {
 
 	scanFiles := []string{
 		filepath.Join(straitRoot, "internal", "store", "audit_events.go"),
+		filepath.Join(straitRoot, "internal", "store", "audit_record_retention.go"),
 		filepath.Join(straitRoot, "internal", "store", "audit_key_rotation.go"),
+		filepath.Join(straitRoot, "internal", "store", "audit_record_purge.go"),
+		filepath.Join(straitRoot, "internal", "store", "project_delete_alerts.go"),
 		filepath.Join(straitRoot, "internal", "scheduler", "audit_reaper.go"),
 	}
 	// Add every non-test .go in internal/api.
@@ -129,14 +131,13 @@ func TestEveryAuditActionConstHasCallSite(t *testing.T) {
 
 	var b strings.Builder
 	b.WriteString("the following AuditAction* constants are defined in internal/domain/audit_actions.go ")
-	b.WriteString("but never referenced from internal/api/, internal/store/audit_events.go, ")
-	b.WriteString("or internal/store/audit_key_rotation.go:\n\n")
+	b.WriteString("but never referenced from any of the scanned emitter files:\n\n")
 	for _, name := range missing {
 		b.WriteString("  - ")
 		b.WriteString(name)
 		b.WriteString("\n")
 	}
-	b.WriteString("\neither add an emitAuditEventAsync/CreateAuditEvent call using the const, ")
+	b.WriteString("\neither add an emitAuditEventAsync/record.Append call using the const, ")
 	b.WriteString("or (if the action is emitted from a file outside the scanned set) add it ")
 	b.WriteString("to auditActionReferenceAllowlist with a documented reason.\n")
 	require.Fail(t,

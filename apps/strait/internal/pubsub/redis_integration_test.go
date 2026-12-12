@@ -95,7 +95,6 @@ func TestRedisPublisher_PublishBatch_Empty(t *testing.T) {
 		PubSubMessage{}))
 
 	// Empty batch should be a no-op.
-
 }
 
 func TestRedisPublisher_PublishBatch_MultipleChannels(t *testing.T) {
@@ -173,7 +172,6 @@ func TestRedisPublisher_PublishToClosedPublisher(t *testing.T) {
 	// Publishing after Close should return an error.
 	err := pub.Publish(context.Background(), "test:closed", []byte("hello"))
 	assert.Error(t, err)
-
 }
 
 func TestRedisPublisher_PublishBatchToClosedPublisher(t *testing.T) {
@@ -187,14 +185,12 @@ func TestRedisPublisher_PublishBatchToClosedPublisher(t *testing.T) {
 		{Channel: "test:closed", Data: []byte("world")},
 	})
 	assert.Error(t, err)
-
 }
 
 func TestRedisPublisher_Ping(t *testing.T) {
 	pub := newPublisher(t)
 	ctx := context.Background()
 	require.NoError(t, pub.Ping(ctx))
-
 }
 
 func TestRedisPublisher_PingAfterClose(t *testing.T) {
@@ -204,7 +200,6 @@ func TestRedisPublisher_PingAfterClose(t *testing.T) {
 
 	err := pub.Ping(context.Background())
 	assert.Error(t, err)
-
 }
 
 func TestRedisPublisher_SubscribeAfterClose(t *testing.T) {
@@ -214,7 +209,6 @@ func TestRedisPublisher_SubscribeAfterClose(t *testing.T) {
 
 	_, err := pub.Subscribe(context.Background(), "test:closed-sub")
 	assert.Error(t, err)
-
 }
 
 func TestRedisPublisher_LargePayload(t *testing.T) {

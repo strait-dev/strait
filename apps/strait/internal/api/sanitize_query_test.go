@@ -9,14 +9,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSanitizeQueryRedactsExpandedKeys pins the broader
+// TestSanitizeQueryRedactsExpandedKeys_REST153 pins the broader
 // keyword-substring contract: any param name containing a known
 // credential keyword (case-insensitive) must have its value redacted.
 // The previous implementation only matched three exact keys
 // ("api_key", "token", "secret"), so common shapes like "access_token",
 // "client_secret", "apikey", "x-api-key", "signature", "jwt", and
 // "authorization" leaked the value into structured logs.
-func TestSanitizeQueryRedactsExpandedKeys(t *testing.T) {
+func TestSanitizeQueryRedactsExpandedKeys_REST153(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -57,6 +57,8 @@ func TestSanitizeQueryRedactsExpandedKeys(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			out := sanitizeQuery(map[string][]string{tc.key: {tc.value}})
 			require.NotContains(t, out, tc.value)
 			require.Contains(t, strings.ToLower(out), strings.ToLower(tc.key))
@@ -65,7 +67,7 @@ func TestSanitizeQueryRedactsExpandedKeys(t *testing.T) {
 	}
 }
 
-func TestShouldLogRequest_AlwaysLogsErrorsAndSamplesSuccess(t *testing.T) {
+func TestShouldLogRequest_AlwaysLogsErrorsAndSamplesSuccess_REST154(t *testing.T) {
 	t.Parallel()
 	require.True(t, shouldLogRequest(500, ""))
 	require.True(t, shouldLogRequest(404, ""))
@@ -149,6 +151,8 @@ func TestSanitizeQueryPreservesSafeParams(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.key, func(t *testing.T) {
+			t.Parallel()
+
 			out := sanitizeQuery(map[string][]string{tc.key: {tc.value}})
 			require.Contains(t, out, tc.value)
 			require.NotContains(t, out, "[REDACTED]")
@@ -196,8 +200,9 @@ func FuzzSanitizeQueryNeverEchoesSensitiveSubstring(f *testing.F) {
 		if !hasKeyword {
 			return
 		}
+		// The whole output is compared: a short value may also be part of the key or the marker.
 		out := sanitizeQuery(map[string][]string{key: {value}})
-		require.NotContains(t, out, value)
+		require.Equal(t, key+"=[REDACTED]", out)
 	})
 }
 
@@ -218,5 +223,6 @@ func TestSanitizeQueryPropertyRedactsKeywordKeys(t *testing.T) {
 	require.NoError(t, quick.
 		Check(
 			prop, &quick.Config{
-				MaxCount: 200}))
+				MaxCount: 200,
+			}))
 }

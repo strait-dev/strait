@@ -2,20 +2,21 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"strait/internal/billing"
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/ratelimit"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/ratelimit"
+	"strait/internal/redisadapter"
+	"strait/internal/testutil/netfault"
 )
 
 // mockRateLimiter wraps a real RedisRateLimiter or provides deterministic behavior.
@@ -43,7 +44,7 @@ func newRLTestServer(cfg *config.Config, limiter *ratelimit.RedisRateLimiter) *r
 }
 
 func reqWithAPIKey(apiKeyID string, apiKey *domain.APIKey) *http.Request {
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/jobs", nil)
 	ctx := context.WithValue(req.Context(), ctxAPIKeyIDKey, apiKeyID)
 	if apiKey != nil {
 		ctx = context.WithValue(ctx, ctxAuthKeyObjKey, apiKey)
@@ -51,75 +52,22 @@ func reqWithAPIKey(apiKeyID string, apiKey *domain.APIKey) *http.Request {
 	return req.WithContext(ctx)
 }
 
-type rateLimitPlanEnforcer struct {
-	orgID     string
-	orgErr    error
-	limits    billing.OrgPlanLimits
-	limitsErr error
-	used      int64
-}
-
-func (e rateLimitPlanEnforcer) CheckProjectLimit(context.Context, string) error { return nil }
-func (e rateLimitPlanEnforcer) CheckMemberLimit(context.Context, string) error  { return nil }
-func (e rateLimitPlanEnforcer) CheckOrgCreationLimit(context.Context, string, domain.PlanTier) error {
-	return nil
-}
-func (e rateLimitPlanEnforcer) CheckMaxDispatchPriority(context.Context, string, int) error {
-	return nil
-}
-func (e rateLimitPlanEnforcer) GetProjectOrgID(context.Context, string) (string, error) {
-	if e.orgErr != nil {
-		return "", e.orgErr
-	}
-	return e.orgID, nil
-}
-func (e rateLimitPlanEnforcer) GetActiveProjectOrgID(context.Context, string) (string, error) {
-	return e.orgID, nil
-}
-func (e rateLimitPlanEnforcer) GetOrgPlanLimits(context.Context, string) (billing.OrgPlanLimits, error) {
-	if e.limitsErr != nil {
-		return billing.OrgPlanLimits{}, e.limitsErr
-	}
-	return e.limits, nil
-}
-func (e rateLimitPlanEnforcer) GetMonthlyRunCount(context.Context, string) (int64, error) {
-	return e.used, nil
-}
-func (e rateLimitPlanEnforcer) EnsureOrgSubscription(context.Context, string) error { return nil }
-func (e rateLimitPlanEnforcer) DispatchBilling(context.Context, string, domain.PlanTier, string, map[string]any) {
-}
-
-func TestSetUsageHeaders_UsesMonthlyRunAllowance(t *testing.T) {
-	t.Parallel()
-	limits := billing.GetPlanLimits(domain.PlanStarter)
-	srv := &Server{
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgID:  "org-1",
-			limits: limits,
-			used:   1234,
-		},
-	}
-	rr := httptest.NewRecorder()
-
-	srv.setUsageHeaders(context.Background(), rr, &limits, "proj-1")
-	require.Equal(t, "50000",
-		rr.Header().Get("X-Strait-Usage-Limit"))
-	require.Equal(t, "48766",
-		rr.Header().Get("X-Strait-Usage-Remaining"))
-}
-
 func TestProjectRateLimit_NoRedis_FailsOpen(t *testing.T) {
 	t.Parallel()
-	ts := newRLTestServer(nil, nil)
 
-	rr := httptest.NewRecorder()
-	ts.handler.ServeHTTP(rr, reqWithAPIKey("key-1", nil))
-	require.Equal(t, http.StatusOK,
-		rr.
-			Code)
+	t.Run("USE-053 without Redis the project rate limit is off", func(t *testing.T) {
+		t.Parallel()
+		ts := newRLTestServer(nil, nil)
+
+		rr := httptest.NewRecorder()
+		ts.handler.ServeHTTP(rr, reqWithAPIKey("key-1", nil))
+		require.Equal(t, http.StatusOK,
+			rr.
+				Code)
+	})
 }
 
-func TestGlobalRateLimit_DoesNotThrottleHealthProbes(t *testing.T) {
+func TestGlobalRateLimit_DoesNotThrottleHealthProbes_REST104(t *testing.T) {
 	t.Parallel()
 
 	srv := NewServer(ServerDeps{
@@ -133,18 +81,18 @@ func TestGlobalRateLimit_DoesNotThrottleHealthProbes(t *testing.T) {
 		Store: &APIStoreMock{},
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	for _, path := range []string{"/health", "/health/ready"} {
 		for range 3 {
 			rr := httptest.NewRecorder()
-			srv.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+			srv.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 			require.NotEqual(t, http.StatusTooManyRequests, rr.Code)
 		}
 	}
 }
 
-func TestGlobalRateLimit_StillThrottlesAPIRoutes(t *testing.T) {
+func TestGlobalRateLimit_StillThrottlesAPIRoutes_REST103(t *testing.T) {
 	t.Parallel()
 
 	srv := NewServer(ServerDeps{
@@ -158,14 +106,14 @@ func TestGlobalRateLimit_StillThrottlesAPIRoutes(t *testing.T) {
 		Store: &APIStoreMock{},
 		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/jobs", nil))
+	srv.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil))
 	require.NotEqual(t, http.StatusTooManyRequests, rr.Code)
 
 	rr = httptest.NewRecorder()
-	srv.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/jobs", nil))
+	srv.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil))
 	require.Equal(t, http.StatusTooManyRequests, rr.Code)
 }
 
@@ -211,32 +159,36 @@ func TestProjectRateLimit_DefaultFallback_UsesConfig(t *testing.T) {
 	// Fail-open: should be 200.
 }
 
-func TestProjectRateLimit_InternalSecret_NoRateLimit(t *testing.T) {
+func TestProjectRateLimit_InternalSecret_NoRateLimit_REST110(t *testing.T) {
 	t.Parallel()
-	cfg := &config.Config{
-		DefaultAPIKeyRateLimit:      1,
-		DefaultAPIKeyRateWindowSecs: 60,
-	}
-	limiter := ratelimit.NewRedisRateLimiter(nil, false)
-	ts := newRLTestServer(cfg, limiter)
 
-	// Request with no API key and no project (internal secret auth).
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	t.Run("USE-053 REST-110 the management secret bypasses the project rate limit", func(t *testing.T) {
+		t.Parallel()
+		cfg := &config.Config{
+			DefaultAPIKeyRateLimit:      1,
+			DefaultAPIKeyRateWindowSecs: 60,
+		}
+		limiter := ratelimit.NewRedisRateLimiter(nil, false)
+		ts := newRLTestServer(cfg, limiter)
 
-	rr := httptest.NewRecorder()
-	ts.handler.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusOK,
-		rr.
-			Code)
-	require.Empty(t, rr.
-		Header().Get("X-RateLimit-Limit"))
+		// Request with no API key and no project (internal secret auth).
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 
-	// No API key ID and no project ID means limit stays 0 -> pass through.
+		rr := httptest.NewRecorder()
+		ts.handler.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK,
+			rr.
+				Code)
+		require.Empty(t, rr.
+			Header().Get("X-Ratelimit-Limit"))
 
-	// No rate limit headers should be set.
+		// No API key ID and no project ID means limit stays 0 -> pass through.
+
+		// No rate limit headers should be set.
+	})
 }
 
-func TestProjectRateLimit_Headers_SetWhenLimited(t *testing.T) {
+func TestProjectRateLimit_Headers_SetWhenLimited_REST111(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{
 		DefaultAPIKeyRateLimit:      100,
@@ -257,29 +209,101 @@ func TestProjectRateLimit_Headers_SetWhenLimited(t *testing.T) {
 	// Disabled limiter -> fail open -> 200.
 }
 
-func TestProjectRateLimit_RedisErrorReturnsServiceUnavailable(t *testing.T) {
+func TestREST113_ProjectRateLimitFallsBackToALocalLimit(t *testing.T) {
 	t.Parallel()
+	ok, limited := http.StatusOK, http.StatusTooManyRequests
+	cfg := &config.Config{DefaultAPIKeyRateLimit: 2, DefaultAPIKeyRateWindowSecs: 60}
 
-	mr := miniredis.RunT(t)
-	addr := mr.Addr()
-	mr.Close()
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	t.Cleanup(func() { _ = client.Close() })
+	for name, fault := range map[string]func(*netfault.Proxy){
+		"REST-113 USE-053 a stopped Redis leaves a limit counted on this node":    (*netfault.Proxy).Refuse,
+		"REST-113 USE-053 a blackholed Redis leaves a limit counted on this node": (*netfault.Proxy).Blackhole,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			client, proxy := faultyRedis(t)
+			ts := newRLTestServer(cfg, ratelimit.NewRedisRateLimiter(client, true))
+			fault(proxy)
 
-	cfg := &config.Config{
-		DefaultAPIKeyRateLimit:      100,
-		DefaultAPIKeyRateWindowSecs: 60,
+			start := time.Now()
+			got := statuses(ts, 3, func() *http.Request { return reqWithAPIKey("key-redis-down", &domain.APIKey{}) })
+
+			require.Equal(t, []int{ok, ok, limited}, got)
+			require.Less(t, time.Since(start), time.Second, "a request must not wait for the Redis read timeout")
+		})
 	}
-	ts := newRLTestServer(cfg, ratelimit.NewRedisRateLimiter(client, true))
-
-	rr := httptest.NewRecorder()
-	ts.handler.ServeHTTP(rr, reqWithAPIKey("key-redis-down", &domain.APIKey{}))
-	require.Equal(t, http.StatusServiceUnavailable,
-
-		rr.Code)
 }
 
-func TestProjectRateLimit_ZeroDefaultConfig_SkipsRateLimit(t *testing.T) {
+func TestREST163_SensitiveLimitsStayClosedWithoutRedis(t *testing.T) {
+	t.Parallel()
+	served := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+
+	t.Run("REST-163 audit verify answers 503", func(t *testing.T) {
+		t.Parallel()
+		client, proxy := faultyRedis(t)
+		s := &Server{config: &config.Config{}, rateLimiter: ratelimit.NewRedisRateLimiter(client, true)}
+		handler := s.auditVerifyRateLimit(served)
+		proxy.Refuse()
+
+		// Past the breaker threshold, so the later answers come from an open breaker.
+		for range 2 * redisadapter.DefaultFailures {
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, projectRequest("p1", "k1", &domain.APIKey{}))
+			require.Equal(t, http.StatusServiceUnavailable, rr.Code)
+		}
+	})
+
+	const secret = "profiling-secret-for-test"
+	profile := func(handler http.Handler) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", http.NoBody)
+		req.Header.Set("X-Internal-Secret", secret)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	cfg := &config.Config{ProfilingEnabled: true, ProfilingSecret: secret}
+
+	t.Run("REST-163 profiling on the API listener answers 503", func(t *testing.T) {
+		t.Parallel()
+		client, proxy := faultyRedis(t)
+		s := &Server{
+			config:      cfg,
+			rateLimiter: ratelimit.NewRedisRateLimiter(client, true),
+			authLimiter: ratelimit.NewAuthLimiter(client, true),
+		}
+		handler := s.profilingAuth(served)
+		require.Equal(t, http.StatusOK, profile(handler))
+		proxy.Refuse()
+
+		for range 2 * redisadapter.DefaultFailures {
+			require.Equal(t, http.StatusServiceUnavailable, profile(handler))
+		}
+	})
+
+	t.Run("REST-163 the management listener keeps serving profiles", func(t *testing.T) {
+		t.Parallel()
+		client, proxy := faultyRedis(t)
+		handler := NewProfilingHandler(ProfilingHandlerDeps{Config: cfg, RedisClient: client})
+		proxy.Refuse()
+
+		require.Equal(t, http.StatusOK, profile(handler))
+	})
+}
+
+// faultyRedis is a client wired as the server wires it, behind a proxy the test
+// can break.
+func faultyRedis(t *testing.T) (*redis.Client, *netfault.Proxy) {
+	t.Helper()
+	proxy, err := netfault.New(miniredis.RunT(t).Addr())
+	require.NoError(t, err)
+	t.Cleanup(proxy.Close)
+	client, err := pubsub.NewRedisClient("redis://"+proxy.Addr(), "", nil, pubsub.RedisPoolOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	client.AddHook(redisadapter.New(redisadapter.Config{}))
+	return client, proxy
+}
+
+func TestProjectRateLimit_ZeroDefaultConfig_SkipsRateLimit_REST109(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{
 		DefaultAPIKeyRateLimit:      0,
@@ -294,7 +318,7 @@ func TestProjectRateLimit_ZeroDefaultConfig_SkipsRateLimit(t *testing.T) {
 		rr.
 			Code)
 	require.Empty(t, rr.
-		Header().Get("X-RateLimit-Limit"))
+		Header().Get("X-Ratelimit-Limit"))
 
 	// No headers when rate limiting is completely disabled.
 }
@@ -312,7 +336,7 @@ func TestProjectRateLimit_ProjectFallback_NoAPIKey(t *testing.T) {
 	// The project quota path requires s.store which is nil in tests,
 	// so we use an API key context to skip the store call and test
 	// the default fallback via the API key path.
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxAPIKeyIDKey, "key-via-project")
 	ctx = context.WithValue(ctx, ctxAuthKeyObjKey, &domain.APIKey{})
@@ -325,7 +349,7 @@ func TestProjectRateLimit_ProjectFallback_NoAPIKey(t *testing.T) {
 			Code)
 }
 
-func TestResolveRateLimit_UsesPlanLimitBeforeGlobalDefault(t *testing.T) {
+func TestResolveRateLimit_OrderIsAPIKeyThenProjectThenDefault(t *testing.T) {
 	t.Parallel()
 
 	s := &Server{
@@ -334,144 +358,33 @@ func TestResolveRateLimit_UsesPlanLimitBeforeGlobalDefault(t *testing.T) {
 			DefaultAPIKeyRateWindowSecs: 60,
 			RateLimitRequests:           1000,
 		},
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgID:  "org-free",
-			limits: billing.GetPlanLimits(domain.PlanFree),
-		},
 	}
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
 
-	rl := s.resolveRateLimit(req.Context(), req, "proj-free", "")
-	require.Equal(t, billing.
-		APIRateFree,
-		rl.limit)
-	require.Equal(t, 60, rl.
-		windowSecs)
-	require.Equal(t, "rl:plan:org-free",
-
-		rl.key)
-}
-
-func TestResolveRateLimit_UnlimitedPlanDoesNotFallBackToGlobalDefault(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{
-		config: &config.Config{
-			DefaultAPIKeyRateLimit:      1000,
-			DefaultAPIKeyRateWindowSecs: 60,
-			RateLimitRequests:           1000,
-		},
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgID:  "org-business",
-			limits: billing.GetPlanLimits(domain.PlanBusiness),
-		},
-	}
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
-
-	rl := s.resolveRateLimit(req.Context(), req, "proj-business", "")
-	require.False(t, rl.limit !=
-		0 || rl.
-		windowSecs != 0 ||
-		rl.key != "",
-	)
-}
-
-func TestResolveRateLimit_APIKeyOverrideCannotExceedPlanCap(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{
-		config: &config.Config{
-			DefaultAPIKeyRateLimit:      1000,
-			DefaultAPIKeyRateWindowSecs: 60,
-		},
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgID:  "org-free",
-			limits: billing.GetPlanLimits(domain.PlanFree),
-		},
-	}
-	req := reqWithAPIKey("key-1", &domain.APIKey{
-		RateLimitRequests:   1000,
-		RateLimitWindowSecs: 60,
+	t.Run("api key override wins", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
+		ctx := context.WithValue(req.Context(), ctxAuthKeyObjKey, &domain.APIKey{ID: "key-1", RateLimitRequests: 5, RateLimitWindowSecs: 30})
+		got := s.resolveRateLimit(ctx, req, "proj-1", "key-1")
+		require.Equal(t, 5, got.limit)
+		require.Equal(t, 30, got.windowSecs)
+		require.Equal(t, "rl:apikey:key-1", got.key)
 	})
 
-	rl := s.resolveRateLimit(req.Context(), req, "proj-free", "key-1")
-	require.Equal(t, billing.
-		APIRateFree,
-		rl.limit)
-	require.Equal(t, "rl:apikey:key-1",
+	t.Run("global default applies per api key without an override", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
+		got := s.resolveRateLimit(req.Context(), req, "proj-1", "key-1")
+		require.Equal(t, 1000, got.limit)
+		require.Equal(t, "rl:apikey:key-1", got.key)
+	})
 
-		rl.key)
-}
-
-func TestResolveRateLimit_ProjectOrgLookupErrorFailsClosed(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{
-		config: &config.Config{
-			DefaultAPIKeyRateLimit:      1000,
-			DefaultAPIKeyRateWindowSecs: 60,
-		},
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgErr: errors.New("database unavailable"),
-		},
-	}
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
-
-	rl := s.resolveRateLimit(req.Context(), req, "proj-free", "")
-	require.Error(t, rl.err)
-	require.False(t, rl.limit !=
-		0 || rl.
-		key != "")
-}
-
-func TestResolveRateLimit_PlanLimitLookupErrorFailsClosed(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{
-		config: &config.Config{
-			DefaultAPIKeyRateLimit:      1000,
-			DefaultAPIKeyRateWindowSecs: 60,
-		},
-		billingEnforcer: rateLimitPlanEnforcer{
-			orgID:     "org-free",
-			limitsErr: errors.New("catalog unavailable"),
-		},
-	}
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
-
-	rl := s.resolveRateLimit(req.Context(), req, "proj-free", "")
-	require.Error(t, rl.err)
-	require.False(t, rl.limit !=
-		0 || rl.
-		key != "")
-}
-
-func TestProjectRateLimit_PlanLookupErrorReturnsServiceUnavailable(t *testing.T) {
-	t.Parallel()
-
-	s := &Server{
-		config: &config.Config{
-			DefaultAPIKeyRateLimit:      1000,
-			DefaultAPIKeyRateWindowSecs: 60,
-		},
-		rateLimiter: ratelimit.NewRedisRateLimiter(nil, false),
-		billingEnforcer: rateLimitPlanEnforcer{
-			limitsErr: errors.New("catalog unavailable"),
-			orgID:     "org-free",
-		},
-	}
-	handler := s.projectRateLimit(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
-	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-free")
-	req = req.WithContext(ctx)
-	rr := httptest.NewRecorder()
-
-	handler.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusServiceUnavailable,
-
-		rr.Code)
+	t.Run("global default applies per project without a key", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
+		got := s.resolveRateLimit(req.Context(), req, "proj-1", "")
+		require.Equal(t, 1000, got.limit)
+		require.Equal(t, "rl:project:proj-1", got.key)
+	})
 }
 
 func TestProjectRateLimit_InternalSecretAuth_Bypasses(t *testing.T) {
@@ -479,7 +392,7 @@ func TestProjectRateLimit_InternalSecretAuth_Bypasses(t *testing.T) {
 	limiter := ratelimit.NewRedisRateLimiter(nil, false)
 	ts := newRLTestServer(nil, limiter)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	// Internal secret auth does not set scopes -- scopesFromContext returns nil.
 
@@ -488,4 +401,34 @@ func TestProjectRateLimit_InternalSecretAuth_Bypasses(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		rr.
 			Code)
+}
+
+// FAILOPEN-LOCKOUT-9: a Redis outage must not give a client free guesses at the
+// internal secret.
+func TestInternalSecretLockout_HoldsWhileRedisIsDown(t *testing.T) {
+	t.Parallel()
+	const secret = "internal-secret-for-test"
+	client, proxy := faultyRedis(t)
+	s := &Server{
+		config:      &config.Config{InternalSecret: secret},
+		authLimiter: ratelimit.NewAuthLimiter(client, true),
+	}
+	handler := s.internalSecretAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	call := func(presented string) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/internal/x", http.NoBody)
+		req.RemoteAddr = "198.51.100.4:4444"
+		req.Header.Set("X-Internal-Secret", presented)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	proxy.Refuse()
+
+	for range 10 {
+		require.Equal(t, http.StatusUnauthorized, call("wrong"))
+	}
+	require.Equal(t, http.StatusTooManyRequests, call(secret),
+		"the address is locked out after ten bad guesses even with Redis down")
 }

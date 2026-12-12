@@ -11,87 +11,51 @@ import (
 
 func validConfig() *Config {
 	return &Config{
-		WorkerConcurrency:                25,
-		HeartbeatInterval:                10 * time.Second,
-		ReaperInterval:                   30 * time.Second,
-		StaleThreshold:                   60 * time.Second,
-		PollerInterval:                   5 * time.Second,
-		RequestTimeout:                   30 * time.Second,
-		WorkerDrainTimeout:               30 * time.Second,
-		DBStatementTimeout:               30 * time.Second,
-		DBMaxConnLifetime:                30 * time.Minute,
-		DBMaxConnIdleTime:                5 * time.Minute,
-		DBHealthCheckPeriod:              30 * time.Second,
-		DBIdleInTransactionTimeout:       30 * time.Second,
-		DBLockTimeout:                    5 * time.Second,
-		DBLongTxnAlertThreshold:          60 * time.Second,
-		DBWatchdogInterval:               15 * time.Second,
-		DBBackpressureSampleInterval:     100 * time.Millisecond,
-		DBBackpressureOccupancyThreshold: 0.90,
-		WorkerDBSyncInterval:             15 * time.Second,
-		WorkerHeartbeatTimeout:           30 * time.Second,
-		WorkerDisconnectSweepInterval:    30 * time.Second,
-		WorkerDisconnectAckTimeout:       5 * time.Second,
-		GRPCPubsubStartupTimeout:         30 * time.Second,
-		DatabaseURL:                      "postgres://localhost/test?sslmode=require",
-		RedisURL:                         "redis://localhost:6379",
-		SequinBaseURL:                    "http://localhost:7376",
-		SequinConsumerName:               "strait-cdc",
-		SequinAPIToken:                   "sequin-api-token",
-		SequinBatchSize:                  200,
-		SequinWaitTimeMs:                 5000,
-		DBMaxConns:                       50,
-		DBMinConns:                       10,
-		SentryEnvironment:                "development",
-		DeploymentEnvironment:            "development",
-		ExecutionTraceMode:               "off",
-		DLQMaxPerJob:                     1000,
-		DLQMaxPerProject:                 10000,
-		DLQOverflowPolicy:                "drop_oldest",
-		BackpressureLocalLeaseSize:       32,
+		WorkerConcurrency:                    25,
+		HeartbeatInterval:                    10 * time.Second,
+		ReaperInterval:                       30 * time.Second,
+		StaleThreshold:                       60 * time.Second,
+		PollerInterval:                       5 * time.Second,
+		RequestTimeout:                       30 * time.Second,
+		WorkerDrainTimeout:                   30 * time.Second,
+		DBStatementTimeout:                   30 * time.Second,
+		DBMaxConnLifetime:                    30 * time.Minute,
+		DBMaxConnIdleTime:                    5 * time.Minute,
+		DBHealthCheckPeriod:                  30 * time.Second,
+		DBIdleInTransactionTimeout:           30 * time.Second,
+		DBLockTimeout:                        5 * time.Second,
+		DBLongTxnAlertThreshold:              60 * time.Second,
+		DBWatchdogInterval:                   15 * time.Second,
+		DBBackpressureSampleInterval:         100 * time.Millisecond,
+		DBBackpressureOccupancyThreshold:     0.90,
+		DBBackpressureReadOccupancyThreshold: 0.85,
+		WorkerDBSyncInterval:                 15 * time.Second,
+		WorkerHeartbeatTimeout:               30 * time.Second,
+		WorkerDisconnectSweepInterval:        30 * time.Second,
+		WorkerDisconnectAckTimeout:           5 * time.Second,
+		GRPCPubsubStartupTimeout:             30 * time.Second,
+		DatabaseURL:                          "postgres://localhost/test?sslmode=require",
+		RedisURL:                             "redis://localhost:6379",
+		DBMaxConns:                           50,
+		DBMinConns:                           10,
+		SentryEnvironment:                    "development",
+		DeploymentEnvironment:                "development",
+		ExecutionTraceMode:                   "off",
+		DLQMaxPerJob:                         1000,
+		DLQMaxPerProject:                     10000,
+		DLQOverflowPolicy:                    "drop_oldest",
+		BackpressureLocalLeaseSize:           32,
 	}
 }
 
 func TestValidate_Happy(t *testing.T) {
+	t.Parallel()
+
 	require.NoError(
 		t, validConfig().Validate())
 }
 
-func TestValidate_SequinWebhookSecretRequiredOutsideDevelopment(t *testing.T) {
-	t.Parallel()
-
-	c := validConfig()
-	c.DeploymentEnvironment = "production"
-	c.SequinWebhookSecret = ""
-	err := c.Validate()
-	require.Error(t,
-		err)
-	assert.Contains(
-		t, err.Error(), "SEQUIN_WEBHOOK_SECRET",
-	)
-
-	c.SequinWebhookSecret = "sequin-webhook-secret"
-	require.NoError(
-		t, c.Validate())
-}
-
-// TestValidate_SequinWebhookSecretGatesOnDeploymentEnv is the regression guard
-// for keying CDC webhook auth on STRAIT_ENV, not SENTRY_ENVIRONMENT: setting
-// SENTRY_ENVIRONMENT=development must NOT relax the requirement in a production
-// deployment.
-func TestValidate_SequinWebhookSecretGatesOnDeploymentEnv(t *testing.T) {
-	t.Parallel()
-
-	c := validConfig()
-	c.DeploymentEnvironment = "production"
-	c.SentryEnvironment = "development" // observability label must not relax security
-	c.SequinWebhookSecret = ""
-	err := c.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "SEQUIN_WEBHOOK_SECRET")
-}
-
-func TestValidate_RedisURLScheme(t *testing.T) {
+func TestValidate_RedisURLScheme_CFG031(t *testing.T) {
 	t.Parallel()
 
 	c := validConfig()
@@ -104,42 +68,9 @@ func TestValidate_RedisURLScheme(t *testing.T) {
 	)
 }
 
-func TestValidate_SequinPollingSettings(t *testing.T) {
+func TestValidate_NegativeDuration(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name string
-		mut  func(*Config)
-		want string
-	}{
-		{
-			name: "batch_size_zero",
-			mut:  func(c *Config) { c.SequinBatchSize = 0 },
-			want: "SEQUIN_BATCH_SIZE",
-		},
-		{
-			name: "wait_time_zero",
-			mut:  func(c *Config) { c.SequinWaitTimeMs = 0 },
-			want: "SEQUIN_WAIT_TIME_MS",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			c := validConfig()
-			tt.mut(c)
-			err := c.Validate()
-			require.Error(t,
-				err)
-			assert.Contains(
-				t, err.Error(), tt.
-					want,
-			)
-		})
-	}
-}
-
-func TestValidate_NegativeDuration(t *testing.T) {
 	c := validConfig()
 	c.HeartbeatInterval = -1 * time.Second
 	err := c.Validate()
@@ -151,13 +82,44 @@ func TestValidate_NegativeDuration(t *testing.T) {
 }
 
 func TestValidate_ZeroDuration(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DBStatementTimeout = 0
 	assert.Error(t,
 		c.Validate())
 }
 
-func TestValidate_PollVsHeartbeat(t *testing.T) {
+func TestValidate_WorkerCompletionWindow(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		window time.Duration
+		valid  bool
+	}{
+		"zero writes each completion alone": {window: 0, valid: true},
+		"the upper bound":                   {window: 5 * time.Millisecond, valid: true},
+		"negative":                          {window: -time.Millisecond},
+		"longer than the upper bound":       {window: 6 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c := validConfig()
+			c.WorkerCompletionWindow = tc.window
+			err := c.Validate()
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "WORKER_COMPLETION_WINDOW")
+		})
+	}
+}
+
+func TestValidate_PollVsHeartbeat_CFG015(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.PollerInterval = 10 * time.Second
 	c.HeartbeatInterval = 10 * time.Second
@@ -170,6 +132,8 @@ func TestValidate_PollVsHeartbeat(t *testing.T) {
 }
 
 func TestValidate_StaleThresholdTooTight(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.HeartbeatInterval = 10 * time.Second
 	c.StaleThreshold = 15 * time.Second
@@ -182,6 +146,8 @@ func TestValidate_StaleThresholdTooTight(t *testing.T) {
 }
 
 func TestValidate_WorkerDBSyncIntervalInvariants(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name   string
 		mutate func(*Config)
@@ -205,6 +171,8 @@ func TestValidate_WorkerDBSyncIntervalInvariants(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			c := validConfig()
 			tt.mutate(c)
 			err := c.Validate()
@@ -246,6 +214,8 @@ func TestLoad_RunsAggregateValidateInvariants(t *testing.T) {
 }
 
 func TestValidate_LockTimeoutExceedsStatementTimeout(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DBLockTimeout = 60 * time.Second
 	c.DBStatementTimeout = 30 * time.Second
@@ -258,6 +228,8 @@ func TestValidate_LockTimeoutExceedsStatementTimeout(t *testing.T) {
 }
 
 func TestValidate_MinExceedsMaxConns(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DBMinConns = 100
 	c.DBMaxConns = 50
@@ -270,6 +242,8 @@ func TestValidate_MinExceedsMaxConns(t *testing.T) {
 }
 
 func TestValidate_DLQCrossCap(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DLQMaxPerJob = 99999
 	c.DLQMaxPerProject = 1000
@@ -282,6 +256,8 @@ func TestValidate_DLQCrossCap(t *testing.T) {
 }
 
 func TestValidate_DLQPolicyValue(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DLQOverflowPolicy = "burn_it_down"
 	err := c.Validate()
@@ -292,7 +268,9 @@ func TestValidate_DLQPolicyValue(t *testing.T) {
 	)
 }
 
-func TestValidate_AbsurdDurationsCaught(t *testing.T) {
+func TestValidate_AbsurdDurationsCaught_CFG014(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.DBStatementTimeout = 8 * 24 * time.Hour
 	err := c.Validate()
@@ -303,7 +281,9 @@ func TestValidate_AbsurdDurationsCaught(t *testing.T) {
 	)
 }
 
-func TestValidate_ZeroWorkerConcurrency(t *testing.T) {
+func TestValidate_ZeroWorkerConcurrency_CFG013(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.WorkerConcurrency = 0
 	err := c.Validate()
@@ -314,7 +294,9 @@ func TestValidate_ZeroWorkerConcurrency(t *testing.T) {
 	)
 }
 
-func TestValidate_InvalidExecutionTraceMode(t *testing.T) {
+func TestValidate_InvalidExecutionTraceMode_CFG016(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.ExecutionTraceMode = "always"
 	err := c.Validate()
@@ -325,7 +307,9 @@ func TestValidate_InvalidExecutionTraceMode(t *testing.T) {
 	)
 }
 
-func TestValidate_AccumulatesMultipleErrors(t *testing.T) {
+func TestValidate_AccumulatesMultipleErrors_CFG012(t *testing.T) {
+	t.Parallel()
+
 	c := validConfig()
 	c.WorkerConcurrency = 0
 	c.DBStatementTimeout = 0
@@ -343,7 +327,7 @@ func TestValidate_AccumulatesMultipleErrors(t *testing.T) {
 			"DB_STATEMENT_TIMEOUT") || !strings.Contains(msg, "DLQ_OVERFLOW_POLICY"))
 }
 
-func FuzzValidateNeverPanics(f *testing.F) {
+func FuzzValidateNeverPanics_CFG040(f *testing.F) {
 	f.Add(int64(0), int64(0), int64(0))
 	f.Add(int64(1e9), int64(1e9), int64(1e9))
 	f.Fuzz(func(t *testing.T, a, b, d int64) {
@@ -364,16 +348,13 @@ func setRequiredAuditEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://localhost/test?sslmode=require")
 	t.Setenv("REDIS_URL", "redis://localhost:6379")
-	t.Setenv("SEQUIN_BASE_URL", "http://localhost:7376")
-	t.Setenv("SEQUIN_CONSUMER_NAME", "strait-cdc")
-	t.Setenv("SEQUIN_API_TOKEN", "sequin-api-token")
-	t.Setenv("SEQUIN_WEBHOOK_SECRET", "sequin-webhook-secret")
+	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value")
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
 	t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", "365")
 }
 
-func TestValidate_AuditRetentionNegative(t *testing.T) {
+func TestValidate_AuditRetentionNegative_CFG032(t *testing.T) {
 	setRequiredAuditEnv(t)
 	t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", "-1")
 
@@ -392,6 +373,19 @@ func TestValidate_AuditRetentionTooLarge(t *testing.T) {
 	require.Contains(t,
 		err.
 			Error(), "AUDIT_RETENTION_DEFAULT_DAYS")
+}
+
+func TestValidate_AuditRetentionBelowFloor(t *testing.T) {
+	for _, days := range []string{"1", "90", "364"} {
+		t.Run("REC-085 "+days+" days is refused", func(t *testing.T) {
+			setRequiredAuditEnv(t)
+			t.Setenv("AUDIT_RETENTION_DEFAULT_DAYS", days)
+
+			_, err := Load()
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "AUDIT_RETENTION_DEFAULT_DAYS")
+		})
+	}
 }
 
 func TestValidate_AuditBufferTooSmall(t *testing.T) {
@@ -443,6 +437,7 @@ func TestValidate_AuditSIEMEndpointUnparseable(t *testing.T) {
 		err)
 }
 
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestValidate_AuditDefaultsValid(t *testing.T) {
 	setRequiredAuditEnv(t)
 
@@ -576,7 +571,7 @@ func TestValidate_AuditDLQReclaimBatchNegative(t *testing.T) {
 
 // TestValidateDatabaseSSLMode is the regression guard for the TLS-downgrade
 // finding: outside development, any sslmode that permits an unencrypted
-// connection — including an unset sslmode (libpq defaults to "prefer") — must
+// connection, including an unset sslmode (libpq defaults to "prefer"), must
 // be rejected, while explicit secure modes are accepted. Development aliases
 // (development, dev, test) stay permissive.
 func TestValidateDatabaseSSLMode(t *testing.T) {
@@ -604,7 +599,7 @@ func TestValidateDatabaseSSLMode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := ValidateDatabaseSSLMode(tt.databaseURL, tt.environment)
+			err := ValidateDatabaseSSLMode(tt.databaseURL, tt.environment, false)
 			if tt.wantErr {
 				require.Error(t, err)
 			} else {

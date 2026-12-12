@@ -3,15 +3,17 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // S1: Internal secret auth rate limiting.
@@ -23,7 +25,7 @@ func TestInternalSecretAuth_RateLimitedAfterFailures(t *testing.T) {
 
 	// Send 10 requests with wrong internal secret from the same IP.
 	for range 10 {
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		req.Header.Set("X-Internal-Secret", "wrong-secret")
 		req.RemoteAddr = "10.0.1.50:9999"
 		w := httptest.NewRecorder()
@@ -34,7 +36,7 @@ func TestInternalSecretAuth_RateLimitedAfterFailures(t *testing.T) {
 	}
 
 	// 11th request should be rate limited (429).
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("X-Internal-Secret", "another-wrong-secret")
 	req.RemoteAddr = "10.0.1.50:9999"
 	w := httptest.NewRecorder()
@@ -53,7 +55,7 @@ func TestInternalSecretAuth_DifferentIP_NotBlocked(t *testing.T) {
 
 	// Exhaust lockout for one IP with bad internal secrets.
 	for range 10 {
-		req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 		req.Header.Set("X-Internal-Secret", "wrong-secret")
 		req.RemoteAddr = "10.0.2.1:9999"
 		w := httptest.NewRecorder()
@@ -61,7 +63,7 @@ func TestInternalSecretAuth_DifferentIP_NotBlocked(t *testing.T) {
 	}
 
 	// Different IP should not be blocked.
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
 	req.Header.Set("X-Internal-Secret", "wrong-secret")
 	req.RemoteAddr = "10.0.2.2:9999"
 	w := httptest.NewRecorder()
@@ -78,7 +80,7 @@ func TestInternalSecretAuth_ValidSecret_NotRateLimited(t *testing.T) {
 
 	// Valid secret should always succeed even after many requests.
 	for range 20 {
-		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		req.RemoteAddr = "10.0.3.1:9999"
 		w := httptest.NewRecorder()
@@ -163,6 +165,7 @@ func TestHandleCreateRole_InternalSecretBypassesEscalationCheck(t *testing.T) {
 
 	// Internal secret auth does not set scopes (nil).
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
 	input := &CreateRoleInput{
 		Body: createRoleRequest{
@@ -207,7 +210,7 @@ func TestHandleUpdateRole_WildcardDeniedWithoutWildcardScope(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, id string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, id string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: id, ProjectID: "proj-1", Name: "old", Permissions: []string{domain.ScopeJobsRead}}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
@@ -235,7 +238,7 @@ func TestHandleAssignMember_SelfAssignmentBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: "role-1", Permissions: []string{domain.ScopeJobsRead}}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
@@ -263,7 +266,7 @@ func TestHandleAssignMember_EscalationViaRoleBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: "role-admin", Permissions: []string{"*"}}, nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
@@ -291,7 +294,7 @@ func TestHandleBulkAssignMembers_BlocksSelfAssignmentAndEscalation(t *testing.T)
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, roleID string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, roleID string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: roleID, ProjectID: "proj-1", Permissions: []string{domain.ScopeAll}}, nil
 	}
 	ms.AssignMemberRoleFunc = func(context.Context, *domain.ProjectMemberRole) error {
@@ -333,7 +336,7 @@ func TestHandleBulkAssignMembers_BlocksCrossProjectRole(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, roleID string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, roleID string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: roleID, ProjectID: "other-project", Permissions: []string{domain.ScopeJobsRead}}, nil
 	}
 	ms.AssignMemberRoleFunc = func(context.Context, *domain.ProjectMemberRole) error {
@@ -354,7 +357,7 @@ func TestHandleBulkAssignMembers_BlocksCrossProjectRole(t *testing.T) {
 	}}})
 	require.NoError(t, err)
 
-	results := out.Body.(map[string]any)["results"].([]bulkAssignMemberResult)
+	results := mustBe[[]bulkAssignMemberResult](t, mustBe[map[string]any](t, out.Body)["results"])
 	require.False(t, results[0].Status !=
 		"error" ||
 		results[0].Error !=
@@ -366,7 +369,7 @@ func TestHandleAssignMember_InternalSecretAllowsWildcardRole(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return &domain.ProjectRole{ID: "role-admin", Permissions: []string{"*"}}, nil
 	}
 	ms.AssignMemberRoleFunc = func(_ context.Context, _ *domain.ProjectMemberRole) error {
@@ -376,6 +379,7 @@ func TestHandleAssignMember_InternalSecretAllowsWildcardRole(t *testing.T) {
 
 	// Internal secret: no scopes in context.
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
 	input := &AssignMemberInput{
 		Body: assignMemberRequest{
@@ -593,8 +597,9 @@ func TestHandleCreateAPIKey_InternalSecretBypassesEscalationCheck(t *testing.T) 
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	// Internal secret: no scopes in context (nil).
+	// Internal secret: marked as an internal caller, no scopes.
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 	expiresIn := 30
 
 	input := &CreateAPIKeyInput{
@@ -681,10 +686,7 @@ func TestHandleCreateRole_UserDBPermissions_SubsetAllowed(t *testing.T) {
 
 // isHumaStatusError checks if the error has a GetStatus() method returning the expected code.
 func isHumaStatusError(err error, status int) bool {
-	type hasStatus interface {
-		GetStatus() int
-	}
-	if se, ok := err.(hasStatus); ok {
+	if se, ok := errors.AsType[huma.StatusError](err); ok {
 		return se.GetStatus() == status
 	}
 	return false
@@ -695,7 +697,7 @@ func TestHandleAssignMember_RoleNotFound_WithEscalationCheck(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
-	ms.GetProjectRoleFunc = func(_ context.Context, _ string) (*domain.ProjectRole, error) {
+	ms.GetProjectRoleFunc = func(_ context.Context, _ store.ProjectScope, _ string) (*domain.ProjectRole, error) {
 		return nil, store.ErrRoleNotFound
 	}
 	srv := newTestServer(t, ms, nil, nil)

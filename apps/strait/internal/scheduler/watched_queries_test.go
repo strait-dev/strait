@@ -3,9 +3,9 @@ package scheduler
 import (
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestDefaultWatchedQueries_PinQueuedStatusClauses(t *testing.T) {
@@ -16,8 +16,8 @@ func TestDefaultWatchedQueries_PinQueuedStatusClauses(t *testing.T) {
 		queriesByName[watched.Name] = watched
 	}
 
-	queuedStatusClause := "s.status = '" + string(domain.StatusQueued) + "'"
-	for _, name := range []string{"DequeueN", "PgQueClaimCandidates"} {
+	queuedStatusClause := "state = '" + string(domain.RunStateQueued) + "'"
+	for _, name := range []string{"ClaimCandidates", "DueRetries", "OldestQueuedAge"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 

@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-func TestInitMetrics(t *testing.T) {
+func TestInitMetrics_OBS020(t *testing.T) {
 	t.Parallel()
 	metrics, handler, shutdown, err := InitMetrics("test-service", "test")
 	if err != nil {
@@ -33,9 +33,6 @@ func TestInitMetrics(t *testing.T) {
 		DequeueDuration,
 	)
 	assert.NotNil(t, metrics.
-		DispatchDuration,
-	)
-	assert.NotNil(t, metrics.
 		DispatchErrors,
 	)
 	assert.NotNil(t, metrics.
@@ -48,7 +45,7 @@ func TestInitMetrics(t *testing.T) {
 		WebhookDeliveryAttempts,
 	)
 	assert.NotNil(t, metrics.
-		WebhookCircuitBreaker,
+		WebhookBreakerEndpoints,
 	)
 	assert.NotNil(t, metrics.
 		WebhookPayloadBytes,
@@ -355,7 +352,10 @@ func TestObserveSIEMBreakerState_RecordsValue(t *testing.T) {
 	found := false
 	for _, sm := range rm.ScopeMetrics {
 		for _, met := range sm.Metrics {
-			if met.Name == "test.siem.breaker.state" {
+			if met.Name != "test.siem.breaker.state" {
+				continue
+			}
+			{
 				g, ok := met.Data.(metricdata.Gauge[int64])
 				require.True(t, ok)
 				require.NotEmpty(t,

@@ -7,17 +7,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
-// TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls verifies that two
+// TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls_ACC014 verifies that two
 // TouchAPIKeyLastUsed calls inside the cooldown window only produce a
-// single UPDATE — the second call is a no-op and last_used_at retains
+// single UPDATE: the second call is a no-op and last_used_at retains
 // the first timestamp.
-func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls(t *testing.T) {
+func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls_ACC014(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -26,7 +27,7 @@ func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls(t *testing.T) {
 	store.SetAPIKeyTouchCooldownForTest(t, time.Hour)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-touch-throttle-" + newID(),
+		ProjectID: testutil.ID("proj-touch-throttle-" + newID()),
 		Name:      "throttle",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_thr",
@@ -36,7 +37,7 @@ func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		key.ID))
 
-	first, err := q.GetAPIKeyByID(ctx, key.ID)
+	first, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, first.
 		LastUsedAt,
@@ -46,7 +47,7 @@ func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		key.ID))
 
-	second, err := q.GetAPIKeyByID(ctx, key.ID)
+	second, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, second.
 		LastUsedAt,
@@ -56,13 +57,12 @@ func TestTouchAPIKeyLastUsed_ThrottlesRepeatedCalls(t *testing.T) {
 		Equal(*first.
 			LastUsedAt,
 		))
-
 }
 
-// TestTouchAPIKeyLastUsed_ReissuesAfterCooldown verifies that once the
+// TestTouchAPIKeyLastUsed_ReissuesAfterCooldown_ACC015 verifies that once the
 // cooldown elapses, the next call does issue an UPDATE and advances
 // last_used_at.
-func TestTouchAPIKeyLastUsed_ReissuesAfterCooldown(t *testing.T) {
+func TestTouchAPIKeyLastUsed_ReissuesAfterCooldown_ACC015(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -71,7 +71,7 @@ func TestTouchAPIKeyLastUsed_ReissuesAfterCooldown(t *testing.T) {
 	store.SetAPIKeyTouchCooldownForTest(t, 10*time.Millisecond)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-touch-cooldown-" + newID(),
+		ProjectID: testutil.ID("proj-touch-cooldown-" + newID()),
 		Name:      "cooldown",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_cool",
@@ -81,7 +81,7 @@ func TestTouchAPIKeyLastUsed_ReissuesAfterCooldown(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		key.ID))
 
-	first, _ := q.GetAPIKeyByID(ctx, key.ID)
+	first, _ := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NotNil(t, first.
 		LastUsedAt,
 	)
@@ -90,7 +90,7 @@ func TestTouchAPIKeyLastUsed_ReissuesAfterCooldown(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		key.ID))
 
-	second, _ := q.GetAPIKeyByID(ctx, key.ID)
+	second, _ := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NotNil(t, second.
 		LastUsedAt,
 	)
@@ -99,7 +99,6 @@ func TestTouchAPIKeyLastUsed_ReissuesAfterCooldown(t *testing.T) {
 		After(*first.
 			LastUsedAt,
 		))
-
 }
 
 // TestTouchAPIKeyLastUsed_BurstCoalescedIntoSingleUpdate is the regression
@@ -115,7 +114,7 @@ func TestTouchAPIKeyLastUsed_BurstCoalescedIntoSingleUpdate(t *testing.T) {
 	store.SetAPIKeyTouchCooldownForTest(t, time.Hour)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-touch-burst-" + newID(),
+		ProjectID: testutil.ID("proj-touch-burst-" + newID()),
 		Name:      "burst",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_burst",
@@ -127,11 +126,9 @@ func TestTouchAPIKeyLastUsed_BurstCoalescedIntoSingleUpdate(t *testing.T) {
 	for range burst {
 		require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 			key.ID))
-
 	}
 
-	got, err := q.GetAPIKeyByID(ctx, key.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.LastUsedAt)
-
 }

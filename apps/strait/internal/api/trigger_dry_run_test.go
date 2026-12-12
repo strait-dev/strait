@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -8,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestHandleTriggerDryRunReturnsValidationResult(t *testing.T) {
@@ -32,7 +33,8 @@ func TestHandleTriggerDryRunReturnsValidationResult(t *testing.T) {
 				MaxAttempts: 2,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			require.Equal(t, "project-1",
 				projectID)
 
@@ -128,5 +130,5 @@ func TestDryRunValidationWarningsSkipsDedupWhenDisabled(t *testing.T) {
 
 func TestDryRunJobInfoNilSafe(t *testing.T) {
 	t.Parallel()
-	require.Nil(t, dryRunJobInfo(nil))
+	require.Nil(t, dryRunJobInfo(nil, TriggerRequest{}))
 }

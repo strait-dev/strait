@@ -3,9 +3,14 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -21,6 +26,8 @@ func (p redisMetricsStatsProvider) PoolStats() *redis.PoolStats {
 }
 
 func TestRedisMetricsHookRecordsCommandOutcomesAndPool(t *testing.T) {
+	t.Parallel()
+
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	t.Cleanup(func() {
@@ -30,14 +37,15 @@ func TestRedisMetricsHookRecordsCommandOutcomesAndPool(t *testing.T) {
 	})
 
 	hook := newRedisMetricsHook(
-		newRedisRuntimeMetrics(provider.Meter("redis-metrics-test")),
+		provider.Meter("redis-metrics-test"),
 		"primary",
 		redisMetricsStatsProvider{stats: &redis.PoolStats{TotalConns: 5, IdleConns: 2}},
 	)
 	ctx := context.Background()
 	require.NoError(t,
 		hook.ProcessHook(func(
-			context.Context, redis.Cmder) error {
+			context.Context, redis.Cmder,
+		) error {
 			return nil
 		})(ctx, redis.NewStringCmd(ctx, "GET", "cache-key")))
 
@@ -61,6 +69,8 @@ func TestRedisMetricsHookRecordsCommandOutcomesAndPool(t *testing.T) {
 }
 
 func TestRedisMetricsNormalization(t *testing.T) {
+	t.Parallel()
+
 	require.Equal(t, "client",
 		normalizeRedisCommand(" CLIENT LIST "))
 	require.Equal(t, "unknown",
@@ -146,4 +156,89 @@ func redisAttrsMatch(got []attribute.KeyValue, want map[string]string) bool {
 		}
 	}
 	return true
+}
+
+func TestRedisCommandAttrsAreCachedAndBounded(t *testing.T) {
+	t.Parallel()
+
+	attrs := &redisCommandAttrs{}
+	first := attrs.option("get", "success")
+	require.Equal(t, first, attrs.option("get", "success"), "the same pair returns the cached option")
+	require.EqualValues(t, 1, attrs.size.Load())
+
+	for i := range 2 * maxRedisCommandAttrs {
+		attrs.option("cmd-"+strconv.Itoa(i), "success")
+	}
+	require.LessOrEqual(t, attrs.size.Load(), int32(maxRedisCommandAttrs), "the cache stops growing at its bound")
+}
+
+// countedReads is the pool of a client, which waits once for each command.
+type countedReads struct {
+	commands atomic.Uint32
+	reads    atomic.Int64
+}
+
+func (s *countedReads) PoolStats() *redis.PoolStats {
+	s.reads.Add(1)
+	waited := s.commands.Load()
+	return &redis.PoolStats{WaitCount: waited, WaitDurationNs: int64(waited) * int64(time.Millisecond), Timeouts: waited}
+}
+
+func TestRedisMetricsHookConcurrentPoolReads(t *testing.T) {
+	t.Parallel()
+	const callers, each = 8, 200
+	run := func(t *testing.T, meter string) (*countedReads, *sdkmetric.ManualReader) {
+		t.Helper()
+		reader := sdkmetric.NewManualReader()
+		provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+		stats := &countedReads{}
+		command := newRedisMetricsHook(provider.Meter(meter), "primary", stats).ProcessHook(
+			func(context.Context, redis.Cmder) error {
+				stats.commands.Add(1)
+				return nil
+			})
+		var wg conc.WaitGroup
+		for range callers {
+			wg.Go(func() {
+				for range each {
+					assert.NoError(t, command(t.Context(), redis.NewStringCmd(t.Context(), "GET", "key")))
+				}
+			})
+		}
+		wg.Wait()
+		return stats, reader
+	}
+
+	t.Run("OBS-099 the wait counters are the pool's, in whatever order the commands end", func(t *testing.T) {
+		t.Parallel()
+		_, reader := run(t, "obs099")
+		assert.EqualValues(t, callers*each, collectRedisSum(t, reader, "strait_redis_pool_waits_total"))
+		assert.EqualValues(t, callers*each, collectRedisSum(t, reader, "strait_redis_pool_timeouts_total"))
+	})
+
+	t.Run("OBS-100 a command does not read the pool, a collection does once", func(t *testing.T) {
+		t.Parallel()
+		stats, reader := run(t, "obs100")
+		assert.Zero(t, stats.reads.Load(), "the statistics are behind the lock every command takes")
+		collectRedisSum(t, reader, "strait_redis_pool_waits_total")
+		assert.EqualValues(t, 1, stats.reads.Load())
+	})
+}
+
+func collectRedisSum(t *testing.T, reader *sdkmetric.ManualReader, name string) int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name == name {
+				sum, ok := m.Data.(metricdata.Sum[int64])
+				require.True(t, ok)
+				require.Len(t, sum.DataPoints, 1)
+				return sum.DataPoints[0].Value
+			}
+		}
+	}
+	require.Failf(t, "metric not collected", "%s", name)
+	return 0
 }

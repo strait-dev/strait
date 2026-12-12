@@ -38,8 +38,8 @@
                 "pages": [
                   "introduction",
                   "choose-your-path",
-                  "guides/cloud-project-setup",
-                  "guides/cloud-dashboard",
+                  "guides/project-setup",
+                  "guides/dashboard",
                   "quickstart"
                 ]
               },
@@ -73,9 +73,11 @@
                   "operations/observability",
                   "operations/health-readiness",
                   "operations/incident-response",
+                  "operations/crash-data-loss",
                   "operations/queue-backlog",
                   "operations/database-saturation",
-                  "operations/redis-sequin-outage",
+                  "operations/live-updates-outage",
+                  "operations/job-chain-backlog",
                   "operations/webhook-delivery-backlog",
                   "operations/worker-fleet-scaling",
                   "concepts/debug-bundles"
@@ -201,6 +203,7 @@
                 "group": "Development",
                 "pages": [
                   "development/performance-reliability-0-1-6",
+                  "development/system-benchmark",
                   "development/release-docs-checklist"
                 ]
               }
@@ -244,13 +247,14 @@
                   "api-reference/event-sources",
                   "api-reference/workers",
                   "api-reference/projects",
+                  "api-reference/usage",
                   "api-reference/admin-ops",
                   "api-reference/generated-fields"
                 ]
               },
               {
                 "group": "Endpoints",
-                "openapi": "https://api.strait.dev/reference/openapi.json"
+                "openapi": "api-reference/openapi.json"
               }
             ]
           },
@@ -260,15 +264,6 @@
               {
                 "group": "CLI Reference",
                 "pages": ["cli/overview", "cli/api-keys"]
-              }
-            ]
-          },
-          {
-            "tab": "Billing",
-            "groups": [
-              {
-                "group": "Billing",
-                "pages": ["billing/pricing", "billing/faq"]
               }
             ]
           }
@@ -285,10 +280,6 @@
       {
         "label": "Website",
         "href": "https://strait.dev"
-      },
-      {
-        "label": "Dashboard",
-        "href": "https://app.strait.dev"
       }
     ]
   },
@@ -300,12 +291,12 @@
     }
   },
   "api": {
-    "baseUrl": "https://api.strait.dev",
+    "baseUrl": "http://localhost:8080",
     "playground": {
       "mode": "simple"
     }
   },
-  "openapi": "https://api.strait.dev/reference/openapi.json",
+  "openapi": "api-reference/openapi.json",
   "search": {
     "enabled": true
   },
@@ -350,6 +341,14 @@
     {
       "source": "/configuration/:slug",
       "destination": "/configuration/:slug"
+    },
+    {
+      "source": "/guides/cloud-project-setup",
+      "destination": "/guides/project-setup"
+    },
+    {
+      "source": "/guides/cloud-dashboard",
+      "destination": "/guides/dashboard"
     },
     {
       "source": "/guides/message-queues-vs-orchestration",

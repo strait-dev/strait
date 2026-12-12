@@ -3,26 +3,33 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"strait/internal/httputil"
 	"strait/internal/store"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// PgHealthQuerier provides live Postgres data that cannot be served from ClickHouse
-// (current job counts, queue depth).
+const (
+	truncHour  = "toStartOfHour"
+	truncDay   = "toStartOfDay"
+	bucketHour = "hour"
+)
+
+// PgHealthQuerier provides Postgres data that cannot be served from ClickHouse
+// (current job counts, queue depth, and the cost runs reported).
 type PgHealthQuerier interface {
 	CountJobs(ctx context.Context, projectID string) (total, active int, err error)
 	QueueDepth(ctx context.Context, projectID string) (int, error)
+	ReportedCostByPeriod(ctx context.Context, projectID string, from, to time.Time, daily bool) ([]store.ReportedCostPoint, error)
 }
 
 // AnalyticsStore implements analytics queries against ClickHouse tables.
-// It falls back to a PgHealthQuerier for live operational data that only
-// exists in Postgres (job counts, queue depth).
+// It falls back to a PgHealthQuerier for data that only exists in Postgres
+// (job counts, queue depth, reported cost).
 type AnalyticsStore struct {
 	client     *Client
 	pgFallback PgHealthQuerier
@@ -41,89 +48,19 @@ func NewAnalyticsStore(client *Client, pgFallback PgHealthQuerier) *AnalyticsSto
 func (s *AnalyticsStore) GetPerformanceAnalytics(ctx context.Context, projectID string, periodHours int) (*store.PerformanceAnalytics, error) {
 	since := time.Now().Add(-time.Duration(periodHours) * time.Hour)
 	result := &store.PerformanceAnalytics{
-		SlowestJobs: make([]store.JobPerformance, 0, 10),
-		Throughput:  store.ThroughputStats{PeriodHours: periodHours},
+		Throughput: store.ThroughputStats{PeriodHours: periodHours},
 	}
 
-	// Slowest jobs from run_analytics joined with job_metadata for slugs.
-	slowestQuery := `
-		SELECT ra.job_id,
-			COALESCE(jm.slug, ra.job_id) AS job_slug,
-			avg(ra.duration_ms / 1000.0) AS avg_duration,
-			quantile(0.95)(ra.duration_ms / 1000.0) AS p95_duration,
-			count() AS total_runs,
-			countIf(ra.status = 'failed') AS failed_runs
-		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
-		WHERE ra.project_id = ?
-			AND ra.created_at >= ?
-			AND ra.duration_ms > 0
-		GROUP BY ra.job_id, jm.slug
-		HAVING count() >= 5
-		ORDER BY avg_duration DESC
-		LIMIT 10`
-
-	rows, err := s.client.Query(ctx, slowestQuery, projectID, since)
+	jobs, err := s.slowestJobs(ctx, projectID, since)
 	if err != nil {
-		return nil, fmt.Errorf("clickhouse analytics slowest jobs: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var jp store.JobPerformance
-		if err := rows.Scan(&jp.JobID, &jp.JobSlug, &jp.AvgDurationSecs, &jp.P95DurationSecs, &jp.TotalRuns, &jp.FailedRuns); err != nil {
-			return nil, fmt.Errorf("clickhouse analytics slowest jobs scan: %w", err)
-		}
-		result.SlowestJobs = append(result.SlowestJobs, jp)
+	result.SlowestJobs = jobs
+	if err := s.scanThroughput(ctx, projectID, since, &result.Throughput); err != nil {
+		return nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("clickhouse analytics slowest jobs rows: %w", err)
-	}
-
-	// Throughput from run_analytics.
-	throughputQuery := `
-		SELECT
-			countIf(status = 'completed') AS completed,
-			countIf(status = 'failed') AS failed,
-			countIf(status = 'timed_out') AS timed_out,
-			countIf(status = 'canceled') AS canceled
-		FROM run_analytics
-		WHERE project_id = ? AND created_at >= ?`
-
-	throughputRow, err := s.client.QueryRow(ctx, throughputQuery, projectID, since)
-	if err != nil {
-		return nil, fmt.Errorf("clickhouse analytics throughput: %w", err)
-	}
-	if err := throughputRow.Scan(
-		&result.Throughput.Completed,
-		&result.Throughput.Failed,
-		&result.Throughput.TimedOut,
-		&result.Throughput.Canceled,
-	); err != nil {
-		return nil, fmt.Errorf("clickhouse analytics throughput: %w", err)
-	}
-
-	// Health summary: success rate and avg duration from ClickHouse,
-	// total_jobs, active_jobs, queue_depth from Postgres.
-	healthQuery := `
-		SELECT
-			CASE WHEN count() > 0
-				THEN round(countIf(status = 'completed') / count(), 4)
-				ELSE 0
-			END AS success_rate,
-			coalesce(avg(duration_ms / 1000.0), 0) AS avg_duration
-		FROM run_analytics
-		WHERE project_id = ? AND created_at >= ?`
-
-	healthRow, err := s.client.QueryRow(ctx, healthQuery, projectID, since)
-	if err != nil {
-		return nil, fmt.Errorf("clickhouse analytics health: %w", err)
-	}
-	if err := healthRow.Scan(
-		&result.HealthSummary.SuccessRate,
-		&result.HealthSummary.AvgDurationSecs,
-	); err != nil {
-		return nil, fmt.Errorf("clickhouse analytics health: %w", err)
+	if err := s.scanHealth(ctx, projectID, since, &result.HealthSummary); err != nil {
+		return nil, err
 	}
 
 	// Live data from Postgres.
@@ -147,9 +84,7 @@ func (s *AnalyticsStore) GetPerformanceAnalytics(ctx context.Context, projectID 
 
 // GetCostAnalytics returns aggregated cost data from ClickHouse.
 func (s *AnalyticsStore) GetCostAnalytics(ctx context.Context, projectID string, from, to time.Time) (*store.CostAnalytics, error) {
-	result := &store.CostAnalytics{
-		ByJob: make([]store.CostByJob, 0),
-	}
+	result := &store.CostAnalytics{}
 
 	usageQuery := `
 		SELECT coalesce(sum(compute_cost_microusd), 0),
@@ -167,31 +102,21 @@ func (s *AnalyticsStore) GetCostAnalytics(ctx context.Context, projectID string,
 		return nil, fmt.Errorf("clickhouse cost analytics launch totals: %w", err)
 	}
 
-	// By job breakdown.
-	jobQuery := `
-		SELECT ra.job_id,
-			coalesce(jm.slug, ra.job_id),
-			coalesce(sum(ra.compute_cost_microusd), 0),
-			count()
-		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
-		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
-		GROUP BY ra.job_id, jm.slug
-		ORDER BY coalesce(sum(ra.compute_cost_microusd), 0) DESC, count() DESC`
-	jobRows, err := s.client.Query(ctx, jobQuery, projectID, from, to)
+	byJob, err := s.costByJob(ctx, projectID, from, to)
 	if err != nil {
-		return nil, fmt.Errorf("clickhouse cost analytics by job: %w", err)
+		return nil, err
 	}
-	defer jobRows.Close()
-	for jobRows.Next() {
-		var j store.CostByJob
-		if err := jobRows.Scan(&j.JobID, &j.JobSlug, &j.CostMicrousd, &j.RunCount); err != nil {
-			return nil, fmt.Errorf("clickhouse cost analytics by job scan: %w", err)
+	result.ByJob = byJob
+
+	// Cost reports are not exported to ClickHouse.
+	if s.pgFallback != nil {
+		reported, err := s.pgFallback.ReportedCostByPeriod(ctx, projectID, from, to, true)
+		if err != nil {
+			return nil, fmt.Errorf("clickhouse cost analytics reported cost: %w", err)
 		}
-		result.ByJob = append(result.ByJob, j)
-	}
-	if err := jobRows.Err(); err != nil {
-		return nil, fmt.Errorf("clickhouse cost analytics by job rows: %w", err)
+		for _, point := range reported {
+			result.ReportedCostMicrousd += point.MicroUSD
+		}
 	}
 
 	return result, nil
@@ -206,9 +131,9 @@ func isShortPeriod(from, to time.Time) bool {
 func (s *AnalyticsStore) GetCostTrends(ctx context.Context, projectID string, from, to time.Time) ([]store.CostTrendPoint, error) {
 	var truncFn string
 	if isShortPeriod(from, to) {
-		truncFn = "toStartOfHour"
+		truncFn = truncHour
 	} else {
-		truncFn = "toStartOfDay"
+		truncFn = truncDay
 	}
 
 	query := fmt.Sprintf(`
@@ -227,6 +152,7 @@ func (s *AnalyticsStore) GetCostTrends(ctx context.Context, projectID string, fr
 	defer rows.Close()
 
 	points := make([]store.CostTrendPoint, 0)
+	var periods []time.Time
 	for rows.Next() {
 		var p store.CostTrendPoint
 		var period time.Time
@@ -235,8 +161,12 @@ func (s *AnalyticsStore) GetCostTrends(ctx context.Context, projectID string, fr
 		}
 		p.Period = period.Format(time.RFC3339)
 		points = append(points, p)
+		periods = append(periods, period)
 	}
-	return points, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("clickhouse cost trends rows: %w", err)
+	}
+	return s.addReportedTrend(ctx, projectID, from, to, points, periods)
 }
 
 // GetTopCosts returns top-cost entities by recorded compute cost.
@@ -247,7 +177,7 @@ func (s *AnalyticsStore) GetTopCosts(ctx context.Context, projectID string, from
 			coalesce(sum(ra.compute_cost_microusd), 0) AS cost,
 			count() AS run_count
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		ORDER BY cost DESC, run_count DESC
@@ -329,51 +259,18 @@ func (s *AnalyticsStore) GetCostOutliers(ctx context.Context, projectID string, 
 	return outliers, nil
 }
 
-// PgHealthAdapter implements PgHealthQuerier by running simple count queries
-// against a Postgres connection pool.
-type PgHealthAdapter struct {
-	pool *pgxpool.Pool
-}
-
-// NewPgHealthAdapter creates a PgHealthQuerier backed by a pgx connection pool.
-func NewPgHealthAdapter(pool *pgxpool.Pool) *PgHealthAdapter {
-	return &PgHealthAdapter{pool: pool}
-}
-
-func (a *PgHealthAdapter) CountJobs(ctx context.Context, projectID string) (total, active int, err error) {
-	err = a.pool.QueryRow(ctx,
-		`SELECT
-			(SELECT COUNT(*) FROM jobs WHERE project_id = $1),
-			(SELECT COUNT(*) FROM jobs WHERE project_id = $1 AND enabled = true)`,
-		projectID,
-	).Scan(&total, &active)
-	if err != nil {
-		return 0, 0, fmt.Errorf("count jobs: %w", err)
-	}
-	return total, active, nil
-}
-
-func (a *PgHealthAdapter) QueueDepth(ctx context.Context, projectID string) (int, error) {
-	var depth int
-	err := a.pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM job_run_read_state WHERE project_id = $1 AND status = 'queued'`,
-		projectID,
-	).Scan(&depth)
-	if err != nil {
-		return 0, fmt.Errorf("queue depth: %w", err)
-	}
-	return depth, nil
-}
-
 // GetApprovalStats returns aggregate approval statistics from ClickHouse.
 func (s *AnalyticsStore) GetApprovalStats(ctx context.Context, projectID string, from, to time.Time) (*store.ApprovalStats, error) {
+	// The table has a row for each state an approval reached, and the relay can
+	// write one again, so approvals are counted by id. An average of no rows is
+	// not a number, which no response can carry.
 	query := `
 		SELECT
-			count() AS total_requested,
-			countIf(status = 'approved') AS total_approved,
-			countIf(status = 'timed_out') AS total_timed_out,
-			countIf(status = 'pending') AS total_pending,
-			coalesce(
+			uniqExact(approval_id) AS total_requested,
+			uniqExactIf(approval_id, status = 'approved') AS total_approved,
+			uniqExactIf(approval_id, status = 'timed_out') AS total_timed_out,
+			uniqExact(approval_id) - uniqExactIf(approval_id, status != 'pending') AS total_pending,
+			ifNotFinite(
 				avgIf(
 					dateDiff('second', requested_at, approved_at),
 					status = 'approved' AND approved_at IS NOT NULL
@@ -402,13 +299,56 @@ func (s *AnalyticsStore) GetApprovalStats(ctx context.Context, projectID string,
 	return &stats, nil
 }
 
-// Run Analytics.
+// PgHealthAdapter implements PgHealthQuerier by running simple count queries
+// against Postgres.
+type PgHealthAdapter struct {
+	pool store.DBTX
+}
+
+// NewPgHealthAdapter creates a PgHealthQuerier backed by db.
+func NewPgHealthAdapter(db store.DBTX) *PgHealthAdapter {
+	return &PgHealthAdapter{pool: db}
+}
+
+func (a *PgHealthAdapter) CountJobs(ctx context.Context, projectID string) (total, active int, err error) {
+	err = a.pool.QueryRow(ctx,
+		`SELECT
+			(SELECT COUNT(*) FROM jobs WHERE project_id = $1),
+			(SELECT COUNT(*) FROM jobs WHERE project_id = $1 AND enabled = true)`,
+		projectID,
+	).Scan(&total, &active)
+	if err != nil {
+		return 0, 0, fmt.Errorf("count jobs: %w", err)
+	}
+	return total, active, nil
+}
+
+// ReportedCostByPeriod implements PgHealthQuerier.
+func (a *PgHealthAdapter) ReportedCostByPeriod(ctx context.Context, projectID string, from, to time.Time, daily bool) ([]store.ReportedCostPoint, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("reported cost: %w", err)
+	}
+	return store.New(a.pool).GetReportedCostByPeriod(ctx, scope, from, to, daily)
+}
+
+func (a *PgHealthAdapter) QueueDepth(ctx context.Context, projectID string) (int, error) {
+	var depth int
+	err := a.pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM runs WHERE project_id = $1 AND state = 'queued'`,
+		projectID,
+	).Scan(&depth)
+	if err != nil {
+		return 0, fmt.Errorf("queue depth: %w", err)
+	}
+	return depth, nil
+}
 
 // GetRunTimeline returns run status counts grouped by time bucket.
 func (s *AnalyticsStore) GetRunTimeline(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.RunTimelineBucket, error) {
-	truncFn := "toStartOfDay"
-	if bucket == "hour" {
-		truncFn = "toStartOfHour"
+	truncFn := truncDay
+	if bucket == bucketHour {
+		truncFn = truncHour
 	}
 
 	query := fmt.Sprintf(`
@@ -440,6 +380,8 @@ func (s *AnalyticsStore) GetRunTimeline(ctx context.Context, projectID string, f
 	}
 	return result, rows.Err()
 }
+
+// Run Analytics.
 
 // GetRunDurationDistribution returns runs bucketed by duration range.
 func (s *AnalyticsStore) GetRunDurationDistribution(ctx context.Context, projectID string, from, to time.Time) ([]store.RunDurationBucket, error) {
@@ -486,7 +428,8 @@ func (s *AnalyticsStore) GetRunDurationDistribution(ctx context.Context, project
 	return buckets, nil
 }
 
-// GetRunFailureReasons returns top failure messages from run events.
+// GetRunFailureReasons returns top failure messages from run events. A state
+// change is left out: its message only names the state the run moved to.
 func (s *AnalyticsStore) GetRunFailureReasons(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.RunFailureReason, error) {
 	query := `
 		SELECT message_class,
@@ -494,7 +437,8 @@ func (s *AnalyticsStore) GetRunFailureReasons(ctx context.Context, projectID str
 			max(created_at) AS last_seen,
 			any(run_id) AS example_run_id
 		FROM run_events
-		WHERE project_id = ? AND level = 'error' AND created_at >= ? AND created_at < ?
+		WHERE project_id = ? AND level = 'error' AND event_type != 'state_changed'
+			AND created_at >= ? AND created_at < ?
 		GROUP BY message_class
 		ORDER BY count DESC
 		LIMIT ?`
@@ -505,12 +449,7 @@ func (s *AnalyticsStore) GetRunFailureReasons(ctx context.Context, projectID str
 	}
 	defer rows.Close()
 
-	type failureReasonAgg struct {
-		reason   store.RunFailureReason
-		lastSeen time.Time
-	}
-	byReason := make(map[string]*failureReasonAgg)
-	order := make([]string, 0)
+	totals := failureTotals{byReason: make(map[string]*failureTotal)}
 	for rows.Next() {
 		var rawMessage string
 		var count int
@@ -519,36 +458,88 @@ func (s *AnalyticsStore) GetRunFailureReasons(ctx context.Context, projectID str
 		if err := rows.Scan(&rawMessage, &count, &lastSeen, &exampleRunID); err != nil {
 			return nil, fmt.Errorf("clickhouse failure reasons scan: %w", err)
 		}
-		reason := safeRunFailureReason(rawMessage)
-		agg, ok := byReason[reason]
-		if !ok {
-			agg = &failureReasonAgg{
-				reason: store.RunFailureReason{
-					Message:      reason,
-					ExampleRunID: exampleRunID,
-				},
-				lastSeen: lastSeen,
-			}
-			byReason[reason] = agg
-			order = append(order, reason)
-		}
-		agg.reason.Count += count
-		if lastSeen.After(agg.lastSeen) || agg.reason.LastSeen == "" {
-			agg.lastSeen = lastSeen
-			agg.reason.LastSeen = lastSeen.Format(time.RFC3339)
-			agg.reason.ExampleRunID = exampleRunID
-		}
+		totals.add(safeRunFailureReason(rawMessage), count, lastSeen, exampleRunID)
 	}
-	result := make([]store.RunFailureReason, 0, len(order))
-	for _, reason := range order {
-		result = append(result, byReason[reason].reason)
+	return totals.sorted(), rows.Err()
+}
+
+type failureTotal struct {
+	reason   store.RunFailureReason
+	lastSeen time.Time
+}
+
+// failureTotals merges the message classes that read as the same reason.
+type failureTotals struct {
+	byReason map[string]*failureTotal
+	order    []string
+}
+
+// add counts one message class. The newest one seen names the example run.
+func (t *failureTotals) add(reason string, count int, lastSeen time.Time, exampleRunID string) {
+	agg, ok := t.byReason[reason]
+	if !ok {
+		agg = &failureTotal{
+			reason: store.RunFailureReason{
+				Message:      reason,
+				ExampleRunID: exampleRunID,
+			},
+			lastSeen: lastSeen,
+		}
+		t.byReason[reason] = agg
+		t.order = append(t.order, reason)
+	}
+	agg.reason.Count += count
+	if lastSeen.After(agg.lastSeen) || agg.reason.LastSeen == "" {
+		agg.lastSeen = lastSeen
+		agg.reason.LastSeen = lastSeen.Format(time.RFC3339)
+		agg.reason.ExampleRunID = exampleRunID
+	}
+}
+
+// sorted returns the reasons by count, ties in the order first seen.
+func (t *failureTotals) sorted() []store.RunFailureReason {
+	result := make([]store.RunFailureReason, 0, len(t.order))
+	for _, reason := range t.order {
+		result = append(result, t.byReason[reason].reason) //nolint:nilaway // order holds only keys of byReason
 	}
 	sort.SliceStable(result, func(i, j int) bool {
 		return result[i].Count > result[j].Count
 	})
-	return result, rows.Err()
+	return result
 }
 
+// GetRunSummary returns aggregate run statistics.
+func (s *AnalyticsStore) GetRunSummary(ctx context.Context, projectID string, from, to time.Time) (*store.RunSummary, error) {
+	query := `
+		SELECT
+			count() AS total,
+			countIf(status = 'completed') AS completed,
+			countIf(status = 'failed') AS failed,
+			countIf(status = 'timed_out') AS timed_out,
+			CASE WHEN count() > 0
+				THEN countIf(status = 'completed') / count()
+				ELSE 0
+			END AS success_rate,
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms,
+			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_duration_ms
+		FROM run_analytics
+		WHERE project_id = ? AND created_at >= ? AND created_at < ?`
+
+	var summary store.RunSummary
+	summaryRow, err := s.client.QueryRow(ctx, query, projectID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse run summary: %w", err)
+	}
+	if err := summaryRow.Scan(
+		&summary.Total, &summary.Completed, &summary.Failed, &summary.TimedOut,
+		&summary.SuccessRate, &summary.AvgDurationMs, &summary.P95DurationMs,
+	); err != nil {
+		return nil, fmt.Errorf("clickhouse run summary: %w", err)
+	}
+	return &summary, nil
+}
+
+//nolint:cyclop,gocyclo // one case per failure class
 func safeRunFailureReason(message string) string {
 	normalized := strings.ToLower(strings.TrimSpace(message))
 	if normalized == "" {
@@ -580,37 +571,6 @@ func safeRunFailureReason(message string) string {
 	}
 }
 
-// GetRunSummary returns aggregate run statistics.
-func (s *AnalyticsStore) GetRunSummary(ctx context.Context, projectID string, from, to time.Time) (*store.RunSummary, error) {
-	query := `
-		SELECT
-			count() AS total,
-			countIf(status = 'completed') AS completed,
-			countIf(status = 'failed') AS failed,
-			countIf(status = 'timed_out') AS timed_out,
-			CASE WHEN count() > 0
-				THEN countIf(status = 'completed') / count()
-				ELSE 0
-			END AS success_rate,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms,
-			coalesce(quantile(0.95)(duration_ms), 0) AS p95_duration_ms
-		FROM run_analytics
-		WHERE project_id = ? AND created_at >= ? AND created_at < ?`
-
-	var summary store.RunSummary
-	summaryRow, err := s.client.QueryRow(ctx, query, projectID, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("clickhouse run summary: %w", err)
-	}
-	if err := summaryRow.Scan(
-		&summary.Total, &summary.Completed, &summary.Failed, &summary.TimedOut,
-		&summary.SuccessRate, &summary.AvgDurationMs, &summary.P95DurationMs,
-	); err != nil {
-		return nil, fmt.Errorf("clickhouse run summary: %w", err)
-	}
-	return &summary, nil
-}
-
 // GetRunsByTrigger returns run stats grouped by trigger type.
 func (s *AnalyticsStore) GetRunsByTrigger(ctx context.Context, projectID string, from, to time.Time) ([]store.RunsByTrigger, error) {
 	query := `
@@ -618,7 +578,7 @@ func (s *AnalyticsStore) GetRunsByTrigger(ctx context.Context, projectID string,
 			count() AS total,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY triggered_by
@@ -641,21 +601,19 @@ func (s *AnalyticsStore) GetRunsByTrigger(ctx context.Context, projectID string,
 	return result, rows.Err()
 }
 
-// Job Analytics.
-
 // GetJobHistory returns a timeline of run stats for a specific job.
 func (s *AnalyticsStore) GetJobHistory(ctx context.Context, projectID, jobID string, from, to time.Time, bucket string) ([]store.JobHistoryBucket, error) {
-	truncFn := "toStartOfDay"
-	if bucket == "hour" {
-		truncFn = "toStartOfHour"
+	truncFn := truncDay
+	if bucket == bucketHour {
+		truncFn = truncHour
 	}
 
 	query := fmt.Sprintf(`
 		SELECT %s(created_at) AS period,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms,
-			coalesce(quantile(0.95)(duration_ms), 0) AS p95_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms,
+			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_duration_ms
 		FROM run_analytics
 		WHERE project_id = ? AND job_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY period
@@ -680,6 +638,8 @@ func (s *AnalyticsStore) GetJobHistory(ctx context.Context, projectID, jobID str
 	return result, rows.Err()
 }
 
+// Job Analytics.
+
 // GetJobComparison compares metrics across specified jobs.
 func (s *AnalyticsStore) GetJobComparison(ctx context.Context, projectID string, jobIDs []string, from, to time.Time) ([]store.JobComparison, error) {
 	query := `
@@ -690,10 +650,10 @@ func (s *AnalyticsStore) GetJobComparison(ctx context.Context, projectID string,
 				THEN countIf(ra.status = 'completed') / count()
 				ELSE 0
 			END AS success_rate,
-			coalesce(avg(ra.duration_ms), 0) AS avg_duration_ms,
+			ifNotFinite(avg(ra.duration_ms), 0) AS avg_duration_ms,
 			coalesce(sum(ra.compute_cost_microusd), 0) AS cost
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.job_id IN ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		ORDER BY total DESC`
@@ -728,7 +688,7 @@ func (s *AnalyticsStore) GetJobReliability(ctx context.Context, projectID string
 			countIf(ra.status = 'failed') AS failed,
 			0 AS consecutive_failures
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		HAVING count() >= 5
@@ -759,7 +719,7 @@ func (s *AnalyticsStore) GetRunsByVersion(ctx context.Context, projectID, jobID 
 			count() AS total,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM run_analytics
 		WHERE project_id = ? AND job_id = ? AND created_at >= ? AND created_at < ?
 			AND job_version_id != ''
@@ -795,7 +755,7 @@ func (s *AnalyticsStore) GetJobCostRanking(ctx context.Context, projectID string
 				ELSE 0
 			END AS avg_cost_per_run
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		ORDER BY total_cost DESC, run_count DESC
@@ -830,7 +790,7 @@ func (s *AnalyticsStore) GetTopFailingJobs(ctx context.Context, projectID string
 				ELSE 0
 			END AS failure_rate
 		FROM run_analytics ra
-		LEFT JOIN job_metadata FINAL jm ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
 		HAVING countIf(ra.status = 'failed') > 0
@@ -854,8 +814,6 @@ func (s *AnalyticsStore) GetTopFailingJobs(ctx context.Context, projectID string
 	return result, rows.Err()
 }
 
-// Tag Analytics.
-
 // GetTagSummary groups run stats by tag key/value pairs.
 func (s *AnalyticsStore) GetTagSummary(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TagSummary, error) {
 	query := `
@@ -865,9 +823,9 @@ func (s *AnalyticsStore) GetTagSummary(ctx context.Context, projectID string, fr
 			count() AS total,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM run_analytics
-		ARRAY JOIN arrayJoin(JSONExtractKeysAndValues(tags, 'String')) AS kv
+		ARRAY JOIN JSONExtractKeysAndValues(tags, 'String') AS kv
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 			AND tags != '{}'
 		GROUP BY tag_key, tag_value
@@ -891,6 +849,8 @@ func (s *AnalyticsStore) GetTagSummary(ctx context.Context, projectID string, fr
 	return result, rows.Err()
 }
 
+// Tag Analytics.
+
 // GetTopFailingTags ranks tags by failure rate.
 func (s *AnalyticsStore) GetTopFailingTags(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TopFailingTag, error) {
 	query := `
@@ -904,7 +864,7 @@ func (s *AnalyticsStore) GetTopFailingTags(ctx context.Context, projectID string
 				ELSE 0
 			END AS failure_rate
 		FROM run_analytics
-		ARRAY JOIN arrayJoin(JSONExtractKeysAndValues(tags, 'String')) AS kv
+		ARRAY JOIN JSONExtractKeysAndValues(tags, 'String') AS kv
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 			AND tags != '{}'
 		GROUP BY tag_key, tag_value
@@ -938,7 +898,7 @@ func (s *AnalyticsStore) GetTagCost(ctx context.Context, projectID string, from,
 			coalesce(sum(compute_cost_microusd), 0) AS total_cost,
 			count() AS run_count
 		FROM run_analytics
-		ARRAY JOIN arrayJoin(JSONExtractKeysAndValues(tags, 'String')) AS kv
+		ARRAY JOIN JSONExtractKeysAndValues(tags, 'String') AS kv
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 			AND tags != '{}'
 		GROUP BY tag_key, tag_value
@@ -962,14 +922,12 @@ func (s *AnalyticsStore) GetTagCost(ctx context.Context, projectID string, from,
 	return result, rows.Err()
 }
 
-// Workflow Analytics.
-
 // GetWorkflowStepDurations returns duration stats per workflow step.
 func (s *AnalyticsStore) GetWorkflowStepDurations(ctx context.Context, projectID, workflowID string, from, to time.Time) ([]store.StepDuration, error) {
 	query := `
 		SELECT step_ref,
-			coalesce(avg(duration_ms), 0) AS avg_ms,
-			coalesce(quantile(0.95)(duration_ms), 0) AS p95_ms,
+			ifNotFinite(avg(duration_ms), 0) AS avg_ms,
+			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_ms,
 			count() AS count,
 			CASE WHEN count() > 0
 				THEN countIf(status = 'failed') / count()
@@ -997,11 +955,13 @@ func (s *AnalyticsStore) GetWorkflowStepDurations(ctx context.Context, projectID
 	return result, rows.Err()
 }
 
+// Workflow Analytics.
+
 // GetWorkflowCompletionRates returns completion counts by time bucket.
-func (s *AnalyticsStore) GetWorkflowCompletionRates(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error) {
-	truncFn := "toStartOfDay"
-	if bucket == "hour" {
-		truncFn = "toStartOfHour"
+func (s *AnalyticsStore) GetWorkflowCompletionRates(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error) { //nolint:dupl // two reports over different tables; each keeps its columns in view
+	truncFn := truncDay
+	if bucket == bucketHour {
+		truncFn = truncHour
 	}
 
 	query := fmt.Sprintf(`
@@ -1044,7 +1004,7 @@ func (s *AnalyticsStore) GetWorkflowSummary(ctx context.Context, projectID strin
 				THEN countIf(status = 'completed') / count()
 				ELSE 0
 			END AS success_rate,
-			coalesce(avg(duration_ms), 0) AS avg_duration_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM workflow_run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?`
 
@@ -1062,8 +1022,6 @@ func (s *AnalyticsStore) GetWorkflowSummary(ctx context.Context, projectID strin
 	return &summary, nil
 }
 
-// Webhook Analytics.
-
 // GetWebhookDeliveryStats returns delivery stats per webhook URL.
 func (s *AnalyticsStore) GetWebhookDeliveryStats(ctx context.Context, projectID string, from, to time.Time) ([]store.WebhookEndpointStats, error) {
 	query := `
@@ -1072,8 +1030,8 @@ func (s *AnalyticsStore) GetWebhookDeliveryStats(ctx context.Context, projectID 
 			countIf(status = 'delivered') AS delivered,
 			countIf(status = 'failed') AS failed,
 			countIf(status = 'dead') AS dead,
-			coalesce(avg(duration_ms), 0) AS avg_latency_ms,
-			coalesce(quantile(0.95)(duration_ms), 0) AS p95_latency_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_latency_ms,
+			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_latency_ms
 		FROM webhook_delivery_events
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY webhook_host
@@ -1097,11 +1055,13 @@ func (s *AnalyticsStore) GetWebhookDeliveryStats(ctx context.Context, projectID 
 	return result, rows.Err()
 }
 
+// Webhook Analytics.
+
 // GetWebhookEndpointHealth returns per-URL health over time.
 func (s *AnalyticsStore) GetWebhookEndpointHealth(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WebhookHealthBucket, error) {
-	truncFn := "toStartOfDay"
-	if bucket == "hour" {
-		truncFn = "toStartOfHour"
+	truncFn := truncDay
+	if bucket == bucketHour {
+		truncFn = truncHour
 	}
 
 	query := fmt.Sprintf(`
@@ -1111,7 +1071,7 @@ func (s *AnalyticsStore) GetWebhookEndpointHealth(ctx context.Context, projectID
 				THEN countIf(status = 'delivered') / count()
 				ELSE 0
 			END AS success_rate,
-			coalesce(avg(duration_ms), 0) AS avg_latency_ms
+			ifNotFinite(avg(duration_ms), 0) AS avg_latency_ms
 		FROM webhook_delivery_events
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY webhook_host, period
@@ -1173,24 +1133,18 @@ func (s *AnalyticsStore) GetTopFailingWebhooks(ctx context.Context, projectID st
 	return result, rows.Err()
 }
 
-func redactWebhookAnalyticsURL(rawURL string) string {
-	return httputil.RedactURLForLog(rawURL)
-}
-
-// Event Analytics.
-
 // GetEventVolume returns event trigger counts by time bucket.
-func (s *AnalyticsStore) GetEventVolume(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.EventVolumeBucket, error) {
-	truncFn := "toStartOfDay"
-	if bucket == "hour" {
-		truncFn = "toStartOfHour"
+func (s *AnalyticsStore) GetEventVolume(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.EventVolumeBucket, error) { //nolint:dupl // two reports over different tables; each keeps its columns in view
+	truncFn := truncDay
+	if bucket == bucketHour {
+		truncFn = truncHour
 	}
 
 	query := fmt.Sprintf(`
 		SELECT %s(created_at) AS period,
-			countIf(status = 'created') AS created,
-			countIf(status = 'received') AS received,
-			countIf(status = 'timed_out') AS timed_out
+			uniqExactIf(trigger_id, status = 'waiting') AS created,
+			uniqExactIf(trigger_id, status = 'received') AS received,
+			uniqExactIf(trigger_id, status = 'timed_out') AS timed_out
 		FROM event_trigger_events
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY period
@@ -1215,18 +1169,30 @@ func (s *AnalyticsStore) GetEventVolume(ctx context.Context, projectID string, f
 	return result, rows.Err()
 }
 
+func redactWebhookAnalyticsURL(rawURL string) string {
+	return httputil.RedactURLForLog(rawURL)
+}
+
+// Event Analytics.
+
 // GetEventLatency returns aggregate event wait duration statistics.
 func (s *AnalyticsStore) GetEventLatency(ctx context.Context, projectID string, from, to time.Time) (*store.EventLatencyStats, error) {
+	// A wait's row can be written twice, so each wait is taken once. An
+	// aggregate of no rows is NaN, which a JSON response cannot carry.
 	query := `
 		SELECT
-			coalesce(avg(wait_duration_ms), 0) AS avg_ms,
-			coalesce(quantile(0.50)(wait_duration_ms), 0) AS p50_ms,
-			coalesce(quantile(0.95)(wait_duration_ms), 0) AS p95_ms,
-			coalesce(quantile(0.99)(wait_duration_ms), 0) AS p99_ms,
+			ifNotFinite(avg(waited_ms), 0) AS avg_ms,
+			ifNotFinite(quantile(0.50)(waited_ms), 0) AS p50_ms,
+			ifNotFinite(quantile(0.95)(waited_ms), 0) AS p95_ms,
+			ifNotFinite(quantile(0.99)(waited_ms), 0) AS p99_ms,
 			count() AS count
-		FROM event_trigger_events
-		WHERE project_id = ? AND created_at >= ? AND created_at < ?
-			AND status = 'received' AND wait_duration_ms > 0`
+		FROM (
+			SELECT any(wait_duration_ms) AS waited_ms
+			FROM event_trigger_events
+			WHERE project_id = ? AND created_at >= ? AND created_at < ?
+				AND status = 'received' AND wait_duration_ms > 0
+			GROUP BY trigger_id
+		)`
 
 	var stats store.EventLatencyStats
 	latencyRow, err := s.client.QueryRow(ctx, query, projectID, from, to)
@@ -1241,8 +1207,6 @@ func (s *AnalyticsStore) GetEventLatency(ctx context.Context, projectID string, 
 	return &stats, nil
 }
 
-// Cost Analytics (new endpoints).
-
 // GetCostForecast projects future costs based on recent daily rate.
 func (s *AnalyticsStore) GetCostForecast(ctx context.Context, projectID string, from, to time.Time) (*store.CostForecast, error) {
 	query := `
@@ -1255,12 +1219,12 @@ func (s *AnalyticsStore) GetCostForecast(ctx context.Context, projectID string, 
 			ORDER BY day
 		)
 		SELECT
-			coalesce(avg(daily_cost), 0) AS daily_rate,
-			coalesce(avg(daily_cost) * 30, 0) AS projected_monthly,
-			CASE WHEN count() >= 2
+			ifNotFinite(avg(daily_cost), 0) AS daily_rate,
+			ifNotFinite(avg(daily_cost) * 30, 0) AS projected_monthly,
+			ifNotFinite(CASE WHEN count() >= 2
 				THEN ((last_value(daily_cost) - first_value(daily_cost)) / greatest(first_value(daily_cost), 1)) * 100
 				ELSE 0
-			END AS trend_pct
+			END, 0) AS trend_pct
 		FROM daily`
 
 	var forecast store.CostForecast
@@ -1275,6 +1239,8 @@ func (s *AnalyticsStore) GetCostForecast(ctx context.Context, projectID string, 
 	}
 	return &forecast, nil
 }
+
+// Cost Analytics (new endpoints).
 
 // GetCostByTrigger groups cost by trigger type.
 func (s *AnalyticsStore) GetCostByTrigger(ctx context.Context, projectID string, from, to time.Time) ([]store.CostByTrigger, error) {
@@ -1314,4 +1280,189 @@ func (s *AnalyticsStore) GetCostByTrigger(ctx context.Context, projectID string,
 		}
 	}
 	return result, nil
+}
+
+// GetPerformanceAnalyticsScoped is GetPerformanceAnalytics for the project of the scope.
+func (s *AnalyticsStore) GetPerformanceAnalyticsScoped(ctx context.Context, scope store.ProjectScope, periodHours int) (*store.PerformanceAnalytics, error) {
+	return s.GetPerformanceAnalytics(ctx, scope.ProjectID(), periodHours)
+}
+
+// The scoped forms of the reads Postgres also serves. ClickHouse holds no row level security, so
+// the scope is what names the one project whose rows a query may read.
+
+// GetCostAnalyticsScoped is GetCostAnalytics for the project of the scope.
+func (s *AnalyticsStore) GetCostAnalyticsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.CostAnalytics, error) {
+	return s.GetCostAnalytics(ctx, scope.ProjectID(), from, to)
+}
+
+// GetCostTrendsScoped is GetCostTrends for the project of the scope.
+func (s *AnalyticsStore) GetCostTrendsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) ([]store.CostTrendPoint, error) {
+	return s.GetCostTrends(ctx, scope.ProjectID(), from, to)
+}
+
+// GetTopCostsScoped is GetTopCosts for the project of the scope.
+func (s *AnalyticsStore) GetTopCostsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, limit int) ([]store.TopCostItem, error) {
+	return s.GetTopCosts(ctx, scope.ProjectID(), from, to, limit)
+}
+
+// GetCostOutliersScoped is GetCostOutliers for the project of the scope.
+func (s *AnalyticsStore) GetCostOutliersScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, threshold float64) ([]store.CostOutlier, error) {
+	return s.GetCostOutliers(ctx, scope.ProjectID(), from, to, threshold)
+}
+
+// GetApprovalStatsScoped is GetApprovalStats for the project of the scope.
+func (s *AnalyticsStore) GetApprovalStatsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.ApprovalStats, error) {
+	return s.GetApprovalStats(ctx, scope.ProjectID(), from, to)
+}
+
+func (s *AnalyticsStore) slowestJobs(ctx context.Context, projectID string, since time.Time) ([]store.JobPerformance, error) {
+	// Slowest jobs from run_analytics joined with job_metadata for slugs.
+	slowestQuery := `
+		SELECT ra.job_id,
+			COALESCE(jm.slug, ra.job_id) AS job_slug,
+			ifNotFinite(avg(ra.duration_ms / 1000.0), 0) AS avg_duration,
+			ifNotFinite(quantile(0.95)(ra.duration_ms / 1000.0), 0) AS p95_duration,
+			count() AS total_runs,
+			countIf(ra.status = 'failed') AS failed_runs
+		FROM run_analytics ra
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		WHERE ra.project_id = ?
+			AND ra.created_at >= ?
+			AND ra.duration_ms > 0
+		GROUP BY ra.job_id, jm.slug
+		HAVING count() >= 5
+		ORDER BY avg_duration DESC
+		LIMIT 10`
+
+	jobs := make([]store.JobPerformance, 0, 10)
+	rows, err := s.client.Query(ctx, slowestQuery, projectID, since)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse analytics slowest jobs: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var jp store.JobPerformance
+		if err := rows.Scan(&jp.JobID, &jp.JobSlug, &jp.AvgDurationSecs, &jp.P95DurationSecs, &jp.TotalRuns, &jp.FailedRuns); err != nil {
+			return nil, fmt.Errorf("clickhouse analytics slowest jobs scan: %w", err)
+		}
+		jobs = append(jobs, jp)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("clickhouse analytics slowest jobs rows: %w", err)
+	}
+	return jobs, nil
+}
+
+// scanThroughput fills the counts of stats and leaves its period alone.
+func (s *AnalyticsStore) scanThroughput(ctx context.Context, projectID string, since time.Time, stats *store.ThroughputStats) error {
+	// Throughput from run_analytics.
+	throughputQuery := `
+		SELECT
+			countIf(status = 'completed') AS completed,
+			countIf(status = 'failed') AS failed,
+			countIf(status = 'timed_out') AS timed_out,
+			countIf(status = 'canceled') AS canceled
+		FROM run_analytics
+		WHERE project_id = ? AND created_at >= ?`
+
+	throughputRow, err := s.client.QueryRow(ctx, throughputQuery, projectID, since)
+	if err != nil {
+		return fmt.Errorf("clickhouse analytics throughput: %w", err)
+	}
+	if err := throughputRow.Scan(
+		&stats.Completed,
+		&stats.Failed,
+		&stats.TimedOut,
+		&stats.Canceled,
+	); err != nil {
+		return fmt.Errorf("clickhouse analytics throughput: %w", err)
+	}
+	return nil
+}
+
+// scanHealth fills the part of the health summary ClickHouse holds.
+func (s *AnalyticsStore) scanHealth(ctx context.Context, projectID string, since time.Time, summary *store.HealthSummary) error {
+	healthQuery := `
+		SELECT
+			CASE WHEN count() > 0
+				THEN round(countIf(status = 'completed') / count(), 4)
+				ELSE 0
+			END AS success_rate,
+			ifNotFinite(avg(duration_ms / 1000.0), 0) AS avg_duration
+		FROM run_analytics
+		WHERE project_id = ? AND created_at >= ?`
+
+	healthRow, err := s.client.QueryRow(ctx, healthQuery, projectID, since)
+	if err != nil {
+		return fmt.Errorf("clickhouse analytics health: %w", err)
+	}
+	if err := healthRow.Scan(
+		&summary.SuccessRate,
+		&summary.AvgDurationSecs,
+	); err != nil {
+		return fmt.Errorf("clickhouse analytics health: %w", err)
+	}
+	return nil
+}
+
+func (s *AnalyticsStore) costByJob(ctx context.Context, projectID string, from, to time.Time) ([]store.CostByJob, error) {
+	jobQuery := `
+		SELECT ra.job_id,
+			coalesce(jm.slug, ra.job_id),
+			coalesce(sum(ra.compute_cost_microusd), 0),
+			count()
+		FROM run_analytics ra
+		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
+		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
+		GROUP BY ra.job_id, jm.slug
+		ORDER BY coalesce(sum(ra.compute_cost_microusd), 0) DESC, count() DESC`
+	byJob := make([]store.CostByJob, 0)
+	jobRows, err := s.client.Query(ctx, jobQuery, projectID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse cost analytics by job: %w", err)
+	}
+	defer jobRows.Close()
+	for jobRows.Next() {
+		var j store.CostByJob
+		if err := jobRows.Scan(&j.JobID, &j.JobSlug, &j.CostMicrousd, &j.RunCount); err != nil {
+			return nil, fmt.Errorf("clickhouse cost analytics by job scan: %w", err)
+		}
+		byJob = append(byJob, j)
+	}
+	if err := jobRows.Err(); err != nil {
+		return nil, fmt.Errorf("clickhouse cost analytics by job rows: %w", err)
+	}
+	return byJob, nil
+}
+
+// addReportedTrend adds the reported cost Postgres holds to points, whose times are in
+// periods, and adds a point for a period that only has reported cost.
+func (s *AnalyticsStore) addReportedTrend(ctx context.Context, projectID string, from, to time.Time,
+	points []store.CostTrendPoint, periods []time.Time,
+) ([]store.CostTrendPoint, error) {
+	if s.pgFallback == nil {
+		return points, nil
+	}
+	reported, err := s.pgFallback.ReportedCostByPeriod(ctx, projectID, from, to, !isShortPeriod(from, to))
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse cost trends reported cost: %w", err)
+	}
+	at := make(map[int64]store.CostTrendPoint, len(points))
+	for i, point := range points {
+		at[periods[i].Unix()] = point //nolint:nilaway // periods is parallel to points
+	}
+	for _, r := range reported {
+		point, ok := at[r.Period.Unix()]
+		if !ok {
+			point.Period = r.Period.UTC().Format(time.RFC3339)
+		}
+		point.ReportedCostMicrousd = r.MicroUSD
+		at[r.Period.Unix()] = point
+	}
+	merged := make([]store.CostTrendPoint, 0, len(at))
+	for _, period := range slices.Sorted(maps.Keys(at)) {
+		merged = append(merged, at[period])
+	}
+	return merged, nil
 }

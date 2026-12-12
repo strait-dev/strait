@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/dbscan"
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
 // deploymentVersionColumns is the shared column list used by all deployment version queries.
@@ -78,7 +78,9 @@ func scanDeploymentVersion(scanner dbscan.Scanner) (*domain.DeploymentVersion, e
 	return &deployment, nil
 }
 
+//nolint:maintidx // One insert, its parameters and its error mapping.
 func (q *Queries) CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error {
+	q = q.forRecord(ctx, deployment.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateDeploymentVersion")
 	defer span.End()
 
@@ -109,9 +111,11 @@ func (q *Queries) CreateDeploymentVersion(ctx context.Context, deployment *domai
 			canary_percent,
 			canary_duration,
 			created_by,
-			updated_by
+			updated_by,
+			environment_id
 		)
-		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, make_interval(secs => $11), $12, $13)
+		VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, make_interval(secs => $11), $12, $13,
+			NULLIF($14::text, '')::uuid)
 		RETURNING created_at, updated_at`
 
 	manifest := deployment.Manifest
@@ -141,6 +145,7 @@ func (q *Queries) CreateDeploymentVersion(ctx context.Context, deployment *domai
 		canaryDurationSecs,
 		deployment.CreatedBy,
 		deployment.UpdatedBy,
+		callerEnvironment(ctx),
 	).Scan(&deployment.CreatedAt, &deployment.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("create deployment version: %w", err)
@@ -149,16 +154,22 @@ func (q *Queries) CreateDeploymentVersion(ctx context.Context, deployment *domai
 	return nil
 }
 
-func (q *Queries) GetDeploymentVersion(ctx context.Context, deploymentID, projectID string) (*domain.DeploymentVersion, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetDeploymentVersion")
+func (q *Queries) GetDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID string) (*domain.DeploymentVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetDeploymentVersionScoped")
 	defer span.End()
 
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get deployment version: %w", err)
+	}
+
+	args := sqlArgs{deploymentID, projectID}
 	query := `
 		SELECT ` + deploymentVersionColumns + `
 		FROM deployment_versions
-		WHERE id = $1 AND project_id = $2`
+		WHERE id = $1 AND project_id = $2 AND ` + liveProject("$2") + inEnvironment(&args, "environment_id", environmentID)
 
-	deployment, err := scanDeploymentVersion(q.db.QueryRow(ctx, query, deploymentID, projectID))
+	deployment, err := scanDeploymentVersion(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrDeploymentVersionNotFound
@@ -169,24 +180,30 @@ func (q *Queries) GetDeploymentVersion(ctx context.Context, deploymentID, projec
 	return deployment, nil
 }
 
-func (q *Queries) ListDeploymentVersions(ctx context.Context, projectID, environment string, limit int, cursor *time.Time) ([]domain.DeploymentVersion, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeploymentVersions")
+func (q *Queries) ListDeploymentVersionsScoped(ctx context.Context, scope TenantScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeploymentVersionsScoped")
 	defer span.End()
+
+	projectID, environmentID, bindErr := bindScope(scope)
+	if bindErr != nil {
+		return nil, fmt.Errorf("list deployment versions: %w", bindErr)
+	}
 
 	if limit <= 0 {
 		limit = 50
 	}
 
+	args := sqlArgs{projectID, environment}
 	query := `
 		SELECT ` + deploymentVersionColumns + `
 		FROM deployment_versions
-		WHERE project_id = $1
-			AND ($2 = '' OR environment = $2)
-			AND ($3::timestamptz IS NULL OR created_at < $3)
-		ORDER BY created_at DESC
-		LIMIT $4`
+		WHERE project_id = $1 AND ` + liveProject("$1") + `
+			AND ($2 = '' OR environment = $2)` +
+		inEnvironment(&args, "environment_id", environmentID) +
+		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
+		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
-	rows, err := q.db.Query(ctx, query, projectID, environment, cursor, limit)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list deployment versions: %w", err)
 	}
@@ -207,22 +224,27 @@ func (q *Queries) ListDeploymentVersions(ctx context.Context, projectID, environ
 	return versions, nil
 }
 
-func (q *Queries) FinalizeDeploymentVersion(ctx context.Context, deploymentID, projectID, updatedBy string) (*domain.DeploymentVersion, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.FinalizeDeploymentVersion")
+// FinalizeDeploymentVersionScoped finalizes a draft the scope can see. A
+// promoted deployment stays promoted.
+func (q *Queries) FinalizeDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error) {
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("finalize deployment version: %w", err)
+	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.FinalizeDeploymentVersionScoped")
 	defer span.End()
 
+	args := sqlArgs{deploymentID, projectID, updatedBy}
 	query := `
 		UPDATE deployment_versions
-		SET status = 'finalized',
+		SET status = CASE WHEN status = 'promoted' THEN 'promoted' ELSE 'finalized' END,
 			finalized_at = COALESCE(finalized_at, NOW()),
 			updated_by = COALESCE(NULLIF($3, ''), updated_by),
 			updated_at = NOW()
-		WHERE id = $1 AND project_id = $2
+		WHERE id = $1 AND project_id = $2` + inEnvironment(&args, "environment_id", environmentID) + `
 		RETURNING ` + deploymentVersionColumns
 
-	deployment, err := scanDeploymentVersion(
-		q.db.QueryRow(ctx, query, deploymentID, projectID, updatedBy),
-	)
+	deployment, err := scanDeploymentVersion(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrDeploymentVersionNotFound
@@ -233,39 +255,53 @@ func (q *Queries) FinalizeDeploymentVersion(ctx context.Context, deploymentID, p
 	return deployment, nil
 }
 
-func (q *Queries) PromoteDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.PromoteDeploymentVersion")
+// PromoteDeploymentVersionScoped promotes a finalized deployment the scope can
+// see for its environment label. A project-wide scope demotes every deployment
+// promoted for the label. An environment-bound scope demotes only its own
+// environment's, so it never writes the promotion of another environment or of
+// the whole project.
+func (q *Queries) PromoteDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.PromoteDeploymentVersionScoped")
 	defer span.End()
 
-	return q.promoteDeploymentVersion(ctx, deploymentID, projectID, environment, updatedBy, false)
+	return q.promoteDeploymentVersion(ctx, scope, deploymentID, environment, updatedBy, false)
 }
 
-func (q *Queries) RollbackDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string) (*domain.DeploymentVersion, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.RollbackDeploymentVersion")
+// RollbackDeploymentVersionScoped is PromoteDeploymentVersionScoped for an
+// earlier deployment, and records the one it replaces.
+func (q *Queries) RollbackDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RollbackDeploymentVersionScoped")
 	defer span.End()
 
-	return q.promoteDeploymentVersion(ctx, deploymentID, projectID, environment, updatedBy, true)
+	return q.promoteDeploymentVersion(ctx, scope, deploymentID, environment, updatedBy, true)
 }
 
-func (q *Queries) promoteDeploymentVersion(ctx context.Context, deploymentID, projectID, environment, updatedBy string, rollback bool) (*domain.DeploymentVersion, error) {
-	_, ok := q.db.(TxBeginner)
-	if !ok {
-		return nil, fmt.Errorf("promote deployment version: transactional database required")
+//nolint:gocognit,maintidx // One transaction that retires the active version and promotes the new one.
+func (q *Queries) promoteDeploymentVersion(ctx context.Context, scope TenantScope, deploymentID, environment, updatedBy string, rollback bool) (*domain.DeploymentVersion, error) {
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("promote deployment version: %w", err)
+	}
+	if _, ok := q.db.(TxBeginner); !ok {
+		return nil, errors.New("promote deployment version: transactional database required")
 	}
 
 	var promoted *domain.DeploymentVersion
-	err := q.withTx(ctx, func(txQ *Queries) error {
+	err = q.withTx(ctx, func(txQ *Queries) error {
 		var previousPromotedID *string
+		previousArgs := sqlArgs{projectID, environment}
 		row := txQ.db.QueryRow(
 			ctx,
-			`SELECT id FROM deployment_versions WHERE project_id = $1 AND environment = $2 AND promoted_at IS NOT NULL ORDER BY promoted_at DESC LIMIT 1 FOR UPDATE`,
-			projectID,
-			environment,
+			`SELECT id FROM deployment_versions WHERE project_id = $1 AND environment = $2 AND promoted_at IS NOT NULL`+
+				inEnvironment(&previousArgs, "environment_id", environmentID)+
+				` ORDER BY promoted_at DESC LIMIT 1 FOR UPDATE`,
+			previousArgs...,
 		)
 		if scanErr := row.Scan(&previousPromotedID); scanErr != nil && !errors.Is(scanErr, pgx.ErrNoRows) {
 			return fmt.Errorf("load currently promoted deployment version: %w", scanErr)
 		}
 
+		demoteArgs := sqlArgs{projectID, environment, updatedBy}
 		if _, execErr := txQ.db.Exec(
 			ctx,
 			`UPDATE deployment_versions
@@ -273,14 +309,19 @@ func (q *Queries) promoteDeploymentVersion(ctx context.Context, deploymentID, pr
 				 status = CASE WHEN status = 'promoted' THEN 'finalized' ELSE status END,
 				 updated_by = COALESCE(NULLIF($3, ''), updated_by),
 				 updated_at = NOW()
-			 WHERE project_id = $1 AND environment = $2 AND promoted_at IS NOT NULL`,
-			projectID,
-			environment,
-			updatedBy,
+			 WHERE project_id = $1 AND environment = $2 AND promoted_at IS NOT NULL`+
+				inEnvironment(&demoteArgs, "environment_id", environmentID),
+			demoteArgs...,
 		); execErr != nil {
 			return fmt.Errorf("clear promoted deployment versions: %w", execErr)
 		}
 
+		rollbackFromID := ""
+		if previousPromotedID != nil {
+			rollbackFromID = *previousPromotedID
+		}
+
+		promoteArgs := sqlArgs{deploymentID, projectID, environment, updatedBy, rollback, rollbackFromID}
 		query := `
 			UPDATE deployment_versions
 			SET status = 'promoted',
@@ -288,34 +329,32 @@ func (q *Queries) promoteDeploymentVersion(ctx context.Context, deploymentID, pr
 				updated_by = COALESCE(NULLIF($4, ''), updated_by),
 				updated_at = NOW(),
 				rollback_from_deployment_id = CASE
-					WHEN $5::boolean AND $6::text IS NOT NULL AND $6::text <> id THEN $6::text
+					WHEN $5::boolean AND NULLIF($6::text, '')::uuid IS DISTINCT FROM id THEN NULLIF($6::text, '')::uuid
 					ELSE rollback_from_deployment_id
 				END
 			WHERE id = $1 AND project_id = $2 AND environment = $3
+				AND status IN ('finalized', 'promoted')` + inEnvironment(&promoteArgs, "environment_id", environmentID) + `
 			RETURNING ` + deploymentVersionColumns
 
-		rollbackFromID := ""
-		if previousPromotedID != nil {
-			rollbackFromID = *previousPromotedID
-		}
-
 		var promoteErr error
-		promoted, promoteErr = scanDeploymentVersion(
-			txQ.db.QueryRow(
+		promoted, promoteErr = scanDeploymentVersion(txQ.db.QueryRow(ctx, query, promoteArgs...))
+		if errors.Is(promoteErr, pgx.ErrNoRows) {
+			// Either no such deployment for this scope and label, which rolls the
+			// demotion back, or a draft that has not been finalized yet.
+			var status string
+			statusArgs := sqlArgs{deploymentID, projectID, environment}
+			statusErr := txQ.db.QueryRow(
 				ctx,
-				query,
-				deploymentID,
-				projectID,
-				environment,
-				updatedBy,
-				rollback,
-				rollbackFromID,
-			),
-		)
-		if promoteErr != nil {
-			if errors.Is(promoteErr, pgx.ErrNoRows) {
-				return ErrDeploymentVersionNotFound
+				`SELECT status FROM deployment_versions WHERE id = $1 AND project_id = $2 AND environment = $3`+
+					inEnvironment(&statusArgs, "environment_id", environmentID),
+				statusArgs...,
+			).Scan(&status)
+			if statusErr == nil {
+				return ErrDeploymentVersionNotFinalized
 			}
+			return ErrDeploymentVersionNotFound
+		}
+		if promoteErr != nil {
 			return fmt.Errorf("promote deployment version: %w", promoteErr)
 		}
 

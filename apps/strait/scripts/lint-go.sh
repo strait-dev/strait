@@ -15,6 +15,24 @@ if [[ "$#" -eq 0 ]]; then
   set -- ./...
 fi
 
+# .golangci.yml sets how many packages are analyzed at once; a runner with more
+# cores overrides it.
+flags=()
+if [[ -n "${STRAIT_LINT_CONCURRENCY:-}" ]]; then
+  flags=(--concurrency "$STRAIT_LINT_CONCURRENCY")
+fi
+
+# The crash pass of a whole module run reads only the packages that hold a file
+# constrained by the crash tag: every other file is the same in both passes, and
+# linting the module twice doubles the time.
+crash_patterns() {
+  if [[ "$*" != ./... ]]; then
+    printf '%s\n' "$@"
+    return
+  fi
+  grep -rlE --include='*.go' '^//go:build (.*[^[:alnum:]_])?crash([^[:alnum:]_]|$)' . | xargs -n 1 dirname | sort -u
+}
+
 run_lint() {
   local name="$1"
   shift
@@ -23,7 +41,7 @@ run_lint() {
   mkdir -p "$GOLANGCI_LINT_CACHE"
 
   echo "==> golangci-lint: $name"
-  golangci-lint run "$@"
+  golangci-lint run ${flags[@]+"${flags[@]}"} "$@"
 }
 
 run_lint_parallel() {
@@ -48,20 +66,23 @@ run_lint_parallel() {
       mkdir -p "$GOLANGCI_LINT_CACHE"
 
       echo "==> golangci-lint: $name"
-      golangci-lint run "$@"
+      golangci-lint run ${flags[@]+"${flags[@]}"} "$@"
     ) >"$log" 2>&1 &
 
     pids+=("$!")
   }
 
-  start_lint community "$tmpdir/community.log" "$@"
-  start_lint cloud "$tmpdir/cloud.log" --build-tags=cloud "$@"
-  start_lint crash "$tmpdir/crash.log" --build-tags=crash "$@"
+  start_lint default "$tmpdir/default.log" "$@"
+  start_lint crash "$tmpdir/crash.log" --build-tags=crash "${crash[@]}"
+  start_lint integration "$tmpdir/integration.log" "${integration[@]}" "$@"
+  if [[ "${#load[@]}" -gt 0 ]]; then
+    start_lint loadtest "$tmpdir/loadtest.log" --build-tags=loadtest,integration "${load[@]}"
+  fi
 
   (
     while true; do
       sleep 30
-      echo "==> golangci-lint: waiting for community, cloud, and crash checks..."
+      echo "==> golangci-lint: waiting for the default, crash, integration and load checks..."
     done
   ) &
   heartbeat_pid="$!"
@@ -100,27 +121,51 @@ if [[ "$has_build_tags" == "true" ]]; then
   exit
 fi
 
-case "${STRAIT_LINT_EDITION:-all}" in
+crash=()
+while IFS= read -r pattern; do
+  crash+=("$pattern")
+done < <(crash_patterns "$@")
+
+# The integration tests build only with their tag, so the default pass never
+# reads them. This pass holds their nolint comments to a linter and a reason;
+# it reads the syntax alone, so it costs seconds and not a second lint of the
+# module.
+integration=(--build-tags=integration,longtest --enable-only=nolintlint)
+
+# The load packages hold files that build only with the loadtest and integration
+# tags; a whole module run reads them under those tags too.
+load=()
+if [[ "$*" == ./... ]]; then
+  load=(./internal/loadtest/... ./test/loadtest/...)
+fi
+
+case "${STRAIT_LINT_CONTEXT:-all}" in
   all)
     if [[ "${STRAIT_LINT_PARALLEL:-1}" == "0" ]]; then
-      run_lint community "$@"
-      run_lint cloud --build-tags=cloud "$@"
-      run_lint crash --build-tags=crash "$@"
+      run_lint default "$@"
+      run_lint crash --build-tags=crash "${crash[@]}"
+      run_lint integration "${integration[@]}" "$@"
+      if [[ "${#load[@]}" -gt 0 ]]; then
+        run_lint loadtest --build-tags=loadtest,integration "${load[@]}"
+      fi
     else
       run_lint_parallel "$@"
     fi
     ;;
-  community)
-    run_lint community "$@"
-    ;;
-  cloud)
-    run_lint cloud --build-tags=cloud "$@"
+  default)
+    run_lint default "$@"
     ;;
   crash)
-    run_lint crash --build-tags=crash "$@"
+    run_lint crash --build-tags=crash "${crash[@]}"
+    ;;
+  integration)
+    run_lint integration "${integration[@]}" "$@"
+    ;;
+  loadtest)
+    run_lint loadtest --build-tags=loadtest,integration ./internal/loadtest/... ./test/loadtest/...
     ;;
   *)
-    echo "STRAIT_LINT_EDITION must be one of: all, community, cloud, crash" >&2
+    echo "STRAIT_LINT_CONTEXT must be one of: all, default, crash, integration, loadtest" >&2
     exit 2
     ;;
 esac

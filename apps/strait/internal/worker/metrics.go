@@ -6,15 +6,19 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
 )
 
-type workerDispatchMode string
-type workerDispatchOutcome string
-type workerRetryReason string
-type dispatchMode string
-type dispatchOutcome string
-type snoozeSkippedReason string
-type responseStatusClass string
+type (
+	workerDispatchMode    string
+	workerDispatchOutcome string
+	workerRetryReason     string
+	dispatchMode          string
+	dispatchOutcome       string
+	snoozeSkippedReason   string
+	responseStatusClass   string
+)
 
 const (
 	workerDispatchModeGRPC       workerDispatchMode    = "grpc"
@@ -67,6 +71,19 @@ func recordWorkerRetry(ctx context.Context, reason workerRetryReason) {
 	))
 }
 
+// recordLateWorkerResult counts a worker result that arrived after its run had
+// ended, by the state it ended in.
+func recordLateWorkerResult(ctx context.Context, state domain.RunStateName) {
+	workerMetrics.Load().lateResults.Add(ctx, 1, metric.WithAttributes(attribute.String("run_state", string(state))))
+}
+
+func recordCanceledBeforeSend(ctx context.Context, mode string, call sendCall) {
+	workerMetrics.Load().canceledBeforeSend.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("mode", mode),
+		attribute.String("call", string(call)),
+	))
+}
+
 func recordWorkerPool(ctx context.Context, mode dispatchMode, active, idle int64) {
 	attrs := metric.WithAttributes(attribute.String("mode", string(mode)))
 	m := workerMetrics.Load()
@@ -82,9 +99,20 @@ func recordHeartbeatLag(ctx context.Context, lag time.Duration) {
 }
 
 func recordDispatchAttempt(ctx context.Context, mode dispatchMode, outcome dispatchOutcome) {
+	recordDispatchAttemptWithReason(ctx, mode, outcome, domain.FailureReasonNone)
+}
+
+// recordDispatchAttemptWithReason counts one attempt. reason is one of the
+// bounded failure reasons (never a URL or message); a success has none.
+func recordDispatchAttemptWithReason(ctx context.Context, mode dispatchMode, outcome dispatchOutcome, reason domain.FailureReason) {
+	label := string(reason)
+	if reason == domain.FailureReasonNone {
+		label = "none"
+	}
 	workerMetrics.Load().dispatchAttempts.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("mode", string(mode)),
 		attribute.String("outcome", string(outcome)),
+		attribute.String("failure_reason", label),
 	))
 }
 

@@ -147,7 +147,10 @@ export const webhookQueryOptions = (id: string) =>
       fetchWebhookSubscriptions({ data: {} }).then((res) => {
         const found = res.data.find((w) => w.id === id);
         if (!found) {
-          throw new Error(`Webhook not found: ${id}`);
+          // The API has no route for one subscription, so the list answers.
+          throw Object.assign(new Error(`Webhook not found: ${id}`), {
+            status: 404,
+          });
         }
         return found;
       }),

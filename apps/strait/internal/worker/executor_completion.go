@@ -8,16 +8,16 @@ import (
 	"time"
 
 	"strait/internal/crashpoint"
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
 )
 
-// completeRunWithWebhook atomically updates run status and enqueues a webhook
-// delivery within a single database transaction. If the job has no webhook URL
-// or no txPool is configured, it falls back to a plain status update.
-// The run must be in StatusExecuting when this is called.
-func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRun, job *domain.Job, to domain.RunStatus, fields map[string]any) error {
+// completeRunWithWebhook finishes a running run. The move, its webhook deliveries and the
+// endpoint circuit it closes commit together, in a batch with the runs that finish at about the
+// same time. Without a database pool it falls back to a plain status update with no deliveries.
+func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRun, job *domain.Job, to domain.RunStateName, fields map[string]any) error {
 	completion := newTerminalRunCompletion(run, job, to, fields)
 	crashpoint.Hit(crashpoint.WorkerBeforeComplete)
 	err := e.retryTerminalCompletion(ctx, run, job, func(ctx context.Context) error {
@@ -30,172 +30,56 @@ func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRu
 }
 
 func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.JobRun, job *domain.Job, completion terminalRunCompletion) error {
-	if e.txPool != nil {
-		endpointKey := endpointStateKey(job.ProjectID, job.EndpointURL)
-		recordEndpointSuccess := completion.recordEndpointSuccess &&
-			e.shouldRecordCircuitSuccess(endpointKey, time.Now())
-		err := store.WithTx(ctx, e.txPool, func(q *store.Queries) error {
-			if err := q.UpdateRunStatus(ctx, run.ID, completion.from, completion.to, completion.fields); err != nil {
-				return err
-			}
-			if recordEndpointSuccess {
-				if err := q.RecordEndpointCircuitSuccess(ctx, endpointKey); err != nil {
-					return err
-				}
-			}
-			if !completion.enqueueWebhook {
-				return e.enqueueRunSubscriptionWebhooks(ctx, q, completion)
-			}
-			if _, err := q.EnqueueRunWebhook(ctx, job, completion.webhookRun, e.webhookMaxRetry); err != nil {
-				return err
-			}
-			return e.enqueueRunSubscriptionWebhooks(ctx, q, completion)
-		})
-		if err != nil && recordEndpointSuccess {
-			e.clearCircuitSuccessSample(endpointKey)
+	if e.completions == nil {
+		if completion.enqueueWebhook {
+			e.logger.Warn("txPool not configured, webhook delivery skipped for completed run",
+				"run_id", run.ID, "job_id", job.ID, "webhook_url", httputil.RedactURLForLog(job.WebhookURL))
 		}
-		return err
+		return e.store.UpdateRunStatus(ctx, run.ID, completion.from, completion.to, completion.fields)
 	}
-	if completion.enqueueWebhook {
-		e.logger.Warn("txPool not configured, webhook delivery skipped for completed run",
-			"run_id", run.ID, "job_id", job.ID, "webhook_url", httputil.RedactURLForLog(job.WebhookURL))
-	}
-	return e.store.UpdateRunStatus(ctx, run.ID, completion.from, completion.to, completion.fields)
-}
 
-func (e *Executor) enqueueRunSubscriptionWebhooks(ctx context.Context, q *store.Queries, completion terminalRunCompletion) error {
-	eventType, ok := runWebhookEventType(completion.to)
-	if !ok {
-		return nil
-	}
-	if completion.webhookRun.ProjectID == "" {
-		return nil
-	}
-	subs, err := e.listRunWebhookSubscriptions(ctx, q, completion.webhookRun.ProjectID)
-	if err != nil {
-		return fmt.Errorf("list run webhook subscriptions: %w", err)
-	}
-	deliveries, err := buildRunSubscriptionWebhookDeliveries(
-		completion.webhookRun,
-		eventType,
-		subs,
-		e.webhookMaxRetry,
-		time.Now(),
-	)
+	deliveries, err := e.terminalDeliveries(job, completion)
 	if err != nil {
 		return err
 	}
-	for _, delivery := range deliveries {
-		if err := q.CreateWebhookDelivery(ctx, delivery); err != nil {
-			return fmt.Errorf("create run subscription webhook delivery: %w", err)
-		}
+	move := store.RunMove{
+		RunID:      run.ID,
+		From:       completion.from,
+		To:         completion.to,
+		Fields:     completion.fields,
+		Claim:      store.RunClaim(ctx, run.ID),
+		Deliveries: deliveries,
+		Charge:     &store.RunCharge{},
 	}
-	return nil
+	if completion.to == domain.RunStateDeadLetter {
+		move.DeadLetterLimits = e.deadLetterTrim()
+	}
+	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+	if completion.recordEndpointSuccess && e.shouldRecordCircuitSuccess(endpointKey, time.Now()) {
+		move.ClosedCircuit = endpointKey
+	}
+	err = e.completions.submit(ctx, move)
+	if err != nil && move.ClosedCircuit != "" {
+		e.clearCircuitSuccessSample(endpointKey)
+	}
+	if err == nil && e.runCostRecorder != nil && move.Charge.Settled {
+		e.noteCostSettled(run.ID)
+	}
+	return err
 }
 
-func buildRunSubscriptionWebhookDeliveries(
-	run *domain.JobRun,
-	eventType string,
-	subs []domain.WebhookSubscription,
-	maxRetry int,
-	now time.Time,
-) ([]*domain.WebhookDelivery, error) {
-	payload, err := runSubscriptionWebhookPayload(run, eventType)
+// terminalDeliveries returns the delivery of the job's own webhook, if the finished run owes one.
+// Subscription deliveries are not written here: the relay writes them from the event the move
+// commits with, so that each carries it.
+func (e *Executor) terminalDeliveries(job *domain.Job, completion terminalRunCompletion) ([]store.RunDelivery, error) {
+	if !completion.enqueueWebhook {
+		return nil, nil
+	}
+	delivery, err := store.NewRunWebhookDelivery(job, completion.webhookRun, e.webhookMaxRetry)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("build run webhook delivery: %w", err)
 	}
-	nextRetryAt := runSubscriptionWebhookNextRetryAt(now)
-	deliveries := make([]*domain.WebhookDelivery, 0, len(subs))
-	for _, sub := range subs {
-		if !sub.Active || !matchesRunSubscriptionEvent(sub.EventTypes, eventType) {
-			continue
-		}
-		retryAt := nextRetryAt
-		delivery := &domain.WebhookDelivery{
-			SubscriptionID: sub.ID,
-			RunID:          run.ID,
-			JobID:          run.JobID,
-			ProjectID:      sub.ProjectID,
-			WebhookURL:     sub.WebhookURL,
-			RetryPolicy:    domain.WebhookRetryPolicyExponential,
-			Status:         domain.WebhookStatusPending,
-			Attempts:       0,
-			MaxAttempts:    maxRetry,
-			NextRetryAt:    &retryAt,
-			Payload:        payload,
-		}
-		deliveries = append(deliveries, delivery)
-	}
-	return deliveries, nil
-}
-
-func runSubscriptionWebhookNextRetryAt(now time.Time) time.Time {
-	return now.Add(-time.Second)
-}
-
-func (e *Executor) listRunWebhookSubscriptions(ctx context.Context, q *store.Queries, projectID string) ([]domain.WebhookSubscription, error) {
-	cacheKey := runWebhookSubscriptionsCacheKey(projectID)
-	return e.webhookSubscriptionsCache.Load(ctx, cacheKey, func(loadCtx context.Context) ([]domain.WebhookSubscription, error) {
-		return q.ListWebhookSubscriptions(loadCtx, projectID)
-	})
-}
-
-func runWebhookSubscriptionsCacheKey(projectID string) string {
-	return "webhook_subscriptions:" + projectID
-}
-
-func cloneWebhookSubscriptions(subs []domain.WebhookSubscription) []domain.WebhookSubscription {
-	if subs == nil {
-		return nil
-	}
-	out := make([]domain.WebhookSubscription, len(subs))
-	for i := range subs {
-		out[i] = subs[i]
-		out[i].EventTypes = append([]string(nil), subs[i].EventTypes...)
-	}
-	return out
-}
-
-func runWebhookEventType(status domain.RunStatus) (string, bool) {
-	switch status {
-	case domain.StatusCompleted:
-		return domain.WebhookEventRunCompleted, true
-	case domain.StatusFailed, domain.StatusCrashed, domain.StatusSystemFailed, domain.StatusDeadLetter:
-		return domain.WebhookEventRunFailed, true
-	case domain.StatusTimedOut:
-		return domain.WebhookEventRunTimedOut, true
-	case domain.StatusCanceled, domain.StatusExpired:
-		return domain.WebhookEventRunCanceled, true
-	default:
-		return "", false
-	}
-}
-
-func matchesRunSubscriptionEvent(types []string, eventType string) bool {
-	for _, t := range types {
-		if t == eventType || t == "*" {
-			return true
-		}
-	}
-	return false
-}
-
-func runSubscriptionWebhookPayload(run *domain.JobRun, eventType string) (json.RawMessage, error) {
-	payload, err := json.Marshal(map[string]any{
-		"type":       eventType,
-		"run_id":     run.ID,
-		"job_id":     run.JobID,
-		"project_id": run.ProjectID,
-		"status":     string(run.Status),
-		"attempt":    run.Attempt,
-		"result":     run.Result,
-		"error":      run.Error,
-		"timestamp":  time.Now().UTC(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("marshal run subscription webhook payload: %w", err)
-	}
-	return payload, nil
+	return []store.RunDelivery{delivery}, nil
 }
 
 func (e *Executor) retryTerminalCompletion(
@@ -222,17 +106,7 @@ func (e *Executor) retryTerminalCompletion(
 	retryCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	backoff := e.terminalRetryInitial
-	if backoff <= 0 {
-		backoff = defaultTerminalRetryInitial
-	}
-	maxBackoff := e.terminalRetryMax
-	if maxBackoff <= 0 {
-		maxBackoff = defaultTerminalRetryMax
-	}
-	if maxBackoff < backoff {
-		maxBackoff = backoff
-	}
+	backoff, maxBackoff := e.terminalRetryBackoff()
 
 	attempt := 1
 	for {
@@ -260,11 +134,22 @@ func (e *Executor) retryTerminalCompletion(
 			return err
 		}
 		attempt++
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
-		}
+		backoff = min(backoff*2, maxBackoff)
 	}
+}
+
+// terminalRetryBackoff is the first and the longest wait between two attempts to
+// persist a terminal run.
+func (e *Executor) terminalRetryBackoff() (initial, longest time.Duration) {
+	initial = e.terminalRetryInitial
+	if initial <= 0 {
+		initial = defaultTerminalRetryInitial
+	}
+	longest = e.terminalRetryMax
+	if longest <= 0 {
+		longest = defaultTerminalRetryMax
+	}
+	return initial, max(initial, longest)
 }
 
 func isRetryableTerminalCompletionError(err error) bool {
@@ -275,35 +160,38 @@ func isRetryableTerminalCompletionError(err error) bool {
 }
 
 type terminalRunCompletion struct {
-	from                  domain.RunStatus
-	to                    domain.RunStatus
+	from                  domain.RunStateName
+	to                    domain.RunStateName
 	fields                map[string]any
 	webhookRun            *domain.JobRun
 	recordEndpointSuccess bool
 	enqueueWebhook        bool
 }
 
-func newTerminalRunCompletion(run *domain.JobRun, job *domain.Job, to domain.RunStatus, fields map[string]any) terminalRunCompletion {
+func newTerminalRunCompletion(run *domain.JobRun, job *domain.Job, to domain.RunStateName, fields map[string]any) terminalRunCompletion {
 	return terminalRunCompletion{
-		from:                  domain.StatusExecuting,
+		from:                  domain.RunStateRunning,
 		to:                    to,
 		fields:                fields,
 		webhookRun:            runForTerminalWebhook(run, to, fields),
-		recordEndpointSuccess: to == domain.StatusCompleted && job.EndpointURL != "",
+		recordEndpointSuccess: to == domain.RunStateCompleted && job.EndpointURL != "",
 		enqueueWebhook:        job.WebhookURL != "",
 	}
 }
 
-func runForTerminalWebhook(run *domain.JobRun, status domain.RunStatus, fields map[string]any) *domain.JobRun {
+func runForTerminalWebhook(run *domain.JobRun, status domain.RunStateName, fields map[string]any) *domain.JobRun {
 	webhookRun := *run
 	webhookRun.Status = status
 	if result, ok := fields["result"].(json.RawMessage); ok {
 		webhookRun.Result = result
 	}
-	if errMsg, ok := fields["error"].(string); ok {
+	if errMsg, ok := fields[fieldError].(string); ok {
 		webhookRun.Error = errMsg
 	}
-	if finishedAt, ok := fields["finished_at"].(time.Time); ok {
+	if reason, ok := fields[fieldFailureReason].(domain.FailureReason); ok {
+		webhookRun.FailureReason = reason
+	}
+	if finishedAt, ok := fields[fieldFinishedAt].(time.Time); ok {
 		webhookRun.FinishedAt = &finishedAt
 	}
 	return &webhookRun

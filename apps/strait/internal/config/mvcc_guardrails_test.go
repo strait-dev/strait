@@ -12,7 +12,8 @@ import (
 // and default values; the actual session-level effect is verified by the pool
 // integration tests in cmd/strait.
 
-func TestLoad_MVCCGuardrailDefaults(t *testing.T) {
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
+func TestLoad_MVCCGuardrailDefaults_CFG018(t *testing.T) {
 	setRequiredEnv(t)
 
 	cfg, err := Load()
@@ -89,11 +90,11 @@ func TestLoad_MVCCGuardrailZeroRejected(t *testing.T) {
 		err)
 }
 
-// FuzzDurationParsing asserts that arbitrary duration-ish strings fed to the
+// FuzzDurationParsing_CFG006 asserts that arbitrary duration-ish strings fed to the
 // MVCC config vars never cause Load to panic, and that ApplyDBRuntimeParams
 // treats non-positive results as "skip" (so a negative or zero value never
 // propagates a bogus Postgres session param).
-func FuzzDurationParsing(f *testing.F) {
+func FuzzDurationParsing_CFG006(f *testing.F) {
 	seeds := []string{"30s", "1m", "250ms", "0", "", "1h", "1.5s", "-30s", "not-a-duration", "9999999999999s"}
 	for _, s := range seeds {
 		f.Add(s)

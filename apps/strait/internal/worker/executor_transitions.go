@@ -8,7 +8,7 @@ import (
 )
 
 type successfulRunTransition struct {
-	to       domain.RunStatus
+	to       domain.RunStateName
 	fields   map[string]any
 	finished time.Time
 	execDur  time.Duration
@@ -22,12 +22,12 @@ func (e *Executor) newSuccessfulRunTransition(
 	finished time.Time,
 ) successfulRunTransition {
 	fields := map[string]any{
-		"finished_at": finished,
+		fieldFinishedAt: finished,
 	}
 	if len(result) > 0 {
 		fields["result"] = result
 	}
-	e.addExecutionTraceField(fields, domain.StatusCompleted, execTrace)
+	e.addExecutionTraceField(fields, domain.RunStateCompleted, execTrace)
 
 	var execDur time.Duration
 	var started bool
@@ -37,7 +37,7 @@ func (e *Executor) newSuccessfulRunTransition(
 	}
 
 	return successfulRunTransition{
-		to:       domain.StatusCompleted,
+		to:       domain.RunStateCompleted,
 		fields:   fields,
 		finished: finished,
 		execDur:  execDur,
@@ -55,13 +55,14 @@ func boostPriority(current, boost int) int {
 	return min(boosted, 10)
 }
 
-func retryStatusFields(run *domain.JobRun, job *domain.Job, errMsg, errClass string) map[string]any {
+// retryStatusFields carries the error of the spent attempt. A queued run has no
+// failure reason: only a run that ends failed or dead_letter records one.
+func retryStatusFields(run *domain.JobRun, job *domain.Job, errMsg string) map[string]any {
 	fields := map[string]any{
-		"attempt":     run.Attempt + 1,
-		"error":       errMsg,
-		"error_class": errClass,
-		"started_at":  nil,
-		"finished_at": nil,
+		fieldAttempt:    run.Attempt + 1,
+		fieldError:      errMsg,
+		fieldStartedAt:  nil,
+		fieldFinishedAt: nil,
 	}
 	if job.RetryPriorityBoost > 0 {
 		fields["priority"] = boostPriority(run.Priority, job.RetryPriorityBoost)
@@ -69,11 +70,11 @@ func retryStatusFields(run *domain.JobRun, job *domain.Job, errMsg, errClass str
 	return fields
 }
 
-func terminalStatusFields(finishedAt time.Time, errMsg, errClass string) map[string]any {
+func terminalStatusFields(finishedAt time.Time, errMsg string, reason domain.FailureReason) map[string]any {
 	return map[string]any{
-		"finished_at": finishedAt,
-		"error":       errMsg,
-		"error_class": errClass,
+		fieldFinishedAt:    finishedAt,
+		fieldError:         errMsg,
+		fieldFailureReason: reason,
 	}
 }
 
@@ -87,18 +88,18 @@ func newTimeoutRunTransition(run *domain.JobRun, job *domain.Job, policy executi
 	if run.Attempt < policy.maxAttempts {
 		return timeoutRunTransition{
 			retry:   true,
-			retryAt: NextRetryAtWithPolicy(run.Attempt, policy.retryBackoff, policy.retryInitialSecs, policy.retryMaxSecs),
-			fields:  retryStatusFields(run, job, executionTimedOutError, domain.ErrorClassTransient),
+			retryAt: policy.nextRetryAt(run.Attempt),
+			fields:  retryStatusFields(run, job, executionTimedOutError),
 		}
 	}
 	return timeoutRunTransition{
-		fields: terminalStatusFields(finishedAt, executionTimedOutError, domain.ErrorClassTransient),
+		fields: terminalStatusFields(finishedAt, executionTimedOutError, domain.FailureReasonJobError),
 	}
 }
 
 type systemFailureTransition struct {
-	from     domain.RunStatus
-	to       domain.RunStatus
+	from     domain.RunStateName
+	to       domain.RunStateName
 	fields   map[string]any
 	finished time.Time
 }
@@ -106,8 +107,8 @@ type systemFailureTransition struct {
 func newSystemFailureTransition(run *domain.JobRun, reason string, finished time.Time) systemFailureTransition {
 	return systemFailureTransition{
 		from:     run.Status,
-		to:       domain.StatusSystemFailed,
-		fields:   terminalStatusFields(finished, reason, domain.ErrorClassServer),
+		to:       domain.RunStateDeadLetter,
+		fields:   terminalStatusFields(finished, reason, domain.FailureReasonSystemError),
 		finished: finished,
 	}
 }

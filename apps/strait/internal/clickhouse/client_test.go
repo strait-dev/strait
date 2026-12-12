@@ -215,12 +215,11 @@ func TestExporter_InsertBatch_EmptyBatch(t *testing.T) {
 func TestExporter_InsertBatch_NilClient(t *testing.T) {
 	t.Parallel()
 	e := &Exporter{
-		client:  nil,
-		config:  ExporterConfig{BatchSize: 100},
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: nil,
+		config: ExporterConfig{BatchSize: 100},
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 
 	err := e.insertBatch(context.Background(), []any{RunEventRecord{EventID: "evt-1"}})
@@ -277,7 +276,7 @@ func TestExporter_PlaceholderFormat(t *testing.T) {
 	// Since we can't easily inject a mock into the private client field,
 	// we verify indirectly: the flush should succeed (no panics, no errors
 	// from malformed SQL). The real placeholder test is that we can grep
-	// the source for "$" placeholders — but we also do a build-time check
+	// the source for "$" placeholders, but we also do a build-time check
 	// by ensuring the const row strings use "?".
 	e.flush(context.Background())
 	assert.Equal(t, 0, e.
@@ -326,12 +325,11 @@ func TestExporter_FlushRequeuesOnError(t *testing.T) {
 	t.Parallel()
 	client := newFailingClient(t)
 	e := &Exporter{
-		client:  client,
-		config:  ExporterConfig{BatchSize: 100},
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: client,
+		config: ExporterConfig{BatchSize: 100},
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 
 	e.Enqueue(RunEventRecord{EventID: "evt-1"})
@@ -351,12 +349,11 @@ func TestExporter_FlushDropsAfterMaxRetries(t *testing.T) {
 	t.Parallel()
 	client := newFailingClient(t)
 	e := &Exporter{
-		client:  client,
-		config:  ExporterConfig{BatchSize: 100},
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: client,
+		config: ExporterConfig{BatchSize: 100},
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 
 	e.Enqueue(RunEventRecord{EventID: "evt-1"})
@@ -373,12 +370,11 @@ func TestExporter_FlushResetsOnSuccess(t *testing.T) {
 	t.Parallel()
 	client := newFailingClient(t)
 	e := &Exporter{
-		client:  client,
-		config:  ExporterConfig{BatchSize: 100},
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: client,
+		config: ExporterConfig{BatchSize: 100},
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 
 	e.Enqueue(RunEventRecord{EventID: "evt-1"})

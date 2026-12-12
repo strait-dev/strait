@@ -39,7 +39,7 @@ test.describe("Job run edge cases", () => {
       expect([
         "queued",
         "waiting",
-        "delayed",
+        "scheduled",
         "completed",
         "succeeded",
         "dead_letter",
@@ -91,9 +91,7 @@ test.describe("Job run edge cases", () => {
     const run = await api.triggerJob(job.id, { scenario: "cancel" });
     await expect(async () => {
       const current = await api.getRun(run.id);
-      expect(["queued", "dequeued", "executing", "waiting"]).toContain(
-        current.status
-      );
+      expect(["queued", "running", "waiting"]).toContain(current.status);
     }).toPass({ timeout: 30_000 });
 
     await api.cancelRun(run.id);

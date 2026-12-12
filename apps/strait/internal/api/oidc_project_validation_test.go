@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/store"
-
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
 )
 
 // oidcProjectTestServer creates a Server configured for OIDC project validation tests.
@@ -36,13 +36,13 @@ func oidcProjectTestServer(t *testing.T, pubPEM []byte, ms *APIStoreMock) *Serve
 		},
 		Store: ms,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
-// TestOIDC_ProjectHeaderValidUser verifies that a user with project access
+// TestOIDC_ProjectHeaderValidUser_ACC065 verifies that a user with project access
 // receives a 200 response when passing the X-Project-Id header.
-func TestOIDC_ProjectHeaderValidUser(t *testing.T) {
+func TestOIDC_ProjectHeaderValidUser_ACC065(t *testing.T) {
 	t.Parallel()
 
 	key, pubPEM := mustOIDCKeyPair(t)
@@ -69,7 +69,7 @@ func TestOIDC_ProjectHeaderValidUser(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-valid")
 	w := httptest.NewRecorder()
@@ -78,9 +78,9 @@ func TestOIDC_ProjectHeaderValidUser(t *testing.T) {
 		w.Code)
 }
 
-// TestOIDC_ProjectHeaderNoAccess verifies that a user without project membership
+// TestOIDC_ProjectHeaderNoAccess_ACC064 verifies that a user without project membership
 // receives a 403 response.
-func TestOIDC_ProjectHeaderNoAccess(t *testing.T) {
+func TestOIDC_ProjectHeaderNoAccess_ACC064(t *testing.T) {
 	t.Parallel()
 
 	key, pubPEM := mustOIDCKeyPair(t)
@@ -98,7 +98,7 @@ func TestOIDC_ProjectHeaderNoAccess(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-forbidden")
 	w := httptest.NewRecorder()
@@ -138,7 +138,7 @@ func TestOIDC_ProjectHeaderEmpty(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	// No X-Project-Id header.
 	w := httptest.NewRecorder()
@@ -171,7 +171,7 @@ func TestOIDC_ProjectHeaderStoreError(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-err")
 	w := httptest.NewRecorder()
@@ -201,7 +201,7 @@ func TestOIDC_ProjectHeaderNullBytes(t *testing.T) {
 
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer "+signed)
 	r.Header.Set("X-Project-Id", "proj-\x00injected")
 	w := httptest.NewRecorder()
@@ -240,7 +240,7 @@ func TestOIDC_ProjectHeaderSQLInjection(t *testing.T) {
 	}
 
 	for _, payload := range payloads {
-		r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 		r.Header.Set("Authorization", "Bearer "+signed)
 		r.Header.Set("X-Project-Id", payload)
 		w := httptest.NewRecorder()
@@ -298,7 +298,7 @@ func FuzzOIDCProjectHeader(f *testing.F) {
 		},
 		Store: ms,
 	})
-	f.Cleanup(srv.Close)
+	closeOnCleanup(f, srv)
 
 	f.Add("")
 	f.Add("proj-123")
@@ -307,7 +307,7 @@ func FuzzOIDCProjectHeader(f *testing.F) {
 	f.Add("proj-\x00injected")
 
 	f.Fuzz(func(t *testing.T, projectID string) {
-		r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 		r.Header.Set("Authorization", "Bearer "+signed)
 		if projectID != "" {
 			r.Header.Set("X-Project-Id", projectID)

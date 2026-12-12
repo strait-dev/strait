@@ -18,11 +18,9 @@ func cloneJob(job *domain.Job) *domain.Job {
 	if job.DefaultRunMetadata != nil {
 		cloned.DefaultRunMetadata = maps.Clone(job.DefaultRunMetadata)
 	}
+	cloned.RetryPolicy = domain.CloneRetryPolicy(job.RetryPolicy)
 	if job.RetryDelaysSecs != nil {
 		cloned.RetryDelaysSecs = append([]int(nil), job.RetryDelaysSecs...)
-	}
-	if job.RateLimitKeys != nil {
-		cloned.RateLimitKeys = append([]domain.RateLimitKey(nil), job.RateLimitKeys...)
 	}
 	if job.PreferredRegions != nil {
 		cloned.PreferredRegions = append([]string(nil), job.PreferredRegions...)

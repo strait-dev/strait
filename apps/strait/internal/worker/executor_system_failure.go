@@ -2,31 +2,32 @@ package worker
 
 import (
 	"context"
-	"fmt"
 	"time"
-
-	"strait/internal/domain"
 
 	"github.com/getsentry/sentry-go"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, reason string) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleSystemFailure")
 	defer span.End()
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run system failure", run, nil, map[string]any{
-		"error_class": domain.ErrorClassServer,
+		fieldFailureReason: string(domain.FailureReasonSystemError),
 	})
 
 	sentry.WithScope(func(scope *sentry.Scope) {
-		e.applyWorkerSentryScope(scope, run, map[string]any{"error_class": domain.ErrorClassServer})
+		e.applyWorkerSentryScope(scope, run, map[string]any{fieldFailureReason: string(domain.FailureReasonSystemError)})
 		scope.SetLevel(sentry.LevelError)
 		scope.SetFingerprint([]string{"system_failure", reason})
-		sentry.CaptureMessage(fmt.Sprintf("system failure: %s", reason))
+		sentry.CaptureMessage("system failure: " + reason)
 	})
 
 	transition := newSystemFailureTransition(run, reason, time.Now())
-	err := e.store.UpdateRunStatus(ctx, run.ID, transition.from, transition.to, transition.fields)
+	transition.to = e.deadLetterTarget(ctx, run, transition.fields)
+	err := e.endRun(ctx, run, transition)
 	run.FinishedAt = &transition.finished
 	if err != nil {
 		e.logger.Error(
@@ -38,6 +39,7 @@ func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, 
 		return
 	}
 	run.Status = transition.to
+	run.FailureReason = domain.FailureReasonSystemError
 	e.emit(ctx, newSystemFailedRunEvent(run, transition))
 	e.notifyWorkflowCallback(ctx, run)
 	// No webhook for system failures - job may not be available.
@@ -52,4 +54,24 @@ func (e *Executor) handleSystemFailureWithJob(ctx context.Context, run *domain.J
 	if job != nil && e.onCompleteTrigger != nil {
 		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, reason)
 	}
+}
+
+// endRun writes the move of a run that ends outside the completion of a call. A dead letter that
+// has to make room goes through the completion batch, whose transaction trims the queue.
+func (e *Executor) endRun(ctx context.Context, run *domain.JobRun, transition systemFailureTransition) error {
+	var limits domain.DLQLimits
+	if transition.to == domain.RunStateDeadLetter {
+		limits = e.deadLetterTrim()
+	}
+	if limits == (domain.DLQLimits{}) {
+		return e.store.UpdateRunStatus(ctx, run.ID, transition.from, transition.to, transition.fields)
+	}
+	return e.completions.submit(ctx, store.RunMove{
+		RunID:            run.ID,
+		From:             transition.from,
+		To:               transition.to,
+		Fields:           transition.fields,
+		Claim:            store.RunClaim(ctx, run.ID),
+		DeadLetterLimits: limits,
+	})
 }

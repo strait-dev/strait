@@ -8,22 +8,23 @@ import (
 	"strings"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // CreateAuditEventDeadletter writes an audit event that failed to persist
-// to the primary audit_events table into the deadletter table. Never
-// participates in the HMAC chain — these events are recovery material for
+// to the Record into the deadletter table. Never
+// participates in the HMAC chain: these events are recovery material for
 // a future reclaimer, not part of the signed log.
 //
 // This is the escape hatch for the async emit path in internal/api:
 // after in-memory retries are exhausted, the event lands here so it
 // survives process restart and can be replayed later.
 func (q *Queries) CreateAuditEventDeadletter(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error {
+	q = q.forRecord(ctx, ev.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateAuditEventDeadletter")
 	defer span.End()
 
@@ -50,7 +51,7 @@ func (q *Queries) CreateAuditEventDeadletter(ctx context.Context, ev *domain.Aud
 			remote_ip, user_agent, request_id, trace_id, schema_version
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15, $16)
 	`,
-		ev.ID, ev.ProjectID, ev.ActorID, ev.ActorType, ev.Action,
+		ev.ID, auditProjectKey(ev.ProjectID), ev.ActorID, ev.ActorType, ev.Action,
 		ev.ResourceType, ev.ResourceID, details, ev.CreatedAt,
 		lastErr, retryCount,
 		ev.RemoteIP, ev.UserAgent, ev.RequestID, ev.TraceID, ev.SchemaVersion,
@@ -104,11 +105,16 @@ func (q *Queries) ListAuditEventsDeadletter(ctx context.Context, limit int) ([]d
 		); err != nil {
 			return nil, nil, fmt.Errorf("scan audit deadletter: %w", err)
 		}
+		ev.ProjectID = auditProjectID(ev.ProjectID)
 		events = append(events, ev)
 		dlqIDs = append(dlqIDs, ev.ID)
 	}
 	return events, dlqIDs, rows.Err()
 }
+
+// ErrInvalidAuditDeadletterCursor reports a pagination cursor that does not read
+// as one this store handed out.
+var ErrInvalidAuditDeadletterCursor = errors.New("invalid cursor")
 
 // ListAuditEventsDeadletterByProject returns deadletter events filtered by
 // project_id for admin inspection. Tenant isolation is enforced structurally:
@@ -118,19 +124,20 @@ func (q *Queries) ListAuditEventsDeadletter(ctx context.Context, limit int) ([]d
 // queued_at|id cursor so rows sharing the same queued_at timestamp cannot be
 // skipped between pages. For compatibility with older clients, a bare
 // RFC3339Nano cursor is still accepted and behaves as queued_at-only.
-func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projectID string, limit int, cursor string) ([]domain.AuditEvent, []string, []string, error) {
+//
+//nolint:maintidx // The filtered statement and one destination per column.
+func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projectID string, limit int, cursor string) (events []domain.AuditEvent, ids, cursors []string, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAuditEventsDeadletterByProject")
 	defer span.End()
 
 	if projectID == "" {
-		return nil, nil, nil, fmt.Errorf("project_id is required")
+		return nil, nil, nil, errors.New("project_id is required")
 	}
 	if limit <= 0 {
 		limit = 50
 	}
 
 	var rows pgx.Rows
-	var err error
 	if cursor == "" {
 		rows, err = q.db.Query(ctx, `
 			SELECT id, project_id, actor_id, actor_type, action, resource_type, resource_id,
@@ -144,7 +151,7 @@ func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projec
 	} else {
 		cursorTime, cursorID, parseErr := parseAuditDeadletterCursor(cursor)
 		if parseErr != nil {
-			return nil, nil, nil, fmt.Errorf("invalid cursor: %w", parseErr)
+			return nil, nil, nil, fmt.Errorf("%w: %w", ErrInvalidAuditDeadletterCursor, parseErr)
 		}
 		if cursorID == "" {
 			rows, err = q.db.Query(ctx, `
@@ -174,9 +181,6 @@ func (q *Queries) ListAuditEventsDeadletterByProject(ctx context.Context, projec
 	}
 	defer rows.Close()
 
-	var events []domain.AuditEvent
-	var ids []string
-	var cursors []string
 	for rows.Next() {
 		var ev domain.AuditEvent
 		var queuedAt time.Time
@@ -212,15 +216,15 @@ func parseAuditDeadletterCursor(cursor string) (time.Time, string, error) {
 }
 
 // GetAuditEventDeadletter fetches a single deadletter event by id,
-// constrained to projectID for tenant isolation. Returns ErrNotFound-style
-// nil, nil when the row doesn't exist or belongs to a different project —
-// callers must map nil to a 404 without leaking cross-tenant existence.
+// constrained to projectID for tenant isolation. A row that doesn't exist or
+// belongs to a different project is ErrAuditDeadletterNotFound either way, so
+// a caller's 404 leaks no cross-tenant existence.
 func (q *Queries) GetAuditEventDeadletter(ctx context.Context, id, projectID string) (*domain.AuditEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetAuditEventDeadletter")
 	defer span.End()
 
 	if !auditDeadletterScopedIDValid(id, projectID) {
-		return nil, fmt.Errorf("id and project_id are required")
+		return nil, errors.New("id and project_id are required")
 	}
 
 	var ev domain.AuditEvent
@@ -236,7 +240,7 @@ func (q *Queries) GetAuditEventDeadletter(ctx context.Context, id, projectID str
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+			return nil, ErrAuditDeadletterNotFound
 		}
 		return nil, fmt.Errorf("get audit deadletter: %w", err)
 	}
@@ -247,12 +251,18 @@ func (q *Queries) GetAuditEventDeadletter(ctx context.Context, id, projectID str
 // signed audit chain and removes the DLQ row. The deadletter row is locked with
 // FOR UPDATE before insertion so concurrent admin/reaper attempts cannot insert
 // duplicate audit-chain events for the same DLQ id.
+//
+// A row carries the id its event was first written under. When the Record holds
+// that id, the write that was reported as failed did commit: the row is removed,
+// nothing is appended, and the returned event keeps that id instead of
+// newEventID.
 func (q *Queries) ReplayAuditEventDeadletter(ctx context.Context, id, projectID, newEventID string) (*domain.AuditEvent, bool, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayAuditEventDeadletter")
 	defer span.End()
 
 	if !auditDeadletterReplayIDsValid(id, projectID, newEventID) {
-		return nil, false, fmt.Errorf("id, project_id, and new_event_id are required")
+		return nil, false, errors.New("id, project_id, and new_event_id are required")
 	}
 
 	if tx, ok := TxFromContext(ctx); ok {
@@ -261,7 +271,7 @@ func (q *Queries) ReplayAuditEventDeadletter(ctx context.Context, id, projectID,
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return nil, false, fmt.Errorf("replay audit deadletter: db does not support transactions")
+		return nil, false, errors.New("replay audit deadletter: db does not support transactions")
 	}
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
@@ -280,6 +290,7 @@ func (q *Queries) ReplayAuditEventDeadletter(ctx context.Context, id, projectID,
 	return ev, true, nil
 }
 
+//nolint:maintidx // Read, append, mark and delete one dead letter in one transaction.
 func (q *Queries) replayAuditEventDeadletterTx(ctx context.Context, tx pgx.Tx, id, projectID, newEventID string) (*domain.AuditEvent, bool, error) {
 	txq := q.withDB(tx)
 	var ev domain.AuditEvent
@@ -301,9 +312,25 @@ func (q *Queries) replayAuditEventDeadletterTx(ctx context.Context, tx pgx.Tx, i
 		return nil, false, fmt.Errorf("replay audit deadletter: lock row: %w", err)
 	}
 
-	ev.ID = newEventID
-	if err := txq.CreateAuditEvent(ctx, &ev); err != nil {
-		return nil, false, fmt.Errorf("replay audit deadletter: create audit event: %w", err)
+	// Under the head lock no append to this chain is still in flight, so the
+	// answer cannot change before this transaction ends.
+	if _, err := txq.lockRecordHead(ctx, ev.ProjectID); err != nil {
+		return nil, false, fmt.Errorf("replay audit deadletter: %w", err)
+	}
+	var written bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM record_entries WHERE id = $1::uuid AND project_id = $2::uuid)
+	`, ev.ID, ev.ProjectID).Scan(&written); err != nil {
+		return nil, false, fmt.Errorf("replay audit deadletter: look up the entry: %w", err)
+	}
+	if written {
+		ev.ProjectID = auditProjectID(ev.ProjectID)
+		newEventID = ev.ID
+	} else {
+		ev.ID = newEventID
+		if err := txq.AppendAuditEvents(ctx, &ev); err != nil {
+			return nil, false, fmt.Errorf("replay audit deadletter: append audit event: %w", err)
+		}
 	}
 
 	if tag, err := tx.Exec(ctx, `
@@ -313,29 +340,30 @@ func (q *Queries) replayAuditEventDeadletterTx(ctx context.Context, tx pgx.Tx, i
 	`, id, projectID, newEventID); err != nil {
 		return nil, false, fmt.Errorf("replay audit deadletter: mark reclaimed: %w", err)
 	} else if tag.RowsAffected() == 0 {
-		return nil, false, fmt.Errorf("replay audit deadletter: lost deadletter row after lock")
+		return nil, false, errors.New("replay audit deadletter: lost deadletter row after lock")
 	}
 
 	if tag, err := tx.Exec(ctx, `DELETE FROM audit_events_deadletter WHERE id = $1 AND project_id = $2`, id, projectID); err != nil {
 		return nil, false, fmt.Errorf("replay audit deadletter: delete dlq row: %w", err)
 	} else if tag.RowsAffected() == 0 {
-		return nil, false, fmt.Errorf("replay audit deadletter: delete matched no row")
+		return nil, false, errors.New("replay audit deadletter: delete matched no row")
 	}
 
 	return &ev, true, nil
 }
 
 // DeleteAuditEventDeadletter removes a single row from the deadletter
-// after successful reclamation into the primary audit_events table.
+// after successful reclamation into the Record.
 // projectID is required for tenant isolation: the DELETE is scoped to
 // both id and project_id so a caller with a cross-tenant id cannot
 // accidentally (or maliciously) remove another project's DLQ row.
 func (q *Queries) DeleteAuditEventDeadletter(ctx context.Context, id, projectID string) error {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteAuditEventDeadletter")
 	defer span.End()
 
 	if !auditDeadletterScopedIDValid(id, projectID) {
-		return fmt.Errorf("id and project_id are required")
+		return errors.New("id and project_id are required")
 	}
 
 	tag, err := q.db.Exec(ctx, `DELETE FROM audit_events_deadletter WHERE id = $1 AND project_id = $2`, id, projectID)
@@ -361,14 +389,15 @@ func auditDeadletterReplayIDsValid(id, projectID, newEventID string) bool {
 // deliberately inside the same transaction as the delete so an operator cannot
 // permanently discard DLQ evidence without a durable self-audit record.
 func (q *Queries) DropAuditEventDeadletterWithAudit(ctx context.Context, id, projectID string, auditEvent *domain.AuditEvent) (bool, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DropAuditEventDeadletterWithAudit")
 	defer span.End()
 
 	if !auditDeadletterScopedIDValid(id, projectID) {
-		return false, fmt.Errorf("id and project_id are required")
+		return false, errors.New("id and project_id are required")
 	}
 	if auditEvent == nil {
-		return false, fmt.Errorf("audit event is required")
+		return false, errors.New("audit event is required")
 	}
 	if auditEvent.ProjectID != "" && auditEvent.ProjectID != projectID {
 		return false, fmt.Errorf("audit event project_id %q does not match deadletter project_id %q", auditEvent.ProjectID, projectID)
@@ -381,7 +410,7 @@ func (q *Queries) DropAuditEventDeadletterWithAudit(ctx context.Context, id, pro
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return false, fmt.Errorf("drop audit deadletter with audit: db does not support transactions")
+		return false, errors.New("drop audit deadletter with audit: db does not support transactions")
 	}
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
@@ -414,8 +443,8 @@ func (q *Queries) dropAuditEventDeadletterWithAuditTx(ctx context.Context, tx pg
 		return false, fmt.Errorf("drop audit deadletter with audit: lock row: %w", err)
 	}
 
-	if err := q.withDB(tx).CreateAuditEvent(ctx, auditEvent); err != nil {
-		return false, fmt.Errorf("drop audit deadletter with audit: create audit event: %w", err)
+	if err := q.withDB(tx).AppendAuditEvents(ctx, auditEvent); err != nil {
+		return false, fmt.Errorf("drop audit deadletter with audit: append audit event: %w", err)
 	}
 	if tag, err := tx.Exec(ctx, `
 		DELETE FROM audit_events_deadletter
@@ -423,7 +452,7 @@ func (q *Queries) dropAuditEventDeadletterWithAuditTx(ctx context.Context, tx pg
 	`, id, projectID); err != nil {
 		return false, fmt.Errorf("drop audit deadletter with audit: delete dlq row: %w", err)
 	} else if tag.RowsAffected() == 0 {
-		return false, fmt.Errorf("drop audit deadletter with audit: delete matched no row")
+		return false, errors.New("drop audit deadletter with audit: delete matched no row")
 	}
 	return true, nil
 }
@@ -474,6 +503,7 @@ func (q *Queries) ListAuditEventsDeadletterWithAttempts(ctx context.Context, lim
 		); err != nil {
 			return nil, nil, nil, fmt.Errorf("scan audit deadletter row: %w", err)
 		}
+		ev.ProjectID = auditProjectID(ev.ProjectID)
 		events = append(events, ev)
 		ids = append(ids, ev.ID)
 		info = append(info, AuditDeadletterAttemptInfo{
@@ -538,12 +568,28 @@ func (q *Queries) DeleteAuditDeadletterOlderThan(ctx context.Context, cutoff tim
 	defer span.End()
 
 	const batchLimit = 1000
+	// The rows are locked in id order before they are deleted, as the reaper that
+	// audits its drops locks them, so two sweeps cannot wait on each other
+	// (specs/rowclaim).
 	rows, err := q.db.Query(ctx, `
-		WITH to_delete AS (
-			SELECT id FROM audit_events_deadletter
-			WHERE created_at >= TIMESTAMPTZ '2000-01-01'
-			  AND created_at < $1
-			LIMIT $2
+		WITH to_delete AS MATERIALIZED (
+			SELECT l.id
+			FROM (
+				SELECT id FROM (
+					SELECT id FROM audit_events_deadletter
+					WHERE created_at >= TIMESTAMPTZ '2000-01-01'
+					  AND created_at < $1
+					LIMIT $2
+				) picked
+				ORDER BY id
+			) p
+			CROSS JOIN LATERAL (
+				SELECT d.id FROM audit_events_deadletter d
+				WHERE d.id = p.id
+				  AND d.created_at >= TIMESTAMPTZ '2000-01-01'
+				  AND d.created_at < $1
+				FOR UPDATE OF d
+			) l
 		),
 		deleted AS (
 			DELETE FROM audit_events_deadletter
@@ -566,7 +612,7 @@ func (q *Queries) DeleteAuditDeadletterOlderThan(ctx context.Context, cutoff tim
 		if err := rows.Scan(&pid, &dropped); err != nil {
 			return nil, fmt.Errorf("scan deadletter retention row: %w", err)
 		}
-		out[pid] = dropped
+		out[auditProjectID(pid)] = dropped
 	}
 	return out, rows.Err()
 }
@@ -581,7 +627,7 @@ func (q *Queries) DeleteAuditDeadletterOlderThanWithAudit(ctx context.Context, c
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return nil, fmt.Errorf("delete audit deadletter older than with audit: db does not support transactions")
+		return nil, errors.New("delete audit deadletter older than with audit: db does not support transactions")
 	}
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
@@ -599,16 +645,30 @@ func (q *Queries) DeleteAuditDeadletterOlderThanWithAudit(ctx context.Context, c
 	return dropped, nil
 }
 
+//nolint:maintidx // The batch and the Record entries that account for it share one transaction.
 func (q *Queries) deleteAuditDeadletterOlderThanWithAuditTx(ctx context.Context, tx pgx.Tx, cutoff time.Time, maxAgeDays int) (map[string]int64, error) {
 	const batchLimit = 1000
+	// The oldest rows are read without a lock, locked in key order and checked
+	// again: a row another reaper or an operator took in between is left out, and
+	// two reapers never wait on each other in a cycle. The model is specs/rowclaim.
 	rows, err := tx.Query(ctx, `
-		SELECT id, project_id
-		FROM audit_events_deadletter
-		WHERE created_at >= TIMESTAMPTZ '2000-01-01'
-		  AND created_at < $1
-		ORDER BY created_at ASC
-		LIMIT $2
-		FOR UPDATE SKIP LOCKED
+		WITH picked AS MATERIALIZED (
+			SELECT id
+			FROM audit_events_deadletter
+			WHERE created_at >= TIMESTAMPTZ '2000-01-01'
+			  AND created_at < $1
+			ORDER BY created_at ASC
+			LIMIT $2
+		)
+		SELECT l.id, l.project_id
+		FROM (SELECT id FROM picked ORDER BY id) p
+		CROSS JOIN LATERAL (
+			SELECT d.id, d.project_id FROM audit_events_deadletter d
+			WHERE d.id = p.id
+			  AND d.created_at >= TIMESTAMPTZ '2000-01-01'
+			  AND d.created_at < $1
+			FOR UPDATE OF d
+		) l
 	`, cutoff, batchLimit)
 	if err != nil {
 		return nil, fmt.Errorf("delete audit deadletter older than with audit: select rows: %w", err)
@@ -621,6 +681,7 @@ func (q *Queries) deleteAuditDeadletterOlderThanWithAuditTx(ctx context.Context,
 			rows.Close()
 			return nil, fmt.Errorf("delete audit deadletter older than with audit: scan row: %w", err)
 		}
+		projectID = auditProjectID(projectID)
 		idsByProject[projectID] = append(idsByProject[projectID], id)
 	}
 	if err := rows.Err(); err != nil {
@@ -647,20 +708,20 @@ func (q *Queries) deleteAuditDeadletterOlderThanWithAuditTx(ctx context.Context,
 		ev := &domain.AuditEvent{
 			ID:           uuid.Must(uuid.NewV7()).String(),
 			ProjectID:    projectID,
-			ActorID:      "system",
-			ActorType:    "system",
+			ActorID:      auditSystemActor,
+			ActorType:    auditSystemActor,
 			Action:       domain.AuditActionDeadletterAged,
 			ResourceType: "audit_events_deadletter",
 			ResourceID:   "retention",
 			Details:      json.RawMessage(details),
 		}
-		if err := txQ.CreateAuditEvent(ctx, ev); err != nil {
-			return nil, fmt.Errorf("delete audit deadletter older than with audit: create audit event: %w", err)
+		if err := txQ.AppendAuditEvents(ctx, ev); err != nil {
+			return nil, fmt.Errorf("delete audit deadletter older than with audit: append audit event: %w", err)
 		}
 		tag, err := tx.Exec(ctx, `
 			DELETE FROM audit_events_deadletter
 			WHERE project_id = $1 AND id = ANY($2)
-		`, projectID, ids)
+		`, auditProjectKey(projectID), ids)
 		if err != nil {
 			return nil, fmt.Errorf("delete audit deadletter older than with audit: delete rows: %w", err)
 		}

@@ -1,0 +1,124 @@
+---
+title: "Live Updates Outage"
+description: "Diagnose Redis and event relay failures that affect live updates, SSE, webhooks, and worker signalling."
+icon: "radio-receiver"
+---
+
+Use this runbook when live updates stop, SSE streams fail, subscription webhooks arrive late, worker signalling degrades, or readiness reports Redis as down.
+
+PostgreSQL remains the source of truth. Changes are written to an event outbox in PostgreSQL, and the event relay publishes them after the commit: live updates through Redis, and webhook and notification deliveries as rows the delivery workers pick up. The relay runs in `worker` and `all` mode processes, and one of them leads at a time.
+
+## Prerequisites
+
+- Access to service logs and metrics
+- `REDIS_URL`
+- `DATABASE_URL`, and `DATABASE_DIRECT_URL` if you use a transaction-mode pooler
+
+## 1. Check Readiness
+
+```bash
+curl -sS "$STRAIT_BASE_URL/health/ready" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" | jq
+```
+
+Expected result: readiness shows whether Redis or the database is unhealthy.
+
+## 2. If Redis Is Down
+
+Check:
+
+- Redis process or container state
+- network path from Strait to Redis
+- authentication and URL
+- memory pressure
+
+Expected result: Strait can publish and subscribe again. Live updates sent while Redis was down are not sent again; each node ends its open streams once it has subscribed again, and clients read current state when they reconnect.
+
+These metrics describe the node's side:
+
+| Metric | Meaning |
+|---|---|
+| `strait_pubsub_subscription_up` | `0` while a node has no subscription, by group. |
+| `strait_pubsub_resubscribes_total` | Subscriptions established again after a loss. |
+| `strait_pubsub_ring_dropped_total` | Messages dropped because a subscriber read too slowly. |
+| `strait_sse_activity_resyncs_total` | Activity streams told to end because updates were lost, by reason: `reconnect` (the node lost Redis) or `overflow` (the stream did not read in time). |
+| `strait_sse_activity_flush_items` | Updates written to an activity stream by one flush. Values above 1 mean streams were busy and their updates were batched. |
+
+## 3. If the Relay Is Behind
+
+Check these metrics:
+
+| Metric | Meaning |
+|---|---|
+| `strait_events_outbox_oldest_unpublished_seconds` | Age of the oldest event still to be published. Alert above 60. |
+| `strait_events_outbox_pending` | Events still to be published. |
+| `strait_events_outbox_failed` | Events the relay stopped retrying. Alert above 0. |
+| `strait_events_outbox_sink_errors_total` | Failed deliveries, by destination. |
+
+Then check:
+
+- a `worker` or `all` mode process is running
+- the logs for `outbox relay is the leader`, `outbox relay session ended`, and `outbox event delivery failed`
+- `DATABASE_DIRECT_URL` connects to PostgreSQL directly, not through a transaction-mode pooler
+
+Another process takes over when the leading one exits. If the leading process stops running but keeps its connection, for example on a frozen host, PostgreSQL ends its session after 30 seconds and another process takes over.
+
+Expected result: the oldest unpublished age returns to near zero. The backlog is published in order, so nothing needs to be replayed.
+
+During a handover the replaced process can still send live updates it had already read. Each update carries a `seq`, and the activity stream and [your clients](/concepts/real-time#project-activity-feed) ignore one that is older than what they have seen for the same object.
+
+## 4. If Events Failed
+
+An event is retried with a growing delay and is marked failed after 10 attempts. Failed events are kept for 14 days.
+
+```sql
+SELECT id, project_id, topic, aggregate_id, attempts, last_error, failed_at
+FROM event_outbox
+WHERE failed_at IS NOT NULL
+ORDER BY failed_at;
+```
+
+`last_error` names the destination and the kind of failure. Fix the cause before you decide whether to retry an event. A retried event keeps its `seq`, so a client that has seen a later update of the same object ignores its live update. To retry one:
+
+```sql
+UPDATE event_outbox
+SET failed_at = NULL, attempts = 0, next_attempt_at = NULL
+WHERE id = '<event id>';
+```
+
+## 5. Communicate User Impact
+
+Likely impact:
+
+- run state remains in PostgreSQL
+- dashboard live updates may lag
+- SSE streams may close
+- subscription webhooks and notifications may be late
+- workers may reconnect
+
+Do not tell users work is lost unless PostgreSQL data confirms it.
+
+## 6. Validate Recovery
+
+```bash
+curl -sS "$STRAIT_BASE_URL/health/ready" | jq
+```
+
+Then open a run stream or trigger a known-safe job and watch the status update.
+
+Expected result: readiness is healthy and live updates resume.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| Redis recovers but streams stay quiet | Check the relay metrics and reconnect dashboard clients. |
+| No process leads the relay | Run a `worker` or `all` mode process and check its database connection. |
+| Workers reconnect repeatedly | Check Redis signalling and the gRPC path. |
+| Readiness flaps | Look for resource pressure or network instability. |
+
+## Next
+
+- [Real-time Updates](/concepts/real-time)
+- [Health and Readiness](/operations/health-readiness)
+- [Self-Host Health Check Failing](/guides/troubleshooting-self-host-health)

@@ -9,14 +9,16 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
-// TestDifferentActorsHaveSeparateCacheEntries pins the new
+// TestDifferentActorsHaveSeparateCacheEntries_REST053 pins the new
 // composite-key shape: two callers in the same project who happen to
 // pick the same Idempotency-Key string must NOT share a cache entry.
 // Otherwise a low-privilege actor could read another actor's cached
 // response by guessing or reusing a key.
-func TestDifferentActorsHaveSeparateCacheEntries(t *testing.T) {
+func TestDifferentActorsHaveSeparateCacheEntries_REST053(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -27,14 +29,15 @@ func TestDifferentActorsHaveSeparateCacheEntries(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, projectID, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, tenant store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+			projectID := tenant.ProjectID()
 			mu.Lock()
 			defer mu.Unlock()
 			acquireKeys = append(acquireKeys, key)
 			acquireProjects = append(acquireProjects, projectID)
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, key string, _ int, _ http.Header, _ []byte) error {
+		CompleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ int, _ http.Header, _ []byte) error {
 			mu.Lock()
 			defer mu.Unlock()
 			completeKeys = append(completeKeys, key)
@@ -51,7 +54,7 @@ func TestDifferentActorsHaveSeparateCacheEntries(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	for _, actorID := range []string{"apikey:alice-key", "apikey:bob-key"} {
-		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 		r.Header.Set("Idempotency-Key", "shared-key")
 		ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-1")
 		ctx = context.WithValue(ctx, ctxActorIDKey, actorID)
@@ -92,7 +95,7 @@ func TestSameActorReplaysCache(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			acquireKeys = append(acquireKeys, key)
@@ -101,7 +104,7 @@ func TestSameActorReplaysCache(t *testing.T) {
 			}
 			return "complete", http.StatusCreated, nil, cachedBody, nil
 		},
-		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 			return nil
 		},
 	}
@@ -115,7 +118,7 @@ func TestSameActorReplaysCache(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	for range 2 {
-		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 		r.Header.Set("Idempotency-Key", "same-actor-key")
 		ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-1")
 		ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:alice-key")
@@ -148,13 +151,13 @@ func TestOIDCAndAPIKeyActorsAreDistinct(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			acquireKeys = append(acquireKeys, key)
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 			return nil
 		},
 	}
@@ -167,7 +170,7 @@ func TestOIDCAndAPIKeyActorsAreDistinct(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	for _, actorID := range []string{"apikey:overlap", "user:overlap"} {
-		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 		r.Header.Set("Idempotency-Key", "shared-key")
 		ctx := context.WithValue(r.Context(), ctxProjectIDKey, "proj-1")
 		ctx = context.WithValue(ctx, ctxActorIDKey, actorID)
@@ -184,17 +187,17 @@ func TestOIDCAndAPIKeyActorsAreDistinct(t *testing.T) {
 	require.NotEqual(t, acquireKeys[1], acquireKeys[0])
 }
 
-// TestAnonymousActorBypassesIdempotency pins the bypass behavior: when
+// TestAnonymousActorBypassesIdempotency_ACC132 pins the bypass behavior: when
 // actorFromContext returns the empty string (e.g. an internal-secret
 // request, or a misconfigured route that admits an unauthenticated
 // caller), the middleware skips dedupe entirely and runs the handler
 // directly. Without an actor, two callers in the same project who pick
 // the same Idempotency-Key would collapse into one cache entry and one
-// of them would silently replay the other's response — a cross-tenant
+// of them would silently replay the other's response, a cross-tenant
 // disclosure risk. The conservative choice is to let every anonymous
 // request execute its handler; trusted internal paths carry their own
 // dedupe tokens or are naturally idempotent.
-func TestAnonymousActorBypassesIdempotency(t *testing.T) {
+func TestAnonymousActorBypassesIdempotency_ACC132(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -204,13 +207,13 @@ func TestAnonymousActorBypassesIdempotency(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			acquireKeys = append(acquireKeys, key)
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
+		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 			return nil
 		},
 	}
@@ -226,7 +229,7 @@ func TestAnonymousActorBypassesIdempotency(t *testing.T) {
 	wrapped := srv.idempotencyMiddleware(handler)
 
 	for range 2 {
-		r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 		r.Header.Set("Idempotency-Key", "anon-key")
 		r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 		w := httptest.NewRecorder()

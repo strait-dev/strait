@@ -1,0 +1,549 @@
+package events
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/store"
+)
+
+// Topics of the capture triggers. A cache topic is the prefix and the aggregate
+// type.
+const (
+	topicRunCreated      = "run.created"
+	topicRunStateChanged = "run.state_changed"
+	topicRunDeleted      = "run.deleted"
+	cacheTopicPrefix     = "cache."
+)
+
+// Sinks as named in errors and metrics.
+const (
+	sinkAudit        = "audit"
+	sinkWebhook      = "webhook deliveries"
+	sinkNotification = "notification deliveries"
+	sinkLogDrain     = "log drain feed"
+	sinkRealtime     = "realtime"
+	sinkCache        = "cache invalidation"
+	sinkBarrier      = "cache barrier"
+	sinkJobStats     = "job stats"
+)
+
+const (
+	notificationMaxAttempts = 5
+	runAuditSchema          = "run.audit.v1"
+	runAuditActor           = "system:events"
+	broadcastTimeout        = 2 * time.Second
+	// barrierTimeout bounds one barrier write. A pass holds its transaction open
+	// meanwhile, so it is short, and one failure ends the pass's writes.
+	barrierTimeout = 2 * time.Second
+	// barrierMaxBackoff caps the wait before a barrier is written again: a stale
+	// permission is served until it is, so the wait stays short.
+	barrierMaxBackoff = 15 * time.Second
+	// jobDependencyListLimit is the page size inside the cached dependency list's
+	// key.
+	jobDependencyListLimit = 1000
+)
+
+// runPayload is the payload of a run event.
+type runPayload struct {
+	RunID         string     `json:"run_id"`
+	JobID         string     `json:"job_id"`
+	ProjectID     string     `json:"project_id"`
+	State         string     `json:"state"`
+	FromState     string     `json:"from_state,omitempty"`
+	Attempt       int        `json:"attempt"`
+	ExecutionMode string     `json:"execution_mode"`
+	CreatedAt     *time.Time `json:"created_at,omitempty"`
+	ScheduledAt   *time.Time `json:"scheduled_at,omitempty"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	FailureReason string     `json:"failure_reason,omitempty"`
+}
+
+// runState reads a stored run status.
+func runState(status string) (domain.RunStateName, bool) {
+	state, err := domain.ParseRunState(status)
+	return state, err == nil
+}
+
+// decodeRun reads a run event. It reports false for an event that is not about a
+// run or whose payload cannot be read.
+func decodeRun(event store.OutboxEvent) (runPayload, bool) {
+	var run runPayload
+	switch event.Topic {
+	case topicRunCreated, topicRunStateChanged, topicRunDeleted:
+	default:
+		return run, false
+	}
+	if err := json.Unmarshal(event.Payload, &run); err != nil || run.RunID == "" {
+		return run, false
+	}
+	return run, true
+}
+
+// finished reports whether the event is a run reaching a final state.
+func finished(event store.OutboxEvent, run runPayload) bool {
+	state, ok := runState(run.State)
+	return ok && state.IsFinal() && event.Topic != topicRunDeleted
+}
+
+// runDetail returns what was read about the run, when the run is in the event's
+// project. The run id comes out of the payload, so it is not trusted to be.
+func runDetail(details map[string]store.OutboxRunDetail, projectID, runID string) store.OutboxRunDetail {
+	if detail := details[runID]; detail.ProjectID == projectID {
+		return detail
+	}
+	return store.OutboxRunDetail{}
+}
+
+// The payload types declare their fields in the order of their keys, which is the
+// order they have always been written in: a receiver may store or hash the bytes,
+// and the Record hashes an entry's details.
+type runAuditDetails struct {
+	Attempt       int       `json:"attempt"`
+	Change        string    `json:"change"`
+	ChangedAt     time.Time `json:"changed_at"`
+	EventID       string    `json:"event_id"`
+	JobID         string    `json:"job_id"`
+	ProjectID     string    `json:"project_id"`
+	RunID         string    `json:"run_id"`
+	SchemaVersion string    `json:"schema_version"`
+	Status        string    `json:"status"`
+}
+
+type runWebhookPayload struct {
+	Attempt   int             `json:"attempt"`
+	Error     string          `json:"error"`
+	JobID     string          `json:"job_id"`
+	ProjectID string          `json:"project_id"`
+	Result    json.RawMessage `json:"result"`
+	RunID     string          `json:"run_id"`
+	Status    string          `json:"status"`
+	Timestamp time.Time       `json:"timestamp"`
+	Type      string          `json:"type"`
+}
+
+type runNotificationPayload struct {
+	Attempt   int       `json:"attempt"`
+	Error     string    `json:"error"`
+	EventType string    `json:"event_type"`
+	JobID     string    `json:"job_id"`
+	ProjectID string    `json:"project_id"`
+	RunID     string    `json:"run_id"`
+	Status    string    `json:"status"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
+// auditEntry records a run's creation, final state and deletion, and is nil for
+// any other event. The entry's id is the event's, and it commits with the event's
+// publication mark, so an event leaves exactly one entry.
+func auditEntry(event store.OutboxEvent, run runPayload) (*domain.AuditEvent, error) {
+	var action, change string
+	switch {
+	case event.Topic == topicRunCreated:
+		action, change = "run.created", "created"
+	case event.Topic == topicRunDeleted:
+		action, change = "run.deleted", "deleted"
+	case finished(event, run):
+		action, change = "run."+run.State, "state_changed"
+	default:
+		return nil, nil //nolint:nilnil // this event leaves no audit entry
+	}
+	details, err := json.Marshal(runAuditDetails{
+		Attempt:       run.Attempt,
+		Change:        change,
+		ChangedAt:     event.CreatedAt.UTC(),
+		EventID:       event.ID,
+		JobID:         run.JobID,
+		ProjectID:     run.ProjectID,
+		RunID:         run.RunID,
+		SchemaVersion: runAuditSchema,
+		Status:        run.State,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal audit details: %w", err)
+	}
+	return &domain.AuditEvent{
+		ID:           event.ID,
+		ProjectID:    run.ProjectID,
+		ActorID:      runAuditActor,
+		ActorType:    "system",
+		Action:       action,
+		ResourceType: "run",
+		ResourceID:   run.RunID,
+		Details:      details,
+	}, nil
+}
+
+// webhookRows builds one delivery per subscription that asks for the run's new
+// state.
+func (r *Relay) webhookRows(e *batchEvent, detail store.OutboxRunDetail, due time.Time) ([]store.OutboxWebhookDelivery, error) {
+	if len(e.hooks) == 0 {
+		return nil, nil
+	}
+	rows := make([]store.OutboxWebhookDelivery, 0, len(e.hooks))
+	var (
+		eventType string
+		payload   []byte
+		err       error
+	)
+	for _, hook := range e.hooks {
+		// Subscriptions that get the state under the same name get the same bytes.
+		if hook.eventType != eventType {
+			eventType = hook.eventType
+			payload, err = json.Marshal(runWebhookPayload{
+				Attempt:   e.run.Attempt,
+				Error:     detail.Error,
+				JobID:     e.run.JobID,
+				ProjectID: e.run.ProjectID,
+				Result:    detail.Result,
+				RunID:     e.run.RunID,
+				Status:    e.run.State,
+				Timestamp: e.event.CreatedAt.UTC(),
+				Type:      eventType,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("marshal webhook payload: %w", err)
+			}
+		}
+		delivery := r.webhookDelivery(e.event, hook.target, payload, due)
+		delivery.RunID, delivery.JobID = e.run.RunID, e.run.JobID
+		rows = append(rows, store.OutboxWebhookDelivery{
+			Delivery:  delivery,
+			EventType: eventType,
+			ChangedAt: e.event.CreatedAt,
+		})
+	}
+	return rows, nil
+}
+
+// webhookDelivery is the pending delivery of an event to a subscription. Its key
+// is the event's and the subscription's, so a relay that handles the event again
+// writes nothing.
+func (r *Relay) webhookDelivery(event store.OutboxEvent, target store.OutboxWebhookTarget, payload []byte, due time.Time) domain.WebhookDelivery {
+	return domain.WebhookDelivery{
+		SubscriptionID: target.ID,
+		ProjectID:      event.ProjectID,
+		WebhookURL:     target.URL,
+		RetryPolicy:    domain.WebhookRetryPolicyExponential,
+		Status:         domain.WebhookStatusPending,
+		MaxAttempts:    r.cfg.WebhookMaxAttempts,
+		NextRetryAt:    &due,
+		Payload:        payload,
+		DedupeKey:      deliveryKey(event.ID, target.ID),
+		EventID:        event.ID,
+	}
+}
+
+// subscribedType returns the event type a subscription gets a run's new state as,
+// or "" when it did not ask for it. A subscription gets one delivery per state
+// change: a dead lettered run is a failed one to a subscription that names
+// run.failed, and an expired run a canceled one to a subscription that names
+// run.canceled.
+func subscribedType(types []string, state domain.RunStateName) string {
+	switch {
+	case state == domain.RunStateDeadLetter && domain.SubscribedTo(types, domain.WebhookEventRunFailed):
+		return domain.WebhookEventRunFailed
+	case state == domain.RunStateExpired && domain.SubscribedTo(types, domain.WebhookEventRunCanceled):
+		return domain.WebhookEventRunCanceled
+	case domain.SubscribedTo(types, domain.RunEventType(state)):
+		return domain.RunEventType(state)
+	default:
+		return ""
+	}
+}
+
+func deliveryKey(eventID, targetID string) string {
+	return "event:" + eventID + ":" + targetID
+}
+
+// notificationType maps a final state to the event type notification channels
+// receive.
+func notificationType(state domain.RunStateName) string {
+	switch state {
+	case domain.RunStateExpired, domain.RunStateDeadLetter:
+		return domain.RunEventType(domain.RunStateFailed)
+	default:
+		return domain.RunEventType(state)
+	}
+}
+
+// notificationRows builds one delivery per channel when a run finishes.
+func notificationRows(e *batchEvent, detail store.OutboxRunDetail, due time.Time) ([]domain.NotificationDelivery, error) {
+	if len(e.channels) == 0 {
+		return nil, nil
+	}
+	state, _ := runState(e.run.State)
+	eventType := notificationType(state)
+	payload, err := json.Marshal(runNotificationPayload{
+		Attempt:   e.run.Attempt,
+		Error:     detail.Error,
+		EventType: eventType,
+		JobID:     e.run.JobID,
+		ProjectID: e.run.ProjectID,
+		RunID:     e.run.RunID,
+		Status:    e.run.State,
+		Timestamp: e.event.CreatedAt.UTC(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal notification payload: %w", err)
+	}
+	rows := make([]domain.NotificationDelivery, 0, len(e.channels))
+	for _, channel := range e.channels {
+		// A channel pinned to an environment is told only of that environment's runs.
+		if channel.EnvironmentID != "" && channel.EnvironmentID != detail.EnvironmentID {
+			continue
+		}
+		rows = append(rows, domain.NotificationDelivery{
+			ChannelID:   channel.ID,
+			ProjectID:   e.run.ProjectID,
+			EventType:   eventType,
+			Payload:     payload,
+			Status:      "pending",
+			MaxAttempts: notificationMaxAttempts,
+			NextRetryAt: &due,
+			DedupeKey:   deliveryKey(e.event.ID, channel.ID),
+		})
+	}
+	return rows, nil
+}
+
+// realtimeEnvelope is what a live subscriber receives. A client drops repeats by
+// id, and ignores a seq lower than one it has seen for the same table and
+// aggregate_id: a replaced relay can send an old batch after its successor.
+type realtimeEnvelope struct {
+	ID          string          `json:"id"`
+	Seq         int64           `json:"seq"`
+	Topic       string          `json:"topic"`
+	Table       string          `json:"table"`
+	AggregateID string          `json:"aggregate_id"`
+	Action      string          `json:"action"`
+	Record      json.RawMessage `json:"record"`
+	Timestamp   time.Time       `json:"timestamp"`
+}
+
+// realtimeMessage returns the live update for an event, if it has one.
+func realtimeMessage(event store.OutboxEvent) (pubsub.PubSubMessage, bool) {
+	var feed string
+	switch event.AggregateType {
+	case "run":
+		feed = domain.RealtimeRuns
+	case "workflow_run":
+		feed = domain.RealtimeWorkflowRuns
+	case "event_trigger":
+		feed = domain.RealtimeEventTriggers
+	default:
+		return pubsub.PubSubMessage{}, false
+	}
+	if event.ProjectID == uuid.Nil.String() {
+		return pubsub.PubSubMessage{}, false
+	}
+	action := "update"
+	switch {
+	case strings.HasSuffix(event.Topic, ".created"):
+		action = "insert"
+	case strings.HasSuffix(event.Topic, ".deleted"):
+		action = "delete"
+	}
+	data, err := json.Marshal(realtimeEnvelope{
+		ID:          event.ID,
+		Seq:         event.Seq,
+		Topic:       event.Topic,
+		Table:       feed,
+		AggregateID: event.AggregateID,
+		Action:      action,
+		Record:      event.Payload,
+		Timestamp:   event.CreatedAt.UTC(),
+	})
+	if err != nil {
+		return pubsub.PubSubMessage{}, false
+	}
+	return pubsub.PubSubMessage{Channel: domain.RealtimeChannel(event.ProjectID, feed), Data: data}, true
+}
+
+// runStatusMessage is what a run's stream receives for one state change. A client
+// ignores a seq lower than one it has seen.
+type runStatusMessage struct {
+	Type      string    `json:"type"`
+	RunID     string    `json:"run_id"`
+	JobID     string    `json:"job_id"`
+	ProjectID string    `json:"project_id"`
+	From      string    `json:"from"`
+	To        string    `json:"to"`
+	Error     string    `json:"error,omitempty"`
+	Seq       int64     `json:"seq"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
+// reportsError reports whether the run's stream is told the error of this state.
+func reportsError(run runPayload) bool {
+	return run.State == string(domain.RunStateFailed)
+}
+
+// statusMessage returns the update for the run's own stream. The channel is named
+// by the run alone, so the message names the project of the event row, which the
+// stream compares with the run it serves.
+func statusMessage(e *batchEvent) (pubsub.PubSubMessage, bool) {
+	if e.event.Topic != topicRunStateChanged || !e.fansOut() || e.run.RunID != e.event.AggregateID {
+		return pubsub.PubSubMessage{}, false
+	}
+	data, err := json.Marshal(runStatusMessage{
+		Type:      "status_change",
+		RunID:     e.run.RunID,
+		JobID:     e.run.JobID,
+		ProjectID: e.event.ProjectID,
+		From:      e.run.FromState,
+		To:        e.run.State,
+		Error:     e.runError,
+		Seq:       e.event.Seq,
+		Timestamp: e.event.CreatedAt.UTC(),
+	})
+	if err != nil {
+		return pubsub.PubSubMessage{}, false
+	}
+	return pubsub.PubSubMessage{Channel: domain.RunStreamChannel(e.run.RunID), Data: data}, true
+}
+
+// cachePayload is the payload of a cache event.
+type cachePayload struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	UserID    string `json:"user_id"`
+	JobID     string `json:"job_id"`
+	KeyHash   string `json:"key_hash"`
+	Version   int64  `json:"version"`
+}
+
+// cacheKeys maps a cache aggregate to the cached value it makes stale. The
+// namespaces are the ones the strong cache policies declare.
+var cacheKeys = map[string]struct {
+	namespace string
+	key       func(cachePayload) string
+	// clocked is set when the API writes this namespace's barriers with the time
+	// of the change, not the row's cache_version, which a deleted row cannot
+	// advance: the relay's barrier then has to be as new as the clock.
+	clocked bool
+	// clearedAs is the namespace that tells the API servers that the value is gone
+	// from Redis, so each forgets only its own copy.
+	clearedAs string
+}{
+	"api_key":      {namespace: "authn_keys", key: func(p cachePayload) string { return p.KeyHash }},
+	"project_role": {namespace: "permission_project", clearedAs: "permission_project_cleared", key: func(p cachePayload) string { return p.ProjectID }},
+	"member_permission": {namespace: "permission", clocked: true, key: func(p cachePayload) string {
+		if p.ProjectID == "" || p.UserID == "" {
+			return ""
+		}
+		return p.ProjectID + "\x00" + p.UserID
+	}},
+	"project_quota": {namespace: "quota", key: func(p cachePayload) string { return p.ProjectID }},
+	"job":           {namespace: "worker_job", key: func(p cachePayload) string { return p.ID }},
+	"job_dependency": {namespace: "api_job_dependencies", key: func(p cachePayload) string {
+		if p.JobID == "" {
+			return ""
+		}
+		return p.JobID + "\x00" + strconv.Itoa(jobDependencyListLimit) + "\x00"
+	}},
+}
+
+// projectStateTopics are the project changes that alter what the API's project
+// state gate answers.
+var projectStateTopics = []string{"project.suspended", "project.resumed", "project.deleted", "project.revived"}
+
+// staleEntry is the cached value an event makes stale.
+type staleEntry struct {
+	namespace, key string
+	version        int64
+	// clocked and clearedAs are the namespace's in cacheKeys.
+	clocked   bool
+	clearedAs string
+}
+
+// invalidation returns the cache entry an event makes stale, or nil: for a topic
+// that makes none, and for a row with no addressable key.
+func invalidation(event store.OutboxEvent) *staleEntry {
+	if slices.Contains(projectStateTopics, event.Topic) {
+		if event.ProjectID == "" {
+			return nil
+		}
+		return &staleEntry{namespace: domain.ProjectStateCacheNamespace, key: event.ProjectID, version: event.CreatedAt.UnixNano()}
+	}
+	aggregate, isCache := strings.CutPrefix(event.Topic, cacheTopicPrefix)
+	target, known := cacheKeys[aggregate]
+	if !isCache || !known {
+		return nil
+	}
+	var payload cachePayload
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return nil
+	}
+	key := target.key(payload)
+	if key == "" {
+		return nil
+	}
+	version := payload.Version
+	if version <= 0 {
+		version = event.CreatedAt.UnixNano()
+	}
+	return &staleEntry{namespace: target.namespace, key: key, version: version, clocked: target.clocked, clearedAs: target.clearedAs}
+}
+
+// broadcast publishes live updates and cache invalidations in event order. Both
+// are best effort: a client reads current state when it reconnects and every
+// cached value expires, so a Redis outage must not hold back delivery rows.
+func (r *Relay) broadcast(ctx context.Context, delivered []*batchEvent) {
+	ctx, cancel := context.WithTimeout(ctx, broadcastTimeout)
+	defer cancel()
+
+	var (
+		messages []pubsub.PubSubMessage
+		stale    []domain.CacheInvalidation
+	)
+	for _, e := range delivered {
+		if message, ok := realtimeMessage(e.event); ok {
+			messages = append(messages, message)
+		}
+		if message, ok := statusMessage(e); ok {
+			messages = append(messages, message)
+		}
+		if e.stale != nil {
+			stale = append(stale, domain.CacheInvalidation{Namespace: e.stale.namespace, Key: e.stale.key, Version: e.stale.version})
+		}
+	}
+	if r.cfg.Cache != nil && len(stale) > 0 {
+		if err := r.cfg.Cache.PublishInvalidations(ctx, stale); err != nil {
+			recordSinkError(ctx, sinkCache)
+			r.cfg.Logger.Warn("publish cache invalidations", "count", len(stale), "error", err)
+		}
+	}
+	if r.cfg.Realtime == nil || len(messages) == 0 {
+		return
+	}
+	if err := r.cfg.Realtime.PublishBatch(pubsub.InBackground(ctx), messages); err != nil {
+		recordSinkError(ctx, sinkRealtime)
+		r.cfg.Logger.Warn("publish realtime events", "count", len(messages), "error", err)
+	}
+}
+
+// wakeSLOs asks for an early evaluation of the jobs whose runs finished.
+func (r *Relay) wakeSLOs(delivered []*batchEvent) {
+	if r.cfg.SLO == nil {
+		return
+	}
+	woken := map[string]bool{}
+	for _, e := range delivered {
+		if !e.finished() || e.run.JobID == "" || woken[e.run.JobID] {
+			continue
+		}
+		woken[e.run.JobID] = true
+		r.cfg.SLO.Wake(e.run.JobID)
+	}
+}

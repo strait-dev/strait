@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 type workflowScanFunc func(dest ...any) error
@@ -29,27 +29,27 @@ func fillWorkflowDest(dest []any, id string, createdAt time.Time) {
 	createdBy := "user-create"
 	updatedBy := "user-update"
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "project-1"
-	*(dest[2].(*string)) = "Deploy"
-	*(dest[3].(*string)) = "deploy"
-	*(dest[4].(**string)) = &description
-	*(dest[5].(*bool)) = true
-	*(dest[6].(*int)) = 3
-	*(dest[7].(*int)) = 300
-	*(dest[8].(*int)) = 4
-	*(dest[9].(*int)) = 2
-	*(dest[10].(**string)) = &cron
-	*(dest[11].(**string)) = &cronTimezone
-	*(dest[12].(*bool)) = true
-	*(dest[13].(*[]byte)) = []byte(`{"team":"platform"}`)
-	*(dest[14].(**string)) = &versionID
-	*(dest[15].(**string)) = &versionPolicy
-	*(dest[16].(*bool)) = true
-	*(dest[17].(**string)) = &createdBy
-	*(dest[18].(**string)) = &updatedBy
-	*(dest[19].(*time.Time)) = createdAt
-	*(dest[20].(*time.Time)) = createdAt.Add(time.Minute)
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "project-1"
+	*mustBe[*string](dest[2]) = "Deploy"
+	*mustBe[*string](dest[3]) = "deploy"
+	*mustBe[**string](dest[4]) = &description
+	*mustBe[*bool](dest[5]) = true
+	*mustBe[*int](dest[6]) = 3
+	*mustBe[*int](dest[7]) = 300
+	*mustBe[*int](dest[8]) = 4
+	*mustBe[*int](dest[9]) = 2
+	*mustBe[**string](dest[10]) = &cron
+	*mustBe[**string](dest[11]) = &cronTimezone
+	*mustBe[*bool](dest[12]) = true
+	*mustBe[*[]byte](dest[13]) = []byte(`{"team":"platform"}`)
+	*mustBe[**string](dest[14]) = &versionID
+	*mustBe[**string](dest[15]) = &versionPolicy
+	*mustBe[*bool](dest[16]) = true
+	*mustBe[**string](dest[17]) = &createdBy
+	*mustBe[**string](dest[18]) = &updatedBy
+	*mustBe[*time.Time](dest[19]) = createdAt
+	*mustBe[*time.Time](dest[20]) = createdAt.Add(time.Minute)
 }
 
 func testWorkflow() *domain.Workflow {
@@ -86,16 +86,16 @@ func TestCreateWorkflow(t *testing.T) {
 				queryRows++
 				if strings.Contains(sql, "current_setting") {
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "project-1"
+						*mustBe[*string](dest[0]) = "project-1"
 						return nil
 					}}
 				}
 				require.Contains(t, sql, "INSERT INTO workflows")
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = createdAt
-					*(dest[1].(*time.Time)) = createdAt.Add(time.Second)
-					*(dest[2].(*int)) = 1
+					*mustBe[*time.Time](dest[0]) = createdAt
+					*mustBe[*time.Time](dest[1]) = createdAt.Add(time.Second)
+					*mustBe[*int](dest[2]) = 1
 					return nil
 				}}
 			},
@@ -109,9 +109,10 @@ func TestCreateWorkflow(t *testing.T) {
 		require.Equal(t, 1, wf.Version)
 		require.Equal(t, createdAt, wf.CreatedAt)
 		require.Equal(t, 2, queryRows)
-		require.Len(t, insertArgs, 18)
+		require.Len(t, insertArgs, 19)
+		require.Empty(t, insertArgs[18], "a caller bound to no environment makes a project-wide pipeline")
 		require.Equal(t, "project-1", insertArgs[1])
-		require.JSONEq(t, `{"team":"platform"}`, string(insertArgs[12].([]byte)))
+		require.JSONEq(t, `{"team":"platform"}`, string(mustBe[[]byte](insertArgs[12])))
 	})
 
 	t.Run("preserves provided id version and policy inputs", func(t *testing.T) {
@@ -122,15 +123,15 @@ func TestCreateWorkflow(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				if strings.Contains(sql, "current_setting") {
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = ""
+						*mustBe[*string](dest[0]) = ""
 						return nil
 					}}
 				}
 				insertArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
-					*(dest[1].(*time.Time)) = time.Now().UTC()
-					*(dest[2].(*int)) = 1
+					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
+					*mustBe[*time.Time](dest[1]) = time.Now().UTC()
+					*mustBe[*int](dest[2]) = 1
 					return nil
 				}}
 			},
@@ -155,7 +156,7 @@ func TestCreateWorkflow(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
 				require.Contains(t, sql, "current_setting")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = "different-project"
+					*mustBe[*string](dest[0]) = "different-project"
 					return nil
 				}}
 			},
@@ -241,7 +242,7 @@ func TestWorkflowListQueries(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "created_at < $2")
 				require.Contains(t, sql, "LIMIT $3")
-				require.Equal(t, []any{"project-1", cursor, 2}, args)
+				require.Equal(t, []any{unitScopeProjectID, cursor, 2}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
 						fillWorkflowDest(dest, "workflow-1", createdAt)
@@ -251,7 +252,7 @@ func TestWorkflowListQueries(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListWorkflows(context.Background(), "project-1", 2, &cursor)
+		got, err := New(db).ListWorkflowsScoped(context.Background(), scopedProject(unitScopeProjectID), 2, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "workflow-1", got[0].ID)
@@ -281,7 +282,7 @@ func TestWorkflowListQueries(t *testing.T) {
 					},
 				}
 
-				_, err := New(db).ListWorkflows(context.Background(), "project-1", 2, nil)
+				_, err := New(db).ListWorkflowsScoped(context.Background(), scopedProject(unitScopeProjectID), 2, nil)
 				require.ErrorContains(t, err, tt.want)
 			})
 		}
@@ -322,12 +323,12 @@ func TestWorkflowListQueries(t *testing.T) {
 				case 1:
 					require.Contains(t, sql, "tags ? $2")
 					require.NotContains(t, sql, "tags ->> $2 = $3")
-					require.Equal(t, []any{"project-1", "team", 5}, args)
+					require.Equal(t, []any{unitScopeProjectID, "team", 5}, args)
 				case 2:
 					require.Contains(t, sql, "tags ->> $2 = $3")
 					require.Contains(t, sql, "created_at < $4")
 					require.Contains(t, sql, "LIMIT $5")
-					require.Equal(t, []any{"project-1", "team", "platform", cursor, 5}, args)
+					require.Equal(t, []any{unitScopeProjectID, "team", "platform", cursor, 5}, args)
 				default:
 					require.Fail(t, "unexpected query")
 				}
@@ -336,9 +337,9 @@ func TestWorkflowListQueries(t *testing.T) {
 		}
 		q := New(db)
 
-		_, err := q.ListWorkflowsByTag(context.Background(), "project-1", "team", "", 5, nil)
+		_, err := q.ListWorkflowsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "team", "", 5, nil)
 		require.NoError(t, err)
-		_, err = q.ListWorkflowsByTag(context.Background(), "project-1", "team", "platform", 5, &cursor)
+		_, err = q.ListWorkflowsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "team", "platform", 5, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Equal(t, 2, calls)
 	})
@@ -356,7 +357,7 @@ func TestWorkflowListQueries(t *testing.T) {
 			},
 		}
 
-		_, err := New(db).ListWorkflowsByTag(context.Background(), "project-1", "team", "platform", 5, nil)
+		_, err := New(db).ListWorkflowsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "team", "platform", 5, nil)
 		require.ErrorContains(t, err, "list workflows by tag scan")
 		require.ErrorContains(t, err, "tag row failed")
 	})
@@ -375,15 +376,23 @@ func TestUpdateWorkflow(t *testing.T) {
 		wf.Version = 7
 		wf.VersionPolicy = domain.VersionPolicyMinor
 
+		var statements []string
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+				statements = append(statements, sql)
+				if strings.Contains(sql, "FOR UPDATE") {
+					return &mockRow{scanFn: func(dest ...any) error {
+						*mustBe[*bool](dest[0]) = true
+						return nil
+					}}
+				}
 				require.Contains(t, sql, "workflow_versions")
 				require.Contains(t, sql, "version = version + 1")
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = updatedAt
-					*(dest[1].(*int)) = 8
-					*(dest[2].(*string)) = "version-new"
+					*mustBe[*time.Time](dest[0]) = updatedAt
+					*mustBe[*int](dest[1]) = 8
+					*mustBe[*string](dest[2]) = "version-new"
 					return nil
 				}}
 			},
@@ -393,7 +402,10 @@ func TestUpdateWorkflow(t *testing.T) {
 		require.Equal(t, updatedAt, wf.UpdatedAt)
 		require.Equal(t, 8, wf.Version)
 		require.Equal(t, "version-new", wf.VersionID)
-		require.Equal(t, "workflow-1:v7-pre", capturedArgs[16])
+		require.Len(t, statements, 2, "the row is locked before the update statement")
+		require.Contains(t, statements[0], "FOR UPDATE")
+		require.Contains(t, statements[1], "|| ':v' || version || '-pre'", "the snapshot is named from the locked row, not the caller copy")
+		require.Len(t, capturedArgs, 16)
 		require.NotEmpty(t, capturedArgs[12])
 		require.Equal(t, string(domain.VersionPolicyMinor), capturedArgs[14])
 	})
@@ -447,9 +459,9 @@ func TestDeleteWorkflowTx(t *testing.T) {
 				return &mockRow{scanFn: func(dest ...any) error {
 					switch queryRows {
 					case 1:
-						*(dest[0].(*bool)) = true
+						*mustBe[*bool](dest[0]) = true
 					case 2:
-						*(dest[0].(*int)) = 0
+						*mustBe[*int](dest[0]) = 0
 					default:
 						require.Fail(t, "unexpected query row")
 					}
@@ -494,10 +506,10 @@ func TestDeleteWorkflowTx(t *testing.T) {
 						queryRows++
 						return &mockRow{scanFn: func(dest ...any) error {
 							if queryRows == 1 {
-								*(dest[0].(*bool)) = tt.exists
+								*mustBe[*bool](dest[0]) = tt.exists
 								return nil
 							}
-							*(dest[0].(*int)) = tt.activeCount
+							*mustBe[*int](dest[0]) = tt.activeCount
 							return nil
 						}}
 					},
@@ -536,10 +548,10 @@ func TestDeleteWorkflowTx(t *testing.T) {
 						queryRows++
 						return &mockRow{scanFn: func(dest ...any) error {
 							if queryRows == 1 {
-								*(dest[0].(*bool)) = true
+								*mustBe[*bool](dest[0]) = true
 								return nil
 							}
-							*(dest[0].(*int)) = 0
+							*mustBe[*int](dest[0]) = 0
 							return nil
 						}}
 					},
@@ -570,19 +582,19 @@ func TestScanWorkflow(t *testing.T) {
 
 		createdAt := time.Now().UTC()
 		got, err := scanWorkflow(workflowScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "workflow-1"
-			*(dest[1].(*string)) = "project-1"
-			*(dest[2].(*string)) = "Deploy"
-			*(dest[3].(*string)) = "deploy"
-			*(dest[5].(*bool)) = true
-			*(dest[6].(*int)) = 1
-			*(dest[7].(*int)) = 300
-			*(dest[8].(*int)) = 4
-			*(dest[9].(*int)) = 2
-			*(dest[12].(*bool)) = false
-			*(dest[16].(*bool)) = false
-			*(dest[19].(*time.Time)) = createdAt
-			*(dest[20].(*time.Time)) = createdAt
+			*mustBe[*string](dest[0]) = "workflow-1"
+			*mustBe[*string](dest[1]) = "project-1"
+			*mustBe[*string](dest[2]) = "Deploy"
+			*mustBe[*string](dest[3]) = "deploy"
+			*mustBe[*bool](dest[5]) = true
+			*mustBe[*int](dest[6]) = 1
+			*mustBe[*int](dest[7]) = 300
+			*mustBe[*int](dest[8]) = 4
+			*mustBe[*int](dest[9]) = 2
+			*mustBe[*bool](dest[12]) = false
+			*mustBe[*bool](dest[16]) = false
+			*mustBe[*time.Time](dest[19]) = createdAt
+			*mustBe[*time.Time](dest[20]) = createdAt
 			return nil
 		}))
 
@@ -602,7 +614,7 @@ func TestScanWorkflow(t *testing.T) {
 		t.Parallel()
 
 		_, err := scanWorkflow(workflowScanFunc(func(dest ...any) error {
-			*(dest[13].(*[]byte)) = []byte(`{"broken"`)
+			*mustBe[*[]byte](dest[13]) = []byte(`{"broken"`)
 			return nil
 		}))
 		require.ErrorContains(t, err, "unmarshal job tags")

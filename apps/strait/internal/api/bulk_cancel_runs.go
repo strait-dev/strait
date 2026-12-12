@@ -2,13 +2,18 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
+	"strait/internal/workflow"
 )
 
 type BulkCancelRequest struct {
@@ -25,6 +30,7 @@ type BulkCancelResponse struct {
 	Results  []BulkCancelResult `json:"results"`
 	Total    int                `json:"total"`
 	Canceled int                `json:"canceled"`
+	Skipped  int                `json:"skipped" doc:"Runs that had already finished"`
 	Failed   int                `json:"failed"`
 }
 
@@ -38,19 +44,18 @@ type BulkCancelRunsOutput struct {
 
 func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRunsInput) (*BulkCancelRunsOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
 	if len(req.RunIDs) > 100 {
 		return nil, huma.Error400BadRequest("maximum 100 run IDs per bulk cancel request")
+	}
+	if err := s.checkIDList(req.RunIDs); err != nil {
+		return nil, err
 	}
 
 	// Fetch once, then partition locally so the response preserves the
 	// caller's requested run IDs and reports per-run failures.
-	runsMap, err := s.store.GetRunsByIDs(ctx, req.RunIDs)
+	runsMap, err := s.readBulkRuns(ctx, req.RunIDs)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to fetch runs")
+		return nil, internalError("failed to fetch runs", err)
 	}
 
 	canceled := 0
@@ -58,24 +63,24 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 
 	if len(selection.cancelableIDs) > 0 {
 		now := time.Now()
-		cancelResults, cancelErr := s.store.BulkCancelRuns(ctx, selection.cancelableIDs, now, "canceled by user (bulk)")
+		cancelResults, cancelErr := s.cancelSelectedRuns(ctx, selection.cancelableIDs, runsMap, now)
 		if cancelErr != nil {
-			return nil, huma.Error500InternalServerError("failed to cancel runs")
+			return nil, internalError("failed to cancel runs", cancelErr)
 		}
 
-		canceled = selection.appendStoreResults(runsMap, cancelResults)
+		canceled = selection.appendStoreResults(cancelResults)
+		s.reportMissedBulkCancels(ctx, &selection, cancelResults)
 
 		// Child cancellation is best-effort: parent cancellation has already
 		// succeeded, and retrying the whole request would duplicate results.
-		if _, err := s.store.CancelChildRunsByParentIDs(ctx, selection.cancelableIDs, now, "parent run canceled (bulk)"); err != nil {
-			slog.Error("failed to cancel child runs in bulk", "error", err)
-		}
+		s.cancelChildrenOfSelectedRuns(ctx, selection.cancelableIDs, runsMap, now)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunBulkCancelled, "run", "", map[string]any{
-		"total":    len(req.RunIDs),
-		"canceled": canceled,
-		"failed":   selection.failed,
+		fieldTotal:   len(req.RunIDs),
+		wordCanceled: canceled,
+		wordSkipped:  selection.skipped,
+		wordFailed:   selection.failed,
 	})
 
 	return &BulkCancelRunsOutput{
@@ -83,14 +88,68 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 			Results:  selection.results,
 			Total:    len(req.RunIDs),
 			Canceled: canceled,
+			Skipped:  selection.skipped,
 			Failed:   selection.failed,
 		},
 	}, nil
 }
 
+// readBulkRuns returns the named runs the caller may see. A call with no project context is an
+// internal one, which reads them wherever they are and writes each project under its own scope.
+func (s *Server) readBulkRuns(ctx context.Context, ids []string) (map[string]*domain.JobRun, error) {
+	if projectIDFromContext(ctx) == "" {
+		return s.runStore().GetRunsByIDs(ctx, ids)
+	}
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.runStore().GetRunsByIDsScoped(ctx, scope, ids)
+}
+
+// cancelSelectedRuns cancels the selected runs one project at a time, each under that project's scope.
+func (s *Server) cancelSelectedRuns(ctx context.Context, ids []string, runsMap map[string]*domain.JobRun, finishedAt time.Time) ([]store.BulkCancelResult, error) {
+	byProject := lo.GroupBy(ids, func(id string) string { return runsMap[id].ProjectID })
+	results := make([]store.BulkCancelResult, 0, len(ids))
+	for _, projectID := range slices.Sorted(maps.Keys(byProject)) {
+		scope, err := requestScopeIn(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		canceled, err := s.runCanceler().CancelJobRuns(ctx, scope, byProject[projectID], finishedAt, "canceled by user (bulk)")
+		if err != nil {
+			return nil, fmt.Errorf("cancel runs: %w", err)
+		}
+		results = append(results, canceled...)
+	}
+	return results, nil
+}
+
+// cancelChildrenOfSelectedRuns cancels the children of the selected runs one project at a time, each
+// under that project's scope.
+func (s *Server) cancelChildrenOfSelectedRuns(ctx context.Context, ids []string, runsMap map[string]*domain.JobRun, finishedAt time.Time) {
+	byProject := lo.GroupBy(ids, func(id string) string { return runsMap[id].ProjectID })
+	for _, projectID := range slices.Sorted(maps.Keys(byProject)) {
+		scope, err := requestProjectScope(projectID)
+		if err != nil {
+			slog.Error("failed to cancel child runs in bulk", fieldError, err)
+			continue
+		}
+		canceled, err := s.runStore().CancelChildRunsByParentIDsScoped(ctx, scope, byProject[projectID], finishedAt, "parent run canceled (bulk)")
+		if err != nil {
+			slog.Error("failed to cancel child runs in bulk", fieldProjectID, projectID, fieldError, err)
+			continue
+		}
+		if canceled > 0 {
+			s.releaseDependentsOf(ctx, s.nextChildCancellationParents(ctx, scope, byProject[projectID]))
+		}
+	}
+}
+
 type bulkCancelSelection struct {
 	results       []BulkCancelResult
 	cancelableIDs []string
+	skipped       int
 	failed        int
 }
 
@@ -102,19 +161,15 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 	for _, runID := range runIDs {
 		run, ok := runsMap[runID]
 		if !ok || run == nil {
-			selection.appendFailure(runID, "failed", "run not found")
+			selection.appendFailure(runID, wordFailed, "run not found")
 			continue
 		}
 		if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-			selection.appendFailure(runID, "failed", "run not found")
+			selection.appendFailure(runID, wordFailed, "run not found")
 			continue
 		}
-		if err := s.requireRunEnvironmentMatch(ctx, run); err != nil {
-			selection.appendFailure(runID, "failed", "run not found")
-			continue
-		}
-		if run.Status.IsTerminal() {
-			selection.appendFailure(runID, string(run.Status), "run already in terminal state")
+		if run.Status.IsFinal() {
+			selection.appendSkipped(runID, run.Status)
 			continue
 		}
 		selection.cancelableIDs = append(selection.cancelableIDs, runID)
@@ -122,45 +177,76 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 	return selection
 }
 
-func (s *Server) requireRunEnvironmentMatch(ctx context.Context, run *domain.JobRun) error {
-	if environmentIDFromContext(ctx) == "" || run == nil {
-		return nil
-	}
-	job, err := s.store.GetJob(ctx, run.JobID)
-	if err != nil {
-		return err
-	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return err
-	}
-	return requireEnvironmentMatch(ctx, job.EnvironmentID)
-}
-
 func (s *bulkCancelSelection) appendFailure(id, status, errMsg string) {
 	s.results = append(s.results, BulkCancelResult{ID: id, Status: status, Error: errMsg})
 	s.failed++
 }
 
-func (s *bulkCancelSelection) appendStoreResults(runsMap map[string]*domain.JobRun, cancelResults []store.BulkCancelResult) int {
-	canceledSet := make(map[string]struct{}, len(cancelResults))
-	canceled := 0
-	for _, result := range cancelResults {
-		canceledSet[result.ID] = struct{}{}
-		s.results = append(s.results, BulkCancelResult{ID: result.ID, Status: string(domain.StatusCanceled)})
-		canceled++
-	}
+const bulkCancelSkipped = "skipped"
 
-	// A run can leave the cancelable set between the initial fetch and the
-	// update. Keep that race visible in the per-run response.
-	for _, id := range s.cancelableIDs {
-		if _, ok := canceledSet[id]; ok {
+func (s *bulkCancelSelection) appendSkipped(id string, state domain.RunStateName) {
+	s.results = append(s.results, BulkCancelResult{
+		ID:     id,
+		Status: bulkCancelSkipped,
+		Error:  "run is already " + string(state),
+	})
+	s.skipped++
+}
+
+func (s *bulkCancelSelection) appendStoreResults(cancelResults []store.BulkCancelResult) int {
+	for _, result := range cancelResults {
+		s.results = append(s.results, BulkCancelResult{ID: result.ID, Status: string(domain.RunStateCanceled)})
+	}
+	return len(cancelResults)
+}
+
+// reportMissedBulkCancels adds a result for each run the update did not take. A
+// run can finish between the first read and the update, which is a skip.
+func (s *Server) reportMissedBulkCancels(ctx context.Context, selection *bulkCancelSelection, cancelResults []store.BulkCancelResult) {
+	canceled := lo.SliceToMap(cancelResults, func(result store.BulkCancelResult) (string, bool) {
+		return result.ID, true
+	})
+	missed := lo.Filter(selection.cancelableIDs, func(id string, _ int) bool { return !canceled[id] })
+	if len(missed) == 0 {
+		return
+	}
+	current, err := s.readBulkRuns(ctx, missed)
+	if err != nil {
+		slog.Warn("bulk cancel: could not read the runs that were not canceled", fieldError, err)
+	}
+	for _, id := range missed {
+		if run := current[id]; run != nil && run.Status.IsFinal() {
+			selection.appendSkipped(id, run.Status)
 			continue
 		}
-		status := "failed"
-		if run := runsMap[id]; run != nil {
-			status = string(run.Status)
-		}
-		s.appendFailure(id, status, "failed to cancel (status may have changed)")
+		selection.appendFailure(id, wordFailed, "failed to cancel (status may have changed)")
 	}
-	return canceled
+}
+
+// jobRunCanceler cancels many job runs of a tenant.
+type jobRunCanceler interface {
+	CancelJobRuns(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
+	CancelJobRunsByFilter(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
+}
+
+// The workflow callback cancels the runs together with what their end does to
+// pipeline steps and job dependents.
+var _ jobRunCanceler = (*workflow.StepCallback)(nil)
+
+// runCanceler is the workflow callback, or the store alone on a server without one.
+func (s *Server) runCanceler() jobRunCanceler {
+	if canceler, ok := s.workflowCallback.(jobRunCanceler); ok {
+		return canceler
+	}
+	return storeRunCanceler{runs: s.runStore()}
+}
+
+type storeRunCanceler struct{ runs RunStore }
+
+func (c storeRunCanceler) CancelJobRuns(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error) {
+	return c.runs.BulkCancelRunsScoped(ctx, scope, ids, finishedAt, reason)
+}
+
+func (c storeRunCanceler) CancelJobRunsByFilter(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
+	return c.runs.BulkCancelByFilterScoped(ctx, scope, f, now, reason)
 }

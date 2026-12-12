@@ -11,7 +11,7 @@
 //   6. Anchor links resolve to a heading in the target page
 //   7. No de-normalized example hosts
 //   8. No orphan pages (every .mdx is referenced in docs.json)
-//   9. Documented HTTP methods resolve against Huma route registration sources
+//   9. Documented HTTP methods resolve against api-reference/openapi.json
 //  10. Documented env vars, run states, and webhook events match Go sources
 //  11. First-party Markdown links and README commands resolve
 //  12. Request example fixtures are valid JSON, referenced, and match expected fields
@@ -79,30 +79,25 @@ const DOCS = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO = join(DOCS, "..", "..");
 const EXAMPLES = join(DOCS, "examples");
 const SNIPPETS = join(EXAMPLES, "snippets");
-const PRICING_CATALOG = JSON.parse(
-  readFileSync(
-    join(REPO, "packages", "billing", "catalog", "strait-pricing.json"),
-    "utf8"
-  )
-);
 const CONFIG_GO = readFileSync(
   join(REPO, "apps", "strait", "internal", "config", "config.go"),
   "utf8"
 );
-const HUMA_REGISTRY_GO = readFileSync(
-  join(REPO, "apps", "strait", "internal", "api", "huma_registry.go"),
-  "utf8"
-);
-const HUMA_OPERATIONS_GO = readFileSync(
-  join(REPO, "apps", "strait", "internal", "api", "huma_operations.go"),
-  "utf8"
+// The generated OpenAPI document lists every registered route. A test in
+// apps/strait/scripts/dump-openapi fails when it differs from the server.
+const OPENAPI = JSON.parse(
+  readFileSync(join(DOCS, "api-reference", "openapi.json"), "utf8")
 );
 const DOMAIN_TYPES_GO = readFileSync(
   join(REPO, "apps", "strait", "internal", "domain", "types.go"),
   "utf8"
 );
-const WEBHOOK_SUBSCRIPTIONS_GO = readFileSync(
-  join(REPO, "apps", "strait", "internal", "api", "webhook_subscriptions.go"),
+const RUN_STATE_GO = readFileSync(
+  join(REPO, "apps", "strait", "internal", "domain", "run_state.go"),
+  "utf8"
+);
+const DOMAIN_EVENT_NAMES_GO = readFileSync(
+  join(REPO, "apps", "strait", "internal", "domain", "event_names.go"),
   "utf8"
 );
 const errors = [];
@@ -272,12 +267,7 @@ function checkLinks(r, ln, line) {
 }
 
 function checkProse(r, ln, line) {
-  if (line.includes("—")) {
-    err(r, ln, "em-dash (use ASCII hyphen or rewrite)");
-  }
-  if (line.includes("–")) {
-    err(r, ln, "en-dash (use ASCII hyphen or rewrite)");
-  }
+  checkDashes(r, ln, line);
   const low = line.toLowerCase();
   for (const w of BUZZWORDS) {
     if (low.includes(w)) {
@@ -334,68 +324,7 @@ for (const p of files) {
   }
 }
 
-// ---- billing catalog drift checks -----------------------------------------
-const cents = (value) =>
-  value < 0
-    ? "Custom"
-    : `$${(value / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
-const annual = (value) => (value === 0 ? "-" : cents(value));
-const moneyMicros = (value) =>
-  value < 0
-    ? "Contract"
-    : `$${(value / 1_000_000).toLocaleString("en-US", {
-        maximumFractionDigits: 0,
-      })}`;
-const overage = (value) =>
-  value < 0 ? "Custom" : `$${(value / 1_000_000).toFixed(2)}`;
-const compact = (value) => {
-  if (value < 0) {
-    return "Unlimited";
-  }
-  if (value >= 1_000_000) {
-    const m = value / 1_000_000;
-    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
-  }
-  if (value >= 1000) {
-    const k = value / 1000;
-    return `${Number.isInteger(k) ? k : k.toFixed(1)}K`;
-  }
-  return String(value);
-};
-const limit = (value) =>
-  value < 0 ? "Unlimited" : value.toLocaleString("en-US");
-const retention = (days) =>
-  days < 0 ? "Unlimited" : `${days} day${days === 1 ? "" : "s"}`;
-const cronInterval = (seconds) => {
-  if (seconds === 0) {
-    return "sub-second";
-  }
-  if (seconds < 60) {
-    return `${seconds} sec`;
-  }
-  return `${seconds / 60} min`;
-};
-const yesNo = (value) => (value ? "Yes" : "No");
-const rbac = (level) => {
-  if (level === "none") {
-    return "None";
-  }
-  return `${level.charAt(0).toUpperCase()}${level.slice(1)}`;
-};
-const support = {
-  community: "Community",
-  email_72h: "Email 72h",
-  priority_24h: "Priority 24h",
-  priority_slack_8h: "Slack 8h",
-  dedicated: "Dedicated",
-};
-const planLabel = (tier) =>
-  tier.charAt(0).toUpperCase() + tier.slice(1).replaceAll("_", " ");
-const proseList = (values) =>
-  values.length <= 1
-    ? values.join("")
-    : `${values.slice(0, -1).join(", ")}, and ${values.at(-1)}`;
-
+// ---- table helpers ----------------------------------------------------------
 function parseTableRows(text) {
   const rows = new Map();
   for (const line of text.split("\n")) {
@@ -411,27 +340,6 @@ function parseTableRows(text) {
     }
   }
   return rows;
-}
-
-function expectPricingRow(file, rows, name, expected) {
-  const actual = rows.get(name);
-  if (!actual) {
-    err(file, 1, `pricing table missing row '${name}'`);
-    return;
-  }
-  if (actual.join(" | ") !== expected.join(" | ")) {
-    err(
-      file,
-      1,
-      `pricing row '${name}' = '${actual.join(" | ")}', want '${expected.join(" | ")}'`
-    );
-  }
-}
-
-function expectText(file, text, snippet, label) {
-  if (!text.includes(snippet)) {
-    err(file, 1, `missing ${label}: '${snippet}'`);
-  }
 }
 
 // ---- first-party Markdown checks ------------------------------------------
@@ -560,8 +468,8 @@ function checkReadmeCommands() {
 }
 
 // ---- maintainer docs -------------------------------------------------------
-// The maintainer docs (the agent guide, apps/strait/docs, and module READMEs
-// under apps/strait/internal) follow the same house rules as the Mintlify
+// The maintainer docs (the agent guide, the root README, architecture and
+// glossary, apps/strait/docs, and module READMEs under apps/strait/internal) follow the same house rules as the Mintlify
 // pages: no em or en dashes and a language tag on every opening code fence.
 // Their links are covered by checkFirstPartyMarkdownLinks.
 const FENCE_RE = /^(`{3,}|~{3,})/;
@@ -570,6 +478,9 @@ function isMaintainerDoc(file) {
   const r = repoRel(file).split("\\").join("/");
   return (
     r === "AGENTS.md" ||
+    r === "ARCHITECTURE.md" ||
+    r === "GLOSSARY.md" ||
+    r === "README.md" ||
     r.startsWith("apps/strait/docs/") ||
     (r.startsWith("apps/strait/internal/") && r.endsWith("/README.md"))
   );
@@ -582,10 +493,10 @@ function isClosingFence(trimmed, fence) {
 }
 
 function checkDashes(r, ln, line) {
-  if (line.includes("—")) {
+  if (line.includes("\u2014")) {
     err(r, ln, "em-dash (use ASCII hyphen or rewrite)");
   }
-  if (line.includes("–")) {
+  if (line.includes("\u2013")) {
     err(r, ln, "en-dash (use ASCII hyphen or rewrite)");
   }
 }
@@ -630,7 +541,7 @@ function checkAgentDocsSync() {
 
 // ---- checked examples and SDK truth guards --------------------------------
 const REQUEST_EXAMPLE_REQUIRED_FIELDS = {
-  "requests/create-project.json": ["id", "org_id", "name"],
+  "requests/create-project.json": ["org_id", "name"],
   "requests/create-api-key.json": ["project_id", "name", "scopes"],
   "requests/create-http-job.json": [
     "project_id",
@@ -661,8 +572,8 @@ const REQUEST_EXAMPLE_REQUIRED_FIELDS = {
   "requests/bulk-dlq-replay.json": ["run_ids"],
 };
 const TASK_GUIDE_FILES = [
-  "guides/cloud-dashboard.mdx",
-  "guides/cloud-project-setup.mdx",
+  "guides/dashboard.mdx",
+  "guides/project-setup.mdx",
   "guides/inspect-runs.mdx",
   "guides/webhooks-and-events.mdx",
   "guides/troubleshooting-runs-queued.mdx",
@@ -710,10 +621,10 @@ function checkExampleFixtures() {
   }
 }
 
-function checkCloudTaskRouteCoverage() {
+function checkTaskRouteCoverage() {
   const requiredRoutes = [
-    ["POST", "/v1/projects", "guides/cloud-project-setup.mdx"],
-    ["POST", "/v1/api-keys", "guides/cloud-project-setup.mdx"],
+    ["POST", "/v1/projects", "guides/project-setup.mdx"],
+    ["POST", "/v1/api-keys", "guides/project-setup.mdx"],
     ["POST", "/v1/jobs", "guides/production-job.mdx"],
     ["POST", "/v1/jobs/{jobID}/trigger", "guides/production-job.mdx"],
     ["GET", "/v1/runs/{runID}", "guides/inspect-runs.mdx"],
@@ -891,19 +802,10 @@ function pathPattern(path) {
   return new RegExp(`^${escaped}$`);
 }
 
-const humaRouteRe =
-  /Method:\s*http\.Method(Get|Post|Put|Patch|Delete),\s*Path:\s*"([^"]+)"/g;
-const openApiRoutes = [...HUMA_REGISTRY_GO.matchAll(humaRouteRe)].map(
-  ([, method, path]) => ({
+const OPENAPI_METHODS = ["get", "post", "put", "patch", "delete"];
+const openApiRoutes = Object.entries(OPENAPI.paths).flatMap(([path, item]) =>
+  OPENAPI_METHODS.filter((method) => method in item).map((method) => ({
     method: method.toUpperCase(),
-    path,
-    pattern: pathPattern(path),
-  })
-);
-openApiRoutes.push(
-  ...[...HUMA_OPERATIONS_GO.matchAll(humaRouteRe)].map(([, method, path]) => ({
-    method: method.toUpperCase(),
-    path,
     pattern: pathPattern(path),
   }))
 );
@@ -973,14 +875,6 @@ function stringConstMap() {
 
 const domainConstants = stringConstMap();
 
-function valuesByConstPrefix(prefix) {
-  return new Set(
-    [...domainConstants.entries()]
-      .filter(([name]) => name.startsWith(prefix))
-      .map(([, value]) => value)
-  );
-}
-
 function tableCodeValues(text) {
   const values = new Set();
   for (const cell of parseTableRows(text).keys()) {
@@ -1005,9 +899,13 @@ function checkRunStateDocs() {
   const file = "concepts/runs.mdx";
   const text = readFileSync(join(DOCS, file), "utf8");
   const documented = tableCodeValues(
-    sectionText(text, "## Run States", "## Trigger a Run")
+    sectionText(text, "## Run States", "### Failure Reasons")
   );
-  const source = valuesByConstPrefix("Status");
+  const source = new Set(
+    [...RUN_STATE_GO.matchAll(/RunStateName = "([a-z_]+)"/g)].map(
+      (match) => match[1]
+    )
+  );
   for (const status of documented) {
     if (!source.has(status)) {
       err(
@@ -1024,12 +922,26 @@ function checkRunStateDocs() {
   }
 }
 
+const RUN_STATE_NAME_RE = /RunStateName = "([a-z_]+)"/g;
+const OTHER_EVENTS_RE = /others := \[\]string\{([^}]*)\}/;
+
+// Mirrors domain.SubscribableWebhookEventTypes: one event per run state, then
+// the constants in its others list.
 function validWebhookEvents() {
   const events = new Set();
-  for (const match of WEBHOOK_SUBSCRIPTIONS_GO.matchAll(
-    /domain\.(WebhookEvent[A-Za-z0-9_]+):\s+true/g
-  )) {
-    const value = domainConstants.get(match[1]);
+  for (const match of RUN_STATE_GO.matchAll(RUN_STATE_NAME_RE)) {
+    events.add(`run.${match[1]}`);
+  }
+  const others = OTHER_EVENTS_RE.exec(DOMAIN_EVENT_NAMES_GO);
+  if (!others) {
+    err(
+      "scripts/lint-docs.mjs",
+      1,
+      "cannot read the others list of SubscribableWebhookEventTypes"
+    );
+  }
+  for (const name of others?.[1].split(",") ?? []) {
+    const value = domainConstants.get(name.trim());
     if (value) {
       events.add(value);
     }
@@ -1058,225 +970,6 @@ function checkWebhookEventDocs() {
   }
 }
 
-function checkBillingCatalogDocs() {
-  const pricingFile = "billing/pricing.mdx";
-  const faqFile = "billing/faq.mdx";
-  const webhookFile = "concepts/webhook-subscriptions.mdx";
-  const pricingText = readFileSync(join(DOCS, pricingFile), "utf8");
-  const faqText = readFileSync(join(DOCS, faqFile), "utf8");
-  const webhookText = readFileSync(join(DOCS, webhookFile), "utf8");
-  const rows = parseTableRows(pricingText);
-  const plans = PRICING_CATALOG.plans;
-  const selfServe = plans.filter((plan) => plan.tier !== "enterprise");
-  const enterprise = plans.find((plan) => plan.tier === "enterprise");
-  const all = [...selfServe, enterprise];
-
-  expectPricingRow(pricingFile, rows, "Monthly price", [
-    ...selfServe.map((plan) => cents(plan.prices.monthlyCents)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "Annual price", [
-    ...selfServe.map((plan) => annual(plan.prices.annualCents)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "Included orchestration runs/mo", [
-    ...selfServe.map((plan) => compact(plan.limits.runsPerMonth)),
-    "50M+",
-  ]);
-  expectPricingRow(pricingFile, rows, "Overage per 1K runs", [
-    ...selfServe.map((plan) => overage(plan.overage.microusdPer1K)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "Default spending cap", [
-    "$50 when enabled",
-    ...selfServe
-      .slice(1)
-      .map((plan) => moneyMicros(plan.overage.defaultSpendingCapMicrousd)),
-    "Contract",
-  ]);
-  expectPricingRow(pricingFile, rows, "Concurrent runs", [
-    ...selfServe.map((plan) => limit(plan.limits.concurrentRuns)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "Max workflow steps", [
-    ...selfServe.map((plan) => limit(plan.limits.workflowSteps)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "Run history", [
-    ...selfServe.map((plan) => retention(plan.limits.retentionDays)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "Projects", [
-    ...selfServe.map((plan) => limit(plan.limits.projects)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "Active environments", [
-    ...selfServe.map((plan) => limit(plan.limits.environments)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "Cron schedules", [
-    ...selfServe.map((plan) => limit(plan.limits.scheduledJobs)),
-    "Custom",
-  ]);
-  expectPricingRow(
-    pricingFile,
-    rows,
-    "Cron minimum interval",
-    all.map((plan) => cronInterval(plan.limits.cronMinIntervalSec))
-  );
-  expectPricingRow(pricingFile, rows, "Members", [
-    ...selfServe.map((plan) => limit(plan.limits.members)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "Webhook endpoints", [
-    ...selfServe.map((plan) => limit(plan.limits.webhookEndpoints)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "Worker connections", [
-    ...selfServe.map((plan) => limit(plan.limits.workerConnections)),
-    "Custom",
-  ]);
-  expectPricingRow(pricingFile, rows, "API rate limit", [
-    ...selfServe.map((plan) =>
-      plan.limits.apiRateLimit < 0
-        ? "Unlimited"
-        : `${limit(plan.limits.apiRateLimit)}/min`
-    ),
-    "Custom",
-  ]);
-  expectPricingRow(
-    pricingFile,
-    rows,
-    "Log streaming",
-    all.map((plan) => yesNo(plan.features.logStreaming))
-  );
-  expectPricingRow(pricingFile, rows, "Log drains", [
-    ...selfServe.map((plan) => limit(plan.limits.logDrains)),
-    "Custom",
-  ]);
-  expectPricingRow(
-    pricingFile,
-    rows,
-    "RBAC",
-    all.map((plan) => rbac(plan.features.rbacLevel))
-  );
-  expectPricingRow(
-    pricingFile,
-    rows,
-    "Audit logs",
-    all.map((plan) => yesNo(plan.features.auditLogs))
-  );
-  expectPricingRow(
-    pricingFile,
-    rows,
-    "Canary deployments",
-    all.map((plan) => yesNo(plan.features.canaryDeployments))
-  );
-  expectPricingRow(pricingFile, rows, "SLA target", [
-    ...selfServe.slice(0, -1).map(() => "No"),
-    "Non-contractual target",
-    "Non-contractual target",
-  ]);
-  expectPricingRow(
-    pricingFile,
-    rows,
-    "Support",
-    all.map((plan) => support[plan.supportLevel])
-  );
-
-  for (const addon of PRICING_CATALOG.addons) {
-    if (addon.status === "active") {
-      const display = {
-        concurrency_100: "Additional concurrency, +100",
-        history_30d: "Extended run history, +30d",
-        environments_5: "Additional environments, +5",
-      }[addon.type];
-      expectPricingRow(pricingFile, rows, display, [
-        `${cents(addon.priceCents)}/mo`,
-        addon.availableOn.map(planLabel).join(", "),
-        "Sellable",
-      ]);
-      continue;
-    }
-    expectPricingRow(pricingFile, rows, addon.displayName, [
-      "Roadmap",
-      "Contact sales",
-      "Not sellable",
-    ]);
-  }
-
-  const enterpriseRoadmap = proseList(enterprise.roadmapFeatures);
-  expectText(
-    pricingFile,
-    pricingText,
-    enterpriseRoadmap,
-    "Enterprise roadmap feature list from catalog"
-  );
-  expectText(
-    faqFile,
-    faqText,
-    enterpriseRoadmap,
-    "Enterprise roadmap feature list from catalog"
-  );
-
-  for (const [file, text] of [
-    [pricingFile, pricingText],
-    [faqFile, faqText],
-  ]) {
-    if (text.toLowerCase().includes("workflow run")) {
-      err(
-        file,
-        1,
-        "billing docs must use 'orchestration run', not 'workflow run'"
-      );
-    }
-    expectText(
-      file,
-      text,
-      "orchestration run",
-      "orchestration-run billing unit"
-    );
-  }
-
-  for (const event of [
-    "billing.cap_warning",
-    "billing.cap_reached",
-    "billing.cap_disabled",
-    "billing.overage_disabled",
-    "billing.suspended",
-    "billing.delinquent",
-    "schedule.suspended",
-    "workflow.registration_rejected",
-    "sla.credit_issued",
-  ]) {
-    expectText(
-      webhookFile,
-      webhookText,
-      `\`${event}\``,
-      "launch billing webhook event"
-    );
-  }
-
-  for (const suffix of [
-    "cap_warning",
-    "cap_reached",
-    "cap_disabled",
-    "overage_disabled",
-    "suspended",
-    "delinquent",
-  ]) {
-    const staleEvent = ["subscription", suffix].join(".");
-    if (webhookText.includes(staleEvent)) {
-      err(
-        webhookFile,
-        1,
-        `webhook docs must use billing.* event names, found '${staleEvent}'`
-      );
-    }
-  }
-}
-
-checkBillingCatalogDocs();
 checkDocumentedHttpMethods();
 checkEnvCoverage();
 checkRunStateDocs();
@@ -1286,7 +979,7 @@ checkReadmeCommands();
 checkMaintainerDocs();
 checkAgentDocsSync();
 checkExampleFixtures();
-checkCloudTaskRouteCoverage();
+checkTaskRouteCoverage();
 checkSDKTruthClaims();
 checkTaskGuideShape();
 checkSnippetExamples();

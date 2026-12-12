@@ -7,18 +7,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 func TestNewAnalyticsStore(t *testing.T) {
 	t.Parallel()
 
-	store := NewAnalyticsStore(nil, nil)
-	require.NotNil(t, store)
+	st := NewAnalyticsStore(nil, nil)
+	require.NotNil(t, st)
 	assert.Nil(t,
-		store.client,
+		st.client,
 	)
 	assert.Nil(t,
-		store.pgFallback,
+		st.pgFallback,
 	)
 }
 
@@ -26,8 +28,8 @@ func TestNewAnalyticsStore_WithPgFallback(t *testing.T) {
 	t.Parallel()
 
 	mock := &mockPgHealthQuerier{}
-	store := NewAnalyticsStore(nil, mock)
-	require.NotNil(t, store.
+	st := NewAnalyticsStore(nil, mock)
+	require.NotNil(t, st.
 		pgFallback,
 	)
 }
@@ -64,12 +66,16 @@ type mockPgHealthQuerier struct {
 	queueDepth int
 }
 
-func (m *mockPgHealthQuerier) CountJobs(_ context.Context, _ string) (int, int, error) {
+func (m *mockPgHealthQuerier) CountJobs(_ context.Context, _ string) (total, enabled int, err error) {
 	return m.totalJobs, m.activeJobs, nil
 }
 
 func (m *mockPgHealthQuerier) QueueDepth(_ context.Context, _ string) (int, error) {
 	return m.queueDepth, nil
+}
+
+func (*mockPgHealthQuerier) ReportedCostByPeriod(context.Context, string, time.Time, time.Time, bool) ([]store.ReportedCostPoint, error) {
+	return nil, nil
 }
 
 func mustParseTime(t *testing.T, s string) time.Time {

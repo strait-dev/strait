@@ -6,10 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/telemetry"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -17,6 +13,9 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/config"
+	"strait/internal/telemetry"
 )
 
 func TestDebugStatsviz_RequiresAuth(t *testing.T) {
@@ -28,16 +27,15 @@ func TestDebugStatsviz_RequiresAuth(t *testing.T) {
 			JWTSigningKey:  testJWTSigningKey,
 			DebugStatsviz:  true,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	t.Run("no auth returns 401", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/statsviz/", nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
 		assert.Equal(
@@ -48,7 +46,7 @@ func TestDebugStatsviz_RequiresAuth(t *testing.T) {
 
 	t.Run("wrong secret returns 401", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/statsviz/", nil)
 		req.Header.Set("X-Internal-Secret", "wrong-secret-value")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -60,7 +58,7 @@ func TestDebugStatsviz_RequiresAuth(t *testing.T) {
 
 	t.Run("correct secret returns 200", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/statsviz/", nil)
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -79,14 +77,13 @@ func TestDebugStatsviz_Disabled_Returns404(t *testing.T) {
 			JWTSigningKey:  testJWTSigningKey,
 			DebugStatsviz:  false,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/statsviz/", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -104,16 +101,15 @@ func TestPprof_RequiresAuth(t *testing.T) {
 			JWTSigningKey:    testJWTSigningKey,
 			ProfilingEnabled: true,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	t.Run("no auth returns 401", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
 		assert.Equal(
@@ -124,7 +120,7 @@ func TestPprof_RequiresAuth(t *testing.T) {
 
 	t.Run("wrong secret returns 401", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 		req.Header.Set("X-Internal-Secret", "wrong-secret-value")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -136,7 +132,7 @@ func TestPprof_RequiresAuth(t *testing.T) {
 
 	t.Run("correct secret returns 200", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -147,7 +143,7 @@ func TestPprof_RequiresAuth(t *testing.T) {
 
 	t.Run("bearer secret returns 200", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 		req.Header.Set("Authorization", "Bearer test-secret-value")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -167,16 +163,15 @@ func TestPprof_ProfilingSecretOverridesInternalSecret(t *testing.T) {
 			ProfilingEnabled: true,
 			ProfilingSecret:  "pprof-secret-value",
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	t.Run("internal secret no longer authorizes pprof", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -188,7 +183,7 @@ func TestPprof_ProfilingSecretOverridesInternalSecret(t *testing.T) {
 
 	t.Run("profiling secret authorizes pprof", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 		req.Header.Set("X-Internal-Secret", "pprof-secret-value")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -216,19 +211,18 @@ func TestPprof_AuthLimiterScopeIsDedicated(t *testing.T) {
 		PubSub:         &mockPublisher{},
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 		RedisClient:    rdb,
-		Edition:        domain.EditionCloud,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	for range 10 {
-		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 		req.RemoteAddr = "198.51.100.10:1234"
 		req.Header.Set("X-Internal-Secret", "wrong-secret-value")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 	req.RemoteAddr = "198.51.100.10:1234"
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -237,7 +231,7 @@ func TestPprof_AuthLimiterScopeIsDedicated(t *testing.T) {
 		w.
 			Code)
 
-	req = httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
 	req.RemoteAddr = "198.51.100.10:1234"
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w = httptest.NewRecorder()
@@ -265,19 +259,18 @@ func TestPprof_AuthLimiterScopeIsDedicatedWithProfilingSecret(t *testing.T) {
 		PubSub:         &mockPublisher{},
 		MetricsHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
 		RedisClient:    rdb,
-		Edition:        domain.EditionCloud,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	for range 10 {
-		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
 		req.RemoteAddr = "198.51.100.20:1234"
 		req.Header.Set("X-Internal-Secret", "wrong-secret-value")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
 	req.RemoteAddr = "198.51.100.20:1234"
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -286,7 +279,7 @@ func TestPprof_AuthLimiterScopeIsDedicatedWithProfilingSecret(t *testing.T) {
 		w.
 			Code)
 
-	req = httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 	req.RemoteAddr = "198.51.100.20:1234"
 	req.Header.Set("X-Internal-Secret", "pprof-secret-value")
 	w = httptest.NewRecorder()
@@ -312,10 +305,9 @@ func TestPprof_RequestsMetricRecordsEndpointAndStatus(t *testing.T) {
 			ProfilingEnabled: true,
 		},
 		Metrics: &telemetry.Metrics{PprofRequests: counter},
-		Edition: domain.EditionCloud,
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
@@ -341,16 +333,15 @@ func TestPprof_AllowedCIDRs(t *testing.T) {
 			ProfilingEnabled:      true,
 			ProfilingAllowedCIDRs: []string{"192.0.2.0/24"},
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	t.Run("allowed remote ip returns 200", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 		req.RemoteAddr = "192.0.2.10:1234"
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		w := httptest.NewRecorder()
@@ -362,7 +353,7 @@ func TestPprof_AllowedCIDRs(t *testing.T) {
 
 	t.Run("disallowed remote ip returns 403", func(t *testing.T) {
 		t.Parallel()
-		req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 		req.RemoteAddr = "203.0.113.10:1234"
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		w := httptest.NewRecorder()
@@ -382,14 +373,13 @@ func TestPprof_TextDebugOutputRejected(t *testing.T) {
 			JWTSigningKey:    testJWTSigningKey,
 			ProfilingEnabled: true,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine?debug=1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine?debug=1", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -407,15 +397,14 @@ func TestPprof_ExploratoryEndpointsNotExposed(t *testing.T) {
 			JWTSigningKey:    testJWTSigningKey,
 			ProfilingEnabled: true,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	for _, path := range []string{"/debug/pprof/", "/debug/pprof/cmdline", "/debug/pprof/trace", "/debug/pprof/symbol"} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
@@ -434,7 +423,6 @@ func TestPprof_ManagementHandlerOnlyExposesPprofRoutes(t *testing.T) {
 			JWTSigningKey:    testJWTSigningKey,
 			ProfilingEnabled: true,
 		},
-		Edition: domain.EditionCloud,
 	})
 
 	tests := []struct {
@@ -449,7 +437,7 @@ func TestPprof_ManagementHandlerOnlyExposesPprofRoutes(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.path, nil)
 		req.Header.Set("X-Internal-Secret", "test-secret-value")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
@@ -473,14 +461,13 @@ func TestPprof_APIListenerCanBeDisabledForManagementOnly(t *testing.T) {
 			ProfilingMutexFraction:      100,
 			ProfilingBlockRate:          100000,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -497,14 +484,13 @@ func TestPprof_Disabled_Returns404(t *testing.T) {
 			JWTSigningKey:    testJWTSigningKey,
 			ProfilingEnabled: false,
 		},
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/goroutine", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/pprof/goroutine", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)

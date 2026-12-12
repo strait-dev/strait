@@ -1,43 +1,34 @@
 package config
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-)
 
-// skipIfCommunity skips the test when running in a community build.
-// Tests that set STRAIT_EDITION=cloud require the cloud build tag.
-func skipIfCommunity(t *testing.T) {
-	t.Helper()
-	if domain.BuildEdition() != domain.EditionCloud {
-		t.Skip("requires cloud build tag")
-	}
-}
+	"strait/internal/domain"
+)
 
 // setRequiredEnv sets the minimum required env vars for a valid config.
 func setRequiredEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://localhost/test?sslmode=require")
 	t.Setenv("REDIS_URL", "redis://localhost:6379")
-	t.Setenv("SEQUIN_BASE_URL", "http://localhost:7376")
-	t.Setenv("SEQUIN_CONSUMER_NAME", "strait-cdc")
-	t.Setenv("SEQUIN_API_TOKEN", "sequin-api-token")
-	// Relaxed deployment env so the optional SEQUIN_WEBHOOK_SECRET is not required;
-	// keeps the baseline minimal (defaults tests assert the secret stays unset).
+	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+	// A relaxed deployment env keeps the baseline minimal.
 	t.Setenv("STRAIT_ENV", "development")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value")
 	t.Setenv("JWT_SIGNING_KEY", "aaaa-test-jwt-signing-key-00000000")
 }
 
-func TestLoad_Defaults(t *testing.T) {
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
+func TestLoad_Defaults_CFG001(t *testing.T) {
 	setRequiredEnv(t)
 
 	cfg, err := Load()
@@ -52,9 +43,9 @@ func TestLoad_Defaults(t *testing.T) {
 		{"Port", cfg.Port, 8080},
 		{"WorkerConcurrency", cfg.WorkerConcurrency, 25},
 		{"LogLevel", cfg.LogLevel, "info"},
-		{"HeartbeatInterval", cfg.HeartbeatInterval, 10 * time.Second},
+		{"HeartbeatInterval", cfg.HeartbeatInterval, 5 * time.Second},
 		{"ReaperInterval", cfg.ReaperInterval, 30 * time.Second},
-		{"StaleThreshold", cfg.StaleThreshold, 60 * time.Second},
+		{"StaleThreshold", cfg.StaleThreshold, 20 * time.Second},
 		{"PollerInterval", cfg.PollerInterval, time.Second},
 		{"RunRetentionShort", cfg.RunRetentionShort, 720 * time.Hour},
 		{"RunRetentionLong", cfg.RunRetentionLong, 2160 * time.Hour},
@@ -68,7 +59,10 @@ func TestLoad_Defaults(t *testing.T) {
 		{"DBBackpressureSampleInterval", cfg.DBBackpressureSampleInterval, 100 * time.Millisecond},
 		{"DBBackpressureAcquireWaitThreshold", cfg.DBBackpressureAcquireWaitThreshold, 50 * time.Millisecond},
 		{"DBBackpressureOccupancyThreshold", cfg.DBBackpressureOccupancyThreshold, 0.90},
+		{"DBBackpressureReadOccupancyThreshold", cfg.DBBackpressureReadOccupancyThreshold, 0.85},
+		{"DBBackpressureMaxWait", cfg.DBBackpressureMaxWait, 75 * time.Millisecond},
 		{"RateLimitRequests", cfg.RateLimitRequests, 100},
+		{"DefaultAPIKeyRateLimit", cfg.DefaultAPIKeyRateLimit, 0},
 		{"RateLimitWindow", cfg.RateLimitWindow, time.Minute},
 		{"TriggerRateLimitRequests", cfg.TriggerRateLimitRequests, 10},
 		{"TriggerRateLimitWindow", cfg.TriggerRateLimitWindow, time.Minute},
@@ -77,7 +71,6 @@ func TestLoad_Defaults(t *testing.T) {
 		{"BackpressureDefaultRefillPerSec", cfg.BackpressureDefaultRefillPerSec, 500},
 		{"BackpressureLocalLeaseSize", cfg.BackpressureLocalLeaseSize, 32},
 		{"BackpressureSamplerInterval", cfg.BackpressureSamplerInterval, 15 * time.Second},
-		{"BackpressureSamplerN", cfg.BackpressureSamplerN, 100},
 		{"RequestTimeout", cfg.RequestTimeout, 30 * time.Second},
 		{"MaxRequestBodySize", cfg.MaxRequestBodySize, int64(1 << 20)},
 		{"MaxBulkTriggerItems", cfg.MaxBulkTriggerItems, 500},
@@ -102,12 +95,15 @@ func TestLoad_Defaults(t *testing.T) {
 		{"StalledWorkflowAction", cfg.StalledWorkflowAction, "reconcile"},
 		{"DependencyStatusCacheTTL", cfg.DependencyStatusCacheTTL, 5 * time.Second},
 		{"MaxWorkflowNestingDepth", cfg.MaxWorkflowNestingDepth, 10},
-		{"CDCBatchSize", cfg.CDCBatchSize, 200},
-		{"CDCWaitTimeMs", cfg.CDCWaitTimeMs, 5000},
 		{"SSEKeepaliveInterval", cfg.SSEKeepaliveInterval, 15 * time.Second},
 		{"WorkerDrainTimeout", cfg.WorkerDrainTimeout, 30 * time.Second},
+		{"WorkerCompletionWindow", cfg.WorkerCompletionWindow, 5 * time.Millisecond},
+		{"QueuePgQueTickInterval", cfg.QueuePgQueTickInterval, 50 * time.Millisecond},
+		{"QueuePgQueTickIdleInterval", cfg.QueuePgQueTickIdleInterval, time.Second},
+		{"QueueWakePollGap", cfg.QueueWakePollGap, 40 * time.Millisecond},
+		{"QueueWakePollGapMax", cfg.QueueWakePollGapMax, 40 * time.Millisecond},
 		{"PermissionCacheTTL", cfg.PermissionCacheTTL, 5 * time.Minute},
-		{"LogDrainWorkerInterval", cfg.LogDrainWorkerInterval, time.Minute},
+		{"LogDrainWorkerInterval", cfg.LogDrainWorkerInterval, time.Second},
 		{"JobCacheTTL", cfg.JobCacheTTL, 5 * time.Minute},
 		{"VersionCacheTTL", cfg.VersionCacheTTL, 30 * time.Minute},
 		{"RunVersionCacheTTL", cfg.RunVersionCacheTTL, 10 * time.Minute},
@@ -119,24 +115,19 @@ func TestLoad_Defaults(t *testing.T) {
 		{"EndpointCircuitSuccessSampleInterval", cfg.EndpointCircuitSuccessSampleInterval, time.Second},
 		{"JobDepsCacheTTL", cfg.JobDepsCacheTTL, 5 * time.Minute},
 		{"StatusReadModelTTL", cfg.StatusReadModelTTL, 5 * time.Minute},
-		{"SharedDedupeTTL", cfg.SharedDedupeTTL, 10 * time.Minute},
 		{"MaxResultSize", cfg.MaxResultSize, int64(1 << 20)},
 		{"MigrationMode", cfg.MigrationMode, "auto"},
 		{"MigrationLockTimeout", cfg.MigrationLockTimeout, 30 * time.Second},
 		{"MaxSnoozeCount", cfg.MaxSnoozeCount, 50},
 		{"DebouncePollerInterval", cfg.DebouncePollerInterval, time.Second},
+		{"CronFireWorkers", cfg.CronFireWorkers, 3},
 		{"BatchFlushInterval", cfg.BatchFlushInterval, time.Second},
 		{"DefaultRegion", cfg.DefaultRegion, "iad"},
 		{"ClickHouseDatabase", cfg.ClickHouseDatabase, "strait"},
 		{"ClickHouseBatchSize", cfg.ClickHouseBatchSize, 1000},
 		{"ClickHouseFlushInterval", cfg.ClickHouseFlushInterval, 5 * time.Second},
-		{"TransactionalEmailTimeout", cfg.TransactionalEmailTimeout, 5 * time.Second},
-		{"ResendFromEmail", cfg.ResendFromEmail, "noreply@strait.dev"},
+		{"ResendFromEmail", cfg.ResendFromEmail, ""},
 		{"SentryEnvironment", cfg.SentryEnvironment, "development"},
-		{"Edition", cfg.Edition, "community"},
-		{"SequinBatchSize", cfg.SequinBatchSize, 200},
-		{"SequinWaitTimeMs", cfg.SequinWaitTimeMs, 5000},
-		{"SequinWebhookSecret", cfg.SequinWebhookSecret, ""},
 		{"GRPCBindAddr", cfg.GRPCBindAddr, "127.0.0.1"},
 		{"GRPCPort", cfg.GRPCPort, 50051},
 		{"RedisPoolSize", cfg.RedisPoolSize, 30},
@@ -153,7 +144,41 @@ func TestLoad_Defaults(t *testing.T) {
 	}
 }
 
-func TestLoad_DefaultBooleans(t *testing.T) {
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
+func TestLoad_RESTRateLimitDefaults(t *testing.T) {
+	t.Run("REST-107 no per-key or per-project limit is on until an operator sets one", func(t *testing.T) {
+		setRequiredEnv(t)
+
+		cfg, err := Load()
+		require.NoError(t, err)
+
+		assert.Zero(t, cfg.DefaultAPIKeyRateLimit, "the per-key limit has no built-in value")
+	})
+
+	t.Run("REST-105 the per-IP flood guard for unauthenticated requests stays on by default", func(t *testing.T) {
+		setRequiredEnv(t)
+
+		cfg, err := Load()
+		require.NoError(t, err)
+
+		assert.Equal(t, 100, cfg.RateLimitRequests)
+	})
+
+	t.Run("REST-107 an operator can still set both explicitly", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("RATE_LIMIT_REQUESTS", "250")
+		t.Setenv("DEFAULT_API_KEY_RATE_LIMIT", "500")
+
+		cfg, err := Load()
+		require.NoError(t, err)
+
+		assert.Equal(t, 250, cfg.RateLimitRequests)
+		assert.Equal(t, 500, cfg.DefaultAPIKeyRateLimit)
+	})
+}
+
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
+func TestLoad_DefaultBooleans_CFG002(t *testing.T) {
 	setRequiredEnv(t)
 
 	cfg, err := Load()
@@ -175,7 +200,6 @@ func TestLoad_DefaultBooleans(t *testing.T) {
 		{"ClickHouseEnabled", cfg.ClickHouseEnabled},
 		{"ClickHouseExportEnabled", cfg.ClickHouseExportEnabled},
 		{"OTLPMetricEnabled", cfg.OTLPMetricEnabled},
-		{"BillingEnforcementEnabled", cfg.BillingEnforcementEnabled},
 		{"ProfilingEnabled", cfg.ProfilingEnabled},
 		{"ProfilingManagementEnabled", cfg.ProfilingManagementEnabled},
 	}
@@ -198,7 +222,8 @@ func TestLoad_DefaultBooleans(t *testing.T) {
 	)
 }
 
-func TestLoad_RequiredFields(t *testing.T) {
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
+func TestLoad_RequiredFields_CFG008(t *testing.T) {
 	tests := []struct {
 		name     string
 		setEnv   func(t *testing.T)
@@ -247,7 +272,7 @@ func TestLoad_RequiredFields(t *testing.T) {
 	}
 }
 
-func TestLoad_OverrideDefaults(t *testing.T) {
+func TestLoad_OverrideDefaults_CFG003(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("PORT", "9090")
 	t.Setenv("WORKER_CONCURRENCY", "20")
@@ -263,6 +288,8 @@ func TestLoad_OverrideDefaults(t *testing.T) {
 	t.Setenv("DB_BACKPRESSURE_SAMPLE_INTERVAL", "250ms")
 	t.Setenv("DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD", "200ms")
 	t.Setenv("DB_BACKPRESSURE_OCCUPANCY_THRESHOLD", "0.98")
+	t.Setenv("DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD", "0.7")
+	t.Setenv("DB_BACKPRESSURE_MAX_WAIT", "120ms")
 	t.Setenv("ENDPOINT_GUARD_CACHE_TTL", "3s")
 	t.Setenv("ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL", "5s")
 	t.Setenv("ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL", "7s")
@@ -287,12 +314,14 @@ func TestLoad_OverrideDefaults(t *testing.T) {
 	require.Equal(t, 250*time.Millisecond, cfg.DBBackpressureSampleInterval)
 	require.Equal(t, 200*time.Millisecond, cfg.DBBackpressureAcquireWaitThreshold)
 	require.InDelta(t, 0.98, cfg.DBBackpressureOccupancyThreshold, 0.0001)
+	require.InDelta(t, 0.7, cfg.DBBackpressureReadOccupancyThreshold, 0.0001)
+	require.Equal(t, 120*time.Millisecond, cfg.DBBackpressureMaxWait)
 	require.Equal(t, 3*time.Second, cfg.EndpointGuardCacheTTL)
 	require.Equal(t, 5*time.Second, cfg.EndpointHealthSuccessSampleInterval)
 	require.Equal(t, 7*time.Second, cfg.EndpointCircuitSuccessSampleInterval)
 }
 
-func TestLoad_BackpressureDisabledAllowsZeroBucket(t *testing.T) {
+func TestLoad_BackpressureDisabledAllowsZeroBucket_CFG017(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("BACKPRESSURE_ENABLED", "false")
 	t.Setenv("BACKPRESSURE_DEFAULT_MAX_TOKENS", "0")
@@ -360,6 +389,34 @@ func TestLoad_BackpressureValidation(t *testing.T) {
 			},
 			errorSub: "DB_BACKPRESSURE_OCCUPANCY_THRESHOLD must be > 0 and <= 1",
 		},
+		{
+			name: "rejects zero db read occupancy threshold",
+			env: map[string]string{
+				"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD": "0",
+			},
+			errorSub: "DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD must be > 0 and <= 1",
+		},
+		{
+			name: "rejects high db read occupancy threshold",
+			env: map[string]string{
+				"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD": "1.5",
+			},
+			errorSub: "DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD must be > 0 and <= 1",
+		},
+		{
+			name: "rejects negative db backpressure max wait",
+			env: map[string]string{
+				"DB_BACKPRESSURE_MAX_WAIT": "-1ms",
+			},
+			errorSub: "DB_BACKPRESSURE_MAX_WAIT must be between 0 and 2s",
+		},
+		{
+			name: "rejects db backpressure max wait over two seconds",
+			env: map[string]string{
+				"DB_BACKPRESSURE_MAX_WAIT": "3s",
+			},
+			errorSub: "DB_BACKPRESSURE_MAX_WAIT must be between 0 and 2s",
+		},
 	}
 
 	for _, tt := range tests {
@@ -376,7 +433,7 @@ func TestLoad_BackpressureValidation(t *testing.T) {
 	}
 }
 
-func TestLoad_EncryptionKeyRotationConfig(t *testing.T) {
+func TestLoad_EncryptionKeyRotationConfig_CFG020(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("ENCRYPTION_KEY", "primary-key")
 	t.Setenv("ENCRYPTION_KEY_OLD", "old-key-1, old-key-2 , ,old-key-3")
@@ -412,6 +469,7 @@ func TestLoad_EncryptionKeyMirroring(t *testing.T) {
 
 	t.Run("secret encryption key fills encryption key", func(t *testing.T) {
 		setRequiredEnv(t)
+		t.Setenv("ENCRYPTION_KEY", "")
 		t.Setenv("SECRET_ENCRYPTION_KEY", "my-secret-key")
 
 		cfg, err := Load()
@@ -437,19 +495,9 @@ func TestLoad_EncryptionKeyMirroring(t *testing.T) {
 	})
 }
 
-func TestLoad_InvalidSequinBaseURL(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("SEQUIN_BASE_URL", "not-a-url")
-
-	_, err := Load()
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "SEQUIN_BASE_URL")
-}
-
 func TestLoad_ValidConfig(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("REDIS_URL", "redis://localhost:6379")
-	t.Setenv("SEQUIN_BASE_URL", "https://sequin.example.com")
 
 	cfg, err := Load()
 	require.NoError(t, err)
@@ -459,12 +507,25 @@ func TestLoad_ValidConfig(t *testing.T) {
 	)
 }
 
-func TestLoad_WebhookConcurrencyDefault(t *testing.T) {
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
+func TestLoad_WebhookConcurrencyDefault_CFG004(t *testing.T) {
 	setRequiredEnv(t)
 
 	cfg, err := Load()
 	require.NoError(t, err)
 	assert.Equal(t, 50, cfg.WebhookConcurrency)
+}
+
+func TestEVT131_LoadWebhookHostConcurrency(t *testing.T) {
+	setRequiredEnv(t)
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.Equal(t, 10, cfg.WebhookHostConcurrency)
+
+	t.Setenv("WEBHOOK_HOST_CONCURRENCY", "3")
+	cfg, err = Load()
+	require.NoError(t, err)
+	assert.Equal(t, 3, cfg.WebhookHostConcurrency)
 }
 
 func TestLoad_WebhookConcurrencyFromEnv(t *testing.T) {
@@ -476,6 +537,7 @@ func TestLoad_WebhookConcurrencyFromEnv(t *testing.T) {
 	assert.Equal(t, 100, cfg.WebhookConcurrency)
 }
 
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
 func TestLoad_MaxBulkTriggerItemsDefault(t *testing.T) {
 	setRequiredEnv(t)
 
@@ -484,7 +546,8 @@ func TestLoad_MaxBulkTriggerItemsDefault(t *testing.T) {
 	assert.Equal(t, 500, cfg.MaxBulkTriggerItems)
 }
 
-func TestLoad_DurationOverrides(t *testing.T) {
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
+func TestLoad_DurationOverrides_CFG005(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("HEARTBEAT_INTERVAL", "10s")
 	t.Setenv("REAPER_INTERVAL", "1m")
@@ -545,6 +608,7 @@ func TestLoad_Int32AndInt64Overrides(t *testing.T) {
 func TestLoad_BoolOverrides(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("DB_PGBOUNCER_MODE", "true")
+	t.Setenv("DATABASE_DIRECT_URL", "postgres://direct.example/test?sslmode=require")
 	t.Setenv("DB_PGBOUNCER_PREPARED_STATEMENTS", "true")
 	t.Setenv("DB_TRACE_STATEMENTS", "true")
 	t.Setenv("WEBHOOK_REQUIRE_TLS", "true")
@@ -710,38 +774,6 @@ func TestLoad_ProfilingSecurityValidation(t *testing.T) {
 	})
 }
 
-func TestLoad_CDCSequinFallback(t *testing.T) {
-	t.Run("CDC uses Sequin batch size when CDC not set", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_BATCH_SIZE", "50")
-
-		cfg, err := Load()
-		require.NoError(t, err)
-		require.Equal(t, 50, cfg.CDCBatchSize)
-	})
-
-	t.Run("CDC uses Sequin wait time when CDC not set", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_WAIT_TIME_MS", "10000")
-
-		cfg, err := Load()
-		require.NoError(t, err)
-		require.Equal(t, 10000, cfg.
-			CDCWaitTimeMs,
-		)
-	})
-
-	t.Run("explicit CDC overrides Sequin", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("CDC_BATCH_SIZE", "25")
-		t.Setenv("SEQUIN_BATCH_SIZE", "50")
-
-		cfg, err := Load()
-		require.NoError(t, err)
-		require.Equal(t, 25, cfg.CDCBatchSize)
-	})
-}
-
 func TestLoad_EventTriggerRetentionDaysLegacy(t *testing.T) {
 	t.Run("days converted to duration", func(t *testing.T) {
 		setRequiredEnv(t)
@@ -754,20 +786,29 @@ func TestLoad_EventTriggerRetentionDaysLegacy(t *testing.T) {
 		require.Equal(t, want, cfg.EventTriggerRetention)
 	})
 
-	t.Run("explicit duration takes precedence over days", func(t *testing.T) {
+	t.Run("CFG-037 a duration and a different day count is an error", func(t *testing.T) {
 		setRequiredEnv(t)
 		t.Setenv("EVENT_TRIGGER_RETENTION", "168h")
 		t.Setenv("EVENT_TRIGGER_RETENTION_DAYS", "14")
 
+		_, err := Load()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "EVENT_TRIGGER_RETENTION")
+	})
+
+	t.Run("CFG-037 a duration and the same period in days is accepted, the duration wins", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("EVENT_TRIGGER_RETENTION", "336h")
+		t.Setenv("EVENT_TRIGGER_RETENTION_DAYS", "14")
+
 		cfg, err := Load()
 		require.NoError(t, err)
-
-		want := 168 * time.Hour
-		require.Equal(t, want, cfg.EventTriggerRetention)
+		require.Equal(t, 336*time.Hour, cfg.EventTriggerRetention)
 	})
 }
 
-func TestLoad_OIDCValidation(t *testing.T) {
+//nolint:paralleltest // t.Setenv cannot run in a parallel test
+func TestLoad_OIDCValidation_CFG028(t *testing.T) {
 	tests := []struct {
 		name     string
 		setEnv   func(t *testing.T)
@@ -838,7 +879,7 @@ func TestLoad_OIDCValidation(t *testing.T) {
 	})
 }
 
-func TestLoad_MigrationModeValidation(t *testing.T) {
+func TestLoad_MigrationModeValidation_CFG029(t *testing.T) {
 	validModes := []string{"auto", "manual", "validate"}
 	for _, mode := range validModes {
 		t.Run("valid_"+mode, func(t *testing.T) {
@@ -887,45 +928,6 @@ func TestLoad_ClickHouseValidation(t *testing.T) {
 	})
 }
 
-func TestLoad_SequinBaseURLValidation(t *testing.T) {
-	t.Run("valid HTTPS URL", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_BASE_URL", "https://sequin.example.com")
-
-		cfg, err := Load()
-		require.NoError(t, err)
-		require.Equal(t, "https://sequin.example.com",
-
-			cfg.
-				SequinBaseURL,
-		)
-	})
-
-	t.Run("valid HTTP URL", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_BASE_URL", "http://localhost:8080")
-
-		_, err := Load()
-		require.NoError(t, err)
-	})
-
-	t.Run("invalid URL rejected", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_BASE_URL", "not-a-url")
-
-		_, err := Load()
-		require.Error(t, err)
-	})
-
-	t.Run("empty URL is rejected", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_BASE_URL", "")
-
-		_, err := Load()
-		require.Error(t, err)
-	})
-}
-
 func TestLoad_RequiredRuntimeDependencies(t *testing.T) {
 	t.Run("missing Redis URL", func(t *testing.T) {
 		setRequiredEnv(t)
@@ -935,36 +937,6 @@ func TestLoad_RequiredRuntimeDependencies(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "REDIS_URL")
 	})
-
-	t.Run("missing Sequin consumer", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_CONSUMER_NAME", "")
-
-		_, err := Load()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "SEQUIN_CONSUMER_NAME")
-	})
-
-	t.Run("missing Sequin API token", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("SEQUIN_API_TOKEN", "")
-
-		_, err := Load()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "SEQUIN_API_TOKEN")
-	})
-}
-
-func TestDeepSecLoad_SequinWebhookSecret(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("SEQUIN_WEBHOOK_SECRET", "cdc-webhook-secret-32-bytes-min")
-
-	cfg, err := Load()
-	require.NoError(t, err)
-	require.Equal(t, "cdc-webhook-secret-32-bytes-min",
-
-		cfg.SequinWebhookSecret,
-	)
 }
 
 func TestLoad_StringOverrides(t *testing.T) {
@@ -982,11 +954,7 @@ func TestLoad_StringOverrides(t *testing.T) {
 	t.Setenv("SENTRY_SCHEDULER_CHECKIN_PREFIX", "custom-scheduler")
 	t.Setenv("RESEND_API_KEY", "re_123")
 	t.Setenv("RESEND_FROM_EMAIL", "support@strait.dev")
-	t.Setenv("APP_INTERNAL_URL", "https://app.internal")
-	t.Setenv("TRANSACTIONAL_EMAIL_TIMEOUT", "9s")
 	t.Setenv("GRPC_BIND_ADDR", "0.0.0.0")
-	skipIfCommunity(t)
-	t.Setenv("STRAIT_EDITION", "cloud")
 	t.Setenv("WORKER_PARTITION_WEIGHTS", "critical:3,default:1")
 
 	cfg, err := Load()
@@ -1020,41 +988,44 @@ func TestLoad_StringOverrides(t *testing.T) {
 
 		cfg.ResendFromEmail,
 	)
-	require.Equal(t, "https://app.internal", cfg.AppInternalURL)
-	require.Equal(t, 9*time.Second, cfg.TransactionalEmailTimeout)
 	require.Equal(t, "0.0.0.0",
 		cfg.GRPCBindAddr,
 	)
-	require.Equal(t, "cloud", cfg.
-		Edition)
 	require.Equal(t, "critical:3,default:1",
 
 		cfg.WorkerPartitionWeights,
 	)
 }
 
-func TestLoad_StripeBillingFields(t *testing.T) {
+func TestLoad_CFG_Q7_RemovedVariablesWarnOnceAndNeverFailStartup(t *testing.T) {
 	setRequiredEnv(t)
-	t.Setenv("STRIPE_SECRET_KEY", "sk_test_123")
-	t.Setenv("STRIPE_WEBHOOK_SECRET", "whsec_123")
-	t.Setenv("STRIPE_STARTER_MONTHLY_PRICE_ID", "price_starter_m")
-	t.Setenv("STRIPE_STARTER_YEARLY_PRICE_ID", "price_starter_y")
-	t.Setenv("STRIPE_PRO_MONTHLY_PRICE_ID", "price_pro_m")
-	t.Setenv("STRIPE_PRO_YEARLY_PRICE_ID", "price_pro_y")
+	t.Setenv("STRIPE_SECRET_KEY", "sk_test_value_must_not_be_logged")
 	t.Setenv("BILLING_ENFORCEMENT_ENABLED", "true")
+	t.Setenv("STRAIT_EDITION", "cloud")
 
-	cfg, err := Load()
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	_, err := Load()
 	require.NoError(t, err)
-	require.Equal(t, "sk_test_123",
-		cfg.StripeSecretKey,
-	)
-	require.Equal(t, "whsec_123",
-		cfg.StripeWebhookSecret,
-	)
-	require.True(t, cfg.BillingEnforcementEnabled)
+
+	out := logs.String()
+	for _, name := range []string{"STRIPE_SECRET_KEY", "BILLING_ENFORCEMENT_ENABLED", "STRAIT_EDITION"} {
+		assert.Equal(t, 1, strings.Count(out, "variable="+name), "one warning for %s", name)
+	}
+	assert.NotContains(t, out, "sk_test_value_must_not_be_logged")
 }
 
-func TestParseCSVEnv(t *testing.T) {
+func TestRemovedEnvVarsSet_IgnoresUnsetAndEmpty(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{"STRIPE_SECRET_KEY": "x", "POSTHOG_API_KEY": "", "DATABASE_URL": "y"}
+	got := RemovedEnvVarsSet(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	assert.Equal(t, []string{"STRIPE_SECRET_KEY"}, got)
+}
+
+func TestParseCSVEnv_CFG007(t *testing.T) {
 	tests := []struct {
 		name  string
 		value string
@@ -1099,20 +1070,14 @@ func TestLoad_InvalidRedisURL(t *testing.T) {
 	require.Contains(t, err.Error(), "REDIS_URL")
 }
 
-func TestLoad_WfMaxStepCapDefault(t *testing.T) {
-	setRequiredEnv(t)
-
-	cfg, err := Load()
-	require.NoError(t, err)
-	assert.Equal(t, 100, cfg.WfMaxStepCap)
-}
-
 // TestEnvExample_ListsAllAuditVars asserts the repository .env.example file
 // enumerates every AUDIT_* config field. If a new field is added to config.go
 // without updating .env.example, this test fails. When run outside a repo
-// checkout (e.g. from a packaged tarball) the file may not be findable —
+// checkout (e.g. from a packaged tarball) the file may not be findable;
 // in that case the test is skipped with a diagnostic listing the search path.
 func TestEnvExample_ListsAllAuditVars(t *testing.T) {
+	t.Parallel()
+
 	required := []string{
 		"AUDIT_RETENTION_DEFAULT_DAYS",
 		"AUDIT_ASYNC_BUFFER_SIZE",
@@ -1156,4 +1121,75 @@ func TestEnvExample_ListsAllAuditVars(t *testing.T) {
 	for _, key := range required {
 		assert.Contains(t, content, key+"=")
 	}
+}
+
+// statsviz exposes live runtime charts, so it stays off unless an operator sets
+// DEBUG_STATSVIZ; the route is then served only behind the internal secret.
+func TestLoad_DebugStatsvizOffByDefaultAndSetByFlag(t *testing.T) {
+	setRequiredEnv(t)
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.False(t, cfg.DebugStatsviz)
+
+	t.Setenv("DEBUG_STATSVIZ", "true")
+	cfg, err = Load()
+	require.NoError(t, err)
+	assert.True(t, cfg.DebugStatsviz)
+}
+
+// TestDISP072_RunTokenKeyIsRequiredAtStart proves the server refuses to start
+// without a run token signing key, so Dispatch never runs without one.
+func TestDISP072_RunTokenKeyIsRequiredAtStart(t *testing.T) {
+	for name, key := range map[string]string{
+		"DISP-072 a missing key refuses to start":   "",
+		"DISP-072 a too short key refuses to start": "short-key",
+		"DISP-072 a 31 character key is refused":    strings.Repeat("k", 31),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "postgres://localhost/test?sslmode=require")
+			t.Setenv("INTERNAL_SECRET", "test-secret-value")
+			t.Setenv("JWT_SIGNING_KEY", key)
+
+			_, err := Load()
+
+			require.Error(t, err)
+			var cfgErr *domain.ConfigError
+			require.ErrorAs(t, err, &cfgErr)
+			require.Equal(t, "JWT_SIGNING_KEY", cfgErr.Field)
+		})
+	}
+
+	t.Run("DISP-072 a 32 character key starts", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("JWT_SIGNING_KEY", strings.Repeat("k", 32))
+		_, err := Load()
+		require.NoError(t, err)
+	})
+}
+
+// Without the key, jobs could be created that dispatch would always refuse.
+func TestLoad_EncryptionKeyIsRequired(t *testing.T) {
+	t.Run("neither key is set", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("ENCRYPTION_KEY", "")
+		t.Setenv("SECRET_ENCRYPTION_KEY", "")
+
+		_, err := Load()
+		require.Error(t, err)
+		assert.Equal(t, "ENCRYPTION_KEY", loadErrorField(t, err))
+		assert.Contains(t, err.Error(), "openssl rand -base64 32")
+	})
+	t.Run("a transaction pooler needs a direct database URL for the outbox relay", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("DB_PGBOUNCER_MODE", "true")
+
+		_, err := Load()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "DATABASE_DIRECT_URL")
+
+		t.Setenv("DATABASE_DIRECT_URL", "postgres://direct.example/test?sslmode=require")
+		_, err = Load()
+		require.NoError(t, err)
+	})
 }

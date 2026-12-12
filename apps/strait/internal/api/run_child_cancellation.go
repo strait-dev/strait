@@ -4,6 +4,12 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/samber/lo"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/workflow"
 )
 
 // maxCancelDepth limits recursive child cancellation to prevent runaway traversal.
@@ -13,7 +19,7 @@ const childCancelPageLimit = 100
 
 // cancelChildRunsRecursive uses CancelChildRunsByParentIDs to bulk-cancel
 // children at each depth level, avoiding N+1 individual UpdateRunStatus calls.
-func (s *Server) cancelChildRunsRecursive(ctx context.Context, parentRunID string) int64 {
+func (s *Server) cancelChildRunsRecursive(ctx context.Context, scope store.ProjectScope, parentRunID string) int64 {
 	now := time.Now()
 	parentIDs := []string{parentRunID}
 	var total int64
@@ -29,9 +35,9 @@ func (s *Server) cancelChildRunsRecursive(ctx context.Context, parentRunID strin
 			break
 		}
 
-		canceled, err := s.store.CancelChildRunsByParentIDs(ctx, parentIDs, now, "parent run canceled")
+		canceled, err := s.runStore().CancelChildRunsByParentIDsScoped(ctx, scope, parentIDs, now, "parent run canceled")
 		if err != nil {
-			slog.Error("failed to bulk cancel child runs", "depth", depth, "parent_count", len(parentIDs), "error", err)
+			slog.Error("failed to bulk cancel child runs", "depth", depth, "parent_count", len(parentIDs), fieldError, err)
 			break
 		}
 		if canceled == 0 {
@@ -39,27 +45,42 @@ func (s *Server) cancelChildRunsRecursive(ctx context.Context, parentRunID strin
 		}
 		total += canceled
 
-		parentIDs = s.nextChildCancellationParents(ctx, parentIDs)
+		children := s.nextChildCancellationParents(ctx, scope, parentIDs)
+		s.releaseDependentsOf(ctx, children)
+		parentIDs = lo.Map(children, func(child domain.JobRun, _ int) string { return child.ID })
 	}
 
 	return total
 }
 
-func (s *Server) nextChildCancellationParents(ctx context.Context, parentIDs []string) []string {
-	nextParentIDs := make([]string, 0)
+func (s *Server) nextChildCancellationParents(ctx context.Context, scope store.ProjectScope, parentIDs []string) []domain.JobRun {
+	var all []domain.JobRun
 	for _, parentID := range parentIDs {
-		var cursor *time.Time
+		var cursor *domain.PageCursor
 		for {
-			children, err := s.store.ListChildRuns(ctx, parentID, childCancelPageLimit, cursor)
+			children, err := s.runStore().ListChildRunsScoped(ctx, scope, parentID, childCancelPageLimit, cursor)
 			if err != nil || len(children) == 0 {
 				break
 			}
-			for _, child := range children {
-				nextParentIDs = append(nextParentIDs, child.ID)
-			}
-			lastCreatedAt := children[len(children)-1].CreatedAt
-			cursor = &lastCreatedAt
+			all = append(all, children...)
+			last := children[len(children)-1]
+			cursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 		}
 	}
-	return nextParentIDs
+	return all
+}
+
+// dependentReleaser queues the runs that waited for jobs whose runs have ended.
+type dependentReleaser interface {
+	ReleaseDependents(ctx context.Context, jobIDs ...string)
+}
+
+var _ dependentReleaser = (*workflow.StepCallback)(nil)
+
+// releaseDependentsOf releases what waited for the jobs of the runs, which a cancel
+// ended without reporting each one to the workflow callback.
+func (s *Server) releaseDependentsOf(ctx context.Context, runs []domain.JobRun) {
+	if releaser, ok := s.workflowCallback.(dependentReleaser); ok {
+		releaser.ReleaseDependents(ctx, lo.Map(runs, func(run domain.JobRun, _ int) string { return run.JobID })...)
+	}
 }

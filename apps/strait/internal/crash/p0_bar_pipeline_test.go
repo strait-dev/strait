@@ -1,16 +1,18 @@
 //go:build crash
 
+//nolint:paralleltest // crash tests each run a whole stack and kill its processes, one at a time
 package crash
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
-	"strait/internal/crashpoint"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crashpoint"
 )
 
 // TestP0BarPipelineKills puts pipeline runs in the P0 kill mix: a job load and
@@ -18,17 +20,16 @@ import (
 // and worker processes die at kill points and at random times. The endpoint
 // honors the key and fails one call in ten, so step retries are in the mix.
 func TestP0BarPipelineKills(t *testing.T) {
-	knownFailure(t, "strait-v2-plan#16, strait-v2-plan#17")
 	kills := KillsFromEnv(t, defaultPullRequestKills)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(kills)*time.Second+15*time.Minute)
 	defer cancel()
 
-	armed := map[string]string{crashpoint.EnvVar: "*=0.01"}
+	workerArmed := map[string]string{crashpoint.EnvVar: mixWorkerSpec}
 	s := Start(t, Config{
 		Processes: []ProcessSpec{
-			{Name: "api", Mode: ModeAPI},
-			{Name: "worker-1", Mode: ModeWorker, Env: armed},
-			{Name: "worker-2", Mode: ModeWorker, Env: armed},
+			{Name: "api", Mode: ModeAPI, Env: map[string]string{crashpoint.EnvVar: mixAPISpec}},
+			{Name: "worker-1", Mode: ModeWorker, Env: workerArmed},
+			{Name: "worker-2", Mode: ModeWorker, Env: workerArmed},
 		},
 		Endpoint: EndpointConfig{Dedupe: true, FailRate: 0.1, MaxLatency: 50 * time.Millisecond},
 	})
@@ -40,17 +41,19 @@ func TestP0BarPipelineKills(t *testing.T) {
 	approver := s.StartApprover(ctx, 0)
 	jobLoad := s.StartLoad(ctx, LoadConfig{JobID: jobID, Rate: 10})
 	pipeLoad := s.StartPipelineLoad(ctx, PipelineLoadConfig{PipelineID: pipe.ID, Rate: 3})
+	swept := sweepKillPoints(ctx, t, s)
 	stats, killErr := RunKills(ctx, KillPlan{Kills: kills, Targets: s.Processes()})
 	jobsAccepted, jobsFailed := jobLoad.Stop()
 	pipesAccepted, pipesFailed := pipeLoad.Stop()
 	require.NoError(t, killErr, stats.String())
+	maps.Copy(jobsAccepted, swept)
 
-	rep, err := s.WaitPipelinesFinished(ctx, pipesAccepted, recoveryBound)
+	rep, err := s.WaitPipelinesFinished(ctx, pipesAccepted, recoveryBound, AllowAnyTerminal())
 	approved, calls := approver.Stop()
 	require.NoError(t, err)
 	// Every job run is terminal now, so this read only adds the accepted job
 	// keys to the check.
-	jobs, err := s.WaitFinished(ctx, jobsAccepted, time.Minute)
+	jobs, err := s.WaitFinished(ctx, jobsAccepted, time.Minute, AllowAnyTerminal())
 	require.NoError(t, err)
 	t.Logf("kill loop: %s", stats)
 	t.Logf("pipelines: %s", rep)

@@ -3,7 +3,6 @@ package logdrain
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
-	"github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestAuditSIEMDrain_PayloadMatchesSchema constructs one sample AuditEvent
@@ -37,12 +36,10 @@ func TestAuditSIEMDrain_PayloadMatchesSchema(t *testing.T) {
 	require.NoError(
 		t, err)
 
+	schemaDoc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemaBytes))
+	require.NoError(t, err)
 	compiler := jsonschema.NewCompiler()
-	require.NoError(
-		t, compiler.AddResource(
-			"audit_schema.json",
-			bytes.
-				NewReader(schemaBytes)))
+	require.NoError(t, compiler.AddResource("audit_schema.json", schemaDoc))
 
 	actions := domain.KnownAuditActions()
 	sort.Strings(actions)
@@ -73,7 +70,7 @@ func TestAuditSIEMDrain_PayloadMatchesSchema(t *testing.T) {
 		if details == nil {
 			details = map[string]any{}
 		}
-		schema, err := compiler.Compile(fmt.Sprintf("audit_schema.json#/$defs/%s", action))
+		schema, err := compiler.Compile("audit_schema.json#/$defs/" + action)
 		if err != nil {
 			require.NoErrorf(t, err, "%s: compile schema", action)
 			continue

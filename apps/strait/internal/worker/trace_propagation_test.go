@@ -9,8 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -18,9 +16,14 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	otelTrace "go.opentelemetry.io/otel/trace"
+
+	"strait/internal/dispatch"
+	"strait/internal/domain"
 )
 
 // TestTraceChain groups end-to-end trace chain tests that share global OTel state.
+//
+//nolint:paralleltest // swaps the global propagator
 func TestTraceChain(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
@@ -250,6 +253,8 @@ func TestTraceChain(t *testing.T) {
 }
 
 // TestTraceAdversarial groups adversarial and security tests that share global OTel state.
+//
+//nolint:paralleltest // swaps the global propagator
 func TestTraceAdversarial(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
@@ -288,7 +293,6 @@ func TestTraceAdversarial(t *testing.T) {
 
 		e := &Executor{httpClient: srv.Client()}
 		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
-
 		// Go's net/http rejects header values containing \r\n entirely,
 		// so either the request fails (safe) or the header is sanitized (also safe).
 		if err != nil {
@@ -370,7 +374,7 @@ func TestTraceAdversarial(t *testing.T) {
 		// The header is set (HTTP allows long headers); just verify no panic occurred.
 	})
 
-	t.Run("NullBytesInMetadata", func(t *testing.T) {
+	t.Run("NullBytesInMetadata", func(_ *testing.T) {
 		// Null bytes in strings: Go's json.Marshal escapes them, and
 		// http.Header.Set should not panic.
 		valueWithNull := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\x00evil"
@@ -459,19 +463,23 @@ func TestTraceAdversarial(t *testing.T) {
 		// Verify only expected headers are present (Content-Type, X-Run-ID, X-Job-ID,
 		// X-Attempt, Traceparent, Tracestate, plus standard Go HTTP headers).
 		allowedHeaders := map[string]bool{
-			"Content-Type":    true,
-			"X-Run-Id":        true,
-			"X-Job-Id":        true,
-			"X-Attempt":       true,
-			"Traceparent":     true,
-			"Tracestate":      true,
-			"Content-Length":  true,
-			"User-Agent":      true,
-			"Accept-Encoding": true,
-			"Host":            true,
+			"Content-Type":                true,
+			dispatch.HeaderIdempotencyKey: true,
+			dispatch.HeaderSignature:      true,
+			dispatch.HeaderTimestamp:      true,
+			dispatch.HeaderRunToken:       true,
+			"X-Run-Id":                    true,
+			"X-Job-Id":                    true,
+			"X-Attempt":                   true,
+			"Traceparent":                 true,
+			"Tracestate":                  true,
+			"Content-Length":              true,
+			"User-Agent":                  true,
+			"Accept-Encoding":             true,
+			"Host":                        true,
 		}
 		for key := range capturedHeaders {
-			assert.True(t, allowedHeaders[key])
+			assert.True(t, allowedHeaders[key], "unexpected header %s", key)
 		}
 	})
 }

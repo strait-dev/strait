@@ -8,30 +8,30 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
-	*(dest[0].(*string)) = "job-1"
-	*(dest[1].(*string)) = "project-1"
-	*(dest[3].(*string)) = "Job One"
-	*(dest[4].(*string)) = "job-one"
-	*(dest[9].(*string)) = "https://example.com/run"
-	*(dest[11].(*int)) = 3
-	*(dest[12].(*int)) = 30
-	*(dest[19].(*bool)) = true
-	*(dest[26].(*int)) = 2
-	*(dest[29].(*bool)) = true
-	*(dest[32].(*time.Time)) = now
-	*(dest[33].(*time.Time)) = now.Add(time.Second)
-	*(dest[37].(*int)) = 4
-	*(dest[55].(*bool)) = false
-	*(dest[58].(*string)) = "signing-secret"
-	*(dest[59].(*int64)) = 12
+	*mustBe[*string](dest[0]) = "job-1"
+	*mustBe[*string](dest[1]) = "project-1"
+	*mustBe[*string](dest[3]) = "Job One"
+	*mustBe[*string](dest[4]) = "job-one"
+	*mustBe[*string](dest[9]) = "https://example.com/run"
+	*mustBe[*int](dest[11]) = 3
+	*mustBe[*int](dest[12]) = 30
+	*mustBe[*bool](dest[19]) = true
+	*mustBe[*int](dest[26]) = 2
+	*mustBe[*bool](dest[29]) = true
+	*mustBe[*time.Time](dest[32]) = now
+	*mustBe[*time.Time](dest[33]) = now.Add(time.Second)
+	*mustBe[*int](dest[36]) = 4
+	*mustBe[*bool](dest[54]) = false
+	*mustBe[*string](dest[57]) = "signing-secret"
+	*mustBe[*int64](dest[58]) = 12
 
 	if !withOptionalFields {
 		return
@@ -70,54 +70,53 @@ func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
 	pausedAt := now.Add(2 * time.Second)
 	pauseReason := "maintenance"
 
-	*(dest[2].(**string)) = &groupID
-	*(dest[5].(**string)) = &description
-	*(dest[6].(**string)) = &cron
-	*(dest[7].(*[]byte)) = []byte(`{"type":"object"}`)
-	*(dest[8].(*[]byte)) = []byte(`{"tier":"gold"}`)
-	*(dest[10].(**string)) = &fallback
-	*(dest[13].(**int)) = &maxConcurrency
-	*(dest[14].(**string)) = &executionWindowCron
-	*(dest[15].(**string)) = &timezone
-	*(dest[16].(**int)) = &rateLimitMax
-	*(dest[17].(**int)) = &rateLimitWindowSecs
-	*(dest[18].(**int)) = &dedupWindowSecs
-	*(dest[20].(**string)) = &webhookURL
-	*(dest[21].(**string)) = &webhookSecret
-	*(dest[22].(**int)) = &runTTL
-	*(dest[23].(**string)) = &retryStrategy
-	*(dest[24].(*[]int)) = []int{1, 2, 3}
-	*(dest[25].(**string)) = &environmentID
-	*(dest[27].(**string)) = &versionID
-	*(dest[28].(**string)) = &versionPolicy
-	*(dest[30].(**string)) = &createdBy
-	*(dest[31].(**string)) = &updatedBy
-	*(dest[34].(**int)) = &maxConcurrencyPerKey
-	*(dest[35].(*[]byte)) = []byte(`[{"name":"tenant","max":10,"window_secs":60}]`)
-	*(dest[36].(*[]byte)) = []byte(`{"tenant":"acme"}`)
+	*mustBe[**string](dest[2]) = &groupID
+	*mustBe[**string](dest[5]) = &description
+	*mustBe[**string](dest[6]) = &cron
+	*mustBe[*[]byte](dest[7]) = []byte(`{"type":"object"}`)
+	*mustBe[*[]byte](dest[8]) = []byte(`{"tier":"gold"}`)
+	*mustBe[**string](dest[10]) = &fallback
+	*mustBe[**int](dest[13]) = &maxConcurrency
+	*mustBe[**string](dest[14]) = &executionWindowCron
+	*mustBe[**string](dest[15]) = &timezone
+	*mustBe[**int](dest[16]) = &rateLimitMax
+	*mustBe[**int](dest[17]) = &rateLimitWindowSecs
+	*mustBe[**int](dest[18]) = &dedupWindowSecs
+	*mustBe[**string](dest[20]) = &webhookURL
+	*mustBe[**string](dest[21]) = &webhookSecret
+	*mustBe[**int](dest[22]) = &runTTL
+	*mustBe[**string](dest[23]) = &retryStrategy
+	*mustBe[*[]int](dest[24]) = []int{1, 2, 3}
+	*mustBe[**string](dest[25]) = &environmentID
+	*mustBe[**string](dest[27]) = &versionID
+	*mustBe[**string](dest[28]) = &versionPolicy
+	*mustBe[**string](dest[30]) = &createdBy
+	*mustBe[**string](dest[31]) = &updatedBy
+	*mustBe[**int](dest[34]) = &maxConcurrencyPerKey
+	*mustBe[*[]byte](dest[35]) = []byte(`{"tenant":"acme"}`)
 	dlq := 20
 	queueDepth := 200
 	poison := 3
-	*(dest[38].(**int)) = &dlq
-	*(dest[39].(**int)) = &queueDepth
-	*(dest[40].(**int)) = &poison
-	*(dest[41].(**string)) = &cronOverlapPolicy
-	*(dest[42].(*[]byte)) = []byte(`{"result":true}`)
-	*(dest[43].(**int)) = &debounceWindowSecs
-	*(dest[44].(**int)) = &batchWindowSecs
-	*(dest[45].(**int)) = &batchMaxSize
-	*(dest[46].(**string)) = &executionMode
-	*(dest[47].(*[]string)) = []string{"iad", "sfo"}
-	*(dest[48].(**string)) = &queueName
-	*(dest[49].(**string)) = &onCompleteWorkflow
-	*(dest[50].(**string)) = &onCompleteJob
-	*(dest[51].(*[]byte)) = []byte(`{"complete":true}`)
-	*(dest[52].(**string)) = &onFailureJob
-	*(dest[53].(**string)) = &onFailureWorkflow
-	*(dest[54].(*[]byte)) = []byte(`{"failure":true}`)
-	*(dest[55].(*bool)) = true
-	*(dest[56].(**time.Time)) = &pausedAt
-	*(dest[57].(**string)) = &pauseReason
+	*mustBe[**int](dest[37]) = &dlq
+	*mustBe[**int](dest[38]) = &queueDepth
+	*mustBe[**int](dest[39]) = &poison
+	*mustBe[**string](dest[40]) = &cronOverlapPolicy
+	*mustBe[*[]byte](dest[41]) = []byte(`{"result":true}`)
+	*mustBe[**int](dest[42]) = &debounceWindowSecs
+	*mustBe[**int](dest[43]) = &batchWindowSecs
+	*mustBe[**int](dest[44]) = &batchMaxSize
+	*mustBe[**string](dest[45]) = &executionMode
+	*mustBe[*[]string](dest[46]) = []string{"iad", "sfo"}
+	*mustBe[**string](dest[47]) = &queueName
+	*mustBe[**string](dest[48]) = &onCompleteWorkflow
+	*mustBe[**string](dest[49]) = &onCompleteJob
+	*mustBe[*[]byte](dest[50]) = []byte(`{"complete":true}`)
+	*mustBe[**string](dest[51]) = &onFailureJob
+	*mustBe[**string](dest[52]) = &onFailureWorkflow
+	*mustBe[*[]byte](dest[53]) = []byte(`{"failure":true}`)
+	*mustBe[*bool](dest[54]) = true
+	*mustBe[**time.Time](dest[55]) = &pausedAt
+	*mustBe[**string](dest[56]) = &pauseReason
 }
 
 func jobScanFn(now time.Time, withOptionalFields bool) func(dest ...any) error {
@@ -140,10 +139,10 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 				require.Contains(t, sql, "INSERT INTO jobs")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = now
-					*(dest[1].(*time.Time)) = now
-					*(dest[2].(*int)) = 1
-					*(dest[3].(*int64)) = 8
+					*mustBe[*time.Time](dest[0]) = now
+					*mustBe[*time.Time](dest[1]) = now
+					*mustBe[*int](dest[2]) = 1
+					*mustBe[*int64](dest[3]) = 8
 					return nil
 				}}
 			},
@@ -169,9 +168,8 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		require.Nil(t, args[2])
 		require.Nil(t, args[5])
 		require.Nil(t, args[22])
-		require.JSONEq(t, `{}`, string(args[8].([]byte)))
-		require.JSONEq(t, `[]`, string(args[32].([]byte)))
-		require.JSONEq(t, `{}`, string(args[33].([]byte)))
+		require.JSONEq(t, `{}`, string(mustBe[[]byte](args[8])))
+		require.JSONEq(t, `{}`, string(mustBe[[]byte](args[32])))
 		require.Equal(t, int64(8), job.CacheVersion)
 	})
 
@@ -180,11 +178,23 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			queryRowFn: func(context.Context, string, ...any) pgx.Row {
-				return &mockRow{scanFn: func(...any) error { return &pgconn.PgError{Code: "23505"} }}
+				return &mockRow{scanFn: func(...any) error {
+					return &pgconn.PgError{Code: "23505", ConstraintName: "jobs_project_id_slug_key"}
+				}}
 			},
 		}
 		err := New(db).CreateJob(context.Background(), &domain.Job{Slug: "duplicate"})
 		require.ErrorIs(t, err, ErrJobSlugConflict)
+
+		// A unique violation of another index is no slug conflict.
+		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
+			return &mockRow{scanFn: func(...any) error {
+				return &pgconn.PgError{Code: "23505", ConstraintName: "idx_jobs_version_id"}
+			}}
+		}
+		err = New(db).CreateJob(context.Background(), &domain.Job{Slug: "other"})
+		require.NotErrorIs(t, err, ErrJobSlugConflict)
+		require.ErrorContains(t, err, "create job")
 
 		createErr := errors.New("insert failed")
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
@@ -206,7 +216,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 					require.Equal(t, []any{"job-1"}, args)
 					return &mockRow{scanFn: jobScanFn(now, true)}
 				case strings.Contains(sql, "WHERE project_id = $1 AND slug = $2"):
-					require.Equal(t, []any{"project-1", "job-one"}, args)
+					require.Equal(t, []any{unitScopeProjectID, "job-one", ""}, args)
 					return &mockRow{scanFn: jobScanFn(now, false)}
 				default:
 					require.Failf(t, "unexpected query", "sql=%s args=%v", sql, args)
@@ -222,7 +232,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		require.Equal(t, map[string]string{"tier": "gold"}, got.Tags)
 		require.JSONEq(t, `{"tenant":"acme"}`, mustMarshalString(t, got.DefaultRunMetadata))
 
-		got, err = New(db).GetJobBySlug(context.Background(), "project-1", "job-one")
+		got, err = New(db).GetJobBySlug(context.Background(), scopedProject(unitScopeProjectID), "job-one")
 		require.NoError(t, err)
 		require.Equal(t, domain.ExecutionModeHTTP, got.ExecutionMode)
 		require.Empty(t, got.Queue)
@@ -232,7 +242,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		}
 		_, err = New(db).GetJob(context.Background(), "missing")
 		require.ErrorIs(t, err, ErrJobNotFound)
-		_, err = New(db).GetJobBySlug(context.Background(), "project-1", "missing")
+		_, err = New(db).GetJobBySlug(context.Background(), scopedProject(unitScopeProjectID), "missing")
 		require.ErrorIs(t, err, ErrJobNotFound)
 
 		scanErr := errors.New("scan failed")
@@ -242,7 +252,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		_, err = New(db).GetJob(context.Background(), "job-1")
 		require.ErrorContains(t, err, "get job")
 		require.ErrorIs(t, err, scanErr)
-		_, err = New(db).GetJobBySlug(context.Background(), "project-1", "job-one")
+		_, err = New(db).GetJobBySlug(context.Background(), scopedProject(unitScopeProjectID), "job-one")
 		require.ErrorContains(t, err, "get job by slug")
 		require.ErrorIs(t, err, scanErr)
 	})
@@ -257,33 +267,45 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 				require.Contains(t, sql, "UPDATE jobs AS j")
 				args = append([]any(nil), gotArgs...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = now
-					*(dest[1].(*int)) = 2
-					*(dest[2].(*string)) = "version-2"
-					*(dest[3].(*int64)) = 9
+					*mustBe[*time.Time](dest[0]) = now
+					*mustBe[*int](dest[1]) = 2
+					*mustBe[*string](dest[2]) = "version-2"
+					*mustBe[*int64](dest[3]) = 9
 					return nil
 				}}
 			},
 		}
 		job := &domain.Job{ID: "job-1", Name: "Job One", Slug: "job-one", EndpointURL: "https://example.com/run", Version: 1}
 
-		require.NoError(t, New(db).UpdateJob(context.Background(), job))
+		require.NoError(t, New(db).UpdateJob(context.Background(), scopedProject(unitScopeProjectID), job))
 		require.Equal(t, defaultJobQueueName, job.Queue)
-		require.Equal(t, defaultJobQueueName, args[44])
-		require.Equal(t, 1, args[51])
+		require.Equal(t, defaultJobQueueName, args[43])
+		require.Equal(t, 1, args[50])
 		require.Equal(t, "version-2", job.VersionID)
+
+		// The update matches no row but the job is in scope: another writer got there first.
+		db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
+			return &mockRow{scanFn: func(...any) error {
+				if strings.Contains(sql, "UPDATE jobs AS j") {
+					return pgx.ErrNoRows
+				}
+				return nil
+			}}
+		}
+		err := New(db).UpdateJob(context.Background(), scopedProject(unitScopeProjectID), job)
+		require.ErrorIs(t, err, ErrJobVersionConflict)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		err := New(db).UpdateJob(context.Background(), job)
-		require.ErrorIs(t, err, ErrJobVersionConflict)
+		err = New(db).UpdateJob(context.Background(), scopedProject(unitScopeProjectID), job)
+		require.ErrorIs(t, err, ErrJobNotFound)
 
 		updateErr := errors.New("update failed")
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return updateErr }}
 		}
-		err = New(db).UpdateJob(context.Background(), job)
+		err = New(db).UpdateJob(context.Background(), scopedProject(unitScopeProjectID), job)
 		require.ErrorContains(t, err, "update job")
 		require.ErrorIs(t, err, updateErr)
 	})
@@ -363,7 +385,7 @@ func TestJobCronScheduleLimitWrappersUnit(t *testing.T) {
 
 				db := createJobResultDB(t, true)
 				job := &domain.Job{ID: "job-1", ProjectID: "project-1", Name: "Job", Slug: "job", Cron: tc.cron, Version: 1}
-				require.NoError(t, New(db).UpdateJobWithCronScheduleLimit(context.Background(), job, tc.orgID, tc.maxSchedules))
+				require.NoError(t, New(db).UpdateJobWithCronScheduleLimit(context.Background(), scopedProject(unitScopeProjectID), job, tc.orgID, tc.maxSchedules))
 			})
 		}
 	})
@@ -385,7 +407,7 @@ func TestJobCronScheduleLimitWrappersUnit(t *testing.T) {
 
 				db := cronLimitJobDB(t, tc.count, true)
 				job := &domain.Job{ID: "job-1", ProjectID: "project-1", Name: "Job", Slug: "job", Cron: "* * * * *", Version: 1}
-				err := New(db).UpdateJobWithCronScheduleLimit(context.Background(), job, "org-1", 2)
+				err := New(db).UpdateJobWithCronScheduleLimit(context.Background(), scopedProject(unitScopeProjectID), job, "org-1", 2)
 				if tc.wantError != nil {
 					require.ErrorIs(t, err, tc.wantError)
 					return
@@ -407,20 +429,20 @@ func TestJobListAndTagUnit(t *testing.T) {
 		cursor := now.Add(time.Minute)
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "created_at < $2")
-				require.Contains(t, sql, "LIMIT $3")
-				require.Equal(t, []any{"project-1", cursor, 20}, args)
+				require.Contains(t, sql, "created_at < $3")
+				require.Contains(t, sql, "LIMIT $4")
+				require.Equal(t, []any{unitScopeProjectID, "", cursor, 20}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{jobScanFn(now, true)}}, nil
 			},
 		}
 
-		got, err := New(db).ListJobs(context.Background(), "project-1", 20, &cursor)
+		got, err := New(db).ListJobs(context.Background(), scopedProject(unitScopeProjectID), 20, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "job-1", got[0].ID)
 
 		assertJobListErrors(t, func(q *Queries) ([]domain.Job, error) {
-			return q.ListJobs(context.Background(), "project-1", 10, nil)
+			return q.ListJobs(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 		}, "list jobs", "list jobs scan", "list jobs rows")
 	})
 
@@ -436,12 +458,12 @@ func TestJobListAndTagUnit(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListCronJobs(context.Background())
+		got, err := New(db).ListCronJobs(context.Background(), NewSystemScope("test"))
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 
 		assertJobListErrors(t, func(q *Queries) ([]domain.Job, error) {
-			return q.ListCronJobs(context.Background())
+			return q.ListCronJobs(context.Background(), NewSystemScope("test"))
 		}, "list cron jobs", "list cron jobs scan", "list cron jobs rows")
 	})
 
@@ -453,23 +475,23 @@ func TestJobListAndTagUnit(t *testing.T) {
 		tests := []struct {
 			name      string
 			tagValue  string
-			cursor    *time.Time
+			cursor    *domain.PageCursor
 			wantSQL   []string
 			wantArgs  []any
 			wantNoSQL string
 		}{
 			{
 				name:      "key only",
-				wantSQL:   []string{"tags ? $2", "LIMIT $3"},
-				wantArgs:  []any{"project-1", "tier", 10},
-				wantNoSQL: "tags ->> $2",
+				wantSQL:   []string{"tags ? $3", "LIMIT $4"},
+				wantArgs:  []any{unitScopeProjectID, "", "tier", 10},
+				wantNoSQL: "tags ->> $3",
 			},
 			{
 				name:     "key value cursor",
 				tagValue: "gold",
-				cursor:   &cursor,
-				wantSQL:  []string{"tags ->> $2 = $3", "created_at < $4", "LIMIT $5"},
-				wantArgs: []any{"project-1", "tier", "gold", cursor, 10},
+				cursor:   &domain.PageCursor{CreatedAt: cursor},
+				wantSQL:  []string{"tags ->> $3 = $4", "created_at < $5", "LIMIT $6"},
+				wantArgs: []any{unitScopeProjectID, "", "tier", "gold", cursor, 10},
 			},
 		}
 		for _, tc := range tests {
@@ -489,14 +511,14 @@ func TestJobListAndTagUnit(t *testing.T) {
 					},
 				}
 
-				got, err := New(db).ListJobsByTag(context.Background(), "project-1", "tier", tc.tagValue, 10, tc.cursor)
+				got, err := New(db).ListJobsByTag(context.Background(), scopedProject(unitScopeProjectID), "tier", tc.tagValue, 10, tc.cursor)
 				require.NoError(t, err)
 				require.Len(t, got, 1)
 			})
 		}
 
 		assertJobListErrors(t, func(q *Queries) ([]domain.Job, error) {
-			return q.ListJobsByTag(context.Background(), "project-1", "tier", "", 10, nil)
+			return q.ListJobsByTag(context.Background(), scopedProject(unitScopeProjectID), "tier", "", 10, nil)
 		}, "list jobs by tag", "list jobs by tag scan", "list jobs by tag rows")
 	})
 }
@@ -511,6 +533,7 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 			name       string
 			exists     bool
 			active     int
+			failRuns   bool
 			failExecAt int
 			finalTag   pgconn.CommandTag
 			wantErr    string
@@ -518,12 +541,11 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 		}{
 			{name: "missing", wantIs: ErrJobNotFound},
 			{name: "active runs", exists: true, active: 1, wantIs: ErrJobHasActiveRuns},
-			{name: "side rows error", exists: true, failExecAt: 1, wantErr: "delete job run side rows"},
-			{name: "job runs error", exists: true, failExecAt: 2, wantErr: "delete job runs"},
-			{name: "versions error", exists: true, failExecAt: 3, wantErr: "delete job versions"},
-			{name: "dependencies error", exists: true, failExecAt: 4, wantErr: "delete job dependencies"},
-			{name: "memory error", exists: true, failExecAt: 5, wantErr: "delete job memory"},
-			{name: "final delete error", exists: true, failExecAt: 6, wantErr: "delete job"},
+			{name: "job runs error", exists: true, failRuns: true, wantErr: "delete job runs"},
+			{name: "versions error", exists: true, failExecAt: 1, wantErr: "delete job versions"},
+			{name: "dependencies error", exists: true, failExecAt: 2, wantErr: "delete job dependencies"},
+			{name: "memory error", exists: true, failExecAt: 3, wantErr: "delete job memory"},
+			{name: "final delete error", exists: true, failExecAt: 4, wantErr: "delete job"},
 			{name: "final delete missing", exists: true, finalTag: pgconn.NewCommandTag("DELETE 0"), wantIs: ErrJobNotFound},
 			{name: "success", exists: true, finalTag: pgconn.NewCommandTag("DELETE 1")},
 		}
@@ -538,10 +560,17 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 						queryRows++
 						return &mockRow{scanFn: func(dest ...any) error {
 							if queryRows == 1 {
-								*(dest[0].(*bool)) = tc.exists
+								*mustBe[*bool](dest[0]) = tc.exists
 								return nil
 							}
-							*(dest[0].(*int)) = tc.active
+							if queryRows == 2 {
+								*mustBe[*int](dest[0]) = tc.active
+								return nil
+							}
+							if tc.failRuns {
+								return errors.New("delete failed")
+							}
+							*mustBe[*int64](dest[0]) = 0
 							return nil
 						}}
 					},
@@ -550,17 +579,14 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 						if tc.failExecAt == execs {
 							return pgconn.CommandTag{}, errors.New("exec failed")
 						}
-						if execs == 6 {
-							if tc.finalTag.String() != "" {
-								return tc.finalTag, nil
-							}
-							return pgconn.NewCommandTag("DELETE 1"), nil
+						if execs == 4 && tc.finalTag.String() != "" {
+							return tc.finalTag, nil
 						}
 						return pgconn.NewCommandTag("DELETE 1"), nil
 					},
 				}
 
-				err := New(db).DeleteJob(context.Background(), "job-1")
+				err := New(db).DeleteJob(context.Background(), scopedProject(unitScopeProjectID), "job-1")
 				if tc.wantIs != nil {
 					require.ErrorIs(t, err, tc.wantIs)
 					return
@@ -577,43 +603,28 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 	t.Run("batch updates jobs enabled", func(t *testing.T) {
 		t.Parallel()
 
-		empty, err := New(&mockDBTX{}).BatchUpdateJobsEnabled(context.Background(), nil, true, "")
+		empty, err := New(&mockDBTX{}).BatchUpdateJobsEnabled(context.Background(), scopedProject(unitScopeProjectID), nil, true)
 		require.NoError(t, err)
 		require.Zero(t, empty)
 
-		tests := []struct {
-			name      string
-			projectID string
-			wantArgs  []any
-		}{
-			{name: "unscoped", wantArgs: []any{true, []string{"job-1", "job-2"}}},
-			{name: "project scoped", projectID: "project-1", wantArgs: []any{true, []string{"job-1", "job-2"}, "project-1"}},
+		db := &mockDBTX{
+			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				require.Contains(t, sql, "UPDATE jobs SET enabled")
+				require.Equal(t, []any{true, []string{"job-1", "job-2"}, unitScopeProjectID, ""}, args)
+				return pgconn.NewCommandTag("UPDATE 2"), nil
+			},
 		}
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-						require.Contains(t, sql, "UPDATE jobs SET enabled")
-						require.Equal(t, tc.wantArgs, args)
-						return pgconn.NewCommandTag("UPDATE 2"), nil
-					},
-				}
-
-				affected, err := New(db).BatchUpdateJobsEnabled(context.Background(), []string{"job-1", "job-2"}, true, tc.projectID)
-				require.NoError(t, err)
-				require.EqualValues(t, 2, affected)
-			})
-		}
+		affected, err := New(db).BatchUpdateJobsEnabled(context.Background(), scopedProject(unitScopeProjectID), []string{"job-1", "job-2"}, true)
+		require.NoError(t, err)
+		require.EqualValues(t, 2, affected)
 
 		execErr := errors.New("update failed")
-		db := &mockDBTX{
+		db = &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 				return pgconn.CommandTag{}, execErr
 			},
 		}
-		_, err = New(db).BatchUpdateJobsEnabled(context.Background(), []string{"job-1"}, true, "")
+		_, err = New(db).BatchUpdateJobsEnabled(context.Background(), scopedProject(unitScopeProjectID), []string{"job-1"}, true)
 		require.ErrorContains(t, err, "batch update jobs enabled")
 		require.ErrorIs(t, err, execErr)
 	})
@@ -626,51 +637,51 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 				require.Contains(t, sql, "SELECT EXISTS")
 				require.NotEmpty(t, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
+					*mustBe[*bool](dest[0]) = true
 					return nil
 				}}
 			},
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				require.Contains(t, sql, "endpoint_signing_secret")
-				require.Equal(t, []any{"job-1", "project-1", "https://example.com/new", (*string)(nil), "secret"}, args)
+				require.Equal(t, []any{"job-1", unitScopeProjectID, "https://example.com/new", (*string)(nil), "secret", ""}, args)
 				return pgconn.NewCommandTag("UPDATE 1"), nil
 			},
 		}
 
-		require.NoError(t, New(db).PauseJob(context.Background(), "job-1", "maintenance"))
-		require.NoError(t, New(db).ResumeJob(context.Background(), "job-1"))
-		require.NoError(t, New(db).UpdateJobEndpoint(context.Background(), "job-1", "project-1", "https://example.com/new", "", "secret"))
+		require.NoError(t, New(db).PauseJob(context.Background(), scopedProject(unitScopeProjectID), "job-1", "maintenance"))
+		require.NoError(t, New(db).ResumeJob(context.Background(), scopedProject(unitScopeProjectID), "job-1"))
+		require.NoError(t, New(db).UpdateJobEndpoint(context.Background(), scopedProject(unitScopeProjectID), "job-1", "https://example.com/new", "", "secret"))
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*bool)) = false
+				*mustBe[*bool](dest[0]) = false
 				return nil
 			}}
 		}
-		require.ErrorIs(t, New(db).PauseJob(context.Background(), "missing", ""), ErrJobNotFound)
-		require.ErrorIs(t, New(db).ResumeJob(context.Background(), "missing"), ErrJobNotFound)
+		require.ErrorIs(t, New(db).PauseJob(context.Background(), scopedProject(unitScopeProjectID), "missing", ""), ErrJobNotFound)
+		require.ErrorIs(t, New(db).ResumeJob(context.Background(), scopedProject(unitScopeProjectID), "missing"), ErrJobNotFound)
 
 		scanErr := errors.New("scan failed")
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return scanErr }}
 		}
-		err := New(db).PauseJob(context.Background(), "job-1", "")
+		err := New(db).PauseJob(context.Background(), scopedProject(unitScopeProjectID), "job-1", "")
 		require.ErrorContains(t, err, "pause job")
 		require.ErrorIs(t, err, scanErr)
-		err = New(db).ResumeJob(context.Background(), "job-1")
+		err = New(db).ResumeJob(context.Background(), scopedProject(unitScopeProjectID), "job-1")
 		require.ErrorContains(t, err, "resume job")
 		require.ErrorIs(t, err, scanErr)
 
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.NewCommandTag("UPDATE 0"), nil
 		}
-		require.ErrorIs(t, New(db).UpdateJobEndpoint(context.Background(), "missing", "project-1", "url", "fallback", "secret"), ErrJobNotFound)
+		require.ErrorIs(t, New(db).UpdateJobEndpoint(context.Background(), scopedProject(unitScopeProjectID), "missing", "url", "fallback", "secret"), ErrJobNotFound)
 
 		execErr := errors.New("endpoint failed")
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.CommandTag{}, execErr
 		}
-		err = New(db).UpdateJobEndpoint(context.Background(), "job-1", "project-1", "url", "fallback", "secret")
+		err = New(db).UpdateJobEndpoint(context.Background(), scopedProject(unitScopeProjectID), "job-1", "url", "fallback", "secret")
 		require.ErrorContains(t, err, "update job endpoint")
 		require.ErrorIs(t, err, execErr)
 	})
@@ -684,53 +695,55 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Contains(t, sql, "FROM project_quotas")
-				require.Equal(t, []any{"project-1"}, args)
+				require.Contains(t, sql, "FROM project_settings")
+				require.Equal(t, []any{unitScopeProjectID}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					maxQueued := 10
 					maxExecuting := 5
 					maxJobs := 100
 					timezone := "UTC"
-					maxCost := int64(1000)
 					maxDaily := int64(5000)
 					requests := 50
 					window := 60
 					region := "iad"
-					plan := "pro"
 					memoryPerKey := 1024
 					memoryPerJob := 4096
 					lifetimeDays := 90
-					*(dest[0].(*string)) = "project-1"
-					*(dest[1].(**int)) = &maxQueued
-					*(dest[2].(**int)) = &maxExecuting
-					*(dest[3].(**int)) = &maxJobs
-					*(dest[4].(**string)) = &timezone
-					*(dest[5].(**int64)) = &maxCost
-					*(dest[6].(**int64)) = &maxDaily
-					*(dest[7].(**int)) = &requests
-					*(dest[8].(**int)) = &window
-					*(dest[9].(**string)) = &region
-					*(dest[10].(**string)) = &plan
-					*(dest[11].(**int)) = &memoryPerKey
-					*(dest[12].(**int)) = &memoryPerJob
-					*(dest[13].(**int)) = &lifetimeDays
-					*(dest[14].(*int64)) = 7
+					*mustBe[*string](dest[0]) = "project-1"
+					*mustBe[**int](dest[1]) = &maxQueued
+					*mustBe[**int](dest[2]) = &maxExecuting
+					*mustBe[**int](dest[3]) = &maxJobs
+					*mustBe[**string](dest[4]) = &timezone
+					*mustBe[**int64](dest[5]) = &maxDaily
+					*mustBe[**int](dest[6]) = &requests
+					*mustBe[**int](dest[7]) = &window
+					*mustBe[**string](dest[8]) = &region
+					*mustBe[**int](dest[9]) = &memoryPerKey
+					*mustBe[**int](dest[10]) = &memoryPerJob
+					*mustBe[**int](dest[11]) = &lifetimeDays
+					*mustBe[*int](dest[12]) = 120
+					*mustBe[*int](dest[13]) = 25
+					*mustBe[*int](dest[14]) = 4
+					*mustBe[*int64](dest[15]) = 7
 					return nil
 				}}
 			},
 		}
 
-		got, err := New(db).GetProjectQuota(context.Background(), "project-1")
+		got, err := New(db).GetProjectQuota(context.Background(), scopedProject(unitScopeProjectID))
 		require.NoError(t, err)
 		require.Equal(t, 10, got.MaxQueuedRuns)
 		require.Equal(t, "UTC", got.Timezone)
+		require.Equal(t, int64(5000), got.MaxDailyCostMicrousd)
 		require.Equal(t, "iad", got.DefaultRegion)
+		require.Equal(t, 25, got.MaxChildRuns)
+		require.Equal(t, 4, got.MaxLineageDepth)
 		require.Equal(t, int64(7), got.CacheVersion)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		got, err = New(db).GetProjectQuota(context.Background(), "missing")
+		got, err = New(db).GetProjectQuota(context.Background(), scopedProject(unitScopeProjectID))
 		require.NoError(t, err)
 		require.Nil(t, got)
 
@@ -738,7 +751,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return scanErr }}
 		}
-		_, err = New(db).GetProjectQuota(context.Background(), "project-1")
+		_, err = New(db).GetProjectQuota(context.Background(), scopedProject(unitScopeProjectID))
 		require.ErrorContains(t, err, "get project quota")
 		require.ErrorIs(t, err, scanErr)
 	})
@@ -754,7 +767,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 			wantString string
 		}{
 			{name: "queued", call: func(q *Queries) (int, error) { return q.CountProjectQueuedRuns(context.Background(), "project-1") }, wantSQL: "queued", wantArg: "project-1", wantString: "count project queued runs"},
-			{name: "active", call: func(q *Queries) (int, error) { return q.CountProjectActiveRuns(context.Background(), "project-1") }, wantSQL: "dequeued", wantArg: "project-1", wantString: "count project active runs"},
+			{name: "active", call: func(q *Queries) (int, error) { return q.CountProjectActiveRuns(context.Background(), "project-1") }, wantSQL: "'running'", wantArg: "project-1", wantString: "count project active runs"},
 			{name: "org executing", call: func(q *Queries) (int, error) { return q.CountExecutingRunsByOrg(context.Background(), "org-1") }, wantSQL: "org_id", wantArg: "org-1", wantString: "count executing runs by org"},
 		}
 		for _, tc := range tests {
@@ -766,7 +779,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 						require.Contains(t, sql, tc.wantSQL)
 						require.Equal(t, []any{tc.wantArg}, args)
 						return &mockRow{scanFn: func(dest ...any) error {
-							*(dest[0].(*int)) = 4
+							*mustBe[*int](dest[0]) = 4
 							return nil
 						}}
 					},
@@ -799,8 +812,8 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 				require.Equal(t, []any{[]string{"org-1", "org-2"}}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "org-1"
-						*(dest[1].(*int)) = 3
+						*mustBe[*string](dest[0]) = "org-1"
+						*mustBe[*int](dest[1]) = 3
 						return nil
 					},
 				}}, nil
@@ -811,11 +824,11 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		require.Equal(t, map[string]int{"org-1": 3}, got)
 
 		db.queryFn = func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-			require.Contains(t, sql, "SELECT DISTINCT p.org_id")
+			require.Contains(t, sql, "SELECT DISTINCT org_ref_of(p.org_id)")
 			require.Empty(t, args)
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
-					*(dest[0].(*string)) = "org-1"
+					*mustBe[*string](dest[0]) = "org-1"
 					return nil
 				},
 			}}, nil
@@ -861,20 +874,13 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 			wantErr  string
 		}{
 			{
-				name:     "default region",
-				call:     func(q *Queries) error { return q.UpdateProjectDefaultRegion(context.Background(), "project-1", "iad") },
-				wantSQL:  "default_region",
-				wantArgs: []any{"project-1", "iad"},
-				wantErr:  "update project default region",
-			},
-			{
-				name: "key lifetime",
+				name: "default region",
 				call: func(q *Queries) error {
-					return q.UpdateProjectMaxKeyLifetimeDays(context.Background(), "project-1", 90)
+					return q.UpdateProjectDefaultRegion(context.Background(), scopedProject(unitScopeProjectID), "iad")
 				},
-				wantSQL:  "max_key_lifetime_days",
-				wantArgs: []any{"project-1", 90},
-				wantErr:  "update project max key lifetime days",
+				wantSQL:  "default_region",
+				wantArgs: []any{unitScopeProjectID, "iad"},
+				wantErr:  "update project default region",
 			},
 		}
 		for _, tc := range tests {
@@ -915,7 +921,6 @@ func TestJobScannerAndJSONHelpersUnit(t *testing.T) {
 		require.Equal(t, "description", got.Description)
 		require.Equal(t, []int{1, 2, 3}, got.RetryDelaysSecs)
 		require.Equal(t, []string{"iad", "sfo"}, got.PreferredRegions)
-		require.Equal(t, []domain.RateLimitKey{{Name: "tenant", Max: 10, WindowSecs: 60}}, got.RateLimitKeys)
 		require.JSONEq(t, `{"complete":true}`, string(got.OnCompletePayloadMapping))
 		require.True(t, got.Paused)
 		require.NotNil(t, got.PausedAt)
@@ -940,7 +945,6 @@ func TestJobScannerAndJSONHelpersUnit(t *testing.T) {
 			want string
 		}{
 			{name: "tags", data: scannedJobNullables{tagsJSON: []byte(`{bad}`)}, want: "unmarshal job tags"},
-			{name: "rate limit keys", data: scannedJobNullables{rateLimitKeysJSON: []byte(`{bad}`)}, want: "unmarshal rate_limit_keys"},
 			{name: "default metadata", data: scannedJobNullables{defaultRunMetadataJSON: []byte(`{bad}`)}, want: "unmarshal default_run_metadata"},
 		}
 		for _, tc := range tests {
@@ -976,7 +980,6 @@ func TestJobScannerAndJSONHelpersUnit(t *testing.T) {
 		require.ErrorContains(t, err, "unmarshal job tags")
 
 		require.JSONEq(t, `[]`, string(marshalJSONBOrDefault(nil, "[]")))
-		require.JSONEq(t, `[]`, string(marshalJSONBOrDefault([]domain.RateLimitKey{}, "[]")))
 		require.JSONEq(t, `{}`, string(marshalJSONBOrDefault(map[string]string{}, "{}")))
 		require.JSONEq(t, `{"tier":"gold"}`, string(marshalJSONBOrDefault(map[string]string{"tier": "gold"}, "{}")))
 		require.JSONEq(t, `[]`, string(marshalJSONBOrDefault(func() {}, "[]")))
@@ -991,20 +994,20 @@ func createJobResultDB(t *testing.T, update bool) *mockDBTX {
 			if update {
 				require.Contains(t, sql, "UPDATE jobs AS j")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
-					*(dest[1].(*int)) = 2
-					*(dest[2].(*string)) = "version-2"
-					*(dest[3].(*int64)) = 9
+					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
+					*mustBe[*int](dest[1]) = 2
+					*mustBe[*string](dest[2]) = "version-2"
+					*mustBe[*int64](dest[3]) = 9
 					return nil
 				}}
 			}
 			require.Contains(t, sql, "INSERT INTO jobs")
 			return &mockRow{scanFn: func(dest ...any) error {
 				now := time.Now().UTC()
-				*(dest[0].(*time.Time)) = now
-				*(dest[1].(*time.Time)) = now
-				*(dest[2].(*int)) = 1
-				*(dest[3].(*int64)) = 8
+				*mustBe[*time.Time](dest[0]) = now
+				*mustBe[*time.Time](dest[1]) = now
+				*mustBe[*int](dest[2]) = 1
+				*mustBe[*int64](dest[3]) = 8
 				return nil
 			}}
 		},
@@ -1022,33 +1025,33 @@ func cronLimitJobDB(t *testing.T, existingCronSchedules int, update bool) *mockD
 			case 1:
 				require.Contains(t, sql, "pg_try_advisory_xact_lock")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
+					*mustBe[*bool](dest[0]) = true
 					return nil
 				}}
 			case 2:
 				require.Contains(t, sql, "COUNT(*) FROM jobs")
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = existingCronSchedules
+					*mustBe[*int](dest[0]) = existingCronSchedules
 					return nil
 				}}
 			default:
 				if update {
 					require.Contains(t, sql, "UPDATE jobs AS j")
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = time.Now().UTC()
-						*(dest[1].(*int)) = 2
-						*(dest[2].(*string)) = "version-2"
-						*(dest[3].(*int64)) = 9
+						*mustBe[*time.Time](dest[0]) = time.Now().UTC()
+						*mustBe[*int](dest[1]) = 2
+						*mustBe[*string](dest[2]) = "version-2"
+						*mustBe[*int64](dest[3]) = 9
 						return nil
 					}}
 				}
 				require.Contains(t, sql, "INSERT INTO jobs")
 				return &mockRow{scanFn: func(dest ...any) error {
 					now := time.Now().UTC()
-					*(dest[0].(*time.Time)) = now
-					*(dest[1].(*time.Time)) = now
-					*(dest[2].(*int)) = 1
-					*(dest[3].(*int64)) = 8
+					*mustBe[*time.Time](dest[0]) = now
+					*mustBe[*time.Time](dest[1]) = now
+					*mustBe[*int](dest[2]) = 1
+					*mustBe[*int64](dest[3]) = 8
 					return nil
 				}}
 			}

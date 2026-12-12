@@ -30,7 +30,7 @@ docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-com
 Common causes:
 
 - **PostgreSQL is not reachable yet.** Strait retries the database for a few seconds on boot. If Postgres is still starting, give it a moment. If it never connects, verify `DATABASE_URL` and that the database accepts connections from the API host.
-- **A required secret is missing or too short.** `INTERNAL_SECRET` and `JWT_SIGNING_KEY` must be set, and `INTERNAL_SECRET` needs at least 16 characters. See [Environment Variables](/configuration/environment-variables).
+- **A required secret is missing or too short.** `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, and `ENCRYPTION_KEY` must be set, and `INTERNAL_SECRET` needs at least 16 characters. See [Environment Variables](/configuration/environment-variables).
 - **A migration is dirty** (see below).
 
 ## The dashboard cannot reach the API
@@ -41,11 +41,13 @@ The dashboard and the API authenticate to each other with a shared `INTERNAL_SEC
 docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core restart
 ```
 
-Also confirm the dashboard's `STRAIT_API_URL` points at a URL the dashboard can actually reach. A hosted dashboard cannot call `localhost`.
+Also confirm the dashboard's `STRAIT_API_URL` points at a URL the dashboard can actually reach. A dashboard running in a container or on another host cannot call `localhost` on your machine.
 
 ## Migrations failed
 
-Migrations run automatically on startup. A failed migration leaves the schema marked dirty, and the next boot refuses to proceed rather than run against an inconsistent schema. The internal `/health/ready` view reports the `migrations` check as down.
+Migrations run automatically on startup when `MIGRATION_MODE` is `auto`. A migration file that fails is rolled back as a whole and the recorded version stays at the last good migration, so the next boot retries it once you fix the cause. A file that cannot run in one transaction, such as a `CREATE INDEX CONCURRENTLY`, can fail partway: that leaves the schema marked dirty, and the next boot refuses to proceed rather than run against an inconsistent schema until you resolve it by hand. The internal `/health/ready` view reports the `migrations` check as down.
+
+If the log says the database schema is behind this binary and names a missing migration, the binary needs a migration that has not been applied. Set `MIGRATION_MODE=auto` or apply the migrations with `strait migrate up`. A database that is ahead of the binary is fine: old instances keep serving while a rolling deploy finishes.
 
 Find the failing migration in the logs:
 
@@ -57,10 +59,11 @@ Resolve the underlying SQL error, then restart. Do not edit historical migration
 
 ## Live updates and SSE stopped working
 
-Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on Redis and Sequin. If `/health/ready` shows `redis` or `sequin_cdc` as `down`, readiness fails because Strait requires both services at runtime.
+Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on Redis. If the internal `/health/ready` view shows `redis` as `down`, the instance reports `degraded` and keeps serving; see [When Redis stops answering](/guides/deployment#when-redis-stops-answering).
 
 - Verify `REDIS_URL` and that Redis is reachable.
-- Verify `SEQUIN_BASE_URL`, `SEQUIN_CONSUMER_NAME`, `SEQUIN_API_TOKEN`, and that the configured Sequin sink is active and connected to PostgreSQL with logical replication enabled. See [Real-time updates](/concepts/real-time).
+- Verify at least one `worker` or `all` mode process is running: it runs the event relay that publishes updates. See [Real-time updates](/concepts/real-time).
+- If `DB_PGBOUNCER_MODE=true`, verify `DATABASE_DIRECT_URL` connects to PostgreSQL directly.
 
 ## Runs are stuck or not progressing
 
@@ -69,7 +72,7 @@ If runs sit in `pending` and never start:
 - **No workers are claiming work.** For HTTP jobs, confirm the API can reach the job's `endpoint_url`. For worker-mode jobs, confirm a worker is connected. Check the `worker_pool` and `queue_depth` subsystems in the internal `/health` view.
 - **The queue is backed up.** A `queue_depth` check reported as down means pending work exceeds the configured threshold. Add worker capacity or raise the threshold once you have confirmed throughput is healthy. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
 
-If a run is stuck in `running` after its worker died, the reaper returns it to the queue once the worker stops heartbeating, and the run is retried according to its retry policy. See [Retry Strategies](/concepts/retry-strategies).
+If a run is stuck in `running` after its worker died, the reaper returns it to the queue once the worker stops heartbeating, after `STALE_THRESHOLD` (20 seconds by default) and up to a quarter of that again, and the run is retried according to its retry policy. See [Retry Strategies](/concepts/retry-strategies).
 
 ## Webhooks are not being delivered
 

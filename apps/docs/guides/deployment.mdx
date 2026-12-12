@@ -12,9 +12,26 @@ Strait runs as a single Go binary. You can run everything in one process or spli
 |---|---|
 | PostgreSQL | Stores projects, jobs, runs, workflows, and queued work. |
 | Redis | Powers the worker transport plane, rate limiting, and pub/sub notifications. |
-| Sequin | Streams PostgreSQL changes through CDC for real-time state propagation without database polling. |
 
-Use managed PostgreSQL and Redis if you want the lowest operational overhead. Sequin must run alongside the database, and PostgreSQL must enable logical replication (`wal_level=logical`). Strait fails fast when PostgreSQL, Redis, or Sequin is missing or unreachable.
+Use managed PostgreSQL and Redis if you want the lowest operational overhead. Strait fails fast when PostgreSQL or Redis is missing or unreachable. If `DB_PGBOUNCER_MODE=true`, also set `DATABASE_DIRECT_URL` to a direct PostgreSQL connection for the event relay, the timer leader, and the listener every process keeps for new job dependencies. If you give the relay its own database role, that role needs `UPDATE` on `event_outbox_relay`.
+
+### When Redis stops answering
+
+Strait needs Redis to start. If Redis stops answering later, each command gets a deadline and a circuit breaker stops sending after repeated failures, so requests do not keep waiting for it. Rate limit and cache commands give up within milliseconds. The failed-authentication lockout waits up to `REDIS_READ_TIMEOUT`, so a Redis that is only slow does not turn it off; requests that arrive in the first seconds of an outage can wait that long. See the `REDIS_CALL_TIMEOUT` and `REDIS_BREAKER_*` [variables](/configuration/environment-variables).
+
+| What uses Redis | While it does not answer |
+|---|---|
+| General request rate limit | A node uses what it had already counted in Redis for at most a second, then counts the limit by itself, so a cluster admits up to the limit times the number of API nodes. |
+| Audit export, audit verify, and profiling rate limits | The request is refused with `503`. The separate pprof listener (`STRAIT_PROFILING_MANAGEMENT_ENABLED`) has no request limit and keeps serving. |
+| Failed-authentication lockout | Not enforced. Authentication itself is unchanged. |
+| Worker and stream connection limits | New connections are refused. A connected worker keeps its stream until its connection lease runs out, three times `WORKER_HEARTBEAT_TIMEOUT` after the last renewal, and is closed if Redis still does not answer then. |
+| Caches | Values are read from PostgreSQL. |
+| Webhook endpoint breaker | Deliveries proceed. |
+| Live updates and worker control messages | Not delivered. Open worker streams stay connected. |
+
+When Redis answers again, each node subscribes again, drops its in-process caches, ends open live update streams so that clients reconnect and read the current state, and reads the API key of each worker stream from PostgreSQL to apply a revocation or expiry it missed.
+
+The `strait_redis_breaker_state`, `strait_redis_unavailable_total`, and `strait_pubsub_subscription_up` metrics report it.
 
 ## Required Secrets
 
@@ -24,14 +41,93 @@ Set these through your platform's secret manager.
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string. |
 | `REDIS_URL` | Redis connection string. |
-| `SEQUIN_BASE_URL` | Sequin API base URL. |
-| `SEQUIN_CONSUMER_NAME` | Sequin HTTP pull consumer name. |
 | `INTERNAL_SECRET` | Trusted service-to-service secret. |
 | `JWT_SIGNING_KEY` | Signs SDK run tokens. |
 | `ENCRYPTION_KEY` | Encrypts data at rest. |
 | `SECRET_ENCRYPTION_KEY` | Encrypts stored secrets. |
 
 Generate unique values per environment. Do not reuse production secrets in staging or development.
+
+Outside development, `DATABASE_URL`, `DATABASE_DIRECT_URL`, and `DATABASE_PURGE_URL` need `sslmode=require`, `verify-ca`, or `verify-full`. `DATABASE_ALLOW_INSECURE_LOCAL=true` allows `sslmode=disable` only for a database on the same machine or Compose network.
+
+## Database Roles
+
+Run migrations as the user that owns the database, and give the server a role that is neither a superuser nor the owner. Such a role cannot change or delete audit log entries. The Compose stack sets this up for you. Elsewhere, after `strait migrate up`, run as the owner:
+
+```sql
+CREATE ROLE strait_app LOGIN PASSWORD '<password>' NOSUPERUSER NOBYPASSRLS;
+SELECT strait_grant_app_role('strait_app');
+```
+
+Then point `DATABASE_URL` at `strait_app`, keep the owner for `strait migrate`, and set `MIGRATION_MODE=validate` or `manual` on the server.
+
+- `strait_grant_app_role` is safe to run again. Run it after upgrading.
+- Set no default for `app.current_project_id` or `app.platform_scope` on this role. If you ran an earlier version of these steps, run `ALTER ROLE strait_app RESET app.current_project_id;`. See [tenant isolation](/guides/security#tenant-isolation-in-the-database).
+- With `DB_PGBOUNCER_MODE=true`, also set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role.
+
+## Platform Connection
+
+The [dispatch and background pools](/configuration/environment-variables#connection-pools) serve work that spans projects, such as claiming runs and scheduling. Their connections ask for that reach with the startup parameter `app.platform_scope=on`. No other pool has it.
+
+They connect to `DATABASE_DIRECT_URL` when it is set, and to `DATABASE_URL` otherwise. Nothing more is needed unless a transaction-mode pooler such as PgBouncer is the only way to your database: it does not pass startup parameters through. In that case give those pools their own role that carries the setting, and point `DATABASE_PLATFORM_URL` at it:
+
+```sql
+CREATE ROLE strait_platform LOGIN PASSWORD '<password>' NOSUPERUSER NOBYPASSRLS;
+SELECT strait_grant_app_role('strait_platform');
+ALTER ROLE strait_platform SET app.platform_scope = 'on';
+```
+
+- Never set `app.platform_scope` on the role of `DATABASE_URL`.
+- The server refuses to start when a dispatch or background connection does not reach every project, or any other connection does.
+- Below 16 `DB_MAX_CONNS` one pool serves every path. It asks for the setting statement by statement, and `DATABASE_PLATFORM_URL` is not used.
+- On a managed database, the user running `ALTER ROLE` needs the right to set that parameter.
+- With the `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` you set on `strait_app` for a pooler, set the same on this role.
+
+## Dashboard Role
+
+When the dashboard keeps its sign-in tables in Strait's database, give it a role that reaches nothing else. After `strait migrate up`, run as the owner:
+
+```sql
+CREATE ROLE strait_dashboard LOGIN PASSWORD '<password>' NOSUPERUSER NOBYPASSRLS;
+SELECT strait_setup_dashboard_role('strait_dashboard');
+```
+
+Then point `AUTH_DATABASE_URL` at `strait_dashboard` and run the dashboard's migrations.
+
+- The function creates the `strait_dashboard` schema, owned by that role, and makes it the role's `search_path`. The role gets no access to Strait's tables, and `strait_app` gets none to the schema.
+- It is safe to run again. After restoring a backup onto a new database server, create the role and run it again: it takes the restored tables back.
+- An owner that is not a superuser must run `GRANT strait_dashboard TO CURRENT_USER;` first.
+
+## Purge Role
+
+A deleted project is purged 30 days after the delete. Deleting its audit log takes a second database connection, `DATABASE_PURGE_URL`, as the `strait_purge` role. Without the variable the logs are kept, and the scheduler logs how many purged projects still have one.
+
+Migrations create `strait_purge` with no login. To turn the delete on, give it a password and set the variable on every `worker` or `all` instance:
+
+```sql
+ALTER ROLE strait_purge LOGIN PASSWORD '<password>';
+```
+
+```bash
+DATABASE_PURGE_URL="postgres://strait_purge:<password>@db.example.com:5432/strait?sslmode=require"
+```
+
+- If the database server has no `strait_purge` role, because the migration user may not create roles or because you restored a backup onto a new server, run `CREATE ROLE strait_purge NOLOGIN;` and then, as the migration user, `SELECT record_grant_purge_role('strait_purge');`.
+- An `api` instance does not use the variable. Run `api` and `worker` apart and leave it unset on the API, so the process that serves requests never holds the credential.
+- Do not grant `strait_purge` to the role in `DATABASE_URL`. The separation holds only when that role is [neither a superuser nor the owner](#database-roles) of the tables, either of which can delete anything.
+- With `DB_PGBOUNCER_MODE=true`, set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role with `ALTER ROLE strait_purge SET`.
+
+## Operator Alerts
+
+Deleting a project starts the 30 days after which it is purged and its audit log can be erased, so every delete is brought to you. Within about a minute the `worker` or `all` instance:
+
+- appends `project.delete_requested` to the platform's own audit chain, with the project, its organization, the time of the delete, and `erase_after`,
+- logs a warning with the same fields,
+- sends a `POST` to `OPERATOR_ALERT_WEBHOOK_URL`, when it is set.
+
+The body has `event`, `project_id`, `org_id`, `deleted_at`, `erase_after`, and a `text` field that chat webhooks display. The URL must be `https` outside development, must not resolve to a private address, and redirects are not followed. A call is tried three times and then logged as an error; it is not repeated later, so alert on the log line or the audit entry too if the webhook is your only channel.
+
+To stop an erase you did not expect, revive the project by creating it again with the same name inside the 30 days, or place a legal hold on its audit log.
 
 ## Choose a Mode
 
@@ -67,8 +163,6 @@ Run a single-process deployment:
 docker run \
   -e DATABASE_URL=postgres://... \
   -e REDIS_URL=redis://... \
-  -e SEQUIN_BASE_URL=http://sequin:7376 \
-  -e SEQUIN_CONSUMER_NAME=strait-cdc \
   -e INTERNAL_SECRET=... \
   -e JWT_SIGNING_KEY=... \
   -e ENCRYPTION_KEY=... \
@@ -136,36 +230,12 @@ Run Strait as one or more long-lived processes. For small deployments, run a
 single `--mode all` process. For higher throughput, split API and worker
 capacity into separate processes by passing `--mode api` or `--mode worker`.
 
-## Sequin Deployment
-
-Sequin watches your database for changes (new runs, status updates, workflow progress) and streams them through Redis so Strait can deliver real-time updates, SSE events, and webhooks. It runs as a separate container included in Docker Compose, pinned to `sequin/sequin:v0.14.6`. No build step needed.
-
-```bash
-# From repo root
-bun run deploy:sequin
-```
-
-Sequin requires the following secrets configured in your deployment platform:
-
-| Secret | Description |
-| :--- | :--- |
-| `PG_HOSTNAME` | PostgreSQL host |
-| `PG_PORT` | PostgreSQL port |
-| `PG_USERNAME` | PostgreSQL user |
-| `PG_PASSWORD` | PostgreSQL password |
-| `PG_DATABASE` | Database name |
-| `PG_SSL` | Enable SSL (`true`) |
-| `REDIS_URL` | Redis connection string |
-| `SECRET_KEY_BASE` | Sequin internal encryption key |
-| `VAULT_KEY` | Sequin vault encryption key |
-
-### Region Strategy
+## Region Strategy
 
 - **Primary region**: Co-locate Strait with your database for lowest latency.
 - **Edge regions**: Deploy additional instances in other regions for faster API responses globally.
-- **Sequin**: Single instance, co-located with the database. Sequin maintains a persistent connection to the database to detect changes, so it must run in the same region. Multiple instances would cause duplicate event processing.
 
-For community self-hosting, see the [Self-Hosting](/guides/self-hosting) guide.
+For self-hosting, see the [Self-Hosting](/guides/self-hosting) guide.
 
 ## Scaling
 
@@ -185,17 +255,52 @@ Workers
     +-- strait --mode worker
 ```
 
-All instances share the same PostgreSQL, Redis, and Sequin runtime contract.
+All instances share the same PostgreSQL and Redis. Worker instances also run the event relay; one of them leads at a time.
+
+Runs of jobs with `execution_mode: "worker"` are dispatched by the `api` instances, not by the `worker` instances: your workers hold their gRPC stream to an `api` instance, so expose `GRPC_PORT` there. Each `api` instance claims only the runs of the queues whose workers are connected to it, and runs at most `WORKER_CONCURRENCY` of them at once. If those runs are many, raise `DB_DISPATCH_MAX_CONNS` on the `api` instances, whose default dispatch pool is a tenth of `DB_MAX_CONNS`. These `api` instances report the `worker_pool` and `queue_depth` [health checks](/operations/health-readiness) and the executor pool and backlog metrics, as `worker` instances do.
 
 ## Baseline sizing
 
 | Deployment | Starting point | Notes |
 |---|---|---|
-| Development | 2 CPU, 2-4 GB RAM | Use `make dev`; the Compose stack exposes Postgres on `15432`, Redis on `16379`, Sequin on `7376`, and Strait on `8080`. |
+| Development | 2 CPU, 2-4 GB RAM | Use `make dev`; the Compose stack exposes Postgres on `15432`, Redis on `16379`, and Strait on `8080`. |
 | Small self-host | 2 CPU, 4 GB RAM | Keep `WORKER_CONCURRENCY=25` and `DB_MAX_CONNS=50` until load data says otherwise. |
 | Production single node | 4 CPU, 8 GB RAM | Start with `WORKER_CONCURRENCY=50` and `DB_MAX_CONNS=100`, then tune from queue depth, DB pool, and Redis latency metrics. |
 
-The Docker Compose defaults are intentionally conservative. Raise worker concurrency and Redis/Postgres connection pools together, and keep Sequin in the same region as PostgreSQL.
+The Docker Compose defaults are intentionally conservative. Raise worker concurrency and Redis/Postgres connection pools together.
+
+## PostgreSQL settings
+
+Strait ships with the server settings below, and it logs at start when your server differs. The self-host Compose stack sets them. A managed database sets them in its parameter group. Each row says what it saves, measured as WAL bytes written per run on one harness that triggers a run, claims it, heartbeats it three times, completes it, and relays its events.
+
+| Setting | Recommended | Why |
+|---|---|---|
+| `wal_level` | `replica` | `logical` costs 22 percent more WAL per run (14.7 KB against 12.1 KB) and 83 percent more per heartbeat (212 B against 116 B), because it logs every updated row in full. Use `logical` only when a logical replication consumer reads your database. Strait itself does not. |
+| `wal_compression` | `lz4` (`zstd` also works) | Compresses full-page images. Right after a checkpoint it cuts a run from 16.1 KB to 12.9 KB (20 percent) with `lz4` and 12.5 KB (22 percent) with `zstd`. With warm pages it saves 2.5 percent. |
+| `full_page_writes` | `on` | Turning it off saves 27 percent of the post-checkpoint WAL and risks a torn page after a crash. Never turn it off. |
+| `checkpoint_timeout` | `15min` or more | A checkpoint makes the next write to each page log a full page image. Checkpoints as close together as the writes cost 33 percent more WAL per run than warm pages (16.1 KB against 12.1 KB). |
+| `max_wal_size` | `4GB` or more | Size it to the WAL written in `checkpoint_timeout`, at about 12 KB per run: 1,000 runs a second for 15 minutes is 10 GB. A smaller value makes WAL volume force checkpoints early. |
+| `fsync`, `synchronous_commit` | `on` | Run state, the event outbox, and the audit log are durable when a call returns. Heartbeats and the note that an HTTP call is going out commit without waiting for the flush (see below). |
+| `autovacuum` | `on` | The hot tables (`runs`, `run_attempts`, the `event_outbox` partitions) carry their own thresholds, and the daemon has to run to read them. |
+| `shared_buffers` | about 25 percent of memory, `256MB` at least | No effect on WAL or latency in the harness (128 MB, 256 MB, and 1 GB gave the same 11.8 KB per run and the same completion latency within noise). Size it for your working set. |
+| `effective_io_concurrency`, `random_page_cost` | `200` and `1.1` on SSD or NVMe | No effect measured on the memory-resident harness. They keep the planner on the run indexes on fast disks. |
+
+### What commits without waiting for the disk
+
+Two records of a run commit with `synchronous_commit = off`, each set for its one statement: the lease heartbeat, and the note that an HTTP call is going out. On the disk of the harness a flushed commit took 41 ms, and a heartbeat batch that did not wait took 0.65 ms. A database crash can lose the last heartbeats, which is safe: a lease lasts tens of seconds, the next heartbeat refreshes it, and the lost-worker reaper acts only on a heartbeat older than the lease. It can also lose the note of a call that went out in the last moments before it, and then that run is not charged its compute cost. The run continues as usual.
+
+Everything else commits synchronously: run state changes, the event outbox, and the audit log. A state change committed after a heartbeat is flushed with it, because the log is flushed in order. A crash test kills the database server with `SIGKILL` and shows the lost heartbeat, the intact run, and the durable state change. [What a Crash Can Lose](/operations/crash-data-loss) lists every record a crash can cost you.
+
+### Reading the start-up log
+
+At start, Strait compares the server with this table and logs one line for each difference, at `warn` for a setting that costs durability or throughput and at `info` for one that depends on your hardware, followed by a summary line:
+
+```text
+level=WARN msg="postgres setting differs from the recommendation" setting=wal_compression value=off recommended=lz4 rule=equal
+level=INFO msg="postgres settings checked" settings=11 differing=1
+```
+
+The check never stops the start. A managed database that does not let you change a setting still runs.
 
 ## Placement
 
@@ -222,6 +327,7 @@ Use a process manager or container platform that sends `SIGTERM` and gives the p
 - Use idempotency keys for important trigger requests.
 - Run at least two API instances when availability matters.
 - Run enough workers for your expected queue volume.
+- Set the PostgreSQL settings in [PostgreSQL settings](#postgresql-settings), and read the `postgres setting differs` lines in the start-up log.
 
 ## Related
 

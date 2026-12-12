@@ -29,7 +29,7 @@ groups:
           description: |
             The audit async drain channel has been above 90% of its buffer
             capacity for five minutes. Emit throughput is outpacing the
-            sequential drainer — expect dropped or deadlettered events if
+            sequential drainer: expect dropped or deadlettered events if
             the trend continues. Investigate DB write latency and SIEM
             forwarder backpressure.
 

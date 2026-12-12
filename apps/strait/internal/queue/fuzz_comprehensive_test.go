@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // Comprehensive fuzz targets for the queue system.
@@ -101,43 +101,6 @@ func FuzzPriorityPromoterBounds(f *testing.F) {
 	})
 }
 
-// Retry backoff bounds.
-
-func FuzzRetryBackoffBounds(f *testing.F) {
-	f.Add(1, "exponential", 1, 3600)
-	f.Add(100, "linear", 1, 3600)
-	f.Add(0, "fixed", 1, 1)
-	f.Fuzz(func(t *testing.T, attempt int, strategy string, initialSec, maxSec int) {
-		if attempt < 0 || attempt > 100 || initialSec <= 0 || maxSec <= 0 {
-			return
-		}
-		if initialSec > 86400 || maxSec > 86400 {
-			return
-		}
-		var delaySec int
-		switch strategy {
-		case "exponential":
-			delaySec = initialSec << uint(min(attempt, 30))
-			if delaySec > maxSec || delaySec < 0 {
-				delaySec = maxSec
-			}
-		case "linear":
-			delaySec = initialSec * (attempt + 1)
-			if delaySec > maxSec || delaySec < 0 {
-				delaySec = maxSec
-			}
-		case "fixed":
-			delaySec = initialSec
-		default:
-			return
-		}
-		assert.GreaterOrEqual(t, delaySec,
-			0)
-		assert.LessOrEqual(t, delaySec,
-			maxSec)
-	})
-}
-
 // Partition name parsing.
 
 func FuzzPartitionNameFormat(f *testing.F) {
@@ -161,14 +124,14 @@ func FuzzPartitionNameFormat(f *testing.F) {
 // RunStatus Scan round-trip.
 
 func FuzzRunStatusScanRoundTrip(f *testing.F) {
-	for _, s := range []string{"queued", "dequeued", "executing", "completed", "dead_letter"} {
+	for _, s := range []string{"queued", "running", "completed", "dead_letter"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
 		if len(raw) > 64 {
 			return
 		}
-		var s domain.RunStatus
+		var s domain.RunStateName
 		err := s.Scan(raw)
 		if err != nil {
 			return // invalid input, skip
@@ -180,7 +143,7 @@ func FuzzRunStatusScanRoundTrip(f *testing.F) {
 				"")
 
 		if v != nil {
-			var s2 domain.RunStatus
+			var s2 domain.RunStateName
 			require.NoError(t, s2.Scan(v))
 			assert.Equal(t,
 				s2, s)
@@ -188,29 +151,27 @@ func FuzzRunStatusScanRoundTrip(f *testing.F) {
 	})
 }
 
-// ErrorClass round-trip.
+// FailureReason round-trip.
 
-func FuzzErrorClassRoundTrip(f *testing.F) {
-	for _, s := range []string{"timeout", "auth", "client", "server", "unknown"} {
+func FuzzFailureReasonRoundTrip(f *testing.F) {
+	for _, s := range []string{"job_error", "crash", "non_retryable", "unreachable", "timeout"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
 		if len(raw) > 64 {
 			return
 		}
-		var e domain.ErrorClassEnum
-		err := e.Scan(raw)
-		if err != nil {
+		var reason domain.FailureReason
+		if err := reason.Scan(raw); err != nil {
 			return
 		}
-		v, err := e.Value()
+		v, err := reason.Value()
 		require.NoError(t, err)
 
 		if v != nil {
-			var e2 domain.ErrorClassEnum
-			require.NoError(t, e2.Scan(v))
-			assert.Equal(t,
-				e2, e)
+			var again domain.FailureReason
+			require.NoError(t, again.Scan(v))
+			assert.Equal(t, reason, again)
 		}
 	})
 }
@@ -270,8 +231,10 @@ func FuzzPayloadJSONRoundTrip(f *testing.F) {
 		var orig, result any
 		_ = json.Unmarshal(payload, &orig)
 		_ = json.Unmarshal(decoded, &result)
-		origB, _ := json.Marshal(orig)
-		resultB, _ := json.Marshal(result)
+		origB, err := json.Marshal(orig)
+		require.NoError(t, err)
+		resultB, err := json.Marshal(result)
+		require.NoError(t, err)
 		assert.Equal(t,
 			string(resultB),
 			string(
@@ -368,7 +331,7 @@ func FuzzExponentialBackoffNoOverflow(f *testing.F) {
 			int64(0))
 
 		if result > math.MaxInt64/2 {
-			// Near overflow boundary — cap is expected.
+			// Near overflow boundary: cap is expected.
 			return
 		}
 	})

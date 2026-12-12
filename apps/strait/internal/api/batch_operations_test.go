@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 // handleGetBatchOperation tests.
@@ -31,7 +32,8 @@ func TestHandleGetBatchOperation_Success(t *testing.T) {
 	}
 
 	srv := newTestServer(t, &APIStoreMock{
-		GetBatchOperationFunc: func(ctx context.Context, batchID, projectID string) (*domain.BatchOperation, error) {
+		GetBatchOperationFunc: func(_ context.Context, scope store.TenantScope, batchID string) (*domain.BatchOperation, error) {
+			projectID := scope.ProjectID()
 			if batchID != "batch-1" || projectID != "proj-1" {
 				return nil, fmt.Errorf("unexpected args: %s, %s", batchID, projectID)
 			}
@@ -58,8 +60,8 @@ func TestHandleGetBatchOperation_NotFound(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{
-		GetBatchOperationFunc: func(ctx context.Context, batchID, projectID string) (*domain.BatchOperation, error) {
-			return nil, fmt.Errorf("not found")
+		GetBatchOperationFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.BatchOperation, error) {
+			return nil, store.ErrBatchOperationNotFound
 		},
 	}, &mockQueue{}, nil)
 
@@ -83,7 +85,8 @@ func TestHandleListBatchOperations_Success(t *testing.T) {
 	}
 
 	srv := newTestServer(t, &APIStoreMock{
-		ListBatchOperationsFunc: func(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.BatchOperation, error) {
+		ListBatchOperationsFunc: func(_ context.Context, scope store.TenantScope, _ int, _ *domain.PageCursor) ([]domain.BatchOperation, error) {
+			projectID := scope.ProjectID()
 			if projectID != "proj-1" {
 				return nil, fmt.Errorf("unexpected project_id: %s", projectID)
 			}
@@ -110,9 +113,9 @@ func TestHandleBulkCancelAll_Success(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{
-		BulkCancelByFilterFunc: func(ctx context.Context, projectID string, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
-			if projectID != "proj-1" {
-				return nil, fmt.Errorf("unexpected project_id: %s", projectID)
+		BulkCancelByFilterScopedFunc: func(_ context.Context, scope store.TenantScope, _ store.BulkCancelFilter, _ time.Time, _ string) ([]string, error) {
+			if scope.ProjectID() != "proj-1" {
+				return nil, fmt.Errorf("unexpected project_id: %s", scope.ProjectID())
 			}
 			return []string{"run-1", "run-2"}, nil
 		},
@@ -160,17 +163,20 @@ func TestHandleBulkCancelAll_NoFilters(t *testing.T) {
 func TestHandleBulkCancelWorkflowRuns_Success(t *testing.T) {
 	t.Parallel()
 
-	srv := newTestServer(t, &APIStoreMock{
-		BulkCancelWorkflowRunsFunc: func(ctx context.Context, projectID string, ids []string, now time.Time) ([]string, error) {
-			return ids, nil // all canceled
+	var got domain.WorkflowRunEnd
+	srv := newWorkflowTestServerWithCallback(t, &APIStoreMock{}, &mockQueue{}, nil, &mockWorkflowTrigger{
+		endRunsFn: func(_ context.Context, _ store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
+			got = end
+			return ids, nil
 		},
-		CancelNonTerminalStepRunsFunc: func(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-			return 1, nil
-		},
-		CancelJobRunsByWorkflowRunFunc: func(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-			return 1, nil
-		},
-	}, &mockQueue{}, nil)
+	}, nil)
+	t.Cleanup(func() {
+		assert.Equal(t, domain.WorkflowRunEnd{
+			Status: domain.WfStatusCanceled,
+			Error:  "canceled by user (bulk)",
+			Reason: "parent workflow canceled (bulk)",
+		}, got)
+	})
 
 	w := httptest.NewRecorder()
 	req := authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-cancel", `{"workflow_run_ids":["wr-1","wr-2"]}`, "proj-1")
@@ -211,7 +217,7 @@ func TestHandleListRuns_PayloadContainsFilter(t *testing.T) {
 	var capturedPayload json.RawMessage
 
 	srv := newTestServer(t, &APIStoreMock{
-		ListRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.RunStatus, metadataKey, metadataValue, triggeredBy, batchID *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ListRunsByProjectFunc: func(_ context.Context, _ string, _ *domain.RunStateName, _, _, _, _ *string, payloadContains json.RawMessage, _ *domain.ExecutionMode, _ *domain.FailureReason, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			capturedPayload = payloadContains
 			return []domain.JobRun{}, nil
 		},

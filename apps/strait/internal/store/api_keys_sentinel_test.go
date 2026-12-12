@@ -23,7 +23,7 @@ func TestErrAPIKeyNotFound_IsExportedSentinel(t *testing.T) {
 
 // TestErrAPIKeyNotFound_MatchableThroughWrapping is the regression guard:
 // a caller that wraps the sentinel must still be matchable via errors.Is.
-// This is the whole point of the sentinel — string comparison drifts the
+// This is the whole point of the sentinel: string comparison drifts the
 // moment any caller reaches for fmt.Errorf("...: %w", err).
 func TestErrAPIKeyNotFound_MatchableThroughWrapping(t *testing.T) {
 	t.Parallel()

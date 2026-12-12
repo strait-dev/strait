@@ -2,22 +2,22 @@ package grpc
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log/slog"
 	"net"
 	"regexp"
 	"strings"
 	"time"
 
-	"strait/internal/crypto"
-	"strait/internal/domain"
-	"strait/internal/ratelimit"
-	"strait/internal/store"
-
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
+	"strait/internal/ratelimit"
+	"strait/internal/store"
 )
 
 type grpcContextKey string
@@ -42,7 +42,7 @@ type grpcAuthLimiter interface {
 }
 
 type apiKeyResolver interface {
-	LookupAPIKeyByHash(context.Context, string) (*domain.APIKey, error)
+	LookupAPIKeyByHash(ctx context.Context, keyHash string) (*domain.APIKey, error)
 }
 
 type apiKeyResolverFunc func(context.Context, string) (*domain.APIKey, error)
@@ -58,7 +58,12 @@ func queryAPIKeyResolver(q *store.Queries) apiKeyResolver {
 	if q == nil {
 		return nil
 	}
-	return apiKeyResolverFunc(q.GetAPIKeyByHash)
+	// The project a key belongs to is not known until the key is found, so the
+	// lookup names the credential reason. Every statement after it runs under
+	// the project the key resolved to (see withAPIKeyContext).
+	return apiKeyResolverFunc(func(ctx context.Context, keyHash string) (*domain.APIKey, error) {
+		return q.GetAPIKeyByHash(store.PlatformContext(ctx, store.PlatformCredential), keyHash)
+	})
 }
 
 func resolveAPIKeyFromContextWithLimit(ctx context.Context, q *store.Queries, limiter grpcAuthLimiter) (*domain.APIKey, error) {
@@ -71,25 +76,30 @@ func resolveAPIKeyFromContextWithLimitAndResolver(ctx context.Context, resolver 
 	}
 
 	ip := grpcPeerIP(ctx)
-	if blocked, retryAfter := limiter.IsBlockedScoped(ctx, ip, ratelimit.AuthScopeGRPCWorker); blocked {
-		return nil, status.Errorf(codes.ResourceExhausted, "too many failed authentication attempts; retry after %s", retryAfter.Truncate(time.Second))
+	check := ratelimit.Check(ctx, limiter, ip, ratelimit.AuthScopeGRPCWorker)
+	if check.Blocked {
+		return nil, status.Errorf(codes.ResourceExhausted, "too many failed authentication attempts; retry after %s", check.RetryAfter.Truncate(time.Second))
 	}
 
 	apiKey, err := resolveAPIKeyFromContextWithResolver(ctx, resolver)
 	if err != nil {
-		limiter.RecordFailureScoped(ctx, ip, ratelimit.AuthScopeGRPCWorker)
+		// A store outage is not a bad credential: it must not push the address
+		// toward the failure block.
+		if status.Code(err) != codes.Unavailable {
+			limiter.RecordFailureScoped(ctx, ip, ratelimit.AuthScopeGRPCWorker)
+		}
 		return nil, err
 	}
-	limiter.ResetScoped(ctx, ip, ratelimit.AuthScopeGRPCWorker)
+	ratelimit.Succeed(ctx, limiter, ip, ratelimit.AuthScopeGRPCWorker, check)
 	return apiKey, nil
 }
 
 func grpcPeerIP(ctx context.Context) string {
 	p, ok := peer.FromContext(ctx)
 	if !grpcPeerHasAddress(ok, p) {
-		return "unknown"
+		return wordUnknown
 	}
-	addr := p.Addr.String()
+	addr := p.Addr.String() //nolint:nilaway // grpcPeerHasAddress has checked p.Addr
 	host, _, err := net.SplitHostPort(addr)
 	if err == nil && host != "" {
 		return host
@@ -97,7 +107,7 @@ func grpcPeerIP(ctx context.Context) string {
 	if addr != "" {
 		return addr
 	}
-	return "unknown"
+	return wordUnknown
 }
 
 func grpcPeerHasAddress(ok bool, p *peer.Peer) bool {
@@ -141,7 +151,14 @@ func resolveAPIKeyFromContextWithResolver(ctx context.Context, resolver apiKeyRe
 	}
 	apiKey, err := resolver.LookupAPIKeyByHash(ctx, keyHash)
 	if err != nil {
-		return nil, status.Error(codes.Unauthenticated, "invalid api key")
+		if errors.Is(err, store.ErrAPIKeyNotFound) {
+			return nil, status.Error(codes.Unauthenticated, "invalid api key")
+		}
+		// The store could not answer. Fail closed with a retryable status so
+		// a healthy worker backs off and reconnects, instead of an
+		// unauthenticated answer it would treat as a permanent refusal.
+		slog.Warn("grpc worker auth lookup failed", fieldError, err)
+		return nil, status.Error(codes.Unavailable, "authentication temporarily unavailable; retry")
 	}
 	if apiKey == nil {
 		return nil, status.Error(codes.Unauthenticated, "invalid api key")
@@ -174,24 +191,19 @@ func validateWorkerAPIKey(apiKey *domain.APIKey) error {
 	// caller holding a revoked/expired/grace-ended key cannot distinguish it from
 	// a never-valid one (which would confirm the key was once real). The specific
 	// reason is logged server-side for operator forensics.
-	now := time.Now()
-	if apiKey.RevokedAt != nil {
-		slog.Warn("grpc worker auth rejected", "reason", "revoked", "api_key_id", apiKey.ID)
-		return status.Error(codes.Unauthenticated, "invalid api key")
-	}
-	if apiKey.ExpiresAt != nil && apiKey.ExpiresAt.Before(now) {
-		slog.Warn("grpc worker auth rejected", "reason", "expired", "api_key_id", apiKey.ID)
-		return status.Error(codes.Unauthenticated, "invalid api key")
-	}
-	if apiKey.GraceExpiresAt != nil && apiKey.GraceExpiresAt.Before(now) {
-		slog.Warn("grpc worker auth rejected", "reason", "rotation_grace_ended", "api_key_id", apiKey.ID)
+	if lifetime := apiKey.LifetimeAt(time.Now()); lifetime != domain.KeyLive {
+		slog.Warn("grpc worker auth rejected", "reason", string(lifetime), "api_key_id", apiKey.ID)
 		return status.Error(codes.Unauthenticated, "invalid api key")
 	}
 
-	// Worker connection requires the workers:connect scope explicitly. An empty
-	// scope set must NOT pass here: domain.HasScope treats empty scopes as full
-	// access for backward compatibility, so a legacy or misconfigured key with no
-	// scopes would otherwise gain worker access it was never granted.
+	// A session is scoped to the project of its key. A key that names none
+	// has no scope to bind, so it is refused rather than left unscoped.
+	if apiKey.ProjectID == "" {
+		slog.Warn("grpc worker auth rejected", "reason", "no_project", "api_key_id", apiKey.ID)
+		return status.Error(codes.Unauthenticated, "invalid api key")
+	}
+
+	// Worker connection requires the workers:connect scope.
 	if !apiKeyAllowsWorkerConnections(apiKey) {
 		return status.Error(codes.PermissionDenied, "api key does not allow worker connections")
 	}
@@ -200,9 +212,6 @@ func validateWorkerAPIKey(apiKey *domain.APIKey) error {
 
 func apiKeyAllowsWorkerConnections(apiKey *domain.APIKey) bool {
 	if apiKey == nil {
-		return false
-	}
-	if len(apiKey.Scopes) == 0 {
 		return false
 	}
 	return domain.HasScope(apiKey.Scopes, domain.ScopeWorkersConnect)
@@ -215,8 +224,11 @@ func hashGRPCAPIKey(key string) string {
 	return crypto.HashAPIKey(key)
 }
 
-// withAPIKeyContext enriches ctx with the resolved API key's project and org IDs.
+// withAPIKeyContext enriches ctx with the resolved API key's project and org IDs
+// and scopes every statement run under it to that project: a worker session
+// reaches the rows of the project its credential grants and no others.
 func withAPIKeyContext(ctx context.Context, apiKey *domain.APIKey) context.Context {
+	ctx = store.ProjectScopedContext(ctx, apiKey.ProjectID)
 	ctx = context.WithValue(ctx, grpcCtxProjectIDKey, apiKey.ProjectID)
 	ctx = context.WithValue(ctx, grpcCtxAPIKeyIDKey, apiKey.ID)
 	ctx = context.WithValue(ctx, grpcCtxAPIKeyKey, apiKey)
@@ -254,7 +266,7 @@ func workerAPIKeyExpiresAt(apiKey *domain.APIKey) (time.Time, bool) {
 func ProjectIDFromContext(ctx context.Context) (string, error) {
 	v, ok := ctx.Value(grpcCtxProjectIDKey).(string)
 	if !ok || v == "" {
-		return "", fmt.Errorf("project_id not found in context")
+		return "", errors.New("project_id not found in context")
 	}
 	return v, nil
 }

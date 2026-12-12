@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -64,6 +65,8 @@ type PlanDriftMonitorConfig struct {
 	Logger   *slog.Logger
 }
 
+const defaultPlanDriftInterval = 24 * time.Hour
+
 // NewPlanDriftMonitor builds the monitor with defaults.
 func NewPlanDriftMonitor(s PlanDriftStore, cfg PlanDriftMonitorConfig) *PlanDriftMonitor {
 	m := &PlanDriftMonitor{
@@ -73,7 +76,7 @@ func NewPlanDriftMonitor(s PlanDriftStore, cfg PlanDriftMonitorConfig) *PlanDrif
 		logger:   cfg.Logger,
 	}
 	if m.interval <= 0 {
-		m.interval = 24 * time.Hour
+		m.interval = defaultPlanDriftInterval
 	}
 	if m.logger == nil {
 		m.logger = slog.Default()
@@ -91,22 +94,9 @@ func (m *PlanDriftMonitor) Iterations() int64 { return m.iterations.Load() }
 func (m *PlanDriftMonitor) DriftCount() int64 { return m.driftCount.Load() }
 
 // Run blocks until ctx is cancelled.
-func (m *PlanDriftMonitor) Run(ctx context.Context) {
-	ticker := time.NewTicker(m.interval)
-	defer ticker.Stop()
-	runSchedulerCycleCheckIn(ctx, m.interval, func() {
-		_ = m.runOnce(ctx)
-	})
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, m.interval, func() {
-				_ = m.runOnce(ctx)
-			})
-		}
-	}
+// Job looks for watched queries whose plan changed.
+func (m *PlanDriftMonitor) Job() Job {
+	return Job{Name: "plan_drift_monitor", Long: true, Interval: m.interval, AtStart: true, Pass: m.runOnce, Logger: m.logger}
 }
 
 // RunOnceForTest exposes a single pass to integration tests.
@@ -180,21 +170,27 @@ func (m *PlanDriftMonitor) checkOne(ctx context.Context, q WatchedQuery) error {
 		return nil
 	}
 	// Node type unchanged; check cost tolerance.
-	if baseline.EstTotalCost > 0 {
-		delta := math.Abs(cost-baseline.EstTotalCost) / baseline.EstTotalCost
-		if delta > costDriftTolerance {
-			m.driftCount.Add(1)
-			m.logger.Warn("plan drift: cost changed beyond tolerance",
-				"query", q.Name,
-				"node", topNode,
-				"cost_before", baseline.EstTotalCost,
-				"cost_after", cost,
-				"delta_ratio", delta,
-			)
-			if err := m.store.UpsertPlanBaseline(ctx, current); err != nil {
-				return fmt.Errorf("upsert cost-drifted baseline: %w", err)
-			}
-		}
+	return m.checkCostDrift(ctx, baseline.EstTotalCost, current)
+}
+
+func (m *PlanDriftMonitor) checkCostDrift(ctx context.Context, before float64, current PlanBaseline) error {
+	if before <= 0 {
+		return nil
+	}
+	delta := math.Abs(current.EstTotalCost-before) / before
+	if delta <= costDriftTolerance {
+		return nil
+	}
+	m.driftCount.Add(1)
+	m.logger.Warn("plan drift: cost changed beyond tolerance",
+		"query", current.QueryName,
+		"node", current.TopNodeType,
+		"cost_before", before,
+		"cost_after", current.EstTotalCost,
+		"delta_ratio", delta,
+	)
+	if err := m.store.UpsertPlanBaseline(ctx, current); err != nil {
+		return fmt.Errorf("upsert cost-drifted baseline: %w", err)
 	}
 	return nil
 }
@@ -202,18 +198,18 @@ func (m *PlanDriftMonitor) checkOne(ctx context.Context, q WatchedQuery) error {
 // ParsePlanTopNode extracts the top-level node type and estimated total
 // cost from EXPLAIN (FORMAT JSON) output. Exported so tests can call it
 // with canned JSON.
-func ParsePlanTopNode(jsonBytes []byte) (string, float64, error) {
+func ParsePlanTopNode(jsonBytes []byte) (nodeType string, totalCost float64, err error) {
 	var plans []struct {
 		Plan struct {
-			NodeType  string  `json:"Node Type"`
-			TotalCost float64 `json:"Total Cost"`
-		} `json:"Plan"`
+			NodeType  string  `json:"Node Type"`  //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names the field
+			TotalCost float64 `json:"Total Cost"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names the field
+		} `json:"Plan"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names the field
 	}
 	if err := json.Unmarshal(jsonBytes, &plans); err != nil {
 		return "", 0, fmt.Errorf("unmarshal: %w", err)
 	}
 	if len(plans) == 0 {
-		return "", 0, fmt.Errorf("empty plan")
+		return "", 0, errors.New("empty plan")
 	}
 	return plans[0].Plan.NodeType, plans[0].Plan.TotalCost, nil
 }

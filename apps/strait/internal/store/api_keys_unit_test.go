@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 type apiKeyScanFunc func(dest ...any) error
@@ -20,39 +20,39 @@ func (f apiKeyScanFunc) Scan(dest ...any) error {
 }
 
 func fillAPIKeyScanDest(dest []any, key domain.APIKey) {
-	*(dest[0].(*string)) = key.ID
-	*(dest[1].(*string)) = key.ProjectID
+	*mustBe[*string](dest[0]) = key.ID
+	*mustBe[*string](dest[1]) = key.ProjectID
 	if key.OrgID != "" {
-		*(dest[2].(**string)) = &key.OrgID
+		*mustBe[**string](dest[2]) = &key.OrgID
 	}
-	*(dest[3].(*string)) = key.Name
-	*(dest[4].(*string)) = key.KeyHash
-	*(dest[5].(*string)) = key.KeyPrefix
-	*(dest[6].(*[]string)) = key.Scopes
-	*(dest[7].(**time.Time)) = key.ExpiresAt
-	*(dest[8].(**time.Time)) = key.LastUsedAt
-	*(dest[9].(*time.Time)) = key.CreatedAt
-	*(dest[10].(**time.Time)) = key.RevokedAt
+	*mustBe[*string](dest[3]) = key.Name
+	*mustBe[*string](dest[4]) = key.KeyHash
+	*mustBe[*string](dest[5]) = key.KeyPrefix
+	*mustBe[*[]string](dest[6]) = key.Scopes
+	*mustBe[**time.Time](dest[7]) = key.ExpiresAt
+	*mustBe[**time.Time](dest[8]) = key.LastUsedAt
+	*mustBe[*time.Time](dest[9]) = key.CreatedAt
+	*mustBe[**time.Time](dest[10]) = key.RevokedAt
 	if key.ReplacedByKeyID != "" {
-		*(dest[11].(**string)) = &key.ReplacedByKeyID
+		*mustBe[**string](dest[11]) = &key.ReplacedByKeyID
 	}
-	*(dest[12].(**time.Time)) = key.GraceExpiresAt
+	*mustBe[**time.Time](dest[12]) = key.GraceExpiresAt
 	if key.RateLimitRequests > 0 {
-		*(dest[13].(**int)) = &key.RateLimitRequests
+		*mustBe[**int](dest[13]) = &key.RateLimitRequests
 	}
 	if key.RateLimitWindowSecs > 0 {
-		*(dest[14].(**int)) = &key.RateLimitWindowSecs
+		*mustBe[**int](dest[14]) = &key.RateLimitWindowSecs
 	}
 	if key.EnvironmentID != "" {
-		*(dest[15].(**string)) = &key.EnvironmentID
+		*mustBe[**string](dest[15]) = &key.EnvironmentID
 	}
-	*(dest[16].(**int)) = key.RotationIntervalDays
-	*(dest[17].(**time.Time)) = key.NextRotationAt
+	*mustBe[**int](dest[16]) = key.RotationIntervalDays
+	*mustBe[**time.Time](dest[17]) = key.NextRotationAt
 	if key.RotationWebhookURL != "" {
-		*(dest[18].(**string)) = &key.RotationWebhookURL
+		*mustBe[**string](dest[18]) = &key.RotationWebhookURL
 	}
-	*(dest[19].(*[]byte)) = key.RotationWebhookSecret
-	*(dest[20].(*int64)) = key.CacheVersion
+	*mustBe[*[]byte](dest[19]) = key.RotationWebhookSecret
+	*mustBe[*int64](dest[20]) = key.CacheVersion
 }
 
 func apiKeyRow(key domain.APIKey) *mockRow {
@@ -64,9 +64,9 @@ func apiKeyRow(key domain.APIKey) *mockRow {
 
 func apiKeyRows(keys ...domain.APIKey) *mockRows {
 	scanFns := make([]func(dest ...any) error, 0, len(keys))
-	for _, key := range keys {
+	for i := range keys {
 		scanFns = append(scanFns, func(dest ...any) error {
-			fillAPIKeyScanDest(dest, key)
+			fillAPIKeyScanDest(dest, keys[i])
 			return nil
 		})
 	}
@@ -75,6 +75,7 @@ func apiKeyRows(keys ...domain.APIKey) *mockRows {
 
 type apiKeyTx struct {
 	pgx.Tx
+
 	execFn     func(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 	queryRowFn func(ctx context.Context, sql string, args ...any) pgx.Row
 	committed  bool
@@ -88,8 +89,8 @@ func (tx *apiKeyTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.C
 	return pgconn.NewCommandTag("UPDATE 1"), nil
 }
 
-func (tx *apiKeyTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	return nil, nil
+func (tx *apiKeyTx) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 }
 
 func (tx *apiKeyTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
@@ -111,6 +112,7 @@ func (tx *apiKeyTx) Rollback(context.Context) error {
 
 type apiKeyBeginner struct {
 	mockDBTX
+
 	tx *apiKeyTx
 }
 
@@ -130,8 +132,8 @@ func TestCreateAPIKey(t *testing.T) {
 			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = createdAt
-					*(dest[1].(*int64)) = 7
+					*mustBe[*time.Time](dest[0]) = createdAt
+					*mustBe[*int64](dest[1]) = 7
 					return nil
 				}}
 			},
@@ -160,8 +162,8 @@ func TestCreateAPIKey(t *testing.T) {
 			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*time.Time)) = time.Now().UTC()
-					*(dest[1].(*int64)) = 9
+					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
+					*mustBe[*int64](dest[1]) = 9
 					return nil
 				}}
 			},
@@ -199,27 +201,27 @@ func TestCreateAPIKey(t *testing.T) {
 	})
 }
 
-func TestAPIKeyRowCountGuards(t *testing.T) {
-	t.Run("revoke evicts touch cache on success", func(t *testing.T) {
+func TestAPIKeyRowCountGuards(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
+	t.Run("revoke evicts touch cache on success", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		ClearAPIKeyTouchCacheForTest(t)
-		recordAPIKeyTouch("key-1", time.Now().UnixNano())
+		require.True(t, apiKeyTouches.Claim("key-1", ""))
 
 		db := &mockDBTX{
 			execFn: func(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
-				require.Equal(t, []any{"key-1"}, args)
+				require.Equal(t, []any{"key-1", unitScopeProjectID}, args)
 				return pgconn.NewCommandTag("UPDATE 1"), nil
 			},
 		}
 
-		require.NoError(t, New(db).RevokeAPIKey(context.Background(), "key-1"))
-		_, ok := apiKeyTouchCache.Load("key-1")
+		require.NoError(t, New(db).RevokeAPIKey(context.Background(), scopedProject(unitScopeProjectID), "key-1"))
+		_, ok := apiKeyTouches.entries.Load("key-1")
 		require.False(t, ok)
-		require.Zero(t, apiKeyTouchSize.Load())
+		require.Zero(t, apiKeyTouches.size.Load())
 	})
 
-	t.Run("revoke preserves touch cache when row is missing", func(t *testing.T) {
+	t.Run("revoke preserves touch cache when row is missing", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		ClearAPIKeyTouchCacheForTest(t)
-		recordAPIKeyTouch("key-1", time.Now().UnixNano())
+		require.True(t, apiKeyTouches.Claim("key-1", ""))
 
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -227,14 +229,14 @@ func TestAPIKeyRowCountGuards(t *testing.T) {
 			},
 		}
 
-		err := New(db).RevokeAPIKey(context.Background(), "key-1")
+		err := New(db).RevokeAPIKey(context.Background(), scopedProject(unitScopeProjectID), "key-1")
 		require.ErrorContains(t, err, "api key not found or already revoked")
-		_, ok := apiKeyTouchCache.Load("key-1")
+		_, ok := apiKeyTouches.entries.Load("key-1")
 		require.True(t, ok)
-		require.EqualValues(t, 1, apiKeyTouchSize.Load())
+		require.EqualValues(t, 1, apiKeyTouches.size.Load())
 	})
 
-	t.Run("disable auto rotation reports missing rows", func(t *testing.T) {
+	t.Run("disable auto rotation reports missing rows", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 				return pgconn.NewCommandTag("UPDATE 0"), nil
@@ -244,7 +246,7 @@ func TestAPIKeyRowCountGuards(t *testing.T) {
 		require.ErrorIs(t, New(db).DisableAPIKeyAutoRotation(context.Background(), "key-1"), ErrAPIKeyNotFound)
 	})
 
-	t.Run("disable auto rotation wraps exec error", func(t *testing.T) {
+	t.Run("disable auto rotation wraps exec error", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 				return pgconn.CommandTag{}, errors.New("db failed")
@@ -256,7 +258,7 @@ func TestAPIKeyRowCountGuards(t *testing.T) {
 		require.ErrorContains(t, err, "db failed")
 	})
 
-	t.Run("mark rotated rejects unchanged rows", func(t *testing.T) {
+	t.Run("mark rotated rejects unchanged rows", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		db := &mockDBTX{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 				return pgconn.NewCommandTag("UPDATE 0"), nil
@@ -283,7 +285,7 @@ func TestGetAPIKeyNotFoundMapping(t *testing.T) {
 	_, err := q.GetAPIKeyByHash(context.Background(), "missing-hash")
 	require.ErrorIs(t, err, ErrAPIKeyNotFound)
 
-	_, err = q.GetAPIKeyByID(context.Background(), "missing-id")
+	_, err = q.GetAPIKeyByID(context.Background(), scopedProject(unitScopeProjectID), "missing-id")
 	require.ErrorIs(t, err, ErrAPIKeyNotFound)
 }
 
@@ -339,9 +341,9 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "id",
 				call: func(q *Queries) (*domain.APIKey, error) {
-					return q.GetAPIKeyByID(context.Background(), "key-1")
+					return q.GetAPIKeyByID(context.Background(), scopedProject(unitScopeProjectID), "key-1")
 				},
-				want: []any{"key-1"},
+				want: []any{"key-1", unitScopeProjectID},
 			},
 		}
 
@@ -378,7 +380,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 		require.ErrorIs(t, err, scanErr)
 		require.ErrorContains(t, err, "get api key by hash")
 
-		_, err = New(db).GetAPIKeyByID(context.Background(), "key-1")
+		_, err = New(db).GetAPIKeyByID(context.Background(), scopedProject(unitScopeProjectID), "key-1")
 		require.ErrorIs(t, err, scanErr)
 		require.ErrorContains(t, err, "get api key by id")
 	})
@@ -397,15 +399,15 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "project",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByProject(context.Background(), "project-1", 25, &cursor)
+					return q.ListAPIKeysByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), 25, &domain.PageCursor{CreatedAt: cursor})
 				},
 				wantSQL:  "WHERE project_id = $1",
-				wantArgs: []any{"project-1", cursor, 25},
+				wantArgs: []any{unitScopeProjectID, cursor, 25},
 			},
 			{
 				name: "org",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByOrg(context.Background(), "org-1", 25, &cursor)
+					return q.ListAPIKeysByOrg(context.Background(), "org-1", 25, &domain.PageCursor{CreatedAt: cursor})
 				},
 				wantSQL:  "WHERE org_id = $1",
 				wantArgs: []any{"org-1", cursor, 25},
@@ -447,7 +449,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "project query",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByProject(context.Background(), "project-1", 10, nil)
+					return q.ListAPIKeysByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 				},
 				queryErr:   errors.New("query failed"),
 				wantSubstr: "list api keys",
@@ -455,7 +457,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "project scan",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByProject(context.Background(), "project-1", 10, nil)
+					return q.ListAPIKeysByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 				},
 				rows:       &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("scan failed") }}},
 				wantSubstr: "list api keys scan",
@@ -463,7 +465,7 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 			{
 				name: "project rows",
 				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysByProject(context.Background(), "project-1", 10, nil)
+					return q.ListAPIKeysByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), 10, nil)
 				},
 				rows:       &mockRows{err: errors.New("rows failed")},
 				wantSubstr: "rows failed",
@@ -523,11 +525,11 @@ func TestAPIKeyLookupAndListQueries(t *testing.T) {
 func TestAPIKeyTouchAndRotationUnit(t *testing.T) {
 	t.Parallel()
 
-	t.Run("touch treats malformed cache entry as miss and wraps exec errors", func(t *testing.T) {
+	t.Run("touch treats malformed cache entry as miss and wraps exec errors", func(t *testing.T) { //nolint:paralleltest // It works the process-wide touch cache.
 		ClearAPIKeyTouchCacheForTest(t)
 		SetAPIKeyTouchCooldownForTest(t, time.Hour)
-		apiKeyTouchCache.Store("key-1", "not-an-int64")
-		apiKeyTouchSize.Store(1)
+		apiKeyTouches.entries.Store("key-1", "not-an-entry")
+		apiKeyTouches.size.Store(1)
 
 		execErr := errors.New("update failed")
 		db := &mockDBTX{
@@ -586,8 +588,8 @@ func TestAPIKeyTouchAndRotationUnit(t *testing.T) {
 			require.Contains(t, sql, "INSERT INTO api_keys")
 			insertArgs = append([]any(nil), args...)
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*time.Time)) = grace
-				*(dest[1].(*int64)) = 7
+				*mustBe[*time.Time](dest[0]) = grace
+				*mustBe[*int64](dest[1]) = 7
 				return nil
 			}}
 		}
@@ -622,8 +624,8 @@ func TestAPIKeyTouchAndRotationUnit(t *testing.T) {
 		tx := &apiKeyTx{}
 		tx.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*time.Time)) = grace
-				*(dest[1].(*int64)) = 7
+				*mustBe[*time.Time](dest[0]) = grace
+				*mustBe[*int64](dest[1]) = 7
 				return nil
 			}}
 		}
@@ -806,16 +808,16 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "FROM job_runs jr")
-				require.Contains(t, sql, "projects WHERE org_id = $1")
+				require.Contains(t, sql, "FROM runs r")
+				require.Contains(t, sql, "r.project_id = ANY($1::uuid[])")
 				require.Contains(t, sql, "created_at < $2")
 				require.Contains(t, sql, "LIMIT $3")
-				require.Equal(t, []any{"org-1", cursor, 25}, args)
+				require.Equal(t, []any{[]string{unitScopeProjectID}, cursor, 25}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{runScanFn(now, true)}}, nil
 			},
 		}
 
-		runs, err := New(db).ListRunsByOrg(context.Background(), "org-1", 25, &cursor)
+		runs, err := New(db).ListRunsByOrg(context.Background(), unitOrgScope(), 25, &domain.PageCursor{CreatedAt: cursor})
 
 		require.NoError(t, err)
 		require.Len(t, runs, 1)
@@ -828,15 +830,15 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "FROM jobs")
-				require.Contains(t, sql, "projects WHERE org_id = $1")
+				require.Contains(t, sql, "project_id = ANY($1::uuid[])")
 				require.Contains(t, sql, "created_at < $2")
 				require.Contains(t, sql, "LIMIT $3")
-				require.Equal(t, []any{"org-1", cursor, 25}, args)
+				require.Equal(t, []any{[]string{unitScopeProjectID}, cursor, 25}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{jobScanFn(now, true)}}, nil
 			},
 		}
 
-		jobs, err := New(db).ListJobsByOrg(context.Background(), "org-1", 25, &cursor)
+		jobs, err := New(db).ListJobsByOrg(context.Background(), unitOrgScope(), 25, &domain.PageCursor{CreatedAt: cursor})
 
 		require.NoError(t, err)
 		require.Len(t, jobs, 1)
@@ -886,7 +888,7 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 				var err error
 				if tt.runList {
 					var runs []domain.JobRun
-					runs, err = New(db).ListRunsByOrg(context.Background(), "org-1", 10, nil)
+					runs, err = New(db).ListRunsByOrg(context.Background(), unitOrgScope(), 10, nil)
 					if tt.queryErr != nil {
 						require.Nil(t, runs)
 					} else {
@@ -894,7 +896,7 @@ func TestOrgScopedRunAndJobListsUnit(t *testing.T) {
 					}
 				} else {
 					var jobs []domain.Job
-					jobs, err = New(db).ListJobsByOrg(context.Background(), "org-1", 10, nil)
+					jobs, err = New(db).ListJobsByOrg(context.Background(), unitOrgScope(), 10, nil)
 					if tt.queryErr != nil {
 						require.Nil(t, jobs)
 					} else {
@@ -922,27 +924,27 @@ func TestScanAPIKey(t *testing.T) {
 		rotationWebhookURL := "https://example.com/rotate"
 		rotationIntervalDays := 30
 		key, err := scanAPIKey(apiKeyScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "key-1"
-			*(dest[1].(*string)) = "project-1"
-			*(dest[2].(**string)) = &orgID
-			*(dest[3].(*string)) = "Deploy"
-			*(dest[4].(*string)) = "hash"
-			*(dest[5].(*string)) = "strait_abcde"
-			*(dest[6].(*[]string)) = []string{"runs:read"}
-			*(dest[7].(**time.Time)) = &now
-			*(dest[8].(**time.Time)) = &now
-			*(dest[9].(*time.Time)) = now
-			*(dest[10].(**time.Time)) = &now
-			*(dest[11].(**string)) = &replacedBy
-			*(dest[12].(**time.Time)) = &now
-			*(dest[13].(**int)) = &rateLimitRequests
-			*(dest[14].(**int)) = &rateLimitWindowSecs
-			*(dest[15].(**string)) = &environmentID
-			*(dest[16].(**int)) = &rotationIntervalDays
-			*(dest[17].(**time.Time)) = &now
-			*(dest[18].(**string)) = &rotationWebhookURL
-			*(dest[19].(*[]byte)) = []byte("ciphertext")
-			*(dest[20].(*int64)) = 42
+			*mustBe[*string](dest[0]) = "key-1"
+			*mustBe[*string](dest[1]) = "project-1"
+			*mustBe[**string](dest[2]) = &orgID
+			*mustBe[*string](dest[3]) = "Deploy"
+			*mustBe[*string](dest[4]) = "hash"
+			*mustBe[*string](dest[5]) = "strait_abcde"
+			*mustBe[*[]string](dest[6]) = []string{"runs:read"}
+			*mustBe[**time.Time](dest[7]) = &now
+			*mustBe[**time.Time](dest[8]) = &now
+			*mustBe[*time.Time](dest[9]) = now
+			*mustBe[**time.Time](dest[10]) = &now
+			*mustBe[**string](dest[11]) = &replacedBy
+			*mustBe[**time.Time](dest[12]) = &now
+			*mustBe[**int](dest[13]) = &rateLimitRequests
+			*mustBe[**int](dest[14]) = &rateLimitWindowSecs
+			*mustBe[**string](dest[15]) = &environmentID
+			*mustBe[**int](dest[16]) = &rotationIntervalDays
+			*mustBe[**time.Time](dest[17]) = &now
+			*mustBe[**string](dest[18]) = &rotationWebhookURL
+			*mustBe[*[]byte](dest[19]) = []byte("ciphertext")
+			*mustBe[*int64](dest[20]) = 42
 			return nil
 		}))
 
@@ -963,14 +965,14 @@ func TestScanAPIKey(t *testing.T) {
 
 		now := time.Now().UTC()
 		key, err := scanAPIKey(apiKeyScanFunc(func(dest ...any) error {
-			*(dest[0].(*string)) = "key-1"
-			*(dest[1].(*string)) = "project-1"
-			*(dest[3].(*string)) = "Deploy"
-			*(dest[4].(*string)) = "hash"
-			*(dest[5].(*string)) = "strait_abcde"
-			*(dest[6].(*[]string)) = []string{"runs:read"}
-			*(dest[9].(*time.Time)) = now
-			*(dest[20].(*int64)) = 42
+			*mustBe[*string](dest[0]) = "key-1"
+			*mustBe[*string](dest[1]) = "project-1"
+			*mustBe[*string](dest[3]) = "Deploy"
+			*mustBe[*string](dest[4]) = "hash"
+			*mustBe[*string](dest[5]) = "strait_abcde"
+			*mustBe[*[]string](dest[6]) = []string{"runs:read"}
+			*mustBe[*time.Time](dest[9]) = now
+			*mustBe[*int64](dest[20]) = 42
 			return nil
 		}))
 

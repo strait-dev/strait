@@ -12,7 +12,7 @@ import (
 
 const partitionReclaimerAdvisoryLockID int64 = 0x5374507274526563 // "StPrtRec"
 
-var partitionMonthRe = regexp.MustCompile(`^(?:job_runs|enqueue_outbox_history)_p(\d{4})_(\d{2})$`)
+var partitionMonthRe = regexp.MustCompile(`^enqueue_outbox_history_p(\d{4})_(\d{2})$`)
 
 type PartitionReclaimer struct {
 	store          PartitionReclaimerStore
@@ -26,10 +26,10 @@ type PartitionReclaimer struct {
 }
 
 type PartitionReclaimerStore interface {
-	ListJobRunsPartitions(ctx context.Context) ([]string, error)
 	ListOutboxHistoryPartitions(ctx context.Context) ([]string, error)
 	PartitionEstimatedRowCount(ctx context.Context, partition string) (int64, error)
 	DropPartitionIfEmptyWithTimeout(ctx context.Context, partition string, timeout time.Duration) (bool, error)
+	DatabaseTime(ctx context.Context) (time.Time, error)
 }
 
 type PartitionReclaimerConfig struct {
@@ -37,6 +37,11 @@ type PartitionReclaimerConfig struct {
 	SafetyMonths int
 	Logger       *slog.Logger
 }
+
+const (
+	defaultPartitionReclaimInterval = 24 * time.Hour
+	partitionDropLockTimeout        = 5 * time.Second
+)
 
 func NewPartitionReclaimer(s PartitionReclaimerStore, cfg PartitionReclaimerConfig) *PartitionReclaimer {
 	p := &PartitionReclaimer{
@@ -46,7 +51,7 @@ func NewPartitionReclaimer(s PartitionReclaimerStore, cfg PartitionReclaimerConf
 		logger:       cfg.Logger,
 	}
 	if p.interval <= 0 {
-		p.interval = 24 * time.Hour
+		p.interval = defaultPartitionReclaimInterval
 	}
 	if p.safetyMonths < 1 {
 		p.safetyMonths = 2
@@ -66,22 +71,9 @@ func (p *PartitionReclaimer) Iterations() int64 { return p.iterations.Load() }
 func (p *PartitionReclaimer) Dropped() int64    { return p.dropped.Load() }
 func (p *PartitionReclaimer) Errors() int64     { return p.errors.Load() }
 
-func (p *PartitionReclaimer) Run(ctx context.Context) {
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-	runSchedulerCycleCheckIn(ctx, p.interval, func() {
-		_ = p.runOnce(ctx)
-	})
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, p.interval, func() {
-				_ = p.runOnce(ctx)
-			})
-		}
-	}
+// Job drops the partitions that hold nothing any more.
+func (p *PartitionReclaimer) Job() Job {
+	return Job{Name: "partition_reclaimer", Long: true, Interval: p.interval, AtStart: true, Pass: p.runOnce, Logger: p.logger}
 }
 
 func (p *PartitionReclaimer) RunOnceForTest(ctx context.Context) error {
@@ -108,27 +100,26 @@ func (p *PartitionReclaimer) runOnce(ctx context.Context) error {
 }
 
 func (p *PartitionReclaimer) runLocked(ctx context.Context) error {
-	jobPartitions, err := p.store.ListJobRunsPartitions(ctx)
-	if err != nil {
-		p.logger.Warn("partition reclaimer: list job_runs partitions failed", "error", err)
-		p.errors.Add(1)
-		return err
-	}
-	p.reclaimPartitions(ctx, jobPartitions)
-
 	outboxPartitions, err := p.store.ListOutboxHistoryPartitions(ctx)
 	if err != nil {
 		p.logger.Warn("partition reclaimer: list outbox history partitions failed", "error", err)
 		p.errors.Add(1)
 		return err
 	}
-	p.reclaimPartitions(ctx, outboxPartitions)
+	// Which month is old enough is decided on the database clock.
+	now, err := p.store.DatabaseTime(ctx)
+	if err != nil {
+		p.logger.Warn("partition reclaimer: read database time failed", "error", err)
+		p.errors.Add(1)
+		return err
+	}
+	p.reclaimPartitions(ctx, outboxPartitions, now)
 
 	return nil
 }
 
-func (p *PartitionReclaimer) reclaimPartitions(ctx context.Context, partitions []string) {
-	cutoff := time.Now().UTC().AddDate(0, -p.safetyMonths, 0)
+func (p *PartitionReclaimer) reclaimPartitions(ctx context.Context, partitions []string, now time.Time) {
+	cutoff := now.UTC().AddDate(0, -p.safetyMonths, 0)
 	cutoffMonth := time.Date(cutoff.Year(), cutoff.Month(), 1, 0, 0, 0, 0, time.UTC)
 
 	for _, name := range partitions {
@@ -150,7 +141,7 @@ func (p *PartitionReclaimer) reclaimPartitions(ctx context.Context, partitions [
 			continue
 		}
 
-		dropped, err := p.store.DropPartitionIfEmptyWithTimeout(ctx, name, 5*time.Second)
+		dropped, err := p.store.DropPartitionIfEmptyWithTimeout(ctx, name, partitionDropLockTimeout)
 		if err != nil {
 			p.logger.Warn("partition reclaimer: drop failed", "partition", name, "error", err)
 			p.errors.Add(1)

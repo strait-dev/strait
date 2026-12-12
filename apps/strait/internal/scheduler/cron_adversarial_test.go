@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/robfig/cron/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // FuzzCronExpressionReDoS fuzzes cron expression parsing for ReDoS or panics.
@@ -26,15 +26,15 @@ func FuzzCronExpressionReDoS(f *testing.F) {
 	f.Add(strings.Repeat("*", 1000))
 	f.Add("0/0/0/0/0 * * * *")
 
-	f.Fuzz(func(t *testing.T, expr string) {
+	f.Fuzz(func(_ *testing.T, expr string) {
 		parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 		// Must not panic regardless of input.
-		_, _ = parser.Parse(expr)
+		_, _ = domain.ParseCron(parser, expr)
 	})
 }
 
-// TestCron_ExtremelyLong verifies that a 10KB cron string is rejected without panic.
-func TestCron_ExtremelyLong(t *testing.T) {
+// TestCron_ExtremelyLong_TRIG002 verifies that a 10KB cron string is rejected without panic.
+func TestCron_ExtremelyLong_TRIG002(t *testing.T) {
 	t.Parallel()
 
 	long := strings.Repeat("* ", 5000)
@@ -280,5 +280,25 @@ func TestDebouncePoller_SubMillisecond(t *testing.T) {
 	// Verify Run does not panic with a sub-millisecond interval by running briefly.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 	defer cancel()
-	p.Run(ctx)
+	p.Job().Run(ctx)
+}
+
+// TRIG-024: a malformed cron expression parks its schedule and never panics.
+func TestCronScheduler_MalformedCronExpressionIsParked(t *testing.T) {
+	t.Parallel()
+
+	st := &mockCronStore{
+		listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {
+			return []domain.Job{
+				{ID: "j-bad-cron", ProjectID: "proj-1", Cron: "not a valid cron * * *"},
+			}, nil
+		},
+	}
+	cs := NewCronScheduler(st, &mockQueue{}, nil)
+
+	fireDue(t, cs)
+
+	row, ok := st.schedule("j-bad-cron")
+	require.True(t, ok)
+	require.Equal(t, cronNever, row.next)
 }

@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // placeholderRE matches every pgx parameter placeholder ($1, $2, …) so
@@ -35,7 +35,7 @@ func stripPlaceholders(sql string) string {
 //
 // These are unit fuzz tests (package store, not store_test, no integration
 // build tag) that run in the fast test path. They don't need a real
-// Postgres — they exercise SQL builders via a mock DBTX and verify that
+// Postgres: they exercise SQL builders via a mock DBTX and verify that
 // user-controlled strings never reach the SQL as literals (always
 // parameterized) and never cause the code to panic.
 //
@@ -106,13 +106,11 @@ func (b *fuzzCaptureTxBeginner) Begin(context.Context) (pgx.Tx, error) {
 
 type fuzzCaptureTx struct {
 	pgx.Tx
+
 	capture *fuzzCaptureDB
 }
 
 func (t *fuzzCaptureTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if strings.Contains(sql, "pg_advisory_xact_lock") {
-		return pgconn.CommandTag{}, nil
-	}
 	return t.capture.Exec(ctx, sql, args...)
 }
 
@@ -177,20 +175,18 @@ func FuzzListRunsByProject_MetadataFilter_NoInjection(f *testing.F) {
 			cap1 := newFuzzCaptureDB()
 			q := New(cap1)
 			mk := key
-			_, err := q.ListRunsByProject(context.Background(), "proj-fuzz", nil, &mk, nil, nil, nil, nil, nil, nil, 10, nil)
+			_, err := q.ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), RunListFilter{MetadataKey: &mk, Limit: 10})
 			require.Error(t,
 				err)
 			require.ErrorIs(t,
 				err, cap1.
 					sentinel)
 			require.False(t,
-				!strings.Contains(cap1.sql, "COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb)") ||
+				!strings.Contains(cap1.sql, "r.metadata ") ||
 					!strings.Contains(cap1.sql,
 						"? $"))
 
-			// The SQL must query the merged ledger + append-only metadata
-			// overlay. The key must NOT appear as a literal in the query
-			// string.
+			// The key must NOT appear as a literal in the query string.
 
 			// Strip all placeholders ($1, $2, …) then assert the key
 			// does not appear as a literal. Short keys are still
@@ -214,11 +210,11 @@ func FuzzListRunsByProject_MetadataFilter_NoInjection(f *testing.F) {
 			q := New(cap2)
 			mk := key
 			mv := value
-			_, err := q.ListRunsByProject(context.Background(), "proj-fuzz", nil, &mk, &mv, nil, nil, nil, nil, nil, 10, nil)
+			_, err := q.ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), RunListFilter{MetadataKey: &mk, MetadataValue: &mv, Limit: 10})
 			require.Error(t,
 				err)
 			require.False(t,
-				!strings.Contains(cap2.sql, "COALESCE(jr.metadata, '{}'::jsonb) || COALESCE(metadata_delta.metadata, '{}'::jsonb)") ||
+				!strings.Contains(cap2.sql, "r.metadata ") ||
 					!strings.Contains(cap2.sql,
 						"->> $"))
 
@@ -263,13 +259,13 @@ func FuzzTryAcquireIdempotencyKey_KeyPassthrough(f *testing.F) {
 	f.Fuzz(func(t *testing.T, key string) {
 		capture := newFuzzCaptureDB()
 		q := New(&fuzzCaptureTxBeginner{capture: capture})
-		_, _, _, _, _ = q.TryAcquireIdempotencyKey(context.Background(), "proj-fuzz", key, time.Hour)
+		_, _, _, _, _ = q.TryAcquireIdempotencyKey(context.Background(), scopedProject(unitScopeProjectID), key, "", time.Hour)
 		require.True(t,
 			argsContain(capture.
 				args, key))
 
-		// The first call the store makes is INSERT ... ON CONFLICT DO
-		// NOTHING. The key must be in args exactly as provided.
+		// The first call the store makes locks the key and inserts its row.
+		// The key must be in args exactly as provided.
 
 		// Assert the key is not concatenated into the SQL. Strip
 		// placeholders first so short keys that coincide with
@@ -423,9 +419,9 @@ func FuzzDomainIsValid_StatusAndModes_NoPanic(f *testing.F) {
 		}()
 
 		// RunStatus.
-		rs := domain.RunStatus(s)
-		_ = rs.IsValid()
-		_ = rs.IsTerminal()
+		rs := domain.RunStateName(s)
+		_ = rs.Valid()
+		_ = rs.IsFinal()
 
 		// StepRunStatus: only IsTerminal is defined; no IsValid.
 		srs := domain.StepRunStatus(s)
@@ -447,5 +443,7 @@ func FuzzDomainIsValid_StatusAndModes_NoPanic(f *testing.F) {
 
 // Compile-time check that sha256 and fmt are referenced to match the
 // rest of the store test harness idioms. Unused otherwise.
-var _ = sha256.New
-var _ = fmt.Sprintf
+var (
+	_ = sha256.New
+	_ = fmt.Sprintf
+)

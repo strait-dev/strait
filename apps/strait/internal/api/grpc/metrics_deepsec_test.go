@@ -12,7 +12,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-func TestDeepSecWorkerQueueMetricKindDoesNotExposeQueueNames(t *testing.T) {
+func TestDeepSecWorkerQueueMetricKindDoesNotExposeQueueNames_WRK160(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]string{
@@ -26,6 +26,7 @@ func TestDeepSecWorkerQueueMetricKindDoesNotExposeQueueNames(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // swaps the global meter provider.
 func TestWorkerPlaneMetricsRecordBoundedLabels(t *testing.T) {
 	reader := setupWorkerPlaneMetricsReader(t)
 

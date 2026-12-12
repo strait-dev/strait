@@ -3,10 +3,10 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"slices"
@@ -15,42 +15,48 @@ import (
 	"sync"
 	"time"
 
-	"strait/internal/billing"
-	"strait/internal/domain"
-	"strait/internal/ratelimit"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"go.opentelemetry.io/otel/attribute"
-	otelmetric "go.opentelemetry.io/otel/metric"
 	oteltrace "go.opentelemetry.io/otel/trace"
+
+	"strait/internal/access"
+	"strait/internal/crypto"
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/ratelimit"
+	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
-const ctxProjectIDKey contextKey = "project_id"
-const ctxOrgIDKey contextKey = "org_id"
-const ctxEnvironmentIDKey contextKey = "environment_id"
-const ctxScopesKey contextKey = "scopes"
-const ctxAPIKeyIDKey contextKey = "api_key_id"
-const ctxActorIDKey contextKey = "actor_id"
-const ctxActorTypeKey contextKey = "actor_type" // "user" or "api_key"
-const ctxAuthKeyObjKey contextKey = "api_key_obj"
-const ctxOIDCScopeClaimPresentKey contextKey = "oidc_scope_claim_present"
-const ctxTxCompletionHooksKey contextKey = "tx_completion_hooks"
+const (
+	ctxProjectIDKey             contextKey = "project_id"
+	ctxOrgIDKey                 contextKey = "org_id"
+	ctxEnvironmentIDKey         contextKey = "environment_id"
+	ctxScopesKey                contextKey = "scopes"
+	ctxAPIKeyIDKey              contextKey = "api_key_id"
+	ctxActorIDKey               contextKey = "actor_id"
+	ctxActorTypeKey             contextKey = "actor_type" // "user" or "api_key"
+	ctxAuthKeyObjKey            contextKey = "api_key_obj"
+	ctxOIDCScopeClaimPresentKey contextKey = "oidc_scope_claim_present"
+	ctxTxCompletionHooksKey     contextKey = "tx_completion_hooks"
+)
 
 // ctxInternalCallerKey is set to true by internalSecretAuth after the
 // X-Internal-Secret header passes constant-time comparison. It is the
 // authoritative signal that a request was authenticated via the internal
-// secret — unlike nil scopes, which is also true for unauthenticated
+// secret, unlike nil scopes, which is also true for unauthenticated
 // requests that never reached any auth middleware.
 const ctxInternalCallerKey contextKey = "internal_caller"
 
 // Forensic metadata propagated through request context into audit events.
-const ctxRemoteIPKey contextKey = "remote_ip"
-const ctxUserAgentKey contextKey = "user_agent"
-const ctxRequestIDKey contextKey = "request_id"
-const ctxTraceIDKey contextKey = "trace_id"
+const (
+	ctxRemoteIPKey  contextKey = "remote_ip"
+	ctxUserAgentKey contextKey = "user_agent"
+	ctxRequestIDKey contextKey = "request_id"
+	ctxTraceIDKey   contextKey = "trace_id"
+)
 
 // attrRequestID is the OTel span attribute key for the per-request ID. We
 // use a vendor-namespaced key rather than `http.request_id` to avoid
@@ -62,8 +68,10 @@ const attrRequestID = "strait.request_id"
 // auditUserAgentMaxBytes caps the user agent string stored on each audit
 // event. Real-world UAs are typically <200 chars; anything longer is
 // almost certainly probing or pathological.
-const auditUserAgentMaxBytes = 2048
-const successRequestLogSampleModulo = 100
+const (
+	auditUserAgentMaxBytes        = 2048
+	successRequestLogSampleModulo = 100
+)
 
 // apiVersion is the current API version returned in response headers.
 const apiVersion = "v1"
@@ -86,10 +94,10 @@ func acceptsJSONResponse(accept string) bool {
 	if acceptsDefaultAPIResponseMediaType(accept) {
 		return true
 	}
-	if accept == "application/json" {
+	if accept == mediaTypeJSON {
 		return true
 	}
-	for len(accept) > 0 {
+	for accept != "" {
 		part := accept
 		if comma := strings.IndexByte(accept, ','); comma >= 0 {
 			part = accept[:comma]
@@ -101,7 +109,7 @@ func acceptsJSONResponse(accept string) bool {
 			part = part[:semi]
 		}
 		switch strings.TrimSpace(part) {
-		case "application/json", "application/*", "application/x-ndjson", "text/csv", "*/*":
+		case mediaTypeJSON, "application/*", "application/x-ndjson", "text/csv", "*/*":
 			return true
 		}
 	}
@@ -116,25 +124,26 @@ func acceptsDefaultAPIResponseMediaType(accept string) bool {
 // request (POST/PUT/PATCH) has a body but the Content-Type is not application/json.
 func requireJSONContentType(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
-			ct := r.Header.Get("Content-Type")
-			if r.ContentLength > 0 || ct != "" {
-				if ct == "" {
-					respondError(w, r, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
-					return
-				}
-				if ct != "application/json" {
-					mt, _, _ := strings.Cut(ct, ";")
-					mt = strings.TrimSpace(mt)
-					if mt != "application/json" {
-						respondError(w, r, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
-						return
-					}
-				}
-			}
+		if lacksJSONContentType(r) {
+			respondError(w, r, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// lacksJSONContentType reports whether a mutation names another content type, or
+// sends a body and names none.
+func lacksJSONContentType(r *http.Request) bool {
+	if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch {
+		return false
+	}
+	ct := r.Header.Get("Content-Type")
+	if ct == "" {
+		return r.ContentLength > 0
+	}
+	mt, _, _ := strings.Cut(ct, ";")
+	return strings.TrimSpace(mt) != mediaTypeJSON
 }
 
 // realIP extracts the client IP for rate-limit / lockout accounting.
@@ -159,7 +168,7 @@ func realIP(r *http.Request, trustedProxies []net.IPNet) string {
 		// The connecting peer is not a trusted proxy; ignore its XFF.
 		return remote
 	}
-	for len(xff) > 0 {
+	for xff != "" {
 		idx := strings.LastIndexByte(xff, ',')
 		raw := xff
 		if idx >= 0 {
@@ -219,6 +228,8 @@ func ipInNets(ip string, nets []net.IPNet) bool {
 	return false
 }
 
+const ipv6AddressBits = 8 * net.IPv6len
+
 // parseTrustedProxies converts a list of CIDR strings or bare IPs from
 // configuration into net.IPNet ranges. Invalid entries are dropped; a
 // warning is the caller's responsibility.
@@ -236,7 +247,7 @@ func parseTrustedProxies(entries []string) []net.IPNet {
 		if ip := net.ParseIP(raw); ip != nil {
 			mask := net.CIDRMask(32, 32)
 			if ip.To4() == nil {
-				mask = net.CIDRMask(128, 128)
+				mask = net.CIDRMask(ipv6AddressBits, ipv6AddressBits)
 			}
 			out = append(out, net.IPNet{IP: ip, Mask: mask})
 		}
@@ -262,23 +273,34 @@ func (s *Server) sseTokenAuth(next http.Handler) http.Handler {
 
 		// Try short-lived SSE JWT first (preferred path).
 		if claims := s.parseSSEToken(token); claims != nil {
-			recordAuthDecision(r.Context(), "jwt", "success")
+			recordAuthDecision(r.Context(), fieldJWT, fieldSuccess)
 			if claims.IssuedAt != nil {
-				recordAuthTokenAge(r.Context(), "jwt", claims.IssuedAt.Time)
+				recordAuthTokenAge(r.Context(), fieldJWT, claims.IssuedAt.Time)
 			}
-			ctx := context.WithValue(r.Context(), ctxProjectIDKey, claims.ProjectID)
-			if claims.EnvironmentID != "" {
-				ctx = context.WithValue(ctx, ctxEnvironmentIDKey, claims.EnvironmentID)
-			}
-			ctx = context.WithValue(ctx, ctxScopesKey, claims.Scopes)
-			ctx = context.WithValue(ctx, ctxActorTypeKey, "sse_token")
-			ctx = context.WithValue(ctx, ctxActorIDKey, "sse:"+claims.ProjectID)
-			s.serveWithSentryScope(next, w, r.WithContext(ctx))
+			ctx := withActor(r.Context(), access.Actor{
+				Kind:          access.KindSSEToken,
+				ID:            "sse:" + claims.ProjectID,
+				ProjectID:     claims.ProjectID,
+				EnvironmentID: claims.EnvironmentID,
+				Scopes:        claims.Scopes,
+			})
+			s.serveAuthenticated(next, w, r.WithContext(ctx))
 			return
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// bindEnvironment limits the request to one environment: handlers read it to
+// reject another environment's resources, and the store pins the rows the
+// request creates to it. An empty id keeps the request project-wide.
+func bindEnvironment(ctx context.Context, environmentID string) context.Context {
+	if environmentID == "" {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, environmentID)
+	return store.ContextWithCallerEnvironment(ctx, environmentID)
 }
 
 func projectIDFromContext(ctx context.Context) string {
@@ -319,7 +341,7 @@ func traceIDFromContext(ctx context.Context) string {
 // attachAuditContext middleware stamps the request context with the
 // forensic metadata (remote IP, user agent, request ID, trace ID) that
 // audit events will later record. Installed early in the middleware
-// chain so every downstream handler — even those that bypass auth —
+// chain so every downstream handler, even those that bypass auth,
 // sees the same set of values.
 func (s *Server) attachAuditContext(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -344,7 +366,7 @@ func (s *Server) attachAuditContext(next http.Handler) http.Handler {
 		// it via the span context to avoid a hard dependency on
 		// otelchi's internal context keys.
 		//
-		// The span is empty when tracing is disabled — in that case
+		// The span is empty when tracing is disabled; in that case
 		// TraceID() returns an all-zero value and we leave the audit
 		// field blank.
 		if traceID := traceIDFromRequest(r); traceID != "" {
@@ -430,50 +452,8 @@ func requireProjectWideScope(ctx context.Context, resource string) error {
 	return huma.Error403Forbidden(resource + " requires a project-wide key")
 }
 
-// requireRunAccess fetches the run by ID and enforces tenant isolation.
-// Returns an appropriate huma error if the caller does not own the run.
-// Internal callers (scheduler, worker) that operate without a project
-// context skip the check.
-func (s *Server) getRunForAccess(ctx context.Context, runID string) (*domain.JobRun, error) {
-	if projectIDFromContext(ctx) == "" {
-		run, err := s.getRunWithStatusReadModel(ctx, runID)
-		if err != nil {
-			if errors.Is(err, store.ErrRunNotFound) {
-				return nil, huma.Error404NotFound("run not found")
-			}
-			return nil, huma.Error500InternalServerError("failed to get run")
-		}
-		return run, nil
-	}
-	run, err := s.getRunWithStatusReadModel(ctx, runID)
-	if err != nil {
-		if errors.Is(err, store.ErrRunNotFound) {
-			return nil, huma.Error404NotFound("run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get run")
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("run not found")
-	}
-	if env := environmentIDFromContext(ctx); env != "" {
-		// Environment scoping: an env-bound key must not reach a run
-		// whose owning job lives in a different environment, even when
-		// the project matches. The debug bundle in particular embeds
-		// raw events/payloads/outputs, so this gate prevents staging
-		// keys from pulling production telemetry.
-		job, jobErr := s.store.GetJob(ctx, run.JobID)
-		if jobErr != nil || job == nil {
-			return nil, huma.Error404NotFound("run not found")
-		}
-		if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-			return nil, huma.Error404NotFound("run not found")
-		}
-	}
-	return run, nil
-}
-
 func (s *Server) requireRunAccess(ctx context.Context, runID string) error {
-	_, accessErr := s.getRunForAccess(ctx, runID)
+	_, accessErr := s.ownedRun(ctx, runID)
 	return accessErr
 }
 
@@ -484,112 +464,84 @@ func orgIDFromContext(ctx context.Context) string {
 	return ""
 }
 
+//nolint:gocognit,maintidx // Authentication stays whole.
 func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
-
-		// Check if this IP is locked out from too many failed attempts.
-		if blocked, retryAfter := s.authLimiter.IsBlockedScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey); blocked {
-			recordAuthDecision(r.Context(), "api_key", "throttled")
-			recordAuthRateLimitThrottled(r.Context(), "api_key")
-			w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
-			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(retryAfter))
-			return
+		authenticator := access.KeyAuthenticator{
+			Lookup:  s.lookupAPIKeyForAuth,
+			Lockout: s.authLimiter,
+			Now:     s.authNow,
 		}
-
-		authHeader := r.Header.Get("Authorization")
-		if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer strait_") {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "invalid or missing api key")
-			return
+		// The lockout, the key and the quota of the project the key is expected to
+		// belong to are read in one round trip. The quota is kept only if the key
+		// turns out to belong to that project.
+		pre := s.prefetchAuth(r, clientIP)
+		if pre != nil {
+			authenticator.Lookup = pre.lookup(s)
+			authenticator.Checked = &pre.check
 		}
-
-		rawKey := strings.TrimPrefix(authHeader, "Bearer ")
-		keyHash := hashAPIKey(rawKey)
-
-		apiKey, err := s.lookupAPIKeyForAuth(r.Context(), keyHash)
+		actor, apiKey, err := authenticator.Authenticate(r.Context(), clientIP, r.Header.Get("Authorization"))
 		if err != nil {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "invalid api key")
+			if pre != nil {
+				pre.refused(r.Context(), s, err)
+			}
+			if errors.Is(err, access.ErrLockedOut) {
+				recordAuthDecision(r.Context(), fieldAPIKey, "throttled")
+				recordAuthRateLimitThrottled(r.Context(), fieldAPIKey)
+			} else {
+				recordAuthDecision(r.Context(), fieldAPIKey, fieldFailure)
+			}
+			respondAccessError(w, r, err)
 			return
 		}
-		if apiKey == nil {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "invalid api key")
-			return
-		}
+		recordAuthDecision(r.Context(), fieldAPIKey, fieldSuccess)
+		recordAuthTokenAge(r.Context(), fieldAPIKey, apiKey.CreatedAt)
 
-		if apiKey.RevokedAt != nil {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "api key has been revoked")
-			return
-		}
-
-		now := time.Now()
-		if apiKey.ExpiresAt != nil && apiKey.ExpiresAt.Before(now) {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "api key has expired")
-			return
-		}
-		if apiKey.GraceExpiresAt != nil && apiKey.GraceExpiresAt.Before(now) {
-			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-			recordAuthDecision(r.Context(), "api_key", "failure")
-			respondError(w, r, http.StatusUnauthorized, "api key rotation grace period has ended")
-			return
-		}
-
-		// Successful auth — clear the brute-force counter for this IP so
-		// a legitimate user who fat-fingered their key a few times before
-		// finding the right one isn't held up by the lockout window.
-		s.authLimiter.ResetScoped(r.Context(), clientIP, ratelimit.AuthScopeAPIKey)
-		recordAuthDecision(r.Context(), "api_key", "success")
-		recordAuthTokenAge(r.Context(), "api_key", apiKey.CreatedAt)
-
-		touchCtx := context.WithoutCancel(r.Context())
-		s.bgPool.Submit(func() {
+		touchCtx := store.PlatformContext(context.WithoutCancel(r.Context()), store.PlatformCredential)
+		s.runInBackground("api key last use", func() {
 			ctx, cancel := context.WithTimeout(touchCtx, 2*time.Second)
 			defer cancel()
-			if err := s.store.TouchAPIKeyLastUsed(ctx, apiKey.ID); err != nil {
-				slog.Error("failed to touch api key last used", "key_id", apiKey.ID, "error", err)
+			if err := s.apiKeyStore().TouchAPIKeyLastUsed(ctx, apiKey.ID); err != nil {
+				slog.Error("failed to touch api key last used", "key_id", apiKey.ID, fieldError, err)
 			}
 		})
-
-		ctx := context.WithValue(r.Context(), ctxProjectIDKey, apiKey.ProjectID)
-		ctx = context.WithValue(ctx, ctxScopesKey, apiKey.Scopes)
-		ctx = context.WithValue(ctx, ctxAPIKeyIDKey, apiKey.ID)
-		ctx = context.WithValue(ctx, ctxAuthKeyObjKey, apiKey)
-
-		// Org-scoped keys get org context set so cross-project queries work.
-		if apiKey.OrgID != "" {
-			ctx = context.WithValue(ctx, ctxOrgIDKey, apiKey.OrgID)
-		}
-
-		// Environment-scoped keys carry their bound environment so resource
-		// handlers can reject requests targeting a different environment
-		// (see requireEnvironmentMatch). A key with no EnvironmentID has
-		// project-wide reach and is unaffected.
-		if apiKey.EnvironmentID != "" {
-			ctx = context.WithValue(ctx, ctxEnvironmentIDKey, apiKey.EnvironmentID)
-		}
 
 		// Actor identity: API key requests are always attributed to the key itself.
 		// User-level actor context is only set via internal secret auth (see below)
 		// to prevent API key holders from impersonating users via X-Actor-Id headers.
-		ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:"+apiKey.ID)
-		ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
+		//
+		// An org-scoped key carries its org so cross-project queries work. An
+		// environment-scoped key carries its bound environment so resource handlers
+		// can reject requests targeting a different environment (see
+		// requireEnvironmentMatch); a key with none has project-wide reach.
+		ctx := withActor(r.Context(), actor)
+		if pre != nil {
+			ctx = pre.settle(ctx, s, apiKey)
+		}
+		ctx = context.WithValue(ctx, ctxAPIKeyIDKey, apiKey.ID)
+		ctx = context.WithValue(ctx, ctxAuthKeyObjKey, apiKey)
 
-		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+		// Tenant ids go on the span, never on metric labels (see telemetry.SetSpanTenant).
+		telemetry.SetSpanTenant(ctx, apiKey.ProjectID, apiKey.EnvironmentID)
+
+		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
 }
 
+// authNow is the clock the API key lifetime checks read; tests set authClock to
+// pin the instant a key expires or its grace window ends.
+func (s *Server) authNow() time.Time {
+	if s.authClock != nil {
+		return s.authClock()
+	}
+	return time.Now()
+}
+
 func (s *Server) lookupAPIKeyForAuth(ctx context.Context, keyHash string) (*domain.APIKey, error) {
+	// The key names the project, so it is found before there is one.
 	loader := func(loadCtx context.Context, hash string) (*domain.APIKey, error) {
-		return s.store.GetAPIKeyByHash(loadCtx, hash)
+		return s.apiKeyStore().GetAPIKeyByHash(store.PlatformContext(loadCtx, store.PlatformCredential), hash)
 	}
 	if s.apiKeyCache == nil {
 		return loader(ctx, keyHash)
@@ -612,6 +564,12 @@ func (s *Server) apiKeyOrSecretAuth(next http.Handler) http.Handler {
 			return
 		}
 		hasBearerToken := strings.HasPrefix(authHeader, "Bearer ")
+		// A token naming the session audience goes to the session verifier and
+		// nowhere else, so a refused session never gets a second reading.
+		if hasBearerToken && s.sessions != nil && s.sessions.Claims(strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))) {
+			s.sessionAuth(next).ServeHTTP(w, r)
+			return
+		}
 		oidcEnabled := s.oidcVerifier != nil && s.oidcVerifier.enabled
 		if hasBearerToken && oidcEnabled {
 			s.oidcAuth(next).ServeHTTP(w, r)
@@ -622,15 +580,17 @@ func (s *Server) apiKeyOrSecretAuth(next http.Handler) http.Handler {
 	})
 }
 
+//nolint:gocognit,maintidx // Authentication stays whole.
 func (s *Server) oidcAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
 
-		if blocked, retryAfter := s.authLimiter.IsBlockedScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC); blocked {
+		check := s.authLimiter.CheckScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC)
+		if check.Blocked {
 			recordAuthDecision(r.Context(), "oidc", "throttled")
 			recordAuthRateLimitThrottled(r.Context(), "oidc")
-			w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
-			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(retryAfter))
+			w.Header().Set(headerRetryAfter, strconv.Itoa(int(check.RetryAfter.Seconds())))
+			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
 			return
 		}
 
@@ -638,70 +598,80 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 		token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 		if token == "" {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC)
-			recordAuthDecision(r.Context(), "oidc", "failure")
+			recordAuthDecision(r.Context(), "oidc", fieldFailure)
 			respondError(w, r, http.StatusUnauthorized, "missing bearer token")
 			return
 		}
 
-		claims, err := s.oidcVerifier.verify(token)
+		claims, err := s.oidcVerifier.verifyContext(r.Context(), token)
+		if errors.Is(err, access.ErrUnavailable) {
+			// The issuer's keys could not be fetched: not the caller's failure.
+			slog.Warn("oidc signing keys unavailable", fieldError, err)
+			recordAuthDecision(r.Context(), "oidc", fieldFailure)
+			respondAccessError(w, r, err)
+			return
+		}
 		if err != nil {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC)
-			recordAuthDecision(r.Context(), "oidc", "failure")
+			recordAuthDecision(r.Context(), "oidc", fieldFailure)
 			respondError(w, r, http.StatusUnauthorized, "invalid bearer token")
 			return
 		}
 
-		s.authLimiter.ResetScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC)
-		recordAuthDecision(r.Context(), "oidc", "success")
+		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeOIDC, check)
+		recordAuthDecision(r.Context(), "oidc", fieldSuccess)
 		if claims.IssuedAt != nil {
 			recordAuthTokenAge(r.Context(), "oidc", claims.IssuedAt.Time)
 		}
 
-		ctx := r.Context()
-		ctx = context.WithValue(ctx, ctxActorIDKey, claims.Subject)
-		ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
-		// Use scopes from the JWT if present; otherwise fall back to empty
-		// (non-nil) to signal the RBAC path in requirePermission. When scopes
-		// are set from the token, they restrict what the user can do beyond
-		// their database role — enforcing the principle of least privilege
-		// from the OAuth consent screen.
-		if tokenScopes := claims.Scopes(); tokenScopes != nil {
-			ctx = context.WithValue(ctx, ctxScopesKey, tokenScopes)
-			ctx = context.WithValue(ctx, ctxOIDCScopeClaimPresentKey, true)
-		} else {
-			ctx = context.WithValue(ctx, ctxScopesKey, []string{})
-		}
-		if projectID := strings.TrimSpace(r.Header.Get("X-Project-Id")); projectID != "" {
+		// Scopes the token names restrict what the person can do beyond their
+		// database role: least privilege from the OAuth consent screen.
+		ctx := withActor(r.Context(), access.Actor{Kind: access.KindUser, ID: claims.Subject, Ceiling: claims.Scopes()})
+		if projectID := canonicalID(strings.TrimSpace(r.Header.Get("X-Project-Id"))); projectID != "" {
 			if s.store == nil {
 				respondError(w, r, http.StatusServiceUnavailable, "service unavailable")
 				return
 			}
-			hasAccess, accessErr := s.store.UserHasProjectAccess(ctx, claims.Subject, projectID)
+			hasAccess, accessErr := s.roleStore().UserHasProjectAccess(ctx, claims.Subject, projectID)
 			if accessErr != nil {
-				slog.Warn("failed to check project access", "user", claims.Subject, "project", projectID, "error", accessErr)
+				slog.Warn("failed to check project access", "user", claims.Subject, "project", projectID, fieldError, accessErr)
 				respondError(w, r, http.StatusForbidden, "unable to verify project access")
 				return
 			}
 			if !hasAccess {
-				respondError(w, r, http.StatusForbidden, "no access to project")
+				// No project role: this is a machine, if the project maps it.
+				s.serveMachine(next, w, r.WithContext(ctx), token, claims, projectID)
 				return
 			}
 			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
 		}
 
-		if s.actorSyncer != nil {
-			syncCtx := context.WithoutCancel(ctx)
-			s.bgPool.Submit(func() {
-				syncCtx2, cancel := context.WithTimeout(syncCtx, 2*time.Second)
-				defer cancel()
-				if err := s.actorSyncer.UpsertKnownActor(syncCtx2, claims.Subject, claims.Email, claims.Name); err != nil {
-					slog.Warn("failed to sync actor from oidc", "actor_id", claims.Subject, "error", err)
-				}
-			})
-		}
+		s.syncKnownActor(ctx, claims.Subject, claims.Email, claims.Name)
 
-		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+		s.serveAuthenticated(next, w, r.WithContext(ctx))
 	})
+}
+
+// serveMachine serves a verified token that holds no role in the project with
+// what the project's claim mappings give it. Machines are not recorded as known
+// actors: they are not people.
+func (s *Server) serveMachine(next http.Handler, w http.ResponseWriter, r *http.Request, token string, claims *oidcClaims, projectID string) {
+	raw, err := oidcRawClaims(token)
+	if err != nil {
+		respondError(w, r, http.StatusUnauthorized, "invalid bearer token")
+		return
+	}
+	actor, err := access.AuthenticateMachine(r.Context(), s.store, access.MachineToken{
+		Subject: claims.Subject, Claims: raw, Scopes: claims.Scopes(),
+	}, projectID)
+	if err != nil {
+		if errors.Is(err, access.ErrUnavailable) {
+			slog.Warn("failed to read claim mappings", "project", projectID, fieldError, err)
+		}
+		respondAccessError(w, r, err)
+		return
+	}
+	s.serveAuthenticated(next, w, r.WithContext(withActor(r.Context(), actor)))
 }
 
 func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
@@ -709,61 +679,51 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
 
 		// Check if this IP is locked out from too many failed attempts.
-		if blocked, retryAfter := s.authLimiter.IsBlockedScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret); blocked {
-			recordAuthDecision(r.Context(), "internal_secret", "throttled")
-			recordAuthRateLimitThrottled(r.Context(), "internal_secret")
-			w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
-			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(retryAfter))
+		check := s.authLimiter.CheckScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
+		if check.Blocked {
+			recordAuthDecision(r.Context(), fieldInternalSecret, "throttled")
+			recordAuthRateLimitThrottled(r.Context(), fieldInternalSecret)
+			w.Header().Set(headerRetryAfter, strconv.Itoa(int(check.RetryAfter.Seconds())))
+			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
 			return
 		}
 
 		secret := internalSecretFromRequest(r)
-		if secret == "" || subtle.ConstantTimeCompare([]byte(secret), []byte(s.config.InternalSecret)) != 1 {
+		if secret == "" || !crypto.ConstantTimeEqualString(secret, s.config.InternalSecret) {
 			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
-			recordAuthDecision(r.Context(), "internal_secret", "failure")
+			recordAuthDecision(r.Context(), fieldInternalSecret, fieldFailure)
 			respondError(w, r, http.StatusUnauthorized, "invalid or missing internal secret")
 			return
 		}
 
-		s.authLimiter.ResetScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
-		recordAuthDecision(r.Context(), "internal_secret", "success")
+		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret, check)
+		recordAuthDecision(r.Context(), fieldInternalSecret, fieldSuccess)
 
 		ctx := r.Context()
 		// Mark the request as authenticated via internal secret. This flag is
-		// checked by isInternalCaller() and requireAdmin(), and is set here —
-		// after the ConstantTimeCompare above passes — so unauthenticated
+		// checked by isInternalCaller() and requireAdmin(), and is set here,
+		// after the ConstantTimeCompare above passes, so unauthenticated
 		// requests (no secret, wrong secret) never have it.
 		ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
 		// Optionally carry explicit project context for internal calls (e.g. RBAC management).
 		// Check X-Project-Id header first, fall back to query param for backward compat.
-		if projectID := strings.TrimSpace(r.Header.Get("X-Project-Id")); projectID != "" {
+		if projectID := canonicalID(strings.TrimSpace(r.Header.Get("X-Project-Id"))); projectID != "" {
 			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
-		} else if projectID := r.URL.Query().Get("project_id"); projectID != "" {
+		} else if projectID := canonicalID(r.URL.Query().Get(fieldProjectID)); projectID != "" {
 			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
 		}
 
-		// Internal secret is trusted — extract actor identity from headers.
+		// Internal secret is trusted: extract actor identity from headers.
 		// Only internal services (the app) can set X-Actor-Id to act on behalf of users.
 		if actorID := r.Header.Get("X-Actor-Id"); actorID != "" {
 			ctx = context.WithValue(ctx, ctxActorIDKey, actorID)
 			ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 
-			if s.actorSyncer != nil {
-				actorEmail := r.Header.Get("X-Actor-Email")
-				actorName := r.Header.Get("X-Actor-Name")
-				syncCtx := context.WithoutCancel(ctx)
-				s.bgPool.Submit(func() {
-					syncCtx2, cancel := context.WithTimeout(syncCtx, 2*time.Second)
-					defer cancel()
-					if err := s.actorSyncer.UpsertKnownActor(syncCtx2, actorID, actorEmail, actorName); err != nil {
-						slog.Warn("failed to sync actor", "actor_id", actorID, "error", err)
-					}
-				})
-			}
+			s.syncKnownActor(ctx, actorID, r.Header.Get("X-Actor-Email"), r.Header.Get("X-Actor-Name"))
 		}
 
-		s.serveWithSentryScope(next, w, r.WithContext(ctx))
+		s.serveAuthenticated(s.recordManagementRequests(next), w, r.WithContext(ctx))
 	})
 }
 
@@ -797,14 +757,14 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 		}
 
 		attrs := []slog.Attr{
-			slog.String("method", r.Method),
-			slog.String("path", r.URL.Path),
-			slog.Int("status", ww.Status()),
+			slog.String(fieldMethod, r.Method),
+			slog.String(fieldPath, r.URL.Path),
+			slog.Int(fieldStatus, ww.Status()),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.Int("bytes", ww.BytesWritten()),
 			slog.String("remote_addr", r.RemoteAddr),
 			slog.String("user_agent", r.UserAgent()),
-			slog.String("request_id", requestID),
+			slog.String(fieldRequestID, requestID),
 		}
 
 		// Include sanitized query parameters (omit auth-related keys).
@@ -819,9 +779,9 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 
 		// Log at appropriate level based on status code.
 		switch {
-		case status >= 500:
+		case status >= http.StatusInternalServerError:
 			slog.LogAttrs(r.Context(), slog.LevelError, "request", attrs...)
-		case status >= 400:
+		case status >= http.StatusBadRequest:
 			slog.LogAttrs(r.Context(), slog.LevelWarn, "request", attrs...)
 		default:
 			slog.LogAttrs(r.Context(), slog.LevelInfo, "request", attrs...)
@@ -830,7 +790,7 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 }
 
 func shouldLogRequest(status int, requestID string) bool {
-	if status >= 400 {
+	if status >= http.StatusBadRequest {
 		return true
 	}
 	if successRequestLogSampleModulo <= 1 {
@@ -866,9 +826,8 @@ func (s *Server) requestMetrics(next http.Handler) http.Handler {
 		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
 		next.ServeHTTP(ww, r)
 		duration := time.Since(start).Seconds()
-		s.metrics.HTTPRequestDuration.Record(context.Background(), duration,
-			otelmetric.WithAttributes(attribute.Int("status", ww.Status())))
-		s.metrics.HTTPInflightRequests.Add(context.Background(), -1)
+		s.metrics.HTTPRequestDuration.Record(context.Background(), duration, statusMetricOption(ww.Status())) //nolint:contextcheck // the request is over; its metrics are recorded either way.
+		s.metrics.HTTPInflightRequests.Add(context.Background(), -1)                                          //nolint:contextcheck // the request is over; its metrics are recorded either way.
 	})
 }
 
@@ -940,113 +899,13 @@ type permissionDecision struct {
 	message string
 }
 
-func allowPermission() permissionDecision {
-	return permissionDecision{allowed: true}
-}
-
-func denyPermission(status int, message string) permissionDecision {
-	return permissionDecision{status: status, message: message}
-}
-
 func (s *Server) authorizePermissionRequest(r *http.Request, permission string) permissionDecision {
-	ctx := r.Context()
-	scopes := scopesFromContext(ctx)
-	if scopes == nil && isInternalCaller(ctx) {
-		return allowPermission()
-	}
-
-	actorType, _ := ctx.Value(ctxActorTypeKey).(string)
-	switch actorType {
-	case "api_key", "sse_token":
-		return authorizeAPIKeyPermission(actorType, scopes, permission)
-	case "user":
-		return s.authorizeUserPermission(r, scopes, permission)
-	default:
-		return denyPermission(http.StatusForbidden, "unknown actor type")
-	}
-}
-
-func authorizeAPIKeyPermission(actorType string, scopes []string, permission string) permissionDecision {
-	hasScope := domain.HasScope(scopes, permission)
-	if actorType == "sse_token" {
-		hasScope = domain.HasScopeStrict(scopes, permission)
-	}
-	if hasScope {
-		return allowPermission()
-	}
-	return denyPermission(http.StatusForbidden, "insufficient permissions: requires "+permission)
-}
-
-func (s *Server) authorizeUserPermission(r *http.Request, scopes []string, permission string) permissionDecision {
-	ctx := r.Context()
-	projectID := projectIDFromContext(ctx)
-	actorID := actorFromContext(ctx)
-	if projectID == "" || actorID == "" {
-		return denyPermission(http.StatusForbidden, "missing project or actor context")
-	}
-	if decision := authorizeOIDCScopedPermission(ctx, scopes, permission); !decision.allowed && decision.message != "" {
-		return decision
-	}
-
-	perms, decision := s.userProjectPermissions(ctx, projectID, actorID)
-	if !decision.allowed {
-		return decision
-	}
-	if domain.HasScopeStrict(perms, permission) || s.resourcePolicyAllows(r, projectID, actorID, permission) {
-		return allowPermission()
-	}
-	return denyPermission(http.StatusForbidden, "insufficient permissions: requires "+permission)
-}
-
-func authorizeOIDCScopedPermission(ctx context.Context, scopes []string, permission string) permissionDecision {
-	if ctx.Value(ctxOIDCScopeClaimPresentKey) == true && len(scopes) == 0 {
-		return denyPermission(http.StatusForbidden, "insufficient permissions: requires "+permission)
-	}
-	if len(scopes) > 0 && !domain.HasScope(scopes, permission) {
-		return denyPermission(http.StatusForbidden, "insufficient permissions: requires "+permission)
-	}
-	return allowPermission()
-}
-
-func (s *Server) userProjectPermissions(ctx context.Context, projectID, actorID string) ([]string, permissionDecision) {
-	perms, cached := s.permCache.GetContext(ctx, projectID, actorID)
-	if !cached {
-		var version int64
-		var err error
-		perms, version, err = s.loadUserPermissionsForCache(ctx, projectID, actorID)
-		if err != nil {
-			return nil, denyPermission(http.StatusInternalServerError, "failed to load permissions")
-		}
-		if perms != nil {
-			s.permCache.SetWithVersionContext(ctx, projectID, actorID, perms, version)
-		}
-	}
-	if perms == nil {
-		return nil, denyPermission(http.StatusForbidden, "no role assigned in this project")
-	}
-	return perms, allowPermission()
-}
-
-func (s *Server) resourcePolicyAllows(r *http.Request, projectID, actorID, permission string) bool {
-	if !s.isRBACLevelAllowed(r.Context(), projectID, "advanced") {
-		return false
-	}
-
 	resType, resID := resourceFromRequest(r)
-	if resType == "" || resID == "" {
-		return false
+	err := s.authorizeContext(r.Context(), requestPermissions{s: s}, permission, access.Resource{Type: resType, ID: resID})
+	if err != nil {
+		return permissionDecision{status: accessStatus(err), message: access.Reason(err, "access denied")}
 	}
-	ctx := r.Context()
-	actions, err := s.store.GetResourcePolicies(ctx, projectID, resType, resID, actorID)
-	if err == nil && domain.HasScopeStrict(actions, permission) {
-		return true
-	}
-	tags, ok := s.resourceTags(ctx, resType, resID)
-	if !ok {
-		return false
-	}
-	tagActions, err := s.store.GetTagPolicyActions(ctx, projectID, resType, actorID, tags)
-	return err == nil && domain.HasScopeStrict(tagActions, permission)
+	return permissionDecision{allowed: true}
 }
 
 func (s *Server) requireAnyPermission(permissions ...string) func(http.Handler) http.Handler {
@@ -1064,65 +923,22 @@ func (s *Server) requireAnyPermission(permissions ...string) func(http.Handler) 
 }
 
 func (s *Server) hasProjectPermission(ctx context.Context, permission string) bool {
-	if scopesFromContext(ctx) == nil && isInternalCaller(ctx) {
-		return true
-	}
-
-	scopes := scopesFromContext(ctx)
-	switch actorTypeFromContext(ctx) {
-	case "api_key":
-		return domain.HasScope(scopes, permission)
-	case "sse_token":
-		return domain.HasScopeStrict(scopes, permission)
-	case "user":
-		projectID := projectIDFromContext(ctx)
-		actorID := actorFromContext(ctx)
-		if projectID == "" || actorID == "" {
-			return false
-		}
-		if ctx.Value(ctxOIDCScopeClaimPresentKey) == true && len(scopes) == 0 {
-			return false
-		}
-		if len(scopes) > 0 && !domain.HasScope(scopes, permission) {
-			return false
-		}
-		perms, cached := s.permCache.GetContext(ctx, projectID, actorID)
-		if !cached {
-			var version int64
-			var err error
-			perms, version, err = s.loadUserPermissionsForCache(ctx, projectID, actorID)
-			if err != nil {
-				return false
-			}
-			if perms != nil {
-				s.permCache.SetWithVersionContext(ctx, projectID, actorID, perms, version)
-			}
-		}
-		return domain.HasScopeStrict(perms, permission)
-	default:
-		return false
-	}
+	return s.authorizeContext(ctx, requestPermissions{s: s}, permission, access.Resource{}) == nil
 }
 
 type versionedUserPermissionStore interface {
-	GetUserPermissionsWithVersion(ctx context.Context, projectID, userID string) ([]string, int64, error)
+	GetUserPermissionsWithVersionScoped(ctx context.Context, scope store.ProjectScope, userID string) ([]string, int64, error)
 }
 
-func (s *Server) loadUserPermissionsForCache(ctx context.Context, projectID, actorID string) ([]string, int64, error) {
-	key := projectID + "\x00" + actorID
-	if versioned, ok := s.store.(versionedUserPermissionStore); ok {
-		perms, version, err := versioned.GetUserPermissionsWithVersion(ctx, projectID, actorID)
-		if err != nil {
-			return nil, 0, err
-		}
-		if getter, ok := s.store.(cacheNamespaceVersionGetter); ok {
-			if aggregateVersion, getErr := getter.GetCacheNamespaceVersion(ctx, permissionCacheNamespace, key); getErr == nil && aggregateVersion > version {
-				version = aggregateVersion
-			}
-		}
-		return perms, version, nil
+func (s *Server) loadUserPermissionsForCache(ctx context.Context, projectID, actorID string) (permissions []string, version int64, err error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, 0, err
 	}
-	perms, err := s.store.GetUserPermissions(ctx, projectID, actorID)
+	if versioned, ok := s.store.(versionedUserPermissionStore); ok {
+		return versioned.GetUserPermissionsWithVersionScoped(ctx, scope, actorID)
+	}
+	perms, err := s.roleStore().GetUserPermissionsScoped(ctx, scope, actorID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1131,7 +947,7 @@ func (s *Server) loadUserPermissionsForCache(ctx context.Context, projectID, act
 
 // resourceFromRequest extracts the resource type and ID from the chi route context.
 // Returns empty strings if the request doesn't target a specific resource.
-func resourceFromRequest(r *http.Request) (string, string) {
+func resourceFromRequest(r *http.Request) (resourceType, resourceID string) {
 	rctx := chi.RouteContext(r.Context())
 	if rctx == nil {
 		return "", ""
@@ -1141,9 +957,9 @@ func resourceFromRequest(r *http.Request) (string, string) {
 	for i, key := range params.Keys {
 		switch key {
 		case "jobID":
-			return "job", params.Values[i]
+			return fieldJob, params.Values[i]
 		case "workflowID":
-			return "workflow", params.Values[i]
+			return fieldWorkflow, params.Values[i]
 		case "runID":
 			return "run", params.Values[i]
 		case "workflowRunID":
@@ -1155,8 +971,8 @@ func resourceFromRequest(r *http.Request) (string, string) {
 
 func (s *Server) resourceTags(ctx context.Context, resourceType, resourceID string) (map[string]string, bool) {
 	switch resourceType {
-	case "job":
-		job, err := s.store.GetJob(ctx, resourceID)
+	case fieldJob:
+		job, err := s.tenantJob(ctx, resourceID)
 		if err != nil {
 			return nil, false
 		}
@@ -1167,8 +983,8 @@ func (s *Server) resourceTags(ctx context.Context, resourceType, resourceID stri
 			return nil, false
 		}
 		return job.Tags, true
-	case "workflow":
-		wf, err := s.store.GetWorkflow(ctx, resourceID)
+	case fieldWorkflow:
+		wf, err := s.tenantWorkflow(ctx, resourceID)
 		if err != nil {
 			return nil, false
 		}
@@ -1184,18 +1000,11 @@ func (s *Server) resourceTags(ctx context.Context, resourceType, resourceID stri
 	}
 }
 
-// projectContextMiddleware is retained for long-lived SSE routes that
-// cannot safely hold a transaction open for the duration of the stream.
-// For those routes the middleware is effectively a no-op for tenant
-// isolation: the set_config call is transaction-local and is lost the
-// moment its implicit transaction commits, so subsequent queries in the
-// SSE handler run without a project context and fall back to
-// application-level filtering. The main /v1 route group uses
-// rlsTxMiddleware instead, which provides real RLS enforcement.
-//
-// SSE handlers that need database reads should perform their initial fetch
-// inside store.WithTx + set_config and release the transaction before entering
-// the long-running pub/sub loop.
+// projectContextMiddleware serves the long-lived stream routes, which cannot
+// hold a transaction open for the life of a stream. Their statements are held to
+// the caller's project by the scope databaseScope put on the request context,
+// one statement at a time. The setting made here is transaction-local and ends
+// with its own statement; the main /v1 group uses rlsTxMiddleware instead.
 func (s *Server) projectContextMiddleware(next http.Handler) http.Handler {
 	setter, ok := s.store.(ProjectContextSetter)
 	if !ok {
@@ -1205,11 +1014,11 @@ func (s *Server) projectContextMiddleware(next http.Handler) http.Handler {
 		projectID := projectIDFromContext(r.Context())
 		if projectID != "" {
 			if err := setter.SetProjectContext(r.Context(), projectID); err != nil {
-				slog.Warn("failed to set project context for RLS", "project_id", projectID, "error", err)
+				slog.Warn("failed to set project context for RLS", fieldProjectID, projectID, fieldError, err)
 			}
-			defer func() {
-				if err := setter.ClearProjectContext(r.Context()); err != nil {
-					slog.Warn("failed to clear project context for RLS", "error", err)
+			defer func() { //nolint:contextcheck // the closure clears on the request context it set.
+				if err := setter.SetProjectContext(r.Context(), ""); err != nil {
+					slog.Warn("failed to clear project context for RLS", fieldError, err)
 				}
 			}()
 		}
@@ -1232,9 +1041,18 @@ func (s *Server) projectContextMiddleware(next http.Handler) http.Handler {
 // in a 500 response. A panic in the handler rolls the tx back and
 // re-panics so the server's outer recovery middleware still handles it.
 //
+// A refused request changes nothing: the tx rolls back on every response with
+// a status of 400 or more, so a handler that wrote before it refused leaves no
+// row behind. The one exception is a 5xx from a handler that called
+// commitRequestTxOnServerError. An audit entry for a refused request does not
+// ride on this tx; it goes through emitAuditEventAsync, which writes on a
+// context of its own.
+//
 // Apply this middleware only to short-lived request handlers. Long-lived
 // SSE or streaming routes continue to use projectContextMiddleware and
 // rely on application-level filtering in the handler.
+//
+//nolint:contextcheck,gocognit,gocyclo,maintidx,cyclop // The tenant transaction stays whole; its completion hooks run after it, on a context the client cannot cancel.
 func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 	if s.txPool == nil {
 		// No tx pool configured (unit tests with a mock store). Fall
@@ -1255,41 +1073,45 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-
-		ctx := r.Context()
-		admissionCtx, admissionCancel := context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
-		tx, err := s.txPool.Begin(admissionCtx)
-		admissionCancel()
-		if err != nil {
-			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
-				slog.Info("retryable RLS tx begin failure", "project_id", projectID, "error", err)
-				respondDatabaseAdmission429(w, r)
-				return
-			}
-			slog.Error("failed to begin RLS tx", "project_id", projectID, "error", err)
-			respondError(w, r, http.StatusInternalServerError, "security context initialization failed")
+		if isReadMethod(r.Method) {
+			s.serveProjectRead(w, r, next, projectID)
 			return
 		}
 
-		admissionCtx, admissionCancel = context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
-		_, err = tx.Exec(admissionCtx, "SELECT set_config('app.current_project_id', $1, true)", projectID)
+		ctx, proceed := s.admitEnqueueBeforeTx(w, r, projectID)
+		if !proceed {
+			return
+		}
+		s.prepareLeaseBeforeTx(r, projectID)
+		reservation := s.reserveBulkBeforeTx(r, projectID)
+		ctx = reservation.Context(ctx)
+		// It stays false for a commit that failed, whose outcome is unknown.
+		storedNothing := false
+		defer func() { s.releaseReservation(r.Context(), projectID, reservation, storedNothing) }()
+		admissionCtx, admissionCancel := context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
+		tx, err := store.BeginRequestTx(admissionCtx, s.txPool, projectID)
 		admissionCancel()
 		if err != nil {
-			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
-				slog.Warn("failed to rollback RLS tx after set_config error", "error", rbErr)
-			}
+			storedNothing = true
 			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
-				slog.Info("retryable RLS project context failure", "project_id", projectID, "error", err)
+				slog.Info("retryable RLS tx begin failure", fieldProjectID, projectID, fieldError, err)
 				respondDatabaseAdmission429(w, r)
 				return
 			}
-			slog.Error("failed to set RLS project context", "project_id", projectID, "error", err)
-			respondError(w, r, http.StatusInternalServerError, "security context initialization failed")
+			respondServerError(w, r, "security context initialization failed", err)
 			return
 		}
 
 		hooks := &txCompletionHooks{}
-		ctx = context.WithValue(store.ContextWithTx(ctx, tx), ctxTxCompletionHooksKey, hooks)
+		ctx, txEnd := store.ContextWithTxEnd(ctx, tx)
+		hooks.add(txEnd.Committed, nil)
+		ctx = context.WithValue(ctx, ctxTxCompletionHooksKey, hooks)
+		// An enqueue on this transaction keeps the bucket lease it takes, credited
+		// when the transaction commits.
+		ctx = queue.WithTxEnd(ctx, func(afterCommit, afterRollback func()) bool {
+			hooks.add(func(context.Context) { afterCommit() }, func(context.Context) { afterRollback() })
+			return true
+		})
 
 		// Track whether a panic occurred so we can rollback instead of
 		// committing. Without this, a recovered panic could leave the
@@ -1297,29 +1119,27 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		panicked := true
 		defer func() {
 			if panicked {
-				if rbErr := tx.Rollback(context.Background()); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
-					slog.Warn("failed to rollback RLS tx after panic", "error", rbErr)
-				}
+				storedNothing = true
+				rollbackDetached(ctx, tx, "after panic")
 				hooks.runRollback(context.Background())
 			}
 		}()
 
 		bw := newBufferedResponseWriter(maxRLSBufferedResponseBytes)
+		defer bw.release()
 		next.ServeHTTP(bw, r.WithContext(ctx))
 
 		panicked = false
 		if err := bw.Err(); err != nil {
-			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
-				slog.Warn("failed to rollback RLS tx after oversized response", "error", rbErr)
-			}
+			storedNothing = true
+			rollbackDetached(ctx, tx, "after oversized response")
 			hooks.runRollback(context.Background())
 			respondError(w, r, http.StatusRequestEntityTooLarge, err.Error())
 			return
 		}
-		if bw.status >= http.StatusInternalServerError {
-			if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
-				slog.Warn("failed to rollback RLS tx after server error response", "error", rbErr)
-			}
+		if rollsBackRequestTx(bw.status, hooks) {
+			storedNothing = true
+			rollbackDetached(ctx, tx, "after error response")
 			hooks.runRollback(context.Background())
 			bw.FlushTo(w)
 			return
@@ -1327,15 +1147,17 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		admissionCtx, admissionCancel = context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
 		err = tx.Commit(admissionCtx)
 		admissionCancel()
-		if err != nil && !errors.Is(err, context.Canceled) {
+		// Every commit error is a failure, a canceled one included: the work did
+		// not commit or its outcome is unknown, so the buffered success response
+		// is dropped.
+		if err != nil {
 			hooks.runRollback(context.Background())
 			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
-				slog.Info("retryable RLS tx commit failure", "project_id", projectID, "error", err)
+				slog.Info("retryable RLS tx commit failure", fieldProjectID, projectID, fieldError, err)
 				respondDatabaseAdmission429(w, r)
 				return
 			}
-			slog.Warn("failed to commit RLS tx", "project_id", projectID, "error", err)
-			respondError(w, r, http.StatusInternalServerError, "security context commit failed")
+			respondServerError(w, r, "security context commit failed", err)
 			return
 		}
 		hooks.runCommit(context.Background())
@@ -1343,54 +1165,101 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-type txCompletionHooks struct {
-	mu            sync.Mutex
-	afterCommit   []func(context.Context)
-	afterRollback []func(context.Context)
-}
-
-func registerTxCompletionHooks(ctx context.Context, afterCommit, afterRollback func(context.Context)) bool {
-	hooks, ok := ctx.Value(ctxTxCompletionHooksKey).(*txCompletionHooks)
-	if !ok || hooks == nil {
+// isReadMethod reports whether a request with this method only reads.
+func isReadMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	default:
 		return false
 	}
-	hooks.mu.Lock()
-	defer hooks.mu.Unlock()
-	if afterCommit != nil {
-		hooks.afterCommit = append(hooks.afterCommit, afterCommit)
-	}
-	if afterRollback != nil {
-		hooks.afterRollback = append(hooks.afterRollback, afterRollback)
-	}
-	return true
 }
 
-func (h *txCompletionHooks) runCommit(ctx context.Context) {
-	if h == nil {
+// readFromAnalyticsPool moves the reads of the request to the analytics pool, so
+// a slow report holds no connection that triggers and other reads need. The
+// reads stay held to the request's project.
+func (s *Server) readFromAnalyticsPool(next http.Handler) http.Handler {
+	if s.analyticsDB == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(store.ContextReadingFrom(r.Context(), s.analyticsDB)))
+	})
+}
+
+// serveProjectRead runs a request that only reads. It opens no transaction: the
+// store sends each statement with the project in one round trip, so row level
+// security applies and no connection is held between statements. A statement
+// that writes, such as an audit event, commits on its own.
+func (s *Server) serveProjectRead(w http.ResponseWriter, r *http.Request, next http.Handler, projectID string) {
+	ctx, reads := store.ContextWithReadScope(r.Context(), projectID, databaseAdmissionOperationTimeout)
+	bw := newBufferedResponseWriter(maxRLSBufferedResponseBytes)
+	defer bw.release()
+	next.ServeHTTP(bw, r.WithContext(ctx))
+
+	// A statement that got no connection may be missing from any response the
+	// handler built, so the caller is told to retry.
+	if reads.Saturated() && s.databaseAdmission429Enabled() {
+		slog.Info("retryable read: no database connection", fieldProjectID, projectID)
+		respondDatabaseAdmission429(w, r)
 		return
 	}
-	h.mu.Lock()
-	hooks := append([]func(context.Context){}, h.afterCommit...)
-	h.mu.Unlock()
-	for _, hook := range hooks {
-		hook(ctx)
-	}
-}
-
-func (h *txCompletionHooks) runRollback(ctx context.Context) {
-	if h == nil {
+	// A success built over a failed statement may be missing what it read. An
+	// error answer is the handler's own and stands.
+	if err := reads.Failure(); err != nil && bw.status < http.StatusBadRequest {
+		s.refuseFailedRead(w, r, projectID, err)
 		return
 	}
-	h.mu.Lock()
-	hooks := append([]func(context.Context){}, h.afterRollback...)
-	h.mu.Unlock()
-	for _, hook := range hooks {
-		hook(ctx)
+	if err := bw.Err(); err != nil {
+		respondError(w, r, http.StatusRequestEntityTooLarge, err.Error())
+		return
 	}
+	bw.FlushTo(w)
 }
 
-const maxRLSBufferedResponseBytes = 16 << 20
-const databaseAdmissionOperationTimeout = 250 * time.Millisecond
+// refuseFailedRead answers a read whose handler reported success although a
+// statement of it failed. That is a bug in the handler, so it is logged and
+// counted.
+func (s *Server) refuseFailedRead(w http.ResponseWriter, r *http.Request, projectID string, err error) {
+	ctx := r.Context()
+	if s.ignoredReadFailures != nil {
+		s.ignoredReadFailures.Add(ctx, 1)
+	}
+	if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
+		slog.InfoContext(ctx, "retryable read: ignored statement failure",
+			fieldProjectID, projectID, fieldPath, r.URL.Path, fieldError, err)
+		respondDatabaseAdmission429(w, r)
+		return
+	}
+	slog.ErrorContext(ctx, "read answered success over a failed statement",
+		fieldProjectID, projectID, fieldPath, r.URL.Path, fieldError, err)
+	// The cause is not read: whatever the statement was refused for, the fault is
+	// the handler that ignored it.
+	respondError(w, r, http.StatusInternalServerError, "failed to read")
+}
+
+const (
+	maxRLSBufferedResponseBytes       = 16 << 20
+	databaseAdmissionOperationTimeout = 250 * time.Millisecond
+)
+
+// txRollbackTimeout bounds a rollback that runs after the request context may
+// be gone. A rollback on a canceled context fails inside pgx and closes the
+// connection, so the pool would lose it instead of reusing it.
+const txRollbackTimeout = 2 * time.Second
+
+// rollbackDetached rolls the transaction back on a context that survives the
+// request's cancellation, and logs a failure that is not a cancellation.
+func rollbackDetached(ctx context.Context, tx interface {
+	Rollback(ctx context.Context) error
+}, reason string,
+) {
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), txRollbackTimeout)
+	defer cancel()
+	if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, context.Canceled) {
+		slog.Warn("failed to rollback RLS tx "+reason, fieldError, rbErr)
+	}
+}
 
 var errRLSBufferedResponseTooLarge = errors.New("response too large")
 
@@ -1404,17 +1273,29 @@ func bypassRLSTxBuffer(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.Path == "/v1/webhooks/test"
 }
 
+// maxPooledResponseBytes is the largest buffer kept for a later response, so one
+// large response does not hold its memory after it is sent.
+const maxPooledResponseBytes = 256 << 10
+
+var responseBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
 type bufferedResponseWriter struct {
 	header      http.Header
-	body        bytes.Buffer
+	body        *bytes.Buffer
 	status      int
 	wroteHeader bool
 	maxBytes    int
 	err         error
 }
 
-func newBufferedResponseWriter(maxBytes int) *bufferedResponseWriter {
-	return &bufferedResponseWriter{header: make(http.Header), status: http.StatusOK, maxBytes: maxBytes}
+// newBufferedResponseWriter takes its buffer from a pool. The caller releases
+// it after the response is sent.
+func newBufferedResponseWriter(maxBytes int) *bufferedResponseWriter { //nolint:unparam // The call site names the bound it buffers under.
+	body, ok := responseBuffers.Get().(*bytes.Buffer)
+	if !ok {
+		body = new(bytes.Buffer)
+	}
+	return &bufferedResponseWriter{header: make(http.Header), body: body, status: http.StatusOK, maxBytes: maxBytes}
 }
 
 func (w *bufferedResponseWriter) Header() http.Header {
@@ -1457,65 +1338,21 @@ func (w *bufferedResponseWriter) FlushTo(dst http.ResponseWriter) {
 	_, _ = dst.Write(w.body.Bytes())
 }
 
+// release returns the buffer. The writer must not be used afterwards.
+func (w *bufferedResponseWriter) release() {
+	if w.body != nil && w.body.Cap() <= maxPooledResponseBytes {
+		w.body.Reset()
+		responseBuffers.Put(w.body)
+	}
+	w.body = nil
+}
+
 // apiVersionHeader injects X-API-Version into every response.
 func apiVersionHeader(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-API-Version", apiVersion)
+		w.Header().Set("X-Api-Version", apiVersion)
 		next.ServeHTTP(w, r)
 	})
-}
-
-// planUsageHeaders injects X-Strait-Plan and X-Strait-Usage-Limit into
-// responses for authenticated API key requests. Uses cached plan limits
-// from the billing enforcer, so no additional latency is added.
-func (s *Server) planUsageHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-
-		// Only for authenticated API key requests with a resolved project.
-		scopes := scopesFromContext(ctx)
-		projectID := projectIDFromContext(ctx)
-		// Internal-secret callers carry no scopes and are short-circuited here.
-		// (A separate actorType=="internal" guard previously followed this, but no
-		// middleware ever sets that actor type, so it was dead code and removed.)
-		if len(scopes) == 0 || projectID == "" || s.billingEnforcer == nil {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		limits, err := s.getOrgPlanLimits(ctx, projectID)
-		if err == nil && limits != nil {
-			w.Header().Set("X-Strait-Plan", string(limits.PlanTier))
-			s.setUsageHeaders(ctx, w, limits, projectID)
-		}
-
-		next.ServeHTTP(w, r)
-	})
-}
-
-// setUsageHeaders writes X-Strait-Usage-Limit and X-Strait-Usage-Remaining
-// for the monthly orchestration-run allowance.
-func (s *Server) setUsageHeaders(ctx context.Context, w http.ResponseWriter, limits *billing.OrgPlanLimits, projectID string) {
-	if limits.MaxRunsPerMonth == -1 {
-		w.Header().Set("X-Strait-Usage-Limit", "unlimited")
-		w.Header().Set("X-Strait-Usage-Remaining", "unlimited")
-		return
-	}
-
-	w.Header().Set("X-Strait-Usage-Limit", strconv.Itoa(limits.MaxRunsPerMonth))
-
-	orgID, _ := s.billingEnforcer.GetProjectOrgID(ctx, projectID)
-	if orgID == "" {
-		return
-	}
-
-	used, err := s.billingEnforcer.GetMonthlyRunCount(ctx, orgID)
-	if err != nil {
-		return
-	}
-
-	remaining := max(int64(limits.MaxRunsPerMonth)-used, 0)
-	w.Header().Set("X-Strait-Usage-Remaining", strconv.FormatInt(remaining, 10))
 }
 
 type resolvedRateLimit struct {
@@ -1526,35 +1363,14 @@ type resolvedRateLimit struct {
 }
 
 // resolveRateLimit determines the applicable rate limit by cascading through:
-// API key override → project quota → plan-based → global defaults → per-IP.
-// When a plan cap exists, API-key and project overrides can only lower it.
+// API key override → project quota → global defaults → per-IP.
+//
+//nolint:gocyclo,cyclop // The precedence of rate limits stays in one place.
 func (s *Server) resolveRateLimit(ctx context.Context, r *http.Request, projectID, apiKeyID string) resolvedRateLimit {
-	planLimit := 0
-	planResolved := false
-	planKey := ""
-	if projectID != "" && s.billingEnforcer != nil {
-		orgID, orgErr := s.billingEnforcer.GetProjectOrgID(ctx, projectID)
-		if orgErr != nil {
-			return resolvedRateLimit{err: fmt.Errorf("resolve project organization for rate limit: %w", orgErr)}
-		}
-		if orgID != "" {
-			limits, limErr := s.billingEnforcer.GetOrgPlanLimits(ctx, orgID)
-			if limErr != nil {
-				return resolvedRateLimit{err: fmt.Errorf("resolve plan limit for rate limit: %w", limErr)}
-			}
-			planLimit = limits.APIRateLimit
-			planResolved = true
-			planKey = "rl:plan:" + orgID
-		}
-	}
-
 	// 1. Try API key-level rate limit (from context, no DB hit).
 	if apiKeyID != "" {
 		if apiKey, ok := ctx.Value(ctxAuthKeyObjKey).(*domain.APIKey); ok && apiKeyHasRateLimit(apiKey) {
-			return capResolvedRateLimit(
-				resolvedRateLimit{limit: apiKey.RateLimitRequests, windowSecs: apiKey.RateLimitWindowSecs, key: "rl:apikey:" + apiKeyID},
-				planLimit,
-			)
+			return resolvedRateLimit{limit: apiKey.RateLimitRequests, windowSecs: apiKey.RateLimitWindowSecs, key: "rl:apikey:" + apiKeyID}
 		}
 	}
 
@@ -1562,32 +1378,21 @@ func (s *Server) resolveRateLimit(ctx context.Context, r *http.Request, projectI
 	if projectID != "" && s.quotaCache != nil {
 		quota, err := s.quotaCache.Get(ctx, projectID)
 		if err == nil && projectQuotaHasRateLimit(quota) {
-			return capResolvedRateLimit(
-				resolvedRateLimit{limit: quota.RateLimitRequests, windowSecs: quota.RateLimitWindowSecs, key: "rl:project:" + projectID},
-				planLimit,
-			)
+			return resolvedRateLimit{limit: quota.RateLimitRequests, windowSecs: quota.RateLimitWindowSecs, key: "rl:project:" + projectID} //nolint:nilaway // projectQuotaHasRateLimit is false for a nil quota
 		}
 	}
 
-	// 3. Fall back to plan-based rate limit.
-	if projectID != "" && planLimit > 0 {
-		return resolvedRateLimit{limit: planLimit, windowSecs: 60, key: planKey}
-	}
-	if projectID != "" && planResolved && planLimit < 0 {
-		return resolvedRateLimit{}
-	}
-
-	// 4. Fall back to global default rate limit per API key.
+	// 3. Fall back to global default rate limit per API key.
 	if apiKeyID != "" && s.config.DefaultAPIKeyRateLimit > 0 {
 		return resolvedRateLimit{limit: s.config.DefaultAPIKeyRateLimit, windowSecs: s.config.DefaultAPIKeyRateWindowSecs, key: "rl:apikey:" + apiKeyID}
 	}
 
-	// 5. Fall back to global default rate limit per project.
+	// 4. Fall back to global default rate limit per project.
 	if projectID != "" && s.config.DefaultAPIKeyRateLimit > 0 {
 		return resolvedRateLimit{limit: s.config.DefaultAPIKeyRateLimit, windowSecs: s.config.DefaultAPIKeyRateWindowSecs, key: "rl:project:" + projectID}
 	}
 
-	// 6. Fall back to per-IP rate limit when no key/project limits matched.
+	// 5. Fall back to per-IP rate limit when no key/project limits matched.
 	if s.config.RateLimitRequests > 0 {
 		ip := clientIPFromRequest(r, s.trustedProxies)
 		return resolvedRateLimit{limit: s.config.RateLimitRequests, windowSecs: int(time.Minute.Seconds()), key: "rl:ip:" + ip}
@@ -1604,24 +1409,6 @@ func projectQuotaHasRateLimit(quota *store.ProjectQuota) bool {
 	return quota != nil && quota.RateLimitRequests > 0 && quota.RateLimitWindowSecs > 0
 }
 
-func capResolvedRateLimit(rl resolvedRateLimit, planLimitPerMinute int) resolvedRateLimit {
-	if !canCapResolvedRateLimit(rl, planLimitPerMinute) {
-		return rl
-	}
-	planLimitForWindow := planLimitPerMinute * rl.windowSecs / 60
-	if planLimitForWindow < 1 {
-		planLimitForWindow = 1
-	}
-	if rl.limit > planLimitForWindow {
-		rl.limit = planLimitForWindow
-	}
-	return rl
-}
-
-func canCapResolvedRateLimit(rl resolvedRateLimit, planLimitPerMinute int) bool {
-	return planLimitPerMinute > 0 && rl.limit > 0 && rl.windowSecs > 0
-}
-
 // auditVerifyRateLimit enforces a per-project rate limit on the audit chain
 // verify endpoint. The default of 1 req/project/60s is plenty for SOC 2
 // evidence generation while still preventing a single tenant from
@@ -1629,7 +1416,7 @@ func canCapResolvedRateLimit(rl resolvedRateLimit, planLimitPerMinute int) bool 
 // no rate limiter is configured (test paths or RedisClient absent) the
 // middleware is a no-op so unit tests continue to pass.
 //
-// Internal-secret callers bypass — operations / smoke tests need to
+// Internal-secret callers bypass: operations / smoke tests need to
 // verify on demand without bumping into the per-tenant quota.
 const (
 	auditVerifyRateLimitRequests   = 1
@@ -1657,14 +1444,14 @@ func (s *Server) auditVerifyRateLimit(next http.Handler) http.Handler {
 		result, rlErr := s.rateLimiter.AllowStrict(ctx, key, auditVerifyRateLimitRequests, window)
 		if rlErr != nil {
 			slog.Error("audit verify rate limiter error, failing closed",
-				"key", key, "error", rlErr)
+				fieldKey, key, fieldError, rlErr)
 			respondError(w, r, http.StatusServiceUnavailable, "rate limit service unavailable")
 			return
 		}
-		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(auditVerifyRateLimitRequests))
-		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(result.Remaining))
+		w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(auditVerifyRateLimitRequests))
+		w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(result.Remaining))
 		if !result.Allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(auditVerifyRateLimitWindowSecs))
+			w.Header().Set(headerRetryAfter, strconv.Itoa(auditVerifyRateLimitWindowSecs))
 			respondError(w, r, http.StatusTooManyRequests, "audit verify rate limit exceeded")
 			return
 		}
@@ -1673,6 +1460,8 @@ func (s *Server) auditVerifyRateLimit(next http.Handler) http.Handler {
 }
 
 // projectRateLimit enforces per-API-key and per-project rate limits using Redis.
+//
+//nolint:gocognit // Rate limiting stays whole.
 func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.rateLimiter == nil {
@@ -1687,34 +1476,78 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 			return
 		}
 
-		rl := s.resolveRateLimit(ctx, r, projectIDFromContext(ctx), apiKeyIDFromContext(ctx))
-		if rl.err != nil {
-			slog.Error("rate limit plan lookup failed, failing closed", "error", rl.err)
+		projectID := projectIDFromContext(ctx)
+		base := s.resolveRateLimit(ctx, r, projectID, apiKeyIDFromContext(ctx))
+		if base.err != nil {
+			slog.Error("rate limit plan lookup failed, failing closed", fieldError, base.err)
 			respondError(w, r, http.StatusServiceUnavailable, "rate limit plan unavailable")
 			return
 		}
-		if rl.limit == 0 {
-			next.ServeHTTP(w, r)
-			return
-		}
 
-		window := time.Duration(rl.windowSecs) * time.Second
-		result, rlErr := s.rateLimiter.AllowStrict(ctx, rl.key, rl.limit, window)
-		if rlErr != nil {
-			slog.Error("rate limiter error, failing closed", "key", rl.key, "error", rlErr)
-			respondError(w, r, http.StatusServiceUnavailable, "rate limit service unavailable")
-			return
+		var tightest *ratelimit.RateLimitResult
+		var tightestLimit int
+		for _, rl := range s.applyConfigRateLimit(base, projectID) {
+			window := time.Duration(rl.windowSecs) * time.Second
+			result := s.rateLimiter.AllowOrLocal(ctx, rl.key, rl.limit, window)
+			if tightest == nil || result.Remaining < tightest.Remaining {
+				res := result
+				tightest, tightestLimit = &res, rl.limit
+			}
+			if !result.Allowed {
+				w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(rl.limit))
+				w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(result.Remaining))
+				w.Header().Set(headerRetryAfter, strconv.Itoa(rl.windowSecs))
+				respondError(w, r, http.StatusTooManyRequests, "rate limit exceeded")
+				return
+			}
 		}
-		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(rl.limit))
-		w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(result.Remaining))
-		if !result.Allowed {
-			w.Header().Set("Retry-After", strconv.Itoa(rl.windowSecs))
-			respondError(w, r, http.StatusTooManyRequests, "rate limit exceeded")
-			return
+		if tightest != nil {
+			w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(tightestLimit))
+			w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(tightest.Remaining))
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// applyConfigRateLimit returns the buckets a request is counted in. Without a configured
+// project limit it is the resolved limit alone, or nothing when that is unlimited. With one,
+// the configured limit is the project's limit and replaces the quota and default project
+// limits (REST-106). A limit set on the caller's own key may lower it but never raise it
+// (REST-108): the key keeps its own bucket only when it is the tighter of the two.
+func (s *Server) applyConfigRateLimit(base resolvedRateLimit, projectID string) []resolvedRateLimit {
+	cfg, ok := s.configRateLimit(projectID)
+	if !ok {
+		if base.limit == 0 {
+			return nil
+		}
+		return []resolvedRateLimit{base}
+	}
+	out := []resolvedRateLimit{cfg}
+	if strings.HasPrefix(base.key, "rl:apikey:") && base.limit > 0 && base.windowSecs > 0 {
+		keyPerMinute := (base.limit*60 + base.windowSecs - 1) / base.windowSecs
+		if keyPerMinute < cfg.limit {
+			out = append(out, base)
+		}
+	}
+	return out
+}
+
+// configRateLimit is the REST request limit that USAGE_LIMITS sets for the project, counted
+// per minute. The second result is false when the project has none.
+func (s *Server) configRateLimit(projectID string) (resolvedRateLimit, bool) {
+	if s.usageReader == nil || projectID == "" {
+		return resolvedRateLimit{}, false
+	}
+	rl := s.usageReader.RESTRateLimit(projectID, 0)
+	if !rl.Limited || rl.PerMinute <= 0 {
+		return resolvedRateLimit{}, false
+	}
+	return resolvedRateLimit{
+		limit:      int(min(rl.PerMinute, math.MaxInt32)),
+		windowSecs: int(time.Minute.Seconds()),
+		key:        "rl:project:" + projectID,
+	}, true
 }
 
 // sensitiveQueryKeywords is the set of substrings that, when present
@@ -1722,18 +1555,18 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 // redaction in sanitizeQuery. Stored in a map for O(1) substring
 // containment checks (still linear over the small keyword set, but no
 // allocation per lookup) and unexported so callers cannot mutate it
-// at runtime. The list intentionally over-redacts — false positives
+// at runtime. The list intentionally over-redacts: false positives
 // (e.g. an "author" or "design" param) only cost log fidelity, while
 // false negatives leak credentials into logs and traces.
 var sensitiveQueryKeywords = [...]string{
 	"secret",
 	"password",
 	"token",
-	"key",
-	"auth",
+	fieldKey,
+	fieldAuth,
 	"credential",
 	"sig",
-	"jwt",
+	fieldJWT,
 	"bearer",
 	"hmac",
 	"nonce",
@@ -1760,7 +1593,7 @@ func containsSensitiveKeyword(name string) bool {
 // sanitizeQuery returns a query parameter string with values for any
 // param whose name contains a credential keyword replaced by
 // "[REDACTED]". Param names are emitted in sorted order so identical
-// inputs produce byte-identical outputs — log/trace consumers can
+// inputs produce byte-identical outputs: log/trace consumers can
 // dedupe and tests can assert on exact strings.
 func sanitizeQuery(params map[string][]string) string {
 	if len(params) == 0 {

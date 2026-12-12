@@ -52,10 +52,12 @@ Then create a client from the environment.
 
 ## Trigger a Job
 
+Trigger by the job `id`. A slug in its place answers `400`.
+
 <CodeGroup>
   ```ts TypeScript
   const run = await client.triggerJob({
-    pathParams: { jobID: "send-email" },
+    pathParams: { jobID: "job_abc123" },
     body: {
       payload: {
         to: "customer@example.com",
@@ -69,7 +71,7 @@ Then create a client from the environment.
 
   ```python Python
   run = client.jobs.trigger(
-      "send-email",
+      "job_abc123",
       {"payload": {"to": "customer@example.com", "template": "welcome"}},
   )
 
@@ -77,7 +79,7 @@ Then create a client from the environment.
   ```
 
   ```go Go
-  run, err := client.Jobs().Trigger(ctx, "send-email", strait.TriggerInput{
+  run, err := client.Jobs().Trigger(ctx, "job_abc123", strait.TriggerInput{
       Payload: map[string]any{
           "to": "customer@example.com",
           "template": "welcome",

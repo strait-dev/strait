@@ -1,25 +1,34 @@
 # docscheck
 
-The docs CI check. It owns one rule: every package directly under `apps/strait/internal/` has
-a `README.md` that follows the module template in
-[module-readme.md](../../docs/contributing/module-readme.md). No product code imports it; it
-runs as part of `go test ./...`.
+The repository checks. Its code owns four rules: every Go package under `apps/strait/internal/`
+has a `README.md`, and one directly under it follows the module template in
+[module-readme.md](../../docs/contributing/module-readme.md); the Go names the READMEs and the
+root documents give exist; their relative links resolve; and no file has an en or em dash. Its tests also hold the dependency
+policy, the spec index, one release per service image and one Go release (see
+[dependencies.md](../../docs/contributing/dependencies.md)). No product code imports it; it runs
+as part of `go test ./...` and in the docs workflow.
 
 ## Interface
 
 - `TemplateHeadings`: the second-level headings of the template, in order. It must match the
   template block in `module-readme.md`; the two are kept by hand.
-- `Packages(internalDir) ([]string, error)`: the directories under `internalDir` that hold Go
-  code anywhere in their tree, sorted. It skips `.`, `_`, and `testdata` directories, as the
-  go tool does.
-- `CheckREADME(pkg, content) []string`: one message per problem; empty means the README
-  passes. A line over 1 MiB makes it return the single message "cannot read the README"
-  instead of silently skipping the headings after that line.
+- `Packages(dir)`: the directories directly under `dir` that hold Go code anywhere in their
+  tree. `GoPackages(dir)`: every directory at any depth that holds a Go file itself. Both skip
+  `.`, `_`, and `testdata` directories, as the go tool does.
+- `CheckREADME(pkg, content)`: one message per way a README breaks the template. A line over
+  1 MiB makes it return the single message "cannot read the README" instead of silently
+  skipping the headings after that line.
+- `NewIndex(moduleDir, repoDir)` reads the Go names of the module and the file and alert names
+  of the repository. `Index.CheckSymbols(content)` reports the names a document gives that are
+  in neither.
+- `CheckLinks(path, content)`: the relative links of the document at `path` that name a missing
+  file or Markdown heading.
+- `CountDashes(name, content)` counts the en and em dashes of a file, and `CheckDashes(found)`
+  reports each file that has one.
 
 ## Hides
 
-How headings are parsed: fenced code blocks (backticks or tildes, closed only by a fence of the
-same character at least as long) are skipped, and only `## ` lines count as template headings.
+How Markdown is read and how a name is resolved.
 
 ## Seams
 
@@ -31,34 +40,48 @@ Imports only the standard library and, in tests, testify. Nothing imports it.
 
 ## Data
 
-None. It reads `README.md` files from disk.
+None. It reads Markdown, Go and YAML files of the repository from disk; `make freshness` also
+reads the module proxy.
 
 ## How it works
 
-1. `TestModuleREADMEs` lists the packages under `internal/` with `Packages`.
-2. For each package it reads `README.md` and runs `CheckREADME`.
-3. A package on the `undocumented` allowlist in `readme_test.go` must still fail the check; a
-   package off the list must pass it.
-4. Every allowlist entry must still be a package.
+1. `TestModuleREADMEs` runs `CheckREADME` on each package `Packages` finds.
+2. `TestTOOL060_ReadmesMatchTheCode` requires a `README.md` titled after each package
+   `GoPackages` finds.
+3. It then runs `CheckSymbols` and `CheckLinks` over the READMEs under `internal/` and `cmd/`,
+   `apps/strait/README.md`, and the root `README.md`, `ARCHITECTURE.md` and `GLOSSARY.md`.
+4. `TestNoFileHasADash` reads every file git tracks. Release notes and
+   applied migrations are left alone. It is a repository guard (`cmd/ciplan`), so it runs on every
+   change, whatever files the change touches.
 
 ## Invariants and gotchas
 
-- The allowlist only shrinks. Listing a package whose README passes, or one that no longer
-  exists, fails the test, so the pull request that documents or deletes a package also edits
-  the list.
-- Template headings may have extra headings between them (a `## Errors` section, `###`
-  subheadings); only the order of the template headings is checked.
-- The first heading of any level must be `# <package name>`, so a README that opens with a
-  badge or a `##` heading fails.
-- The test finds `internal/` as `..` from its own directory, which holds because `go test` runs
-  each package in its source directory.
+- A backticked span is checked when it reads as a Go name: a name or dotted chain, with an
+  optional call or wildcard, that mixes upper and lower case. A column, a state, an environment
+  variable or a header is not checked, and neither is a wholly lower case name.
+- A name is looked up in the whole module, not the package the README documents, so the check
+  finds a removed or renamed name, not a name in the wrong place.
+- A name from another repository or tool fails. Write it without backticks.
+- Go's test cache does not see files outside `apps/strait`, so run it with `-count=1` after a
+  root document changes.
+- The allowlist `undocumented` in `readme_test.go` only shrinks: listing a package whose README
+  passes, or one that no longer exists, fails.
+- Template headings may have extra headings between them; only their order is checked, and the
+  first heading of any level must be `# <package name>`.
+- The image check reads compose files, `.github/`, the Makefile, shell scripts, Dockerfiles and
+  testcontainers calls. A new way to start a container needs a case in `startedImages`.
+- The checks for the latest Go and module releases skip unless `STRAIT_CHECK_LATEST=1`, so a
+  release published elsewhere cannot fail an unrelated change.
 
 ## Testing
 
-Unit tests only, no fakes: table tests for `CheckREADME`, a temp directory tree for
-`Packages`, and `TestModuleREADMEs` against the real tree.
+Unit tests only, no fakes: table tests over temporary trees for each function, and the two
+checks against the real tree. `specs_test.go` and `dependency_policy_test.go` hold other
+repository checks. Scenario ID prefix: `TOOL`.
 
 ## Changing it
 
 A change to the template changes `TemplateHeadings`, the template block in
-`apps/strait/docs/contributing/module-readme.md`, and every README that already passes.
+`apps/strait/docs/contributing/module-readme.md`, and every README that already passes. A new
+root document joins the list in `references_test.go` and the paths of
+`readers` in `apps/strait/cmd/ciplan/packages.go`.

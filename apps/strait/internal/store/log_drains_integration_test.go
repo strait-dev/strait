@@ -4,14 +4,14 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 func TestCreateLogDrain(t *testing.T) {
@@ -21,7 +21,7 @@ func TestCreateLogDrain(t *testing.T) {
 
 	drain := &domain.LogDrain{
 		ID:          newID(),
-		ProjectID:   "project-log-drain-create",
+		ProjectID:   testutil.ID("project-log-drain-create"),
 		Name:        "drain-1",
 		DrainType:   "http",
 		EndpointURL: "https://logs.example.com/ingest",
@@ -32,7 +32,7 @@ func TestCreateLogDrain(t *testing.T) {
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, drain))
 
-	got, err := st.GetLogDrain(ctx, drain.ID, drain.ProjectID)
+	got, err := st.GetLogDrainScoped(ctx, scopedProject(drain.ProjectID), drain.ID)
 	require.NoError(t, err)
 	require.Equal(t, drain.
 		ID,
@@ -78,7 +78,6 @@ func TestCreateLogDrain(t *testing.T) {
 		IsZero())
 	require.False(t, got.UpdatedAt.
 		IsZero())
-
 }
 
 func TestGetLogDrain_NotFound(t *testing.T) {
@@ -86,11 +85,9 @@ func TestGetLogDrain_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	_, err := st.GetLogDrain(ctx, newID(), "project-nonexistent")
-	require.True(t, errors.Is(err, store.
-		ErrLogDrainNotFound,
-	))
-
+	_, err := st.GetLogDrainScoped(ctx, scopedProject(testutil.ID("project-nonexistent")), newID())
+	require.ErrorIs(t, err, store.
+		ErrLogDrainNotFound)
 }
 
 func TestListLogDrains(t *testing.T) {
@@ -98,7 +95,7 @@ func TestListLogDrains(t *testing.T) {
 	mustClean(t, ctx)
 	st := mustStore(t)
 
-	projectID := "project-log-drain-list"
+	projectID := testutil.ID("project-log-drain-list")
 
 	d1 := &domain.LogDrain{
 		ID: newID(), ProjectID: projectID, Name: "drain-1",
@@ -116,7 +113,7 @@ func TestListLogDrains(t *testing.T) {
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, d2))
 
-	drains, err := st.ListLogDrains(ctx, projectID)
+	drains, err := st.ListLogDrainsScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.Len(t, drains,
 		2,
@@ -131,7 +128,6 @@ func TestListLogDrains(t *testing.T) {
 			ID)
 
 	// Ordered by created_at DESC: d2 first
-
 }
 
 func TestListLogDrains_CrossProject(t *testing.T) {
@@ -140,27 +136,26 @@ func TestListLogDrains_CrossProject(t *testing.T) {
 	st := mustStore(t)
 
 	drainA := &domain.LogDrain{
-		ID: newID(), ProjectID: "project-a", Name: "drain-a",
+		ID: newID(), ProjectID: testutil.ID("project-a"), Name: "drain-a",
 		DrainType: "http", EndpointURL: "https://example.com/a",
 		AuthType: "none", LevelFilter: []string{}, Enabled: true,
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, drainA))
 
 	drainB := &domain.LogDrain{
-		ID: newID(), ProjectID: "project-b", Name: "drain-b",
+		ID: newID(), ProjectID: testutil.ID("project-b"), Name: "drain-b",
 		DrainType: "http", EndpointURL: "https://example.com/b",
 		AuthType: "none", LevelFilter: []string{}, Enabled: true,
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, drainB))
 
-	drains, err := st.ListLogDrains(ctx, "project-a")
+	drains, err := st.ListLogDrainsScoped(ctx, scopedProject(testutil.ID("project-a")))
 	require.NoError(t, err)
 	require.Len(t, drains,
 		1,
 	)
 	require.Equal(t, drainA.
 		ID, drains[0].ID)
-
 }
 
 func TestUpdateLogDrain(t *testing.T) {
@@ -169,13 +164,13 @@ func TestUpdateLogDrain(t *testing.T) {
 	st := mustStore(t)
 
 	drain := &domain.LogDrain{
-		ID: newID(), ProjectID: "project-log-drain-update", Name: "original-name",
+		ID: newID(), ProjectID: testutil.ID("project-log-drain-update"), Name: "original-name",
 		DrainType: "http", EndpointURL: "https://example.com/update",
 		AuthType: "none", LevelFilter: []string{}, Enabled: true,
 	}
 	require.NoError(t, st.CreateLogDrain(ctx, drain))
 
-	original, err := st.GetLogDrain(ctx, drain.ID, drain.ProjectID)
+	original, err := st.GetLogDrainScoped(ctx, scopedProject(drain.ProjectID), drain.ID)
 	require.NoError(t, err)
 
 	time.Sleep(time.Millisecond)
@@ -187,7 +182,7 @@ func TestUpdateLogDrain(t *testing.T) {
 		patch,
 	))
 
-	got, err := st.GetLogDrain(ctx, drain.ID, drain.ProjectID)
+	got, err := st.GetLogDrainScoped(ctx, scopedProject(drain.ProjectID), drain.ID)
 	require.NoError(t, err)
 	require.Equal(t, "updated-drain",
 
@@ -197,7 +192,6 @@ func TestUpdateLogDrain(t *testing.T) {
 		After(original.
 			UpdatedAt,
 		))
-
 }
 
 func TestDeleteLogDrain(t *testing.T) {
@@ -206,7 +200,7 @@ func TestDeleteLogDrain(t *testing.T) {
 	st := mustStore(t)
 
 	drain := &domain.LogDrain{
-		ID: newID(), ProjectID: "project-log-drain-delete", Name: "to-delete",
+		ID: newID(), ProjectID: testutil.ID("project-log-drain-delete"), Name: "to-delete",
 		DrainType: "http", EndpointURL: "https://example.com/delete",
 		AuthType: "none", LevelFilter: []string{}, Enabled: true,
 	}
@@ -216,14 +210,11 @@ func TestDeleteLogDrain(t *testing.T) {
 		ProjectID,
 	))
 
-	_, err := st.GetLogDrain(ctx, drain.ID, drain.ProjectID)
-	require.True(t, errors.Is(err, store.
-		ErrLogDrainNotFound,
-	))
+	_, err := st.GetLogDrainScoped(ctx, scopedProject(drain.ProjectID), drain.ID)
+	require.ErrorIs(t, err, store.
+		ErrLogDrainNotFound)
 
 	err = st.DeleteLogDrain(ctx, drain.ID, drain.ProjectID)
-	require.True(t, errors.Is(err, store.
-		ErrLogDrainNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrLogDrainNotFound)
 }

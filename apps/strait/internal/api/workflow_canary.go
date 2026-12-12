@@ -6,7 +6,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"strait/internal/billing"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/workflow"
@@ -39,8 +38,11 @@ func (s *Server) handleCreateCanaryDeployment(ctx context.Context, input *Create
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	wf, err := s.workflowForCanaryDeployment(ctx, req.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, req.WorkflowID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireCanaryEnvironment(ctx, wf.ID, req.SourceVersion, req.TargetVersion); err != nil {
 		return nil, err
 	}
 
@@ -54,18 +56,18 @@ func (s *Server) handleCreateCanaryDeployment(ctx context.Context, input *Create
 		AutoPromote:   workflow.MarshalAutoPromoteConfig(req.AutoPromote),
 	}
 
-	if err := s.store.CreateCanaryDeployment(ctx, canary); err != nil {
+	if err := s.workflowCanaryStore().CreateCanaryDeployment(ctx, canary); err != nil {
 		if errors.Is(err, store.ErrCanaryAlreadyActive) {
 			return nil, huma.Error409Conflict("an active canary deployment already exists for this workflow")
 		}
-		return nil, huma.Error500InternalServerError("failed to create canary deployment")
+		return nil, internalError("failed to create canary deployment", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionCanaryDeploymentCreated, "canary_deployment", canary.ID, map[string]any{
-		"workflow_id":    req.WorkflowID,
+		fieldWorkflowID:  req.WorkflowID,
 		"source_version": req.SourceVersion,
 		"target_version": req.TargetVersion,
-		"traffic_pct":    req.TrafficPct,
+		fieldTrafficPct:  req.TrafficPct,
 	})
 
 	return &CreateCanaryOutput{Body: canary}, nil
@@ -89,37 +91,41 @@ func (s *Server) handleUpdateCanaryDeployment(ctx context.Context, input *Update
 		return nil, newValidationError(err)
 	}
 
-	if _, err := s.workflowForCanaryDeployment(ctx, input.WorkflowID); err != nil {
+	scope, err := s.canaryScope(ctx, input.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireWorkflowEnvironment(ctx, input.WorkflowID); err != nil {
 		return nil, err
 	}
 
 	// Fetch before mutating so we have a snapshot to return.
-	canary, err := s.store.GetActiveCanaryDeployment(ctx, input.WorkflowID)
+	canary, err := s.workflowCanaryStore().GetActiveCanaryDeployment(ctx, scope, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
 			return nil, huma.Error404NotFound("no active canary deployment found for this workflow")
 		}
-		return nil, huma.Error500InternalServerError("failed to load canary deployment")
+		return nil, internalError("failed to load canary deployment", err)
 	}
 
-	if err := s.store.UpdateCanaryDeploymentTraffic(ctx, input.WorkflowID, input.Body.TrafficPct); err != nil {
+	if err := s.workflowCanaryStore().UpdateCanaryDeploymentTraffic(ctx, scope, input.WorkflowID, input.Body.TrafficPct); err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
 			return nil, huma.Error404NotFound("no active canary deployment found for this workflow")
 		}
-		return nil, huma.Error500InternalServerError("failed to update canary deployment")
+		return nil, internalError("failed to update canary deployment", err)
 	}
 	canary.TrafficPct = input.Body.TrafficPct
 
 	if input.Body.TrafficPct >= 100 {
-		if err := s.store.CompleteCanaryDeployment(ctx, input.WorkflowID, "completed"); err != nil {
-			return nil, huma.Error500InternalServerError("failed to complete canary deployment")
+		if err := s.workflowCanaryStore().CompleteCanaryDeployment(ctx, scope, input.WorkflowID, wordCompleted); err != nil {
+			return nil, internalError("failed to complete canary deployment", err)
 		}
-		canary.Status = "completed"
+		canary.Status = wordCompleted
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionCanaryDeploymentUpdated, "canary_deployment", input.WorkflowID, map[string]any{
-		"workflow_id": input.WorkflowID,
-		"traffic_pct": input.Body.TrafficPct,
+		fieldWorkflowID: input.WorkflowID,
+		fieldTrafficPct: input.Body.TrafficPct,
 	})
 
 	return &UpdateCanaryOutput{Body: canary}, nil
@@ -134,31 +140,29 @@ type RollbackCanaryOutput struct {
 }
 
 func (s *Server) handleRollbackCanaryDeployment(ctx context.Context, input *RollbackCanaryInput) (*RollbackCanaryOutput, error) {
-	if _, err := s.workflowForCanaryDeployment(ctx, input.WorkflowID); err != nil {
+	scope, err := s.canaryScope(ctx, input.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireWorkflowEnvironment(ctx, input.WorkflowID); err != nil {
 		return nil, err
 	}
 
-	// First set traffic to 0.
-	if err := s.store.UpdateCanaryDeploymentTraffic(ctx, input.WorkflowID, 0); err != nil {
+	if err := s.workflowCanaryStore().CompleteCanaryDeployment(ctx, scope, input.WorkflowID, "rolled_back"); err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
 			return nil, huma.Error404NotFound("no active canary deployment found for this workflow")
 		}
-		return nil, huma.Error500InternalServerError("failed to rollback canary deployment")
-	}
-
-	// Then mark as rolled back.
-	if err := s.store.CompleteCanaryDeployment(ctx, input.WorkflowID, "rolled_back"); err != nil {
-		return nil, huma.Error500InternalServerError("failed to finalize canary rollback")
+		return nil, internalError("failed to rollback canary deployment", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionCanaryDeploymentRolledBack, "canary_deployment", input.WorkflowID, map[string]any{
-		"workflow_id": input.WorkflowID,
+		fieldWorkflowID: input.WorkflowID,
 	})
 
 	return &RollbackCanaryOutput{Body: map[string]any{
-		"workflow_id": input.WorkflowID,
-		"traffic_pct": 0,
-		"status":      "rolled_back",
+		fieldWorkflowID: input.WorkflowID,
+		fieldTrafficPct: 0,
+		fieldStatus:     "rolled_back",
 	}}, nil
 }
 
@@ -171,34 +175,42 @@ type GetCanaryStatusOutput struct {
 }
 
 func (s *Server) handleGetCanaryStatus(ctx context.Context, input *GetCanaryStatusInput) (*GetCanaryStatusOutput, error) {
-	if _, err := s.workflowForCanaryDeployment(ctx, input.WorkflowID); err != nil {
+	scope, err := s.canaryScope(ctx, input.WorkflowID)
+	if err != nil {
 		return nil, err
 	}
 
-	canary, err := s.store.GetActiveCanaryDeployment(ctx, input.WorkflowID)
+	canary, err := s.workflowCanaryStore().GetActiveCanaryDeployment(ctx, scope, input.WorkflowID)
 	if err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
 			return nil, huma.Error404NotFound("no active canary deployment found for this workflow")
 		}
-		return nil, huma.Error500InternalServerError("failed to load canary deployment")
+		return nil, internalError("failed to load canary deployment", err)
 	}
 
 	return &GetCanaryStatusOutput{Body: canary}, nil
 }
 
-func (s *Server) workflowForCanaryDeployment(ctx context.Context, workflowID string) (*domain.Workflow, error) {
-	wf, err := s.store.GetWorkflow(ctx, workflowID)
+// requireCanaryEnvironment checks the workflow as it is and each version the
+// new canary would send traffic to.
+func (s *Server) requireCanaryEnvironment(ctx context.Context, workflowID string, versions ...int) error {
+	if err := s.requireWorkflowEnvironment(ctx, workflowID); err != nil {
+		return err
+	}
+	for _, version := range versions {
+		err := s.startTargets().CheckRunEnvironment(ctx, accessActor(ctx), workflowID, version)
+		if err != nil {
+			return startEnvironmentError(err, "workflow not found")
+		}
+	}
+	return nil
+}
+
+// canaryScope is the project of a workflow the caller may reach.
+func (s *Server) canaryScope(ctx context.Context, workflowID string) (store.ProjectScope, error) {
+	wf, err := s.ownedWorkflow(ctx, workflowID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return store.ProjectScope{}, err
 	}
-	if wf == nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	if err := s.checkFeatureAllowed(ctx, wf.ProjectID, billing.FeatureCanaryDeployments, "Canary deployments"); err != nil {
-		return nil, err
-	}
-	return wf, nil
+	return requestProjectScope(wf.ProjectID)
 }

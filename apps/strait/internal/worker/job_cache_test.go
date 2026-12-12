@@ -73,11 +73,10 @@ func TestJobCache_ExpiresAfterTTL(t *testing.T) {
 			"job-ttl",
 			job))
 
-	time.Sleep(3 * time.Second)
-
-	_, err := jobCache.Get(ctx, "job-ttl")
-	require.Error(t,
-		err)
+	require.Eventually(t, func() bool {
+		_, err := jobCache.Get(ctx, "job-ttl")
+		return err != nil
+	}, 10*time.Second, 20*time.Millisecond, "the entry never expired")
 }
 
 func TestJobCache_OverwriteUpdatesValue(t *testing.T) {
@@ -197,7 +196,8 @@ func TestWorkerJobCache_UsesUpdatedAtVersionForRedisCAS(t *testing.T) {
 		t, cache.Set(t.Context(), "job-versioned",
 
 			&domain.
-				Job{ID: "job-versioned", Version: 3,
+				Job{
+				ID: "job-versioned", Version: 3,
 				Name: "cached", UpdatedAt: updatedAt,
 			}))
 
@@ -485,7 +485,7 @@ func TestJobCache_NilCacheDisablesLookup(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	job, err := e.resolveJobForRun(ctx, run)
 	require.NoError(
@@ -503,6 +503,7 @@ func TestWorkerCache_ConstructedFromExecutorConfig(t *testing.T) {
 	t.Parallel()
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:      testRunTokenKey,
 		Pool:               NewPool(1),
 		Queue:              &mockExecQueue{},
 		Store:              &mockExecutorStore{},
@@ -549,6 +550,7 @@ func TestWorkerStrongCacheConstructorRegistersRuntimeNamespace(t *testing.T) {
 	registry := straitcache.NewRegistry(straitcache.RegistryConfig{Origin: "worker-test"})
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey: testRunTokenKey,
 		Pool:          NewPool(1),
 		Queue:         &mockExecQueue{},
 		Store:         &mockExecutorStore{},
@@ -594,13 +596,14 @@ func TestResolveJobForRun_CachesPinnedVersion(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:   testRunTokenKey,
 		Pool:            NewPool(1),
 		Queue:           &mockExecQueue{},
 		Store:           store,
 		JobCacheTTL:     5 * time.Minute,
 		VersionCacheTTL: 30 * time.Minute,
 	})
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	for range 2 {
 		job, err := exec.resolveJobForRun(t.Context(), run)
@@ -640,13 +643,14 @@ func TestResolveExecutionPolicy_WarmPathUsesCachedRunVersionAndSteps(t *testing.
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:      testRunTokenKey,
 		Pool:               NewPool(1),
 		Queue:              &mockExecQueue{},
 		Store:              store,
 		VersionCacheTTL:    30 * time.Minute,
 		RunVersionCacheTTL: 10 * time.Minute,
 	})
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	for range 2 {
@@ -684,13 +688,14 @@ func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:   testRunTokenKey,
 		Pool:            NewPool(1),
 		Queue:           &mockExecQueue{},
 		Store:           store,
 		VersionCacheTTL: 30 * time.Minute,
 	})
 
-	first, err := exec.getWorkflowStepsForVersion(t.Context(), "wf-1", 3)
+	first, err := exec.getWorkflowStepsForVersion(t.Context(), testScope(), "wf-1", 3)
 	require.NoError(
 		t, err)
 
@@ -700,7 +705,7 @@ func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
 	first[0].ApprovalApprovers[0] = "mutated"
 	first[0].StageNotifications[0] = '{'
 
-	second, err := exec.getWorkflowStepsForVersion(t.Context(), "wf-1", 3)
+	second, err := exec.getWorkflowStepsForVersion(t.Context(), testScope(), "wf-1", 3)
 	require.NoError(
 		t, err)
 	require.EqualValues(t, 1, listStepsCalls.
@@ -725,12 +730,13 @@ func TestJobHealthCache_BucketHitAvoidsStore(t *testing.T) {
 
 	var healthCalls atomic.Int64
 	store := &mockExecutorStore{
-		getJobHealthStatsFn: func(_ context.Context, jobID string, _ time.Time) (*orcstore.JobHealthStats, error) {
+		getJobHealthStatsFn: func(_ context.Context, _ string, _ time.Time) (*orcstore.JobHealthStats, error) {
 			healthCalls.Add(1)
 			return &orcstore.JobHealthStats{TotalRuns: 10, HealthScore: 99}, nil
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              NewPool(1),
 		Queue:             &mockExecQueue{},
 		Store:             store,
@@ -738,12 +744,12 @@ func TestJobHealthCache_BucketHitAvoidsStore(t *testing.T) {
 	})
 	now := time.Unix(1_700_000_000, 0)
 
-	first, err := exec.getJobHealthStats(t.Context(), "job-1", now)
+	first, err := exec.getJobHealthStats(t.Context(), testProjectID, "job-1", now)
 	require.NoError(
 		t, err)
 
 	first.TotalRuns = 999
-	second, err := exec.getJobHealthStats(t.Context(), "job-1", now.Add(10*time.Second))
+	second, err := exec.getJobHealthStats(t.Context(), testProjectID, "job-1", now.Add(10*time.Second))
 	require.NoError(
 		t, err)
 	require.EqualValues(t, 1, healthCalls.Load())
@@ -767,7 +773,7 @@ func TestJobCache_ResolveJobForRun_CacheHit(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	// First call: cache miss, hits DB.
 	job, err := e.resolveJobForRun(ctx, run)
@@ -802,17 +808,17 @@ func TestJobCache_ResolveJobForRun_CacheExpiry(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	// First call: populates cache.
 	_, _ = e.resolveJobForRun(ctx, run)
 	require.EqualValues(t, 1, dbCalls.Load())
 
-	time.Sleep(3 * time.Second)
-
 	// After TTL: cache miss, hits DB again.
-	_, _ = e.resolveJobForRun(ctx, run)
-	require.EqualValues(t, 2, dbCalls.Load())
+	require.Eventually(t, func() bool {
+		_, _ = e.resolveJobForRun(ctx, run)
+		return dbCalls.Load() == 2
+	}, 10*time.Second, 20*time.Millisecond, "the entry never expired")
 }
 
 func TestResolveJob_CacheHit(t *testing.T) {
@@ -827,15 +833,16 @@ func TestResolveJob_CacheHit(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  5 * time.Minute,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
+		JobCacheTTL:   5 * time.Minute,
 	})
 	t.Cleanup(exec.CloseCache)
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	job1, err := exec.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -855,11 +862,12 @@ func TestDeepSecResolveJob_ClonesCachedJobBeforeEnvironmentOverrideMutation(t *t
 	t.Parallel()
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Hour,
-		JobCacheTTL:  5 * time.Minute,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         &mockExecutorStore{},
+		PollInterval:  time.Hour,
+		JobCacheTTL:   5 * time.Minute,
 	})
 	t.Cleanup(exec.CloseCache)
 
@@ -871,7 +879,7 @@ func TestDeepSecResolveJob_ClonesCachedJobBeforeEnvironmentOverrideMutation(t *t
 
 				cached))
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	resolved, err := exec.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -889,54 +897,6 @@ func TestDeepSecResolveJob_ClonesCachedJobBeforeEnvironmentOverrideMutation(t *t
 	)
 }
 
-func TestDeepSecResolveJob_RefreshesLatestPolicyCacheHit(t *testing.T) {
-	t.Parallel()
-
-	var getJobCalls atomic.Int32
-	store := &mockExecutorStore{
-		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
-			getJobCalls.Add(1)
-			return &domain.Job{
-				ID:            "job-1",
-				ProjectID:     "proj-1",
-				Version:       2,
-				VersionID:     "v2",
-				VersionPolicy: domain.VersionPolicyLatest,
-				EndpointURL:   "https://fresh.example/run",
-			}, nil
-		},
-	}
-	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  5 * time.Minute,
-	})
-	t.Cleanup(exec.CloseCache)
-	require.NoError(
-		t, exec.jobCache.
-			Set(context.Background(),
-				"job-1",
-
-				&domain.Job{ID: "job-1", ProjectID: "proj-1", Version: 1, VersionPolicy: domain.VersionPolicyLatest,
-
-					EndpointURL: "https://stale.example/run",
-				}))
-
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
-	resolved, err := exec.resolveJobForRun(context.Background(), run)
-	require.NoError(
-		t, err)
-	require.EqualValues(t, 1, getJobCalls.Load())
-	require.False(t,
-		resolved.Version !=
-			2 || resolved.
-			EndpointURL !=
-			"https://fresh.example/run",
-	)
-}
-
 func TestResolveJob_CacheExpiry(t *testing.T) {
 	t.Parallel()
 
@@ -949,20 +909,22 @@ func TestResolveJob_CacheExpiry(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  1 * time.Second,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
+		JobCacheTTL:   1 * time.Second,
 	})
 	t.Cleanup(exec.CloseCache)
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	_, _ = exec.resolveJobForRun(context.Background(), run)
-	time.Sleep(3 * time.Second)
-	_, _ = exec.resolveJobForRun(context.Background(), run)
-	assert.EqualValues(t, 2, getJobCalls.Load())
+	assert.Eventually(t, func() bool {
+		_, _ = exec.resolveJobForRun(context.Background(), run)
+		return getJobCalls.Load() == 2
+	}, 10*time.Second, 20*time.Millisecond, "the entry never expired")
 }
 
 func TestResolveJob_CacheDisabledWhenTTLZero(t *testing.T) {
@@ -977,14 +939,15 @@ func TestResolveJob_CacheDisabledWhenTTLZero(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  0,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
+		JobCacheTTL:   0,
 	})
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	_, _ = exec.resolveJobForRun(context.Background(), run)
 	_, _ = exec.resolveJobForRun(context.Background(), run)

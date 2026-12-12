@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -10,31 +9,43 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/lmittmann/tint"
+	"github.com/redis/go-redis/v9"
+	concpool "github.com/sourcegraph/conc/pool"
+	"go.opentelemetry.io/otel"
+	otelattr "go.opentelemetry.io/otel/attribute"
+	otelmetric "go.opentelemetry.io/otel/metric"
+
 	"strait/internal/api"
-	"strait/internal/billing"
-	"strait/internal/cdc"
+	grpcserver "strait/internal/api/grpc"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/crypto"
-	"strait/internal/domain"
+	"strait/internal/eventfilter"
 	"strait/internal/health"
 	"strait/internal/queue"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
+	"strait/internal/usage"
+	"strait/internal/wake"
 	"strait/internal/webhook"
 	"strait/internal/workflow"
-
-	"github.com/lmittmann/tint"
-	"github.com/redis/go-redis/v9"
-	concpool "github.com/sourcegraph/conc/pool"
-	otelattr "go.opentelemetry.io/otel/attribute"
-	otelmetric "go.opentelemetry.io/otel/metric"
 )
 
-var version = "dev"
-var commit = "none"
-var date = "unknown"
+// The process modes and the command that runs them.
+const (
+	modeAPI      = "api"
+	modeWorker   = "worker"
+	modeAll      = "all"
+	serveCommand = "serve"
+)
+
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -44,30 +55,15 @@ func main() {
 	os.Exit(code)
 }
 
-func validateCloudBillingConfig(edition domain.Edition, cfg *config.Config) error {
-	if cfg == nil || edition != domain.EditionCloud {
-		return nil
-	}
-	if cfg.SentryEnvironment == "development" || cfg.SentryEnvironment == "test" {
-		return nil
-	}
-	if !cfg.BillingEnforcementEnabled {
-		return fmt.Errorf("cloud billing enforcement requires BILLING_ENFORCEMENT_ENABLED=true in non-development environments")
-	}
-	if cfg.StripeWebhookSecret == "" {
-		return fmt.Errorf("cloud billing enforcement requires STRIPE_WEBHOOK_SECRET in non-development environments")
-	}
-	return nil
-}
-
 func run(ctx context.Context) int {
-	if err := newRootCommand().ExecuteContext(ctx); err != nil {
+	if err := newRootCommand().ExecuteContext(ctx); err != nil { //nolint:contextcheck // cobra hands each command the context through ExecuteContext
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
 	}
 	return 0
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // startup order, and the reverse order of its defers is the shutdown order
 func runServe(ctx context.Context, modeOverride string) error {
 	// Load config
 	cfg, err := config.Load()
@@ -82,13 +78,18 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	// Validate mode
 	switch cfg.Mode {
-	case "api", "worker", "all":
-		// Standard modes — fall through to normal service startup.
+	case modeAPI, modeWorker, modeAll:
+		// Standard modes: fall through to normal service startup.
 	default:
 		return fmt.Errorf("invalid mode %q: must be api, worker, or all", cfg.Mode)
 	}
 
-	setupLogging(cfg.LogLevel, cfg.LogFormat)
+	logDrainAllow, err := parseLogDrainAllowlist(cfg)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	setupLogging(cfg.LogLevel, cfg.LogFormat, "strait", cfg.SentryEnvironment)
 
 	if cfg.SentryDSN != "" {
 		release := cfg.SentryRelease
@@ -121,6 +122,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 			"release", release,
 			"traces_sample_rate", cfg.SentryTracesSampleRate,
 		)
+	} else {
+		telemetry.DisableSentry()
 	}
 
 	slog.Info("starting strait",
@@ -131,11 +134,11 @@ func runServe(ctx context.Context, modeOverride string) error {
 	)
 
 	// Initialize OpenTelemetry tracing
-	shutdownTracer, err := telemetry.Init(ctx, "strait", cfg.OTELEndpoint, cfg.SentryEnvironment)
+	shutdownTracer, err := telemetry.InitWithOptions(ctx, "strait", cfg.OTELEndpoint, cfg.SentryEnvironment, telemetry.TraceOptions{SampleRate: cfg.OTELTracesSampleRate})
 	if err != nil {
 		return fmt.Errorf("init telemetry: %w", err)
 	}
-	defer func() {
+	defer func() { //nolint:contextcheck // flushes after the serve context is already cancelled
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
 		if err := shutdownTracer(shutdownCtx); err != nil {
@@ -147,7 +150,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if err != nil {
 		return fmt.Errorf("init metrics: %w", err)
 	}
-	defer func() {
+	defer func() { //nolint:contextcheck // flushes after the serve context is already cancelled
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
 		if err := shutdownMetrics(shutdownCtx); err != nil {
@@ -176,7 +179,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	if err != nil {
 		return fmt.Errorf("init log bridge: %w", err)
 	}
-	defer func() {
+	defer func() { //nolint:contextcheck // flushes after the serve context is already cancelled
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
 		if err := shutdownLogBridge(shutdownCtx); err != nil {
@@ -192,7 +195,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	}
 
 	// Initialize ClickHouse (optional analytics backend).
-	// ClickHouse is never required for operational correctness — degrade gracefully.
+	// ClickHouse is never required for operational correctness; degrade gracefully.
 	chClient, err := clickhouse.New(clickhouse.Config{
 		URL:          cfg.ClickHouseURL,
 		Database:     cfg.ClickHouseDatabase,
@@ -214,16 +217,21 @@ func runServe(ctx context.Context, modeOverride string) error {
 		slog.Info("clickhouse enabled", "database", cfg.ClickHouseDatabase)
 	}
 
-	// DB pool must be deferred before the exporter so LIFO order ensures:
-	// exporter.Stop() (flush + goroutine drain) runs before dbPool.Close().
-	dbPool, err := connectDatabase(ctx, cfg)
+	// The DB pools must be deferred before the exporter so LIFO order ensures:
+	// exporter.Stop() (flush + goroutine drain) runs before pools.Close().
+	waker := wake.New(slog.Default())
+	pools, err := connectDatabasePools(ctx, cfg, waker.Instrument)
 	if err != nil {
 		if chClient != nil {
 			_ = chClient.Close()
 		}
 		return err
 	}
-	defer dbPool.Close()
+	defer pools.Close()
+	// A wake is what lets an idle executor claim at once, so it is sent on the
+	// dispatch pool.
+	stopWaker := startWaker(ctx, waker, pools.dispatch)
+	defer stopWaker()
 	if chClient != nil {
 		defer chClient.Close()
 	}
@@ -240,112 +248,108 @@ func runServe(ctx context.Context, modeOverride string) error {
 				FlushFailures:  metrics.ClickHouseFlushFailures,
 			})
 		}
-		chExporter.Start(ctx)
+		startExporter(ctx, chExporter)
 		defer chExporter.Stop()
 		slog.Info("clickhouse exporter enabled",
 			"batch_size", cfg.ClickHouseBatchSize,
 			"flush_interval", cfg.ClickHouseFlushInterval,
 		)
-
-		// Wire approval change hook so workflow approvals flow to ClickHouse.
-		store.OnApprovalChanged = func(_ context.Context, approval *domain.WorkflowStepApproval) {
-			if approval == nil {
-				return
-			}
-			chExporter.Enqueue(clickhouse.WorkflowApprovalEventRecord{
-				ApprovalID:    approval.ID,
-				WorkflowRunID: approval.WorkflowRunID,
-				StepRunID:     approval.WorkflowStepRunID,
-				Status:        approval.Status,
-				RequestedAt:   approval.RequestedAt,
-				ApprovedAt:    approval.ApprovedAt,
-			})
-		}
 	}
 
-	poolTuner, err := store.NewPoolTuner(dbPool, slog.Default(), cfg.DBMaxConns, cfg.DBMinConns)
+	poolTuners, err := newPoolTuners(pools)
 	if err != nil {
-		return fmt.Errorf("init pool tuner: %w", err)
+		return err
 	}
 
 	// Run migrations
-	if err := runMigrations(cfg.DatabaseURL, cfg.MigrationMode, cfg.MigrationLockTimeout); err != nil {
+	if err := runMigrations(cfg.DatabaseURL, cfg.MigrationMode, cfg.MigrationLockTimeout); err != nil { //nolint:contextcheck // migrations are bounded by their own lock timeout
 		return fmt.Errorf("run migrations: %w", err)
 	}
 
-	cacheWarmer, err := store.NewCacheWarmer(dbPool, slog.Default())
+	if err := pools.checkScopes(ctx); err != nil {
+		return err
+	}
+	// Startup reads and the health probes span projects.
+	startupCtx := store.PlatformContext(ctx, store.PlatformMonitoring)
+
+	cacheWarmer, err := store.NewCacheWarmer(pools.serviceDB, slog.Default())
 	if err != nil {
 		return fmt.Errorf("init cache warmer: %w", err)
 	}
-	if err := cacheWarmer.Warm(ctx); err != nil {
+	if err := cacheWarmer.Warm(startupCtx); err != nil {
 		return fmt.Errorf("warm query cache: %w", err)
 	}
 
 	// Create dependencies.
 	//
-	// NewWithContextRouting wraps the pool in a DBTX that transparently
-	// routes through a per-request transaction when one is bound to the
-	// request context (see store.ContextWithTx and the rlsTxMiddleware
-	// in internal/api). Worker-mode code paths never bind a tx so the
-	// wrapper falls through to the pool — zero behavior change there.
-	// The API path gets real RLS enforcement because the middleware
-	// begins a tx, runs SELECT set_config('app.current_project_id', ...)
-	// on it, and every subsequent store call inside the request runs on
-	// the same tx.
-	queries := store.NewWithContextRouting(dbPool)
-	if chClient != nil {
-		queries.SetClickHouseDB(chClient.DB())
+	// Each path gets a store and a queue on its own pool. The stores route
+	// through the request transaction or read scope on the context (see
+	// store.NewWithContextRouting), which is how row level security applies to
+	// API requests; work with neither goes straight to the pool.
+	sealer, err := newSealer(ctx, cfg)
+	if err != nil {
+		return err
 	}
-	queries.SetSecretEncryptionKey(cfg.SecretEncryptionKey)
-	queries.SetOldSecretEncryptionKeys(cfg.EncryptionKeyOld)
-	if cfg.RunRetentionShort > 0 {
-		queries.SetMaxSLOWindowHours(int(cfg.RunRetentionShort.Hours()))
-	}
-	if cfg.InternalSecret != "" {
-		auditKey, auditKeyErr := store.DeriveAuditSigningKey(cfg.InternalSecret)
-		if auditKeyErr != nil {
-			return fmt.Errorf("derive audit signing key: %w", auditKeyErr)
-		}
-		queries.SetAuditSigningKey(auditKey)
-	}
-	bp := queue.NewBackpressure(dbPool, queue.BackpressureConfig{
+	bp := queue.NewBackpressure(pools.serviceDB, queue.BackpressureConfig{
 		DefaultMaxTokens:    cfg.BackpressureDefaultMaxTokens,
 		DefaultRefillPerSec: cfg.BackpressureDefaultRefillPerSec,
 		LocalLeaseSize:      cfg.BackpressureLocalLeaseSize,
 	}, cfg.BackpressureEnabled)
-	runWriter := queue.NewPostgresRunWriter(
-		dbPool,
-		queue.WithBackpressureController(bp),
-	)
-	q := queue.NewPgQueQueue(dbPool, runWriter, queue.PgQueConfig{
-		MaintenanceInterval: cfg.QueuePgQueMaintenanceInterval,
-		RotationPeriod:      cfg.QueuePgQueRotationPeriod,
-	})
-
 	pub, rdb, err := connectRedis(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	if err := validateBillingRedisDependency(cfg, rdb); err != nil {
+	defer rdb.Close()
+	// Runs first: the publisher's subscriptions must stop before their client.
+	defer func() { _ = pub.Close() }()
+
+	usageRT, err := newUsageRuntime(cfg, pools.serviceDB, rdb)
+	if err != nil {
 		return err
 	}
-	defer rdb.Close()
+	paths, err := newDataPaths(pools, queue.PgQueConfig{
+		TickInterval:        cfg.QueuePgQueTickInterval,
+		TickIdleInterval:    cfg.QueuePgQueTickIdleInterval,
+		MaintenanceInterval: cfg.QueuePgQueMaintenanceInterval,
+		RotationPeriod:      cfg.QueuePgQueRotationPeriod,
+		Lease:               cfg.StaleThreshold,
+		Partitions:          cfg.WorkerPartitions,
+		RunAdmission:        queue.UsageRunAdmission(usageRT.svc),
+		RunCounter:          queue.UsageRunCounter(usageRT.svc),
+	}, bp, func(queries *store.Queries) error {
+		if chClient != nil {
+			queries.SetClickHouseDB(chClient.DB())
+		}
+		queries.SetSealer(sealer)
+		return setQueryKeys(queries, cfg)
+	})
+	if err != nil {
+		return err
+	}
 
 	g := concpool.New().WithContext(ctx).WithFailFast()
-	g.Go(func(ctx context.Context) error {
-		return poolTuner.Run(ctx)
-	})
+	for _, tuner := range poolTuners {
+		g.Go(tuner.Run)
+	}
 	cacheRegistry, cacheBus := startCacheBus(g, pub)
-	g.Go(func(ctx context.Context) error {
-		q.RunTicker(ctx)
+	goPlatform(g, store.PlatformScheduler, func(ctx context.Context) error {
+		paths.dispatch.queue.RunTicker(ctx)
 		return nil
 	})
+	g.Go(bp.RunRefills)
+	startUsageReconcile(g, usageRT)
+	startUsageLeases(g, usageRT)
 
+	webhookBreaker := webhook.NewRedisWebhookCircuitBreaker(rdb, true)
+	if err := metrics.ObserveWebhookBreakers(otel.Meter("strait"), webhookBreaker); err != nil {
+		slog.Warn("failed to register webhook breaker metrics", "error", err)
+	}
 	webhookOptions := []webhook.DeliveryWorkerOption{
-		webhook.WithCircuitBreaker(webhook.NewRedisWebhookCircuitBreaker(rdb, true)),
+		webhook.WithCircuitBreaker(webhookBreaker),
 		webhook.WithMetrics(metrics),
 		webhook.WithMaxPayloadBytes(cfg.WebhookMaxPayloadBytes),
 		webhook.WithConcurrency(cfg.WebhookConcurrency),
+		webhook.WithHostConcurrency(cfg.WebhookHostConcurrency),
 		webhook.WithChExporter(chExporter),
 		webhook.WithAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
 		webhook.WithHTTPTransport(cfg.WebhookTimeout, cfg.WebhookIdleConnTimeout, cfg.WebhookMaxIdleConns, cfg.WebhookMaxIdleConnsPerHost),
@@ -362,198 +366,131 @@ func runServe(ctx context.Context, modeOverride string) error {
 	} else if cfg.EncryptionKey != "" && encErr != nil {
 		slog.Warn("failed to create encryptor for webhook secrets; webhook signature decryption disabled", "error", encErr)
 	}
-	eventNotifier := webhook.NewEventNotifier(queries, slog.Default(), webhookOptions...)
+	eventNotifier := webhook.NewEventNotifier(paths.background.queries, slog.Default(), webhookOptions...)
 
-	onTriggerCreate := func(trigger *domain.EventTrigger) {
-		if metrics != nil {
-			attrs := otelmetric.WithAttributes(
-				otelattr.String("source_type", trigger.SourceType),
-				otelattr.String("project_id", trigger.ProjectID),
-				otelattr.String("trigger_type", trigger.TriggerType),
-			)
-			metrics.EventTriggersCreated.Add(context.Background(), 1, attrs)
-		}
-		if chExporter != nil {
-			chExporter.Enqueue(clickhouse.EventTriggerEventRecord{
-				TriggerID:   trigger.ID,
-				EventKey:    trigger.EventKey,
-				ProjectID:   trigger.ProjectID,
-				SourceType:  trigger.SourceType,
-				Status:      domain.EventTriggerStatusWaiting,
-				TimeoutSecs: uint32(max(trigger.TimeoutSecs, 0)), //nolint:gosec // timeout is always non-negative
-				CreatedAt:   trigger.RequestedAt,
-			})
-		}
-		eventNotifier.NotifyAsyncWithContext(ctx, trigger)
+	// Workflow progression runs on the path of whoever drives it.
+	definitions := workflow.NewDefinitionCache(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
+	newWorkflows := func(path dataPath) workflowRuntime {
+		engine := workflow.NewWorkflowEngine(path.queries, path.queue, slog.Default()).
+			WithMaxNestingDepth(cfg.MaxWorkflowNestingDepth).
+			WithMetrics(metrics).
+			WithDefinitionCache(definitions)
+		callback := workflow.NewStepCallback(path.queries, engine, slog.Default()).
+			WithMetrics(metrics).
+			WithDefinitionCache(definitions).
+			WithWaitFilter(eventfilter.Eval).
+			WithHandoffGroups()
+		return workflowRuntime{engine: engine, callback: callback}
 	}
+	apiWorkflows := newWorkflows(paths.api)
+	dispatchWorkflows := newWorkflows(paths.dispatch)
+	backgroundWorkflows := newWorkflows(paths.background)
 
-	workflowEngine := workflow.NewWorkflowEngine(queries, q, slog.Default()).
-		WithMaxNestingDepth(cfg.MaxWorkflowNestingDepth).
-		WithMetrics(metrics).
-		WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL}).
-		WithOnTriggerCreate(onTriggerCreate)
-	onWorkflowRunStatus := func(hookCtx context.Context, run *domain.WorkflowRun, from, to domain.WorkflowRunStatus, reason string) {
-		publishWorkflowRunStatusHook(hookCtx, run, from, to, reason, pub, chExporter, queries, eventNotifier)
-	}
-	stepCallback := workflow.NewStepCallback(queries, workflowEngine, slog.Default()).
-		WithMetrics(metrics).
-		WithDefinitionCaches(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL}).
-		WithChExporter(chExporter).
-		WithStatusHook(onWorkflowRunStatus)
-	processor := workflow.NewProgressionProcessor(queries, stepCallback, workflow.ProgressionProcessorConfig{
-		Interval: 100 * time.Millisecond,
-		Limit:    100,
-		Logger:   slog.Default(),
-	})
-	g.Go(func(ctx context.Context) error {
-		processor.Run(ctx)
+	// All three paths end runs, so they share one job dependents cache and its listener.
+	dependents := dispatchWorkflows.callback.WithJobDependentsCache()
+	apiWorkflows.callback.ShareJobDependentsCache(dependents)
+	backgroundWorkflows.callback.ShareJobDependentsCache(dependents)
+	goPlatform(g, store.PlatformWorkflow, func(ctx context.Context) error {
+		dependents.ListenForJobDependencies(ctx, listenURL(cfg))
 		return nil
 	})
 
-	healthReg := health.NewRegistry()
-	healthReg.Register(health.NewChecker("database", func(ctx context.Context) error {
-		_, err := queries.QueueStats(ctx)
+	probePool, err := connectProbeDatabase(ctx, cfg)
+	if err != nil {
 		return err
-	}))
+	}
+	defer probePool.Close()
+
+	healthReg := health.NewRegistry()
+	healthReg.Register(health.NewChecker("database", store.New(probePool).Ping))
 	healthReg.Register(health.NewRedisChecker(redisPingerAdapter{rdb}))
-	healthReg.Register(health.NewSequinChecker(cdc.NewClient(
-		cfg.SequinBaseURL,
-		cfg.SequinConsumerName,
-		cfg.SequinAPIToken,
-		cdc.WithDatabaseName(cfg.SequinDatabaseName),
-	)))
-	healthReg.Register(health.NewAuditProbe(queries))
-	healthReg.Register(health.NewAuditDMLGuardProbe(queries))
-	logAuditDMLGuardStartup(ctx, queries, metrics)
+	healthReg.Register(health.NewAuditProbe(monitoredAuditCounter{queries: paths.api.queries}))
+	healthReg.Register(health.NewAuditDMLGuardProbe(paths.api.queries))
+	logAuditDMLGuardStartup(startupCtx, paths.api.queries, metrics)
 
 	var apiEncryptor api.Encryptor
-	if cfg.EncryptionKey != "" {
-		enc, encErr := crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...)
-		if encErr != nil {
-			slog.Warn("failed to create encryptor for API; event source signature encryption disabled", "error", encErr)
-		} else {
-			apiEncryptor = enc
-		}
-	}
-
-	if err := validateCloudBillingConfig(domain.ParseEdition(cfg.Edition), cfg); err != nil {
-		return err
-	}
-
-	// Create a shared billing enforcer (used by both API webhook handler and worker executor).
-	// Only created when billing enforcement is enabled or Stripe webhook secret is set.
-	var billingEnforcer *billing.Enforcer
-	var billingDispatcher *webhook.BillingDispatcher
-	if cfg.BillingEnforcementEnabled || cfg.StripeWebhookSecret != "" {
-		billingStore := billing.NewPgStore(dbPool)
-
-		// The dispatcher fans org-scoped billing events out to project-level
-		// webhook subscriptions. Constructed before NewEnforcer so it can be
-		// plumbed into both the API enforcer and the worker-side schedulers
-		// (Dunner / DowngradeApplier / SLACalculator).
-		billingDispatcher = webhook.NewBillingDispatcher(eventNotifier, billingStore, queries, slog.Default())
-
-		var enforcerOpts []billing.EnforcerOption
-		if cfg.BillingEnforcementEnabled {
-			enforcerOpts = append(enforcerOpts, billing.WithRequireRedis())
-		}
-		billingEmailSender := billing.NewBillingEmailSender(newTransactionalEmailClient(cfg), "billing@strait.dev", slog.Default())
-		if billingEmailSender != nil {
-			enforcerOpts = append(enforcerOpts, billing.WithEnforcerBillingEmails(billingEmailSender))
-		}
-		enforcerOpts = append(enforcerOpts, billing.WithSentryRuntime(cfg.Mode, cfg.DefaultRegion, version))
-		enforcerOpts = append(enforcerOpts, billing.WithEntitlementsAuthoritative(cfg.BillingEntitlementsAuthoritative))
-		enforcerOpts = append(enforcerOpts, billing.WithBillingDispatcher(billingDispatcher))
-		enforcerOpts = append(enforcerOpts, billing.WithCacheBus(cacheBus, cacheRegistry))
-		billingEnforcer = billing.NewEnforcer(billingStore, rdb, slog.Default(), enforcerOpts...)
-		billingEnforcer.StartCleanup(ctx)
-
-		// Wire webhook delivery cost recording. Each successful outbound delivery
-		// is billed at the same flat rate as an HTTP run (20 micro-USD).
-		webhookCostRecorder := billing.NewRunCostRecorder(billingStore, rdb, nil, slog.Default())
-		eventNotifier.SetRunCostRecorder(webhookCostRecorder)
-	}
-
-	if err := validateBillingEnforcerDependency(cfg, billingEnforcer); err != nil {
-		return err
-	}
-
-	if (cfg.BillingEnforcementEnabled || cfg.StripeWebhookSecret != "") && cfg.StripeWebhookSecret == "" {
-		slog.Warn("STRIPE_WEBHOOK_SECRET is empty -- Stripe webhook signature verification is DISABLED")
+	apiEncryptor, err = crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...)
+	if err != nil {
+		return fmt.Errorf("ENCRYPTION_KEY or ENCRYPTION_KEY_OLD is not a usable key: %w", err)
 	}
 
 	// Startup safety checks prevent silent corruption when required queue
 	// triggers or migrations are missing.
-	if err := scheduler.EnsureQueueTriggersPresent(ctx, dbPool); err != nil {
+	if err := scheduler.EnsureQueueTriggersPresent(startupCtx, pools.api); err != nil {
 		return fmt.Errorf("queue trigger check: %w", err)
 	}
-	if err := queries.CheckSchemaVersion(ctx, domain.ExpectedSchemaVersion); err != nil {
-		return fmt.Errorf("schema version: %w", err)
+	if err := paths.api.queries.CheckMigrationState(startupCtx, nil); err != nil {
+		return fmt.Errorf("migration state: %w", err)
 	}
 
-	cdcWebhookReceiver, err := startCDCConsumer(ctx, g, cfg, pub, queries, chExporter, rdb, cacheBus)
-	if err != nil {
-		return err
-	}
 	startWebhookWorker(g, cfg, eventNotifier)
-	startNotificationWorker(g, cfg, queries, metrics)
-	startLogDrainWorker(g, cfg, queries, metrics)
-	startMaintenanceWorker(g, queries)
-	startDBWatchdog(g, cfg, dbPool)
-	startQueueHealthSampler(g, dbPool)
-	startDBPoolSampler(g, dbPool)
+	startNotificationWorker(g, cfg, paths.background.queries, metrics)
+	startBudgetRelease(g, cfg.Mode, usage.NewBudgets(usage.NewPGBudgetStore(paths.background.queries), slog.Default()).WithEstimator(paths.background.queries))
+	startRunCostSweep(g, cfg.Mode, usage.NewRunCostRecorder(usage.NewCostPGStore(pools.background), nil, slog.Default()))
+	startLogDrainWorker(g, cfg, logDrainAllow, paths.background.queries, metrics)
+	logPostgresSettings(ctx, paths.background.queries)
+	startDBWatchdog(g, cfg, pools.background)
+	startQueueHealthSampler(g, pools.backgroundDB)
+	startDBPoolSamplers(g, pools)
 	var chAnalytics api.AnalyticsStore
 	if chClient != nil {
-		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(dbPool))
+		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analyticsDB))
 	}
-	workerPlane, err := startGRPCServer(g, cfg, queries, pub, rdb, q, billingEnforcer, version, apiEncryptor)
+	workerPlane, err := startGRPCServer(g, cfg, paths.dispatch.queries, pub, rdb, paths.dispatch.queue, version, apiEncryptor, //nolint:contextcheck // each stream carries its own context to the interceptors
+		grpcserver.WithConnectionLimit(usage.NewConnectionLimiter(usageRT.svc, rdb)))
 	if err != nil {
 		return fmt.Errorf("starting grpc server: %w", err)
 	}
-	startAPIServer(apiServerDeps{
+	startAPIServer(apiServerDeps{ //nolint:contextcheck // cache callbacks outlive the caller by design
 		group:              g,
 		config:             cfg,
-		queries:            queries,
-		txPool:             dbPool,
-		dbPool:             dbPool,
-		queue:              q,
+		queries:            paths.api.queries,
+		txPool:             paths.api.db,
+		dbPool:             paths.api.pool,
+		analyticsDB:        pools.analyticsDB,
+		queue:              paths.api.queue,
 		publisher:          pub,
 		cacheRegistry:      cacheRegistry,
 		cacheBus:           cacheBus,
 		metricsHandler:     metricsHandler,
 		metrics:            metrics,
-		stepCallback:       stepCallback,
-		workflowEngine:     workflowEngine,
+		stepCallback:       apiWorkflows.callback,
+		workflowEngine:     apiWorkflows.engine,
 		healthRegistry:     healthReg,
 		redisClient:        rdb,
 		encryptor:          apiEncryptor,
-		billingEnforcer:    billingEnforcer,
 		analyticsStore:     chAnalytics,
 		clickHouseExporter: chExporter,
-		cdcWebhookReceiver: cdcWebhookReceiver,
+		usage:              usageRT,
+		logDrainAllow:      logDrainAllow,
 	})
-	startWorker(workerRuntimeDeps{
-		group:              g,
-		config:             cfg,
-		queries:            queries,
-		txPool:             dbPool,
-		dbPool:             dbPool,
-		queue:              q,
+	workerDeps := workerRuntimeDeps{
+		group:       g,
+		config:      cfg,
+		queries:     paths.background.queries,
+		txPool:      paths.background.db,
+		db:          paths.background.db,
+		analyticsDB: pools.analyticsDB,
+		dispatch: dispatchRuntime{
+			dataPath: paths.dispatch, engine: dispatchWorkflows.engine, stepCallback: dispatchWorkflows.callback,
+		},
+		queue:              paths.background.queue,
 		backpressure:       bp,
 		publisher:          pub,
 		cacheRegistry:      cacheRegistry,
 		cacheBus:           cacheBus,
 		redisClient:        rdb,
 		metrics:            metrics,
-		stepCallback:       stepCallback,
-		workflowEngine:     workflowEngine,
+		stepCallback:       backgroundWorkflows.callback,
+		workflowEngine:     backgroundWorkflows.engine,
 		healthRegistry:     healthReg,
-		billingEnforcer:    billingEnforcer,
-		billingDispatcher:  billingDispatcher,
 		clickHouseExporter: chExporter,
 		workerPlane:        workerPlane,
 		encryptor:          apiEncryptor,
-	})
+		usage:              usageRT,
+	}
+	startWorkerPlaneExecutor(workerDeps)
+	startWorker(workerDeps) //nolint:contextcheck // breaker callbacks have no caller context
 	startProfilingServer(g, cfg, rdb, metrics, version)
 
 	if err := g.Wait(); err != nil {
@@ -564,108 +501,10 @@ func runServe(ctx context.Context, modeOverride string) error {
 	return nil
 }
 
-func validateBillingRedisDependency(cfg *config.Config, rdb *redis.Client) error {
-	if cfg != nil && cfg.BillingEnforcementEnabled && rdb == nil {
-		return fmt.Errorf("billing enforcement requires Redis; configure REDIS_URL or Redis Sentinel")
-	}
-	return nil
-}
-
-func validateBillingEnforcerDependency(cfg *config.Config, enforcer *billing.Enforcer) error {
-	if cfg != nil && cfg.BillingEnforcementEnabled && enforcer == nil {
-		return fmt.Errorf("billing enforcement requires billing enforcer")
-	}
-	return nil
-}
-
-type workflowRunPublisher interface {
-	Publish(ctx context.Context, channel string, payload []byte) error
-}
-
-func publishWorkflowRunStatusHook(
-	ctx context.Context,
-	run *domain.WorkflowRun,
-	from,
-	to domain.WorkflowRunStatus,
-	reason string,
-	pub workflowRunPublisher,
-	chExporter *clickhouse.Exporter,
-	queries *store.Queries,
-	eventNotifier *webhook.DeliveryWorker,
-) {
-	if run == nil {
-		return
-	}
-
-	payload, err := json.Marshal(map[string]any{
-		"type":            "workflow_status_change",
-		"workflow_run_id": run.ID,
-		"workflow_id":     run.WorkflowID,
-		"project_id":      run.ProjectID,
-		"from":            string(from),
-		"to":              string(to),
-		"reason":          reason,
-		"timestamp":       time.Now().UTC(),
-	})
-	if err != nil {
-		slog.Warn("failed to marshal workflow run hook payload", "workflow_run_id", run.ID, "error", err)
-		return
-	}
-
-	if err := pub.Publish(ctx, fmt.Sprintf("workflow-run:%s", run.ID), payload); err != nil {
-		slog.Warn("failed to publish workflow run hook", "workflow_run_id", run.ID, "error", err)
-	}
-	if err := pub.Publish(ctx, fmt.Sprintf("workflow:%s:runs", run.WorkflowID), payload); err != nil {
-		slog.Warn("failed to publish workflow hook", "workflow_id", run.WorkflowID, "error", err)
-	}
-
-	if to.IsTerminal() && chExporter != nil {
-		var durationMs uint64
-		if run.StartedAt != nil {
-			finishedAt := time.Now()
-			if run.FinishedAt != nil {
-				finishedAt = *run.FinishedAt
-			}
-			durationMs = uint64(max(finishedAt.Sub(*run.StartedAt).Milliseconds(), 0))
-		}
-		chExporter.Enqueue(clickhouse.WorkflowRunAnalyticsRecord{
-			WorkflowRunID: run.ID,
-			WorkflowID:    run.WorkflowID,
-			ProjectID:     run.ProjectID,
-			Status:        string(to),
-			TriggeredBy:   run.TriggeredBy,
-			StepCount:     0,
-			DurationMs:    durationMs,
-			CreatedAt:     run.CreatedAt,
-			StartedAt:     run.StartedAt,
-			FinishedAt:    run.FinishedAt,
-		})
-	}
-
-	eventType, ok := workflowWebhookEventType(to)
-	if !ok || queries == nil || eventNotifier == nil {
-		return
-	}
-	deliveryCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	subs, err := queries.ListWebhookSubscriptions(deliveryCtx, run.ProjectID)
-	if err != nil {
-		slog.Warn("failed to list webhook subscriptions for workflow hook", "project_id", run.ProjectID, "error", err)
-		return
-	}
-	eventNotifier.EnqueueSubscriptionWebhooks(deliveryCtx, subs, eventType, payload)
-}
-
-func workflowWebhookEventType(status domain.WorkflowRunStatus) (string, bool) {
-	switch status {
-	case domain.WfStatusCompleted:
-		return domain.WebhookEventWorkflowCompleted, true
-	case domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled,
-		domain.WfStatusCompensated, domain.WfStatusCompensationFailed:
-		return domain.WebhookEventWorkflowFailed, true
-	default:
-		return "", false
-	}
+// startExporter starts the analytics exporter on a context the shutdown signal does not end:
+// runs that finish during the drain still enqueue records, and the deferred Stop sends them.
+func startExporter(ctx context.Context, exporter interface{ Start(ctx context.Context) }) {
+	exporter.Start(context.WithoutCancel(ctx))
 }
 
 // redisPingerAdapter wraps *redis.Client to satisfy health.RedisPinger.
@@ -679,8 +518,8 @@ func (r redisPingerAdapter) Ping(ctx context.Context) error {
 
 // setupLogging configures the default slog logger from a level string and format.
 // When format is "text", a colorized tint handler is used (useful for local dev).
-// Otherwise the default JSON handler is used.
-func setupLogging(level, format string) {
+// Otherwise the JSON handler from telemetry.NewJSONLogHandler is used.
+func setupLogging(level, format, service, stage string) {
 	var logLevel slog.Level
 	switch level {
 	case "debug":
@@ -700,19 +539,16 @@ func setupLogging(level, format string) {
 			TimeFormat: time.Kitchen,
 		})
 	} else {
-		handler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel})
+		handler = telemetry.NewJSONLogHandler(os.Stdout, logLevel, service, stage)
 	}
 
 	slog.SetDefault(slog.New(handler))
 }
 
-// logAuditDMLGuardStartup runs once at boot to surface the migration
-// 000187 enforcement posture. On self-hosted installs that never
-// provisioned the strait_app role the migration silently no-ops —
-// without this check that condition is invisible in logs until the
-// next chain verification. The guard probe reports the same state on
-// every health scrape; this function is the boot-time analogue so the
-// first log line already calls out the gap.
+// logAuditDMLGuardStartup reports once at boot whether the database role can
+// change Record entries. An install that connects as an owner or superuser has
+// no database-level protection, and only this line and the health probe say so
+// before a chain verification would.
 func logAuditDMLGuardStartup(ctx context.Context, checker health.AuditDMLPrivilegeChecker, metrics *telemetry.Metrics) {
 	if checker == nil {
 		return
@@ -728,17 +564,21 @@ func logAuditDMLGuardStartup(ctx context.Context, checker health.AuditDMLPrivile
 	if err != nil {
 		slog.Warn("audit DML restriction probe failed at startup",
 			"error", err,
-			"hint", "self-hosted installs must run against the strait_app role for migration 000187 to enforce UPDATE restrictions; see SELFHOST.md")
+			"hint", "connect the app as the strait_app role, which cannot update or delete record_entries")
 		recordStatus("degraded")
 		return
 	}
 	if !restricted {
-		slog.Warn("audit_events UPDATE is not restricted for current role; migration 000187 DML guardrail is a no-op",
+		slog.Warn("the database role can change record_entries",
 			"status", "degraded",
-			"hint", "connect the app as the strait_app role (or an equivalent least-privilege role) so the REVOKE UPDATE / GRANT UPDATE (signature) migration takes effect")
+			"hint", "connect the app as the strait_app role, or grant another role with record_restrict_role")
 		recordStatus("degraded")
 		return
 	}
-	slog.Info("audit_events DML restriction enforced at database role level", "status", "enforced")
+	slog.Info("record_entries is append-only for the database role", "status", "enforced")
 	recordStatus("enforced")
 }
+
+// usageWork is the platform reason of the usage loops, named here because
+// usage.go is not a wiring file and does not import the store.
+var usageWork = store.PlatformScheduler

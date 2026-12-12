@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestCreateAPIKey_ExpiresInOverflowRejected(t *testing.T) {
@@ -70,7 +70,7 @@ func TestCreateAPIKey_QuotaMaxKeyLifetimeClampedDoesNotWrap(t *testing.T) {
 	// so the resulting ExpiresAt is in the future, not in the past.
 	var captured *domain.APIKey
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{
 				ProjectID:          "proj-1",
 				MaxKeyLifetimeDays: 1_000_000_000,

@@ -8,10 +8,10 @@ Use this guide after you trigger work. It shows the operator flow for answering:
 
 ## Prerequisites
 
-Export the standard Cloud variables:
+Export the standard connection variables:
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
@@ -32,7 +32,7 @@ curl -sS "$STRAIT_BASE_URL/v1/runs?project_id=$STRAIT_PROJECT_ID&status=failed&l
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-Expected result: the list contains the recent runs visible to your API key.
+Expected result: the list contains the recent runs visible to your API key. Each entry is a summary: `payload`, `result`, and `execution_trace` come with the run itself, in the next step.
 
 ## 2. Read One Run
 
@@ -45,7 +45,7 @@ Check these fields first:
 
 | Field | What to check |
 |---|---|
-| `status` | Current run state. Terminal states include `completed`, `failed`, `timed_out`, `canceled`, and `dead_letter`. |
+| `status` | Current run state. Terminal states include `completed`, `failed`, `timed_out`, `expired`, `canceled`, and `dead_letter`. |
 | `attempt` | Current or final attempt count. |
 | `error` | Last failure message. Empty on success. |
 | `started_at` and `finished_at` | Runtime and whether the run has completed. |
@@ -62,7 +62,7 @@ curl -sS "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/events" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-Use events to answer when the run was claimed, when an attempt started, what the job handler reported, and why a terminal state was reached.
+Use events to answer what the job handler reported, why an attempt was retried, and why a terminal state was reached. The run's `started_at` says when it started; a run in [debug mode](/concepts/debug-bundles) also has an event for the start of each attempt.
 
 Expected result: events show the timeline of the run.
 
@@ -95,7 +95,7 @@ curl -N "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/stream" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
-For log-style event streams:
+For the log lines of a run in worker execution mode, which arrive as events named `log`:
 
 ```bash
 curl -N "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/stream/logs" \

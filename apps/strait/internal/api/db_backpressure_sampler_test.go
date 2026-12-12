@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/telemetry"
-
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/config"
+	"strait/internal/telemetry"
 )
 
 // fakePoolStatter lets tests drive the sampler with deterministic counters.
@@ -64,10 +64,10 @@ func (f *fakePoolStatter) set(count int64, waitTotal time.Duration) {
 	f.count, f.waitTotal = count, waitTotal
 }
 
-func (f *fakePoolStatter) setOccupancy(acquired, max int32) {
+func (f *fakePoolStatter) setOccupancy(acquired, maxConns int32) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.acquired, f.maxConns = acquired, max
+	f.acquired, f.maxConns = acquired, maxConns
 }
 
 type snapshotPoolStatter struct {
@@ -103,6 +103,8 @@ func (s *snapshotPoolStatter) EmptyAcquireWaitTime() time.Duration {
 
 // Baseline tick (no delta) keeps shedding false.
 func TestPoolBackpressureSampler_NoDeltaAdmits(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	s := newPoolBackpressureSampler(ps, time.Second, dbBackpressureAcquireWaitThreshold)
 	s.lastCount = ps.EmptyAcquireCount()
@@ -117,6 +119,8 @@ func TestPoolBackpressureSampler_NoDeltaAdmits(t *testing.T) {
 // Avg wait below threshold keeps shedding false; at or above the threshold
 // flips it to true.
 func TestPoolBackpressureSampler_ThresholdGate(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	s := newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
 	s.lastCount = 0
@@ -139,6 +143,8 @@ func TestPoolBackpressureSampler_ThresholdGate(t *testing.T) {
 }
 
 func TestPoolBackpressureStats_UsesSingleSnapshotWhenAvailable(t *testing.T) {
+	t.Parallel()
+
 	ps := &snapshotPoolStatter{stats: PoolBackpressureStats{
 		AcquiredConns:        91,
 		MaxConns:             100,
@@ -154,6 +160,8 @@ func TestPoolBackpressureStats_UsesSingleSnapshotWhenAvailable(t *testing.T) {
 }
 
 func TestPoolBackpressureSampler_UsesSingleSnapshotPerSample(t *testing.T) {
+	t.Parallel()
+
 	ps := &snapshotPoolStatter{stats: PoolBackpressureStats{
 		EmptyAcquireCount:    10,
 		EmptyAcquireWaitTime: time.Second,
@@ -169,9 +177,11 @@ func TestPoolBackpressureSampler_UsesSingleSnapshotPerSample(t *testing.T) {
 	require.EqualValues(t, 0, ps.fallbackReads.Load())
 }
 
-// All concurrent readers must observe the same verdict — this is the property
+// All concurrent readers must observe the same verdict: this is the property
 // the old delta-in-middleware design failed to provide.
 func TestPoolBackpressureSampler_ConcurrentReadsAreConsistent(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	s := newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
 	ps.set(0, 0)
@@ -201,6 +211,8 @@ func TestPoolBackpressureSampler_ConcurrentReadsAreConsistent(t *testing.T) {
 
 // Stop must release the goroutine and not block on a second call.
 func TestPoolBackpressureSampler_StopIsIdempotent(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{emptyCountReads: make(chan struct{}, 2)}
 	s := newPoolBackpressureSampler(ps, 10*time.Millisecond, dbBackpressureAcquireWaitThreshold)
 	s.Start()
@@ -212,7 +224,7 @@ func TestPoolBackpressureSampler_StopIsIdempotent(t *testing.T) {
 func waitForEmptyAcquireCountReads(t *testing.T, ch <-chan struct{}, want int) {
 	t.Helper()
 	timeout := time.After(time.Second)
-	for got := 0; got < want; got++ {
+	for got := range want {
 		select {
 		case <-ch:
 		case <-timeout:
@@ -221,30 +233,42 @@ func waitForEmptyAcquireCountReads(t *testing.T, ch <-chan struct{}, want int) {
 	}
 }
 
-func TestShouldApplyDBBackpressure_NoPoolStatterAdmits(t *testing.T) {
-	srv := &Server{}
-
-	require.False(t, srv.shouldApplyDBBackpressure())
+// serveThroughGate sends one request through the admission middleware and
+// reports whether the handler behind it ran.
+func serveThroughGate(srv *Server, method string) (ran bool, status int) {
+	handler := srv.dbBackpressure(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		ran = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), method, "/v1/jobs", nil))
+	return ran, w.Code
 }
 
-// Verifies that shouldApplyDBBackpressure reaches the same verdict regardless
-// of how many concurrent callers fire — the bug N7 fixes is that the previous
-// implementation admitted under load whenever any other caller had just
-// updated the baseline within the same instant.
-func TestShouldApplyDBBackpressure_AllConcurrentRequestsAgreeUnderPressure(t *testing.T) {
+func TestDBBackpressure_NoPoolStatterAdmits(t *testing.T) {
+	t.Parallel()
+
+	ran, status := serveThroughGate(&Server{}, http.MethodPost)
+
+	require.True(t, ran)
+	require.Equal(t, http.StatusNoContent, status)
+}
+
+// Every concurrent request gets the same verdict from the sampler, whatever the
+// number of callers: the earlier implementation admitted under load whenever
+// another caller had just updated the baseline within the same instant.
+func TestDBBackpressure_AllConcurrentRequestsAgreeUnderPressure(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(0, 100) // occupancy clear, so the verdict is driven purely by the sampler
-	srv := &Server{poolStatter: ps}
+	srv := newGateServer(t, ps, config.Config{DBBackpressureMaxWait: time.Second})
 	srv.poolBackpressure = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
 
 	// Seed shedding=true via one synchronous sample tick.
-	srv.poolBackpressure.lastCount = 0
-	srv.poolBackpressure.lastWait = 0
 	ps.set(10, 1*time.Second) // avg 100ms wait
 	srv.poolBackpressure.sampleOnce()
-	require.True(t, srv.poolBackpressure.
-		Shedding(),
-	)
+	require.True(t, srv.poolBackpressure.Shedding())
 
 	const fanout = 200
 	var admitted atomic.Int32
@@ -253,40 +277,45 @@ func TestShouldApplyDBBackpressure_AllConcurrentRequestsAgreeUnderPressure(t *te
 	for range fanout {
 		go func() {
 			defer wg.Done()
-			if !srv.shouldApplyDBBackpressure() {
+			if ran, _ := serveThroughGate(srv, http.MethodPost); ran {
 				admitted.Add(1)
 			}
 		}()
 	}
 	wg.Wait()
-	require.EqualValues(t, 0, admitted.
-		Load())
+	require.EqualValues(t, 0, admitted.Load())
 }
 
-// Occupancy >90% should shed regardless of sampler verdict — the snapshot
-// signal is an independent safety net.
-func TestShouldApplyDBBackpressure_HighOccupancyShortCircuits(t *testing.T) {
+// Occupancy over the class limit sheds regardless of the sampler verdict: the
+// snapshot signal is an independent safety net.
+func TestDBBackpressure_HighOccupancyShedsWithoutWait(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(91, 100)
-	srv := &Server{poolStatter: ps}
+	srv := newGateServer(t, ps, config.Config{DBBackpressureOccupancyThreshold: 0.9, DBBackpressureReadOccupancyThreshold: 0.9})
 	srv.poolBackpressure = newPoolBackpressureSampler(ps, time.Second, 50*time.Millisecond)
-	require.True(t, srv.shouldApplyDBBackpressure())
 
-	// Sampler is in admit state (no data) but occupancy alone should shed.
+	ran, status := serveThroughGate(srv, http.MethodPost)
+
+	require.False(t, ran)
+	require.Equal(t, http.StatusTooManyRequests, status)
 }
 
-func TestShouldApplyDBBackpressure_UsesConfiguredOccupancyThreshold(t *testing.T) {
+func TestDBBackpressure_UsesConfiguredOccupancyThreshold(t *testing.T) {
+	t.Parallel()
+
 	ps := &fakePoolStatter{}
 	ps.setOccupancy(95, 100)
-	srv := &Server{
-		config:      &config.Config{DBBackpressureOccupancyThreshold: 0.98},
-		poolStatter: ps,
-	}
+	srv := newGateServer(t, ps, config.Config{DBBackpressureOccupancyThreshold: 0.98})
 
-	require.False(t, srv.shouldApplyDBBackpressure())
+	ran, _ := serveThroughGate(srv, http.MethodPost)
+	require.True(t, ran)
 
 	ps.setOccupancy(99, 100)
-	require.True(t, srv.shouldApplyDBBackpressure())
+	ran, status := serveThroughGate(srv, http.MethodPost)
+	require.False(t, ran)
+	require.Equal(t, http.StatusTooManyRequests, status)
 }
 
 func TestDBBackpressureMetric_RecordsOccupancyReason(t *testing.T) {
@@ -304,10 +333,10 @@ func TestDBBackpressureMetric_RecordsOccupancyReason(t *testing.T) {
 		Metrics:     metrics,
 		PoolStatter: newMockPoolStatter(24, 25),
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/trigger", nil))
 
 	require.Equal(t, http.StatusTooManyRequests, w.Code)
 	require.EqualValues(t, 1, sumDBBackpressureMetric(t, reader, "occupancy"))
@@ -330,7 +359,7 @@ func TestDBBackpressureMetric_RecordsAcquireWaitReason(t *testing.T) {
 		Metrics:     metrics,
 		PoolStatter: statter,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	srv.poolBackpressure.Stop()
 	statter.emptyAcquire.Store(10)
@@ -338,7 +367,7 @@ func TestDBBackpressureMetric_RecordsAcquireWaitReason(t *testing.T) {
 	srv.poolBackpressure.sampleOnce()
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/jobs/job-1/trigger", nil))
+	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs/job-1/trigger", nil))
 
 	require.Equal(t, http.StatusTooManyRequests, w.Code)
 	require.EqualValues(t, 0, sumDBBackpressureMetric(t, reader, "occupancy"))
@@ -392,4 +421,33 @@ func sumDBBackpressureMetric(t *testing.T, reader *sdkmetric.ManualReader, reaso
 		}
 	}
 	return total
+}
+
+// A pool opens a connection when it has none free and room for more, and counts that as a wait too.
+// It says how long Postgres takes to accept a connection, not that requests wait for each other.
+func TestPoolBackpressureSamplerIgnoresAPoolThatGrows(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		before int32
+		total  int32
+		shed   bool
+	}{
+		{name: "REST-482 a slow connect while the pool has room sheds nothing", before: 6, total: 6},
+		{name: "REST-482 the connect that fills the pool sheds nothing", before: 6, total: 7},
+		{name: "REST-482 a wait for a connection of a full pool sheds", before: 7, total: 7, shed: true},
+		{name: "REST-482 a pool that does not tell its size is taken as full", total: 0, shed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ps := &snapshotPoolStatter{stats: PoolBackpressureStats{
+				MaxConns: 7, TotalConns: tc.total, EmptyAcquireCount: 1, EmptyAcquireWaitTime: 2 * dbBackpressureAcquireWaitThreshold,
+			}}
+			s := newPoolBackpressureSampler(ps, time.Second, dbBackpressureAcquireWaitThreshold)
+			s.lastTotal = tc.before
+			s.sampleOnce()
+			require.Equal(t, tc.shed, s.Shedding())
+		})
+	}
 }

@@ -12,9 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 func mustCleanAdv(t *testing.T) {
@@ -23,7 +24,6 @@ func mustCleanAdv(t *testing.T) {
 	require.NoError(t, testEnv.
 		DB.CleanTables(
 		ctx))
-
 }
 
 func advAuthedReq(method, path, body string, projectID ...string) *http.Request {
@@ -122,34 +122,33 @@ func advDoSDKReq(t *testing.T, method, path, runToken, body string) *httptest.Re
 
 func TestE2E_JobVersioning_IncrementOnUpdate(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-ver-inc")
+	projectID := testutil.ID(advUnique("proj-ver-inc"))
 	job := advCreateJob(t, projectID, advUnique("job-ver-inc"), "Versioned Job", "", 0)
 	jobID := job["id"].(string)
-	require.EqualValues(t, 1, int(job["version"].(float64)))
+	require.Equal(t, 1, int(job["version"].(float64)))
 
 	w1 := advDoReq(t, http.MethodPatch, "/v1/jobs/"+jobID, `{"name":"Versioned Job V2"}`)
 	require.Equal(t, http.
 		StatusOK,
 		w1.Code)
-	require.EqualValues(t, 2, int(advDecodeMap(t, w1)["version"].(float64)))
+	require.Equal(t, 2, int(advDecodeMap(t, w1)["version"].(float64)))
 
 	gw := advDoReq(t, http.MethodGet, "/v1/jobs/"+jobID, "")
 	require.Equal(t, http.
 		StatusOK,
 		gw.Code)
-	require.EqualValues(t, 2, int(advDecodeMap(t, gw)["version"].(float64)))
+	require.Equal(t, 2, int(advDecodeMap(t, gw)["version"].(float64)))
 
 	w2 := advDoReq(t, http.MethodPatch, "/v1/jobs/"+jobID, `{"name":"Versioned Job V3"}`)
 	require.Equal(t, http.
 		StatusOK,
 		w2.Code)
-	require.EqualValues(t, 3, int(advDecodeMap(t, w2)["version"].(float64)))
-
+	require.Equal(t, 3, int(advDecodeMap(t, w2)["version"].(float64)))
 }
 
 func TestE2E_JobVersioning_VersionHistory(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-ver-history")
+	projectID := testutil.ID(advUnique("proj-ver-history"))
 	job := advCreateJob(t, projectID, advUnique("job-ver-history"), "History Base", "", 0)
 	jobID := job["id"].(string)
 
@@ -170,54 +169,47 @@ func TestE2E_JobVersioning_VersionHistory(t *testing.T) {
 		vw.Code)
 
 	versions := advDecodeSlice(t, vw)
-	require.Len(t, versions,
-
-		2)
-	require.EqualValues(t, 2, int(versions[0]["version"].(float64)))
-	require.Equal(t, "History V2",
-
-		versions[0]["name"].(string),
-	)
-	require.EqualValues(t, 1, int(versions[1]["version"].(float64)))
-	require.Equal(t, "History Base",
-
-		versions[1]["name"].(string))
-
+	require.Len(t, versions, 3, "every version is listed, the current one included")
+	for i, name := range []string{"History V3", "History V2", "History Base"} {
+		require.Equal(t, 3-i, int(versions[i]["version"].(float64)))
+		require.Equal(t, name, versions[i]["name"].(string))
+	}
 }
 
 func TestE2E_JobVersioning_RunStamped(t *testing.T) {
-	mustCleanAdv(t)
-	projectID := advUnique("proj-run-stamped")
-	job := advCreateJob(t, projectID, advUnique("job-run-stamped"), "Stamped Job", "", 0)
-	jobID := job["id"].(string)
+	t.Run("E2E-012 a run is stamped with and uses its job version", func(t *testing.T) {
+		mustCleanAdv(t)
+		projectID := testutil.ID(advUnique("proj-run-stamped"))
+		job := advCreateJob(t, projectID, advUnique("job-run-stamped"), "Stamped Job", "", 0)
+		jobID := job["id"].(string)
 
-	trigger1 := advTriggerRun(t, jobID)
-	run1ID := trigger1["id"].(string)
-	r1 := advDoReq(t, http.MethodGet, "/v1/runs/"+run1ID, "")
-	require.Equal(t, http.
-		StatusOK,
-		r1.Code)
-	require.EqualValues(t, 1, int(advDecodeMap(t, r1)["job_version"].(float64)))
+		trigger1 := advTriggerRun(t, jobID)
+		run1ID := trigger1["id"].(string)
+		r1 := advDoReq(t, http.MethodGet, "/v1/runs/"+run1ID, "")
+		require.Equal(t, http.
+			StatusOK,
+			r1.Code)
+		require.Equal(t, 1, int(advDecodeMap(t, r1)["job_version"].(float64)))
 
-	if w := advDoReq(t, http.MethodPatch, "/v1/jobs/"+jobID, `{"name":"Stamped Job V2"}`); w.Code != http.StatusOK {
-		require.Failf(t, "test failure",
+		if w := advDoReq(t, http.MethodPatch, "/v1/jobs/"+jobID, `{"name":"Stamped Job V2"}`); w.Code != http.StatusOK {
+			require.Failf(t, "test failure",
 
-			"patch status = %d; body = %s", w.Code, w.Body.String())
-	}
+				"patch status = %d; body = %s", w.Code, w.Body.String())
+		}
 
-	trigger2 := advTriggerRun(t, jobID)
-	run2ID := trigger2["id"].(string)
-	r2 := advDoReq(t, http.MethodGet, "/v1/runs/"+run2ID, "")
-	require.Equal(t, http.
-		StatusOK,
-		r2.Code)
-	require.EqualValues(t, 2, int(advDecodeMap(t, r2)["job_version"].(float64)))
-
+		trigger2 := advTriggerRun(t, jobID)
+		run2ID := trigger2["id"].(string)
+		r2 := advDoReq(t, http.MethodGet, "/v1/runs/"+run2ID, "")
+		require.Equal(t, http.
+			StatusOK,
+			r2.Code)
+		require.Equal(t, 2, int(advDecodeMap(t, r2)["job_version"].(float64)))
+	})
 }
 
 func TestE2E_APIKey_CreateAndList(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-api-key")
+	projectID := testutil.ID(advUnique("proj-api-key"))
 
 	cw := advDoReq(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"My Key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeJobsRead))
 	require.Equal(t, http.
@@ -262,7 +254,7 @@ func TestE2E_APIKey_CreateAndList(t *testing.T) {
 
 func TestE2E_APIKey_Authenticate(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-api-auth")
+	projectID := testutil.ID(advUnique("proj-api-auth"))
 	advCreateJob(t, projectID, advUnique("job-api-auth"), "API Auth Job", "", 0)
 
 	cw := advDoReq(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"Auth Key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeJobsRead))
@@ -281,12 +273,11 @@ func TestE2E_APIKey_Authenticate(t *testing.T) {
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
-
 }
 
 func TestE2E_APIKey_Revoke(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-api-revoke")
+	projectID := testutil.ID(advUnique("proj-api-revoke"))
 
 	cw := advDoReq(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"Revoke Key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeJobsRead))
 	require.Equal(t, http.
@@ -298,7 +289,7 @@ func TestE2E_APIKey_Revoke(t *testing.T) {
 	keyID := created["id"].(string)
 	rawKey := created["key"].(string)
 
-	rw := advDoReq(t, http.MethodDelete, "/v1/api-keys/"+keyID, "")
+	rw := advDoReq(t, http.MethodDelete, "/v1/api-keys/"+keyID, "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		rw.Code)
@@ -312,12 +303,11 @@ func TestE2E_APIKey_Revoke(t *testing.T) {
 		StatusUnauthorized,
 
 		w.Code)
-
 }
 
 func TestE2E_BulkTrigger(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-bulk-trigger")
+	projectID := testutil.ID(advUnique("proj-bulk-trigger"))
 	job := advCreateJob(t, projectID, advUnique("job-bulk-trigger"), "Bulk Trigger Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -348,7 +338,7 @@ func TestE2E_BulkTrigger(t *testing.T) {
 		require.False(t, !ok ||
 			status !=
 				string(domain.
-					StatusQueued,
+					RunStateQueued,
 				))
 
 		if _, ok := item["run_token"]; ok {
@@ -361,12 +351,11 @@ func TestE2E_BulkTrigger(t *testing.T) {
 	require.Len(t, runIDs,
 
 		5)
-
 }
 
 func TestE2E_BulkTrigger_Validation(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-bulk-trigger-validation")
+	projectID := testutil.ID(advUnique("proj-bulk-trigger-validation"))
 	job := advCreateJob(t, projectID, advUnique("job-bulk-trigger-validation"), "Bulk Validation Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -375,12 +364,11 @@ func TestE2E_BulkTrigger_Validation(t *testing.T) {
 		StatusUnprocessableEntity,
 
 		w.Code)
-
 }
 
 func TestE2E_BulkCancel(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-bulk-cancel")
+	projectID := testutil.ID(advUnique("proj-bulk-cancel"))
 	job := advCreateJob(t, projectID, advUnique("job-bulk-cancel"), "Bulk Cancel Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -404,15 +392,14 @@ func TestE2E_BulkCancel(t *testing.T) {
 			StatusOK,
 			rw.Code)
 		require.Equal(t, string(domain.
-			StatusCanceled,
+			RunStateCanceled,
 		), advDecodeMap(t, rw)["status"].(string))
-
 	}
 }
 
 func TestE2E_BulkCancel_PartialFailure(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-bulk-cancel-partial")
+	projectID := testutil.ID(advUnique("proj-bulk-cancel-partial"))
 	job := advCreateJob(t, projectID, advUnique("job-bulk-cancel-partial"), "Bulk Cancel Partial Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -432,13 +419,12 @@ func TestE2E_BulkCancel_PartialFailure(t *testing.T) {
 
 	resp := advDecodeMap(t, bw)
 	require.False(t, int(
-		resp["canceled"].(float64)) != 1 || int(resp["failed"].(float64)) != 1)
-
+		resp["canceled"].(float64)) != 1 || int(resp["skipped"].(float64)) != 1)
 }
 
 func TestE2E_CancelPropagation(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-cancel-prop")
+	projectID := testutil.ID(advUnique("proj-cancel-prop"))
 	parentSlug := advUnique("job-parent")
 	childSlug := advUnique("job-child")
 	parentJob := advCreateJob(t, projectID, parentSlug, "Parent Job", "", 0)
@@ -468,7 +454,7 @@ func TestE2E_CancelPropagation(t *testing.T) {
 		StatusOK,
 		pw.Code)
 	require.Equal(t, string(domain.
-		StatusCanceled,
+		RunStateCanceled,
 	), advDecodeMap(t, pw)["status"].(string))
 
 	chw := advDoReq(t, http.MethodGet, "/v1/runs/"+childRunID, "")
@@ -476,14 +462,13 @@ func TestE2E_CancelPropagation(t *testing.T) {
 		StatusOK,
 		chw.Code)
 	require.Equal(t, string(domain.
-		StatusCanceled,
+		RunStateCanceled,
 	), advDecodeMap(t, chw)["status"].(string))
-
 }
 
 func TestE2E_EventLogging(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-events")
+	projectID := testutil.ID(advUnique("proj-events"))
 	job := advCreateJob(t, projectID, advUnique("job-events"), "Events Job", "", 0)
 	trigger := advTriggerRun(t, job["id"].(string))
 	runID := trigger["id"].(string)
@@ -510,12 +495,11 @@ func TestE2E_EventLogging(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-
 }
 
 func TestE2E_EventFiltering(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-events-filter")
+	projectID := testutil.ID(advUnique("proj-events-filter"))
 	job := advCreateJob(t, projectID, advUnique("job-events-filter"), "Events Filter Job", "", 0)
 	trigger := advTriggerRun(t, job["id"].(string))
 	runID := trigger["id"].(string)
@@ -545,13 +529,12 @@ func TestE2E_EventFiltering(t *testing.T) {
 		require.Equal(t, "error",
 
 			evt["level"])
-
 	}
 }
 
 func TestE2E_RunTTL(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-run-ttl")
+	projectID := testutil.ID(advUnique("proj-run-ttl"))
 	job := advCreateJob(t, projectID, advUnique("job-run-ttl"), "Run TTL Job", "", 3600)
 	jobID := job["id"].(string)
 
@@ -580,12 +563,11 @@ func TestE2E_RunTTL(t *testing.T) {
 			Second ||
 		delta > 5*time.Second,
 	)
-
 }
 
 func TestE2E_CronJob(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-cron")
+	projectID := testutil.ID(advUnique("proj-cron"))
 	cronExpr := "*/5 * * * *"
 	cronJob := advCreateJob(t, projectID, advUnique("job-cron-enabled"), "Cron Enabled", cronExpr, 0)
 	plainJob := advCreateJob(t, projectID, advUnique("job-cron-empty"), "No Cron", "", 0)
@@ -623,7 +605,7 @@ func TestE2E_CronJob(t *testing.T) {
 
 func TestE2E_WebhookDeliveries(t *testing.T) {
 	mustCleanAdv(t)
-	w := advDoReq(t, http.MethodGet, "/v1/webhook-deliveries", "", "proj-webhook-test")
+	w := advDoReq(t, http.MethodGet, "/v1/webhook-deliveries", "", testutil.ID("proj-webhook-test"))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -633,7 +615,7 @@ func TestE2E_WebhookDeliveries(t *testing.T) {
 
 func TestE2E_TriggerDisabledJob(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-disabled-job")
+	projectID := testutil.ID(advUnique("proj-disabled-job"))
 	job := advCreateJob(t, projectID, advUnique("job-disabled"), "Disabled Job", "", 0)
 	jobID := job["id"].(string)
 
@@ -647,23 +629,21 @@ func TestE2E_TriggerDisabledJob(t *testing.T) {
 		StatusBadRequest,
 		tw.
 			Code)
-	require.True(t, strings.Contains(tw.Body.String(), "job is disabled"))
-
+	require.Contains(t, tw.Body.String(), "job is disabled")
 }
 
-func TestE2E_GetNonexistentRun(t *testing.T) {
+func TestE2E_GetNonexistentRun_REST086(t *testing.T) {
 	mustCleanAdv(t)
-	w := advDoReq(t, http.MethodGet, "/v1/runs/nonexistent-id", "")
+	w := advDoReq(t, http.MethodGet, "/v1/runs/"+testutil.ID("nonexistent-id"), "")
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code,
 	)
-
 }
 
-func TestE2E_CancelTerminalRun(t *testing.T) {
+func TestE2E_CancelTerminalRun_REST097(t *testing.T) {
 	mustCleanAdv(t)
-	projectID := advUnique("proj-cancel-terminal")
+	projectID := testutil.ID(advUnique("proj-cancel-terminal"))
 	job := advCreateJob(t, projectID, advUnique("job-cancel-terminal"), "Cancel Terminal Job", "", 0)
 	trigger := advTriggerRun(t, job["id"].(string))
 	runID := trigger["id"].(string)
@@ -672,15 +652,9 @@ func TestE2E_CancelTerminalRun(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, testStore.
 		UpdateRunStatus(ctx, runID, domain.
-			StatusQueued,
+			RunStateQueued,
 
-			domain.StatusDequeued,
-			map[string]any{"started_at": time.Now()}))
-	require.NoError(t, testStore.
-		UpdateRunStatus(ctx, runID, domain.
-			StatusDequeued,
-
-			domain.StatusExecuting,
+			domain.RunStateRunning,
 			map[string]any{"started_at": time.Now()}))
 
 	cw := advDoSDKReq(t, http.MethodPost, "/sdk/v1/runs/"+runID+"/complete", runToken, `{}`)
@@ -690,9 +664,8 @@ func TestE2E_CancelTerminalRun(t *testing.T) {
 
 	xw := advDoReq(t, http.MethodDelete, "/v1/runs/"+runID, "")
 	require.Equal(t, http.
-		StatusBadRequest,
+		StatusConflict,
 		xw.
 			Code)
-	require.True(t, strings.Contains(xw.Body.String(), "run already in terminal state"))
-
+	require.Contains(t, xw.Body.String(), "invalid_run_state")
 }

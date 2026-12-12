@@ -1,6 +1,6 @@
 User-agent: *
 Disallow: /
 
-# Strait dashboard (app.strait.dev)
+# Strait dashboard
 # This is an authenticated application; crawling and indexing are not permitted.
 # For the marketing site and documentation, visit https://strait.dev

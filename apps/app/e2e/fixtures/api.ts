@@ -80,7 +80,25 @@ type RawApiResponse<T = unknown> = {
   status: number;
   body: T | string | null;
   text: string;
+  /** Seconds the server asked the caller to wait, from the Retry-After header. */
+  retryAfterSeconds?: number;
 };
+
+const MAX_THROTTLE_RETRIES = 5;
+// Per-route limits count in one-minute windows, so the wait a shed request
+// names can be most of a minute.
+const MAX_THROTTLE_WAIT_SECONDS = 60;
+
+/**
+ * Milliseconds a throttled response asks the caller to wait. The Retry-After
+ * header wins, then the retry_after_seconds detail of a database shed, and one
+ * second when the response names no wait.
+ */
+function throttleWaitMs(response: RawApiResponse) {
+  const fromBody = /retry_after_seconds=(\d+)/.exec(response.text)?.[1];
+  const seconds = response.retryAfterSeconds ?? Number(fromBody ?? 1);
+  return Math.min(Math.max(seconds, 1), MAX_THROTTLE_WAIT_SECONDS) * 1000;
+}
 
 /** API helper for seeding and cleaning up test data via the Go backend. */
 export class ApiHelper {
@@ -171,7 +189,7 @@ export class ApiHelper {
     );
   }
 
-  createProject(data: { id: string; org_id: string; name: string }) {
+  createProject(data: { org_id: string; name: string }) {
     return this.request<{ id: string; name: string }>(
       "POST",
       "/v1/projects",
@@ -188,7 +206,20 @@ export class ApiHelper {
     path: string,
     body?: unknown
   ): Promise<T> {
-    const response = await this.requestRaw<T>(method, path, body);
+    let response = await this.requestRaw<T>(method, path, body);
+
+    // The server sheds load with a 429 and names the wait in retry_after_seconds;
+    // a seeding or cleanup call that is shed should wait and try again.
+    for (
+      let attempt = 1;
+      attempt <= MAX_THROTTLE_RETRIES && response.status === 429;
+      attempt += 1
+    ) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, throttleWaitMs(response))
+      );
+      response = await this.requestRaw<T>(method, path, body);
+    }
 
     if (!response.ok) {
       throw new Error(
@@ -221,24 +252,27 @@ export class ApiHelper {
     });
 
     const text = await response.text();
+    const retryAfter = Number(response.headers.get("Retry-After"));
+    const base = {
+      ok: response.ok,
+      status: response.status,
+      text,
+      retryAfterSeconds:
+        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+    };
 
     if (response.status === 204) {
-      return { ok: response.ok, status: response.status, body: {} as T, text };
+      return { ...base, body: {} as T };
     }
 
     if (!text) {
-      return { ok: response.ok, status: response.status, body: null, text };
+      return { ...base, body: null };
     }
 
     try {
-      return {
-        ok: response.ok,
-        status: response.status,
-        body: JSON.parse(text) as T,
-        text,
-      };
+      return { ...base, body: JSON.parse(text) as T };
     } catch {
-      return { ok: response.ok, status: response.status, body: text, text };
+      return { ...base, body: text };
     }
   }
 
@@ -367,6 +401,7 @@ export class ApiHelper {
     );
   }
 
+  /** Lists the project's runs, newest first, optionally those of one job. */
   listRuns(params?: { job_id?: string; limit?: number; status?: string }) {
     const query = new URLSearchParams();
     if (params?.job_id) {
@@ -387,8 +422,8 @@ export class ApiHelper {
   getStats() {
     return this.request<{
       queued: number;
-      executing: number;
-      delayed: number;
+      running: number;
+      scheduled: number;
     }>("GET", "/v1/stats");
   }
 
@@ -409,7 +444,7 @@ export class ApiHelper {
 
   async deleteRunsForJob(jobId: string) {
     await this.withDatabase(async (client) => {
-      await client.query("DELETE FROM job_runs WHERE job_id = $1", [jobId]);
+      await client.query("DELETE FROM runs WHERE definition_id = $1", [jobId]);
     });
   }
 
@@ -525,7 +560,7 @@ export class ApiHelper {
     );
   }
 
-  /** Seed one webhook delivery for dashboard assertions when local CDC is absent. */
+  /** Seed one webhook delivery for dashboard assertions when no local worker runs the outbox relay. */
   async seedWebhookDelivery(data: {
     subscription_id: string;
     webhook_url: string;
@@ -635,7 +670,7 @@ export class ApiHelper {
     });
   }
 
-  /** Run direct database setup that cannot be produced without CDC locally. */
+  /** Run direct database setup that cannot be produced through the API locally. */
   private async withDatabase<T>(fn: (client: Client) => Promise<T>) {
     const client = new Client({
       connectionString:
@@ -876,10 +911,10 @@ export class ApiHelper {
     await this.withDatabase(async (client) => {
       await client.query(
         `
-          UPDATE job_runs
-          SET status = 'dead_letter',
+          UPDATE runs
+          SET state = 'dead_letter',
               error = $2,
-              error_class = 'client',
+              failure_reason = 'non_retryable',
               attempt = GREATEST(attempt, 1),
               finished_at = NOW()
           WHERE id = $1

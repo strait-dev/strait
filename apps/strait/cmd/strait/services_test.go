@@ -5,27 +5,25 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	grpcserver "strait/internal/api/grpc"
-	straitcache "strait/internal/cache"
-	"strait/internal/cdc"
-	"strait/internal/clickhouse"
-	"strait/internal/config"
-	"strait/internal/pubsub"
-	"strait/internal/scheduler"
-	"strait/internal/worker"
-
-	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
 	"github.com/sourcegraph/conc/pool"
 	"github.com/stretchr/testify/require"
+
+	grpcserver "strait/internal/api/grpc"
+	"strait/internal/config"
+	"strait/internal/pubsub"
+	"strait/internal/scheduler"
+	"strait/internal/store"
+	"strait/internal/worker"
 )
 
 func TestWorkerShutdownTelemetryLogsContainExpectedFields(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	var buf bytes.Buffer
@@ -48,6 +46,8 @@ func TestWorkerShutdownTelemetryLogsContainExpectedFields(t *testing.T) {
 }
 
 func TestProfilingStartupLogDoesNotLeakSecrets(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	var buf bytes.Buffer
@@ -83,6 +83,8 @@ func TestProfilingStartupLogDoesNotLeakSecrets(t *testing.T) {
 }
 
 func TestProfilingManagementAddr(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	cfg := &config.Config{
@@ -95,6 +97,8 @@ func TestProfilingManagementAddr(t *testing.T) {
 }
 
 func TestShutdownReason(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 	require.Equal(t, "graceful",
 		shutdownReason(nil))
@@ -107,54 +111,16 @@ func TestShutdownReason(t *testing.T) {
 }
 
 func TestPoolStatterFromPgxPool_NilDisablesBackpressure(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	require.Nil(t, poolStatterFromPgxPool(nil))
 }
 
-func TestRegisterCDCDeliveryHandlers_WiresLaunchCDCTables(t *testing.T) {
-	t.Helper()
-
-	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:0"})
-	t.Cleanup(func() { _ = rdb.Close() })
-	cacheHandlers := cdc.NewCacheReadModelHandlers(rdb, time.Minute, nil)
-	cacheBus := straitcache.NewBus(noopServicePub{}, straitcache.BusConfig{Origin: "test"})
-	registrar := &recordingCDCRegistrar{}
-
-	registerCDCDeliveryHandlers(registrar, noopServicePub{}, nil, &clickhouse.Exporter{}, cacheHandlers, cacheBus, nil)
-
-	primary := tableCounts(registrar.primary)
-	requireTableCount(t, primary, "job_runs", 1)
-	requireTableCount(t, primary, "workflow_runs", 1)
-	requireTableCount(t, primary, "event_triggers", 1)
-	require.Equal(t, 0, primary["workflow_step_runs"])
-
-	additional := tableCounts(registrar.additional)
-	requireTableCount(t, additional, "job_runs", 4)
-	requireTableCount(t, additional, "workflow_runs", 1)
-	requireTableCount(t, additional, "workflow_step_runs", 1)
-	for _, table := range []string{
-		"api_keys",
-		"project_roles",
-		"project_member_roles",
-		"resource_policies",
-		"tag_policies",
-		"project_quotas",
-		"organization_subscriptions",
-		"jobs",
-		"job_dependencies",
-	} {
-		requireTableCount(t, additional, table, 1)
-	}
-
-	total := tableCounts(append(append([]string{}, registrar.primary...), registrar.additional...))
-	for _, table := range cdc.RequiredConsumerTables() {
-		table = strings.TrimPrefix(table, "public.")
-		requireTableCount(t, total, table, 1)
-	}
-}
-
 func TestNotificationWorkerEnabled(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	tests := []struct {
@@ -174,6 +140,8 @@ func TestNotificationWorkerEnabled(t *testing.T) {
 }
 
 func TestStartGRPCServer_RequiresPubsubWhenEnabled(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	cfg := &config.Config{
@@ -181,13 +149,15 @@ func TestStartGRPCServer_RequiresPubsubWhenEnabled(t *testing.T) {
 		GRPCEnabled: true,
 	}
 
-	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, nil, "test", nil)
+	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, "test", nil)
 	require.Error(t, err)
 	require.Nil(t, srv)
 	require.Contains(t, err.Error(), "no pubsub publisher is configured")
 }
 
 func TestWaitForPubsubReady_RetriesUntilHealthy(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	var calls atomic.Int32
@@ -207,6 +177,8 @@ func TestWaitForPubsubReady_RetriesUntilHealthy(t *testing.T) {
 }
 
 func TestWaitForPubsubReady_TimesOut(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	pub := flakyPingPub{pingFn: func(context.Context) error { return errors.New("redis down") }}
@@ -216,6 +188,8 @@ func TestWaitForPubsubReady_TimesOut(t *testing.T) {
 }
 
 func TestStartGRPCServer_DisabledReturnsNil(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	cfg := &config.Config{
@@ -223,12 +197,14 @@ func TestStartGRPCServer_DisabledReturnsNil(t *testing.T) {
 		GRPCEnabled: false,
 	}
 
-	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, nil, "test", nil)
+	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, "test", nil)
 	require.NoError(t, err)
 	require.Nil(t, srv)
 }
 
 func TestApplyWorkerPlaneToExecutorConfig_WiresDispatcherAndSnapshotter(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	cfg := &config.Config{
@@ -256,6 +232,8 @@ func TestApplyWorkerPlaneToExecutorConfig_WiresDispatcherAndSnapshotter(t *testi
 }
 
 func TestApplyWorkerPlaneToExecutorConfig_NilPlaneLeavesConfigUntouched(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 
 	execCfg := workerExecutorConfigForTest()
@@ -277,6 +255,8 @@ func workerExecutorConfigForTest() worker.ExecutorConfig {
 // with a non-nil anomaly monitor, and this compile-time check keeps the wrapper
 // aligned as the interface evolves.
 func TestAnomalyMonitorStore_SatisfiesInterface(t *testing.T) {
+	t.Parallel()
+
 	t.Helper()
 	var _ scheduler.AnomalyMonitorStore = (*anomalyMonitorStore)(nil)
 }
@@ -315,6 +295,7 @@ func (noopServicePub) Close() error {
 
 type flakyPingPub struct {
 	noopServicePub
+
 	pingFn func(context.Context) error
 }
 
@@ -325,34 +306,20 @@ func (p flakyPingPub) Ping(ctx context.Context) error {
 	return nil
 }
 
-type recordingCDCRegistrar struct {
-	primary    []string
-	additional []string
-}
+// A Record is deleted only over the DATABASE_PURGE_URL connection: without it
+// the purge keeps Records, and a connection that fails does not fall back to the
+// application's.
+func TestNewProjectPurger(t *testing.T) {
+	t.Parallel()
 
-func (r *recordingCDCRegistrar) RegisterHandler(h cdc.Handler) {
-	if h != nil {
-		r.primary = append(r.primary, h.Table())
-	}
-}
+	purger, closePurger, err := newProjectPurger(t.Context(), &config.Config{}, &store.Queries{})
+	require.NoError(t, err)
+	closePurger()
+	require.False(t, purger.PurgesRecords())
 
-func (r *recordingCDCRegistrar) RegisterAdditionalHandler(h cdc.Handler) {
-	if h != nil {
-		r.additional = append(r.additional, h.Table())
-	}
-}
-
-func tableCounts(tables []string) map[string]int {
-	counts := make(map[string]int, len(tables))
-	for _, table := range tables {
-		counts[table]++
-	}
-	return counts
-}
-
-func requireTableCount(t *testing.T, counts map[string]int, table string, minCount int) {
-	t.Helper()
-	require.GreaterOrEqual(
-		t, counts[table], minCount,
-	)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	cfg := &config.Config{DatabasePurgeURL: "postgres://strait_purge@127.0.0.1:1/strait?sslmode=disable"}
+	_, _, err = newProjectPurger(cancelled, cfg, &store.Queries{})
+	require.ErrorContains(t, err, "DATABASE_PURGE_URL")
 }

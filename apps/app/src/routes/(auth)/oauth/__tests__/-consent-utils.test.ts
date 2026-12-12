@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveRedirectHost } from "../-consent-utils";
 
-// extractHost is an internal helper — tested indirectly through resolveRedirectHost
+// extractHost is an internal helper, tested indirectly through resolveRedirectHost
 // to cover its own edge cases without exporting it.
 
 describe("resolveRedirectHost", () => {
@@ -55,7 +55,7 @@ describe("resolveRedirectHost", () => {
     expect(result).toBe("not-a-url");
   });
 
-  // extractHost edge cases — exercised through resolveRedirectHost
+  // extractHost edge cases, exercised through resolveRedirectHost
   it("includes port in host when the registered URL specifies one", () => {
     const clientInfo = {
       name: "My App",

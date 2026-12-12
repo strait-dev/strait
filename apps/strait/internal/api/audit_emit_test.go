@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/config"
 	"strait/internal/domain"
 )
 
@@ -30,13 +30,13 @@ func TestEmitAuditEventAsync_OrderingAndContextSnapshot(t *testing.T) {
 		events []*domain.AuditEvent
 	)
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			mu.Lock()
 			defer mu.Unlock()
 			clone := *ev
 			events = append(events, &clone)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -105,10 +105,10 @@ func TestEmitAuditEventAsync_ShutdownFlush(t *testing.T) {
 
 	var written atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			written.Add(1)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -126,7 +126,7 @@ func TestEmitAuditEventAsync_ShutdownFlush(t *testing.T) {
 
 // TestEmitAuditEventAsync_BufferFullDropsEvents verifies that when the buffer
 // fills, excess events are either written via the backpressure sync fallback or
-// dropped — but emitAuditEventAsync never blocks the caller indefinitely and
+// dropped, but emitAuditEventAsync never blocks the caller indefinitely and
 // never panics. The mock store returns immediately so the sync fallback
 // completes without delay; the test only cares about non-blocking semantics.
 func TestEmitAuditEventAsync_BufferFullDropsEvents(t *testing.T) {
@@ -137,7 +137,7 @@ func TestEmitAuditEventAsync_BufferFullDropsEvents(t *testing.T) {
 	release := make(chan struct{})
 	var written atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			// Non-blocking: if release is already closed proceed, otherwise
 			// return immediately so neither the drainer nor the sync-fallback
 			// path can stall the caller goroutine.
@@ -147,7 +147,7 @@ func TestEmitAuditEventAsync_BufferFullDropsEvents(t *testing.T) {
 			}
 			written.Add(1)
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, nil, nil)
@@ -180,11 +180,12 @@ func TestEmitAuditEventAsync_DrainerErrorContinues(t *testing.T) {
 
 	var written atomic.Int32
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
-			if ev.ResourceID == "fail" {
+		// All or nothing, as the store is.
+		AppendAuditEventsFunc: func(_ context.Context, events ...*domain.AuditEvent) error {
+			if slices.ContainsFunc(events, func(ev *domain.AuditEvent) bool { return ev.ResourceID == "fail" }) {
 				return errFakeAuditStore
 			}
-			written.Add(1)
+			written.Add(int32(len(events)))
 			return nil
 		},
 	}
@@ -209,9 +210,9 @@ func TestEmitAuditEventAsync_StopsAcceptingAfterClose(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -226,23 +227,30 @@ func TestEmitAuditEventAsync_StopsAcceptingAfterClose(t *testing.T) {
 
 // TestShutdown_CancelsInFlightDBWrites verifies that a pending DB write that
 // would otherwise block for 10s (the per-event timeout) is short-circuited
-// by stopAuditAsyncDrain's drainCancel call, so total shutdown stays within
-// the auditAsyncShutdownTimeout (5s) plus a small grace window.
+// by stopAuditAsyncDrain's drainCancel call, so Close returns without waiting
+// for that timeout.
+//
+//nolint:paralleltest // overrides the package variable auditRetryDelays.
 func TestShutdown_CancelsInFlightDBWrites(t *testing.T) {
 	withShortRetries(t)
+	withShortDrainBudget(t)
 
 	// Slow store: blocks on DB writes until the per-call ctx is cancelled.
 	// Without context propagation through stopAuditAsyncDrain, this would
-	// block for the full 10s per-event timeout — well beyond the 5s
-	// shutdown budget.
+	// block for the full 10s per-event timeout.
 	storeReady := make(chan struct{})
 	var firstCallOnce sync.Once
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(ctx context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(ctx context.Context, _ *domain.AuditEvent) error {
 			firstCallOnce.Do(func() { close(storeReady) })
 			<-ctx.Done()
 			return ctx.Err()
-		},
+		}),
+	}
+	var spilled atomic.Int32
+	ms.CreateAuditEventDeadletterFunc = func(context.Context, *domain.AuditEvent, string, int) error {
+		spilled.Add(1)
+		return nil
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
@@ -266,11 +274,7 @@ func TestShutdown_CancelsInFlightDBWrites(t *testing.T) {
 	require.LessOrEqual(t, elapsed,
 		6*time.
 			Second)
-
-	// Budget: shutdown timeout (5s) + brief cancellation grace (500ms).
-	// Without context propagation we would see ~10s per the per-event
-	// timeout. A multi-attempt retry sequence with short delays could
-	// also push past 5s without proper cancellation.
+	assert.EqualValues(t, 1, spilled.Load(), "the abandoned append is kept in the deadletter table")
 }
 
 // TestStartAuditAsyncDrain_PopulatesDrainCtx verifies the new drain
@@ -278,7 +282,7 @@ func TestShutdown_CancelsInFlightDBWrites(t *testing.T) {
 func TestStartAuditAsyncDrain_PopulatesDrainCtx(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 	require.NotNil(t, srv.drainContext())
@@ -291,7 +295,7 @@ func TestStartAuditAsyncDrain_PopulatesDrainCtx(t *testing.T) {
 func TestAuditDrainer_FieldAssignmentNoDataRace(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 	var wg conc.WaitGroup
@@ -312,39 +316,4 @@ func TestAuditDrainer_FieldAssignmentNoDataRace(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	close(stop)
 	wg.Wait()
-}
-
-func TestEmitAuditEventAsync_BackpressureFallsBackToSync(t *testing.T) {
-	release := make(chan struct{})
-	var syncWrites atomic.Int32
-	ms := &APIStoreMock{
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
-			select {
-			case <-release:
-			default:
-			}
-			syncWrites.Add(1)
-			return nil
-		},
-	}
-
-	srv := NewServer(ServerDeps{
-		Config:               &config.Config{InternalSecret: "test", JWTSigningKey: "test-jwt-key-that-is-long-enough-32chars!!"},
-		Store:                ms,
-		AuditAsyncBufferSize: 8,
-	})
-
-	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
-	ctx = context.WithValue(ctx, ctxActorIDKey, "actor-1")
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
-
-	for range 20 {
-		srv.emitAuditEventAsync(ctx, domain.AuditActionJobTriggered, "job", "j1", nil)
-	}
-
-	// Unblock the mock store so in-flight async writes can complete.
-	close(release)
-	srv.Close()
-	assert.NotEqual(t, 0, syncWrites.
-		Load())
 }

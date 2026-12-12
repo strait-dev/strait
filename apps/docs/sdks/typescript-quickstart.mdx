@@ -28,7 +28,7 @@ Set your API key:
 
 ```bash
 export STRAIT_API_KEY="strait_..."
-export STRAIT_BASE_URL="https://api.strait.dev"
+export STRAIT_BASE_URL="http://localhost:8080"
 ```
 
 Create a client from the environment:
@@ -41,9 +41,11 @@ const client = createClientFromEnv();
 
 ## Trigger a Job
 
+Trigger by the job `id`, which the create response returns and `GET /v1/jobs?slug=send-welcome-email` looks up. A slug in its place answers `400`.
+
 ```ts
 const run = await client.triggerJob({
-  pathParams: { jobID: "send-welcome-email" },
+  pathParams: { jobID: "job_abc123" },
   body: {
     payload: {
       user_id: "user_abc123",

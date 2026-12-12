@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,12 +16,11 @@ import (
 	"strconv"
 	"time"
 
-	"fmt"
+	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
-
-	"github.com/danielgtaylor/huma/v2"
+	"strait/internal/store"
 )
 
 type testWebhookRequest struct {
@@ -37,52 +38,16 @@ type TestWebhookOutput struct {
 
 func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput) (*TestWebhookOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-	if err := validateURLWithTLS(req.URL, s.config.WebhookRequireTLS); err != nil {
-		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(req.URL), "error", err)
+	if err := s.validateURLWithTLS(ctx, req.URL, s.config.WebhookRequireTLS); err != nil {
+		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(req.URL), fieldError, err)
 		return nil, huma.Error400BadRequest("invalid webhook URL")
 	}
-	testPayload, _ := json.Marshal(map[string]any{
-		"type":      "webhook.test",
-		"timestamp": time.Now().UTC(),
-	})
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, req.URL, bytes.NewReader(testPayload))
+	httpReq, err := newTestWebhookRequest(ctx, req.URL, req.Secret)
 	if err != nil {
 		return nil, huma.Error400BadRequest("failed to create request: " + err.Error())
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("User-Agent", "Strait-Webhook-Test/1.0")
-	if req.Secret != "" {
-		ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
-		payload := append([]byte(ts+"."), testPayload...)
-		mac := hmac.New(sha256.New, []byte(req.Secret))
-		_, _ = mac.Write(payload)
-		sig := hex.EncodeToString(mac.Sum(nil))
-		httpReq.Header.Set("X-Strait-Timestamp", ts)
-		httpReq.Header.Set("X-Strait-Signature", "v1="+sig)
-	}
 	start := time.Now()
-	// Re-validate the URL on every hop. Without CheckRedirect the bare http
-	// client follows 3xx by default — a public attacker host can return 302
-	// to http://169.254.169.254/ (cloud metadata) and exfiltrate IAM creds.
-	// The SSRF guard at the entry point only covers the first hop; this
-	// hook covers every redirect target.
-	requireTLS := s.config != nil && s.config.WebhookRequireTLS
-	client := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: httputil.NewExternalTransport(s.config != nil && s.config.AllowPrivateEndpoints),
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return fmt.Errorf("too many redirects")
-			}
-			if err := validateURLWithTLS(req.URL.String(), requireTLS); err != nil {
-				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)
-			}
-			return nil
-		},
-	}
+	client := s.testWebhookClient()
 	resp, err := client.Do(httpReq)
 	latencyMs := time.Since(start).Milliseconds()
 	if err != nil {
@@ -90,31 +55,82 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 		// here; without this, an operator probing internal hosts (all rejected by
 		// the guard) would leave no trace in the audit trail.
 		s.emitAuditEvent(ctx, domain.AuditActionWebhookTested, "webhook", "", map[string]any{
-			"url_host": urlHost(req.URL),
-			"success":  false,
-			"error":    "connection_failed",
+			fieldURLHost: urlHost(req.URL),
+			fieldSuccess: false,
+			fieldError:   "connection_failed",
 		})
 		return &TestWebhookOutput{Body: map[string]any{
-			"success":    false,
-			"error":      "connection to webhook URL failed",
+			fieldSuccess: false,
+			fieldError:   "connection to webhook URL failed",
 			"latency_ms": latencyMs,
 		}}, nil
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxTestResponseBytes))
 
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookTested, "webhook", "", map[string]any{
-		"url_host":    urlHost(req.URL),
+		fieldURLHost:  urlHost(req.URL),
 		"status_code": resp.StatusCode,
-		"success":     resp.StatusCode >= 200 && resp.StatusCode < 300,
+		fieldSuccess:  resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices,
 	})
 
 	return &TestWebhookOutput{Body: map[string]any{
-		"success":       resp.StatusCode >= 200 && resp.StatusCode < 300,
+		fieldSuccess:    resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices,
 		"status_code":   resp.StatusCode,
 		"latency_ms":    latencyMs,
 		"response_body": string(body),
 	}}, nil
+}
+
+// newTestWebhookRequest is the test delivery, signed when a secret is given.
+func newTestWebhookRequest(ctx context.Context, target, secret string) (*http.Request, error) {
+	testPayload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // A string and a time always marshal.
+		"type":      "webhook.test",
+		"timestamp": time.Now().UTC(),
+	})
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(testPayload))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", mediaTypeJSON)
+	httpReq.Header.Set("User-Agent", "Strait-Webhook-Test/1.0")
+	if secret != "" {
+		signTestWebhook(httpReq, secret, testPayload)
+	}
+	return httpReq, nil
+}
+
+func signTestWebhook(httpReq *http.Request, secret string, body []byte) {
+	ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	payload := append([]byte(ts+"."), body...)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(payload)
+	sig := hex.EncodeToString(mac.Sum(nil))
+	httpReq.Header.Set("X-Strait-Timestamp", ts)
+	httpReq.Header.Set("X-Strait-Signature", "v1="+sig)
+}
+
+// testWebhookClient calls a webhook URL a caller supplied.
+func (s *Server) testWebhookClient() *http.Client {
+	// Re-validate the URL on every hop. Without CheckRedirect the bare http
+	// client follows 3xx by default: a public attacker host can return 302
+	// to http://169.254.169.254/ (cloud metadata) and exfiltrate IAM creds.
+	// The SSRF guard at the entry point only covers the first hop; this
+	// hook covers every redirect target.
+	requireTLS := s.config != nil && s.config.WebhookRequireTLS
+	return &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: httputil.NewExternalTransport(s.outboundGuard()),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxTestCallRedirects {
+				return errors.New("too many redirects")
+			}
+			if err := s.validateURLWithTLS(req.Context(), req.URL.String(), requireTLS); err != nil {
+				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)
+			}
+			return nil
+		},
+	}
 }
 
 // urlHost parses a URL and returns only its host component. Returns empty
@@ -140,40 +156,31 @@ type ReplayWebhookDeliveryOutput struct {
 }
 
 func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayWebhookDeliveryInput) (*ReplayWebhookDeliveryOutput, error) {
-	original, err := s.store.GetWebhookDelivery(ctx, projectIDFromContext(ctx), input.ID)
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
+		return nil, err
+	}
+	original, err := s.webhookDeliveryStore().GetWebhookDeliveryScoped(ctx, scope, input.ID)
+	if err != nil {
+		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "webhook delivery not found", "failed to get webhook delivery")
+	}
+	if original.JobID == "" && original.ProjectID == "" {
 		return nil, huma.Error404NotFound("webhook delivery not found")
 	}
-	if original.JobID != "" {
-		job, jobErr := s.store.GetJob(ctx, original.JobID)
-		if jobErr != nil {
+	if err := s.verifyDeliveryProjectAccess(ctx, original); err != nil {
+		if errors.Is(err, errProjectMismatch) || errors.Is(err, errEnvironmentMismatch) {
 			return nil, huma.Error404NotFound("webhook delivery not found")
 		}
-		if job == nil {
-			return nil, huma.Error404NotFound("webhook delivery not found")
-		}
-		if job.ProjectID != projectIDFromContext(ctx) {
-			return nil, huma.Error404NotFound("webhook delivery not found")
-		}
-		if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-			return nil, huma.Error404NotFound("webhook delivery not found")
-		}
-	} else {
-		if original.ProjectID == "" || original.ProjectID != projectIDFromContext(ctx) {
-			return nil, huma.Error404NotFound("webhook delivery not found")
-		}
-		if environmentIDFromContext(ctx) != "" {
-			return nil, huma.Error404NotFound("webhook delivery not found")
-		}
+		return nil, internalError("failed to get webhook delivery job", err)
 	}
-	replay, err := s.store.ReplayWebhookDelivery(ctx, projectIDFromContext(ctx), input.ID)
+	replay, err := s.webhookDeliveryStore().ReplayWebhookDeliveryScoped(ctx, scope, input.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to create replay delivery")
+		return nil, internalError("failed to create replay delivery", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookDeliveryReplayed, "webhook", input.ID, map[string]any{
 		"original_delivery_id": input.ID,
-		"job_id":               original.JobID,
+		fieldJobID:             original.JobID,
 	})
 
 	return &ReplayWebhookDeliveryOutput{Body: sanitizeWebhookDeliveryResponsePtr(replay)}, nil

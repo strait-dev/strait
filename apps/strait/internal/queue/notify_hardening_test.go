@@ -17,12 +17,13 @@ import (
 // reconnect behaviour live in notify_hardening_integration_test.go.
 
 func TestQueueNotifier_InitialStateIsClean(t *testing.T) {
+	t.Parallel()
 	n := NewQueueNotifier("postgres://unused", nil)
 	assert.EqualValues(t, 0, n.Reconnects())
 	assert.EqualValues(t, 0, n.ConnectionAge())
 	assert.Equal(t, defaultInitialDelay, n.initialDelay)
-	assert.Equal(t, defaultMaxReconnectDelay(), n.maxDelay)
-	assert.Equal(t, defaultDegradedAfter(), n.degradedAfter)
+	assert.Equal(t, defaultMaxReconnectDelay, n.maxDelay)
+	assert.Equal(t, defaultDegradedAfter, n.degradedAfter)
 	require.NotNil(t, n.connect)
 
 	select {
@@ -33,9 +34,10 @@ func TestQueueNotifier_InitialStateIsClean(t *testing.T) {
 }
 
 func TestQueueNotifier_BackoffDelayUsesJitterAndMaxDelay(t *testing.T) {
+	t.Parallel()
 	n := &QueueNotifier{
 		initialDelay: time.Second,
-		maxDelay:     defaultMaxReconnectDelay(),
+		maxDelay:     defaultMaxReconnectDelay,
 	}
 
 	first := n.backoffDelay(0)
@@ -48,6 +50,7 @@ func TestQueueNotifier_BackoffDelayUsesJitterAndMaxDelay(t *testing.T) {
 }
 
 func TestQueueNotifier_MarkDegradedIsIdempotent(t *testing.T) {
+	t.Parallel()
 	n := NewQueueNotifier("postgres://unused", nil)
 	n.markDegraded()
 	n.markDegraded() // must not panic (double close would)
@@ -61,6 +64,7 @@ func TestQueueNotifier_MarkDegradedIsIdempotent(t *testing.T) {
 }
 
 func TestQueueNotifier_DegradedResetAllowsReuse(t *testing.T) {
+	t.Parallel()
 	n := NewQueueNotifier("postgres://unused", nil)
 	n.markDegraded()
 	select {
@@ -87,6 +91,7 @@ func TestQueueNotifier_DegradedResetAllowsReuse(t *testing.T) {
 }
 
 func TestQueueNotifier_DegradedResetNoOpWhenNotDegraded(t *testing.T) {
+	t.Parallel()
 	n := NewQueueNotifier("postgres://unused", nil)
 	n.DegradedReset() // should be a no-op and leave the channel open
 
@@ -98,6 +103,7 @@ func TestQueueNotifier_DegradedResetNoOpWhenNotDegraded(t *testing.T) {
 }
 
 func TestDisconnectStartForFailedListenResetsAfterReconnect(t *testing.T) {
+	t.Parallel()
 	oldOutage := time.Now().Add(-time.Hour)
 	newOutage := time.Now()
 
@@ -109,6 +115,7 @@ func TestDisconnectStartForFailedListenResetsAfterReconnect(t *testing.T) {
 }
 
 func TestQueueNotifier_ReconnectCountIsAtomic(t *testing.T) {
+	t.Parallel()
 	n := NewQueueNotifier("postgres://unused", nil)
 
 	var wg sync.WaitGroup
@@ -136,6 +143,7 @@ func incReconnects(n *QueueNotifier) {
 // TestQueueNotifier_DegradedConcurrency exercises the Degraded / markDegraded /
 // DegradedReset paths under heavy concurrent access. Must pass under -race.
 func TestQueueNotifier_DegradedConcurrency(t *testing.T) {
+	t.Parallel()
 	n := NewQueueNotifier("postgres://unused", nil)
 
 	const readers = 128
@@ -166,6 +174,7 @@ func TestQueueNotifier_DegradedConcurrency(t *testing.T) {
 }
 
 func TestDegradedRecoveryReArmsWithFreshChannel(t *testing.T) {
+	t.Parallel()
 	n := NewQueueNotifier("postgres://unused", nil)
 
 	// Initially the channel is open.
@@ -203,6 +212,7 @@ func TestDegradedRecoveryReArmsWithFreshChannel(t *testing.T) {
 }
 
 func TestQueueNotifier_SuccessfulListenClearsDegradedImmediately(t *testing.T) {
+	t.Parallel()
 	n := NewQueueNotifier("postgres://unused", nil)
 	n.MarkDegradedForTest()
 	old := n.Degraded()
@@ -227,6 +237,7 @@ func TestQueueNotifier_SuccessfulListenClearsDegradedImmediately(t *testing.T) {
 var _ DegradedNotifier = (*QueueNotifier)(nil)
 
 func TestQueueNotifier_ConnectionAgeAfterSet(t *testing.T) {
+	t.Parallel()
 	n := NewQueueNotifier("postgres://unused", nil)
 	// Simulate a successful listenLoop.
 	atomic.StoreInt64(&n.lastConnectedUnixNano, time.Now().UnixNano())
@@ -238,7 +249,9 @@ func TestQueueNotifier_ConnectionAgeAfterSet(t *testing.T) {
 }
 
 func TestQueueNotifierRunHandlesCancellationNilErrorReconnectAndDegraded(t *testing.T) {
+	t.Parallel()
 	t.Run("context canceled before listen", func(t *testing.T) {
+		t.Parallel()
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		var connects int
@@ -254,6 +267,7 @@ func TestQueueNotifierRunHandlesCancellationNilErrorReconnectAndDegraded(t *test
 	})
 
 	t.Run("nil listen error exits", func(t *testing.T) {
+		t.Parallel()
 		n := NewQueueNotifier("postgres://unused", nil)
 		n.listen = func(context.Context) (bool, error) {
 			return false, nil
@@ -265,6 +279,7 @@ func TestQueueNotifierRunHandlesCancellationNilErrorReconnectAndDegraded(t *test
 	})
 
 	t.Run("successful connection failure records reconnect", func(t *testing.T) {
+		t.Parallel()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		var calls int
@@ -286,6 +301,7 @@ func TestQueueNotifierRunHandlesCancellationNilErrorReconnectAndDegraded(t *test
 	})
 
 	t.Run("extended failed listen marks degraded", func(t *testing.T) {
+		t.Parallel()
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		n := NewQueueNotifier("postgres://unused", nil)
@@ -317,7 +333,9 @@ func TestQueueNotifierRunHandlesCancellationNilErrorReconnectAndDegraded(t *test
 }
 
 func TestQueueNotifierListenLoopHandlesConnectListenWaitAndNotifications(t *testing.T) {
+	t.Parallel()
 	t.Run("connect error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("connect failed")
 		n := NewQueueNotifier("postgres://unused", nil)
 		n.connect = func(context.Context, string) (queueNotifyConn, error) {
@@ -331,6 +349,7 @@ func TestQueueNotifierListenLoopHandlesConnectListenWaitAndNotifications(t *test
 	})
 
 	t.Run("listen error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("listen failed")
 		conn := &queueNotifyFakeConn{
 			execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -350,6 +369,7 @@ func TestQueueNotifierListenLoopHandlesConnectListenWaitAndNotifications(t *test
 	})
 
 	t.Run("wait nil wrong channel delivered dropped and error", func(t *testing.T) {
+		t.Parallel()
 		wantErr := errors.New("wait failed")
 		conn := &queueNotifyFakeConn{
 			notifications: []*pgconn.Notification{
@@ -372,7 +392,9 @@ func TestQueueNotifierListenLoopHandlesConnectListenWaitAndNotifications(t *test
 		require.ErrorIs(t, err, wantErr)
 		require.Equal(t, "LISTEN "+QueueWakeChannel, conn.listenSQL)
 		require.True(t, conn.closed)
-		require.EqualValues(t, 1, n.DroppedNotifications())
+		// The wake sent when LISTEN began holds the one slot, so both
+		// notifications find it taken.
+		require.EqualValues(t, 2, n.DroppedNotifications())
 		select {
 		case <-n.Wake():
 		default:

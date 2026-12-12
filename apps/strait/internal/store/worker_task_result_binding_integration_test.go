@@ -33,7 +33,7 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 	}{
 		{name: "wrong task", taskID: uuid.Must(uuid.NewV7()).String(), workerID: workerID, projectID: projectID, runID: runID, attempt: 3},
 		{name: "wrong worker", taskID: taskID, workerID: "worker-other", projectID: projectID, runID: runID, attempt: 3},
-		{name: "wrong project", taskID: taskID, workerID: workerID, projectID: "project-other", runID: runID, attempt: 3},
+		{name: "wrong project", taskID: taskID, workerID: workerID, projectID: testutil.ID("project-other"), runID: runID, attempt: 3},
 		{name: "wrong run", taskID: taskID, workerID: workerID, projectID: projectID, runID: uuid.Must(uuid.NewV7()).String(), attempt: 3},
 		{name: "wrong attempt", taskID: taskID, workerID: workerID, projectID: projectID, runID: runID, attempt: 2},
 		{name: "missing attempt", taskID: taskID, workerID: workerID, projectID: projectID, runID: runID, attempt: 0},
@@ -54,7 +54,6 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 			)
 			require.NoError(t, err)
 			require.False(t, marked)
-
 		})
 	}
 
@@ -80,7 +79,7 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 
 		task.
 			Status)
-	require.EqualValues(t, 3, task.
+	require.Equal(t, 3, task.
 		Attempt)
 	require.NotNil(t, task.
 		Result,
@@ -100,7 +99,6 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 			Output, &payload,
 		))
 	require.True(t, payload["ok"])
-
 }
 
 func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHandoffs(t *testing.T) {
@@ -140,9 +138,7 @@ func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHan
 
 	claimedAgain, err := q.ClaimRecoverableWorkerTaskResults(ctx, time.Now().Add(-5*time.Minute), 10)
 	require.NoError(t, err)
-	require.Len(t, claimedAgain,
-
-		0)
+	require.Empty(t, claimedAgain)
 	require.NoError(t, q.ResetWorkerTaskFinalizingToResultReceived(ctx, taskID))
 
 	task, err := q.GetWorkerTask(ctx, taskID)
@@ -152,49 +148,6 @@ func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHan
 
 		task.
 			Status)
-
-}
-
-func TestIntegration_MarkWorkerTaskResultReceived_SkipsDuplicateHandoffWrites(t *testing.T) {
-	ctx := context.Background()
-	env := mustEnv(t, ctx)
-
-	q := store.New(env.DB.Pool)
-	_, _, _, taskID := seedWorkerTaskForBinding(t, ctx, q, 1)
-	marked, err := q.MarkWorkerTaskResultReceived(ctx, taskID)
-	require.NoError(t, err)
-	require.True(t, marked)
-
-	var receivedXmin string
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text
-		FROM worker_tasks
-		WHERE id = $1`,
-		taskID,
-	).Scan(&receivedXmin))
-
-	markedAgain, err := q.MarkWorkerTaskResultReceived(ctx, taskID)
-	require.NoError(t, err)
-	require.True(t, markedAgain)
-
-	var duplicateReceivedXmin string
-	require.NoError(t, env.
-		DB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text
-		FROM worker_tasks
-		WHERE id = $1`,
-		taskID,
-	).Scan(&duplicateReceivedXmin))
-	require.Equal(t, receivedXmin,
-
-		duplicateReceivedXmin,
-	)
-
 }
 
 func TestIntegration_UpdateWorkerTaskStatus_SkipsDuplicateStatusWrites(t *testing.T) {
@@ -290,37 +243,40 @@ func TestIntegration_UpdateWorkerTaskStatus_SkipsDuplicateStatusWrites(t *testin
 	)
 	require.True(t, duplicateFinishedAt.
 		Equal(finishedAt))
-
 }
 
 func seedWorkerTaskForBinding(t *testing.T, ctx context.Context, q *store.Queries, attempt int) (projectID, workerID, runID, taskID string) {
 	t.Helper()
 
-	projectID = "project-" + uuid.Must(uuid.NewV7()).String()
+	projectID = testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 	workerID = "worker-" + uuid.Must(uuid.NewV7()).String()
 	runID = uuid.Must(uuid.NewV7()).String()
 	taskID = uuid.Must(uuid.NewV7()).String()
 	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
+		Project{
+		ID:    projectID,
 		OrgID: "org-worker-binding",
 
 		Name: "worker-binding",
 	}))
 
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &projectID})
-	executing := domain.StatusExecuting
+	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{ID: &runID, Status: &executing})
 	run.Attempt = attempt
 	run.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.RegisterWorker(ctx, &domain.
-		Worker{ID: workerID,
+		Worker{
+		ID:        workerID,
 		ProjectID: projectID, QueueName: "default",
 
 		Hostname: "host", Version: "1.0", Status: domain.
-				WorkerStatusActive}))
-	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{ID: taskID,
+				WorkerStatusActive,
+	}))
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID:       taskID,
 		WorkerID: workerID, RunID: runID,
 
 		ProjectID: projectID, Attempt: attempt, Status: domain.

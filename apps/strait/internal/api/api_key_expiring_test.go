@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestListExpiringKeys_ReturnsNoExpiryKeys(t *testing.T) {
@@ -30,7 +30,7 @@ func TestListExpiringKeys_ReturnsNoExpiryKeys(t *testing.T) {
 		TypedHandler(srv, http.StatusOK, srv.handleListExpiringKeys),
 	)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/expiring-soon", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/expiring-soon", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeAPIKeysManage})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -54,7 +54,7 @@ func TestListExpiringKeys_ReturnsNoExpiryKeys(t *testing.T) {
 		DaysLeft)
 }
 
-func TestListExpiringKeys_ReturnsDaysLeft(t *testing.T) {
+func TestListExpiringKeys_ReturnsDaysLeft_ACC036(t *testing.T) {
 	t.Parallel()
 
 	expiry := time.Now().Add(10 * 24 * time.Hour)
@@ -71,7 +71,7 @@ func TestListExpiringKeys_ReturnsDaysLeft(t *testing.T) {
 		TypedHandler(srv, http.StatusOK, srv.handleListExpiringKeys),
 	)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/expiring-soon?within_days=30", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/expiring-soon?within_days=30", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeAPIKeysManage})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -116,7 +116,7 @@ func TestListExpiringKeys_DefaultWithinDays(t *testing.T) {
 	)
 
 	// No within_days param -- should default to 30.
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/expiring-soon", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/expiring-soon", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeAPIKeysManage})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -146,7 +146,7 @@ func TestListExpiringKeys_CapsAt365(t *testing.T) {
 		TypedHandler(srv, http.StatusOK, srv.handleListExpiringKeys),
 	)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/expiring-soon?within_days=999", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/expiring-soon?within_days=999", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeAPIKeysManage})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
@@ -166,7 +166,7 @@ func TestListExpiringKeys_RequiresPermission(t *testing.T) {
 		TypedHandler(srv, http.StatusOK, srv.handleListExpiringKeys),
 	)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/expiring-soon", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/expiring-soon", nil)
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeJobsRead})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")

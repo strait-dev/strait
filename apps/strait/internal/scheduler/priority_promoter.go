@@ -45,6 +45,11 @@ type PriorityPromoterConfig struct {
 	Logger       *slog.Logger
 }
 
+const (
+	defaultPromoteInterval = 60 * time.Second
+	defaultPromoteAge      = 5 * time.Minute
+)
+
 // NewPriorityPromoter builds a promoter with the given config and defaults.
 func NewPriorityPromoter(db store.DBTX, cfg PriorityPromoterConfig) *PriorityPromoter {
 	p := &PriorityPromoter{
@@ -56,10 +61,10 @@ func NewPriorityPromoter(db store.DBTX, cfg PriorityPromoterConfig) *PriorityPro
 		logger:       cfg.Logger,
 	}
 	if p.interval <= 0 {
-		p.interval = 60 * time.Second
+		p.interval = defaultPromoteInterval
 	}
 	if p.ageThreshold <= 0 {
-		p.ageThreshold = 5 * time.Minute
+		p.ageThreshold = defaultPromoteAge
 	}
 	if p.maxPriority <= 0 {
 		p.maxPriority = 1000
@@ -88,22 +93,9 @@ func (p *PriorityPromoter) RowsPromoted() int64 { return p.rowsPromoted.Load() }
 
 // Run blocks until ctx is cancelled. First iteration runs immediately so
 // tests do not have to wait.
-func (p *PriorityPromoter) Run(ctx context.Context) {
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-	runSchedulerCycleCheckIn(ctx, p.interval, func() {
-		_ = p.runOnce(ctx)
-	})
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, p.interval, func() {
-				_ = p.runOnce(ctx)
-			})
-		}
-	}
+// Job raises the priority of runs that waited too long.
+func (p *PriorityPromoter) Job() Job {
+	return Job{Name: "priority_promoter", Interval: p.interval, AtStart: true, Pass: p.runOnce, Logger: p.logger}
 }
 
 // runOnce executes one promotion cycle. Exposed for tests.
@@ -126,36 +118,29 @@ func (p *PriorityPromoter) runOnce(ctx context.Context) error {
 	return nil
 }
 
-func (p *PriorityPromoter) runLocked(ctx context.Context) error {
-	const q = `
-WITH candidates AS (
-    SELECT
-        s.run_id,
-        LEAST(COALESCE(priority.priority, s.priority) + 1, $1) AS priority
-    FROM job_run_state s
-    JOIN job_runs jr ON jr.id = s.run_id
-    LEFT JOIN LATERAL (
-        SELECT e.priority
-        FROM job_run_priority_events e
-        WHERE e.run_id = s.run_id
-        ORDER BY e.id DESC
-        LIMIT 1
-    ) priority ON true
-    WHERE s.status = 'queued'
-      AND COALESCE(priority.priority, s.priority) < $1
-      AND jr.created_at < NOW() - make_interval(secs => $2)
-      AND NOT EXISTS (
-          SELECT 1 FROM job_run_terminal_state t WHERE t.run_id = s.run_id
-      )
-    ORDER BY jr.created_at ASC
-    LIMIT $3
-    FOR UPDATE OF s SKIP LOCKED
+// promoteAgedRunsSQL bumps one step per tick. The advisory lock keeps one
+// promoter running; the repeated state and ceiling predicates make a run that
+// was claimed between the read and the write a no-op instead of a wait. A parked
+// run is released in the order of run_parked's copy of the priority, which
+// moves with it.
+const promoteAgedRunsSQL = `
+WITH aged AS (
+	SELECT id, priority FROM runs
+	WHERE state = 'queued' AND priority < $1 AND created_at < now() - make_interval(secs => $2)
+	ORDER BY created_at
+	LIMIT $3
+),
+parked AS (
+	UPDATE run_parked p SET priority = LEAST(aged.priority + 1, $1)
+	FROM aged
+	WHERE p.run_id = aged.id AND p.released_at IS NULL
 )
-INSERT INTO job_run_priority_events (run_id, priority)
-SELECT run_id, priority
-FROM candidates
-`
-	tag, err := p.db.Exec(ctx, q, p.maxPriority, p.ageThreshold.Seconds(), p.batchLimit)
+UPDATE runs r SET priority = LEAST(r.priority + 1, $1)
+FROM aged
+WHERE r.id = aged.id AND r.state = 'queued' AND r.priority < $1`
+
+func (p *PriorityPromoter) runLocked(ctx context.Context) error {
+	tag, err := p.db.Exec(ctx, promoteAgedRunsSQL, p.maxPriority, p.ageThreshold.Seconds(), p.batchLimit)
 	if err != nil {
 		p.logger.Warn("priority promoter update failed", "error", err)
 		return err

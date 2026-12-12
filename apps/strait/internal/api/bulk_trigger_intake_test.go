@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestValidateBulkTriggerRequestRejectsTooManyItems(t *testing.T) {
@@ -21,17 +21,18 @@ func TestValidateBulkTriggerRequestRejectsTooManyItems(t *testing.T) {
 	assertStatusError(t, err, http.StatusBadRequest, "maximum 500 items")
 }
 
-func TestValidateBulkTriggerItemReportsItemIndex(t *testing.T) {
+func TestReadBulkTriggerItemsReportsItemIndex(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	past := time.Now().Add(-time.Minute)
 
-	err := srv.validateBulkTriggerItem(&domain.Job{ID: "job-1"}, BulkTriggerItem{ScheduledAt: &past}, 7)
-	assertStatusError(t, err, http.StatusBadRequest, "item 7")
+	items, err := srv.readBulkTriggerItems(&domain.Job{ID: "job-1"}, []BulkTriggerItem{{}, {ScheduledAt: &past}, {}})
+	assertStatusError(t, err, http.StatusBadRequest, "item 1")
+	require.Len(t, items, 1, "the items before the refused one are still admitted in order")
 }
 
-func TestValidateBulkTriggerItemAppliesPayloadSchema(t *testing.T) {
+func TestReadBulkTriggerItemAppliesPayloadSchema(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
@@ -40,12 +41,6 @@ func TestValidateBulkTriggerItemAppliesPayloadSchema(t *testing.T) {
 		PayloadSchema: json.RawMessage(`{"type":"object","required":["customer"]}`),
 	}
 
-	err := srv.validateBulkTriggerItem(job, BulkTriggerItem{Payload: json.RawMessage(`{"order":"1"}`)}, 2)
+	_, err := srv.readBulkTriggerItem(job, &BulkTriggerItem{Payload: json.RawMessage(`{"order":"1"}`)}, 2)
 	assertStatusError(t, err, http.StatusBadRequest, "payload validation failed for item 2")
-}
-
-func TestBulkHasIdempotencyKey(t *testing.T) {
-	t.Parallel()
-	require.False(t, bulkHasIdempotencyKey([]BulkTriggerItem{{}, {Payload: json.RawMessage(`{}`)}}))
-	require.True(t, bulkHasIdempotencyKey([]BulkTriggerItem{{}, {IdempotencyKey: "k"}}))
 }

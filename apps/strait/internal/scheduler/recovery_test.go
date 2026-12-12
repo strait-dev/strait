@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGo_NoPanic_RunsNormally(t *testing.T) {
 	// Not parallel: mutates package-level exitFunc.
 	origExit := exitFunc
@@ -53,6 +54,7 @@ func TestSafeGoWithContext_AddsSchedulerBreadcrumb(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // replaces the package variable captureSchedulerCheckIn
 func TestSafeGoWithContext_CapturesSchedulerCheckIns(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn.
 	origCapture := captureSchedulerCheckIn
@@ -115,6 +117,7 @@ func TestSafeGoWithContext_PassesSentryContextToComponent(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // replaces the package variable captureSchedulerCheckIn
 func TestRunSchedulerCycleCheckIn_CapturesConfiguredCycle(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn.
 	origCapture := captureSchedulerCheckIn
@@ -164,6 +167,7 @@ func TestRunSchedulerCycleCheckIn_CapturesConfiguredCycle(t *testing.T) {
 			Status)
 }
 
+//nolint:paralleltest // replaces the package variable captureSchedulerCheckIn
 func TestRunSchedulerCycleCheckInWithError_CapturesFailedCycle(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn.
 	origCapture := captureSchedulerCheckIn
@@ -181,7 +185,7 @@ func TestRunSchedulerCycleCheckInWithError_CapturesFailedCycle(t *testing.T) {
 			checkInsEnabled:      true,
 			checkInMonitorPrefix: "strait",
 		},
-		component: "outbox_flusher",
+		component: "batch_flusher",
 	})
 	err := runSchedulerCycleCheckInWithError(ctx, time.Minute, func() error {
 		return errors.New("flush failed")
@@ -194,13 +198,14 @@ func TestRunSchedulerCycleCheckInWithError_CapturesFailedCycle(t *testing.T) {
 
 		got[1].Status,
 	)
-	require.Equal(t, "strait-outbox-flusher-cycle",
+	require.Equal(t, "strait-batch-flusher-cycle",
 
 		got[1].
 			MonitorSlug,
 	)
 }
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGoWithContext_CapturesErrorCheckInOnPanic(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn and exitFunc.
 	origCapture := captureSchedulerCheckIn
@@ -217,6 +222,7 @@ func TestSafeGoWithContext_CapturesErrorCheckInOnPanic(t *testing.T) {
 		return &id
 	}
 	exitFunc = func(int) {}
+	useOnePanicBudget(t)
 
 	var wg conc.WaitGroup
 	safeGoWithContext(context.Background(), sentrySchedulerMetadata{
@@ -267,6 +273,7 @@ func TestApplySchedulerSentryScopeAddsRuntimeTags(t *testing.T) {
 			Contexts["scheduler.component"]["component"])
 }
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGo_Panic_CallsExit(t *testing.T) {
 	// Not parallel: mutates package-level exitFunc.
 	var exitCode atomic.Int32
@@ -276,6 +283,7 @@ func TestSafeGo_Panic_CallsExit(t *testing.T) {
 		exitCode.Store(int32(code))
 	}
 	defer func() { exitFunc = origExit }()
+	useOnePanicBudget(t)
 
 	var wg conc.WaitGroup
 	safeGo(&wg, "crash-component", func() {
@@ -287,6 +295,7 @@ func TestSafeGo_Panic_CallsExit(t *testing.T) {
 			Load())
 }
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGo_Panic_NilValue(t *testing.T) {
 	// Not parallel: mutates package-level exitFunc.
 	var called atomic.Bool
@@ -295,6 +304,7 @@ func TestSafeGo_Panic_NilValue(t *testing.T) {
 		called.Store(true)
 	}
 	defer func() { exitFunc = origExit }()
+	useOnePanicBudget(t)
 
 	var wg conc.WaitGroup
 	safeGo(&wg, "nil-panic", func() {
@@ -308,4 +318,14 @@ func TestSafeGo_Panic_NilValue(t *testing.T) {
 	// panic(nil) is still caught by recover() in Go 1.21+; in older Go it returns nil.
 	// Either way, exitFunc should be called because the deferred recover fires.
 	// Note: In Go 1.21+ panic(nil) wraps into a *runtime.PanicNilError.
+}
+
+// useOnePanicBudget makes the first panic of a component end the process, so a
+// test of the crash path does not wait out restart backoffs. Not for parallel
+// tests: the policy is package state.
+func useOnePanicBudget(t *testing.T) {
+	t.Helper()
+	orig := componentRestartPolicy
+	componentRestartPolicy.maxPanics = 1
+	t.Cleanup(func() { componentRestartPolicy = orig })
 }

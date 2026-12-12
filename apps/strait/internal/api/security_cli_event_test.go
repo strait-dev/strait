@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // Issue 1: CLI device-code keys must have explicit scopes, not wildcard.
@@ -189,7 +189,7 @@ func TestHandleSendEvent_CrossProject_Returns404(t *testing.T) {
 	srv := newEventTriggersTestServer(t, ms, nil)
 
 	body := `{"payload":{"data":"test"}}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/some-key/send", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/some-key/send", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	// Set a different project context to simulate cross-project access.
@@ -232,14 +232,14 @@ func TestHandleSendEvent_SameProject_Succeeds(t *testing.T) {
 		UpdateEventTriggerStatusFunc: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return nil
 		},
-		SetEventTriggerSentByFunc: func(_ context.Context, _, _ string) error {
+		SetEventTriggerSentByFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
 			return nil
 		},
 	}
 	srv := newEventTriggersTestServer(t, ms, nil)
 
 	body := `{"payload":{"data":"test"}}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/events/some-key/send", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/some-key/send", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
@@ -269,7 +269,7 @@ func TestHandleCancelEventTrigger_CrossProject_Returns404(t *testing.T) {
 	}
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/some-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/some-key", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-attacker")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeAll})
@@ -310,7 +310,7 @@ func TestHandleCancelEventTrigger_SameProject_Succeeds(t *testing.T) {
 	}
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequest(http.MethodDelete, "/v1/events/some-key", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/some-key", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeAll})

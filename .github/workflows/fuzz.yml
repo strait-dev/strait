@@ -1,0 +1,51 @@
+name: Fuzz
+
+# Called by ci.yml for the ci:full label and the release pull request: every
+# fuzz test of the module, split over three jobs that each fuzz four targets at a
+# time.
+
+on:
+  workflow_call:
+    inputs:
+      shards:
+        description: JSON matrix of fuzz targets
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: ${{ matrix.shard.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # -fuzz builds every dependency with coverage instrumentation, which no
+      # other cache holds.
+      - uses: $/.github/actions/setup-go
+        with:
+          cache: fuzz
+
+      - name: Fuzz
+        working-directory: apps/strait
+        env:
+          TARGETS: ${{ toJSON(matrix.shard.targets) }}
+          FUZZTIME: ${{ matrix.shard.seconds }}s
+        run: ../../.github/scripts/fuzz.sh
+
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ matrix.shard.name }}-failing-inputs
+          if-no-files-found: ignore
+          path: apps/strait/**/testdata/fuzz/**

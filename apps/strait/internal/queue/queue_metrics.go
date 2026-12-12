@@ -3,7 +3,6 @@ package queue
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"sync"
 
 	"go.opentelemetry.io/otel"
@@ -17,45 +16,36 @@ import (
 // struct. All instruments are lazily initialised and safe for concurrent use.
 type QueueMetrics struct {
 	OldestQueuedAge               metric.Float64Histogram
-	DequeueScanRows               metric.Float64Histogram
 	DeadTupleRatio                metric.Float64Gauge
 	LiveTuples                    metric.Int64Gauge
 	HotUpdateRatio                metric.Float64Gauge
 	NotifyDropped                 metric.Int64Counter
 	NotifyReconnects              metric.Int64Counter
+	NotifyPingFailures            metric.Int64Counter
+	NotifyCatchUpWakes            metric.Int64Counter
 	NotifyWakeDelivered           metric.Int64Counter
 	HeartbeatReclaims             metric.Int64Counter
 	RetryScheduleLag              metric.Float64Histogram
-	MaskedRowsPending             metric.Int64Gauge
-	CounterDrift                  metric.Int64Gauge
 	PartitionDequeueLag           metric.Float64Histogram
 	ClaimToStart                  metric.Float64Histogram
 	CircuitStateTransitions       metric.Int64Counter
-	OutboxLag                     metric.Float64Histogram
-	OutboxQuarantinedTotal        metric.Int64Counter
 	BackpressureTokensAvailable   metric.Int64Gauge
 	EventChannelDropped           metric.Int64Counter
 	RetryAttempts                 metric.Float64Histogram
 	DLQOldestUnmaskedAge          metric.Float64Gauge
-	HistoryRowsArchivedTotal      metric.Int64Counter
-	HistoryLiveTuples             metric.Int64Gauge
-	HistoryRetentionDeletedTotal  metric.Int64Counter
-	ArchiveStrandedTerminal       metric.Int64Gauge
 	QueueDepthByStatus            metric.Int64Gauge
 	NotifyDegradedDurationSeconds metric.Float64Histogram
 	EventChannelSaturationRatio   metric.Float64Gauge
 	SchedulerShutdownTimeouts     metric.Int64Counter
+	SchedulerComponentPanics      metric.Int64Counter
 	IndexDeadItems                metric.Int64Gauge
 	ClaimDuration                 metric.Float64Histogram
-	LockSkipped                   metric.Int64Counter
-	VisibilityTimeoutExpirations  metric.Int64Counter
-	ConcurrencyUtilization        metric.Float64Gauge
-	OutboxClaimDepth              metric.Int64Gauge
-	OutboxOldestReadyAge          metric.Float64Gauge
-	OutboxExpiredLeases           metric.Int64Gauge
-	OutboxClaimTableDeadTuples    metric.Int64Gauge
-	OutboxClaimTableLiveTuples    metric.Int64Gauge
 	PgQueBackgroundErrors         metric.Int64Counter
+	PgQueReturnedEvents           metric.Int64Counter
+	ParkedRunsTotal               metric.Int64Counter
+	ParkedRunsSweptTotal          metric.Int64Counter
+	ParkedRuns                    metric.Int64Gauge
+	GateReleasedTotal             metric.Int64Counter
 	PgQueConsumerLag              metric.Int64Gauge
 	ExecutorDrainWakeRequested    metric.Int64Counter
 	ExecutorDrainWakeDelivered    metric.Int64Counter
@@ -88,6 +78,7 @@ func ResetMetricsForTest() {
 	errQueueMetrics = nil
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // one registration per instrument in a flat list
 func newQueueMetrics() (*QueueMetrics, error) {
 	meter := otel.Meter("strait/queue_health")
 
@@ -100,32 +91,23 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oldest queued age histogram: %w", err)
 	}
-	scanRows, err := meter.Float64Histogram(
-		"strait_queue_dequeue_scan_rows",
-		metric.WithDescription("Approximate rows examined per dequeue claim (from pg_stat_statements where available)"),
-		metric.WithUnit("1"),
-		metric.WithExplicitBucketBoundaries(1, 10, 100, 1000, 10000, 100000),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("dequeue scan rows histogram: %w", err)
-	}
 	deadRatio, err := meter.Float64Gauge(
 		"strait_queue_dead_tuple_ratio",
-		metric.WithDescription("Ratio of dead tuples to live tuples per job_runs partition"),
+		metric.WithDescription("Ratio of dead tuples to live tuples per run table"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("dead tuple ratio gauge: %w", err)
 	}
 	liveTuples, err := meter.Int64Gauge(
 		"strait_queue_live_tuples",
-		metric.WithDescription("Live tuple count per job_runs partition"),
+		metric.WithDescription("Live tuple count per run table"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("live tuples gauge: %w", err)
 	}
 	hotRatio, err := meter.Float64Gauge(
 		"strait_queue_hot_update_ratio",
-		metric.WithDescription("HOT updates / total updates per job_runs partition"),
+		metric.WithDescription("HOT updates / total updates per run table"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("hot update ratio gauge: %w", err)
@@ -143,6 +125,20 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("notify reconnects counter: %w", err)
+	}
+	notifyPingFailures, err := meter.Int64Counter(
+		"strait_queue_notify_ping_failures_total",
+		metric.WithDescription("Number of times the LISTEN connection failed its liveness ping and was dropped"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("notify ping failures counter: %w", err)
+	}
+	notifyCatchUpWakes, err := meter.Int64Counter(
+		"strait_queue_notify_catchup_wakes_total",
+		metric.WithDescription("Number of wakes sent to the readers after a LISTEN began, to cover notifications missed while no connection listened"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("notify catch-up wakes counter: %w", err)
 	}
 	notifyWakeDelivered, err := meter.Int64Counter(
 		"strait_queue_notify_wake_delivered_total",
@@ -166,20 +162,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("retry schedule lag histogram: %w", err)
-	}
-	masked, err := meter.Int64Gauge(
-		"strait_queue_masked_rows_pending",
-		metric.WithDescription("Number of rows marked visible_until but not yet physically dropped"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("masked rows pending gauge: %w", err)
-	}
-	counterDrift, err := meter.Int64Gauge(
-		"strait_queue_counter_drift",
-		metric.WithDescription("Absolute drift observed between trigger-maintained counters and ground truth (job_active_counts + dlq_counts combined)"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("counter drift gauge: %w", err)
 	}
 
 	partitionDequeueLag, err := meter.Float64Histogram(
@@ -208,27 +190,9 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("circuit state transitions counter: %w", err)
 	}
-	outboxLag, err := meter.Float64Histogram(
-		"strait_queue_outbox_lag_seconds",
-		metric.WithDescription("Age of an outbox row at the time the flusher promoted it"),
-		metric.WithUnit("s"),
-		metric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 5, 10, 30, 60, 300, 900),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("outbox lag histogram: %w", err)
-	}
-	outboxQuarantinedTotal, err := meter.Int64Counter(
-		"strait_queue_outbox_quarantined_total",
-		metric.WithDescription("Terminal outbox rows quarantined after enqueue promotion failed"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("outbox quarantined counter: %w", err)
-	}
 	backpressureTokens, err := meter.Int64Gauge(
 		"strait_queue_backpressure_tokens_available",
 		metric.WithDescription("Available backpressure tokens per project (sampled)"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("backpressure tokens gauge: %w", err)
@@ -266,10 +230,17 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scheduler shutdown timeouts counter: %w", err)
 	}
+	schedulerComponentPanics, err := meter.Int64Counter(
+		"strait_scheduler_component_panics_total",
+		metric.WithDescription("Scheduler component panics by what the supervisor did: restarted, or crash_loop_exit when the panic budget was spent"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("scheduler component panics counter: %w", err)
+	}
 	eventChannelSaturation, err := meter.Float64Gauge(
 		"strait_worker_event_channel_saturation_ratio",
 		metric.WithDescription("Fraction of the executor event channel buffer in use (0.0-1.0)"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("event channel saturation gauge: %w", err)
@@ -282,10 +253,48 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pgque background errors counter: %w", err)
 	}
+	pgqueReturnedEvents, err := meter.Int64Counter(
+		"strait_queue_pgque_returned_events_total",
+		metric.WithDescription("Ready events a claim returned for redelivery, grouped by bounded reason"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("pgque returned events counter: %w", err)
+	}
+	parkedRunsTotal, err := meter.Int64Counter(
+		"strait_queue_runs_parked_total",
+		metric.WithDescription("Runs parked, grouped by what they wait for: a job limit or an endpoint gate"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("parked runs counter: %w", err)
+	}
+	parkedRunsSweptTotal, err := meter.Int64Counter(
+		"strait_queue_parked_swept_total",
+		metric.WithDescription("Parked runs the reconciler released; the transaction that made room releases the others"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("swept parked runs counter: %w", err)
+	}
+	parkedRuns, err := meter.Int64Gauge(
+		"strait_queue_parked_runs",
+		metric.WithDescription("Queued runs parked now, grouped by what they wait for: a job limit or an endpoint gate"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("parked runs gauge: %w", err)
+	}
+	gateReleasedTotal, err := meter.Int64Counter(
+		"strait_queue_gate_released_total",
+		metric.WithDescription("Runs that left an endpoint gate, as the probe or because the gate opened"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("gate released counter: %w", err)
+	}
 	pgqueConsumerLag, err := meter.Int64Gauge(
 		"strait_queue_pgque_consumer_lag_ticks",
 		metric.WithDescription("PgQue tick lag between the latest queue tick and this consumer's last acknowledged tick"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("pgque consumer lag gauge: %w", err)
@@ -324,29 +333,32 @@ func newQueueMetrics() (*QueueMetrics, error) {
 	}
 	m := &QueueMetrics{
 		OldestQueuedAge:             oldestAge,
-		DequeueScanRows:             scanRows,
 		DeadTupleRatio:              deadRatio,
 		LiveTuples:                  liveTuples,
 		HotUpdateRatio:              hotRatio,
 		NotifyDropped:               notifyDropped,
 		NotifyReconnects:            notifyReconnects,
+		NotifyPingFailures:          notifyPingFailures,
+		NotifyCatchUpWakes:          notifyCatchUpWakes,
 		NotifyWakeDelivered:         notifyWakeDelivered,
 		HeartbeatReclaims:           heartbeatReclaims,
 		RetryScheduleLag:            retryLag,
-		MaskedRowsPending:           masked,
-		CounterDrift:                counterDrift,
 		PartitionDequeueLag:         partitionDequeueLag,
 		ClaimToStart:                claimToStart,
 		CircuitStateTransitions:     circuitTransitions,
-		OutboxLag:                   outboxLag,
-		OutboxQuarantinedTotal:      outboxQuarantinedTotal,
 		BackpressureTokensAvailable: backpressureTokens,
 		EventChannelDropped:         eventChannelDropped,
 		RetryAttempts:               retryAttempts,
 		DLQOldestUnmaskedAge:        dlqOldestAge,
 		EventChannelSaturationRatio: eventChannelSaturation,
 		SchedulerShutdownTimeouts:   schedulerShutdownTimeouts,
+		SchedulerComponentPanics:    schedulerComponentPanics,
 		PgQueBackgroundErrors:       pgqueBackgroundErrors,
+		PgQueReturnedEvents:         pgqueReturnedEvents,
+		ParkedRunsTotal:             parkedRunsTotal,
+		ParkedRunsSweptTotal:        parkedRunsSweptTotal,
+		ParkedRuns:                  parkedRuns,
+		GateReleasedTotal:           gateReleasedTotal,
 		PgQueConsumerLag:            pgqueConsumerLag,
 		ExecutorDrainWakeRequested:  executorDrainWakeRequested,
 		ExecutorDrainWakeDelivered:  executorDrainWakeDelivered,
@@ -361,36 +373,6 @@ func newQueueMetrics() (*QueueMetrics, error) {
 
 func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	var err error
-	m.HistoryRowsArchivedTotal, err = meter.Int64Counter(
-		"strait_queue_history_rows_archived_total",
-		metric.WithDescription("Terminal runs archived from hot storage to history"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("history rows archived counter: %w", err)
-	}
-	m.HistoryLiveTuples, err = meter.Int64Gauge(
-		"strait_queue_history_live_tuples",
-		metric.WithDescription("Live tuple count in job_runs_history"),
-	)
-	if err != nil {
-		return fmt.Errorf("history live tuples gauge: %w", err)
-	}
-	m.HistoryRetentionDeletedTotal, err = meter.Int64Counter(
-		"strait_queue_history_retention_deleted_total",
-		metric.WithDescription("History rows deleted by retention reaper"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("history retention deleted counter: %w", err)
-	}
-	m.ArchiveStrandedTerminal, err = meter.Int64Gauge(
-		"strait_queue_archive_stranded_terminal",
-		metric.WithDescription("Terminal runs still in hot table past retention cutoff"),
-	)
-	if err != nil {
-		return fmt.Errorf("archive stranded terminal gauge: %w", err)
-	}
 	m.QueueDepthByStatus, err = meter.Int64Gauge(
 		"strait_queue_depth_by_status",
 		metric.WithDescription("Queue depth grouped by run status"),
@@ -410,98 +392,32 @@ func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	m.IndexDeadItems, err = meter.Int64Gauge(
 		"strait_queue_index_dead_items",
 		metric.WithDescription("Dead index entries in the dequeue covering index (from pgstatindex)"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return fmt.Errorf("index dead items gauge: %w", err)
 	}
 	m.ClaimDuration, err = meter.Float64Histogram(
 		"strait_queue_claim_duration_seconds",
-		metric.WithDescription("Duration of queue claim attempts by queue and result"),
+		metric.WithDescription("Duration of one claim from a route, by result"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5),
 	)
 	if err != nil {
 		return fmt.Errorf("claim duration histogram: %w", err)
 	}
-	m.LockSkipped, err = meter.Int64Counter(
-		"strait_queue_lock_skipped_total",
-		metric.WithDescription("Queue rows skipped because another worker held a SKIP LOCKED claim"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("lock skipped counter: %w", err)
-	}
-	m.VisibilityTimeoutExpirations, err = meter.Int64Counter(
-		"strait_queue_visibility_timeout_expirations_total",
-		metric.WithDescription("Runs reclaimed after visibility timeout or heartbeat expiration"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("visibility timeout expirations counter: %w", err)
-	}
-	m.ConcurrencyUtilization, err = meter.Float64Gauge(
-		"strait_queue_concurrency_utilization",
-		metric.WithDescription("Queue concurrency utilization ratio in [0,1]"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("concurrency utilization gauge: %w", err)
-	}
-	m.OutboxClaimDepth, err = meter.Int64Gauge(
-		"strait_outbox_claim_depth",
-		metric.WithDescription("Outbox claim-log depth grouped by claim status"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("outbox claim depth gauge: %w", err)
-	}
-	m.OutboxOldestReadyAge, err = meter.Float64Gauge(
-		"strait_outbox_oldest_ready_age_seconds",
-		metric.WithDescription("Age in seconds of the oldest ready outbox claim-log row"),
-		metric.WithUnit("s"),
-	)
-	if err != nil {
-		return fmt.Errorf("outbox oldest ready age gauge: %w", err)
-	}
-	m.OutboxExpiredLeases, err = meter.Int64Gauge(
-		"strait_outbox_expired_leases",
-		metric.WithDescription("Outbox claim-log leases past lease_expires_at"),
-		metric.WithUnit("1"),
-	)
-	if err != nil {
-		return fmt.Errorf("outbox expired leases gauge: %w", err)
-	}
-	m.OutboxClaimTableDeadTuples, err = meter.Int64Gauge(
-		"strait_outbox_claim_table_dead_tuples",
-		metric.WithDescription("Dead tuple count in outbox_claims"),
-	)
-	if err != nil {
-		return fmt.Errorf("outbox claim table dead tuples gauge: %w", err)
-	}
-	m.OutboxClaimTableLiveTuples, err = meter.Int64Gauge(
-		"strait_outbox_claim_table_live_tuples",
-		metric.WithDescription("Live tuple count in outbox_claims"),
-	)
-	if err != nil {
-		return fmt.Errorf("outbox claim table live tuples gauge: %w", err)
-	}
 	return nil
 }
 
-var jobRunsPartitionMetricRE = regexp.MustCompile(`^job_runs_p\d{4}_(0[1-9]|1[0-2])$`)
-
-func partitionMetricLabel(partition string) string {
-	if partition == "job_runs" {
-		return "job_runs"
-	}
-	if jobRunsPartitionMetricRE.MatchString(partition) {
-		return "job_runs_partition"
-	}
-	if partition == "" {
+// partitionMetricLabel keeps the table dimension to the run tables.
+func partitionMetricLabel(table string) string {
+	switch table {
+	case "runs", "run_attempts", "run_slots", "run_events":
+		return table
+	case "":
 		return "unknown"
+	default:
+		return "other"
 	}
-	return "other"
 }
 
 // RecordPartitionStats records gauge values for a single partition. The
@@ -521,7 +437,7 @@ func (m *QueueMetrics) RecordPartitionStats(ctx context.Context, partition strin
 }
 
 // PartitionStats is a plain row from pg_stat_user_tables for a single table
-// (typically a job_runs partition).
+// (one of the run tables).
 type PartitionStats struct {
 	Relname        string
 	LiveTuples     int64

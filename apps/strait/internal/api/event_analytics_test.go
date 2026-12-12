@@ -8,13 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/store"
 )
 
 func newTestServerWithAnalytics(t *testing.T, s APIStore, as AnalyticsStore, q *mockQueue) *Server {
@@ -29,12 +27,8 @@ func newTestServerWithAnalytics(t *testing.T, s APIStore, as AnalyticsStore, q *
 		Store:          s,
 		AnalyticsStore: as,
 		Queue:          q,
-		Edition:        domain.EditionCloud,
-		BillingEnforcer: &tunableLimitsEnforcer{
-			limits: billing.GetPlanLimits(domain.PlanEnterprise),
-		},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 

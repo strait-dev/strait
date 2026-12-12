@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-func TestRotateWebhookSecret_Success(t *testing.T) {
+func TestRotateWebhookSecret_Success_EVT082(t *testing.T) {
 	t.Parallel()
 	var rotatedID, rotatedSecret string
 	var rotatedGrace time.Time
@@ -26,7 +26,7 @@ func TestRotateWebhookSecret_Success(t *testing.T) {
 		GetWebhookSubscriptionFunc: func(_ context.Context, id string) (*domain.WebhookSubscription, error) {
 			return &domain.WebhookSubscription{ID: id, ProjectID: "proj-1", Secret: "old-secret"}, nil
 		},
-		RotateWebhookSecretFunc: func(_ context.Context, id, newSecret string, grace time.Time) error {
+		RotateWebhookSecretFunc: func(_ context.Context, _ store.ProjectScope, id, newSecret string, grace time.Time) error {
 			rotatedID = id
 			rotatedSecret = newSecret
 			rotatedGrace = grace
@@ -37,7 +37,7 @@ func TestRotateWebhookSecret_Success(t *testing.T) {
 	srv := newTestServerWithEncryptor(t, ms, &mockQueue{}, enc)
 
 	body := `{"grace_period_minutes": 120}`
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions/sub-1/rotate-secret", bytes.NewBufferString(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions/sub-1/rotate-secret", bytes.NewBufferString(body))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	rctx := chi.NewRouteContext()
@@ -89,14 +89,14 @@ func TestRotateWebhookSecret_DefaultGracePeriod(t *testing.T) {
 		GetWebhookSubscriptionFunc: func(_ context.Context, id string) (*domain.WebhookSubscription, error) {
 			return &domain.WebhookSubscription{ID: id, ProjectID: "proj-1"}, nil
 		},
-		RotateWebhookSecretFunc: func(_ context.Context, _, _ string, grace time.Time) error {
+		RotateWebhookSecretFunc: func(_ context.Context, _ store.ProjectScope, _, _ string, grace time.Time) error {
 			graceMins = time.Until(grace).Minutes()
 			return nil
 		},
 	}
 	srv := newTestServerWithEncryptor(t, ms, &mockQueue{}, &mockEncryptor{})
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions/sub-1/rotate-secret", bytes.NewBufferString(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions/sub-1/rotate-secret", bytes.NewBufferString(`{}`))
 	r.Header.Set("Content-Type", "application/json")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "sub-1")
@@ -112,7 +112,7 @@ func TestRotateWebhookSecret_DefaultGracePeriod(t *testing.T) {
 	// Default is 60 minutes.
 }
 
-func TestRotateWebhookSecret_MaxGracePeriodExceeded(t *testing.T) {
+func TestRotateWebhookSecret_MaxGracePeriodExceeded_EVT083(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWebhookSubscriptionFunc: func(_ context.Context, id string) (*domain.WebhookSubscription, error) {
@@ -122,7 +122,7 @@ func TestRotateWebhookSecret_MaxGracePeriodExceeded(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	body := `{"grace_period_minutes": 20000}`
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions/sub-1/rotate-secret", bytes.NewBufferString(body))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions/sub-1/rotate-secret", bytes.NewBufferString(body))
 	r.Header.Set("Content-Type", "application/json")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "sub-1")
@@ -136,7 +136,7 @@ func TestRotateWebhookSecret_MaxGracePeriodExceeded(t *testing.T) {
 		w.Code)
 }
 
-func TestRotateWebhookSecret_NotFound(t *testing.T) {
+func TestRotateWebhookSecret_NotFound_EVT084(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWebhookSubscriptionFunc: func(_ context.Context, _ string) (*domain.WebhookSubscription, error) {
@@ -145,7 +145,7 @@ func TestRotateWebhookSecret_NotFound(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions/nonexistent/rotate-secret", bytes.NewBufferString(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions/nonexistent/rotate-secret", bytes.NewBufferString(`{}`))
 	r.Header.Set("Content-Type", "application/json")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "nonexistent")
@@ -168,7 +168,7 @@ func TestRotateWebhookSecret_WrongProject(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions/sub-1/rotate-secret", bytes.NewBufferString(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions/sub-1/rotate-secret", bytes.NewBufferString(`{}`))
 	r.Header.Set("Content-Type", "application/json")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "sub-1")
@@ -182,19 +182,19 @@ func TestRotateWebhookSecret_WrongProject(t *testing.T) {
 		Code)
 }
 
-func TestRotateWebhookSecret_StoreError(t *testing.T) {
+func TestRotateWebhookSecret_StoreError_EVT085(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetWebhookSubscriptionFunc: func(_ context.Context, id string) (*domain.WebhookSubscription, error) {
 			return &domain.WebhookSubscription{ID: id, ProjectID: "proj-1"}, nil
 		},
-		RotateWebhookSecretFunc: func(_ context.Context, _, _ string, _ time.Time) error {
+		RotateWebhookSecretFunc: func(_ context.Context, _ store.ProjectScope, _, _ string, _ time.Time) error {
 			return errors.New("db error")
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/webhooks/subscriptions/sub-1/rotate-secret", bytes.NewBufferString(`{}`))
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/webhooks/subscriptions/sub-1/rotate-secret", bytes.NewBufferString(`{}`))
 	r.Header.Set("Content-Type", "application/json")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("id", "sub-1")

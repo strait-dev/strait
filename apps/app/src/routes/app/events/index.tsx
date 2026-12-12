@@ -39,7 +39,6 @@ import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { ActivityIcon, SearchIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
 import { EVENT_STATUSES } from "@/lib/status";
-import { stopInteractiveRowClick } from "@/lib/table-interactions";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 const searchArraySchema = z.preprocess(
@@ -185,7 +184,7 @@ function EventsPage() {
         />
       </div>
 
-      <section aria-label="Events" onClickCapture={stopInteractiveRowClick}>
+      <section aria-label="Events">
         <DataGrid
           emptyMessage={
             <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>

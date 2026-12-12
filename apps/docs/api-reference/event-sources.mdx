@@ -11,7 +11,7 @@ For request body fields generated from the runtime OpenAPI schema, see [Generate
 ## Prerequisites
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 ```
 
@@ -34,6 +34,8 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/events/dispatch" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/dispatch-event.json | jq
 ```
+
+Expected result: `200` with the stored `event_id` and one entry in `results` per target that matched. See [Event Dispatch](/concepts/event-sources#event-dispatch) for `dedupe_key`, `event_key` and the result values.
 
 ## Common Operations
 
@@ -64,7 +66,8 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/events/dispatch" \
 | `400` | Source, signature config, or payload is invalid. |
 | `401` | API key missing or invalid. |
 | `404` | Source, subscription, or trigger does not exist. |
-| `409` | Duplicate source or subscription conflict. |
+| `409` | Duplicate source or subscription conflict, or the same event is still being dispatched. |
+| `503` | The event was not accepted, or a target failed on an event with a `dedupe_key` or a signature. [Send it again](/concepts/event-sources#when-to-send-an-event-again) with the same `dedupe_key`. |
 
 ## Next
 

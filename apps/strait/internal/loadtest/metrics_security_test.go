@@ -4,7 +4,6 @@ package loadtest
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +11,8 @@ import (
 )
 
 func TestMetricsCollectorRecordsWriteErrors(t *testing.T) {
+	t.Parallel()
+
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
 		OutputDir: t.TempDir(),
 		Interval:  time.Hour,
@@ -34,6 +35,5 @@ func TestMetricsCollectorRecordsWriteErrors(t *testing.T) {
 
 	err = mc.collectionError()
 	require.Error(t, err)
-	require.True(t, strings.Contains(err.Error(), "rotating metrics file"))
-
+	require.Contains(t, err.Error(), "rotating metrics file")
 }

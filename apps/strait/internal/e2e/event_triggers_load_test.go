@@ -9,17 +9,18 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 // TestEventTriggerLoadCreate measures throughput of creating event triggers.
 func TestEventTriggerLoadCreate(t *testing.T) {
 	if testStore == nil {
-		t.Skip("testStore not initialized — requires DATABASE_URL")
+		t.Skip("testStore not initialized: requires DATABASE_URL")
 	}
 
 	const count = 500
@@ -28,9 +29,9 @@ func TestEventTriggerLoadCreate(t *testing.T) {
 	start := time.Now()
 	for i := range count {
 		trigger := &domain.EventTrigger{
-			ID:          fmt.Sprintf("load-create-%d-%d", time.Now().UnixNano(), i),
+			ID:          testutil.ID(fmt.Sprintf("load-create-%d-%d", time.Now().UnixNano(), i)),
 			EventKey:    fmt.Sprintf("load:create:%d:%d", time.Now().UnixNano(), i),
-			ProjectID:   "proj-load-test",
+			ProjectID:   testutil.ID("proj-load-test"),
 			SourceType:  domain.EventSourceJobRun,
 			TriggerType: "event",
 			Status:      domain.EventTriggerStatusWaiting,
@@ -40,7 +41,6 @@ func TestEventTriggerLoadCreate(t *testing.T) {
 		}
 		require.NoError(t, testStore.
 			CreateEventTrigger(ctx, trigger))
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Created %d triggers in %v (%.0f/sec)", count, elapsed, float64(count)/elapsed.Seconds())
@@ -49,7 +49,7 @@ func TestEventTriggerLoadCreate(t *testing.T) {
 // TestEventTriggerLoadSendConcurrent tests concurrent event sends.
 func TestEventTriggerLoadSendConcurrent(t *testing.T) {
 	if testStore == nil {
-		t.Skip("testStore not initialized — requires DATABASE_URL")
+		t.Skip("testStore not initialized: requires DATABASE_URL")
 	}
 
 	const concurrency = 50
@@ -59,9 +59,9 @@ func TestEventTriggerLoadSendConcurrent(t *testing.T) {
 	triggers := make([]*domain.EventTrigger, concurrency)
 	for i := range concurrency {
 		triggers[i] = &domain.EventTrigger{
-			ID:          fmt.Sprintf("load-send-%d-%d", time.Now().UnixNano(), i),
+			ID:          testutil.ID(fmt.Sprintf("load-send-%d-%d", time.Now().UnixNano(), i)),
 			EventKey:    fmt.Sprintf("load:send:%d:%d", time.Now().UnixNano(), i),
-			ProjectID:   "proj-load-test",
+			ProjectID:   testutil.ID("proj-load-test"),
 			SourceType:  domain.EventSourceJobRun,
 			TriggerType: "event",
 			Status:      domain.EventTriggerStatusWaiting,
@@ -71,7 +71,6 @@ func TestEventTriggerLoadSendConcurrent(t *testing.T) {
 		}
 		require.NoError(t, testStore.
 			CreateEventTrigger(ctx, triggers[i]))
-
 	}
 
 	var wg conc.WaitGroup
@@ -103,5 +102,4 @@ func TestEventTriggerLoadSendConcurrent(t *testing.T) {
 
 		failures,
 		0)
-
 }

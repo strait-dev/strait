@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -7,19 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/ratelimit"
-
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/ratelimit"
 )
 
 // makeEventStreamAPIKeyServer wires a server whose rate limiter is backed by
 // a real (miniredis) Redis client so projectRateLimit can actually count.
 // The two API keys returned bind to distinct projects with a 1 req / 60s
 // quota so the second hit on the same key trips the limiter.
-func makeEventStreamAPIKeyServer(t *testing.T) (*Server, map[string]*domain.APIKey) {
+func makeEventStreamAPIKeyServer(t *testing.T) (server *Server, byHash map[string]*domain.APIKey) {
 	t.Helper()
 
 	now := time.Now()
@@ -90,7 +91,7 @@ func makeEventStreamAPIKeyServer(t *testing.T) (*Server, map[string]*domain.APIK
 }
 
 func eventStreamRequest(eventKey, bearerToken string) *http.Request {
-	r := httptest.NewRequest(http.MethodGet, "/v1/events/"+eventKey+"/stream", nil)
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/events/"+eventKey+"/stream", nil)
 	r.Header.Set("Authorization", "Bearer "+bearerToken)
 	r.Header.Set("Accept", "text/event-stream")
 	return r
@@ -114,7 +115,7 @@ func TestEventTriggerStreamRateLimited(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w1.Code)
 	require.Equal(t, "1", w1.
-		Header().Get("X-RateLimit-Limit"))
+		Header().Get("X-Ratelimit-Limit"))
 
 	// Second call within the same window: projectRateLimit must reject with 429.
 	w2 := httptest.NewRecorder()

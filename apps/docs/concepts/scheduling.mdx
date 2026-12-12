@@ -36,18 +36,53 @@ Strait uses standard five-field cron expressions:
 
 If no timezone is set, schedules run in UTC.
 
-Cloud plans cap active cron schedules across the organization and enforce a minimum schedule interval. Free includes one schedule with a 5-minute minimum, Starter includes five with a 1-minute minimum, Pro includes twenty-five with a 30-second minimum, Scale includes one hundred with a 1-second minimum, and Business is unlimited. Cron schedule add-ons are not sold at launch.
+Workflow schedules also accept descriptors such as `@daily` and `@every 15m`. An `@every` schedule counts from a fixed point on the clock, not from when you saved it, so `@every 15m` fires at :00, :15, :30, and :45.
+
+A schedule cannot fire more often than once a minute. The API refuses a shorter interval such as `@every 30s`.
+
+### Daylight saving time
+
+A schedule fires at its wall-clock time in the schedule's timezone. On the days the clocks change:
+
+- **A time that does not exist** (for example `30 2 * * *` on the spring-forward day, when 02:00 to 03:00 is skipped) fires once, at the first valid minute after the gap.
+- **A time that happens twice** (for example `30 1 * * *` on the fall-back day) fires once, at its first occurrence.
+- **An hourly or finer schedule** keeps firing every hour or minute in real time and does not skip or repeat an instant.
+
+Zones with half-hour or 45-minute offsets use the time zone database in the running server, so a change to a zone's rules by law takes effect when the server's time zone data is updated.
+
+### Pausing, resuming, and deleting
+
+A paused job does not fire. Resuming schedules the next matching time; times that passed while the job was paused are not run. Runs that are already in flight are not changed by pausing, resuming, or clearing the schedule. A schedule change or delete takes effect at once: it is saved together with the next time the schedule fires.
 
 <Note>
   A disabled job does not create scheduled runs.
 </Note>
 
+## Missed Times
+
+If Strait was not running when a schedule was due, it starts **one** run for the most recent missed time when it comes back, then goes on normally. Earlier missed times are not run.
+
+This catch-up run is treated like any other scheduled run: the overlap policy, the execution window, and your project limits apply to it. If one of them skips it, Strait does not try that time again. Times missed before you last changed the job or workflow, including pausing or resuming it, are not run.
+
+Each scheduled time creates at most one run, even when several Strait processes run the scheduler or one of them restarts in the middle of a fire. One process fires schedules at a time. When it stops, another takes over within a few seconds; if its database connection is lost without closing, the takeover waits for the database to notice.
+
+While a project is suspended its schedules do not fire. When it is active again, the most recent missed time of each schedule is run once, as above.
+
+A fire that fails, or whose process stops before the run exists, is tried again for as long as it is the schedule's most recent time. A job fire is retried after two seconds, then at longer intervals up to a minute apart. A workflow fire is retried the same way, and one whose process stopped is retried once its two minute claim ends. A workflow fire that stalls for longer than that and finishes after another process retried it adds no second run: Strait stores one cron run per workflow and `tags.cron_fire_key`.
+
+To see which time a run stands for:
+
+| Run | Scheduled time | Set on a catch-up run |
+| :--- | :--- | :--- |
+| Job run | `metadata._scheduled_at` | `metadata._catch_up` is `"true"` |
+| Workflow run | `tags.cron_scheduled_at` | `tags.cron_catch_up` is `"true"` |
+
 ## Delayed Runs
 
-Set `scheduled_at` when triggering a job to create a run for a future time.
+Set `scheduled_at` when triggering a job to create a run for a future time. The path takes the job's `id`, not its slug.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs/send-email/trigger \
+curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer strait_..." \
   -H "Content-Type: application/json" \
   -d '{
@@ -67,11 +102,13 @@ Use `execution_window_cron` when a job may be triggered at any time but should o
 
 ```json
 {
-  "execution_window_cron": "0 9-17 * * 1-5"
+  "execution_window_cron": "* 9-16 * * 1-5"
 }
 ```
 
-This example keeps execution inside weekday business hours. Runs triggered outside the window stay queued until the next allowed time.
+The window is open during every minute that the expression matches. This example is open on weekdays from 9:00 to 16:59. An expression with a fixed minute, such as `0 9 * * *`, opens the window for that one minute only.
+
+A run triggered or scheduled outside the window is delayed until the window next opens, and its time to live starts then. The window follows the job's timezone, or the project's when the job has none, and UTC when neither is set. On the days the clocks change, a window inside the skipped hour does not open that day, and a window inside the repeated hour opens twice.
 
 ## Overlap Policies
 
@@ -81,7 +118,11 @@ Use `cron_overlap_policy` to choose what happens when a scheduled job fires whil
 | :--- | :--- |
 | `allow` | Create a new run every time the schedule fires. |
 | `skip` | Skip this tick if another run is still active. |
-| `cancel_running` | Cancel active runs, then create the new one. |
+| `cancel_running` | Cancel the job's unfinished runs and their child runs, and create the new one. |
+
+Strait decides the scheduled runs of a project one batch at a time, so two scheduled times that fire together cannot both pass `skip`.
+
+`cancel_running` cancels every unfinished run of the job, whatever started it: an earlier scheduled run, but also a run triggered through the API, a replay or a retry that is still active. A scheduled fire never cancels the run of a later scheduled time, because a schedule moves to its next time in the same transaction that creates the run of the fire, so one scheduler cannot fire an earlier time after a later one has run. Runs that were canceled are listed with the reason `canceled by cron overlap policy: cancel_running`.
 
 ```json
 {
@@ -93,6 +134,8 @@ Use `cron_overlap_policy` to choose what happens when a scheduled job fires whil
 Use `skip` for maintenance jobs, syncs, and reports where only the latest scheduled run matters.
 
 Use `allow` when each tick represents separate work that must run.
+
+The default is `allow`. The API refuses any other value.
 
 ## Workflow Schedules
 
@@ -107,6 +150,14 @@ Workflows can also run on cron schedules. Use `skip_if_running` to avoid overlap
 ```
 
 This is useful for long-running workflows where a second copy would produce duplicate work.
+
+`skip_if_running` applies to scheduled runs. `max_concurrent_runs` applies to every trigger. Strait counts the running runs in the same transaction that creates the new one, so two triggers that arrive together cannot both take the last place. A scheduled time that is refused by either setting is skipped and not tried again. A manual trigger or a retry of a workflow run at the limit is refused with `409`.
+
+Only the scheduler starts scheduled runs. A trigger request with `triggered_by: "cron"`, or with a tag key that starts with `cron_`, is refused with `400`.
+
+## Skipped Times
+
+A scheduled time that starts no run because the overlap policy, `skip_if_running`, `max_concurrent_runs` or a project or job limit refuses it is not tried again. Strait records it as a `trigger.rejected` event with the job or workflow and the reason.
 
 ## Related
 

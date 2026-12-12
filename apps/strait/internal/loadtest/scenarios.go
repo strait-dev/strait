@@ -16,23 +16,24 @@ type Scenario struct {
 	TenantConfig *TenantSimulatorConfig `json:"tenant_config,omitempty"`
 }
 
-// QuickValidation returns a 15-minute quick CI scenario.
+// QuickValidation returns the quick CI scenario: the rate rises every 5 s, and the
+// ramp stops at its first breach or after 3 minutes at most.
 func QuickValidation() Scenario {
 	return Scenario{
 		Name:        "quick_validation",
 		Description: "Quick CI validation: reduced scale throughput and concurrency check",
 		Tier:        0,
-		Duration:    15 * time.Minute,
+		Duration:    3 * time.Minute,
 		RampConfig: &RampConfig{
 			Mode:         RampThroughput,
 			StartRate:    10,
 			StepSize:     10,
-			StepInterval: 30 * time.Second,
+			StepInterval: 5 * time.Second,
 			StopCondition: StopCondition{
 				MaxQueueDepth: 5000,
 				MaxLatencyP99: 3 * time.Second,
 				MaxErrorRate:  0.05,
-				MaxDuration:   15 * time.Minute,
+				MaxDuration:   3 * time.Minute,
 			},
 		},
 	}
@@ -208,18 +209,6 @@ func CircuitBreakerChaos() Scenario {
 	}
 }
 
-// OutboxBurst bulk-enqueues via outbox with the flusher paused,
-// releases it, and measures flusher throughput plus the
-// outbox_lag_seconds histogram.
-func OutboxBurst() Scenario {
-	return Scenario{
-		Name:        "outbox_burst",
-		Description: "Bulk-enqueue via outbox with flusher paused, release, measure flusher throughput and outbox_lag_seconds.",
-		Tier:        2,
-		Duration:    20 * time.Minute,
-	}
-}
-
 // PartitionCycleMatrix varies the partitionCycle length (1, 4, 12) at a
 // fixed enqueue rate and captures per-partition P99 dequeue latency via
 // the partition_dequeue_lag_seconds histogram.
@@ -259,7 +248,6 @@ func AllScenarios() []Scenario {
 		ProductionValidation(),
 		BackpressureCeiling(),
 		CircuitBreakerChaos(),
-		OutboxBurst(),
 		PartitionCycleMatrix(),
 		ArchiveStress(),
 	}

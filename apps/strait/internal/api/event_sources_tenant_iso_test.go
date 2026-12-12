@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -6,10 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestTenantIso_EventSources_ListSubs_EmptyProjectCtx_Rejected(t *testing.T) {
@@ -40,7 +41,7 @@ func TestTenantIso_EventSources_DeleteSub_RejectsCrossProject(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, _, _ string) (*domain.EventSource, error) {
 			return nil, store.ErrEventSourceNotFound
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			require.Fail(t,
 
 				"DeleteEventSubscription must not be called for cross-project delete")
@@ -57,14 +58,14 @@ func TestTenantIso_EventSources_DeleteSub_RejectsCrossProject(t *testing.T) {
 		))
 }
 
-func TestEventDispatch_JobsWriteDoesNotTriggerJobSubscription(t *testing.T) {
+func TestEventDispatch_JobsWriteDoesNotTriggerJobSubscription_TRIG080(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: "src-1", ProjectID: projectID, Name: name, Enabled: true}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(context.Context, string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(context.Context, store.TenantScope, string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{{
 				ID:         "sub-1",
 				SourceID:   "src-1",
@@ -100,7 +101,7 @@ func TestEventDispatch_JobsWriteDoesNotTriggerJobSubscription(t *testing.T) {
 		Payload:   []byte(`{"kind":"deploy"}`),
 	}})
 	require.NoError(t, err)
-	require.EqualValues(t, 0, out.Body["dispatched"])
+	require.Zero(t, out.Body.Dispatched)
 }
 
 func TestEventDispatch_EnforcesJobRateLimitGuardrail(t *testing.T) {
@@ -110,7 +111,7 @@ func TestEventDispatch_EnforcesJobRateLimitGuardrail(t *testing.T) {
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: "src-1", ProjectID: projectID, Name: name, Enabled: true}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(context.Context, string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(context.Context, store.TenantScope, string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{{
 				ID:         "sub-1",
 				SourceID:   "src-1",
@@ -152,5 +153,5 @@ func TestEventDispatch_EnforcesJobRateLimitGuardrail(t *testing.T) {
 		Payload:   []byte(`{"kind":"deploy"}`),
 	}})
 	require.NoError(t, err)
-	require.EqualValues(t, 0, out.Body["dispatched"])
+	require.Zero(t, out.Body.Dispatched)
 }

@@ -10,14 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/robfig/cron/v3"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // Cron parsing edge cases
@@ -115,26 +114,9 @@ func TestCron_EmptyExpression(t *testing.T) {
 	}
 }
 
-// CronScheduler.LoadJobs edge cases
+// Schedule reads
 
-func TestCronScheduler_LoadJobs_InvalidCronExpression(t *testing.T) {
-	t.Parallel()
-
-	ms := &mockCronStore{
-		listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {
-			return []domain.Job{
-				{ID: "job-bad", Cron: "NOT_A_CRON", ProjectID: "p1"},
-			}, nil
-		},
-	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, nil)
-	err := cs.LoadJobs(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "register cron job")
-}
-
-func TestCronScheduler_LoadJobs_WorkflowListError(t *testing.T) {
+func TestTRIG014_WorkflowScheduleReadErrorIsReported(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockCronStore{
@@ -142,29 +124,9 @@ func TestCronScheduler_LoadJobs_WorkflowListError(t *testing.T) {
 			return nil, errors.New("workflow table missing")
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, nil)
-	err := cs.LoadJobs(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "list cron workflows")
-}
-
-func TestCronScheduler_LoadJobs_InvalidWorkflowCron(t *testing.T) {
-	t.Parallel()
-
-	wt := &mockWorkflowTrigger{}
-	ms := &mockCronStore{
-		listCronWorkflowsFn: func(_ context.Context) ([]domain.Workflow, error) {
-			return []domain.Workflow{
-				{ID: "wf-bad", Cron: "INVALID", CronTimezone: "", ProjectID: "p1"},
-			}, nil
-		},
-	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, wt)
-	err := cs.LoadJobs(context.Background())
-	require.Error(t, err)
-	require.Contains(t, err.
-		Error(), "register cron workflow")
+	cs := NewCronScheduler(ms, &mockQueue{}, nil)
+	_, err := cs.FireDue(context.Background())
+	require.ErrorContains(t, err, "workflow table missing")
 }
 
 // Overlapping schedules / cron overlap policies
@@ -184,7 +146,7 @@ func TestCronScheduler_TriggerJob_SkipPolicy_ActiveRuns(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-skip",
@@ -212,7 +174,7 @@ func TestCronScheduler_TriggerJob_SkipPolicy_CountError(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-skip-err",
@@ -230,7 +192,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_CancelErrorAfterEnqueue(t *testi
 
 	var enqueued atomic.Int32
 	ms := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return nil, errors.New("cancel failed")
 		},
 	}
@@ -240,7 +202,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_CancelErrorAfterEnqueue(t *testi
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-cancel-err",
@@ -268,7 +230,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_WorkflowCallback(t *testing.T) {
 	}
 
 	ms := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return []store.CanceledRun{
 				{ID: "run-cb-1"},
 				{ID: "run-cb-2"},
@@ -276,7 +238,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_WorkflowCallback(t *testing.T) {
 		},
 	}
 	q := &mockQueue{}
-	cs := NewCronScheduler(context.Background(), ms, q, nil).
+	cs := NewCronScheduler(ms, q, nil).
 		WithWorkflowCallback(cb)
 
 	job := domain.Job{
@@ -303,12 +265,12 @@ func TestCronScheduler_TriggerJob_CancelRunning_CallbackError(t *testing.T) {
 	}
 
 	ms := &mockCronStore{
-		cancelActiveRunsForJobFn: func(_ context.Context, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
 			return []store.CanceledRun{{ID: "run-cb-err"}}, nil
 		},
 	}
 	q := &mockQueue{}
-	cs := NewCronScheduler(context.Background(), ms, q, nil).
+	cs := NewCronScheduler(ms, q, nil).
 		WithWorkflowCallback(cb)
 
 	job := domain.Job{
@@ -332,7 +294,7 @@ func TestCronScheduler_TriggerJob_AllowPolicy(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-allow",
@@ -356,7 +318,7 @@ func TestCronScheduler_TriggerJob_UnknownPolicy(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:                "job-unknown",
@@ -365,8 +327,7 @@ func TestCronScheduler_TriggerJob_UnknownPolicy(t *testing.T) {
 		Cron:              "* * * * *",
 	}
 	cs.triggerJob(context.Background(), job)
-	require.EqualValues(t, 1,
-		enqueued.Load())
+	require.Zero(t, enqueued.Load())
 }
 
 func TestCronScheduler_TriggerJob_EnqueueError(t *testing.T) {
@@ -378,7 +339,7 @@ func TestCronScheduler_TriggerJob_EnqueueError(t *testing.T) {
 			return errors.New("queue full")
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:        "job-enq-err",
@@ -400,7 +361,7 @@ func TestCronScheduler_TriggerJob_TTLFromJob(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
+	cs := NewCronScheduler(ms, q, nil)
 
 	job := domain.Job{
 		ID:         "job-ttl",
@@ -435,7 +396,7 @@ func TestCronScheduler_TriggerJob_TTLFromDefault(t *testing.T) {
 			return nil
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, q, nil).
+	cs := NewCronScheduler(ms, q, nil).
 		WithDefaultRunTTLSecs(600)
 
 	job := domain.Job{
@@ -476,7 +437,7 @@ func TestCronScheduler_TriggerWorkflow_CountRunningError(t *testing.T) {
 			return 0, errors.New("db error")
 		},
 	}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, wt)
+	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
 	wf := domain.Workflow{
 		ID:            "wf-count-err",
@@ -499,7 +460,7 @@ func TestCronScheduler_TriggerWorkflow_TriggerError(t *testing.T) {
 		},
 	}
 	ms := &mockCronStore{}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, wt)
+	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
 	wf := domain.Workflow{
 		ID:        "wf-trigger-err",
@@ -521,7 +482,7 @@ func TestCronScheduler_TriggerWorkflow_NoSkipPolicy(t *testing.T) {
 		},
 	}
 	ms := &mockCronStore{}
-	cs := NewCronScheduler(context.Background(), ms, &mockQueue{}, wt)
+	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
 	wf := domain.Workflow{
 		ID:            "wf-no-skip",
@@ -727,7 +688,7 @@ func TestBatchFlusher_RunStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		flusher.Run(ctx)
+		flusher.Job().Run(ctx)
 		close(done)
 	})
 
@@ -740,95 +701,6 @@ func TestBatchFlusher_RunStopsOnCancel(t *testing.T) {
 }
 
 // Anomaly detection edge cases
-
-func TestAnomalyMonitor_AdvisoryLockerNotAcquired(t *testing.T) {
-	t.Parallel()
-
-	var checked bool
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(_ context.Context) ([]string, error) {
-			checked = true
-			return nil, nil
-		},
-	}
-	locker := &mockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return false, nil
-		},
-	}
-	am := NewAnomalyMonitor(s, time.Minute).WithAdvisoryLocker(locker)
-	am.check(context.Background())
-	require.False(t, checked)
-}
-
-func TestAnomalyMonitor_AdvisoryLockerError(t *testing.T) {
-	t.Parallel()
-
-	var checked bool
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(_ context.Context) ([]string, error) {
-			checked = true
-			return nil, nil
-		},
-	}
-	locker := &mockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return false, errors.New("pg connection lost")
-		},
-	}
-	am := NewAnomalyMonitor(s, time.Minute).WithAdvisoryLocker(locker)
-	am.check(context.Background())
-	require.False(t, checked)
-}
-
-func TestAnomalyMonitor_CooldownError_SkipsOrg(t *testing.T) {
-	t.Parallel()
-
-	// Use the existing mockCooldown from anomaly_monitor_test.go, but we need
-	// a custom one that returns errors. Instead, test via check behavior.
-	// The existing mockCooldown only supports map-based responses.
-	// We verify behavior indirectly: if cooldown is active, the org is skipped.
-	cooldown := newMockCooldown()
-	cooldown.cooled["org-1"] = true
-
-	var subscriptionChecked bool
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(_ context.Context) ([]string, error) {
-			return []string{"org-1"}, nil
-		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
-			subscriptionChecked = true
-			return nil, nil
-		},
-	}
-	am := NewAnomalyMonitor(s, time.Minute).WithCooldown(cooldown)
-	am.check(context.Background())
-	require.False(t, subscriptionChecked)
-}
-
-func TestAnomalyMonitor_EmptyOrgList(t *testing.T) {
-	t.Parallel()
-
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(_ context.Context) ([]string, error) {
-			return nil, nil
-		},
-	}
-	am := NewAnomalyMonitor(s, time.Minute)
-	am.check(context.Background())
-}
-
-func TestAnomalyMonitor_ListOrgsError(t *testing.T) {
-	t.Parallel()
-
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(_ context.Context) ([]string, error) {
-			return nil, errors.New("db down")
-		},
-	}
-	am := NewAnomalyMonitor(s, time.Minute)
-	am.check(context.Background())
-}
 
 // RedisCooldown edge cases
 
@@ -852,7 +724,7 @@ func TestRedisCooldown_InCooldown_KeyNotFound(t *testing.T) {
 	t.Parallel()
 	client := &advMockRedisClient{
 		getFn: func(_ context.Context, _ string) (string, error) {
-			return "", errors.New("redis: nil")
+			return "", ErrCooldownKeyMissing
 		},
 	}
 	rc := NewRedisCooldown(client, time.Hour)
@@ -907,124 +779,7 @@ func TestCooldownKey_Format(t *testing.T) {
 
 // Budget monitor concurrency and edge cases
 
-func TestBudgetMonitor_ConcurrentCheckAndCleanup(t *testing.T) {
-	t.Parallel()
-
-	bm := NewBudgetMonitor(struct{}{}, &mockEnqueuer{}, time.Minute)
-
-	bm.alertedMu.Lock()
-	bm.alerted["proj-x:1970-01-01"] = true
-	bm.alerted["proj-y:1970-01-01"] = true
-	bm.alertedMu.Unlock()
-
-	var wg conc.WaitGroup
-	for range 20 {
-		wg.Go(func() {
-			bm.check(context.Background())
-		})
-	}
-	wg.Wait()
-
-	bm.alertedMu.Lock()
-	for k := range bm.alerted {
-		assert.NotContains(t, k, "1970-01-01")
-	}
-	bm.alertedMu.Unlock()
-}
-
 // Budget monitor spending limits edge cases
-
-func TestBudgetMonitor_SpendingLimit_NilPeriodStart(t *testing.T) {
-	t.Parallel()
-
-	var deliveries []*domain.NotificationDelivery
-	ss := &mockSpendingLimitStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			return []string{"org-1"}, nil
-		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
-			return &billing.OrgSubscription{
-				OrgID:                 "org-1",
-				PlanTier:              "starter",
-				SpendingLimitMicrousd: 100_000_000,
-				LimitAction:           "notify",
-				CurrentPeriodStart:    nil,
-			}, nil
-		},
-		sumOrgPeriodSpendFn: func(_ context.Context, _ string, _ time.Time) (int64, error) {
-			return 200_000_000, nil
-		},
-		listProjectsByOrgFn: func(_ context.Context, _ string) ([]string, error) {
-			return []string{"proj-1"}, nil
-		},
-		listEnabledNotificationChannelsFn: func(_ context.Context, _ string) ([]domain.NotificationChannel, error) {
-			return []domain.NotificationChannel{
-				{ID: "ch-1", ProjectID: "proj-1", ChannelType: domain.ChannelTypeWebhook},
-			}, nil
-		},
-		createNotificationDeliveryFn: func(_ context.Context, d *domain.NotificationDelivery) error {
-			deliveries = append(deliveries, d)
-			return nil
-		},
-	}
-
-	bm := NewBudgetMonitor(struct{}{}, &mockEnqueuer{}, time.Minute).WithSpendingLimitStore(ss)
-	bm.check(context.Background())
-}
-
-func TestBudgetMonitor_SpendingLimit_SubscriptionError(t *testing.T) {
-	t.Parallel()
-
-	ss := &mockSpendingLimitStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			return []string{"org-1"}, nil
-		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
-			return nil, errors.New("db error")
-		},
-	}
-
-	bm := NewBudgetMonitor(struct{}{}, &mockEnqueuer{}, time.Minute).WithSpendingLimitStore(ss)
-	bm.check(context.Background())
-}
-
-func TestBudgetMonitor_SpendingLimit_SpendError(t *testing.T) {
-	t.Parallel()
-
-	now := time.Now()
-	ss := &mockSpendingLimitStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			return []string{"org-1"}, nil
-		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
-			return &billing.OrgSubscription{
-				OrgID:                 "org-1",
-				PlanTier:              "starter",
-				SpendingLimitMicrousd: 100_000_000,
-				CurrentPeriodStart:    &now,
-			}, nil
-		},
-		sumOrgPeriodSpendFn: func(_ context.Context, _ string, _ time.Time) (int64, error) {
-			return 0, errors.New("query timeout")
-		},
-	}
-
-	bm := NewBudgetMonitor(struct{}{}, &mockEnqueuer{}, time.Minute).WithSpendingLimitStore(ss)
-	bm.check(context.Background())
-}
-
-func TestBudgetMonitor_SpendingLimit_OrgListError(t *testing.T) {
-	t.Parallel()
-
-	ss := &mockSpendingLimitStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			return nil, errors.New("db down")
-		},
-	}
-
-	bm := NewBudgetMonitor(struct{}{}, &mockEnqueuer{}, time.Minute).WithSpendingLimitStore(ss)
-	bm.check(context.Background())
-}
 
 // SLO evaluator edge cases
 
@@ -1087,35 +842,6 @@ func TestCalculateErrorBudget_P99Latency(t *testing.T) {
 		budget, 1e-9)
 }
 
-// Maintenance loop edge cases
-
-func TestMaintenanceLoop_NilTask(t *testing.T) {
-	t.Parallel()
-
-	loop := NewMaintenanceLoop("nil-task", 50*time.Millisecond, nil, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	loop.Run(ctx)
-}
-
-func TestMaintenanceLoop_ZeroInterval_Clamped(t *testing.T) {
-	t.Parallel()
-
-	loop := NewMaintenanceLoop("zero-int", 0, nil, func(_ context.Context) {})
-	require.Equal(t, time.
-		Second, loop.interval,
-	)
-}
-
-func TestMaintenanceLoop_NegativeInterval_Clamped(t *testing.T) {
-	t.Parallel()
-
-	loop := NewMaintenanceLoop("neg-int", -5*time.Second, nil, func(_ context.Context) {})
-	require.Equal(t, time.
-		Second, loop.interval,
-	)
-}
-
 // Index maintenance edge cases
 
 func TestIndexMaintainer_ZeroInterval_Clamped(t *testing.T) {
@@ -1136,306 +862,33 @@ func TestIndexMaintainer_NegativeInterval_Clamped(t *testing.T) {
 		interval)
 }
 
-// Memory cleanup edge cases
-
-func TestMemoryCleanup_ZeroInterval_Clamped(t *testing.T) {
-	t.Parallel()
-	s := &advMockMemoryStore{}
-	mc := NewMemoryCleanup(s, 0)
-	require.Equal(t, 5*
-		time.Minute, mc.
-		interval)
-}
-
-func TestMemoryCleanup_StoreError(t *testing.T) {
-	t.Parallel()
-	s := &advMockMemoryStore{
-		deleteExpiredFn: func(_ context.Context) (int64, error) {
-			return 0, errors.New("db error")
-		},
-	}
-	mc := NewMemoryCleanup(s, time.Minute)
-	mc.cleanup(context.Background())
-}
-
-func TestMemoryCleanup_DeletesExpired(t *testing.T) {
-	t.Parallel()
-	s := &advMockMemoryStore{
-		deleteExpiredFn: func(_ context.Context) (int64, error) {
-			return 42, nil
-		},
-	}
-	mc := NewMemoryCleanup(s, time.Minute)
-	mc.cleanup(context.Background())
-}
-
 // Usage flusher edge cases
-
-func TestUsageFlusher_ZeroInterval_Clamped(t *testing.T) {
-	t.Parallel()
-	uf := NewUsageFlusher(nil, 0)
-	require.Equal(t, 60*
-		time.Second, uf.
-		interval,
-	)
-}
-
-func TestUsageFlusher_NegativeInterval_Clamped(t *testing.T) {
-	t.Parallel()
-	uf := NewUsageFlusher(nil, -time.Minute)
-	require.Equal(t, 60*
-		time.Second, uf.
-		interval,
-	)
-}
-
-func TestUsageFlusher_WithAdvisoryLocker(t *testing.T) {
-	t.Parallel()
-	uf := NewUsageFlusher(nil, time.Minute)
-	locker := &mockAdvisoryLocker{}
-	uf2 := uf.WithAdvisoryLocker(locker)
-	require.NotNil(t, uf2.
-		advisoryLocker,
-	)
-}
 
 // Stale subscription checker edge cases
 
-func TestStaleSubscriptionChecker_BasicConstruction(t *testing.T) {
-	t.Parallel()
-	s := &advMockStaleSubStore{}
-	c := NewStaleSubscriptionChecker(s, time.Minute)
-	require.Equal(t, time.
-		Minute, c.interval,
-	)
-}
+// Leader loop shutdown
 
-func TestStaleSubscriptionChecker_WithAdvisoryLocker(t *testing.T) {
-	t.Parallel()
-	s := &advMockStaleSubStore{}
-	c := NewStaleSubscriptionChecker(s, time.Minute)
-	locker := &mockAdvisoryLocker{}
-	c2 := c.WithAdvisoryLocker(locker)
-	require.NotNil(t, c2.
-		advisoryLocker)
-}
-
-func TestStaleSubscriptionChecker_Check_NoSubs(t *testing.T) {
-	t.Parallel()
-	s := &advMockStaleSubStore{
-		listFn: func(_ context.Context) ([]billing.OrgSubscription, error) {
-			return nil, nil
-		},
-	}
-	c := NewStaleSubscriptionChecker(s, time.Minute)
-	c.check(context.Background())
-}
-
-func TestStaleSubscriptionChecker_Check_StoreError(t *testing.T) {
-	t.Parallel()
-	s := &advMockStaleSubStore{
-		listFn: func(_ context.Context) ([]billing.OrgSubscription, error) {
-			return nil, errors.New("db error")
-		},
-	}
-	c := NewStaleSubscriptionChecker(s, time.Minute)
-	c.check(context.Background())
-}
-
-func TestStaleSubscriptionChecker_Check_WithSubs(t *testing.T) {
-	t.Parallel()
-	pastEnd := time.Now().Add(-48 * time.Hour)
-	s := &advMockStaleSubStore{
-		listFn: func(_ context.Context) ([]billing.OrgSubscription, error) {
-			return []billing.OrgSubscription{
-				{OrgID: "org-1", PlanTier: "pro", CurrentPeriodEnd: &pastEnd},
-			}, nil
-		},
-	}
-	c := NewStaleSubscriptionChecker(s, time.Minute)
-	c.check(context.Background())
-}
-
-func TestStaleSubscriptionChecker_Check_LockerNotAcquired(t *testing.T) {
-	t.Parallel()
-	var checked bool
-	s := &advMockStaleSubStore{
-		listFn: func(_ context.Context) ([]billing.OrgSubscription, error) {
-			checked = true
-			return nil, nil
-		},
-	}
-	locker := &mockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return false, nil
-		},
-	}
-	c := NewStaleSubscriptionChecker(s, time.Minute).WithAdvisoryLocker(locker)
-	c.check(context.Background())
-	require.False(t, checked)
-}
-
-func TestStaleSubscriptionChecker_Run_StopsOnCancel(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	t.Parallel()
-	s := &advMockStaleSubStore{}
-	c := NewStaleSubscriptionChecker(s, 50*time.Millisecond)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	concWG.Go(func() {
-		c.Run(ctx)
-		close(done)
-	})
-
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "Run did not stop on context cancel")
-	}
-}
-
-// Concurrent schedule/unschedule of same job
-
-func TestCronScheduler_ConcurrentLoadAndStop(t *testing.T) {
+func TestCronScheduler_RunStopsOnCancel(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockCronStore{
 		listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {
-			return []domain.Job{
-				{ID: "job-1", Cron: "* * * * *", ProjectID: "p1"},
-			}, nil
+			return []domain.Job{{ID: "job-1", Cron: "* * * * *", ProjectID: "p1"}}, nil
 		},
 	}
-	q := &mockQueue{}
+	cs := NewCronScheduler(ms, &mockQueue{}, nil)
 
-	cs := NewCronScheduler(context.Background(), ms, q, nil)
-
-	var wg conc.WaitGroup
-	for range 5 {
-		wg.Go(func() {
-			_ = cs.LoadJobs(context.Background())
-		})
-	}
-	wg.Wait()
-
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	cs.Run(ctx)
+	require.Error(t, ctx.Err())
 }
 
 // Downgrade applier edge cases
 
-func TestDowngradeApplier_LockerNotAcquired(t *testing.T) {
-	t.Parallel()
-	var applied bool
-	s := &mockDowngradeStore{
-		pendingOrgs: nil,
-	}
-	// Override store to detect calls.
-	advStore := &advMockDowngradeStore{
-		listFn: func(_ context.Context) ([]billing.OrgSubscription, error) {
-			applied = true
-			return nil, nil
-		},
-	}
-	_ = s // suppress unused
-	locker := &mockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return false, nil
-		},
-	}
-	d := NewDowngradeApplier(advStore, nil, time.Minute).WithAdvisoryLocker(locker)
-	d.apply(context.Background())
-	require.False(t, applied)
-}
-
-func TestDowngradeApplier_LockerError(t *testing.T) {
-	t.Parallel()
-	var applied bool
-	advStore := &advMockDowngradeStore{
-		listFn: func(_ context.Context) ([]billing.OrgSubscription, error) {
-			applied = true
-			return nil, nil
-		},
-	}
-	locker := &mockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return false, errors.New("pg connection lost")
-		},
-	}
-	d := NewDowngradeApplier(advStore, nil, time.Minute).WithAdvisoryLocker(locker)
-	d.apply(context.Background())
-	require.False(t, applied)
-}
-
-func TestDowngradeApplier_StoreListError(t *testing.T) {
-	t.Parallel()
-	advStore := &advMockDowngradeStore{
-		listFn: func(_ context.Context) ([]billing.OrgSubscription, error) {
-			return nil, errors.New("db error")
-		},
-	}
-	d := NewDowngradeApplier(advStore, nil, time.Minute)
-	d.apply(context.Background())
-}
-
-func TestDowngradeApplier_ApplyError(t *testing.T) {
-	t.Parallel()
-	tier := "starter"
-	advStore := &advMockDowngradeStore{
-		listFn: func(_ context.Context) ([]billing.OrgSubscription, error) {
-			return []billing.OrgSubscription{
-				{OrgID: "org-1", PendingPlanTier: &tier},
-			}, nil
-		},
-		applyFn: func(_ context.Context, _ string) error {
-			return errors.New("apply failed")
-		},
-	}
-	d := NewDowngradeApplier(advStore, nil, time.Minute)
-	d.apply(context.Background())
-}
-
-func TestDowngradeApplier_EmptyList(t *testing.T) {
-	t.Parallel()
-	advStore := &advMockDowngradeStore{
-		listFn: func(_ context.Context) ([]billing.OrgSubscription, error) {
-			return nil, nil
-		},
-	}
-	d := NewDowngradeApplier(advStore, nil, time.Minute)
-	d.apply(context.Background())
-}
-
 // Concurrent reconciler edge cases
 
-func TestConcurrentReconciler_Construction(t *testing.T) {
-	t.Parallel()
-	r := NewConcurrentReconciler(nil, nil, time.Minute)
-	require.Equal(t, time.
-		Minute, r.interval,
-	)
-}
-
 // FormatBudgetAlertKey edge cases
-
-func TestFormatBudgetAlertKey_EmptyProject(t *testing.T) {
-	t.Parallel()
-	key := FormatBudgetAlertKey("", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	require.Equal(t, ":2026-01-01",
-		key)
-}
-
-func TestFormatBudgetAlertKey_FarFutureDate(t *testing.T) {
-	t.Parallel()
-	key := FormatBudgetAlertKey("proj-1", time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC))
-	require.Equal(t, "proj-1:9999-12-31",
-
-		key)
-}
 
 // Mock types used only by adversarial tests (prefixed with "adv" to avoid conflicts)
 
@@ -1461,95 +914,3 @@ func (m *advMockRedisClient) Set(ctx context.Context, key string, value any, ttl
 type advMockIndexStore struct{}
 
 func (m *advMockIndexStore) ReindexIndexConcurrently(_ context.Context, _ string) error { return nil }
-
-type advMockMemoryStore struct {
-	deleteExpiredFn func(ctx context.Context) (int64, error)
-}
-
-func (m *advMockMemoryStore) DeleteExpiredJobMemory(ctx context.Context) (int64, error) {
-	if m.deleteExpiredFn != nil {
-		return m.deleteExpiredFn(ctx)
-	}
-	return 0, nil
-}
-
-type advMockStaleSubStore struct {
-	listFn func(ctx context.Context) ([]billing.OrgSubscription, error)
-}
-
-func (m *advMockStaleSubStore) ListStaleSubscriptions(ctx context.Context) ([]billing.OrgSubscription, error) {
-	if m.listFn != nil {
-		return m.listFn(ctx)
-	}
-	return nil, nil
-}
-
-type advMockDowngradeStore struct {
-	listFn    func(ctx context.Context) ([]billing.OrgSubscription, error)
-	applyFn   func(ctx context.Context, orgID string) error
-	suspendFn func(ctx context.Context, orgID string, maxProjects int) (int, error)
-}
-
-func (m *advMockDowngradeStore) ListOrgsWithPendingDowngrade(ctx context.Context) ([]billing.OrgSubscription, error) {
-	if m.listFn != nil {
-		return m.listFn(ctx)
-	}
-	return nil, nil
-}
-
-func (m *advMockDowngradeStore) ApplyPendingDowngrade(ctx context.Context, orgID string) error {
-	if m.applyFn != nil {
-		return m.applyFn(ctx, orgID)
-	}
-	return nil
-}
-
-func (m *advMockDowngradeStore) ApplyPendingDowngradeTierIfPending(ctx context.Context, orgID, _ string) (bool, error) {
-	if err := m.ApplyPendingDowngrade(ctx, orgID); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func (m *advMockDowngradeStore) ClearPendingPlanTierIfTier(context.Context, string, string) (bool, error) {
-	return true, nil
-}
-
-func (m *advMockDowngradeStore) SuspendExcessProjects(ctx context.Context, orgID string, maxProjects int) (int, error) {
-	if m.suspendFn != nil {
-		return m.suspendFn(ctx, orgID, maxProjects)
-	}
-	return 0, nil
-}
-
-func (m *advMockDowngradeStore) DeactivateExcessCronJobs(_ context.Context, _ string, _ int) ([]string, error) {
-	return nil, nil
-}
-
-func (m *advMockDowngradeStore) DeactivateExcessWebhookSubscriptions(_ context.Context, _ string, _ int) (int64, error) {
-	return 0, nil
-}
-
-func (m *advMockDowngradeStore) DeactivateExcessEnvironments(_ context.Context, _ string, _ int) (int64, error) {
-	return 0, nil
-}
-
-func (m *advMockDowngradeStore) ListProjectsByOrg(_ context.Context, _ string) ([]string, error) {
-	return nil, nil
-}
-
-func (m *advMockDowngradeStore) PauseHTTPJobsByOrg(_ context.Context, _ string, _ string) ([]string, error) {
-	return nil, nil
-}
-
-func (m *advMockDowngradeStore) DeactivateExcessLogDrains(_ context.Context, _ string, _ int) (int64, error) {
-	return 0, nil
-}
-
-func (m *advMockDowngradeStore) DeactivateExcessNotificationChannelsByProject(_ context.Context, _ string, _ int) (int64, error) {
-	return 0, nil
-}
-
-func (m *advMockDowngradeStore) CountMembersByOrg(_ context.Context, _ string) (int, error) {
-	return 0, nil
-}

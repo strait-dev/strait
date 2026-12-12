@@ -20,7 +20,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
   let isolated: IsolatedOrgProject | null = null;
   let readableJob: { id: string; name: string };
   let readableWorkflow: { id: string; name: string };
-  let readableWebhook: { id: string; webhook_url: string };
+  let readableWebhook: { id: string; name: string; webhook_url: string };
   let readableApiKey: { id: string; name: string };
   let readableFailedRun: { id: string; status: string };
   let readableSchedule: { id: string; name: string; enabled: boolean };
@@ -40,12 +40,14 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     readableJob = { id: job.id, name: job.name };
     const workflow = await data.workflow("dogfood-limited-workflow", [job.id]);
     readableWorkflow = { id: workflow.id, name: workflow.name };
-    const webhook = await data.webhook("dogfood-limited-webhook", [
-      "run.completed",
-    ]);
+    // The subscription URL is unique per project, and each Playwright worker
+    // runs this hook, so the URL carries a per-run suffix.
+    const webhookName = data.name("dogfood-limited-webhook");
+    const webhook = await data.webhook(webhookName, ["run.completed"]);
     readableWebhook = {
       id: webhook.id,
-      webhook_url: api.fakeEndpoint("/echo?name=dogfood-limited-webhook"),
+      name: webhookName,
+      webhook_url: api.fakeEndpoint(`/echo?name=${webhookName}`),
     };
     const apiKey = await api.createApiKey({
       expires_in_days: 30,
@@ -236,12 +238,9 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     });
     await expect(row.getByRole("button", { name: "Retry" })).toBeHidden();
     await expect(row.getByRole("button", { name: "Cancel" })).toBeHidden();
-    const rowActions = row.first().getByRole("button", { name: "Row actions" });
-    if (await rowActions.isVisible({ timeout: 1000 }).catch(() => false)) {
-      await rowActions.click();
-      await expect(page.getByRole("menuitem", { name: "Retry" })).toBeHidden();
-      await expect(page.getByRole("menuitem", { name: "Cancel" })).toBeHidden();
-    }
+    await expect(
+      row.first().getByRole("button", { name: "Row actions" })
+    ).toHaveCount(0);
     await expect
       .poll(async () => (await api.getRun(readableFailedRun.id)).status, {
         timeout: 10_000,
@@ -378,7 +377,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     const deniedUrl = api.fakeEndpoint(`/echo?name=${deniedName}`);
 
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill("dogfood-limited-webhook");
+    await page.getByLabel("Search").fill(readableWebhook.name);
     await expect(page.getByText(readableWebhook.webhook_url)).toBeVisible({
       timeout: 15_000,
     });
@@ -406,9 +405,9 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       .toHaveLength(0);
 
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill("dogfood-limited-webhook");
+    await page.getByLabel("Search").fill(readableWebhook.name);
     const row = page.getByRole("row", {
-      name: /dogfood-limited-webhook/,
+      name: new RegExp(readableWebhook.name),
     });
     await expect(row.getByRole("button", { name: "Delete" })).toBeHidden();
     await expect

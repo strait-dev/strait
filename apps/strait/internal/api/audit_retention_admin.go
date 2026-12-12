@@ -2,28 +2,28 @@ package api
 
 import (
 	"context"
-	"log/slog"
-
-	"strait/internal/domain"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
+	"strait/internal/record"
+	"strait/internal/store"
 )
 
-// Admin-only endpoints for managing the per-project audit retention
-// override stored in project_quotas.audit_retention_days. Access is
-// restricted to internal-secret callers (requireAdmin) and tenant
-// isolation is structural: the project_id always comes from the
-// authenticated request context, so an admin key scoped to project A
-// cannot read or mutate project B's retention by forging a URL.
+// Admin-only endpoints for a project's Record retention, the same setting as
+// retention_record_days and retention_record_forever of the project settings.
+// Access is restricted to internal-secret callers (requireAdmin) and tenant
+// isolation is structural: the project_id always comes from the authenticated
+// request context, so an admin key scoped to project A cannot read or mutate
+// project B's retention by forging a URL.
 //
 // Semantics:
-//   - No row (or NULL) = inherit config.AuditRetentionDefaultDays. GET
-//     returns inherited_from_default = true and the default days value.
-//   - days > 0       = retain for that many days, overriding default.
-//   - days == 0      = explicit "disable trim" — the reaper skips this
-//     project entirely. GET reports this as an explicit
-//     override (inherited_from_default = false).
-//   - days < 0       = 400 from the PUT handler.
+//   - GET reports the days the retention job applies: the setting, or
+//     config.AuditRetentionDefaultDays when that is longer, with
+//     inherited_from_default = true. 0 means every entry is kept.
+//   - PUT days >= 365 = keep entries that many days.
+//   - PUT days == 0   = keep every entry.
+//   - anything else, or more than the configured retention limit = 400.
 //
 // Every mutation emits an audit.retention_updated event with old/new.
 
@@ -39,17 +39,15 @@ type GetAuditRetentionOutput struct {
 	Body GetAuditRetentionResponse
 }
 
-// GetAuditRetentionResponse is the GET body. InheritedFromDefault
-// distinguishes "no override present" from "explicit override of N" —
-// including the important N = 0 case (explicitly disabled).
+// GetAuditRetentionResponse is the GET body. InheritedFromDefault is true when
+// the deployment default decides Days.
 type GetAuditRetentionResponse struct {
 	ProjectID            string `json:"project_id"`
 	Days                 int    `json:"days"`
 	InheritedFromDefault bool   `json:"inherited_from_default"`
 }
 
-// UpdateAuditRetentionInput is the PUT body. Days is an int (project
-// quota column is INT) and matches the reaper's in-memory override type.
+// UpdateAuditRetentionInput is the PUT body.
 type UpdateAuditRetentionInput struct {
 	ID   string `path:"id"`
 	Body struct {
@@ -57,7 +55,7 @@ type UpdateAuditRetentionInput struct {
 	}
 }
 
-// UpdateAuditRetentionOutput echoes the persisted override so clients
+// UpdateAuditRetentionOutput echoes the persisted setting so clients
 // can confirm what landed without a follow-up GET.
 type UpdateAuditRetentionOutput struct {
 	Body UpdateAuditRetentionResponse
@@ -79,32 +77,28 @@ func (s *Server) handleGetAuditRetention(ctx context.Context, input *GetAuditRet
 	}
 	// 404 (not 403) on cross-tenant to avoid enumeration of project ids.
 	if input.ID != "" && input.ID != projectID {
-		return nil, huma.Error404NotFound("retention override not found")
+		return nil, huma.Error404NotFound("audit retention not found")
 	}
 
-	days, present, err := s.store.GetAuditRetentionDays(ctx, projectID)
+	scope, err := requestProjectScope(projectID)
 	if err != nil {
-		slog.Error("failed to read audit retention override", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to read retention override")
+		return nil, err
+	}
+	settings, err := s.projectService().Settings(ctx, scope)
+	if err != nil {
+		return nil, projectAPIError(err, "read the audit retention of")
 	}
 
-	if present {
-		return &GetAuditRetentionOutput{Body: GetAuditRetentionResponse{
-			ProjectID:            projectID,
-			Days:                 days,
-			InheritedFromDefault: false,
-		}}, nil
-	}
-
-	// No override: report the server default with the inherited flag set.
-	defaultDays := 0
+	var defaultDays int
 	if s.config != nil {
 		defaultDays = s.config.AuditRetentionDefaultDays
 	}
+	setting := domain.RecordRetention{Days: settings.RetentionRecordDays, Forever: settings.RetentionRecordForever}
+	days := record.RetentionDays(setting, defaultDays)
 	return &GetAuditRetentionOutput{Body: GetAuditRetentionResponse{
 		ProjectID:            projectID,
-		Days:                 defaultDays,
-		InheritedFromDefault: true,
+		Days:                 days,
+		InheritedFromDefault: !setting.Forever && days == record.RetentionDays(domain.RecordRetention{}, defaultDays),
 	}}, nil
 }
 
@@ -119,48 +113,27 @@ func (s *Server) handleSetAuditRetention(ctx context.Context, input *UpdateAudit
 	}
 	// 404 (not 403) on cross-tenant to avoid enumeration of project ids.
 	if input.ID != "" && input.ID != projectID {
-		return nil, huma.Error404NotFound("retention override not found")
+		return nil, huma.Error404NotFound("audit retention not found")
 	}
 
-	if input.Body.Days < 0 {
-		return nil, huma.Error400BadRequest("days must be >= 0 (0 disables retention trimming for this project)")
-	}
-	if input.Body.Days > domain.MaxAuditRetentionDays {
-		return nil, huma.Error400BadRequest("days exceeds maximum audit retention")
+	if err := record.ValidateRetentionDays(input.Body.Days); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	// Capture the previous value for the self-audit payload. If no
-	// override is present, record the server default as old_days so
-	// operators can reconstruct the effective change.
-	oldDays, present, err := s.store.GetAuditRetentionDays(ctx, projectID)
+	scope, err := requestProjectScope(projectID)
 	if err != nil {
-		slog.Error("failed to read audit retention override", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to read current retention")
+		return nil, err
 	}
-	if !present && s.config != nil {
-		oldDays = s.config.AuditRetentionDefaultDays
+	if err := s.projectService().RequireWritable(ctx, scope); err != nil {
+		return nil, projectAPIError(err, "change the audit retention of")
 	}
-
-	audit, err := s.buildAuditEvent(ctx, domain.AuditActionRetentionUpdated, "project_quotas", projectID, map[string]any{
-		"old_days": oldDays,
-		"new_days": input.Body.Days,
-	})
-	if err != nil {
-		slog.Error("failed to build audit retention update event", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to audit retention update")
-	}
-	if audit == nil {
-		return nil, huma.Error500InternalServerError("failed to audit retention update")
+	patch := auditRetentionPatch(input.Body.Days)
+	if err := s.checkRetentionLimit(projectID, patch); err != nil {
+		return nil, err
 	}
 
-	if err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.SetAuditRetentionDays(ctx, projectID, input.Body.Days); err != nil {
-			return err
-		}
-		return txStore.CreateAuditEvent(ctx, audit)
-	}); err != nil {
-		slog.Error("failed to persist audited audit retention override", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to update retention")
+	if err := s.commitAuditRetention(ctx, scope, projectID, input.Body.Days, patch); err != nil {
+		return nil, err
 	}
 
 	if s.quotaCache != nil {
@@ -171,4 +144,50 @@ func (s *Server) handleSetAuditRetention(ctx context.Context, input *UpdateAudit
 		ProjectID: projectID,
 		Days:      input.Body.Days,
 	}}, nil
+}
+
+// commitAuditRetention writes the retention and the entry that names the old and
+// new setting on one transaction.
+func (s *Server) commitAuditRetention(ctx context.Context, scope store.ProjectScope, projectID string, days int, patch domain.ProjectSettingsPatch) error {
+	settings, err := s.projectService().Settings(ctx, scope)
+	if err != nil {
+		return projectAPIError(err, "read the audit retention of")
+	}
+	oldDays := settings.RetentionRecordDays
+	if settings.RetentionRecordForever {
+		oldDays = 0
+	}
+
+	audit, err := s.buildAuditEvent(ctx, domain.AuditActionRetentionUpdated, "project_settings", projectID, map[string]any{
+		"old_days": oldDays,
+		"new_days": days,
+	})
+	if err != nil {
+		return internalError("failed to audit retention update", err)
+	}
+	if audit == nil {
+		return huma.Error500InternalServerError("failed to audit retention update")
+	}
+
+	if err := s.runInTx(ctx, func(txStore APIStore) error {
+		if err := txStore.UpdateProjectSettings(ctx, scope, patch); err != nil {
+			return err
+		}
+		return record.Append(ctx, txStore, audit)
+	}); err != nil {
+		return internalError("failed to update retention", err)
+	}
+	return nil
+}
+
+// auditRetentionPatch is the settings change for a retention of days, zero to
+// keep every entry. The stored day count survives a switch to keeping every
+// entry.
+func auditRetentionPatch(days int) domain.ProjectSettingsPatch {
+	forever := days == 0
+	patch := domain.ProjectSettingsPatch{RetentionRecordForever: &forever}
+	if !forever {
+		patch.RetentionRecordDays = &days
+	}
+	return patch
 }

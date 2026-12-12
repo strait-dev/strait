@@ -5,6 +5,11 @@ import (
 	"fmt"
 )
 
+const (
+	tableRunAnalytics = "run_analytics"
+	tableRunEvents    = "run_events"
+)
+
 // RunEventsTable is the DDL for the run_events ClickHouse table.
 const RunEventsTable = `
 CREATE TABLE IF NOT EXISTS run_events (
@@ -234,19 +239,19 @@ var schemaAlterations = []struct {
 	ddl   string
 }{
 	{
-		"run_analytics",
+		tableRunAnalytics,
 		"ALTER TABLE run_analytics ADD COLUMN IF NOT EXISTS tags String DEFAULT '{}'",
 	},
 	{
-		"run_analytics",
+		tableRunAnalytics,
 		"ALTER TABLE run_analytics ADD COLUMN IF NOT EXISTS job_version_id String DEFAULT ''",
 	},
 	{
-		"run_events",
+		tableRunEvents,
 		"ALTER TABLE run_events ADD COLUMN IF NOT EXISTS message_class LowCardinality(String) DEFAULT ''",
 	},
 	{
-		"run_events",
+		tableRunEvents,
 		"ALTER TABLE run_events ADD COLUMN IF NOT EXISTS metadata_redacted String DEFAULT '{}'",
 	},
 	{
@@ -281,8 +286,8 @@ func CreateSchema(ctx context.Context, c *Client) error {
 		name string
 		ddl  string
 	}{
-		{"run_events", RunEventsTable},
-		{"run_analytics", RunAnalyticsTable},
+		{tableRunEvents, RunEventsTable},
+		{tableRunAnalytics, RunAnalyticsTable},
 		{"workflow_approval_events", WorkflowApprovalEventsTable},
 		{"job_metadata", JobMetadataTable},
 		{"webhook_delivery_events", WebhookDeliveryEventsTable},

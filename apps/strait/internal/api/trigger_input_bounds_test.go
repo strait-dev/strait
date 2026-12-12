@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func newTriggerBoundsTestServer(t *testing.T) *Server {
@@ -46,7 +46,7 @@ func TestTrigger_TTLSecsRejectsOverflow(t *testing.T) {
 	)
 }
 
-func TestTrigger_TTLSecsAcceptsBoundary(t *testing.T) {
+func TestTrigger_TTLSecsAcceptsBoundary_RUNS011(t *testing.T) {
 	t.Parallel()
 	srv := newTriggerBoundsTestServer(t)
 
@@ -88,7 +88,7 @@ func TestTrigger_KeysRejectOversize(t *testing.T) {
 	}
 }
 
-func TestTrigger_KeysAcceptBoundary(t *testing.T) {
+func TestTrigger_KeysAcceptBoundary_RUNS010(t *testing.T) {
 	t.Parallel()
 	srv := newTriggerBoundsTestServer(t)
 
@@ -114,7 +114,7 @@ func TestTrigger_TraceparentHeaderRejectsOversize(t *testing.T) {
 		t, w.Body.String(), "traceparent")
 }
 
-func TestTrigger_TracestateHeaderRejectsOversize(t *testing.T) {
+func TestTrigger_TracestateHeaderRejectsOversize_REST027(t *testing.T) {
 	t.Parallel()
 	srv := newTriggerBoundsTestServer(t)
 
@@ -156,7 +156,7 @@ func TestTrigger_SentryTraceAndBaggageHeadersRejectOversize(t *testing.T) {
 	}
 }
 
-func TestTrigger_TraceHeadersAcceptBoundary(t *testing.T) {
+func TestTrigger_TraceHeadersAcceptBoundary_RUNS016(t *testing.T) {
 	t.Parallel()
 	srv := newTriggerBoundsTestServer(t)
 

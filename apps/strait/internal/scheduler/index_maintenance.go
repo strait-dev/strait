@@ -14,16 +14,14 @@ import (
 // share a database. Equals "StraitIx" packed into an int64.
 const indexMaintainerAdvisoryLockID int64 = 0x5374726169744978
 
-// defaultReindexTargets are the partial indexes on job_runs that accumulate
-// bloat fastest because they churn on every queue state transition. They
-// benefit most from periodic REINDEX CONCURRENTLY.
+// defaultReindexTargets are the partial indexes that accumulate bloat fastest
+// because they churn on queue state transitions. They benefit most from
+// periodic REINDEX CONCURRENTLY.
 var defaultReindexTargets = []string{
-	"idx_runs_queue_covering",
+	"idx_runs_live",
 	"idx_webhook_deliveries_pending",
-	"idx_job_runs_retry",
-	"idx_job_runs_inflight_started",
-	"idx_job_runs_queue_priority",
-	"idx_job_runs_job_id_created",
+	"idx_runs_wake_due",
+	"idx_runs_definition_created",
 }
 
 type IndexMaintenanceStore interface {
@@ -38,22 +36,20 @@ type IndexMaintainer struct {
 	advisoryLocker AdvisoryLocker
 }
 
-func NewIndexMaintainer(store IndexMaintenanceStore, interval time.Duration) *IndexMaintainer {
+func NewIndexMaintainer(st IndexMaintenanceStore, interval time.Duration) *IndexMaintainer {
 	if interval <= 0 {
-		interval = defaultIndexMaintenanceInterval()
+		interval = defaultIndexMaintenanceInterval
 	}
 
 	return &IndexMaintainer{
-		store:    store,
+		store:    st,
 		interval: interval,
 		indexes:  append([]string(nil), defaultReindexTargets...),
 		logger:   slog.Default(),
 	}
 }
 
-func defaultIndexMaintenanceInterval() time.Duration {
-	return 24 * time.Hour
-}
+const defaultIndexMaintenanceInterval = 24 * time.Hour
 
 // WithAdvisoryLocker enables single-leader execution across multiple worker
 // instances sharing the same database. When set, each cycle acquires a
@@ -64,18 +60,12 @@ func (m *IndexMaintainer) WithAdvisoryLocker(locker AdvisoryLocker) *IndexMainta
 	return m
 }
 
-func (m *IndexMaintainer) Run(ctx context.Context) {
-	loop := NewMaintenanceLoop("index-maintenance", m.interval, m.logger, func(loopCtx context.Context) {
-		acquired, err := runWithOptionalAdvisoryLock(loopCtx, m.advisoryLocker, indexMaintainerAdvisoryLockID, m.runLocked)
-		if err != nil {
-			m.logger.Error("index maintenance advisory lock cycle failed", "error", err)
-			return
-		}
-		if !acquired {
-			m.logger.Debug("index maintenance advisory lock held by another instance, skipping cycle")
-		}
-	})
-	loop.Run(ctx)
+// Job rebuilds the partial indexes that bloat.
+func (m *IndexMaintainer) Job() Job {
+	return Job{
+		Name: "index_maintainer", Long: true, Loop: "index-maintenance", Interval: m.interval, Logger: m.logger,
+		LockID: indexMaintainerAdvisoryLockID, Locker: m.advisoryLocker, Pass: m.runLocked,
+	}
 }
 
 func (m *IndexMaintainer) runLocked(ctx context.Context) error {

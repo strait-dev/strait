@@ -2,97 +2,23 @@
 
 The core backend for Strait. This service handles the REST API, job dispatch, workflow orchestration, the gRPC worker plane, and monitoring. If you are contributing to the Go backend, this is where you work.
 
-## Table of contents
-
-- [Architecture](#architecture)
-- [Editions](#editions)
-- [Getting started](#getting-started)
-- [Source Of Truth](#source-of-truth)
-- [Packages](#packages)
-- [Configuration](#configuration)
-- [Database and migrations](#database-and-migrations)
-- [Testing](#testing)
-- [Monitoring](#monitoring)
-- [Contributing](#contributing)
-- [Docs Impact](#docs-impact)
-
----
-
-## Architecture
-
-The binary (`strait`) runs in one of three modes, set via `--mode`:
-
-| Mode | What runs |
-|---|---|
-| `api` | HTTP server only |
-| `worker` | Job execution worker only |
-| `all` | API + worker in one process (default for dev and single-node deploys) |
-
-**Request path:**
-
-```text
-Client -> chi router -> Huma middleware (auth, rate limit, idempotency)
-    -> handler -> store -> PostgreSQL
-                -> pub/sub -> subscribers
-```
-**Job execution path (HTTP mode, default):**
-```text
-POST /v1/jobs/{id}/trigger -> enqueue -> worker/executor
-    -> HTTP POST to job's endpoint_url (customer infra)
-    -> run result -> store -> webhook delivery
-```
-**Job execution path (worker mode, gRPC):**
-```text
-POST /v1/jobs/{id}/trigger -> enqueue -> worker/executor
-    -> match a connected worker (registered slugs)
-    -> stream the run over the bidirectional gRPC channel
-    -> worker executes the handler, streams result back
-    -> run result -> store -> webhook delivery
-```
-**Workflow path:**
-```text
-POST /v1/workflows/{id}/trigger -> WorkflowEngine
-    -> step execution (worker) -> StepCallback -> next step
-    -> rollback workflows on failure
-```
-
-Strait does not build, push, or run customer code itself. It dispatches to
-infrastructure the customer already operates: an HTTP endpoint they expose,
-or a long-lived worker process that connects to the API over gRPC.
-
-All service wiring happens in `cmd/strait/services.go`. Start there to understand how everything connects.
-
----
-
-## Editions
-
-Two editions compile from the same codebase, controlled at compile time by a build tag. The edition is immutable once built.
-
-| Edition | Build command | Description |
-|---|---|---|
-| Community | `go build ./...` | Self-hosted, open-source. No billing. |
-| Cloud | `go build -tags cloud ./...` | Hosted orchestrator at strait.dev (API + Postgres + Redis + scheduler + gRPC worker plane). Multi-region, Stripe billing, hosted reporting. Customer code runs on customer infra in both editions. |
-
-`internal/domain/edition_community.go` and `internal/domain/edition_cloud.go` each implement `ParseEdition()` and feature gate constants. Only one compiles per build.
-
-When adding a cloud-only feature: gate it with `domain.CurrentEdition().IsCloud()` and put the implementation in a `_cloud.go` file with `//go:build cloud`.
-
----
+How the parts fit together, the modes, and the path of a request and a run are in
+[ARCHITECTURE.md](../../ARCHITECTURE.md). Each package under `internal/` has its own
+`README.md`; the [package list](docs/architecture/overview.md#packages) says which one to open.
+Service wiring is in `cmd/strait/services.go`.
 
 ## Getting started
 
-**Prerequisites:** Go 1.26, Docker (testcontainers + local infra), `golangci-lint`.
+**Prerequisites:** Go (the version in `go.mod`), Docker (testcontainers + local infra),
+`golangci-lint`. [Local setup](docs/contributing/local-setup.md) has the rest.
 
 ```bash
-# Start local infrastructure (Postgres, Redis, Sequin).
-docker compose up -d
+# Start the local stack (Postgres, Redis, Strait), from the repository root.
+make dev
 
-# Build (community edition).
+# Build.
 cd apps/strait
 go build ./...
-
-# Build (cloud edition).
-go build -tags cloud ./...
 
 # Run unit tests
 go test ./...
@@ -119,46 +45,6 @@ See `internal/config/config.go` for every supported env var and its default valu
 
 ---
 
-## Packages
-
-| Package | Purpose |
-|---|---|
-| `api` | HTTP API layer (Huma v2 + chi). Handlers, middleware, routing. The `api/grpc/` subpackage hosts the gRPC worker-plane server (registration, dispatch, heartbeats). |
-| `store` | All database access via `pgx/v5`. Typed methods per table, custom error types. |
-| `domain` | Core types, enums, execution modes (`http`, `worker`), and status transitions shared across all packages. Zero external dependencies. |
-| `worker` | Claims and dispatches job runs. HTTP-mode dispatch posts to the job's endpoint URL; worker-mode dispatch streams the run to a connected worker over gRPC. Manages concurrency, retries, and graceful drain. |
-| `workflow` | Durable multi-step workflow engine. Sequential, conditional, loop, and compensation steps. |
-| `pubsub` | In-process event broadcasting (run status, workflow steps for SSE). |
-| `webhook` | Durable webhook delivery with retries. Once retries are exhausted, a delivery moves to a `dead` (dead-letter) status; dead and failed deliveries are inspectable and retriable through the API. |
-| `billing` | Usage-based quota enforcement and Stripe integration (cloud edition only). |
-| `clickhouse` | Optional analytics backend. Batched event export with Postgres fallback. |
-| `telemetry` | Initializes traces, metrics, profiling, and error reporting. |
-| `config` | Single config struct loaded from environment variables via `aconfig`. |
-| `scheduler` | Cron-style job triggering with timezone support. |
-| `cdc` | Change data capture via Sequin. Propagates Postgres row changes to pub/sub topics. |
-| `cache` | In-memory TTL cache (Otter) for hot-path reads like quota snapshots. |
-| `testutil` | Test helpers: real Postgres containers, in-memory Redis, domain object factories. |
-| `apikeycache` | Versioned, negative-cache-aware lookup layer for API keys, shared by REST and worker-plane auth. |
-| `bundle` | Export and import of jobs and workflows as portable bundles (config as code). |
-| `crypto` | Secret encryption, API key hashing, HMAC signing. |
-| `dbscan` | Anomaly detection on run metrics. |
-| `debug` | Debug bundle generation for support and troubleshooting. |
-| `e2e` | End-to-end test suite exercising the full API and worker stack against real infrastructure. |
-| `errors` | Typed error helpers. |
-| `eventfilter` | Event-trigger matching rules. |
-| `health` | Health checks and scoring. |
-| `httputil` | HTTP client helpers (SSRF guards, timeouts). |
-| `logdrain` | Datadog / Splunk / HTTP log forwarding, including audit-event SIEM forwarding. |
-| `migrationlint` | Safety linter for SQL migrations; flags statements that are dangerous on a live database. |
-| `notification` | Slack / email / PagerDuty channels. |
-| `queue` | Lock-free claim, concurrency control. |
-| `ratelimit` | Per-job, per-IP, per-project limits. |
-| `transactional` | Client for sending transactional emails (invites, billing notices, alerts) via `apps/app`'s render-and-send endpoint. |
-
-For detailed package notes, contribution rules, and architecture context, see [AGENTS.md](../../AGENTS.md) and the [architecture docs](../../apps/docs/architecture.mdx).
-
----
-
 ## Configuration
 
 All configuration is via environment variables. `internal/config/config.go` is the single source of truth. Every supported variable, its default, and its inline documentation live there. For a customer-facing reference, see `../docs/configuration/environment-variables.mdx`; for local examples, see the root `.env.example`.
@@ -167,7 +53,7 @@ All configuration is via environment variables. `internal/config/config.go` is t
 
 ## Database and migrations
 
-Migrations live in `migrations/` as numbered `.up.sql` / `.down.sql` pairs, embedded in the binary via `//go:embed`. Migrations run automatically on startup.
+Migrations live in `migrations/` as numbered `.up.sql` / `.down.sql` pairs, embedded in the binary via `//go:embed`. Migrations run automatically on startup. Files `000001` to `000010` are the baseline, one per schema area; `migrations/v1/` holds the frozen v1 history, which is not embedded. See [docs/contributing/migrations.md](docs/contributing/migrations.md).
 
 **Rules:**
 
@@ -223,10 +109,10 @@ through the root Makefile's `make test-load`.
 The `TestP0*` tests in `test/loadtest` are the engine's latency and throughput
 baseline: they start the real binary in `all` mode against test containers and
 measure trigger to start, timer wake, the throughput ceiling, and queue rates.
-`LOADTEST_TIER=quick` (default) is the short tier that
-`.github/workflows/p0-baseline.yml` runs on a push to any branch that touches the
-engine paths; the same workflow runs `LOADTEST_TIER=full`, the recorded baseline,
-nightly at 03:17 UTC and on manual dispatch (it has no pull request trigger):
+`LOADTEST_TIER=quick` (default) is the short tier that the `capacity` job of
+`.github/workflows/loadtest.yml` runs for the `ci:load` label;
+`.github/workflows/p0-baseline.yml`, run by hand, also takes
+`LOADTEST_TIER=full`, the recorded baseline:
 
 ```bash
 LOADTEST_TIER=full STRAIT_TEST_FRESH_CONTAINER=1 \
@@ -255,7 +141,7 @@ LOADTEST_TIER=full STRAIT_TEST_FRESH_CONTAINER=1 \
 - Raw SQL with `pgx/v5`. No ORM, no query builders.
 - Structured concurrency with `sourcegraph/conc` (safe goroutine lifecycle) and `alitto/pond` (bounded worker pools).
 - Wrap errors with `%w` and enough context to trace the call site.
-- No global state. Wire dependencies through constructors and functional options (`WithLogger`, `WithMetrics`, `WithStore`, ...).
+- No global state. Wire dependencies through constructors and functional options (`With*`).
 - No emojis in code, comments, logs, or commit messages.
 
 ### Commit style

@@ -24,6 +24,7 @@ func TestNextRetryDelay(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("attempt_%d", tt.attempt), func(t *testing.T) {
+			t.Parallel()
 			delay := NextRetryDelay(tt.attempt)
 			assert.False(t, delay <
 				tt.expectedMin ||
@@ -51,7 +52,7 @@ func TestNextRetryDelay_ZeroAttempt(t *testing.T) {
 	)
 }
 
-func TestNextRetryDelay_Jitter(t *testing.T) {
+func TestNextRetryDelay_Jitter_RUNS103(t *testing.T) {
 	t.Parallel()
 	seen := make(map[time.Duration]bool)
 	for range 100 {
@@ -92,6 +93,7 @@ func TestNextRetryDelayWithStrategy_Linear(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("attempt_%d", tt.attempt), func(t *testing.T) {
+			t.Parallel()
 			delay := NextRetryDelayWithStrategy(tt.attempt, RetryLinear, nil)
 			assert.False(t, delay <
 				tt.expectedMin ||
@@ -164,20 +166,6 @@ func TestNextRetryDelayWithStrategy_DefaultIsExponential(t *testing.T) {
 		3200*time.
 			Millisecond || delay > 4800*time.Millisecond,
 	)
-}
-
-func TestNextRetryAtWithStrategy(t *testing.T) {
-	t.Parallel()
-	before := time.Now()
-	retryAt := NextRetryAtWithStrategy(1, RetryFixed, nil)
-	after := time.Now()
-
-	minExpected := before.Add(800 * time.Millisecond)
-	maxExpected := after.Add(1200 * time.Millisecond)
-	assert.False(t, retryAt.
-		Before(
-			minExpected,
-		) || retryAt.After(maxExpected))
 }
 
 func TestNextRetryDelayWithStrategy_LinearCap(t *testing.T) {

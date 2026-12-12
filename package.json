@@ -3,9 +3,7 @@
   "private": true,
   "packageManager": "bun@1.3.14",
   "workspaces": [
-    "packages/billing",
     "packages/config",
-    "packages/transactional",
     "apps/*"
   ],
   "description": "Strait monorepo with app and shared packages.",
@@ -27,7 +25,6 @@
     "biome:format": "turbo biome:format",
     "biome:write": "turbo biome:write",
     "biome:fix:unsafe": "turbo biome:fix:unsafe",
-    "billing:catalog:check": "bun run --cwd packages/billing check:generated",
     "clean": "git clean -xdf node_modules",
     "clean:workspaces": "turbo run clean",
     "go:build": "cd apps/strait && go build ./...",

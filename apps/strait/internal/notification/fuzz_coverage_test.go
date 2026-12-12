@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // FuzzSlackConfigParsing exercises Slack config JSON unmarshalling with
@@ -25,7 +25,7 @@ func FuzzSlackConfigParsing(f *testing.F) {
 	f.Add([]byte(`{"webhook_url":"https://example.com","extra":"field"}`))
 	f.Add([]byte{0x00, 0xff, 0xfe})
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		var cfg slackConfig
 		// Must not panic regardless of input.
 		_ = json.Unmarshal(data, &cfg)
@@ -41,7 +41,7 @@ func FuzzDiscordConfigParsing(f *testing.F) {
 	f.Add([]byte(`null`))
 	f.Add([]byte{0x00})
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		var cfg discordConfig
 		_ = json.Unmarshal(data, &cfg)
 	})
@@ -58,7 +58,7 @@ func FuzzWebhookConfigParsing(f *testing.F) {
 	f.Add([]byte(`{"url":null}`))
 	f.Add([]byte{0xff, 0xfe, 0xfd})
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		var cfg webhookConfig
 		_ = json.Unmarshal(data, &cfg)
 	})
@@ -74,7 +74,7 @@ func FuzzEmailConfigParsing(f *testing.F) {
 	f.Add([]byte(`null`))
 	f.Add([]byte(`{"to":123}`))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		var cfg emailConfig
 		_ = json.Unmarshal(data, &cfg)
 	})
@@ -83,8 +83,8 @@ func FuzzEmailConfigParsing(f *testing.F) {
 // FuzzEmailTemplateForEventType exercises event-to-template mapping with
 // arbitrary event types to ensure it never panics.
 func FuzzEmailTemplateForEventType(f *testing.F) {
-	f.Add(domain.NotificationEventSpendingLimitWarning)
-	f.Add(domain.NotificationEventSpendingLimitReached)
+	f.Add(domain.NotificationEventCostAnomaly)
+	f.Add(domain.NotificationEventBudgetThreshold)
 	f.Add(domain.NotificationEventCostAnomaly)
 	f.Add(domain.NotificationEventBudgetThreshold)
 	f.Add("")
@@ -94,17 +94,17 @@ func FuzzEmailTemplateForEventType(f *testing.F) {
 	f.Add("\x00\x01\x02\x03")
 
 	f.Fuzz(func(t *testing.T, eventType string) {
-		req := emailRequestForEvent([]string{"user@example.com"}, "alerts@strait.dev", "delivery-1", eventType, json.RawMessage(`{}`))
-		assert.NotEmpty(t, req.Template)
-		assert.NotNil(t, req.Props)
+		req := emailMessageForEvent([]string{"user@example.com"}, "alerts@strait.dev", "delivery-1", eventType, json.RawMessage(`{}`))
+		assert.NotEmpty(t, req.Subject)
+		assert.NotEmpty(t, req.Text)
 	})
 }
 
 // FuzzEmailTemplateForEventPayload exercises template prop mapping with
 // arbitrary event types and JSON payloads. The function must never panic.
 func FuzzEmailTemplateForEventPayload(f *testing.F) {
-	f.Add(domain.NotificationEventSpendingLimitWarning, []byte(`{"org_id":"org-1","overage_pct":80,"spending_limit_usd":100,"current_spend_usd":80}`))
-	f.Add(domain.NotificationEventSpendingLimitReached, []byte(`{"org_id":"org-1","spending_limit_usd":100,"current_spend_usd":100}`))
+	f.Add(domain.NotificationEventCostAnomaly, []byte(`{"org_id":"org-1","overage_pct":80,"spending_limit_usd":100,"current_spend_usd":80}`))
+	f.Add(domain.NotificationEventBudgetThreshold, []byte(`{"org_id":"org-1","spending_limit_usd":100,"current_spend_usd":100}`))
 	f.Add(domain.NotificationEventCostAnomaly, []byte(`{"org_id":"org-1","severity":"high","spike_ratio":3.5,"today_spend":50000,"avg_7d_spend":15000,"top_contributor":"job-x"}`))
 	f.Add(domain.NotificationEventBudgetThreshold, []byte(`{"project_id":"proj-1","daily_cost_microusd":800000,"limit_microusd":1000000,"threshold_pct":80}`))
 	f.Add("unknown", []byte(`{}`))
@@ -117,9 +117,9 @@ func FuzzEmailTemplateForEventPayload(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, eventType string, payload []byte) {
 		// Must never panic regardless of input.
-		req := emailRequestForEvent([]string{"user@example.com"}, "alerts@strait.dev", "delivery-1", eventType, json.RawMessage(payload))
-		assert.NotEmpty(t, req.Template)
-		assert.NotNil(t, req.Props)
+		req := emailMessageForEvent([]string{"user@example.com"}, "alerts@strait.dev", "delivery-1", eventType, json.RawMessage(payload))
+		assert.NotEmpty(t, req.Subject)
+		assert.NotEmpty(t, req.Text)
 	})
 }
 
@@ -131,7 +131,7 @@ func FuzzSafeStr(f *testing.F) {
 	f.Add("\x00", "\x00")
 	f.Add("key", string(make([]byte, 4096)))
 
-	f.Fuzz(func(t *testing.T, key, value string) {
+	f.Fuzz(func(_ *testing.T, key, value string) {
 		data := map[string]any{key: value}
 		_ = safeStr(data, key)
 
@@ -155,7 +155,7 @@ func FuzzSafeFloat(f *testing.F) {
 	f.Add("key", -math.MaxFloat64)
 	f.Add("key", math.SmallestNonzeroFloat64)
 
-	f.Fuzz(func(t *testing.T, key string, value float64) {
+	f.Fuzz(func(_ *testing.T, key string, value float64) {
 		data := map[string]any{key: value}
 		_ = safeFloat(data, key)
 
@@ -180,7 +180,7 @@ func FuzzRetryBackoffCalculation(f *testing.F) {
 	f.Add(-1, 1)
 	f.Add(1<<20, 1<<20)
 
-	f.Fuzz(func(t *testing.T, attempts, maxAttempts int) {
+	f.Fuzz(func(_ *testing.T, attempts, maxAttempts int) {
 		// Guard against negative attempts like the real code path does.
 		if attempts < 0 {
 			attempts = 0

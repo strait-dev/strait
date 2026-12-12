@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -8,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestCompensateWorkflowRun_EnqueuesCompensationJobs(t *testing.T) {
@@ -42,7 +43,7 @@ func TestCompensateWorkflowRun_EnqueuesCompensationJobs(t *testing.T) {
 		FinishedAt:    &now,
 	}}
 
-	store := &APIStoreMock{
+	ms := &APIStoreMock{
 		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			require.Equal(t, wfRun.ID, id)
 
@@ -57,12 +58,12 @@ func TestCompensateWorkflowRun_EnqueuesCompensationJobs(t *testing.T) {
 
 			return steps, nil
 		},
-		ListStepRunsByWorkflowRunFunc: func(_ context.Context, workflowRunID string, limit int, cursor *time.Time) ([]domain.WorkflowStepRun, error) {
+		ListStepRunsByWorkflowRunFunc: func(_ context.Context, workflowRunID string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			require.Equal(t, wfRun.ID, workflowRunID)
 
 			return stepRuns, nil
 		},
-		UpdateWorkflowRunStatusFunc: func(_ context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
+		UpdateWorkflowRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, id string, from, to domain.WorkflowRunStatus, _ map[string]any) error {
 			require.False(t, id != wfRun.ID ||
 				from !=
 					domain.WfStatusFailed ||
@@ -72,8 +73,8 @@ func TestCompensateWorkflowRun_EnqueuesCompensationJobs(t *testing.T) {
 
 			return nil
 		},
-		CreateAuditEventFunc: func(context.Context, *domain.AuditEvent) error { return nil },
-		GetProjectQuotaFunc: func(context.Context, string) (*store.ProjectQuota, error) {
+		AppendAuditEventsFunc: perAuditEvent(func(context.Context, *domain.AuditEvent) error { return nil }),
+		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, nil
 		},
 	}
@@ -83,7 +84,7 @@ func TestCompensateWorkflowRun_EnqueuesCompensationJobs(t *testing.T) {
 		enqueued = append(enqueued, run)
 		return nil
 	}}
-	srv := newTestServer(t, store, q, nil)
+	srv := newTestServer(t, ms, q, nil)
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/wfr-compensate/compensate", "", "proj-compensate"))

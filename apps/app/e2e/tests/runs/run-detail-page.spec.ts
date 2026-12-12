@@ -1,5 +1,9 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 import { selectTab } from "../../support/navigation";
+import {
+  expectNotFoundOnLoad,
+  expectNotFoundOnNavigation,
+} from "../../support/not-found";
 import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Run detail page", () => {
@@ -31,9 +35,7 @@ test.describe("Run detail page", () => {
 
       await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
       await expect(
-        page
-          .getByText(/queued|executing|completed|succeeded|failed|dead letter/i)
-          .first()
+        page.getByText(/queued|running|completed|failed|dead letter/i).first()
       ).toBeVisible();
       await expect(page.getByText("What happened")).toBeVisible();
 
@@ -76,14 +78,23 @@ test.describe("Run detail page", () => {
     }
   });
 
-  test("shows not-found state for invalid run IDs", async ({ page }) => {
-    await page.goto("/app/runs/not-a-real-run", {
-      waitUntil: "domcontentloaded",
-    });
+  test("REST-264 shows not-found state for invalid run IDs", async ({
+    page,
+  }) => {
+    await expectNotFoundOnLoad(
+      page,
+      "/app/runs/not-a-real-run",
+      "Run not found"
+    );
+  });
 
-    await expect(page.locator("main")).toBeVisible();
-    await expect(
-      page.getByText(/not found|couldn't find|error/i)
-    ).toBeVisible();
+  test("REST-264 shows not-found state on a client navigation", async ({
+    page,
+  }) => {
+    await expectNotFoundOnNavigation(page, {
+      from: "/app/runs",
+      path: "/app/runs/not-a-real-run",
+      title: "Run not found",
+    });
   });
 });

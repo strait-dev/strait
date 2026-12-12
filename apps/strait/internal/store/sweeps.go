@@ -1,0 +1,513 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
+)
+
+// Background deletes. Every statement here is bounded, runs in a short
+// transaction of its own, and takes no queue-style locks. specs/retention models
+// the run and engine sweeps against triggers and replays.
+
+// The windows no sweep may cut into.
+const (
+	// SweepKeyWindow is how long after a run finished its idempotency key may
+	// still answer with it.
+	SweepKeyWindow = 24 * time.Hour
+	// SweepEngineWindow is how long the rows that deduplicate a run's ready
+	// events are kept after the run ends.
+	SweepEngineWindow = 7 * 24 * time.Hour
+	// SweepBufferGrace is how long past its fire time a buffered trigger is kept
+	// for its poller before it is dropped.
+	SweepBufferGrace = 24 * time.Hour
+)
+
+const (
+	// sweepRunTimelineBudget bounds the timeline rows one run batch deletes. A
+	// run is deleted whole, so a batch may pass it by one run's timeline.
+	sweepRunTimelineBudget = 50_000
+	// sweepFinalStates must list the states of idx_runs_finished for the run
+	// sweeps to use it.
+	sweepFinalStates = `'completed', 'failed', 'timed_out', 'expired', 'canceled', 'dead_letter'`
+)
+
+// RetentionProject is how long one project keeps its finished runs.
+type RetentionProject struct {
+	ProjectID      string
+	RunsDays       int
+	DeadLetterDays int
+}
+
+// ListRetentionProjects returns the projects that hold finished runs, with their
+// retention settings. Soft-deleted projects are left out: their runs stay until
+// the purge, so a revived project loses nothing. It steps through
+// idx_runs_finished one project at a time rather than reading every run.
+func (q *Queries) ListRetentionProjects(ctx context.Context, system SystemScope) ([]RetentionProject, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRetentionProjects")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list retention projects: %w", err)
+	}
+	var projects []RetentionProject
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		rows, err := tq.db.Query(ctx, `
+		WITH RECURSIVE held(project_id) AS (
+			(SELECT project_id FROM runs WHERE state IN (`+sweepFinalStates+`) ORDER BY project_id LIMIT 1)
+			UNION ALL
+			SELECT (SELECT r.project_id FROM runs r
+			        WHERE r.state IN (`+sweepFinalStates+`) AND r.project_id > held.project_id
+			        ORDER BY r.project_id LIMIT 1)
+			FROM held
+			WHERE held.project_id IS NOT NULL
+		)
+		SELECT h.project_id::text,
+		       COALESCE(s.retention_runs_days, $1),
+		       COALESCE(s.retention_dead_letter_days, s.retention_runs_days, $1)
+		FROM held h
+		LEFT JOIN project_settings s ON s.project_id = h.project_id
+		WHERE h.project_id IS NOT NULL AND `+liveProject("h.project_id"), domain.DefaultRunRetentionDays)
+		if err != nil {
+			return err
+		}
+		projects, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (RetentionProject, error) {
+			var p RetentionProject
+			err := row.Scan(&p.ProjectID, &p.RunsDays, &p.DeadLetterDays)
+			return p, err
+		})
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list retention projects: %w", err)
+	}
+	return projects, nil
+}
+
+// RunRetentionCutoffs are the times before which a project's finished runs are
+// no longer kept.
+type RunRetentionCutoffs struct {
+	// Finished applies to every final state but dead_letter.
+	Finished time.Time
+	// DeadLetter applies to dead_letter runs.
+	DeadLetter time.Time
+}
+
+// DeleteRetainedRuns deletes up to limit runs of one project that finished
+// before their cutoff, with their child rows, in one transaction. Whatever the
+// cutoffs say, it keeps a run that still answers its idempotency key, a run its
+// job's payload deduplication or rate limit window still counts, and a run of a
+// pipeline run that has not finished.
+func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cutoffs RunRetentionCutoffs, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteRetainedRuns")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return 0, fmt.Errorf("delete retained runs: %w", err)
+	}
+	latest := cutoffs.Finished
+	if cutoffs.DeadLetter.After(latest) {
+		latest = cutoffs.DeadLetter
+	}
+
+	var deleted int64
+	err = q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
+		deleted = 0
+		ids, err := tq.sweepRunIDs(ctx, `
+			r.project_id = $1
+			AND r.state IN (`+sweepFinalStates+`)
+			AND r.finished_at < $3::timestamptz
+			AND r.finished_at < CASE WHEN r.state = 'dead_letter' THEN $4::timestamptz ELSE $5::timestamptz END
+			AND r.finished_at < now() - make_interval(secs => $6)
+			AND NOT EXISTS (
+				SELECT 1 FROM jobs j
+				WHERE j.id = r.definition_id
+				  AND r.created_at >= now() - make_interval(secs => GREATEST(
+					COALESCE(j.dedup_window_secs, 0),
+					CASE WHEN j.rate_limit_max > 0 THEN COALESCE(j.rate_limit_window_secs, 0) ELSE 0 END)))
+			AND NOT EXISTS (
+				SELECT 1 FROM workflow_step_runs s
+				JOIN workflow_runs w ON w.id = s.workflow_run_id
+				WHERE s.id = r.workflow_step_run_id
+				  AND w.status IN ('pending', 'running', 'paused', 'compensating'))`,
+			"finished_at, id", projectID, limit,
+			latest, cutoffs.DeadLetter, cutoffs.Finished, SweepKeyWindow.Seconds())
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		// A run deleted before the engine window ends leaves its ready-event
+		// rows dated at its end, so the engine sweep still counts from there.
+		if _, err := tq.db.Exec(ctx, `
+			UPDATE strait_pgque_ready_events e SET emitted_at = r.finished_at
+			FROM runs r
+			WHERE e.run_id = ANY($1::uuid[]) AND r.id = e.run_id AND r.finished_at > e.emitted_at`, ids); err != nil {
+			return fmt.Errorf("date ready events: %w", err)
+		}
+		// The waits a run opened go with it.
+		if _, err := tq.db.Exec(ctx,
+			`DELETE FROM event_triggers WHERE job_run_id = ANY($1::uuid[]) AND project_id = $2`, ids, projectID); err != nil {
+			return fmt.Errorf("delete waits of runs: %w", err)
+		}
+		return tq.db.QueryRow(ctx, runDeleteSQL(`SELECT id FROM runs WHERE id = ANY($1::uuid[]) FOR UPDATE`), ids).Scan(&deleted)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete retained runs: %w", err)
+	}
+	return deleted, nil
+}
+
+// sweepRunIDs locks up to limit runs matching where, first by order, and returns
+// the leading ones whose timelines fit one batch. The row locks make Postgres
+// check where again against a run that changed while the statement waited. where
+// reads runs as r and binds $1 to the project, $2 to the limit and args from $3.
+// order names plain run columns.
+func (q *Queries) sweepRunIDs(ctx context.Context, where, order, projectID string, limit int, args ...any) ([]string, error) {
+	bound := append([]any{projectID, limit}, args...)
+	rows, err := q.db.Query(ctx, `
+		SELECT id::text FROM (
+			SELECT locked.id,
+			       sum(locked.timeline_events + 1) OVER (ORDER BY `+order+`) - locked.timeline_events - 1 AS ahead
+			FROM (
+				SELECT r.id, r.finished_at,
+				       COALESCE((SELECT c.events FROM run_timeline_counts c WHERE c.run_id = r.id), 0) AS timeline_events
+				FROM runs r
+				WHERE `+where+`
+				ORDER BY `+order+`
+				LIMIT $2
+				FOR UPDATE
+			) locked
+		) weighed
+		WHERE ahead < `+strconv.Itoa(sweepRunTimelineBudget), bound...)
+	if err != nil {
+		return nil, fmt.Errorf("choose runs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("choose runs: %w", err)
+	}
+	return ids, nil
+}
+
+// deleteRunSideRows deletes the rows of sweepRunSideTables for runs that are
+// deleted without runDeleteSQL.
+func (q *Queries) deleteRunSideRows(ctx context.Context, ids []string) error {
+	for _, table := range sweepRunSideTables {
+		if _, err := q.db.Exec(ctx, `DELETE FROM `+table+` WHERE run_id = ANY($1::uuid[])`, ids); err != nil {
+			return fmt.Errorf("delete %s of runs: %w", table, err)
+		}
+	}
+	return nil
+}
+
+var sweepRunSideTables = []string{
+	"run_chains", "run_checkpoints", "run_child_waits", "run_iterations", "run_outputs", "run_resource_snapshots", "run_state",
+	"run_timeline_counts", "worker_tasks",
+}
+
+// AnalyticsExportLagging reports whether an event written before the given time
+// is still waiting to be exported. The export reads parts of a run from its row,
+// so runs are not deleted while it is behind.
+func (q *Queries) AnalyticsExportLagging(ctx context.Context, system SystemScope, before time.Time) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.AnalyticsExportLagging")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return false, fmt.Errorf("check analytics export lag: %w", err)
+	}
+	var lagging bool
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		return tq.db.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM (
+					SELECT created_at FROM event_outbox
+					WHERE published_at IS NULL AND failed_at IS NULL
+					ORDER BY seq LIMIT 1
+				) pending WHERE pending.created_at < $1
+			) OR EXISTS (
+				SELECT 1 FROM (
+					SELECT created_at FROM event_outbox
+					WHERE published_at IS NOT NULL AND exported_at IS NULL
+					ORDER BY seq LIMIT 1
+				) unexported WHERE unexported.created_at < $1
+			)`, before).Scan(&lagging)
+	})
+	if err != nil {
+		return false, fmt.Errorf("check analytics export lag: %w", err)
+	}
+	return lagging, nil
+}
+
+// SweepReadyEvents deletes up to limit ready-event rows whose run ended, or was
+// last announced if the run is gone, more than SweepEngineWindow ago.
+func (q *Queries) SweepReadyEvents(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepReadyEvents")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep ready events: %w", err)
+	}
+	var deleted int64
+	// A session that cannot see a run must not take its row for a deleted run's.
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		tag, err := tq.db.Exec(ctx, `
+			DELETE FROM strait_pgque_ready_events
+			WHERE ctid = ANY(ARRAY(
+				SELECT e.ctid FROM strait_pgque_ready_events e
+				WHERE e.emitted_at < now() - make_interval(secs => $1)
+				  AND NOT EXISTS (
+					SELECT 1 FROM runs r
+					WHERE r.id = e.run_id
+					  AND (r.state NOT IN (`+sweepFinalStates+`)
+					       OR r.finished_at IS NULL
+					       OR r.finished_at >= now() - make_interval(secs => $1)))
+				ORDER BY e.emitted_at
+				LIMIT $2
+			))`, SweepEngineWindow.Seconds(), limit)
+		deleted = tag.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep ready events: %w", err)
+	}
+	return deleted, nil
+}
+
+// SweepParkedRuns deletes up to limit parked rows whose run is no longer queued
+// at the generation it was parked at. Such a row holds nothing back; it only
+// takes space.
+func (q *Queries) SweepParkedRuns(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepParkedRuns")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep parked runs: %w", err)
+	}
+	var deleted int64
+	// A session that cannot see a run must not take its row for a deleted run's.
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		tag, err := tq.db.Exec(ctx, `
+			DELETE FROM run_parked
+			WHERE ctid = ANY(ARRAY(
+				SELECT p.ctid FROM run_parked p
+				WHERE NOT EXISTS (
+					SELECT 1 FROM runs r
+					WHERE r.id = p.run_id AND r.state = 'queued' AND r.ready_generation = p.ready_generation)
+				LIMIT $1
+			))`, limit)
+		deleted = tag.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep parked runs: %w", err)
+	}
+	return deleted, nil
+}
+
+// SweepDeadLetterEvents deletes up to limit PgQue dead letter events older than
+// SweepEngineWindow. A ready event that ends there is a record for an operator:
+// the ready-run reconciler sends the run again from the runs table.
+func (q *Queries) SweepDeadLetterEvents(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepDeadLetterEvents")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep dead letter events: %w", err)
+	}
+	var deleted int64
+	if err := q.db.QueryRow(ctx, `SELECT queue_purge_dead_letter(make_interval(secs => $1), $2)`,
+		SweepEngineWindow.Seconds(), limit).Scan(&deleted); err != nil {
+		return 0, fmt.Errorf("sweep dead letter events: %w", err)
+	}
+	return deleted, nil
+}
+
+// SweepRetainedEvents deletes up to limit inbound events older than their
+// project's event retention, each project's oldest first. A soft-deleted project
+// keeps its events until the purge.
+func (q *Queries) SweepRetainedEvents(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepRetainedEvents")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep inbound events: %w", err)
+	}
+	var deleted int64
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		// held walks the index from one project to the next, so a pass costs one
+		// probe per project with events instead of a read of every kept event.
+		tag, err := tq.db.Exec(ctx, `
+			WITH RECURSIVE held(project_id) AS (
+				(SELECT project_id FROM events ORDER BY project_id LIMIT 1)
+				UNION ALL
+				SELECT (SELECT e.project_id FROM events e
+				        WHERE e.project_id > held.project_id
+				        ORDER BY e.project_id LIMIT 1)
+				FROM held
+				WHERE held.project_id IS NOT NULL
+			)
+			DELETE FROM events
+			WHERE id IN (
+				SELECT due.id FROM held h
+				LEFT JOIN project_settings s ON s.project_id = h.project_id
+				CROSS JOIN LATERAL (
+					SELECT e.id FROM events e
+					WHERE e.project_id = h.project_id
+					  AND e.received_at < now() - make_interval(days => COALESCE(s.retention_events_days, $1))
+					ORDER BY e.received_at
+					LIMIT $2) due
+				WHERE h.project_id IS NOT NULL AND `+liveProject("h.project_id")+`
+				LIMIT $2)`, domain.DefaultEventRetentionDays, limit)
+		deleted = tag.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep inbound events: %w", err)
+	}
+	return deleted, nil
+}
+
+// SweepStaleBuffers deletes up to limit debounce rows, and up to limit batch
+// items, whose fire time is more than SweepBufferGrace past. Their triggers never
+// start. Each dropped debounce trigger is recorded as a trigger.rejected event in
+// the same transaction. It returns how many rows it dropped.
+func (q *Queries) SweepStaleBuffers(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepStaleBuffers")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep stale buffers: %w", err)
+	}
+	var deleted int64
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		// The delete tests the fire time itself, so a trigger that moves it while
+		// the statement waits keeps its row.
+		debounced, err := tq.dropStaleDebounces(ctx, limit)
+		if err != nil {
+			return err
+		}
+		// A batch item is due its job's window after it arrived. Items are never
+		// updated, so nothing can move one while this runs.
+		batched, err := tq.db.Exec(ctx, `
+			DELETE FROM batch_buffer
+			WHERE id IN (
+				SELECT b.id FROM batch_buffer b
+				LEFT JOIN jobs j ON j.id = b.job_id
+				WHERE b.created_at < now() - make_interval(secs => $1)
+				  AND b.created_at + make_interval(secs => COALESCE(j.batch_window_secs, 0))
+				      < now() - make_interval(secs => $1)
+				ORDER BY b.created_at
+				LIMIT $2)`, SweepBufferGrace.Seconds(), limit)
+		if err != nil {
+			return fmt.Errorf("batch items: %w", err)
+		}
+		deleted = debounced + batched.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep stale buffers: %w", err)
+	}
+	return deleted, nil
+}
+
+// dropStaleDebounces deletes up to limit debounce rows long past their fire
+// time and records each as a rejected trigger.
+func (q *Queries) dropStaleDebounces(ctx context.Context, limit int) (int64, error) {
+	rows, err := q.db.Query(ctx, `
+		DELETE FROM debounce_pending
+		WHERE fire_at < now() - make_interval(secs => $1)
+		  AND id IN (
+			SELECT id FROM debounce_pending
+			WHERE fire_at < now() - make_interval(secs => $1)
+			ORDER BY fire_at
+			LIMIT $2)
+		RETURNING id::text, project_id::text, job_id::text`, SweepBufferGrace.Seconds(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("debounce rows: %w", err)
+	}
+	dropped, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OutboxEvent, error) {
+		var projectID string
+		rejection := domain.TriggerRejection{TargetType: domain.RejectedTargetJob, Reason: domain.RejectedExpired}
+		if err := row.Scan(&rejection.PendingID, &projectID, &rejection.TargetID); err != nil {
+			return OutboxEvent{}, err
+		}
+		payload, err := json.Marshal(rejection)
+		if err != nil {
+			return OutboxEvent{}, fmt.Errorf("marshal rejection: %w", err)
+		}
+		id, err := uuid.NewV7()
+		if err != nil {
+			return OutboxEvent{}, fmt.Errorf("generate event id: %w", err)
+		}
+		aggregateType, aggregateID := rejection.Aggregate()
+		return OutboxEvent{
+			ID: id.String(), ProjectID: projectID, Topic: domain.TriggerRejectedTopic,
+			AggregateType: aggregateType, AggregateID: aggregateID, Payload: payload,
+		}, nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("debounce rows: %w", err)
+	}
+	if err := insertOutboxEvents(ctx, q.db, dropped); err != nil {
+		return 0, fmt.Errorf("record dropped debounce triggers: %w", err)
+	}
+	return int64(len(dropped)), nil
+}
+
+// SweepExpiredKeys deletes keys and short-lived entries past their own expiry:
+// API idempotency keys, trigger keys, job memory and CLI device codes.
+func (q *Queries) SweepExpiredKeys(ctx context.Context, system SystemScope) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepExpiredKeys")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep expired keys: %w", err)
+	}
+	var deleted int64
+	for _, sweep := range []func(context.Context) (int64, error){
+		func(ctx context.Context) (int64, error) { return q.CleanExpiredIdempotencyKeys(ctx, system) },
+		func(ctx context.Context) (n int64, err error) {
+			err = q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+				n, err = tq.DeleteExpiredIdempotencyEntries(ctx, 0)
+				return err
+			})
+			return n, err
+		},
+		func(ctx context.Context) (n int64, err error) {
+			err = q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+				n, err = tq.DeleteExpiredJobMemory(ctx)
+				return err
+			})
+			return n, err
+		},
+		q.CleanupExpiredDeviceCodes,
+	} {
+		n, err := sweep(ctx)
+		deleted += n
+		if err != nil {
+			return deleted, fmt.Errorf("sweep expired keys: %w", err)
+		}
+	}
+	return deleted, nil
+}
+
+// inEveryProject runs fn in a transaction that sees every project's rows. A
+// pooled connection that never had the project setting shows none of a protected
+// table, and a sweep on it would quietly do nothing. It is for background jobs
+// only: joined to a request's transaction it would widen it.
+func (q *Queries) inEveryProject(ctx context.Context, fn func(ctx context.Context, tq *Queries) error) error {
+	return q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
+		if err := tq.EnterPlatformScope(ctx); err != nil {
+			return err
+		}
+		return fn(ctx, tq)
+	})
+}

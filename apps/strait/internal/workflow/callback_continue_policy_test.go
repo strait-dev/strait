@@ -3,36 +3,34 @@ package workflow
 import (
 	"context"
 	"testing"
-	"time"
-
-	"strait/internal/domain"
-	storepkg "strait/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestHandleFailedStep_Continue_CallsIncrementStepDepsIncludingFailed(t *testing.T) {
 	t.Parallel()
 	var includingFailedCalled bool
 	ms := &mockCallbackStore{
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]storepkg.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			t.Fatal("IncrementStepDeps must not be called for OnFailure Continue")
 			return nil, nil
 		},
-		incrementStepDepsIncludingFailedFn: func(_ context.Context, _, _ string) ([]storepkg.StepDepResult, error) {
+		incrementStepDepsIncludingFailedFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			includingFailedCalled = true
 			return nil, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{
 				{StepRef: "a", OnFailure: domain.Continue},
 			}, nil
 		},
-		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{
 				{ID: "sr-a", StepRef: "a", Status: domain.StepFailed},
 			}, nil
@@ -45,9 +43,10 @@ func TestHandleFailedStep_Continue_CallsIncrementStepDepsIncludingFailed(t *test
 	cb := newTestCallback(ms)
 	stepRun := &domain.WorkflowStepRun{ID: "sr-a", WorkflowRunID: "wr-1", StepRef: "a", Status: domain.StepFailed}
 	wc := testWfCtx(
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
+		&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		[]domain.WorkflowStep{
 			{StepRef: "a", OnFailure: domain.Continue},
+			{StepRef: "b", DependsOn: []string{"a"}},
 		},
 	)
 	require.NoError(t, cb.handleFailedStep(context.Background(), stepRun, wc))
@@ -57,12 +56,12 @@ func TestHandleFailedStep_Continue_CallsIncrementStepDepsIncludingFailed(t *test
 func TestHandleFailedStep_FailWorkflow_DoesNotCallIncrementStepDepsIncludingFailed(t *testing.T) {
 	t.Parallel()
 	ms := &mockCallbackStore{
-		incrementStepDepsIncludingFailedFn: func(_ context.Context, _, _ string) ([]storepkg.StepDepResult, error) {
+		incrementStepDepsIncludingFailedFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			t.Fatal("IncrementStepDepsIncludingFailed must not be called for OnFailure FailWorkflow")
 			return nil, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{
@@ -72,7 +71,7 @@ func TestHandleFailedStep_FailWorkflow_DoesNotCallIncrementStepDepsIncludingFail
 		updateWorkflowRunStatusFn: func(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
 			return nil
 		},
-		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return nil, nil
 		},
 	}
@@ -80,7 +79,7 @@ func TestHandleFailedStep_FailWorkflow_DoesNotCallIncrementStepDepsIncludingFail
 	cb := newTestCallback(ms)
 	stepRun := &domain.WorkflowStepRun{ID: "sr-a", WorkflowRunID: "wr-1", StepRef: "a", Status: domain.StepFailed, Error: "boom"}
 	wc := testWfCtx(
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
+		&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		[]domain.WorkflowStep{
 			{StepRef: "a", OnFailure: domain.FailWorkflow},
 		},
@@ -92,19 +91,19 @@ func TestDependentStepReachableAfterContinuePolicy(t *testing.T) {
 	t.Parallel()
 	var capturedRunID, capturedStepRef string
 	ms := &mockCallbackStore{
-		incrementStepDepsIncludingFailedFn: func(_ context.Context, runID, stepRef string) ([]storepkg.StepDepResult, error) {
+		incrementStepDepsIncludingFailedFn: func(_ context.Context, runID, stepRef string) ([]depResult, error) {
 			capturedRunID = runID
 			capturedStepRef = stepRef
-			return []storepkg.StepDepResult{
+			return []depResult{
 				{StepRunID: "sr-b", StepRef: "b", DepsCompleted: 1, DepsRequired: 1},
 			}, nil
 		},
-		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]storepkg.StepDepResult, error) {
+		incrementStepDepsFn: func(_ context.Context, _, _ string) ([]depResult, error) {
 			t.Fatal("IncrementStepDeps must not be called for OnFailure Continue")
 			return nil, nil
 		},
 		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+			return &domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
 		},
 		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
 			return []domain.WorkflowStep{
@@ -112,7 +111,7 @@ func TestDependentStepReachableAfterContinuePolicy(t *testing.T) {
 				{StepRef: "b", DependsOn: []string{"a"}},
 			}, nil
 		},
-		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
+		listStepRunsByWorkflowRun: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
 			return []domain.WorkflowStepRun{
 				{ID: "sr-a", StepRef: "a", Status: domain.StepFailed},
 				{ID: "sr-b", StepRef: "b", Status: domain.StepWaiting, DepsCompleted: 0, DepsRequired: 1},
@@ -126,7 +125,7 @@ func TestDependentStepReachableAfterContinuePolicy(t *testing.T) {
 	cb := newTestCallback(ms)
 	stepRun := &domain.WorkflowStepRun{ID: "sr-a", WorkflowRunID: "wr-1", StepRef: "a", Status: domain.StepFailed}
 	wc := testWfCtx(
-		&domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
+		&domain.WorkflowRun{ProjectID: "proj-1", ID: "wr-1", WorkflowID: "wf-1", Status: domain.WfStatusRunning},
 		[]domain.WorkflowStep{
 			{StepRef: "a", OnFailure: domain.Continue},
 			{StepRef: "b", DependsOn: []string{"a"}},

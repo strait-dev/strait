@@ -3,13 +3,13 @@ package api
 import (
 	"context"
 	"errors"
-	"strings"
-	"time"
+	"fmt"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
-
-	"github.com/danielgtaylor/huma/v2"
+	"strait/internal/store"
 )
 
 type ListWebhookDeliveriesInput struct {
@@ -23,7 +23,10 @@ type ListWebhookDeliveriesOutput struct {
 }
 
 func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWebhookDeliveriesInput) (*ListWebhookDeliveriesOutput, error) {
-	projectID := projectIDFromContext(ctx)
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
 	status := input.Status
 	if status != "" {
 		switch status {
@@ -38,51 +41,64 @@ func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWeb
 	}
 	var deliveries []domain.WebhookDelivery
 	if environmentIDFromContext(ctx) != "" {
-		deliveries, err = s.listWebhookDeliveriesForEnvironment(ctx, projectID, status, limit+1, cursor)
+		deliveries, err = s.listWebhookDeliveriesForEnvironment(ctx, scope, status, limit+1, cursor)
 	} else {
-		deliveries, err = s.store.ListWebhookDeliveries(ctx, projectID, status, limit+1, cursor)
+		deliveries, err = s.webhookDeliveryStore().ListWebhookDeliveriesScoped(ctx, scope, status, limit+1, cursor)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list webhook deliveries")
+		return nil, internalError("failed to list webhook deliveries", err)
 	}
 	deliveries = sanitizeWebhookDeliveryResponses(deliveries)
 	return &ListWebhookDeliveriesOutput{Body: paginatedResult(deliveries, limit, func(d domain.WebhookDelivery) string {
-		return d.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(d.CreatedAt, d.ID)
 	})}, nil
 }
 
-func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, projectID, status string, limit int, cursor *time.Time) ([]domain.WebhookDelivery, error) {
+// minDeliveryFetch keeps a small page from fetching one row at a time.
+const minDeliveryFetch = 25
+
+func (s *Server) listWebhookDeliveriesForEnvironment(ctx context.Context, scope store.TenantScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 
 	deliveries := make([]domain.WebhookDelivery, 0, limit)
-	fetchLimit := max(limit, 25)
+	fetchLimit := max(limit, minDeliveryFetch)
 	nextCursor := cursor
 	for len(deliveries) < limit {
-		batch, err := s.store.ListWebhookDeliveries(ctx, projectID, status, fetchLimit, nextCursor)
+		batch, err := s.webhookDeliveryStore().ListWebhookDeliveriesScoped(ctx, scope, status, fetchLimit, nextCursor)
 		if err != nil {
 			return nil, err
 		}
 		if len(batch) == 0 {
 			break
 		}
-		for i := range batch {
-			delivery := batch[i]
-			if accessErr := s.verifyDeliveryProjectAccess(ctx, &delivery); accessErr != nil {
-				if errors.Is(accessErr, errProjectMismatch) || errors.Is(accessErr, errEnvironmentMismatch) {
-					continue
-				}
-				return nil, accessErr
-			}
-			deliveries = append(deliveries, delivery)
-			if len(deliveries) >= limit {
-				break
-			}
+		deliveries, err = s.appendReadableDeliveries(ctx, deliveries, batch, limit)
+		if err != nil {
+			return nil, err
 		}
-		last := batch[len(batch)-1].CreatedAt
-		nextCursor = &last
+		last := batch[len(batch)-1]
+		nextCursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
 		if len(batch) < fetchLimit {
+			break
+		}
+	}
+	return deliveries, nil
+}
+
+// appendReadableDeliveries adds the deliveries of batch the caller may read, up
+// to limit in all.
+func (s *Server) appendReadableDeliveries(ctx context.Context, deliveries, batch []domain.WebhookDelivery, limit int) ([]domain.WebhookDelivery, error) {
+	for i := range batch {
+		delivery := batch[i]
+		if accessErr := s.verifyDeliveryProjectAccess(ctx, &delivery); accessErr != nil {
+			if errors.Is(accessErr, errProjectMismatch) || errors.Is(accessErr, errEnvironmentMismatch) {
+				continue
+			}
+			return nil, accessErr
+		}
+		deliveries = append(deliveries, delivery)
+		if len(deliveries) >= limit {
 			break
 		}
 	}
@@ -102,18 +118,19 @@ func (s *Server) handleGetWebhookDelivery(ctx context.Context, input *GetWebhook
 	if deliveryID == "" {
 		return nil, huma.Error400BadRequest("delivery ID is required")
 	}
-	delivery, err := s.store.GetWebhookDelivery(ctx, projectIDFromContext(ctx), deliveryID)
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			return nil, huma.Error404NotFound("delivery not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get delivery")
+		return nil, err
+	}
+	delivery, err := s.webhookDeliveryStore().GetWebhookDeliveryScoped(ctx, scope, deliveryID)
+	if err != nil {
+		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "delivery not found", "failed to get delivery")
 	}
 	if delivery == nil {
 		return nil, huma.Error404NotFound("delivery not found")
 	}
 	if err := s.verifyDeliveryProjectAccess(ctx, delivery); err != nil {
-		return nil, huma.Error404NotFound("delivery not found")
+		return nil, deliveryAccessError(err)
 	}
 	return &GetWebhookDeliveryOutput{Body: sanitizeWebhookDeliveryResponsePtr(delivery)}, nil
 }
@@ -135,36 +152,33 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 	if deliveryID == "" {
 		return nil, huma.Error400BadRequest("delivery ID is required")
 	}
-	d, err := s.store.GetWebhookDelivery(ctx, projectIDFromContext(ctx), deliveryID)
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			return nil, huma.Error404NotFound("delivery not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get delivery")
+		return nil, err
+	}
+	d, err := s.webhookDeliveryStore().GetWebhookDeliveryScoped(ctx, scope, deliveryID)
+	if err != nil {
+		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "delivery not found", "failed to get delivery")
 	}
 	if d == nil {
 		return nil, huma.Error404NotFound("delivery not found")
 	}
 	if err := s.verifyDeliveryProjectAccess(ctx, d); err != nil {
-		return nil, huma.Error404NotFound("delivery not found")
+		return nil, deliveryAccessError(err)
 	}
 	if !isRetriableWebhookDeliveryStatus(d.Status) {
 		return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")
 	}
-	retried, err := s.store.RetryWebhookDelivery(ctx, deliveryID)
+	retried, err := s.webhookDeliveryStore().RetryWebhookDeliveryScoped(ctx, scope, deliveryID)
 	if err != nil {
-		errMsg := err.Error()
-		if strings.Contains(errMsg, "not found") {
-			return nil, huma.Error404NotFound("delivery not found")
-		}
-		if strings.Contains(errMsg, "not retriable") {
+		if errors.Is(err, store.ErrWebhookDeliveryNotRetriable) {
 			return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")
 		}
-		return nil, huma.Error500InternalServerError("failed to retry delivery")
+		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "delivery not found", "failed to retry delivery")
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookDeliveryRetried, "webhook_delivery", deliveryID, map[string]any{
-		"subscription_id": d.SubscriptionID,
-		"previous_status": d.Status,
+		fieldSubscriptionID: d.SubscriptionID,
+		fieldPreviousStatus: d.Status,
 	})
 	return &RetryWebhookDeliveryOutput{Body: sanitizeWebhookDeliveryResponsePtr(retried)}, nil
 }
@@ -201,8 +215,11 @@ func isRetriableWebhookDeliveryStatus(status string) bool {
 // verifyDeliveryProjectAccess checks that the webhook delivery belongs to the
 // caller's project by looking up the associated job. Returns nil if there is no
 // project in context (internal caller) or the delivery has no job (e.g. event
-// trigger delivery). Returns errProjectMismatch when the job belongs to a
-// different project.
+// trigger delivery), which a bound key is refused. Returns errProjectMismatch
+// when the job belongs to a different project.
+//
+// The environment is the delivery's own, which the scoped read has applied: a
+// delivery about a run keeps the run's environment when the job moves.
 func (s *Server) verifyDeliveryProjectAccess(ctx context.Context, d *domain.WebhookDelivery) error {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
@@ -217,15 +234,24 @@ func (s *Server) verifyDeliveryProjectAccess(ctx context.Context, d *domain.Webh
 		}
 		return nil // no job association to verify
 	}
-	job, err := s.store.GetJob(ctx, d.JobID)
-	if err != nil {
+	job, err := s.projectJob(ctx, d.JobID)
+	if errors.Is(err, store.ErrJobNotFound) {
 		return errProjectMismatch
+	}
+	if err != nil {
+		return fmt.Errorf("get delivery job: %w", err)
 	}
 	if job == nil {
 		return errProjectMismatch
 	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return err
+	return requireProjectMatch(ctx, job.ProjectID)
+}
+
+// deliveryAccessError answers a refusal of verifyDeliveryProjectAccess. A
+// delivery of another tenant looks like one that does not exist.
+func deliveryAccessError(err error) error {
+	if errors.Is(err, errProjectMismatch) || errors.Is(err, errEnvironmentMismatch) {
+		return huma.Error404NotFound("delivery not found")
 	}
-	return requireEnvironmentMatch(ctx, job.EnvironmentID)
+	return internalError("failed to check delivery access", err)
 }

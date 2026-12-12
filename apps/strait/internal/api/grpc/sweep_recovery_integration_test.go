@@ -8,39 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
-type sweepRecoveryFinalizer struct {
-	q      *store.Queries
-	called int
-}
-
-func (f *sweepRecoveryFinalizer) FinalizeWorkerRunResult(ctx context.Context, runID, status, errorMessage string, output json.RawMessage) (domain.WorkerTaskStatus, error) {
-	f.called++
-	fields := map[string]any{"finished_at": time.Now()}
-	if status == "success" {
-		if len(output) > 0 {
-			fields["result"] = output
-		}
-		if err := f.q.UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusCompleted, fields); err != nil {
-			return "", err
-		}
-		return domain.WorkerTaskStatusCompleted, nil
-	}
-	if errorMessage != "" {
-		fields["error"] = errorMessage
-	}
-	if err := f.q.UpdateRunStatus(ctx, runID, domain.StatusExecuting, domain.StatusFailed, fields); err != nil {
-		return "", err
-	}
-	return domain.WorkerTaskStatusFailed, nil
-}
-
-func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult(t *testing.T) {
+func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult_WRK075(t *testing.T) {
 	ctx := context.Background()
 	env := cleanIntegrationEnv(t, ctx)
 
@@ -69,11 +43,11 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult(t *te
 			"age result handoff: %v", err)
 	}
 
-	finalizer := &sweepRecoveryFinalizer{q: q}
+	finalizer := &storeRunFinalizer{q: q}
 	recoverDurableResultHandoffs(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, time.Now().Add(-5*time.Minute))
 	require.EqualValues(t, 1,
 		finalizer.
-			called)
+			called.Load())
 
 	run, err := q.GetRun(ctx, runID)
 	require.NoError(t,
@@ -81,7 +55,7 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult(t *te
 		err)
 	require.Equal(t,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		run.Status)
 
@@ -102,7 +76,6 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult(t *te
 
 		task.
 			Status)
-
 }
 
 func TestIntegration_RecoverDurableResultHandoffs_RetryableAfterFinalizerFailure(t *testing.T) {
@@ -140,11 +113,91 @@ func TestIntegration_RecoverDurableResultHandoffs_RetryableAfterFinalizerFailure
 
 		task.Status,
 	)
-
 }
 
 type failingFinalizer struct{}
 
 func (failingFinalizer) FinalizeWorkerRunResult(context.Context, string, string, string, json.RawMessage) (domain.WorkerTaskStatus, error) {
 	return "", context.DeadlineExceeded
+}
+
+// lateStaleTask is a sweep's queries with a task that turns stale as the recovery
+// starts, after anything the sweep could have read beforehand.
+type lateStaleTask struct {
+	*store.Queries
+	arrive func(context.Context)
+}
+
+func (q lateStaleTask) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, active []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
+	q.arrive(ctx)
+	return q.Queries.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, active)
+}
+
+func TestIntegration_SweepEnqueuesWhatItRequeues(t *testing.T) {
+	t.Run("WRK-188 a task that turns stale during the sweep is requeued and enqueued by it", func(t *testing.T) {
+		ctx := context.Background()
+		env := cleanIntegrationEnv(t, ctx)
+		q := store.New(env.DB.Pool)
+		var runID string
+		queries := lateStaleTask{Queries: q, arrive: func(context.Context) {
+			var workerID string
+			_, workerID, runID, _ = seedRunWithTask(t, ctx, q, env)
+			_, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, workerID)
+			require.NoError(t, err)
+		}}
+		ready := &recordingReadyRunQueue{}
+
+		sweepOnce(ctx, NewConnectionRegistry(), queries, time.Minute, nil, ready)
+
+		run, err := q.GetRun(ctx, runID)
+		require.NoError(t, err)
+		require.Equal(t, domain.RunStateQueued, run.Status)
+		require.Equal(t, []string{runID}, ready.runIDs)
+	})
+}
+
+// The worker of every case is connected and healthy: only the process that waited for the result
+// can be lost, and its heartbeat of the attempt is the evidence.
+func TestIntegration_SweepRecoversTasksOfADeadDispatcher(t *testing.T) {
+	const lease = "20 seconds"
+	for _, tc := range []struct {
+		name      string
+		silent    string
+		recovered bool
+	}{
+		{"WRK-215 an attempt silent for a lease and a half is requeued", "31 seconds", true},
+		{"WRK-216 an attempt silent for just over a lease still waits for the worker's report", "24 seconds", false},
+		{"WRK-216 an attempt its dispatcher heartbeats is left alone", "1 second", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			env := cleanIntegrationEnv(t, ctx)
+			q := store.New(env.DB.Pool)
+			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+			require.NoError(t, q.RenewWorkerStreamLease(ctx, workerID, projectID, time.Now().Add(time.Minute)))
+			tag, err := env.DB.Pool.Exec(ctx, `UPDATE run_attempts
+				SET lease_duration = $2::text::interval, heartbeat_at = now() - $3::text::interval
+				WHERE run_id = $1 AND attempt_number = 1 AND outcome IS NULL`, runID, lease, tc.silent)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, tag.RowsAffected(), "the run has one open attempt")
+			ready := &recordingReadyRunQueue{}
+
+			sweepOnce(ctx, NewConnectionRegistry(), q, time.Minute, nil, ready)
+
+			run, err := q.GetRun(ctx, runID)
+			require.NoError(t, err)
+			task, err := q.GetWorkerTask(ctx, taskID)
+			require.NoError(t, err)
+			if !tc.recovered {
+				require.Equal(t, domain.RunStateRunning, run.Status)
+				require.Equal(t, domain.WorkerTaskStatusAssigned, task.Status)
+				require.Empty(t, ready.runIDs)
+				return
+			}
+			require.Equal(t, domain.RunStateQueued, run.Status)
+			require.Equal(t, 2, run.Attempt)
+			require.Equal(t, domain.WorkerTaskStatusFailed, task.Status, "a late result of the lost attempt is refused")
+			require.Equal(t, []string{runID}, ready.runIDs)
+		})
+	}
 }

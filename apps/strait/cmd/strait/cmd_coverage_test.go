@@ -7,13 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
-	"strait/internal/config"
-	"strait/internal/domain"
-
 	"github.com/spf13/cobra"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/insights"
+	"strait/internal/usage"
 )
 
 // root.go
@@ -82,145 +80,6 @@ func TestNewServeCommand(t *testing.T) {
 	require.NotNil(t, f)
 	require.Empty(
 		t, f.DefValue)
-}
-
-func TestValidateBillingRedisDependency_FailsClosedWhenEnforcementEnabled(t *testing.T) {
-	t.Parallel()
-
-	err := validateBillingRedisDependency(&config.Config{BillingEnforcementEnabled: true}, nil)
-	require.Error(
-		t, err,
-	)
-	require.Contains(t,
-		err.
-			Error(), "billing enforcement requires Redis")
-}
-
-func TestValidateBillingEnforcerDependency(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		cfg      *config.Config
-		enforcer *billing.Enforcer
-		want     string
-	}{
-		{
-			name: "nil config allowed",
-		},
-		{
-			name: "billing enforcement disabled allows nil enforcer",
-			cfg:  &config.Config{},
-		},
-		{
-			name:     "billing enforcement enabled with enforcer allowed",
-			cfg:      &config.Config{BillingEnforcementEnabled: true},
-			enforcer: &billing.Enforcer{},
-		},
-		{
-			name: "billing enforcement enabled fails without enforcer",
-			cfg:  &config.Config{BillingEnforcementEnabled: true},
-			want: "billing enforcement requires billing enforcer",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			err := validateBillingEnforcerDependency(tt.cfg, tt.enforcer)
-			if tt.want == "" {
-				require.NoError(t, err)
-
-				return
-			}
-			require.Error(
-				t, err,
-			)
-			assert.Contains(t, err.
-				Error(), tt.want,
-			)
-		})
-	}
-}
-
-func TestValidateCloudBillingConfig(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		edition domain.Edition
-		cfg     *config.Config
-		want    string
-	}{
-		{
-			name:    "community production without billing allowed",
-			edition: domain.EditionCommunity,
-			cfg:     &config.Config{SentryEnvironment: "production"},
-		},
-		{
-			name:    "cloud development without billing allowed",
-			edition: domain.EditionCloud,
-			cfg:     &config.Config{SentryEnvironment: "development"},
-		},
-		{
-			name:    "cloud test without billing allowed",
-			edition: domain.EditionCloud,
-			cfg:     &config.Config{SentryEnvironment: "test"},
-		},
-		{
-			name:    "cloud production requires billing enforcement flag",
-			edition: domain.EditionCloud,
-			cfg:     &config.Config{SentryEnvironment: "production"},
-			want:    "BILLING_ENFORCEMENT_ENABLED",
-		},
-		{
-			name:    "cloud production requires stripe webhook secret",
-			edition: domain.EditionCloud,
-			cfg: &config.Config{
-				SentryEnvironment:         "production",
-				BillingEnforcementEnabled: true,
-			},
-			want: "STRIPE_WEBHOOK_SECRET",
-		},
-		{
-			name:    "cloud production with billing enforcement configured",
-			edition: domain.EditionCloud,
-			cfg: &config.Config{
-				SentryEnvironment:         "production",
-				BillingEnforcementEnabled: true,
-				StripeWebhookSecret:       "whsec_test",
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			err := validateCloudBillingConfig(tt.edition, tt.cfg)
-			if tt.want == "" {
-				require.NoError(t, err)
-
-				return
-			}
-			require.Error(
-				t, err,
-			)
-			assert.Contains(t, err.
-				Error(), tt.want,
-			)
-		})
-	}
-}
-
-type auditDMLStartupChecker struct {
-	called bool
-}
-
-func (c *auditDMLStartupChecker) AuditEventsDMLRestricted(context.Context) (bool, error) {
-	c.called = true
-	return true, nil
 }
 
 func TestLogAuditDMLGuardStartup_UsesDMLRestrictedInterface(t *testing.T) {
@@ -335,10 +194,10 @@ func TestParsePositiveInt(t *testing.T) {
 	}
 }
 
-func TestValidateMigrationDatabaseURLRejectsDisableSSLInProduction(t *testing.T) {
+func TestValidateMigrationDatabaseURLRejectsDisableSSLInProduction_DB067(t *testing.T) {
 	t.Parallel()
 
-	err := validateMigrationDatabaseURL("postgres://localhost/strait?sslmode=disable", "production")
+	err := validateMigrationDatabaseURL("postgres://localhost/strait?sslmode=disable", "production", false)
 	require.Error(
 		t, err,
 	)
@@ -352,11 +211,11 @@ func TestValidateMigrationDatabaseURLAllowsDisableSSLInDevelopment(t *testing.T)
 	require.NoError(t, validateMigrationDatabaseURL(
 		"postgres://localhost/strait?sslmode=disable",
 
-		"development"))
+		"development", false))
 	require.Error(t, validateMigrationDatabaseURL(
 		"postgres://localhost/strait?sslmode=disable",
 
-		""))
+		"", false))
 }
 
 // TestValidateMigrationDatabaseURLSharesConfigRules guards that the migration
@@ -365,11 +224,19 @@ func TestValidateMigrationDatabaseURLAllowsDisableSSLInDevelopment(t *testing.T)
 func TestValidateMigrationDatabaseURLSharesConfigRules(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait?sslmode=disable", "dev"))
+		"postgres://localhost/strait?sslmode=disable", "dev", false))
 	require.Error(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait", "production"))
+		"postgres://localhost/strait", "production", false))
 	require.NoError(t, validateMigrationDatabaseURL(
-		"postgres://localhost/strait?sslmode=require", "production"))
+		"postgres://localhost/strait?sslmode=require", "production", false))
+}
+
+func TestValidateMigrationDatabaseURLHonoursTheLocalOptOut(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, validateMigrationDatabaseURL(
+		"postgres://strait@postgres:5432/strait?sslmode=disable", "production", true))
+	require.Error(t, validateMigrationDatabaseURL(
+		"postgres://strait@db.example.com:5432/strait?sslmode=disable", "production", true))
 }
 
 // migrate.go: sanitizeMigrationName
@@ -584,45 +451,37 @@ func TestRetrySleep_NegativeAttempt(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// services.go: nilSafeBillingEnforcer
-
-func TestNilSafeBillingEnforcer_NilInput(t *testing.T) {
-	t.Parallel()
-
-	got := nilSafeBillingEnforcer(nil)
-	require.Nil(t, got)
+type auditDMLStartupChecker struct {
+	called bool
 }
 
-func TestNilSafeBillingEnforcer_NonNilInput(t *testing.T) {
-	t.Parallel()
-
-	// billing.NewEnforcer requires dependencies we cannot create here,
-	// but we can verify the typed nil vs interface nil distinction.
-	// A typed nil *billing.Enforcer assigned to the interface would be non-nil.
-	var typed *billing.Enforcer
-	got := nilSafeBillingEnforcer(typed)
-	require.Nil(t, got)
+func (c *auditDMLStartupChecker) AuditEventsDMLRestricted(context.Context) (bool, error) {
+	c.called = true
+	return true, nil
 }
 
-func TestBuildUsageService_NilDependencies(t *testing.T) {
+// services.go: typed-nil guards for the optional usage seams
+
+func TestNilSafeCostService_NilInput(t *testing.T) {
 	t.Parallel()
 
-	require.Nil(t, buildUsageService(nil, nil))
-	require.Nil(t, buildUsageService(&billing.PgStore{}, nil))
+	var typed *usage.CostService
+	require.Nil(t, nilSafeCostService(typed))
 }
 
-func TestBuildUsageEnforcer_NilStore(t *testing.T) {
+func TestNilSafeAnomalyService_NilInput(t *testing.T) {
 	t.Parallel()
 
-	require.Nil(t, buildUsageEnforcer(nil, nil, nil, nil, nil))
+	var typed *insights.Service
+	require.Nil(t, nilSafeAnomalyService(typed))
 }
 
-func TestBuildUsageEnforcer_ReusesBillingEnforcer(t *testing.T) {
+func TestBudgetAdmission_NilJobAdmits(t *testing.T) {
 	t.Parallel()
 
-	existing := &billing.Enforcer{}
-
-	require.Same(t, existing, buildUsageEnforcer(nil, existing, nil, nil, nil))
+	release, err := budgetAdmission{}.AdmitRun(context.Background(), nil, nil)
+	require.NoError(t, err)
+	require.Nil(t, release)
 }
 
 // services.go: logWorkerShutdownStart / logWorkerShutdownComplete

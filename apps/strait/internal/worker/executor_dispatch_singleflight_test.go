@@ -45,7 +45,7 @@ func TestResolveJobForRun_SingleflightDedupes(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	run := &domain.JobRun{ID: "run-x", JobID: "job-x", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-x", JobID: "job-x", JobVersion: 1}
 
 	var wg conc.WaitGroup
 	var ready sync.WaitGroup
@@ -114,6 +114,7 @@ func TestResolveJobForRun_DifferentJobIDs_NotDeduped(t *testing.T) {
 	for i := range jobs {
 		wg.Go(func() {
 			run := &domain.JobRun{
+				ProjectID:  testProjectID,
 				ID:         "run-" + string(rune('a'+i)),
 				JobID:      "job-" + string(rune('a'+i)),
 				JobVersion: 1,
@@ -152,7 +153,7 @@ func TestResolveJobForRun_PropagatesError(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	run := &domain.JobRun{ID: "run-err", JobID: "job-err", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-err", JobID: "job-err", JobVersion: 1}
 
 	const goroutines = 10
 	var wg conc.WaitGroup

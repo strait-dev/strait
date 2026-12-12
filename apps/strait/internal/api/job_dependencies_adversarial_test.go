@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestDependencyCondition_Valid verifies that the three allowed condition
@@ -247,7 +247,7 @@ func FuzzDependencyIDs(f *testing.F) {
 		}
 
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
-		bodyJSON, _ := json.Marshal(map[string]string{
+		bodyJSON := mustJSONBytes(t, map[string]string{
 			"depends_on_job_id": depJobID,
 			"condition":         "completed",
 		})

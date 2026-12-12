@@ -2,7 +2,9 @@
 
 Every package directly under `apps/strait/internal/` gets a `README.md` that says what the code
 cannot: why the module is shaped the way it is, what it hides, and what breaks if you change it.
-Words come from the [glossary](../glossary.md), including the code words module, interface,
+A package nested under one gets a shorter README, titled with its directory name, that gives its
+purpose, interface, invariants and tests.
+Words come from the [glossary](../../../../GLOSSARY.md), including the code words module, interface,
 implementation, seam, adapter, and depth.
 
 ## Template
@@ -53,22 +55,20 @@ What else must change with an interface change: callers, this README, OpenAPI, t
   pull requests.
 - Aim under 200 lines. A flow that crosses modules goes in `apps/strait/docs/architecture/`,
   and the README points to it.
-- A word the glossary lacks goes into `apps/strait/docs/glossary.md` in the same pull request.
+- A word the glossary lacks goes into `GLOSSARY.md` at the repository root in the same pull
+  request.
+- A backticked Go name must exist in this module. Name something from another repository or tool
+  without backticks.
 
 ## The check
 
-`internal/docscheck` fails `go test ./...` when a package has no `README.md`, its first line
-is not `# <package name>`, or a template heading is missing or out of order. Packages written
-before this check sit on an allowlist in `internal/docscheck/readme_test.go`.
+`internal/docscheck` fails the tests when a package has no README, a module README leaves the
+template, or a README names a Go symbol or a relative link that does not exist. Its
+[README](../../internal/docscheck/README.md) says what it reads. Run it with the docs lint:
 
-1. Write the README for the package you are changing.
-2. Remove the package from the allowlist in the same pull request. The check fails while a
-   package with a passing README stays listed.
-3. Run the check and the docs lint:
-
-   ```bash
-   cd apps/strait && go test ./internal/docscheck/...
-   cd apps/docs && bun run lint
-   ```
+```bash
+cd apps/strait && go test -count=1 ./internal/docscheck/...
+cd apps/docs && bun run lint
+```
 
 Done when both commands pass.

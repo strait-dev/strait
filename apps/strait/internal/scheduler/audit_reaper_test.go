@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package scheduler
 
 import (
@@ -7,13 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-	"strait/internal/telemetry"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	metricnoop "go.opentelemetry.io/otel/metric/noop"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // fakeAuditReclaimerStore is a minimal ReaperStore implementation that
@@ -92,10 +91,15 @@ func (f *fakeAuditReclaimerStore) DeleteAuditDeadletterOlderThanWithAudit(ctx co
 	return nil, nil
 }
 
-func (f *fakeAuditReclaimerStore) CreateAuditEvent(ctx context.Context, ev *domain.AuditEvent) error {
-	f.createCalls.Add(1)
-	if f.createFn != nil {
-		return f.createFn(ctx, ev)
+func (f *fakeAuditReclaimerStore) AppendAuditEvents(ctx context.Context, events ...*domain.AuditEvent) error {
+	for _, ev := range events {
+		f.createCalls.Add(1)
+		if f.createFn == nil {
+			continue
+		}
+		if err := f.createFn(ctx, ev); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -108,21 +112,9 @@ func (f *fakeAuditReclaimerStore) DeleteAuditEventDeadletter(ctx context.Context
 	return nil
 }
 
-func (f *fakeAuditReclaimerStore) DeleteAuditEventsBefore(_ context.Context, _ string, _ time.Time) (int64, error) {
-	return 0, nil
-}
-
-func (f *fakeAuditReclaimerStore) DeleteAuditEventsBeforeExcluding(_ context.Context, _ time.Time, _ []string) (int64, error) {
-	return 0, nil
-}
-
-func (f *fakeAuditReclaimerStore) ListAuditRetentionOverrides(_ context.Context) ([]store.AuditRetentionOverride, error) {
-	return nil, nil
-}
-
-func newFakeDLQEvents(n int) ([]domain.AuditEvent, []string) {
-	events := make([]domain.AuditEvent, n)
-	ids := make([]string, n)
+func newFakeDLQEvents(n int) (events []domain.AuditEvent, ids []string) {
+	events = make([]domain.AuditEvent, n)
+	ids = make([]string, n)
 	for i := range n {
 		id := "dlq-" + time.Now().Format("20060102150405") + "-" + itoa(i)
 		events[i] = domain.AuditEvent{
@@ -151,13 +143,15 @@ func itoa(i int) string {
 }
 
 // emptyAttempts builds a fresh attempt-info slice for n rows with no prior
-// attempts and no idempotency marker — the common reclaim-from-cold path.
+// attempts and no idempotency marker: the common reclaim-from-cold path.
 func emptyAttempts(n int) []store.AuditDeadletterAttemptInfo {
 	out := make([]store.AuditDeadletterAttemptInfo, n)
 	return out
 }
 
 func TestReclaimAuditDeadletter_UsesConfiguredBatchSize(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	fake.listFn = func(_ context.Context, _ int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
@@ -174,6 +168,8 @@ func TestReclaimAuditDeadletter_UsesConfiguredBatchSize(t *testing.T) {
 }
 
 func TestReclaimAuditDeadletter_DefaultBatchWhenUnset(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil)
@@ -185,6 +181,8 @@ func TestReclaimAuditDeadletter_DefaultBatchWhenUnset(t *testing.T) {
 }
 
 func TestReclaimAuditDeadletter_DeletesFromDLQAfterChainInsert(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	events, _ := newFakeDLQEvents(3)
 	fake := &fakeAuditReclaimerStore{}
@@ -212,6 +210,8 @@ func TestReclaimAuditDeadletter_DeletesFromDLQAfterChainInsert(t *testing.T) {
 }
 
 func TestReclaimAuditDeadletter_ChainInsertFailure_SkipsDelete(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	events, _ := newFakeDLQEvents(2)
 	fake := &fakeAuditReclaimerStore{}
@@ -245,6 +245,8 @@ func TestReclaimAuditDeadletter_ChainInsertFailure_SkipsDelete(t *testing.T) {
 }
 
 func TestReclaimAuditDeadletter_ListError_RecordsOperation(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	fake.listFn = func(_ context.Context, _ int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
@@ -259,6 +261,8 @@ func TestReclaimAuditDeadletter_ListError_RecordsOperation(t *testing.T) {
 // attempt_count has reached the configured cap are skipped this tick (no
 // chain insert) and counted as abandoned.
 func TestReclaimAuditDeadletter_RespectsMaxAttempts(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	events, ids := newFakeDLQEvents(3)
 	// Row 0 is fresh, rows 1 and 2 have hit the cap.
@@ -288,10 +292,12 @@ func TestReclaimAuditDeadletter_RespectsMaxAttempts(t *testing.T) {
 
 // TestReclaimAuditDeadletter_IdempotentWhenAlreadyReclaimed asserts that
 // when a DLQ row already carries reclaimed_event_id, the chain insert is
-// skipped and only the DLQ delete runs. This is the at-least-once path —
+// skipped and only the DLQ delete runs. This is the at-least-once path:
 // a previous successful insert + failed delete must not produce a second
 // chain row on retry.
 func TestReclaimAuditDeadletter_IdempotentWhenAlreadyReclaimed(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	events, ids := newFakeDLQEvents(2)
 	prevEventID := "previously-inserted-id"
@@ -317,6 +323,8 @@ func TestReclaimAuditDeadletter_IdempotentWhenAlreadyReclaimed(t *testing.T) {
 }
 
 func TestReclaimAuditDeadletter_PreviouslyReclaimedDeleteFailure(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	events, ids := newFakeDLQEvents(1)
 	prevEventID := "previously-inserted-id"
@@ -343,6 +351,8 @@ func TestReclaimAuditDeadletter_PreviouslyReclaimedDeleteFailure(t *testing.T) {
 // delegates to the atomic store path that writes audit.deadletter_aged markers
 // in the same transaction as the delete.
 func TestReapDeadletter_DropsAgedRows_CallsDelete(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	fake.deleteAgedWithAuditFn = func(_ context.Context, _ time.Time, maxAgeDays int) (map[string]int64, error) {
@@ -365,156 +375,25 @@ func TestReapDeadletter_DropsAgedRows_CallsDelete(t *testing.T) {
 
 // TestReapDeadletter_DisabledByZero asserts the sweep is opt-in.
 func TestReapDeadletter_DisabledByZero(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	fake := &fakeAuditReclaimerStore{}
 	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil)
-	// Default is zero — sweep disabled.
+	// Default is zero: sweep disabled.
 	r.reapDeadletter(ctx)
 	require.EqualValues(t, 0,
 		fake.deleteAgedHits.
 			Load())
 }
 
-// fakeAuditRetentionStore captures DeleteAuditEventsBefore calls per project
-// so we can assert the reaper honors per-project overrides from
-// project_quotas.audit_retention_days.
-type fakeAuditRetentionStore struct {
-	mockReaperStore
-
-	overrides []store.AuditRetentionOverride
-
-	perProjectCalls map[string]int
-	excludingCalls  []struct {
-		excluded []string
-	}
-}
-
-func newFakeAuditRetentionStore(overrides []store.AuditRetentionOverride) *fakeAuditRetentionStore {
-	return &fakeAuditRetentionStore{
-		overrides:       overrides,
-		perProjectCalls: map[string]int{},
-	}
-}
-
-func (f *fakeAuditRetentionStore) ListAuditRetentionOverrides(_ context.Context) ([]store.AuditRetentionOverride, error) {
-	return f.overrides, nil
-}
-
-func (f *fakeAuditRetentionStore) DeleteAuditEventsBefore(_ context.Context, projectID string, _ time.Time) (int64, error) {
-	f.perProjectCalls[projectID]++
-	return 0, nil
-}
-
-func (f *fakeAuditRetentionStore) DeleteAuditEventsBeforeExcluding(_ context.Context, _ time.Time, excluded []string) (int64, error) {
-	cp := append([]string(nil), excluded...)
-	f.excludingCalls = append(f.excludingCalls, struct{ excluded []string }{excluded: cp})
-	return 0, nil
-}
-
-func TestReapAuditEvents_CallsPerProjectOverrides(t *testing.T) {
-	ctx := context.Background()
-	fake := newFakeAuditRetentionStore([]store.AuditRetentionOverride{
-		{ProjectID: "proj-a", Days: 30},
-		{ProjectID: "proj-b", Days: 7},
-	})
-
-	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).
-		WithAuditRetention(365)
-	r.reapAuditEvents(ctx)
-	assert.Equal(t, 1,
-		fake.perProjectCalls["proj-a"])
-	assert.Equal(t, 1,
-		fake.perProjectCalls["proj-b"])
-	require.Len(t, fake.
-		excludingCalls,
-		1)
-
-	excluded := fake.excludingCalls[0].excluded
-	require.Len(t, excluded,
-		2)
-}
-
-func TestReapAuditEvents_ZeroDaysSkipsTrim(t *testing.T) {
-	ctx := context.Background()
-	fake := newFakeAuditRetentionStore([]store.AuditRetentionOverride{
-		{ProjectID: "proj-disabled", Days: 0},
-		{ProjectID: "proj-active", Days: 14},
-	})
-
-	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).
-		WithAuditRetention(365)
-	r.reapAuditEvents(ctx)
-	assert.Equal(t, 0,
-		fake.perProjectCalls["proj-disabled"])
-	assert.Equal(t, 1,
-		fake.perProjectCalls["proj-active"])
-	require.Len(t, fake.
-		excludingCalls,
-		1)
-
-	// The disabled project must still be excluded from the default sweep so
-	// it is not silently trimmed by the global default.
-	excluded := fake.excludingCalls[0].excluded
-	var seenDisabled bool
-	for _, p := range excluded {
-		if p == "proj-disabled" {
-			seenDisabled = true
-		}
-	}
-	assert.True(t, seenDisabled)
-}
-
-func TestReapAuditEvents_RejectsOverflowRetentionDays(t *testing.T) {
-	ctx := context.Background()
-	fake := newFakeAuditRetentionStore([]store.AuditRetentionOverride{
-		{ProjectID: "proj-overflow", Days: domain.MaxAuditRetentionDays + 1},
-	})
-
-	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).
-		WithAuditRetention(365)
-	r.reapAuditEvents(ctx)
-	assert.Equal(t, 0,
-		fake.perProjectCalls["proj-overflow"])
-	require.Len(t, fake.
-		excludingCalls,
-		1)
-}
-
-func TestReapAuditEvents_RejectsOverflowDefaultRetentionDays(t *testing.T) {
-	ctx := context.Background()
-	fake := newFakeAuditRetentionStore(nil)
-
-	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).
-		WithAuditRetention(domain.MaxAuditRetentionDays + 1)
-	r.reapAuditEvents(ctx)
-	require.Empty(t, fake.
-		excludingCalls)
-}
-
-func TestRecordAuditRetentionDeleted_GuardsMetricInputs(t *testing.T) {
-	ctx := context.Background()
-	meter := metricnoop.NewMeterProvider().Meter("audit-reaper-test")
-	counter, err := meter.Int64Counter("audit_retention_deleted_test")
-	require.NoError(t, err)
-
-	r := NewReaper(&mockReaperStore{}, time.Second, time.Minute, 0, 0, false, nil)
-	require.NotPanics(t, func() {
-		r.recordAuditRetentionDeleted(ctx, "project-without-metrics", 1)
-	})
-
-	r.metrics = &telemetry.Metrics{AuditRetentionDeleted: counter}
-	require.NotPanics(t, func() {
-		r.recordAuditRetentionDeleted(ctx, "project-zero", 0)
-		r.recordAuditRetentionDeleted(ctx, "project-negative", -1)
-		r.recordAuditRetentionDeleted(ctx, "project-positive", 2)
-	})
-}
-
 // TestReclaimAuditDeadletter_PerEventTimeout asserts that a single wedged
-// CreateAuditEvent that ignores its parent context does not stall the
+// append that ignores its parent context does not stall the
 // remaining rows in the batch. Each per-row insert ctx is derived from
 // auditDLQPerEventReclaimTimeout so a misbehaving store wakes up after
 // ~10s (shortened to 100ms for the test) and the tick converges.
+//
+//nolint:paralleltest // shortens the package-level per-event timeout
 func TestReclaimAuditDeadletter_PerEventTimeout(t *testing.T) {
 	// Shorten the per-event bound for the test.
 	prev := auditDLQPerEventReclaimTimeout
@@ -530,7 +409,7 @@ func TestReclaimAuditDeadletter_PerEventTimeout(t *testing.T) {
 		}
 		return events, ids, emptyAttempts(len(events)), nil
 	}
-	// CreateAuditEvent blocks on its context deadline — the test asserts
+	// The append blocks on its context deadline; the test asserts
 	// the per-event child ctx fires well before any sane tick timeout.
 	fake.createFn = func(ctx context.Context, _ *domain.AuditEvent) error {
 		<-ctx.Done()
@@ -556,4 +435,38 @@ func TestReclaimAuditDeadletter_PerEventTimeout(t *testing.T) {
 	// Generous upper bound catches regressions where the timeout is not
 	// applied per-event (would wedge indefinitely under any parent ctx
 	// longer than the bound).
+}
+
+// TestDUR328_TheDeadletterRetentionDeleteHasADeadline pins that the retention delete locks the rows
+// it drops and waits for the ones another writer holds, so a held row must not stall the reaper
+// pass for as long as the holder lives.
+//
+//nolint:paralleltest // shortens the package-level retention timeout
+func TestDUR328_TheDeadletterRetentionDeleteHasADeadline(t *testing.T) {
+	prev := auditDLQRetentionTimeout
+	auditDLQRetentionTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { auditDLQRetentionTimeout = prev })
+
+	fake := &fakeAuditReclaimerStore{}
+	fake.deleteAgedWithAuditFn = func(ctx context.Context, _ time.Time, _ int) (map[string]int64, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return nil, nil
+		}
+	}
+	r := NewReaper(fake, time.Second, time.Minute, 0, 0, false, nil).WithAuditDLQMaxAgeDays(30)
+
+	done := make(chan struct{})
+	go func() {
+		r.reapDeadletter(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("DUR-328 the retention delete waited on a held row with no deadline of its own")
+	}
+	require.EqualValues(t, 1, fake.deleteAgedHits.Load())
 }

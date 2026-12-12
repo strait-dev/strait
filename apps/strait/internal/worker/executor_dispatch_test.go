@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (
@@ -76,7 +77,7 @@ func TestDispatchHeaderInputsFirstAttemptSkipsCheckpoint(t *testing.T) {
 					environment !=
 						"env-1")
 
-			return []domain.JobSecret{{SecretKey: "API_KEY", EncryptedValue: "secret"}}, nil
+			return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("secret"))}}, nil
 		},
 		getLatestCheckpointFn: func(context.Context, string) (*domain.RunCheckpoint, error) {
 			require.Fail(t,
@@ -86,8 +87,8 @@ func TestDispatchHeaderInputsFirstAttemptSkipsCheckpoint(t *testing.T) {
 		},
 	}
 	exec := &Executor{store: store}
-	job := &domain.Job{ID: "job-1", EnvironmentID: "env-1"}
-	run := &domain.JobRun{ID: "run-1", Attempt: 1}
+	job := &domain.Job{ID: "job-1", ProjectID: "project-1", EnvironmentID: "env-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Attempt: 1}
 
 	inputs, err := exec.dispatchHeaderInputs(context.Background(), job, run)
 	require.NoError(
@@ -109,7 +110,7 @@ func TestDispatchHeaderInputsRetryUsesCache(t *testing.T) {
 	store := &mockExecutorStore{
 		listSecretsFn: func(context.Context, string, string) ([]domain.JobSecret, error) {
 			secretCalls++
-			return []domain.JobSecret{{SecretKey: "API_KEY", EncryptedValue: "secret"}}, nil
+			return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("secret"))}}, nil
 		},
 		getLatestCheckpointFn: func(context.Context, string) (*domain.RunCheckpoint, error) {
 			checkpointCalls++
@@ -117,8 +118,8 @@ func TestDispatchHeaderInputsRetryUsesCache(t *testing.T) {
 		},
 	}
 	exec := &Executor{store: store}
-	job := &domain.Job{ID: "job-1", EnvironmentID: "env-1"}
-	run := &domain.JobRun{ID: "run-1", Attempt: 2}
+	job := &domain.Job{ID: "job-1", ProjectID: "project-1", EnvironmentID: "env-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Attempt: 2}
 	ctx := withDispatchCache(context.Background())
 
 	first, err := exec.dispatchHeaderInputs(ctx, job, run)
@@ -239,7 +240,7 @@ func TestDispatch_NoCheckpointGraceful(t *testing.T) {
 	require.Empty(t,
 		headers.Get("X-Last-Checkpoint"))
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		run.Status)
 }
 
@@ -395,11 +396,14 @@ func TestReadDispatchResponse(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			resp := &http.Response{
-				StatusCode: tt.statusCode,
-				Body:       io.NopCloser(strings.NewReader(tt.body)),
-			}
-			got, err := readDispatchResponse(context.Background(), resp)
+			exec := &Executor{httpClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: tt.statusCode,
+					Header:     http.Header{},
+					Body:       io.NopCloser(strings.NewReader(tt.body)),
+				}, nil
+			})}}
+			got, err := exec.dispatchToEndpoint(context.Background(), "http://endpoint.example/hook", &domain.JobRun{ProjectID: testProjectID, ID: "run-1"}, nil)
 			if tt.wantErr {
 				var endpointErr *domain.EndpointError
 				require.ErrorAs(t,
@@ -481,7 +485,7 @@ func TestHTTPDispatchConcurrencyLimit(t *testing.T) {
 	}
 }
 
-func TestHTTPDispatch_InjectsTraceparentHeader(t *testing.T) {
+func TestHTTPDispatch_InjectsTraceparentHeader_DISP077(t *testing.T) {
 	t.Parallel()
 
 	var mu sync.Mutex
@@ -500,9 +504,10 @@ func TestHTTPDispatch_InjectsTraceparentHeader(t *testing.T) {
 	e := &Executor{httpClient: srv.Client()}
 
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			domain.RunMetadataTraceParent: "00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
 		},
@@ -541,9 +546,10 @@ func TestHTTPDispatch_InjectsTracestateHeader(t *testing.T) {
 	e := &Executor{httpClient: srv.Client()}
 
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			domain.RunMetadataTraceParent: "00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
 			domain.RunMetadataTraceState:  "congo=t61rcWkgMzE",
@@ -586,9 +592,10 @@ func TestHTTPDispatch_InjectsSentryTraceHeaders(t *testing.T) {
 	e := &Executor{httpClient: srv.Client()}
 
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			domain.RunMetadataSentryTrace:   "0123456789abcdef0123456789abcdef-0123456789abcdef-1",
 			domain.RunMetadataSentryBaggage: "sentry-release=test-release,sentry-public_key=public",
@@ -632,10 +639,11 @@ func TestHTTPDispatch_NoTraceMetadata(t *testing.T) {
 	e := &Executor{httpClient: srv.Client()}
 
 	run := &domain.JobRun{
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  1,
-		Metadata: map[string]string{"some_key": "some_value"},
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Metadata:  map[string]string{"some_key": "some_value"},
 	}
 
 	_, err := e.dispatchToEndpoint(t.Context(), srv.URL, run, nil)
@@ -677,9 +685,10 @@ func TestHTTPDispatch_EmptyTraceParent(t *testing.T) {
 	e := &Executor{httpClient: srv.Client()}
 
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			domain.RunMetadataTraceParent: "",
 		},
@@ -715,10 +724,11 @@ func TestHTTPDispatch_NilMetadata(t *testing.T) {
 	e := &Executor{httpClient: srv.Client()}
 
 	run := &domain.JobRun{
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  1,
-		Metadata: nil,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Metadata:  nil,
 	}
 
 	_, err := e.dispatchToEndpoint(t.Context(), srv.URL, run, nil)
@@ -754,9 +764,10 @@ func TestHTTPDispatch_TraceHeadersCoexistWithExtraHeaders(t *testing.T) {
 	e := &Executor{httpClient: srv.Client()}
 
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			domain.RunMetadataTraceParent: "00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
 		},
@@ -803,9 +814,10 @@ func TestHTTPDispatch_NonTraceMetadataNotLeaked(t *testing.T) {
 	e := &Executor{httpClient: srv.Client()}
 
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 		Metadata: map[string]string{
 			"secret":                      "super-secret-value",
 			domain.RunMetadataTraceParent: "00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
@@ -834,7 +846,7 @@ func TestHTTPDispatch_NonTraceMetadataNotLeaked(t *testing.T) {
 			Get("Traceparent"))
 }
 
-func TestHTTPDispatch_RedactsEndpointURLFromClientErrors(t *testing.T) {
+func TestHTTPDispatch_RedactsEndpointURLFromClientErrors_DISP105(t *testing.T) {
 	t.Parallel()
 
 	rawURL := "https://user:pass@hooks.example.com/private/path?token=secret#frag"
@@ -846,7 +858,7 @@ func TestHTTPDispatch_RedactsEndpointURLFromClientErrors(t *testing.T) {
 	}
 	e := &Executor{httpClient: client}
 
-	_, err := e.dispatchToEndpoint(t.Context(), rawURL, &domain.JobRun{ID: "run-1", JobID: "job-1", Attempt: 1}, nil)
+	_, err := e.dispatchToEndpoint(t.Context(), rawURL, &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", Attempt: 1}, nil)
 	require.Error(t,
 		err)
 	require.ErrorIs(t,

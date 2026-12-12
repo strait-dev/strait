@@ -1,25 +1,24 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/billing"
+	"github.com/go-chi/chi/v5"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
-
-	"github.com/go-chi/chi/v5"
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
 )
 
 // 1. handleProjectActivityStream (SSE streaming)
@@ -107,6 +106,8 @@ func TestHandlerActivityStream_RequiresWorkflowAndJobReadScopes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := httptest.NewRecorder()
 			r := authedRequest(http.MethodGet, "/v1/projects/proj-1/activity/stream/", "")
 			rctx := chi.NewRouteContext()
@@ -225,7 +226,7 @@ func TestHandlerRollbackDeploymentVersion_HappyPath(t *testing.T) {
 	require.Equal(t, "dep-1", resp["id"])
 }
 
-func TestHandlerRollbackDeploymentVersion_MissingProjectID(t *testing.T) {
+func TestHandlerRollbackDeploymentVersion_MissingProjectID_BUN071(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
@@ -249,7 +250,7 @@ func TestHandlerRollbackDeploymentVersion_MissingEnvironment(t *testing.T) {
 		w.Code)
 }
 
-func TestHandlerRollbackDeploymentVersion_NotFound(t *testing.T) {
+func TestHandlerRollbackDeploymentVersion_NotFound_BUN070(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		RollbackDeploymentVersionFunc: func(_ context.Context, _, _, _, _ string) (*domain.DeploymentVersion, error) {
@@ -302,7 +303,7 @@ func TestHandlerGetJobVersion_HappyPath(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 		},
-		GetJobVersionByVersionIDFunc: func(_ context.Context, versionID string) (*domain.JobVersion, error) {
+		GetJobVersionByVersionIDFunc: func(_ context.Context, _ store.TenantScope, _ string, versionID string) (*domain.JobVersion, error) {
 			return &domain.JobVersion{
 				ID:    versionID,
 				JobID: "job-1",
@@ -325,7 +326,7 @@ func TestHandlerGetJobVersion_HappyPath(t *testing.T) {
 func TestHandlerGetJobVersion_VersionNotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobVersionByVersionIDFunc: func(_ context.Context, _ string) (*domain.JobVersion, error) {
+		GetJobVersionByVersionIDFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string) (*domain.JobVersion, error) {
 			return nil, store.ErrJobNotFound
 		},
 	}
@@ -341,7 +342,7 @@ func TestHandlerGetJobVersion_VersionNotFound(t *testing.T) {
 func TestHandlerGetJobVersion_JobIDMismatch(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobVersionByVersionIDFunc: func(_ context.Context, versionID string) (*domain.JobVersion, error) {
+		GetJobVersionByVersionIDFunc: func(_ context.Context, _ store.TenantScope, _ string, versionID string) (*domain.JobVersion, error) {
 			return &domain.JobVersion{
 				ID:    versionID,
 				JobID: "other-job",
@@ -360,7 +361,10 @@ func TestHandlerGetJobVersion_JobIDMismatch(t *testing.T) {
 func TestHandlerGetJobVersion_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobVersionByVersionIDFunc: func(_ context.Context, _ string) (*domain.JobVersion, error) {
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
+		},
+		GetJobVersionByVersionIDFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string) (*domain.JobVersion, error) {
 			return nil, errors.New("db crash")
 		},
 	}
@@ -378,7 +382,7 @@ func TestHandlerGetJobVersion_StoreError(t *testing.T) {
 func TestHandlerListNotificationDeliveries_HappyPath(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListNotificationDeliveriesFunc: func(_ context.Context, projectID string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error) {
+		ListNotificationDeliveriesFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 			require.Equal(t, "proj-1", projectID)
 
 			return []domain.NotificationDelivery{
@@ -416,7 +420,7 @@ func TestHandlerListNotificationDeliveries_MissingProjectID(t *testing.T) {
 func TestHandlerListNotificationDeliveries_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListNotificationDeliveriesFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.NotificationDelivery, error) {
+		ListNotificationDeliveriesFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 			return nil, errors.New("store failure")
 		},
 	}
@@ -432,9 +436,9 @@ func TestHandlerListNotificationDeliveries_StoreError(t *testing.T) {
 func TestHandlerListNotificationDeliveries_WithLimitAndCursor(t *testing.T) {
 	t.Parallel()
 	var gotLimit int
-	var gotCursor *time.Time
+	var gotCursor *domain.PageCursor
 	ms := &APIStoreMock{
-		ListNotificationDeliveriesFunc: func(_ context.Context, _ string, limit int, cursor *time.Time) ([]domain.NotificationDelivery, error) {
+		ListNotificationDeliveriesFunc: func(_ context.Context, _ string, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
 			gotLimit = limit
 			gotCursor = cursor
 			return []domain.NotificationDelivery{}, nil
@@ -443,7 +447,7 @@ func TestHandlerListNotificationDeliveries_WithLimitAndCursor(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	cursorTime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	url := fmt.Sprintf("/v1/notification-deliveries?limit=10&cursor=%s", cursorTime.Format(time.RFC3339Nano))
+	url := "/v1/notification-deliveries?limit=10&cursor=" + cursorTime.Format(time.RFC3339Nano)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, url, "", "proj-1"))
 	require.Equal(t, http.StatusOK,
@@ -455,7 +459,7 @@ func TestHandlerListNotificationDeliveries_WithLimitAndCursor(t *testing.T) {
 // 6. handleRunChunkStream (SSE streaming)
 
 func chunkStreamRequest(runID string) *http.Request {
-	r := httptest.NewRequest(http.MethodGet, "/v1/runs/"+runID+"/stream/chunks", nil)
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/runs/"+runID+"/stream/chunks", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("runID", runID)
@@ -495,7 +499,7 @@ func TestHandlerRunChunkStream_TerminalRun(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusCompleted, Attempt: 1,
+				Status: domain.RunStateCompleted, Attempt: 1,
 			}, nil
 		},
 	}
@@ -514,7 +518,7 @@ func TestHandlerRunChunkStream_EnvironmentScopedCallerCannotStreamForeignEnviron
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-staging", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -544,7 +548,7 @@ func TestHandlerRunChunkStream_NoPubSub(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 	}
@@ -582,7 +586,7 @@ func TestHandlerRunChunkStream_SubscribeError(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 	}
@@ -611,7 +615,7 @@ func TestHandlerRunChunkStream_ReceivesMessage(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{
 				ID: id, JobID: "job-1", ProjectID: "proj-1",
-				Status: domain.StatusExecuting, Attempt: 1,
+				Status: domain.RunStateRunning, Attempt: 1,
 			}, nil
 		},
 	}
@@ -679,9 +683,8 @@ func advNewTestServerWithWorkflowEngine(t *testing.T, s APIStore, we WorkflowTri
 		Store:          s,
 		Queue:          &mockQueue{},
 		WorkflowEngine: we,
-		Edition:        domain.EditionCloud,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
@@ -708,7 +711,7 @@ func TestHandlerBulkReplayWorkflowRuns_HappyPath(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(), &resp))
-	require.Equal(t, 2, int(resp["replayed"].(float64)))
+	require.Equal(t, 2, int(mustBe[float64](t, resp["replayed"])))
 }
 
 func TestHandlerBulkReplayWorkflowRuns_EmptyIDs(t *testing.T) {
@@ -762,8 +765,8 @@ func TestHandlerBulkReplayWorkflowRuns_PartialFailure(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(), &resp))
-	require.Equal(t, 2, int(resp["replayed"].(float64)))
-	require.Equal(t, 3, int(resp["total"].(float64)))
+	require.Equal(t, 2, int(mustBe[float64](t, resp["replayed"])))
+	require.Equal(t, 3, int(mustBe[float64](t, resp["total"])))
 }
 
 func TestHandlerBulkReplayWorkflowRuns_MalformedJSON(t *testing.T) {
@@ -787,187 +790,6 @@ func TestHandlerBulkReplayWorkflowRuns_MissingField(t *testing.T) {
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-replay", body, "proj-1"))
 	require.Equal(t, http.StatusUnprocessableEntity,
-
-		w.Code)
-}
-
-// 8. handleCheckOrgLimit
-
-type advMockBillingEnforcer struct {
-	checkOrgCreationLimitFn func(ctx context.Context, userID string, planTier domain.PlanTier) error
-	getActiveProjectOrgIDFn func(ctx context.Context, projectID string) (string, error)
-}
-
-func (m *advMockBillingEnforcer) CheckProjectLimit(_ context.Context, _ string) error { return nil }
-func (m *advMockBillingEnforcer) CheckMemberLimit(_ context.Context, _ string) error  { return nil }
-func (m *advMockBillingEnforcer) CheckProjectBudgetLimit(_ context.Context, _ string) error {
-	return nil
-}
-func (m *advMockBillingEnforcer) GetProjectOrgID(_ context.Context, _ string) (string, error) {
-	return "", nil
-}
-func (m *advMockBillingEnforcer) GetActiveProjectOrgID(ctx context.Context, projectID string) (string, error) {
-	if m.getActiveProjectOrgIDFn != nil {
-		return m.getActiveProjectOrgIDFn(ctx, projectID)
-	}
-	return "org-1", nil
-}
-func (m *advMockBillingEnforcer) GetOrgPlanLimits(_ context.Context, _ string) (billing.OrgPlanLimits, error) {
-	return billing.OrgPlanLimits{}, nil
-}
-func (m *advMockBillingEnforcer) GetMonthlyRunCount(_ context.Context, _ string) (int64, error) {
-	return 0, nil
-}
-func (m *advMockBillingEnforcer) EnsureOrgSubscription(_ context.Context, _ string) error { return nil }
-func (m *advMockBillingEnforcer) CheckMaxDispatchPriority(_ context.Context, _ string, _ int) error {
-	return nil
-}
-func (m *advMockBillingEnforcer) CheckOrgCreationLimit(ctx context.Context, userID string, planTier domain.PlanTier) error {
-	if m.checkOrgCreationLimitFn != nil {
-		return m.checkOrgCreationLimitFn(ctx, userID, planTier)
-	}
-	return nil
-}
-func (m *advMockBillingEnforcer) DispatchBilling(_ context.Context, _ string, _ domain.PlanTier, _ string, _ map[string]any) {
-}
-
-func advNewTestServerWithBilling(t *testing.T, s APIStore, be BillingEnforcer) *Server {
-	t.Helper()
-	cfg := &config.Config{
-		InternalSecret:      "test-secret-value",
-		MaxBulkTriggerItems: 500,
-		JWTSigningKey:       testJWTSigningKey,
-	}
-	srv := NewServer(ServerDeps{
-		Config:          cfg,
-		Store:           s,
-		Queue:           &mockQueue{},
-		BillingEnforcer: be,
-		Edition:         domain.EditionCloud,
-	})
-	t.Cleanup(srv.Close)
-	return srv
-}
-
-func TestHandlerCheckOrgLimit_HappyPath(t *testing.T) {
-	t.Parallel()
-	be := &advMockBillingEnforcer{}
-	srv := advNewTestServerWithBilling(t, &APIStoreMock{}, be)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1&plan_tier=free", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	var resp map[string]string
-	require.NoError(t, json.Unmarshal(w.Body.
-		Bytes(), &resp))
-	require.Equal(t, "allowed", resp["status"])
-}
-
-func TestHandlerCheckOrgLimit_MissingUserID(t *testing.T) {
-	t.Parallel()
-	be := &advMockBillingEnforcer{}
-	srv := advNewTestServerWithBilling(t, &APIStoreMock{}, be)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?plan_tier=free", ""))
-	require.Equal(t, http.StatusBadRequest,
-
-		w.Code)
-}
-
-func TestHandlerCheckOrgLimit_DefaultsToFreeTier(t *testing.T) {
-	t.Parallel()
-	var capturedTier domain.PlanTier
-	be := &advMockBillingEnforcer{
-		checkOrgCreationLimitFn: func(_ context.Context, _ string, tier domain.PlanTier) error {
-			capturedTier = tier
-			return nil
-		},
-	}
-	srv := advNewTestServerWithBilling(t, &APIStoreMock{}, be)
-
-	w := httptest.NewRecorder()
-	// No plan_tier parameter.
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	require.Equal(t, domain.PlanFree,
-		capturedTier,
-	)
-}
-
-func TestHandlerCheckOrgLimit_LimitExceeded(t *testing.T) {
-	t.Parallel()
-	be := &advMockBillingEnforcer{
-		checkOrgCreationLimitFn: func(_ context.Context, _ string, _ domain.PlanTier) error {
-			return &billing.LimitError{
-				Code:         "org_limit_exceeded",
-				Message:      "too many orgs",
-				CurrentUsage: 5,
-				Limit:        5,
-				Plan:         "free",
-			}
-		},
-	}
-	srv := advNewTestServerWithBilling(t, &APIStoreMock{}, be)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1&plan_tier=free", ""))
-	require.Equal(t, http.StatusPaymentRequired,
-
-		w.
-			Code)
-
-	var resp QuotaExceededBody
-	require.NoError(t, json.Unmarshal(w.Body.
-		Bytes(), &resp))
-	require.Equal(t, "quota_exceeded",
-		resp.
-			Code)
-	require.Equal(t, "org_limit_exceeded",
-		resp.
-			Kind,
-	)
-}
-
-func TestHandlerCheckOrgLimit_NoBillingEnforcer(t *testing.T) {
-	t.Parallel()
-	// Community edition has no cloud billing limits.
-	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-}
-
-func TestHandlerCheckOrgLimit_CloudNoBillingEnforcerFailsClosed(t *testing.T) {
-	t.Parallel()
-
-	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
-	srv.edition = domain.EditionCloud
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1", ""))
-	require.Equal(t, http.StatusServiceUnavailable,
-
-		w.Code)
-}
-
-func TestHandlerCheckOrgLimit_StoreError(t *testing.T) {
-	t.Parallel()
-	be := &advMockBillingEnforcer{
-		checkOrgCreationLimitFn: func(_ context.Context, _ string, _ domain.PlanTier) error {
-			return errors.New("database unavailable")
-		},
-	}
-	srv := advNewTestServerWithBilling(t, &APIStoreMock{}, be)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/billing/check-org-limit?user_id=usr-1", ""))
-	require.Equal(t, http.StatusInternalServerError,
 
 		w.Code)
 }
@@ -1125,53 +947,4 @@ func TestHandlerSDKDeleteMemory_DeleteStoreError(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError,
 
 		w.Code)
-}
-
-// 11. orgAdvisoryLockID (pure function)
-
-func TestHandlerOrgAdvisoryLockID_Deterministic(t *testing.T) {
-	t.Parallel()
-	id1 := orgAdvisoryLockID("org-1")
-	id2 := orgAdvisoryLockID("org-1")
-	require.Equal(t, id2, id1)
-}
-
-func TestHandlerOrgAdvisoryLockID_DifferentOrgsProduceDifferentIDs(t *testing.T) {
-	t.Parallel()
-	id1 := orgAdvisoryLockID("org-alpha")
-	id2 := orgAdvisoryLockID("org-beta")
-	require.NotEqual(t, id2, id1)
-}
-
-func TestHandlerOrgAdvisoryLockID_EmptyString(t *testing.T) {
-	t.Parallel()
-	// Should not panic on empty string.
-	id := orgAdvisoryLockID("")
-	if id == 0 {
-		// FNV-1a of empty string has a specific initial hash, unlikely to be 0
-		// but the main point is no panic.
-		t.Log("advisory lock ID for empty string is 0, which is valid")
-	}
-}
-
-func TestHandlerOrgAdvisoryLockID_LongOrgID(t *testing.T) {
-	t.Parallel()
-	longID := strings.Repeat("x", 10000)
-	id := orgAdvisoryLockID(longID)
-	// Should not panic and should return a valid int64.
-	_ = id
-}
-
-func TestHandlerOrgAdvisoryLockID_SpecialCharacters(t *testing.T) {
-	t.Parallel()
-	id1 := orgAdvisoryLockID("org/with/slashes")
-	id2 := orgAdvisoryLockID("org-with-dashes")
-	require.NotEqual(t, id2, id1)
-}
-
-func TestHandlerOrgAdvisoryLockID_UnicodeOrgID(t *testing.T) {
-	t.Parallel()
-	id := orgAdvisoryLockID("org-unicorn")
-	// Should not panic.
-	_ = id
 }

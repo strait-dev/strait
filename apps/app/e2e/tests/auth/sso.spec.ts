@@ -6,9 +6,7 @@ test.describe("SSO", () => {
   test("page loads with disabled SSO roadmap form", async ({ page }) => {
     await page.goto("/sso");
     await expect(page.getByText("SSO roadmap").first()).toBeVisible();
-    await expect(
-      page.getByText("SSO is not available in launch plans")
-    ).toBeVisible();
+    await expect(page.getByText("SSO is not available")).toBeVisible();
   });
 
   test("back to sign in link works", async ({ page }) => {

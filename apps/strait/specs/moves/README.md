@@ -1,0 +1,66 @@
+# Batched run moves
+
+A model of the completion coalescer of one engine process, the batch statement it flushes
+through, and the reaper's batch over the same runs.
+
+## Promise
+
+Every completion handed to the coalescer is applied exactly once or reported to its caller as
+failed. A stale claim generation never moves a run. A kill in the middle of a batch loses no
+acknowledged completion, a graceful exit loses nothing the coalescer held, and a run's webhook
+delivery commits with its move, once.
+
+## Run it
+
+From `apps/strait`:
+
+```sh
+npx everystate -workers auto specs/moves/Moves.tla                                           # passes
+npx everystate -workers auto -config specs/moves/MovesPoison.cfg specs/moves/Moves.tla      # passes
+npx everystate -workers auto -config specs/moves/MovesBroken.cfg specs/moves/Moves.tla      # must fail on AckedIsApplied
+```
+
+## What each action stands for
+
+| Action | Code |
+|---|---|
+| `Submit` | `completionCoalescer.submit` (`internal/worker/completion_coalescer.go`): joins the open batch under the mutex; the first one in leads it. |
+| `Take` | the leader of `completionCoalescer.lead` closes the batch: at once when no other write is under way, else when its window ends, it is full, or shutdown cut the window. |
+| `Flush` | `Queries.MoveRuns` (`internal/store/run_move_batch.go`): one statement whose rows each check state and claim generation, with the delivery rows of the rows that moved. |
+| `FlushPoisoned` | the same statement failing on a value Postgres refuses; `completionCoalescer.apply` then applies the rows one at a time. |
+| `LoseAck` | the statement commits and the connection breaks before the answer; `Executor.retryTerminalCompletion` reports again. |
+| `AnswerMoved` | the leader hands each waiter its result. |
+| `Explain` | `Queries.answerRefusedMoves`: reads the refused runs, and for a repeat of a move under the same claim writes the deliveries that are missing. |
+| `SdkComplete` | the SDK `complete` call (`internal/api/sdk_terminal.go`), which moves the run and writes no job webhook delivery. |
+| `ReapScan`, `ReapBatch` | `Reaper.reapStale` (`internal/scheduler/reaper.go`): one scan, then one `Queries.MoveRuns` that checks every row's generation again; `Reaper.moveRuns` writes the rows alone when the statement fails. |
+| `Claim` | the next claim of a requeued run (modelled in full by [claim](../claim/README.md)). |
+| `Crash` | SIGKILL. The coalescer is memory; committed statements stay. |
+| `BeginShutdown`, `Exit` | `Executor.Drain`: the coalescer stops holding batches before the pool drains, and `Executor.Shutdown` waits for every batch to be answered. |
+
+## What the guards are for
+
+| Constant | Without the guard | Configuration |
+|---|---|---|
+| `AckAfterCommit` | a waiter is told its run completed before it did (`AckedIsApplied`) | `MovesBroken.cfg` |
+| `FencePerRow` | a result of a lost claim moves the run (`StaleNeverMoves`) | `MovesBrokenFence.cfg` |
+| `PerRowResult` | one run that left `running` fails every completion beside it (`NoCollateral`) | `MovesBrokenBatchResult.cfg` |
+| `IsolateErrors` | one value Postgres refuses fails every completion beside it (`NoCollateral`) | `MovesBrokenPoison.cfg` |
+| `RepeatWritesOnce` | a report repeated after a lost answer delivers the webhook twice (`OneDelivery`) | `MovesBrokenRepeat.cfg` |
+| `FlushOnShutdown` | the process exits with completions still in the coalescer (`ExitLosesNothing`) | `MovesBrokenShutdown.cfg` |
+
+## Bounds
+
+`Moves.cfg`: 2 runs, 2 claims each, 1 reaper requeue, 1 SDK complete, 1 crash, 1 lost answer
+(61,812 distinct states). `MovesPoison.cfg` adds one completion Postgres refuses.
+
+## What the model leaves out
+
+One engine process: a second one adds only more stale writers, which the SDK and the reaper
+stand for. The reaper's silence fence (the heartbeat it saw) is modelled by
+[claim](../claim/README.md). Batch size and the window length are not modelled: `Take` may take
+any non-empty set of pending completions. Subscription deliveries behave as the job delivery
+does.
+
+## Run moves
+
+`RunMovesLegal` checks every step of the run state against the move table of `internal/domain`, taken from [RunFSM](../common/README.md). `st` takes `running` and `queued` as they are and `done` for `completed`, `failed` or `dead_letter`.

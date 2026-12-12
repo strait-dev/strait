@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 func TestCreateAPIKey(t *testing.T) {
@@ -20,25 +21,23 @@ func TestCreateAPIKey(t *testing.T) {
 
 	expires := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Microsecond)
 	key := &domain.APIKey{
-		ProjectID:          "proj-create-apikey-" + newID(),
+		ProjectID:          testutil.ID("proj-create-apikey-" + newID()),
 		OrgID:              "org-create-apikey-" + newID(),
 		Name:               "test-key",
 		KeyHash:            "hash-" + newID(),
 		KeyPrefix:          "sk_test_",
 		Scopes:             []string{"jobs:read", "jobs:trigger"},
 		ExpiresAt:          &expires,
-		EnvironmentID:      "env-" + newID(),
+		EnvironmentID:      testutil.ID("env-" + newID()),
 		RotationWebhookURL: "https://example.com/rotate",
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
-	require.NotEqual(t, "",
-
-		key.ID)
+	require.NotEmpty(t, key.ID)
 	require.False(t, key.CreatedAt.
 		IsZero())
 
 	// Verify round-trip via GetAPIKeyByID.
-	got, err := q.GetAPIKeyByID(ctx, key.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.Equal(t, key.ID,
 
@@ -83,7 +82,6 @@ func TestCreateAPIKey(t *testing.T) {
 		got.
 			RotationWebhookURL,
 	)
-
 }
 
 func TestCreateAPIKey_DuplicateHash(t *testing.T) {
@@ -92,13 +90,12 @@ func TestCreateAPIKey_DuplicateHash(t *testing.T) {
 	mustClean(t, ctx)
 
 	hash := "hash-dup-" + newID()
-	key1 := &domain.APIKey{ProjectID: "proj-dup-hash", Name: "k1", KeyHash: hash, KeyPrefix: "sk_1", Scopes: []string{"read"}}
+	key1 := &domain.APIKey{ProjectID: testutil.ID("proj-dup-hash"), Name: "k1", KeyHash: hash, KeyPrefix: "sk_1", Scopes: []string{"read"}}
 	require.NoError(t, q.CreateAPIKey(ctx, key1))
 
-	key2 := &domain.APIKey{ProjectID: "proj-dup-hash", Name: "k2", KeyHash: hash, KeyPrefix: "sk_2", Scopes: []string{"read"}}
+	key2 := &domain.APIKey{ProjectID: testutil.ID("proj-dup-hash"), Name: "k2", KeyHash: hash, KeyPrefix: "sk_2", Scopes: []string{"read"}}
 	require.Error(t, q.CreateAPIKey(ctx,
 		key2))
-
 }
 
 func TestGetAPIKeyByHash(t *testing.T) {
@@ -107,7 +104,7 @@ func TestGetAPIKeyByHash(t *testing.T) {
 	mustClean(t, ctx)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-get-hash-" + newID(),
+		ProjectID: testutil.ID("proj-get-hash-" + newID()),
 		Name:      "by-hash",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_h",
@@ -124,7 +121,6 @@ func TestGetAPIKeyByHash(t *testing.T) {
 	// Not found.
 	_, err = q.GetAPIKeyByHash(ctx, "missing-hash-"+newID())
 	require.Error(t, err)
-
 }
 
 func TestAPIKeyCacheVersion_RoundTripAndMutationBump(t *testing.T) {
@@ -133,7 +129,7 @@ func TestAPIKeyCacheVersion_RoundTripAndMutationBump(t *testing.T) {
 	mustClean(t, ctx)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-cache-version-" + newID(),
+		ProjectID: testutil.ID("proj-cache-version-" + newID()),
 		Name:      "cache-version",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_cv",
@@ -149,14 +145,13 @@ func TestAPIKeyCacheVersion_RoundTripAndMutationBump(t *testing.T) {
 	require.EqualValues(t, 1, byHash.
 		CacheVersion,
 	)
-	require.NoError(t, q.RevokeAPIKey(ctx, key.ID))
+	require.NoError(t, q.RevokeAPIKey(ctx, scopedProject(key.ProjectID), key.ID))
 
-	revoked, err := q.GetAPIKeyByID(ctx, key.ID)
+	revoked, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, revoked.
 		CacheVersion,
 	)
-
 }
 
 func TestGetAPIKeyByID_NotFound(t *testing.T) {
@@ -164,9 +159,8 @@ func TestGetAPIKeyByID_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetAPIKeyByID(ctx, newID())
+	_, err := q.GetAPIKeyByID(ctx, scopedProject(newID()), newID())
 	require.Error(t, err)
-
 }
 
 func TestListAPIKeysByProject(t *testing.T) {
@@ -174,8 +168,8 @@ func TestListAPIKeysByProject(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-list-apikeys-" + newID()
-	otherProjectID := "proj-list-apikeys-other-" + newID()
+	projectID := testutil.ID("proj-list-apikeys-" + newID())
+	otherProjectID := testutil.ID("proj-list-apikeys-other-" + newID())
 
 	for i := range 3 {
 		key := &domain.APIKey{
@@ -201,7 +195,7 @@ func TestListAPIKeysByProject(t *testing.T) {
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, other))
 
-	keys, err := q.ListAPIKeysByProject(ctx, projectID, 100, nil)
+	keys, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, keys, 3)
 
@@ -211,19 +205,17 @@ func TestListAPIKeysByProject(t *testing.T) {
 			Before(
 				keys[i].CreatedAt,
 			))
-
 	}
 
 	// Cursor pagination.
-	page1, err := q.ListAPIKeysByProject(ctx, projectID, 2, nil)
+	page1, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	cursor := page1[1].CreatedAt
-	page2, err := q.ListAPIKeysByProject(ctx, projectID, 2, &cursor)
+	page2, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
-
 }
 
 func TestListAPIKeysByOrg(t *testing.T) {
@@ -235,7 +227,7 @@ func TestListAPIKeysByOrg(t *testing.T) {
 	otherOrgID := "org-list-apikeys-other-" + newID()
 
 	key1 := &domain.APIKey{
-		ProjectID: "proj-orgkeys-" + newID(),
+		ProjectID: testutil.ID("proj-orgkeys-" + newID()),
 		OrgID:     orgID,
 		Name:      "k1",
 		KeyHash:   "hash-" + newID(),
@@ -245,7 +237,7 @@ func TestListAPIKeysByOrg(t *testing.T) {
 	require.NoError(t, q.CreateAPIKey(ctx, key1))
 
 	key2 := &domain.APIKey{
-		ProjectID: "proj-orgkeys-" + newID(),
+		ProjectID: testutil.ID("proj-orgkeys-" + newID()),
 		OrgID:     orgID,
 		Name:      "k2",
 		KeyHash:   "hash-" + newID(),
@@ -256,7 +248,7 @@ func TestListAPIKeysByOrg(t *testing.T) {
 
 	// Key in other org.
 	otherKey := &domain.APIKey{
-		ProjectID: "proj-orgkeys-other-" + newID(),
+		ProjectID: testutil.ID("proj-orgkeys-other-" + newID()),
 		OrgID:     otherOrgID,
 		Name:      "other",
 		KeyHash:   "hash-" + newID(),
@@ -273,7 +265,6 @@ func TestListAPIKeysByOrg(t *testing.T) {
 		require.Equal(t, orgID,
 
 			k.OrgID)
-
 	}
 }
 
@@ -284,7 +275,7 @@ func TestListAPIKeysByOrg_CanRunWithClearedProjectRLSContext(t *testing.T) {
 
 	orgID := "org-rls-apikeys-" + newID()
 	key1 := &domain.APIKey{
-		ProjectID: "proj-orgkeys-rls-1-" + newID(),
+		ProjectID: testutil.ID("proj-orgkeys-rls-1-" + newID()),
 		OrgID:     orgID,
 		Name:      "k1",
 		KeyHash:   "hash-" + newID(),
@@ -292,7 +283,7 @@ func TestListAPIKeysByOrg_CanRunWithClearedProjectRLSContext(t *testing.T) {
 		Scopes:    []string{"api-keys:manage"},
 	}
 	key2 := &domain.APIKey{
-		ProjectID: "proj-orgkeys-rls-2-" + newID(),
+		ProjectID: testutil.ID("proj-orgkeys-rls-2-" + newID()),
 		OrgID:     orgID,
 		Name:      "k2",
 		KeyHash:   "hash-" + newID(),
@@ -302,7 +293,6 @@ func TestListAPIKeysByOrg_CanRunWithClearedProjectRLSContext(t *testing.T) {
 	for _, key := range []*domain.APIKey{key1, key2} {
 		require.NoError(t, admin.
 			CreateAPIKey(ctx, key))
-
 	}
 
 	tx, err := testDB.Pool.Begin(ctx)
@@ -327,14 +317,13 @@ func TestListAPIKeysByOrg_CanRunWithClearedProjectRLSContext(t *testing.T) {
 		projectScoped[0].ProjectID !=
 			key1.ProjectID)
 	require.NoError(t, routed.
-		ClearProjectContext(ctx))
+		EnterPlatformScope(ctx))
 
 	orgScoped, err := routed.ListAPIKeysByOrg(ctx, orgID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, orgScoped,
 
 		2)
-
 }
 
 func TestRevokeAPIKey(t *testing.T) {
@@ -343,34 +332,33 @@ func TestRevokeAPIKey(t *testing.T) {
 	mustClean(t, ctx)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-revoke-" + newID(),
+		ProjectID: testutil.ID("proj-revoke-" + newID()),
 		Name:      "revoke-me",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_rev",
 		Scopes:    []string{"jobs:trigger"},
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
-	require.NoError(t, q.RevokeAPIKey(ctx, key.ID))
+	require.NoError(t, q.RevokeAPIKey(ctx, scopedProject(key.ProjectID), key.ID))
 
-	got, err := q.GetAPIKeyByID(ctx, key.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.RevokedAt)
 
 	// Revoked keys excluded from list.
-	keys, err := q.ListAPIKeysByProject(ctx, key.ProjectID, 100, nil)
+	keys, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(key.ProjectID), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, keys, 0)
+	require.Empty(t, keys)
 	require.Error(t, q.RevokeAPIKey(ctx,
-		key.ID),
+		scopedProject(key.ProjectID), key.ID),
 	)
 	require.Error(t, q.RevokeAPIKey(ctx,
-		newID(),
+		scopedProject(newID()), newID(),
 	))
 
 	// Double revoke returns error.
 
 	// Revoke nonexistent.
-
 }
 
 func TestTouchAPIKeyLastUsed(t *testing.T) {
@@ -379,7 +367,7 @@ func TestTouchAPIKeyLastUsed(t *testing.T) {
 	mustClean(t, ctx)
 
 	key := &domain.APIKey{
-		ProjectID: "proj-touch-" + newID(),
+		ProjectID: testutil.ID("proj-touch-" + newID()),
 		Name:      "touch",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_t",
@@ -387,7 +375,7 @@ func TestTouchAPIKeyLastUsed(t *testing.T) {
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
 
-	before, err := q.GetAPIKeyByID(ctx, key.ID)
+	before, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.Nil(t, before.
 		LastUsedAt,
@@ -395,12 +383,11 @@ func TestTouchAPIKeyLastUsed(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		key.ID))
 
-	after, err := q.GetAPIKeyByID(ctx, key.ID)
+	after, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.NotNil(t, after.
 		LastUsedAt,
 	)
-
 }
 
 func TestMarkAPIKeyRotated_Lifecycle(t *testing.T) {
@@ -408,7 +395,7 @@ func TestMarkAPIKeyRotated_Lifecycle(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-rotate-" + newID()
+	projectID := testutil.ID("proj-rotate-" + newID())
 	old := &domain.APIKey{ProjectID: projectID, Name: "old", KeyHash: "hash-" + newID(), KeyPrefix: "sk_old", Scopes: []string{"jobs:read"}}
 	new_ := &domain.APIKey{ProjectID: projectID, Name: "new", KeyHash: "hash-" + newID(), KeyPrefix: "sk_new", Scopes: []string{"jobs:read"}}
 	require.NoError(t, q.CreateAPIKey(ctx, old))
@@ -420,7 +407,7 @@ func TestMarkAPIKeyRotated_Lifecycle(t *testing.T) {
 			ID, grace,
 	))
 
-	got, err := q.GetAPIKeyByID(ctx, old.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(old.ProjectID), old.ID)
 	require.NoError(t, err)
 	require.Equal(t, new_.ID,
 
@@ -439,20 +426,19 @@ func TestMarkAPIKeyRotated_Lifecycle(t *testing.T) {
 		grace,
 	))
 
-	got, err = q.GetAPIKeyByID(ctx, old.ID)
+	got, err = q.GetAPIKeyByID(ctx, scopedProject(old.ProjectID), old.ID)
 	require.NoError(t, err)
 	require.Equal(t, new_.ID,
 
 		got.ReplacedByKeyID,
 	)
-	require.NoError(t, q.RevokeAPIKey(ctx, old.ID))
+	require.NoError(t, q.RevokeAPIKey(ctx, scopedProject(old.ProjectID), old.ID))
 	require.Error(t, q.MarkAPIKeyRotated(ctx, old.
 		ID, new_.
 		ID, grace,
 	))
 
 	// Marking an already-revoked key returns error.
-
 }
 
 func TestListAPIKeysDueRotation(t *testing.T) {
@@ -460,7 +446,7 @@ func TestListAPIKeysDueRotation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-due-rotation-" + newID()
+	projectID := testutil.ID("proj-due-rotation-" + newID())
 	rotDays := 30
 	pastRotation := time.Now().UTC().Add(-1 * time.Hour).Truncate(time.Microsecond)
 	futureRotation := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Microsecond)
@@ -513,10 +499,8 @@ func TestListAPIKeysDueRotation(t *testing.T) {
 		require.NotEqual(t, noRot.
 			ID, k.ID,
 		)
-
 	}
 	require.True(t, found)
-
 }
 
 func TestDisableAPIKeyAutoRotationClearsSchedulerEligibility(t *testing.T) {
@@ -527,7 +511,7 @@ func TestDisableAPIKeyAutoRotationClearsSchedulerEligibility(t *testing.T) {
 	rotDays := 30
 	pastRotation := time.Now().UTC().Add(-1 * time.Hour).Truncate(time.Microsecond)
 	key := &domain.APIKey{
-		ProjectID:            "proj-disable-rotation-" + newID(),
+		ProjectID:            testutil.ID("proj-disable-rotation-" + newID()),
 		Name:                 "due-without-webhook",
 		KeyHash:              "hash-" + newID(),
 		KeyPrefix:            "sk_dis",
@@ -539,7 +523,7 @@ func TestDisableAPIKeyAutoRotationClearsSchedulerEligibility(t *testing.T) {
 	require.NoError(t, q.DisableAPIKeyAutoRotation(ctx, key.
 		ID))
 
-	got, err := q.GetAPIKeyByID(ctx, key.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.Nil(t, got.
 		NextRotationAt,
@@ -552,7 +536,6 @@ func TestDisableAPIKeyAutoRotationClearsSchedulerEligibility(t *testing.T) {
 		require.NotEqual(t, key.
 			ID, due.ID,
 		)
-
 	}
 }
 
@@ -561,7 +544,7 @@ func TestListAPIKeysExpiringSoon(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-expiring-" + newID()
+	projectID := testutil.ID("proj-expiring-" + newID())
 
 	// Key expiring in 3 days.
 	soonExpiry := time.Now().UTC().Add(3 * 24 * time.Hour).Truncate(time.Microsecond)
@@ -610,5 +593,4 @@ func TestListAPIKeysExpiringSoon(t *testing.T) {
 		ID])
 	require.False(t, ids[far.
 		ID])
-
 }

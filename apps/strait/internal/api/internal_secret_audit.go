@@ -2,9 +2,87 @@ package api
 
 import (
 	"context"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync/atomic"
+
+	"github.com/go-chi/chi/v5"
+	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
 
 	"strait/internal/domain"
 )
+
+const ctxRequestAuditedKey contextKey = "request_audited"
+
+// markRequestAudited notes that the request has an audit event of its own.
+// Every place that builds one calls it.
+func markRequestAudited(ctx context.Context) {
+	if audited, ok := ctx.Value(ctxRequestAuditedKey).(*atomic.Bool); ok {
+		audited.Store(true)
+	}
+}
+
+// recordManagementRequests follows every request the management secret
+// authenticated, so that no write it makes goes unaudited and every read of the
+// API is logged.
+func (s *Server) recordManagementRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		audited := &atomic.Bool{}
+		r = r.WithContext(context.WithValue(r.Context(), ctxRequestAuditedKey, audited))
+		wrapped := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+		// A handler that panics may have written before it did.
+		status := http.StatusInternalServerError
+		defer func() { s.recordManagementRequest(r, status, audited.Load()) }()
+
+		next.ServeHTTP(wrapped, r)
+
+		if status = wrapped.Status(); status == 0 {
+			status = http.StatusOK
+		}
+	})
+}
+
+// recordManagementRequest records a write the handler did not audit itself. A
+// 4xx changed nothing. After a 5xx the handler's own event may have been rolled
+// back with part of the write, so the request is recorded either way.
+func (s *Server) recordManagementRequest(r *http.Request, status int, audited bool) {
+	ctx := context.WithoutCancel(r.Context())
+	route := chiRoutePattern(r)
+	switch r.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		// Metrics scrapes and debug pages reach no tenant's data.
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			slog.Info("management secret read",
+				fieldMethod, r.Method, "route", route, fieldPath, r.URL.Path, fieldStatus, status,
+				fieldProjectID, projectIDFromContext(ctx), "actor_id", actorFromContext(ctx),
+				fieldRequestID, requestIDFromContext(ctx))
+		}
+		return
+	}
+	serverError := status >= http.StatusInternalServerError
+	if !serverError && (status >= http.StatusBadRequest || audited) {
+		return
+	}
+	// The caller names the project in a header or the path. Anything but an id
+	// would keep the event from being stored.
+	projectID := projectIDFromContext(ctx)
+	if projectID == "" {
+		projectID = chi.URLParam(r, "projectID")
+	}
+	if uuid.Validate(projectID) != nil {
+		projectID = ""
+	}
+	ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
+	s.emitAuditEventAsync(ctx, domain.AuditActionInternalSecretWrite, "route", route, map[string]any{
+		fieldMethod: r.Method,
+		"route":     route,
+		fieldPath:   r.URL.Path,
+		fieldStatus: status,
+	})
+}
 
 // emitInternalSecretBypassAudit records that a project-scoped handler was
 // entered via X-Internal-Secret without a project context. The audit row
@@ -16,7 +94,7 @@ import (
 //
 // Callers should invoke this helper IMMEDIATELY after the
 // `if projectID == "" && !isInternalCaller(ctx)` short-circuit guard has
-// been crossed by an internal caller — i.e. when projectID is empty AND
+// been crossed by an internal caller, i.e. when projectID is empty AND
 // isInternalCaller(ctx) is true. The helper itself does not re-check that
 // invariant; it records whatever the call site says happened.
 //
@@ -29,7 +107,7 @@ func (s *Server) emitInternalSecretBypassAudit(ctx context.Context, gate, handle
 	// Use the async emitter: it runs on a background context with retries and a
 	// dead-letter fallback. The previous synchronous emit forwarded the live
 	// request context, so a client disconnect or transient DB error silently
-	// dropped this security-relevant audit row — exactly the forensic trail this
+	// dropped this security-relevant audit row, exactly the forensic trail this
 	// helper exists to guarantee.
 	s.emitAuditEventAsync(ctx, domain.AuditActionInternalSecretBypass, resourceType, resourceID, map[string]any{
 		"gate":    gate,
@@ -64,7 +142,7 @@ func (s *Server) emitInternalSecretBypassAuditIfProjectless(ctx context.Context,
 // crossed the internal-secret guard with an empty project context, so exactly
 // two outcomes are reachable:
 //  1. The authenticated actor id (user or api-key) when present.
-//  2. "internal_secret" — only the X-Internal-Secret marker is set.
+//  2. "internal_secret": only the X-Internal-Secret marker is set.
 //
 // The previously documented "api-key:<project_id>" and "unknown" branches were
 // unreachable: every call site requires projectIDFromContext == "" and
@@ -74,5 +152,5 @@ func bypassCallerLabel(ctx context.Context) string {
 	if id := actorFromContext(ctx); id != "" {
 		return id
 	}
-	return "internal_secret"
+	return fieldInternalSecret
 }

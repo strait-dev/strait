@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/config"
-	"strait/internal/testutil"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/config"
+	"strait/internal/testutil"
 )
 
 // TestApplyDBRuntimeParams_ActualSession verifies that the runtime params
@@ -66,7 +66,6 @@ func TestApplyDBRuntimeParams_ActualSession(t *testing.T) {
 		assert.Equal(t, c.want,
 			got,
 		)
-
 	}
 }
 
@@ -105,5 +104,4 @@ func TestApplyDBRuntimeParams_ZeroLeavesDefaults(t *testing.T) {
 	assert.Equal(t, "0", val)
 
 	// Server default is "0" which pg formats as "0".
-
 }

@@ -13,18 +13,18 @@ func TestAuditEventsDMLRestricted_ChecksTableAndColumnPrivileges(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name                  string
-		hasUpdate             bool
-		hasDelete             bool
-		hasTruncate           bool
-		hasUnsafeColumnUpdate bool
-		want                  bool
+		name            string
+		hasUpdate       bool
+		hasDelete       bool
+		hasTruncate     bool
+		hasColumnUpdate bool
+		want            bool
 	}{
 		{name: "restricted", want: true},
 		{name: "update allowed", hasUpdate: true},
 		{name: "delete allowed", hasDelete: true},
 		{name: "truncate allowed", hasTruncate: true},
-		{name: "non signature column update allowed", hasUnsafeColumnUpdate: true},
+		{name: "column update allowed", hasColumnUpdate: true},
 	}
 
 	for _, tc := range cases {
@@ -37,17 +37,17 @@ func TestAuditEventsDMLRestricted_ChecksTableAndColumnPrivileges(t *testing.T) {
 							sql, privilege,
 						)
 					}
-					for _, required := range []string{"has_column_privilege", "attname != 'signature'"} {
+					for _, required := range []string{"record_entries", "has_any_column_privilege"} {
 						require.Contains(t,
 							sql, required,
 						)
 					}
 					return &mockRow{
 						scanFn: func(dest ...any) error {
-							*dest[0].(*bool) = tc.hasUpdate
-							*dest[1].(*bool) = tc.hasDelete
-							*dest[2].(*bool) = tc.hasTruncate
-							*dest[3].(*bool) = tc.hasUnsafeColumnUpdate
+							*mustBe[*bool](dest[0]) = tc.hasUpdate
+							*mustBe[*bool](dest[1]) = tc.hasDelete
+							*mustBe[*bool](dest[2]) = tc.hasTruncate
+							*mustBe[*bool](dest[3]) = tc.hasColumnUpdate
 							return nil
 						},
 					}

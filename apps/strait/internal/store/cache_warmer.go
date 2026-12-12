@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type queryRower interface {
@@ -20,9 +19,9 @@ type CacheWarmer struct {
 	logger *slog.Logger
 }
 
-func NewCacheWarmer(db *pgxpool.Pool, logger *slog.Logger) (*CacheWarmer, error) {
+func NewCacheWarmer(db queryRower, logger *slog.Logger) (*CacheWarmer, error) {
 	if db == nil {
-		return nil, fmt.Errorf("new cache warmer: db is required")
+		return nil, errors.New("new cache warmer: db is required")
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -42,9 +41,8 @@ func (w *CacheWarmer) Warm(ctx context.Context) error {
 			name: "queued_job_runs",
 			sql: `
 				SELECT COUNT(*)
-				FROM job_runs jr
-				LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-				WHERE COALESCE(s.status, jr.status) = 'queued'`,
+				FROM runs jr
+				WHERE jr.state = 'queued'`,
 		},
 		{name: "pending_webhook_deliveries", sql: "SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'pending'"},
 		{name: "jobs_table_pages", sql: "SELECT 1 FROM jobs LIMIT 1"},

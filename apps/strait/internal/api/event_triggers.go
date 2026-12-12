@@ -7,15 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"slices"
 	"time"
-
-	"strait/internal/clickhouse"
-	"strait/internal/domain"
-	"strait/internal/store"
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/domain"
+	"strait/internal/eventfilter"
+	"strait/internal/queue"
+	"strait/internal/store"
 )
 
 const maxEventTriggerPurgeDays = 36500
@@ -25,15 +28,21 @@ type SendEventRequest struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
 
+const (
+	maxEventKeyLength = 512
+	// eventTriggerPurgeBatch is the most one purge request deletes.
+	eventTriggerPurgeBatch = 10000
+)
+
 func validateEventKey(key string) string {
-	if len(key) == 0 {
+	if key == "" {
 		return "event key is required"
 	}
-	if len(key) > 512 {
+	if len(key) > maxEventKeyLength {
 		return "event key must be at most 512 characters"
 	}
 	for i := range len(key) {
-		if key[i] < 0x20 {
+		if key[i] < ' ' {
 			return "event key contains invalid characters (control characters not allowed)"
 		}
 	}
@@ -85,9 +94,9 @@ type SendEventOutput struct {
 // projectless internal-caller path (internal management secret).
 func (s *Server) resolveEventTriggerByKey(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
 	if projectID != "" {
-		return s.store.GetEventTriggerByEventKeyForProject(ctx, eventKey, projectID)
+		return s.eventTriggerStore().GetEventTriggerByEventKeyForProject(ctx, eventKey, projectID)
 	}
-	return s.store.GetEventTriggerByEventKey(ctx, eventKey)
+	return s.eventTriggerStore().GetEventTriggerByEventKey(ctx, eventKey)
 }
 
 func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*SendEventOutput, error) {
@@ -96,25 +105,9 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 		return nil, huma.Error400BadRequest(errMsg)
 	}
 	req := input.Body
-	projectID := projectIDFromContext(ctx)
-	if projectID == "" && !isInternalCaller(ctx) {
-		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
-	}
-	trigger, err := s.resolveEventTriggerByKey(ctx, eventKey, projectID)
+	trigger, err := s.ownedEventTrigger(ctx, eventKey, "send_event.project_match", "handleSendEvent")
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get event trigger")
-	}
-	if trigger == nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if err := requireProjectMatch(ctx, trigger.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAuditForProject(ctx, trigger.ProjectID, "send_event.project_match", "handleSendEvent", "event_trigger", trigger.ID)
-	}
-	if err := requireEnvironmentMatch(ctx, trigger.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
+		return nil, err
 	}
 	if err := s.requireEventTriggerMutationPermission(ctx, trigger, eventTriggerMutationSend); err != nil {
 		return nil, err
@@ -125,63 +118,108 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 		}
 		return nil, huma.Error409Conflict("event trigger is not in waiting state")
 	}
+	if match, err := eventfilter.Eval(trigger.FilterExpr, req.Payload); err != nil || !match {
+		return nil, huma.Error422UnprocessableEntity("payload does not match the wait's filter_expr")
+	}
 
-	now := time.Now()
-	if err := s.receiveEventTrigger(ctx, trigger, req.Payload, now, eventKey); err != nil {
+	if err := s.requireWaitJobReach(ctx, trigger); err != nil {
 		return nil, err
 	}
 
+	if err := s.deliverEventToWait(ctx, trigger, req.Payload, eventKey); err != nil {
+		return nil, err
+	}
+	return &SendEventOutput{Body: trigger}, nil
+}
+
+// deliverEventToWait hands the payload to a waiting event trigger and records the
+// delivery.
+func (s *Server) deliverEventToWait(ctx context.Context, trigger *domain.EventTrigger, payload json.RawMessage, eventKey string) error {
+	scope, err := requestScopeIn(ctx, trigger.ProjectID)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if err := s.receiveEventTrigger(ctx, scope, trigger, payload, now); err != nil {
+		return receiveEventAPIError(err, "failed to receive event")
+	}
+	if err := s.resumeEventSource(ctx, trigger); err != nil {
+		// A run that is not in the queue is lost to the sender, so it hears of it.
+		// A workflow that did not move is picked up from its completed step.
+		if trigger.SourceType == domain.EventSourceJobRun {
+			return receiveEventAPIError(err, "failed to enqueue resumed run")
+		}
+		slog.Error("event received but failed to resume workflow", fieldEventKey, eventKey, "trigger_id", trigger.ID, fieldError, err)
+	}
+
 	sentBy := senderIdentity(ctx)
-	if err := s.store.SetEventTriggerSentBy(ctx, trigger.ID, sentBy); err != nil {
-		slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, "error", err)
+	if err := s.eventTriggerStore().SetEventTriggerSentBy(ctx, scope, trigger.ID, sentBy); err != nil {
+		slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, fieldError, err)
 	}
 	trigger.SentBy = sentBy
 	s.publishTriggerStatusChange(ctx, trigger)
-	s.enqueueEventTriggerRecord(trigger, domain.EventTriggerStatusReceived)
 	if s.metrics != nil {
-		attrs := metric.WithAttributes(attribute.String("source_type", trigger.SourceType), attribute.String("project_id", trigger.ProjectID))
+		attrs := metric.WithAttributes(attribute.String("source_type", trigger.SourceType))
 		s.metrics.EventTriggersReceived.Add(ctx, 1, attrs)
 		s.metrics.EventTriggerWaitDuration.Record(ctx, now.Sub(trigger.RequestedAt).Seconds(), attrs)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSent, "event_trigger", trigger.ID, map[string]any{
-		"event_key":    eventKey,
-		"source_type":  trigger.SourceType,
-		"payload_size": len(req.Payload),
+		fieldEventKey:    eventKey,
+		"source_type":    trigger.SourceType,
+		fieldPayloadSize: len(payload),
 	})
-	return &SendEventOutput{Body: trigger}, nil
+	return nil
 }
 
+// receiveEventTrigger takes payload for one wait and marks it received, in the
+// transaction that moves what the wait holds: a job run back to the queue, or a
+// workflow step to completed. Every send receives here, but for the waits it
+// receives in a batch.
 func (s *Server) receiveEventTrigger(
 	ctx context.Context,
+	scope store.TenantScope,
 	trigger *domain.EventTrigger,
 	payload json.RawMessage,
 	now time.Time,
-	eventKey string,
 ) error {
+	var err error
 	switch {
-	case trigger.SourceType == domain.EventSourceJobRun && trigger.JobRunID != "":
-		return s.receiveJobRunEventTrigger(ctx, trigger, payload, now)
-	case trigger.SourceType == domain.EventSourceWorkflowStep && trigger.WorkflowStepRunID != "":
-		return s.receiveWorkflowStepEventTrigger(ctx, trigger, payload, now, eventKey)
+	case waitsForJobRun(trigger):
+		err = s.eventTriggerStore().ReceiveEventAndRequeueRun(ctx, scope, trigger.ID, payload, now, trigger.JobRunID)
+	case waitsForWorkflowStep(trigger):
+		err = s.eventTriggerStore().ReceiveEventAndCompleteStep(ctx, scope, trigger.ID, payload, now, trigger.WorkflowStepRunID)
 	default:
-		return s.receiveStandaloneEventTrigger(ctx, trigger, payload, now, eventKey)
+		err = s.eventTriggerStore().UpdateEventTriggerStatusFromScoped(ctx, scope, trigger.ID,
+			domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &now, "")
 	}
-}
-
-func (s *Server) receiveJobRunEventTrigger(
-	ctx context.Context,
-	trigger *domain.EventTrigger,
-	payload json.RawMessage,
-	now time.Time,
-) error {
-	if err := s.store.ReceiveEventAndRequeueRun(ctx, trigger.ID, payload, now, trigger.JobRunID); err != nil {
-		return receiveEventAPIError(err, "failed to receive event")
-	}
-	if err := s.enqueueExistingReadyRun(ctx, trigger.JobRunID); err != nil {
-		return receiveEventAPIError(err, "failed to enqueue resumed run")
+	if err != nil {
+		return err
 	}
 	markEventTriggerReceived(trigger, payload, now)
 	return nil
+}
+
+func waitsForJobRun(trigger *domain.EventTrigger) bool {
+	return trigger.SourceType == domain.EventSourceJobRun && trigger.JobRunID != ""
+}
+
+func waitsForWorkflowStep(trigger *domain.EventTrigger) bool {
+	return trigger.SourceType == domain.EventSourceWorkflowStep && trigger.WorkflowStepRunID != ""
+}
+
+type existingRunEnqueuer interface {
+	EnqueueExisting(ctx context.Context, run *domain.JobRun) error
+}
+
+func (s *Server) enqueueExistingRunIfSupported(ctx context.Context, run *domain.JobRun) error {
+	if run == nil || run.Status != domain.RunStateQueued {
+		return nil
+	}
+	enqueuer, ok := s.queue.(existingRunEnqueuer)
+	if !ok {
+		return nil
+	}
+	return enqueuer.EnqueueExisting(ctx, run)
 }
 
 func (s *Server) enqueueExistingReadyRun(ctx context.Context, runID string) error {
@@ -192,7 +230,7 @@ func (s *Server) enqueueExistingReadyRun(ctx context.Context, runID string) erro
 	if !ok {
 		return nil
 	}
-	run, err := s.store.GetRun(ctx, runID)
+	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return fmt.Errorf("load resumed run: %w", err)
 	}
@@ -202,70 +240,6 @@ func (s *Server) enqueueExistingReadyRun(ctx context.Context, runID string) erro
 	return s.enqueueExistingRunIfSupported(ctx, run)
 }
 
-func (s *Server) receiveWorkflowStepEventTrigger(
-	ctx context.Context,
-	trigger *domain.EventTrigger,
-	payload json.RawMessage,
-	now time.Time,
-	eventKey string,
-) error {
-	err := s.runInTx(ctx, func(txStore APIStore) error {
-		if err := txStore.UpdateEventTriggerStatusFrom(
-			ctx,
-			trigger.ID,
-			domain.EventTriggerStatusWaiting,
-			domain.EventTriggerStatusReceived,
-			payload,
-			&now,
-			"",
-		); err != nil {
-			return fmt.Errorf("update event trigger status: %w", err)
-		}
-		return txStore.UpdateStepRunStatus(ctx, trigger.WorkflowStepRunID, domain.StepCompleted, map[string]any{
-			"output":      payload,
-			"finished_at": now,
-		})
-	})
-	if err != nil {
-		return receiveEventAPIError(err, "failed to receive event")
-	}
-
-	markEventTriggerReceived(trigger, payload, now)
-	if trigger.WorkflowRunID == "" || s.workflowCallback == nil {
-		return nil
-	}
-	if err := s.workflowCallback.OnEventReceived(ctx, trigger); err != nil {
-		slog.Error("event received but failed to resume workflow", "event_key", eventKey, "trigger_id", trigger.ID, "error", err)
-	}
-	return nil
-}
-
-func (s *Server) receiveStandaloneEventTrigger(
-	ctx context.Context,
-	trigger *domain.EventTrigger,
-	payload json.RawMessage,
-	now time.Time,
-	eventKey string,
-) error {
-	if err := s.store.UpdateEventTriggerStatusFrom(
-		ctx,
-		trigger.ID,
-		domain.EventTriggerStatusWaiting,
-		domain.EventTriggerStatusReceived,
-		payload,
-		&now,
-		"",
-	); err != nil {
-		return receiveEventAPIError(err, "failed to update event trigger")
-	}
-
-	markEventTriggerReceived(trigger, payload, now)
-	if err := s.resumeEventSource(ctx, trigger); err != nil {
-		slog.Error("event received but failed to resume execution", "event_key", eventKey, "trigger_id", trigger.ID, "error", err)
-	}
-	return nil
-}
-
 func markEventTriggerReceived(trigger *domain.EventTrigger, payload json.RawMessage, now time.Time) {
 	trigger.Status = domain.EventTriggerStatusReceived
 	trigger.ResponsePayload = payload
@@ -273,27 +247,38 @@ func markEventTriggerReceived(trigger *domain.EventTrigger, payload json.RawMess
 }
 
 func receiveEventAPIError(err error, fallback string) error {
-	if errors.Is(err, store.ErrEventTriggerConflict) {
+	var notWaiting *store.RunNotWaitingError
+	switch {
+	case errors.Is(err, store.ErrEventTriggerConflict):
 		return huma.Error409Conflict("event trigger is not in waiting state")
+	case errors.As(err, &notWaiting):
+		return invalidRunState(notWaiting.State, runOperationSendEvent)
+	case errors.Is(err, store.ErrRunConflict):
+		return huma.Error409Conflict("run is not waiting for this event")
+	case errors.Is(err, store.ErrStepNotWaiting):
+		return huma.Error409Conflict(store.ErrStepNotWaiting.Error())
+	case errors.Is(err, store.ErrStepAwaitsApproval):
+		return huma.Error409Conflict(store.ErrStepAwaitsApproval.Error())
+	default:
+		return internalError(fallback, err)
 	}
-	return huma.Error500InternalServerError(fallback)
 }
 
+// eventNoLongerExpected reports that a wait, or what it holds, moved on before the event reached it.
+func eventNoLongerExpected(err error) bool {
+	return errors.Is(err, store.ErrEventTriggerConflict) || errors.Is(err, store.ErrRunConflict) ||
+		errors.Is(err, store.ErrStepNotWaiting) || errors.Is(err, store.ErrStepAwaitsApproval)
+}
+
+// resumeEventSource goes on with what a received wait held: a job run, queued by
+// the receive, is handed to the queue, and a workflow hears that its step has its
+// event.
 func (s *Server) resumeEventSource(ctx context.Context, trigger *domain.EventTrigger) error {
-	switch trigger.SourceType {
-	case domain.EventSourceWorkflowStep:
-		if trigger.WorkflowStepRunID == "" {
-			return nil
-		}
-		if s.workflowCallback != nil {
-			return s.workflowCallback.OnEventReceived(ctx, trigger)
-		}
-		return nil
-	case domain.EventSourceJobRun:
-		if trigger.JobRunID == "" {
-			return nil
-		}
-		return s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.StatusWaiting, domain.StatusQueued, map[string]any{"checkpoint_data": trigger.ResponsePayload})
+	switch {
+	case waitsForJobRun(trigger):
+		return s.enqueueExistingReadyRun(ctx, trigger.JobRunID)
+	case waitsForWorkflowStep(trigger) && s.workflowCallback != nil:
+		return s.workflowCallback.OnEventReceived(ctx, trigger)
 	}
 	return nil
 }
@@ -309,25 +294,9 @@ func (s *Server) handleGetEventTrigger(ctx context.Context, input *GetEventTrigg
 	if errMsg := validateEventKey(input.EventKey); errMsg != "" {
 		return nil, huma.Error400BadRequest(errMsg)
 	}
-	projectID := projectIDFromContext(ctx)
-	if projectID == "" && !isInternalCaller(ctx) {
-		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
-	}
-	trigger, err := s.resolveEventTriggerByKey(ctx, input.EventKey, projectID)
+	trigger, err := s.ownedEventTrigger(ctx, input.EventKey, "get_event_trigger.project_match", "handleGetEventTrigger")
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get event trigger")
-	}
-	if trigger == nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if err := requireProjectMatch(ctx, trigger.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAuditForProject(ctx, trigger.ProjectID, "get_event_trigger.project_match", "handleGetEventTrigger", "event_trigger", trigger.ID)
-	}
-	if err := requireEnvironmentMatch(ctx, trigger.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
+		return nil, err
 	}
 	return &GetEventTriggerOutput{Body: trigger}, nil
 }
@@ -339,29 +308,14 @@ type CancelEventTriggerOutput struct {
 	Body *domain.EventTrigger
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Tenant checks and the durable cancellation of the waiter stay together.
 func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEventTriggerInput) (*CancelEventTriggerOutput, error) {
 	if errMsg := validateEventKey(input.EventKey); errMsg != "" {
 		return nil, huma.Error400BadRequest(errMsg)
 	}
-	projectID := projectIDFromContext(ctx)
-	if projectID == "" && !isInternalCaller(ctx) {
-		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
-	}
-	trigger, err := s.resolveEventTriggerByKey(ctx, input.EventKey, projectID)
+	trigger, err := s.ownedEventTrigger(ctx, input.EventKey, "cancel_event_trigger.project_match", "handleCancelEventTrigger")
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get event trigger")
-	}
-	if trigger == nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if err := requireProjectMatch(ctx, trigger.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
-	}
-	if projectID == "" && isInternalCaller(ctx) {
-		s.emitInternalSecretBypassAuditForProject(ctx, trigger.ProjectID, "cancel_event_trigger.project_match", "handleCancelEventTrigger", "event_trigger", trigger.ID)
-	}
-	if err := requireEnvironmentMatch(ctx, trigger.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("event trigger not found")
+		return nil, err
 	}
 	if err := s.requireEventTriggerMutationPermission(ctx, trigger, eventTriggerMutationCancel); err != nil {
 		return nil, err
@@ -370,11 +324,19 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 		return nil, huma.Error409Conflict("event trigger is not in waiting state")
 	}
 	now := time.Now()
-	if err := s.store.UpdateEventTriggerStatusFrom(ctx, trigger.ID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusCanceled, nil, nil, "canceled by user"); err != nil {
+	triggerScope, err := requestScopeIn(ctx, trigger.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	projectScope, err := requestProjectScope(trigger.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.eventTriggerStore().UpdateEventTriggerStatusFromScoped(ctx, triggerScope, trigger.ID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusCanceled, nil, nil, "canceled by user"); err != nil {
 		if errors.Is(err, store.ErrEventTriggerConflict) {
 			return nil, huma.Error409Conflict("event trigger is not in waiting state")
 		}
-		return nil, huma.Error500InternalServerError("failed to cancel event trigger")
+		return nil, internalError("failed to cancel event trigger", err)
 	}
 	trigger.Status = domain.EventTriggerStatusCanceled
 	trigger.Error = "canceled by user"
@@ -382,25 +344,29 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 	switch trigger.SourceType {
 	case domain.EventSourceWorkflowStep:
 		if trigger.WorkflowStepRunID != "" {
-			if stepErr := s.store.UpdateStepRunStatus(ctx, trigger.WorkflowStepRunID, domain.StepFailed, map[string]any{"finished_at": now, "error": "event trigger canceled by user"}); stepErr != nil {
-				slog.Error("failed to fail step after trigger cancel", "step_run_id", trigger.WorkflowStepRunID, "error", stepErr)
+			if stepErr := s.workflowRunStore().UpdateStepRunStatusScoped(ctx, projectScope, trigger.WorkflowStepRunID, domain.StepFailed, map[string]any{fieldFinishedAt: now, fieldError: "event trigger canceled by user"}); stepErr != nil {
+				slog.Error("failed to fail step after trigger cancel", "step_run_id", trigger.WorkflowStepRunID, fieldError, stepErr)
 			} else if trigger.WorkflowRunID != "" && s.workflowCallback != nil {
 				s.workflowCallback.OnStepFailed(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)
 			}
 		}
 	case domain.EventSourceJobRun:
 		if trigger.JobRunID != "" {
-			if runErr := s.store.UpdateRunStatus(ctx, trigger.JobRunID, domain.StatusWaiting, domain.StatusCanceled, nil); runErr != nil {
-				slog.Error("failed to cancel job run after trigger cancel", "job_run_id", trigger.JobRunID, "error", runErr)
+			scope, scopeErr := requestProjectScope(trigger.ProjectID)
+			if scopeErr != nil {
+				return nil, scopeErr
+			}
+			if runErr := s.runStore().UpdateRunStatusScoped(ctx, scope, trigger.JobRunID, domain.RunStateWaiting, domain.RunStateCanceled, nil); runErr != nil {
+				slog.Error("failed to cancel job run after trigger cancel", "job_run_id", trigger.JobRunID, fieldError, runErr)
 			}
 		}
 	}
 	if s.metrics != nil {
-		attrs := metric.WithAttributes(attribute.String("source_type", trigger.SourceType), attribute.String("project_id", trigger.ProjectID))
+		attrs := metric.WithAttributes(attribute.String("source_type", trigger.SourceType))
 		s.metrics.EventTriggersTimedOut.Add(ctx, 1, attrs)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventTriggerCancelled, "event_trigger", trigger.ID, map[string]any{
-		"event_key":   input.EventKey,
+		fieldEventKey: input.EventKey,
 		"source_type": trigger.SourceType,
 	})
 	return &CancelEventTriggerOutput{Body: trigger}, nil
@@ -426,15 +392,20 @@ func (s *Server) handleListEventTriggers(ctx context.Context, input *ListEventTr
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	triggers, err := s.store.ListEventTriggersByProject(ctx, projectID, environmentIDFromContext(ctx), input.Status, input.WorkflowRunID, input.SourceType, limit+1, cursor)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list event triggers")
+		return nil, err
+	}
+	triggers, err := s.eventTriggerStore().ListEventTriggersByProjectScoped(ctx, scope, input.Status, input.WorkflowRunID, input.SourceType, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list event triggers", err)
 	}
 	return &ListEventTriggersOutput{Body: paginatedResult(triggers, limit, func(t domain.EventTrigger) string {
-		return t.RequestedAt.Format(time.RFC3339Nano)
+		return rowCursor(t.RequestedAt, t.ID)
 	})}, nil
 }
 
+//nolint:gocyclo,cyclop // Decides whether a repeated send is the same event; the comparisons stay together.
 func payloadsMatch(a, b json.RawMessage) bool {
 	if len(a) == 0 && len(b) == 0 {
 		return true
@@ -465,6 +436,7 @@ func payloadsMatch(a, b json.RawMessage) bool {
 	return jsonValuesEqual(va, vb)
 }
 
+//nolint:gocognit,gocyclo,cyclop // Decides whether a repeated send is the same event; the type cases stay together.
 func jsonValuesEqual(a, b any) bool {
 	switch av := a.(type) {
 	case nil:
@@ -507,12 +479,7 @@ func jsonValuesEqual(a, b any) bool {
 }
 
 func payloadHasJSONWhitespace(payload []byte) bool {
-	for _, c := range payload {
-		if isJSONWhitespace(c) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(payload, isJSONWhitespace)
 }
 
 func payloadsEqualIgnoringJSONWhitespace(a, b []byte) bool {
@@ -531,10 +498,10 @@ func payloadsEqualIgnoringJSONWhitespace(a, b []byte) bool {
 	}
 }
 
-func nextJSONPayloadByte(payload []byte, index *int, inString *bool, escaped *bool) (byte, bool) {
+func nextJSONPayloadByte(payload []byte, index *int, inString, escaped *bool) (byte, bool) {
 	for *index < len(payload) {
 		c := payload[*index]
-		*index = *index + 1
+		*index++
 		if !*inString && isJSONWhitespace(c) {
 			continue
 		}
@@ -559,47 +526,34 @@ func isJSONWhitespace(c byte) bool {
 	return c == ' ' || c == '\n' || c == '\r' || c == '\t'
 }
 
-type GetEventTriggerStatsInput struct{}
-type GetEventTriggerStatsOutput struct {
-	Body any
-}
+type (
+	GetEventTriggerStatsInput  struct{}
+	GetEventTriggerStatsOutput struct {
+		Body any
+	}
+)
 
 func (s *Server) handleGetEventTriggerStats(ctx context.Context, _ *GetEventTriggerStatsInput) (*GetEventTriggerStatsOutput, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
-	stats, err := s.store.GetEventTriggerStats(ctx, projectID, environmentIDFromContext(ctx))
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get event trigger stats")
+		return nil, err
+	}
+	stats, err := s.eventTriggerStore().GetEventTriggerStatsScoped(ctx, scope)
+	if err != nil {
+		return nil, internalError("failed to get event trigger stats", err)
 	}
 	return &GetEventTriggerStatsOutput{Body: stats}, nil
-}
-
-func (s *Server) enqueueEventTriggerRecord(trigger *domain.EventTrigger, status string) {
-	if s.chExporter == nil || trigger == nil {
-		return
-	}
-	var waitDurationMs uint64
-	var receivedAt *time.Time
-	if trigger.ReceivedAt != nil {
-		t := *trigger.ReceivedAt
-		receivedAt = &t
-		waitDurationMs = uint64(max(trigger.ReceivedAt.Sub(trigger.RequestedAt).Milliseconds(), 0))
-	}
-	s.chExporter.Enqueue(clickhouse.EventTriggerEventRecord{
-		TriggerID: trigger.ID, EventKey: trigger.EventKey, ProjectID: trigger.ProjectID,
-		SourceType: trigger.SourceType, Status: status,
-		TimeoutSecs:    uint32(max(trigger.TimeoutSecs, 0)), //nolint:gosec // timeout is always non-negative
-		WaitDurationMs: waitDurationMs, CreatedAt: trigger.RequestedAt, ReceivedAt: receivedAt,
-	})
 }
 
 func senderIdentity(ctx context.Context) string {
 	if pid := projectIDFromContext(ctx); pid != "" {
 		return "api-key:" + pid
 	}
-	return "internal"
+	return wordInternal
 }
 
 type SendEventByPrefixInput struct {
@@ -610,19 +564,27 @@ type SendEventByPrefixOutput struct {
 	Body map[string]any
 }
 
+//nolint:gocognit,gocyclo,maintidx,cyclop // Access checks and the durable receive stay in order in one place.
 func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventByPrefixInput) (*SendEventByPrefixOutput, error) {
 	prefix := input.Prefix
 	if errMsg := validateEventKey(prefix); errMsg != "" {
 		return nil, huma.Error400BadRequest(errMsg)
 	}
 	req := input.Body
+	if err := validatePayloadSize(req.Payload); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
-	triggers, err := s.store.ListEventTriggersByKeyPrefix(ctx, prefix, projectID)
+	listScope, err := requestProjectScope(projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list triggers by prefix")
+		return nil, err
+	}
+	triggers, err := s.eventTriggerStore().ListEventTriggersByKeyPrefixScoped(ctx, listScope, prefix)
+	if err != nil {
+		return nil, internalError("failed to list triggers by prefix", err)
 	}
 	filtered := triggers[:0]
 	for i := range triggers {
@@ -632,6 +594,16 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 		if err := s.requireEventTriggerMutationPermission(ctx, &triggers[i], eventTriggerMutationSend); err != nil {
 			continue
 		}
+		if match, err := eventfilter.Eval(triggers[i].FilterExpr, req.Payload); err != nil || !match {
+			continue
+		}
+		if err := s.requireWaitJobReach(ctx, &triggers[i]); err != nil {
+			var refused huma.StatusError
+			if errors.As(err, &refused) && refused.GetStatus() < http.StatusInternalServerError {
+				continue
+			}
+			return nil, err
+		}
 		filtered = append(filtered, triggers[i])
 	}
 	triggers = filtered
@@ -639,46 +611,141 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 		return &SendEventByPrefixOutput{Body: map[string]any{"resolved": 0, "triggers": []any{}}}, nil
 	}
 	now := time.Now()
-	sentBy := senderIdentity(ctx)
-	triggerIDs := make([]string, len(triggers))
-	triggerMap := make(map[string]*domain.EventTrigger, len(triggers))
-	for i := range triggers {
-		triggerIDs[i] = triggers[i].ID
-		triggerMap[triggers[i].ID] = &triggers[i]
-	}
-	resolvedIDs, err := s.store.BatchReceiveEventTriggers(ctx, triggerIDs, req.Payload, now, sentBy)
+	scope, err := requestTenantScope(ctx)
 	if err != nil {
-		slog.Error("batch receive failed", "prefix", prefix, "project_id", projectID, "trigger_count", len(triggerIDs), "error", err)
+		return nil, err
 	}
-	resolved := make([]domain.EventTrigger, 0, len(resolvedIDs))
-	for _, id := range resolvedIDs {
-		trigger := triggerMap[id]
-		trigger.Status = domain.EventTriggerStatusReceived
-		trigger.ReceivedAt = &now
-		trigger.ResponsePayload = req.Payload
-		trigger.SentBy = sentBy
-		if err := s.resumeEventSource(ctx, trigger); err != nil {
-			slog.Error("failed to resume event source by prefix", "trigger_id", trigger.ID, "project_id", trigger.ProjectID, "event_key", trigger.EventKey, "error", err)
-		}
-		s.publishTriggerStatusChange(ctx, trigger)
-		resolved = append(resolved, *trigger)
-	}
-	for i := range resolved {
-		s.enqueueEventTriggerRecord(&resolved[i], domain.EventTriggerStatusReceived)
-	}
+	resolved := s.receiveEventTriggers(ctx, scope, triggers, req.Payload, now, senderIdentity(ctx))
 	if s.metrics != nil {
-		for _, t := range resolved {
-			attrs := metric.WithAttributes(attribute.String("source_type", t.SourceType), attribute.String("project_id", t.ProjectID))
+		for i := range resolved {
+			t := &resolved[i]
+			attrs := metric.WithAttributes(attribute.String("source_type", t.SourceType))
 			s.metrics.EventTriggersReceived.Add(ctx, 1, attrs)
 			s.metrics.EventTriggerWaitDuration.Record(ctx, now.Sub(t.RequestedAt).Seconds(), attrs)
 		}
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSentByPrefix, "event_trigger", "", map[string]any{
-		"prefix":        prefix,
-		"trigger_count": len(resolved),
-		"payload_size":  len(req.Payload),
+		"prefix":         prefix,
+		"trigger_count":  len(resolved),
+		fieldPayloadSize: len(req.Payload),
 	})
 	return &SendEventByPrefixOutput{Body: map[string]any{"resolved": len(resolved), "triggers": resolved}}, nil
+}
+
+// eventBatchReceiver is a workflow callback that resumes many event waits of workflow steps in a
+// number of statements that does not grow with them.
+type eventBatchReceiver interface {
+	ReceiveEvents(
+		ctx context.Context,
+		scope store.TenantScope,
+		waits []store.EventStepWait,
+		payload json.RawMessage,
+		receivedAt time.Time,
+		sentBy string,
+	) ([]store.EventStepWait, error)
+}
+
+// receiveEventTriggers delivers payload to each wait and returns those it received, in order. The
+// wait of a workflow step is received together with the others of its kind, and its workflow moves
+// on in the same transactions, so a wait whose workflow cannot move keeps waiting. The wait of a job
+// run is received in the transaction that moves its run, as a single send does. Waits that hold
+// nothing are marked together.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // The durable receive and resume of waiting steps stays whole.
+func (s *Server) receiveEventTriggers(
+	ctx context.Context,
+	scope store.TenantScope,
+	triggers []domain.EventTrigger,
+	payload json.RawMessage,
+	now time.Time,
+	sentBy string,
+) []domain.EventTrigger {
+	received := make(map[string]bool, len(triggers))
+	batched := make(map[string]bool)
+	var stepWaits []store.EventStepWait
+	if batcher, ok := s.workflowCallback.(eventBatchReceiver); ok {
+		for i := range triggers {
+			trigger := &triggers[i]
+			if trigger.SourceType == domain.EventSourceWorkflowStep && trigger.WorkflowStepRunID != "" && trigger.WorkflowRunID != "" {
+				stepWaits = append(stepWaits, store.EventStepWait{TriggerID: trigger.ID, StepRunID: trigger.WorkflowStepRunID})
+			}
+		}
+		var done []store.EventStepWait
+		var err error
+		if len(stepWaits) > 0 {
+			done, err = batcher.ReceiveEvents(ctx, scope, stepWaits, payload, now, sentBy)
+		}
+		if err != nil {
+			logBatchReceiveFailure(ctx, err, len(stepWaits)-len(done))
+		}
+		for _, wait := range done {
+			received[wait.TriggerID] = true
+		}
+		for _, wait := range stepWaits {
+			batched[wait.TriggerID] = true
+		}
+	}
+
+	var others []string
+	for i := range triggers {
+		trigger := &triggers[i]
+		if batched[trigger.ID] {
+			continue
+		}
+		if !waitsForJobRun(trigger) && !waitsForWorkflowStep(trigger) {
+			others = append(others, trigger.ID)
+			continue
+		}
+		if err := s.receiveEventTrigger(ctx, scope, trigger, payload, now); err != nil {
+			if !eventNoLongerExpected(err) {
+				slog.Error("failed to receive event by prefix", "trigger_id", trigger.ID, "source_type", trigger.SourceType, fieldError, err)
+			}
+			continue
+		}
+		received[trigger.ID] = true
+		if err := s.eventTriggerStore().SetEventTriggerSentBy(ctx, scope, trigger.ID, sentBy); err != nil {
+			slog.Warn("failed to set sent_by", "trigger_id", trigger.ID, fieldError, err)
+		}
+	}
+	if len(others) > 0 {
+		marked, err := s.eventTriggerStore().BatchReceiveEventTriggers(ctx, scope, others, payload, now, sentBy)
+		if err != nil {
+			slog.Error("batch receive failed", "trigger_count", len(others), fieldError, err)
+		}
+		for _, id := range marked {
+			received[id] = true
+		}
+	}
+
+	resolved := make([]domain.EventTrigger, 0, len(received))
+	for i := range triggers {
+		trigger := &triggers[i]
+		if !received[trigger.ID] {
+			continue
+		}
+		markEventTriggerReceived(trigger, payload, now)
+		trigger.SentBy = sentBy
+		if !batched[trigger.ID] {
+			if err := s.resumeEventSource(ctx, trigger); err != nil {
+				slog.Error("failed to resume event source by prefix", "trigger_id", trigger.ID, fieldProjectID, trigger.ProjectID, fieldEventKey, trigger.EventKey, fieldError, err)
+			}
+		}
+		s.publishTriggerStatusChange(ctx, trigger)
+		resolved = append(resolved, *trigger)
+	}
+	return resolved
+}
+
+// logBatchReceiveFailure says why a send resumed fewer workflow waits than it matched. The waits it
+// did not resume are still waiting, so the sender can send again. A project over its enqueue rate
+// is not an error of the server.
+func logBatchReceiveFailure(ctx context.Context, err error, unresumed int) {
+	if errors.Is(err, queue.ErrEnqueueThrottled) {
+		slog.WarnContext(ctx, "event send resumed part of its waits: project is over its enqueue rate",
+			"unresumed", unresumed, fieldError, err)
+		return
+	}
+	slog.ErrorContext(ctx, "failed to resume event waits by prefix", "unresumed", unresumed, fieldError, err)
 }
 
 type purgeEventTriggersRequest struct {
@@ -704,12 +771,15 @@ func (s *Server) handlePurgeEventTriggers(ctx context.Context, input *PurgeEvent
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project context is required -- authenticate with an API key")
 	}
-	environmentID := environmentIDFromContext(ctx)
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
 	before := time.Now().Add(-time.Duration(req.OlderThanDays) * 24 * time.Hour)
 	if req.DryRun {
-		count, err := s.store.CountEventTriggersFinishedBeforeForProject(ctx, projectID, environmentID, before)
+		count, err := s.eventTriggerStore().CountEventTriggersFinishedBeforeForProject(ctx, scope, before)
 		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to count triggers")
+			return nil, internalError("failed to count triggers", err)
 		}
 		s.emitAuditEvent(ctx, domain.AuditActionEventTriggerPurged, "event_trigger", "", map[string]any{
 			"dry_run":         true,
@@ -718,13 +788,13 @@ func (s *Server) handlePurgeEventTriggers(ctx context.Context, input *PurgeEvent
 		})
 		return &PurgeEventTriggersOutput{Body: map[string]any{"dry_run": true, "would_delete": count}}, nil
 	}
-	deleted, err := s.store.DeleteEventTriggersFinishedBeforeForProject(ctx, projectID, environmentID, before, 10000)
+	deleted, err := s.eventTriggerStore().DeleteEventTriggersFinishedBeforeForProject(ctx, scope, before, eventTriggerPurgeBatch)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to purge triggers")
+		return nil, internalError("failed to purge triggers", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventTriggerPurged, "event_trigger", "", map[string]any{
-		"deleted":         deleted,
+		fieldDeleted:      deleted,
 		"older_than_days": req.OlderThanDays,
 	})
-	return &PurgeEventTriggersOutput{Body: map[string]any{"deleted": deleted}}, nil
+	return &PurgeEventTriggersOutput{Body: map[string]any{fieldDeleted: deleted}}, nil
 }

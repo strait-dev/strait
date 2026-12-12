@@ -4,16 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sort"
-	"strings"
 	"time"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
+	"strait/internal/workflow"
 )
 
 type approveWorkflowStepRequest struct {
@@ -37,12 +36,9 @@ type ListWorkflowRunsOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListWorkflowRuns(ctx context.Context, input *ListWorkflowRunsInput) (*ListWorkflowRunsOutput, error) {
 	// Verify the parent workflow belongs to the caller's project.
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
@@ -50,13 +46,17 @@ func (s *Server) handleListWorkflowRuns(ctx context.Context, input *ListWorkflow
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	runs, err := s.store.ListWorkflowRuns(ctx, input.WorkflowID, limit+1, cursor)
+	scope, err := requestScopeIn(ctx, wf.ProjectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow runs")
+		return nil, err
+	}
+	runs, err := s.workflowRunStore().ListWorkflowRunsScoped(ctx, scope, input.WorkflowID, limit+1, cursor)
+	if err != nil {
+		return nil, internalError("failed to list workflow runs", err)
 	}
 
 	return &ListWorkflowRunsOutput{Body: paginatedResult(runs, limit, func(run domain.WorkflowRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(run.CreatedAt, run.ID)
 	})}, nil
 }
 
@@ -97,18 +97,23 @@ func (s *Server) handleListWorkflowRunsByProject(ctx context.Context, input *Lis
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
+	scope, err := requestScopeIn(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+
 	var runs []domain.WorkflowRun
 	if input.TagKey != "" {
-		runs, err = s.store.ListWorkflowRunsByTag(ctx, projectID, input.TagKey, input.TagValue, limit+1, cursor)
+		runs, err = s.workflowRunStore().ListWorkflowRunsByTagScoped(ctx, scope, input.TagKey, input.TagValue, limit+1, cursor)
 	} else {
-		runs, err = s.store.ListWorkflowRunsByProject(ctx, projectID, status, limit+1, cursor)
+		runs, err = s.workflowRunStore().ListWorkflowRunsByProjectScoped(ctx, scope, status, limit+1, cursor)
 	}
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow runs")
+		return nil, internalError("failed to list workflow runs", err)
 	}
 
 	return &ListWorkflowRunsByProjectOutput{Body: paginatedResult(runs, limit, func(run domain.WorkflowRun) string {
-		return run.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(run.CreatedAt, run.ID)
 	})}, nil
 }
 
@@ -118,15 +123,9 @@ type GetWorkflowRunInput struct {
 type GetWorkflowRunOutput struct{ Body *domain.WorkflowRun }
 
 func (s *Server) handleGetWorkflowRun(ctx context.Context, input *GetWorkflowRunInput) (*GetWorkflowRunOutput, error) {
-	run, err := s.getWorkflowRunWithStatusReadModel(ctx, input.WorkflowRunID)
+	run, err := findWorkflowRunWith(ctx, input.WorkflowRunID, s.getWorkflowRunWithStatusReadModel)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow run")
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, lookupError(err, store.ErrWorkflowRunNotFound, "workflow run not found", "failed to get workflow run")
 	}
 
 	return &GetWorkflowRunOutput{Body: run}, nil
@@ -138,54 +137,42 @@ type CancelWorkflowRunInput struct {
 type CancelWorkflowRunOutput struct{ Body *domain.WorkflowRun }
 
 func (s *Server) handleCancelWorkflowRun(ctx context.Context, input *CancelWorkflowRunInput) (*CancelWorkflowRunOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRunToAct(ctx, input.WorkflowRunID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow run")
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, err
 	}
 
 	if run.Status.IsTerminal() {
 		return nil, huma.Error400BadRequest("workflow run already in terminal state")
 	}
 
-	if err := s.store.UpdateWorkflowRunStatus(ctx, run.ID, run.Status, domain.WfStatusCanceled, map[string]any{
-		"finished_at": time.Now(),
-		"error":       "canceled by user",
-	}); err != nil {
+	if s.workflowCallback == nil {
+		return nil, huma.Error503ServiceUnavailable("workflow engine not available")
+	}
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	ended, err := s.workflowCallback.EndRuns(ctx, scope, []string{run.ID}, domain.WorkflowRunEnd{
+		Status: domain.WfStatusCanceled,
+		Error:  "canceled by user",
+		Reason: "workflow canceled by user",
+	})
+	if err != nil {
+		return nil, internalError("failed to cancel workflow run", err)
+	}
+	if len(ended) == 0 {
+		// The run finished since it was read.
 		return nil, huma.Error409Conflict("failed to cancel workflow run")
 	}
-	now := time.Now()
-	reason := "workflow canceled by user"
 
-	// Bulk-cancel all non-terminal step runs in one UPDATE.
-	if _, err := s.store.CancelNonTerminalStepRuns(ctx, run.ID, now, reason); err != nil {
-		return nil, huma.Error500InternalServerError("failed to cancel workflow step runs")
-	}
-
-	// Bulk-cancel all non-terminal job runs linked to this workflow run.
-	if _, err := s.store.CancelJobRunsByWorkflowRun(ctx, run.ID, now, reason); err != nil {
-		return nil, huma.Error500InternalServerError("failed to cancel workflow job runs")
-	}
-
-	// Cancel any pending event triggers for this workflow (non-fatal).
-	if _, triggerErr := s.store.CancelEventTriggersByWorkflowRun(ctx, run.ID); triggerErr != nil {
-		slog.Warn("failed to cancel event triggers for workflow (non-fatal)", "workflow_run_id", run.ID, "error", triggerErr)
-	}
-
-	updatedRun, err := s.store.GetWorkflowRun(ctx, run.ID)
+	updatedRun, err := s.tenantWorkflowRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated workflow run")
+		return nil, internalError("failed to get updated workflow run", err)
 	}
-	s.publishWorkflowRunHook(ctx, updatedRun, run.Status, domain.WfStatusCanceled, "cancel")
-
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunCancelled, "workflow_run", run.ID, map[string]any{
-		"workflow_id":     run.WorkflowID,
-		"previous_status": string(run.Status),
+		fieldWorkflowID:     run.WorkflowID,
+		fieldPreviousStatus: string(run.Status),
 	})
 
 	return &CancelWorkflowRunOutput{Body: updatedRun}, nil
@@ -197,15 +184,9 @@ type PauseWorkflowRunInput struct {
 type PauseWorkflowRunOutput struct{ Body *domain.WorkflowRun }
 
 func (s *Server) handlePauseWorkflowRun(ctx context.Context, input *PauseWorkflowRunInput) (*PauseWorkflowRunOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRunToAct(ctx, input.WorkflowRunID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow run")
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, err
 	}
 	if run.Status.IsTerminal() {
 		return nil, huma.Error400BadRequest("workflow run already in terminal state")
@@ -217,23 +198,25 @@ func (s *Server) handlePauseWorkflowRun(ctx context.Context, input *PauseWorkflo
 		return nil, huma.Error400BadRequest("workflow run can only be paused from running state")
 	}
 
-	if err := s.store.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusPaused, nil); err != nil {
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.workflowRunStore().UpdateWorkflowRunStatusScoped(ctx, scope, run.ID, domain.WfStatusRunning, domain.WfStatusPaused, nil); err != nil {
 		return nil, huma.Error409Conflict("failed to pause workflow run")
 	}
 
 	// Mark affected job runs so resume knows to re-dispatch them (non-fatal).
-	if _, markErr := s.store.MarkJobRunsPausedByWorkflowRun(ctx, run.ID); markErr != nil {
-		slog.Warn("failed to mark job runs paused", "workflow_run_id", run.ID, "error", markErr)
+	if _, markErr := s.workflowRunStore().MarkJobRunsPausedByWorkflowRun(ctx, run.ID); markErr != nil {
+		slog.Warn("failed to mark job runs paused", fieldWorkflowRunID, run.ID, fieldError, markErr)
 	}
 
-	updatedRun, err := s.store.GetWorkflowRun(ctx, run.ID)
+	updatedRun, err := s.tenantWorkflowRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated workflow run")
+		return nil, internalError("failed to get updated workflow run", err)
 	}
-	s.publishWorkflowRunHook(ctx, updatedRun, run.Status, domain.WfStatusPaused, "pause")
-
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunPaused, "workflow_run", run.ID, map[string]any{
-		"workflow_id": run.WorkflowID,
+		fieldWorkflowID: run.WorkflowID,
 	})
 
 	return &PauseWorkflowRunOutput{Body: updatedRun}, nil
@@ -249,32 +232,24 @@ func (s *Server) handleResumeWorkflowRun(ctx context.Context, input *ResumeWorkf
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRunToAct(ctx, input.WorkflowRunID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow run")
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, err
 	}
 	if run.Status != domain.WfStatusPaused {
 		return nil, huma.Error400BadRequest("workflow run is not paused")
 	}
 
 	if err := s.workflowCallback.ResumeWorkflowRun(ctx, input.WorkflowRunID); err != nil {
-		return nil, huma.Error409Conflict(err.Error())
+		return nil, resumeError(err)
 	}
 
-	updatedRun, err := s.store.GetWorkflowRun(ctx, run.ID)
+	updatedRun, err := s.tenantWorkflowRun(ctx, run.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated workflow run")
+		return nil, internalError("failed to get updated workflow run", err)
 	}
-	s.publishWorkflowRunHook(ctx, updatedRun, run.Status, domain.WfStatusRunning, "resume")
-
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunResumed, "workflow_run", run.ID, map[string]any{
-		"workflow_id": run.WorkflowID,
+		fieldWorkflowID: run.WorkflowID,
 	})
 
 	return &ResumeWorkflowRunOutput{Body: updatedRun}, nil
@@ -286,20 +261,13 @@ type GetWorkflowRunLabelsInput struct {
 type GetWorkflowRunLabelsOutput struct{ Body any }
 
 func (s *Server) handleGetWorkflowRunLabels(ctx context.Context, input *GetWorkflowRunLabelsInput) (*GetWorkflowRunLabelsOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
-	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow run")
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+	if _, err := s.ownedWorkflowRun(ctx, input.WorkflowRunID); err != nil {
+		return nil, err
 	}
 
-	labels, err := s.store.ListWorkflowRunLabels(ctx, input.WorkflowRunID)
+	labels, err := s.workflowRunStore().ListWorkflowRunLabels(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow run labels")
+		return nil, internalError("failed to list workflow run labels", err)
 	}
 	return &GetWorkflowRunLabelsOutput{Body: map[string]any{"labels": labels}}, nil
 }
@@ -312,15 +280,9 @@ type ListWorkflowStepRunsInput struct {
 type ListWorkflowStepRunsOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListWorkflowStepRuns(ctx context.Context, input *ListWorkflowStepRunsInput) (*ListWorkflowStepRunsOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow run")
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, err
 	}
 
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
@@ -328,31 +290,23 @@ func (s *Server) handleListWorkflowStepRuns(ctx context.Context, input *ListWork
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	stepRuns, err := s.store.ListStepRunsByWorkflowRun(ctx, input.WorkflowRunID, limit+1, cursor)
+	stepRuns, err := s.visibleStepRuns(ctx, run.ProjectID, input.WorkflowRunID, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow step runs")
+		return nil, internalError("failed to list workflow step runs", err)
 	}
 
 	return &ListWorkflowStepRunsOutput{Body: paginatedResult(stepRuns, limit, func(sr domain.WorkflowStepRun) string {
-		return sr.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(sr.CreatedAt, sr.ID)
 	})}, nil
 }
 
-func (s *Server) loadScopedWorkflowRunForStepMutation(ctx context.Context, workflowRunID string) (*domain.WorkflowRun, error) {
-	run, err := s.store.GetWorkflowRun(ctx, workflowRunID)
-	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow run")
+// stepActionError answers a failed approve, skip or force-complete: what the
+// step does not allow is the caller's to know, and anything else is ours.
+func stepActionError(failed string, err error) error {
+	if refused, ok := errors.AsType[*workflow.StepRefusedError](err); ok {
+		return huma.Error400BadRequest(refused.Error())
 	}
-	if run == nil {
-		return nil, huma.Error404NotFound("workflow run not found")
-	}
-	if projectID := projectIDFromContext(ctx); projectID != "" && run.ProjectID != projectID {
-		return nil, huma.Error404NotFound("workflow run not found")
-	}
-	return run, nil
+	return internalError(failed, err)
 }
 
 type ApproveWorkflowStepInput struct {
@@ -367,7 +321,11 @@ func (s *Server) handleApproveWorkflowStep(ctx context.Context, input *ApproveWo
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	beforeRun, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRunToAct(ctx, input.WorkflowRunID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -378,35 +336,27 @@ func (s *Server) handleApproveWorkflowStep(ctx context.Context, input *ApproveWo
 	}
 
 	if err := s.workflowCallback.ApproveStep(ctx, input.WorkflowRunID, input.StepRef, approver); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, stepActionError("failed to approve workflow step", err)
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
+	stepRun, err := s.workflowRunStore().GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to fetch workflow step run")
+		return nil, internalError("failed to fetch workflow step run", err)
 	}
-	approval, err := s.store.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
+	approval, err := s.workflowRunStore().GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to fetch workflow step approval")
-	}
-
-	afterRun, afterErr := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
-	if afterErr != nil {
-		slog.Warn("failed to get workflow run after approve step", "workflow_run_id", input.WorkflowRunID, "error", afterErr)
-	}
-	if afterErr == nil && afterRun != nil && beforeRun.Status != afterRun.Status {
-		s.publishWorkflowRunHook(ctx, afterRun, beforeRun.Status, afterRun.Status, "approve_step")
+		return nil, internalError("failed to fetch workflow step approval", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepApproved, "workflow_step", stepRun.ID, map[string]any{
-		"workflow_run_id": input.WorkflowRunID,
-		"step_ref":        input.StepRef,
-		"approver":        approver,
+		fieldWorkflowRunID: input.WorkflowRunID,
+		fieldStepRef:       input.StepRef,
+		"approver":         approver,
 	})
 
 	return &ApproveWorkflowStepOutput{Body: map[string]any{
-		"step_run": stepRun,
-		"approval": approval,
+		fieldStepRun: stepRun,
+		"approval":   approval,
 	}}, nil
 }
 
@@ -422,35 +372,31 @@ func (s *Server) handleSkipWorkflowStep(ctx context.Context, input *SkipWorkflow
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	beforeRun, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRunToAct(ctx, input.WorkflowRunID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
 		return nil, err
 	}
 
 	if err := s.workflowCallback.SkipStep(ctx, input.WorkflowRunID, input.StepRef, input.Body.Reason, actorFromContext(ctx)); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, stepActionError("failed to skip workflow step", err)
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
+	stepRun, err := s.workflowRunStore().GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to fetch workflow step run")
-	}
-
-	afterRun, afterErr := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
-	if afterErr != nil {
-		slog.Warn("failed to get workflow run after skip step", "workflow_run_id", input.WorkflowRunID, "error", afterErr)
-	}
-	if afterErr == nil && afterRun != nil && beforeRun.Status != afterRun.Status {
-		s.publishWorkflowRunHook(ctx, afterRun, beforeRun.Status, afterRun.Status, "skip_step")
+		return nil, internalError("failed to fetch workflow step run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepSkipped, "workflow_step", stepRun.ID, map[string]any{
-		"workflow_run_id": input.WorkflowRunID,
-		"step_ref":        input.StepRef,
-		"reason":          input.Body.Reason,
+		fieldWorkflowRunID: input.WorkflowRunID,
+		fieldStepRef:       input.StepRef,
+		fieldReason:        input.Body.Reason,
 	})
 
-	return &SkipWorkflowStepOutput{Body: map[string]any{"step_run": stepRun}}, nil
+	return &SkipWorkflowStepOutput{Body: map[string]any{fieldStepRun: stepRun}}, nil
 }
 
 type ForceCompleteWorkflowStepInput struct {
@@ -465,34 +411,30 @@ func (s *Server) handleForceCompleteWorkflowStep(ctx context.Context, input *For
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	beforeRun, err := s.loadScopedWorkflowRunForStepMutation(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRunToAct(ctx, input.WorkflowRunID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
 		return nil, err
 	}
 
 	if err := s.workflowCallback.ForceCompleteStep(ctx, input.WorkflowRunID, input.StepRef, input.Body.Result); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, stepActionError("failed to force-complete workflow step", err)
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
+	stepRun, err := s.workflowRunStore().GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to fetch workflow step run")
-	}
-
-	afterRun, afterErr := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
-	if afterErr != nil {
-		slog.Warn("failed to get workflow run after force-complete step", "workflow_run_id", input.WorkflowRunID, "error", afterErr)
-	}
-	if afterErr == nil && afterRun != nil && beforeRun.Status != afterRun.Status {
-		s.publishWorkflowRunHook(ctx, afterRun, beforeRun.Status, afterRun.Status, "force_complete_step")
+		return nil, internalError("failed to fetch workflow step run", err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepForceCompleted, "workflow_step", stepRun.ID, map[string]any{
-		"workflow_run_id": input.WorkflowRunID,
-		"step_ref":        input.StepRef,
+		fieldWorkflowRunID: input.WorkflowRunID,
+		fieldStepRef:       input.StepRef,
 	})
 
-	return &ForceCompleteWorkflowStepOutput{Body: map[string]any{"step_run": stepRun}}, nil
+	return &ForceCompleteWorkflowStepOutput{Body: map[string]any{fieldStepRun: stepRun}}, nil
 }
 
 type RetryWorkflowRunInput struct {
@@ -505,34 +447,40 @@ func (s *Server) handleRetryWorkflowRun(ctx context.Context, input *RetryWorkflo
 		return nil, huma.Error503ServiceUnavailable("workflow engine unavailable")
 	}
 
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, newRun, err := s.retryWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow run")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
-	}
-
-	if !run.Status.IsTerminal() {
-		return nil, huma.Error400BadRequest("can only retry a workflow run in terminal state")
-	}
-
-	newRun, err := s.workflowEngine.RetryWorkflowRun(ctx, input.WorkflowRunID)
-	if err != nil {
-		return nil, huma.Error500InternalServerError(fmt.Sprintf("failed to retry workflow run: %v", err))
-	}
-
-	s.publishWorkflowRunHook(ctx, newRun, domain.WfStatusPending, newRun.Status, "retry")
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunRetried, "workflow_run", newRun.ID, map[string]any{
-		"original_run_id": input.WorkflowRunID,
-		"workflow_id":     run.WorkflowID,
+		fieldOriginalRunID: input.WorkflowRunID,
+		fieldWorkflowID:    run.WorkflowID,
 	})
 
 	return &RetryWorkflowRunOutput{Body: newRun}, nil
+}
+
+// retryWorkflowRun starts the retry of a workflow run the caller may retry. The
+// single and the bulk route run it.
+func (s *Server) retryWorkflowRun(ctx context.Context, workflowRunID string) (original, retry *domain.WorkflowRun, err error) {
+	run, err := s.ownedWorkflowRunToAct(ctx, workflowRunID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !run.Status.IsTerminal() {
+		return nil, nil, huma.Error400BadRequest("can only retry a workflow run in terminal state")
+	}
+
+	newRun, err := s.workflowEngine.RetryWorkflowRun(ctx, workflowRunID)
+	switch {
+	case errors.Is(err, domain.ErrWorkflowRunLimit):
+		return nil, nil, huma.Error409Conflict("workflow is at max_concurrent_runs")
+	case errors.Is(err, domain.ErrWorkflowDisabled):
+		return nil, nil, huma.Error409Conflict("workflow is disabled")
+	case err != nil:
+		return nil, nil, internalError("failed to retry workflow run", err)
+	}
+	return run, newRun, nil
 }
 
 type workflowRunGraphNode struct {
@@ -551,48 +499,62 @@ type GetWorkflowRunGraphInput struct {
 }
 type GetWorkflowRunGraphOutput struct{ Body any }
 
+// maxGraphStepRuns is the most step runs one graph or retry answer reads.
+const maxGraphStepRuns = 10000
+
 func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkflowRunGraphInput) (*GetWorkflowRunGraphOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
-	}
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, run.WorkflowID, run.WorkflowVersion)
+	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow steps")
+		return nil, err
 	}
-	stepRuns, err := s.store.ListStepRunsByWorkflowRun(ctx, input.WorkflowRunID, 10000, nil)
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, run.WorkflowID, run.WorkflowVersion)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list step runs")
+		return nil, internalError("failed to list workflow steps", err)
+	}
+	stepRuns, err := s.visibleStepRuns(ctx, run.ProjectID, input.WorkflowRunID, maxGraphStepRuns, nil)
+	if err != nil {
+		return nil, internalError("failed to list step runs", err)
 	}
 
 	runByRef := make(map[string]domain.WorkflowStepRun, len(stepRuns))
-	for _, sr := range stepRuns {
-		runByRef[sr.StepRef] = sr
+	for i := range stepRuns {
+		sr := &stepRuns[i]
+		runByRef[sr.StepRef] = *sr
 	}
 
 	now := time.Now()
-	nodes := make([]workflowRunGraphNode, 0, len(steps))
-	edges := make([]map[string]string, 0)
-	roots := make([]string, 0)
-	runnable := make([]string, 0)
-	for _, st := range steps {
+	nodes, edges, roots, runnable := workflowRunGraph(steps, runByRef, now)
+	criticalPath, estimatedDurationMS, estimatedRemainingMS := estimateWorkflowCriticalPath(steps, runByRef, now)
+
+	return &GetWorkflowRunGraphOutput{Body: map[string]any{
+		fieldWorkflowRunID:           run.ID,
+		fieldWorkflowID:              run.WorkflowID,
+		fieldVersion:                 run.WorkflowVersion,
+		"nodes":                      nodes,
+		"edges":                      edges,
+		"roots":                      roots,
+		"runnable":                   runnable,
+		"critical_path":              criticalPath,
+		"critical_path_estimate_ms":  estimatedDurationMS,
+		"critical_path_remaining_ms": estimatedRemainingMS,
+	}}, nil
+}
+
+// workflowRunGraph is the run's steps as nodes and edges, with the steps nothing
+// precedes and those ready to run.
+func workflowRunGraph(steps []domain.WorkflowStep, runByRef map[string]domain.WorkflowStepRun, now time.Time) (nodes []workflowRunGraphNode, edges []map[string]string, roots, runnable []string) {
+	nodes = make([]workflowRunGraphNode, 0, len(steps))
+	edges = make([]map[string]string, 0)
+	roots = make([]string, 0)
+	runnable = make([]string, 0)
+	for i := range steps {
+		st := &steps[i]
 		sr := runByRef[st.StepRef]
-		node := workflowRunGraphNode{StepRef: st.StepRef, Type: st.StepType, Status: sr.Status, DependsOn: st.DependsOn, Attempt: sr.Attempt}
-		if sr.StartedAt != nil {
-			node.StartedAt = sr.StartedAt
-			if sr.FinishedAt != nil {
-				node.DurationMS = sr.FinishedAt.Sub(*sr.StartedAt).Milliseconds()
-			} else {
-				node.DurationMS = now.Sub(*sr.StartedAt).Milliseconds()
-			}
-		}
-		if sr.FinishedAt != nil {
-			node.FinishedAt = sr.FinishedAt
-		}
-		nodes = append(nodes, node)
+		nodes = append(nodes, workflowRunNode(st, sr, now))
 		if len(st.DependsOn) == 0 {
 			roots = append(roots, st.StepRef)
 		}
@@ -602,25 +564,19 @@ func (s *Server) handleGetWorkflowRunGraph(ctx context.Context, input *GetWorkfl
 			}
 		}
 		for _, dep := range st.DependsOn {
-			edges = append(edges, map[string]string{"from": dep, "to": st.StepRef})
+			edges = append(edges, map[string]string{fieldFrom: dep, "to": st.StepRef})
 		}
 	}
 	sort.Strings(roots)
 	sort.Strings(runnable)
-	criticalPath, estimatedDurationMS, estimatedRemainingMS := estimateWorkflowCriticalPath(steps, runByRef, now)
+	return nodes, edges, roots, runnable
+}
 
-	return &GetWorkflowRunGraphOutput{Body: map[string]any{
-		"workflow_run_id":            run.ID,
-		"workflow_id":                run.WorkflowID,
-		"version":                    run.WorkflowVersion,
-		"nodes":                      nodes,
-		"edges":                      edges,
-		"roots":                      roots,
-		"runnable":                   runnable,
-		"critical_path":              criticalPath,
-		"critical_path_estimate_ms":  estimatedDurationMS,
-		"critical_path_remaining_ms": estimatedRemainingMS,
-	}}, nil
+func workflowRunNode(st *domain.WorkflowStep, sr domain.WorkflowStepRun, now time.Time) workflowRunGraphNode {
+	node := workflowRunGraphNode{StepRef: st.StepRef, Type: st.StepType, Status: sr.Status, DependsOn: st.DependsOn, Attempt: sr.Attempt}
+	node.StartedAt, node.FinishedAt = sr.StartedAt, sr.FinishedAt
+	node.DurationMS = elapsedMillis(sr.StartedAt, sr.FinishedAt, now)
+	return node
 }
 
 type GetWorkflowRunExplainInput struct {
@@ -633,27 +589,20 @@ type GetWorkflowRunExplainInput struct {
 type GetWorkflowRunExplainOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleGetWorkflowRunExplain(ctx context.Context, input *GetWorkflowRunExplainInput) (*GetWorkflowRunExplainOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
-	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow run")
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+	if _, err := s.ownedWorkflowRun(ctx, input.WorkflowRunID); err != nil {
+		return nil, err
 	}
 
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	decisions, err := s.store.ListWorkflowStepDecisions(ctx, input.WorkflowRunID, input.StepRef, input.DecisionType, limit+1, cursor)
+	decisions, err := s.workflowRunStore().ListWorkflowStepDecisions(ctx, input.WorkflowRunID, input.StepRef, input.DecisionType, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow decisions")
+		return nil, internalError("failed to list workflow decisions", err)
 	}
 	return &GetWorkflowRunExplainOutput{Body: paginatedResult(decisions, limit, func(d domain.WorkflowStepDecision) string {
-		return d.CreatedAt.Format(time.RFC3339Nano)
+		return rowCursor(d.CreatedAt, d.ID)
 	})}, nil
 }
 
@@ -668,17 +617,18 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
 
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRunToAct(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, err
 	}
 
-	stepRun, err := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
+	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow step run not found")
+		return nil, err
+	}
+	stepRun, err := s.workflowRunStore().GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
+	if err != nil {
+		return nil, lookupError(err, store.ErrWorkflowStepRunNotFound, "workflow step run not found", "failed to get workflow step run")
 	}
 	if stepRun == nil {
 		return nil, huma.Error404NotFound("workflow step run not found")
@@ -687,35 +637,24 @@ func (s *Server) handleRetryWorkflowStep(ctx context.Context, input *RetryWorkfl
 		return nil, huma.Error400BadRequest("step run must be terminal to retry")
 	}
 
-	// If the workflow run is terminal, transition it back to running so
-	// ResumeWorkflowRun can proceed. If it is paused, ResumeWorkflowRun
-	// handles the transition internally.
-	if run.Status.IsTerminal() {
-		if err := s.store.UpdateWorkflowRunStatus(ctx, run.ID, run.Status, domain.WfStatusRunning, nil); err != nil {
-			return nil, huma.Error409Conflict("failed to reopen workflow run for retry")
-		}
+	if _, err := s.workflowCallback.ReopenSteps(ctx, run.ID, []string{input.StepRef}); err != nil {
+		return nil, reopenError(err)
 	}
-
-	if err := s.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepPending, map[string]any{"started_at": nil, "finished_at": nil, "error": "", "output": nil, "event_key": nil}); err != nil {
-		return nil, huma.Error409Conflict("failed to reset step run")
-	}
-
-	// Only call ResumeWorkflowRun if the run was paused (it handles pause->running).
-	// If we already set it to running above, just schedule directly.
+	// ReopenSteps leaves a paused run paused: resuming it starts the step.
 	if run.Status == domain.WfStatusPaused {
 		if err := s.workflowCallback.ResumeWorkflowRun(ctx, input.WorkflowRunID); err != nil {
-			return nil, huma.Error409Conflict(err.Error())
+			return nil, resumeError(err)
 		}
 	}
 
-	updated, _ := s.store.GetStepRunByWorkflowRunAndRef(ctx, input.WorkflowRunID, input.StepRef)
+	updated, _ := s.workflowRunStore().GetStepRunByWorkflowRunAndRefScoped(ctx, scope, input.WorkflowRunID, input.StepRef)
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowStepRetried, "workflow_step", stepRun.ID, map[string]any{
-		"workflow_run_id": input.WorkflowRunID,
-		"step_ref":        input.StepRef,
+		fieldWorkflowRunID: input.WorkflowRunID,
+		fieldStepRef:       input.StepRef,
 	})
 
-	return &RetryWorkflowStepOutput{Body: map[string]any{"step_run": updated}}, nil
+	return &RetryWorkflowStepOutput{Body: map[string]any{fieldStepRun: updated}}, nil
 }
 
 type ReplayWorkflowSubtreeInput struct {
@@ -728,21 +667,48 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 	if s.workflowCallback == nil {
 		return nil, huma.Error503ServiceUnavailable("workflow callback unavailable")
 	}
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRunToAct(ctx, input.WorkflowRunID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
-	}
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, run.WorkflowID, run.WorkflowVersion)
+	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow steps")
+		return nil, err
 	}
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, run.WorkflowID, run.WorkflowVersion)
+	if err != nil {
+		return nil, internalError("failed to list workflow steps", err)
+	}
+	refs, found := workflowSubtreeRefs(steps, input.StepRef)
+	if !found {
+		return nil, huma.Error404NotFound("step not found in workflow version")
+	}
+	reset, err := s.workflowCallback.ReopenSteps(ctx, input.WorkflowRunID, refs)
+	if err != nil {
+		return nil, reopenError(err)
+	}
+	if run.Status == domain.WfStatusPaused {
+		if err := s.workflowCallback.ResumeWorkflowRun(ctx, input.WorkflowRunID); err != nil {
+			return nil, resumeError(err)
+		}
+	}
+
+	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunSubtreeReplayed, "workflow_run", input.WorkflowRunID, map[string]any{
+		"from_step_ref": input.StepRef,
+		"reset_steps":   reset,
+	})
+
+	return &ReplayWorkflowSubtreeOutput{Body: map[string]any{"reset_steps": reset}}, nil
+}
+
+// workflowSubtreeRefs is the step named from and every step that depends on it,
+// directly or not, sorted. It reports false when no step has that ref.
+func workflowSubtreeRefs(steps []domain.WorkflowStep, from string) ([]string, bool) {
 	children := map[string][]string{}
 	exists := false
-	for _, st := range steps {
-		if st.StepRef == input.StepRef {
+	for i := range steps {
+		st := &steps[i]
+		if st.StepRef == from {
 			exists = true
 		}
 		for _, dep := range st.DependsOn {
@@ -750,10 +716,10 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 		}
 	}
 	if !exists {
-		return nil, huma.Error404NotFound("step not found in workflow version")
+		return nil, false
 	}
-	toReset := map[string]struct{}{input.StepRef: {}}
-	queue := []string{input.StepRef}
+	toReset := map[string]struct{}{from: {}}
+	queue := []string{from}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -765,35 +731,29 @@ func (s *Server) handleReplayWorkflowSubtree(ctx context.Context, input *ReplayW
 			queue = append(queue, ch)
 		}
 	}
-	stepRuns, err := s.store.ListStepRunsByWorkflowRun(ctx, input.WorkflowRunID, 10000, nil)
-	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workflow step runs")
+	refs := make([]string, 0, len(toReset))
+	for ref := range toReset {
+		refs = append(refs, ref)
 	}
-	var resetErrs []string
-	reset := 0
-	for _, sr := range stepRuns {
-		if _, ok := toReset[sr.StepRef]; !ok {
-			continue
-		}
-		if err := s.store.UpdateStepRunStatus(ctx, sr.ID, domain.StepPending, map[string]any{"started_at": nil, "finished_at": nil, "error": "", "output": nil, "event_key": nil}); err != nil {
-			resetErrs = append(resetErrs, fmt.Sprintf("%s: %v", sr.StepRef, err))
-			continue
-		}
-		reset++
-	}
-	if len(resetErrs) > 0 {
-		return nil, huma.Error409Conflict(fmt.Sprintf("failed to reset %d step(s): %s", len(resetErrs), strings.Join(resetErrs, "; ")))
-	}
-	if err := s.workflowCallback.ResumeWorkflowRun(ctx, input.WorkflowRunID); err != nil {
-		return nil, huma.Error409Conflict(err.Error())
-	}
+	sort.Strings(refs)
+	return refs, true
+}
 
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunSubtreeReplayed, "workflow_run", input.WorkflowRunID, map[string]any{
-		"from_step_ref": input.StepRef,
-		"reset_steps":   reset,
-	})
+// resumeError is the answer to a run the engine did not resume.
+func resumeError(err error) error {
+	if errors.Is(err, domain.ErrWorkflowRunNotPaused) || errors.Is(err, store.ErrWorkflowRunStatusConflict) {
+		return huma.Error409Conflict(domain.ErrWorkflowRunNotPaused.Error())
+	}
+	return internalError("failed to resume workflow run", err)
+}
 
-	return &ReplayWorkflowSubtreeOutput{Body: map[string]any{"reset_steps": reset}}, nil
+// reopenError is the answer to a retry or replay the engine did not reopen: a state it does not
+// reopen is the caller's to change, anything else is ours.
+func reopenError(err error) error {
+	if errors.Is(err, domain.ErrReopenRefused) {
+		return huma.Error409Conflict(err.Error())
+	}
+	return internalError("failed to reopen workflow steps", err)
 }
 
 type GetWorkflowRunTimelineInput struct {
@@ -802,119 +762,16 @@ type GetWorkflowRunTimelineInput struct {
 type GetWorkflowRunTimelineOutput struct{ Body domain.TimelineResponse }
 
 func (s *Server) handleGetWorkflowRunTimeline(ctx context.Context, input *GetWorkflowRunTimelineInput) (*GetWorkflowRunTimelineOutput, error) {
-	run, err := s.store.GetWorkflowRun(ctx, input.WorkflowRunID)
+	run, err := s.ownedWorkflowRun(ctx, input.WorkflowRunID)
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
-			return nil, huma.Error404NotFound("workflow run not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get workflow run")
-	}
-	if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow run not found")
+		return nil, err
 	}
 
-	stepRuns, err := s.store.ListStepRunsByWorkflowRun(ctx, input.WorkflowRunID, 10000, nil)
+	stepRuns, err := s.visibleStepRuns(ctx, run.ProjectID, input.WorkflowRunID, maxGraphStepRuns, nil)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list step runs")
+		return nil, internalError("failed to list step runs", err)
 	}
 
 	resp := buildWorkflowRunTimeline(run, stepRuns, time.Now())
 	return &GetWorkflowRunTimelineOutput{Body: resp}, nil
-}
-
-type BulkCancelWorkflowRunsRequest struct {
-	WorkflowRunIDs []string `json:"workflow_run_ids" validate:"required,min=1,max=100"`
-}
-type BulkCancelWorkflowRunsInput struct {
-	Body BulkCancelWorkflowRunsRequest
-}
-type BulkCancelWorkflowRunsOutput struct{ Body any }
-
-func (s *Server) handleBulkCancelWorkflowRuns(ctx context.Context, input *BulkCancelWorkflowRunsInput) (*BulkCancelWorkflowRunsOutput, error) {
-	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
-	projectID := projectIDFromContext(ctx)
-
-	now := time.Now()
-	canceled, err := s.store.BulkCancelWorkflowRuns(ctx, projectID, req.WorkflowRunIDs, now)
-	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to cancel workflow runs")
-	}
-
-	// Cancel associated step runs and job runs for each canceled workflow run.
-	for _, wrID := range canceled {
-		if _, err := s.store.CancelNonTerminalStepRuns(ctx, wrID, now, "parent workflow canceled (bulk)"); err != nil {
-			slog.Error("failed to cancel step runs", "workflow_run_id", wrID, "error", err)
-		}
-		if _, err := s.store.CancelJobRunsByWorkflowRun(ctx, wrID, now, "parent workflow canceled (bulk)"); err != nil {
-			slog.Error("failed to cancel job runs", "workflow_run_id", wrID, "error", err)
-		}
-	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunBulkCancelled, "workflow_run", "", map[string]any{
-		"count":            len(canceled),
-		"total":            len(req.WorkflowRunIDs),
-		"workflow_run_ids": canceled,
-	})
-
-	return &BulkCancelWorkflowRunsOutput{Body: map[string]any{"canceled": len(canceled), "workflow_run_ids": canceled}}, nil
-}
-
-type BulkReplayWorkflowRunsRequest struct {
-	WorkflowRunIDs []string `json:"workflow_run_ids" validate:"required,min=1,max=100"`
-}
-type BulkReplayWorkflowRunsInput struct {
-	Body BulkReplayWorkflowRunsRequest
-}
-type BulkReplayWorkflowRunsOutput struct{ Body any }
-
-func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkReplayWorkflowRunsInput) (*BulkReplayWorkflowRunsOutput, error) {
-	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
-	if s.workflowEngine == nil {
-		return nil, huma.Error503ServiceUnavailable("workflow engine not available")
-	}
-
-	type replayResult struct {
-		OriginalRunID string `json:"original_run_id"`
-		NewRunID      string `json:"new_run_id,omitempty"`
-		Status        string `json:"status"`
-		Error         string `json:"error,omitempty"`
-	}
-
-	results := make([]replayResult, 0, len(req.WorkflowRunIDs))
-	replayed := 0
-
-	for _, wrID := range req.WorkflowRunIDs {
-		run, err := s.store.GetWorkflowRun(ctx, wrID)
-		if err != nil {
-			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: "workflow run not found"})
-			continue
-		}
-		if err := requireProjectMatch(ctx, run.ProjectID); err != nil {
-			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: "workflow run not found"})
-			continue
-		}
-		newRun, err := s.workflowEngine.RetryWorkflowRun(ctx, wrID)
-		if err != nil {
-			results = append(results, replayResult{OriginalRunID: wrID, Status: "failed", Error: err.Error()})
-			continue
-		}
-		results = append(results, replayResult{OriginalRunID: wrID, NewRunID: newRun.ID, Status: "replayed"})
-		replayed++
-	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowRunBulkReplayed, "workflow_run", "", map[string]any{
-		"count":            replayed,
-		"total":            len(req.WorkflowRunIDs),
-		"workflow_run_ids": req.WorkflowRunIDs,
-	})
-
-	return &BulkReplayWorkflowRunsOutput{Body: map[string]any{"results": results, "total": len(req.WorkflowRunIDs), "replayed": replayed}}, nil
 }

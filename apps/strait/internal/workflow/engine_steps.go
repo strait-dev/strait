@@ -9,16 +9,20 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strconv"
 	"time"
 
+	"github.com/samber/lo"
+	"go.opentelemetry.io/otel"
+
 	"strait/internal/domain"
+	"strait/internal/fanout"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
-
-	"go.opentelemetry.io/otel"
 )
+
+// maxEventKeyLen is the longest event key a waiting step may render.
+const maxEventKeyLen = 512
 
 func workflowApprovalID(stepRunID string) string {
 	return "approval:" + stepRunID
@@ -58,166 +62,218 @@ func (e *WorkflowEngine) startStep(
 	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.startStep")
 	defer span.End()
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step starting", map[string]any{
-		"workflow_id":      wfRun.WorkflowID,
-		"workflow_run_id":  wfRun.ID,
+		keyWorkflowID:      wfRun.WorkflowID,
+		keyWorkflowRunID:   wfRun.ID,
 		"workflow_step_id": step.ID,
-		"step_run_id":      stepRun.ID,
-		"step_ref":         step.StepRef,
+		keyStepRunID:       stepRun.ID,
+		keyStepRef:         step.StepRef,
 		"step_type":        string(step.StepType),
-		"project_id":       wfRun.ProjectID,
+		keyProjectID:       wfRun.ProjectID,
 		"job_id":           step.JobID,
 	})
 
 	now := time.Now()
-	if step.StepType == domain.WorkflowStepTypeApproval {
-		if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
-			return fmt.Errorf("set approval step waiting: %w", err)
-		}
-		recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
-
-		approval := &domain.WorkflowStepApproval{
-			ID:                workflowApprovalID(stepRun.ID),
-			WorkflowRunID:     wfRun.ID,
-			WorkflowStepRunID: stepRun.ID,
-			Approvers:         slices.Clone(step.ApprovalApprovers),
-			Status:            domain.ApprovalStatusPending,
-			RequestedAt:       now,
-		}
-		if step.ApprovalTimeoutSecs > 0 {
-			expiresAt := now.Add(time.Duration(step.ApprovalTimeoutSecs) * time.Second)
-			approval.ExpiresAt = &expiresAt
-		}
-		if err := e.store.CreateWorkflowStepApproval(ctx, approval); err != nil {
-			return fmt.Errorf("create workflow step approval: %w", err)
-		}
-
-		// Create a parallel event trigger for unified tracking.
-		eventKey := workflowApprovalEventKey(wfRun.ID, step.StepRef)
-		timeoutSecs := step.ApprovalTimeoutSecs
-		if timeoutSecs <= 0 {
-			timeoutSecs = domain.DefaultEventTimeoutSecs
-		}
-		if timeoutSecs > domain.MaxEventTimeoutSecs {
-			timeoutSecs = domain.MaxEventTimeoutSecs
-		}
-		expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
-		trigger := &domain.EventTrigger{
-			ID:                workflowApprovalEventTriggerID(stepRun.ID),
-			EventKey:          eventKey,
-			ProjectID:         wfRun.ProjectID,
-			SourceType:        domain.EventSourceWorkflowStep,
-			WorkflowRunID:     wfRun.ID,
-			WorkflowStepRunID: stepRun.ID,
-			Status:            domain.EventTriggerStatusWaiting,
-			TimeoutSecs:       timeoutSecs,
-			RequestedAt:       now,
-			ExpiresAt:         expiresAt,
-		}
-		if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
-			e.logger.Warn("failed to create event trigger for approval step (non-fatal)", "step_ref", step.StepRef, "error", err)
-		}
-
-		stepRun.Status = domain.StepWaiting
-		stepRun.StartedAt = &now
-		telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", map[string]any{
-			"workflow_run_id": wfRun.ID,
-			"step_run_id":     stepRun.ID,
-			"step_ref":        step.StepRef,
-			"step_type":       string(step.StepType),
-			"project_id":      wfRun.ProjectID,
-		})
-
-		e.enqueueApprovalNotifications(ctx, wfRun.ProjectID, approval, stepRun, wfRun)
-		return nil
-	}
-
-	if step.StepType == domain.WorkflowStepTypeWaitForEvent {
+	switch step.StepType {
+	case domain.WorkflowStepTypeApproval:
+		return e.startApprovalStep(ctx, stepRun, step, wfRun, now)
+	case domain.WorkflowStepTypeWaitForEvent:
 		return e.startWaitForEventStep(ctx, stepRun, step, wfRun, now)
-	}
-
-	if step.StepType == domain.WorkflowStepTypeSleep {
+	case domain.WorkflowStepTypeSleep:
 		return e.startSleepStep(ctx, stepRun, step, wfRun, now)
-	}
-
-	if step.StepType == domain.WorkflowStepTypeSubWorkflow {
+	case domain.WorkflowStepTypeSubWorkflow:
 		return e.startSubWorkflowStep(ctx, stepRun, step, wfRun, mergedPayload, now)
-	}
-
-	// Cost gate: if a threshold is configured and the estimated cost exceeds it,
-	// pause the step and request approval before proceeding.
-	if step.CostGateThresholdMicrousd > 0 && step.JobID != "" {
-		estimate, err := e.store.GetJobCostEstimate(ctx, step.JobID)
-		if err == nil && estimate != nil && estimate.AvgCostMicrousd > step.CostGateThresholdMicrousd {
-			if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
-				return fmt.Errorf("set cost gate step waiting: %w", err)
-			}
-			recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
-
-			timeoutSecs := step.CostGateTimeoutSecs
-			if timeoutSecs <= 0 {
-				timeoutSecs = domain.DefaultEventTimeoutSecs
-			}
-			if timeoutSecs > domain.MaxEventTimeoutSecs {
-				timeoutSecs = domain.MaxEventTimeoutSecs
-			}
-			expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
-
-			approval := &domain.WorkflowStepApproval{
-				ID:                workflowCostGateApprovalID(stepRun.ID),
-				WorkflowRunID:     wfRun.ID,
-				WorkflowStepRunID: stepRun.ID,
-				Approvers:         []string{},
-				Status:            domain.ApprovalStatusPending,
-				RequestedAt:       now,
-				ExpiresAt:         &expiresAt,
-			}
-			if err := e.store.CreateWorkflowStepApproval(ctx, approval); err != nil {
-				return fmt.Errorf("create cost gate approval: %w", err)
-			}
-
-			stepRun.Status = domain.StepWaiting
-			stepRun.StartedAt = &now
-			telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", map[string]any{
-				"workflow_run_id": wfRun.ID,
-				"step_run_id":     stepRun.ID,
-				"step_ref":        step.StepRef,
-				"step_type":       string(step.StepType),
-				"project_id":      wfRun.ProjectID,
-			})
-
-			e.enqueueApprovalNotifications(ctx, wfRun.ProjectID, approval, stepRun, wfRun)
-
-			e.logger.Info("cost gate triggered",
-				"workflow_run_id", wfRun.ID,
-				"step_ref", step.StepRef,
-				"job_id", step.JobID,
-				"avg_cost_microusd", estimate.AvgCostMicrousd,
-				"threshold_microusd", step.CostGateThresholdMicrousd,
-			)
-
-			return nil
+	default:
+		held, err := e.holdAtCostGate(ctx, stepRun, step, wfRun, now)
+		if err != nil || held {
+			return err
 		}
+		return e.startJobSteps(ctx, []jobStepStart{e.jobStepStart(stepRun, step, wfRun, mergedPayload)})
+	}
+}
+
+// waitFor makes a step wait. write stores what it waits for together with the
+// step's waiting status.
+func (e *WorkflowEngine) waitFor(
+	ctx context.Context,
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	now time.Time,
+	detail map[string]any,
+	write func(context.Context) error,
+) error {
+	if err := write(ctx); err != nil {
+		return err
+	}
+	e.afterTransition(ctx, stepRun.Status, domain.StepWaiting)
+	stepRun.Status = domain.StepWaiting
+	stepRun.StartedAt = &now
+	data := map[string]any{
+		keyWorkflowRunID: wfRun.ID,
+		keyStepRunID:     stepRun.ID,
+		keyStepRef:       step.StepRef,
+		"step_type":      string(step.StepType),
+		keyProjectID:     wfRun.ProjectID,
+	}
+	maps.Copy(data, detail)
+	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", data)
+	return nil
+}
+
+// waitForApproval makes a step wait for a person to decide approval and tells
+// the project's notification channels once that is committed.
+func (e *WorkflowEngine) waitForApproval(
+	ctx context.Context,
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	approval *domain.WorkflowStepApproval,
+) error {
+	err := e.waitFor(ctx, stepRun, step, wfRun, approval.RequestedAt, nil, func(ctx context.Context) error {
+		return e.store.MarkApprovalStepWaiting(ctx, stepRun.ID, approval.RequestedAt, approval)
+	})
+	if err != nil {
+		return err
+	}
+	e.notifyApprovalRequested(ctx, approval, stepRun, wfRun)
+	return nil
+}
+
+// waitSeconds is how long a wait stands: the default when none is set, and no
+// more than the longest allowed.
+func waitSeconds(configured int) int {
+	if configured <= 0 {
+		return domain.DefaultEventTimeoutSecs
+	}
+	return min(configured, domain.MaxEventTimeoutSecs)
+}
+
+func (e *WorkflowEngine) startApprovalStep(
+	ctx context.Context,
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	now time.Time,
+) error {
+	approval := &domain.WorkflowStepApproval{
+		ID:                workflowApprovalID(stepRun.ID),
+		WorkflowRunID:     wfRun.ID,
+		WorkflowStepRunID: stepRun.ID,
+		Approvers:         slices.Clone(step.ApprovalApprovers),
+		Status:            domain.ApprovalStatusPending,
+		RequestedAt:       now,
+	}
+	if step.ApprovalTimeoutSecs > 0 {
+		expiresAt := now.Add(time.Duration(step.ApprovalTimeoutSecs) * time.Second)
+		approval.ExpiresAt = &expiresAt
+	}
+	if err := e.waitForApproval(ctx, stepRun, step, wfRun, approval); err != nil {
+		return fmt.Errorf("mark approval step waiting: %w", err)
 	}
 
-	// For regular job steps: enqueue first, then mark running.
-	// This avoids orphan running steps if enqueue fails.
+	// An event trigger beside the approval lists it with the run's other waits.
+	// The approval stands without it.
+	timeoutSecs := waitSeconds(step.ApprovalTimeoutSecs)
+	environmentID, err := e.waitEnvironment(ctx, wfRun)
+	trigger := &domain.EventTrigger{
+		ID:                workflowApprovalEventTriggerID(stepRun.ID),
+		EventKey:          workflowApprovalEventKey(wfRun.ID, step.StepRef),
+		ProjectID:         wfRun.ProjectID,
+		EnvironmentID:     environmentID,
+		SourceType:        domain.EventSourceWorkflowStep,
+		WorkflowRunID:     wfRun.ID,
+		WorkflowStepRunID: stepRun.ID,
+		Status:            domain.EventTriggerStatusWaiting,
+		TimeoutSecs:       timeoutSecs,
+		RequestedAt:       now,
+		ExpiresAt:         now.Add(time.Duration(timeoutSecs) * time.Second),
+	}
+	// A wait whose environment cannot be told is not written: it would sit in no environment.
+	if err == nil {
+		err = e.attempt(ctx, func(ctx context.Context, store EngineStore) error {
+			return store.CreateEventTrigger(ctx, trigger)
+		})
+	}
+	if err != nil {
+		e.logger.Warn("failed to create event trigger for approval step (non-fatal)", "step_ref", step.StepRef, "error", err)
+	}
+	return nil
+}
+
+// holdAtCostGate makes a job step wait for approval when the estimated cost of
+// its job is over the step's threshold, and reports that it did. A job with no
+// estimate passes.
+func (e *WorkflowEngine) holdAtCostGate(
+	ctx context.Context,
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	now time.Time,
+) (bool, error) {
+	if step.CostGateThresholdMicrousd <= 0 || step.JobID == "" {
+		return false, nil
+	}
+	scope, err := projectScopeOf(wfRun.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	estimate, err := e.store.GetJobCostEstimateScoped(ctx, scope, step.JobID)
+	if err != nil || estimate == nil || estimate.AvgCostMicrousd <= step.CostGateThresholdMicrousd {
+		return false, nil //nolint:nilerr // a job whose cost cannot be estimated passes the gate
+	}
+
+	expiresAt := now.Add(time.Duration(waitSeconds(step.CostGateTimeoutSecs)) * time.Second)
+	approval := &domain.WorkflowStepApproval{
+		ID:                workflowCostGateApprovalID(stepRun.ID),
+		WorkflowRunID:     wfRun.ID,
+		WorkflowStepRunID: stepRun.ID,
+		Approvers:         []string{},
+		Status:            domain.ApprovalStatusPending,
+		RequestedAt:       now,
+		ExpiresAt:         &expiresAt,
+	}
+	if err := e.waitForApproval(ctx, stepRun, step, wfRun, approval); err != nil {
+		return false, fmt.Errorf("mark cost gate step waiting: %w", err)
+	}
+	e.logger.Info("cost gate triggered",
+		"workflow_run_id", wfRun.ID,
+		"step_ref", step.StepRef,
+		"job_id", step.JobID,
+		"avg_cost_microusd", estimate.AvgCostMicrousd,
+		"threshold_microusd", step.CostGateThresholdMicrousd,
+	)
+	return true, nil
+}
+
+// jobStepStart is a job step about to start.
+type jobStepStart struct {
+	stepRun *domain.WorkflowStepRun
+	step    *domain.WorkflowStep
+	wfRun   *domain.WorkflowRun
+	run     *domain.JobRun
+}
+
+func (e *WorkflowEngine) jobStepStart(
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	mergedPayload json.RawMessage,
+) jobStepStart {
 	renderedStepPayload := renderTemplateVars(step.Payload, wfRun.Payload)
-	payload := mergePayloads(wfRun.Payload, renderedStepPayload, mergedPayload)
 	jobRun := &domain.JobRun{
 		JobID:               step.JobID,
 		ProjectID:           wfRun.ProjectID,
 		Tags:                wfRun.Tags,
-		Payload:             payload,
+		Payload:             mergePayloads(wfRun.Payload, renderedStepPayload, mergedPayload),
 		TriggeredBy:         domain.TriggerWorkflow,
 		WorkflowStepRunID:   stepRun.ID,
 		TimeoutSecsOverride: step.TimeoutSecsOverride,
+		MaxAttemptsOverride: step.RetryMaxAttempts,
 		CreatedBy:           "system:workflow",
 	}
 	// Propagate W3C trace context from workflow run to child job runs.
 	if len(wfRun.TraceContext) > 0 {
-		if jobRun.Metadata == nil {
-			jobRun.Metadata = make(map[string]string, 2)
-		}
+		jobRun.Metadata = make(map[string]string, 2)
 		if tp, ok := wfRun.TraceContext["traceparent"]; ok {
 			jobRun.Metadata[domain.RunMetadataTraceParent] = tp
 		}
@@ -225,39 +281,152 @@ func (e *WorkflowEngine) startStep(
 			jobRun.Metadata[domain.RunMetadataTraceState] = ts
 		}
 	}
-	if err := queue.EnqueueWithRetry(ctx, e.queue, jobRun, queue.DefaultInternalEnqueueRetryConfig()); err != nil {
-		return fmt.Errorf("enqueue step job run: %w", err)
+	return jobStepStart{stepRun: stepRun, step: step, wfRun: wfRun, run: jobRun}
+}
+
+// startOrCollect starts a step, or adds a job step to jobs so that the ready
+// ones start together with startJobSteps. It reports whether the step counts as
+// running.
+func (e *WorkflowEngine) startOrCollect(
+	ctx context.Context,
+	stepRun *domain.WorkflowStepRun,
+	step *domain.WorkflowStep,
+	wfRun *domain.WorkflowRun,
+	mergedPayload json.RawMessage,
+	jobs *[]jobStepStart,
+) (bool, error) {
+	if isPlainJobStep(step) {
+		*jobs = append(*jobs, e.jobStepStart(stepRun, step, wfRun, mergedPayload))
+		return true, nil
+	}
+	if err := e.startStep(ctx, stepRun, step, wfRun, mergedPayload); err != nil {
+		return false, err
+	}
+	return stepRun.Status == domain.StepRunning, nil
+}
+
+// isPlainJobStep reports whether starting step only creates its job run: it is
+// not another kind of step and has no cost gate to check.
+func isPlainJobStep(step *domain.WorkflowStep) bool {
+	switch step.StepType {
+	case domain.WorkflowStepTypeApproval, domain.WorkflowStepTypeWaitForEvent,
+		domain.WorkflowStepTypeSleep, domain.WorkflowStepTypeSubWorkflow:
+		return false
+	default:
+		return step.CostGateThresholdMicrousd <= 0 || step.JobID == ""
+	}
+}
+
+// runBatchQueue creates several job runs at once.
+type runBatchQueue interface {
+	EnqueueRuns(ctx context.Context, runs []*domain.JobRun) error
+}
+
+// stepStartQueue creates a job run on the transition's transaction together with
+// the write that marks its step running.
+type stepStartQueue interface {
+	EnqueueStarting(ctx context.Context, run *domain.JobRun, start *store.StepStartWrite) error
+}
+
+// startJobSteps creates the job runs and marks their steps running. Inside a
+// transition both happen or neither does.
+//
+//nolint:cyclop,gocognit,gocyclo // Enqueues job runs and moves their steps in one transaction.
+func (e *WorkflowEngine) startJobSteps(ctx context.Context, starts []jobStepStart) error {
+	if len(starts) == 0 {
+		return nil
+	}
+	now := time.Now()
+	if one, ok := e.queue.(stepStartQueue); ok && len(starts) == 1 {
+		// One step starts in the statement that creates its run.
+		write := &store.StepStartWrite{StepRunID: starts[0].stepRun.ID, StartedAt: now}
+		if err := one.EnqueueStarting(ctx, starts[0].run, write); err != nil {
+			return fmt.Errorf("enqueue step job run: %w", err)
+		}
+		if !write.Started() {
+			return fmt.Errorf("set step runs running: start step runs: %w", store.ErrStepRunStarted)
+		}
+		e.markStarted(ctx, starts, now)
+		return nil
+	}
+	if batch, ok := e.queue.(runBatchQueue); ok {
+		runs := make([]*domain.JobRun, len(starts))
+		for i := range starts {
+			runs[i] = starts[i].run
+		}
+		if err := batch.EnqueueRuns(ctx, runs); err != nil {
+			return fmt.Errorf("enqueue step job runs: %w", err)
+		}
+	} else {
+		for i := range starts {
+			if err := queue.EnqueueWithRetry(ctx, e.queue, starts[i].run, queue.DefaultInternalEnqueueRetryConfig()); err != nil {
+				return fmt.Errorf("enqueue step job run: %w", err)
+			}
+		}
 	}
 
-	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepRunning, map[string]any{
-		"started_at": now,
-		"job_run_id": jobRun.ID,
-	}); err != nil {
-		e.logger.Error("step run status update failed after job enqueued",
-			"step_run_id", stepRun.ID,
-			"job_run_id", jobRun.ID,
-			"step_ref", step.StepRef,
-			"error", err,
-		)
-		return fmt.Errorf("set step run running (job %s already enqueued): %w", jobRun.ID, err)
+	stepRunIDs := make([]string, len(starts))
+	jobRunIDs := make([]string, len(starts))
+	for i := range starts {
+		stepRunIDs[i], jobRunIDs[i] = starts[i].stepRun.ID, starts[i].run.ID
 	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepRunning))
-	stepRun.Status = domain.StepRunning
-	stepRun.StartedAt = &now
-	stepRun.JobRunID = jobRun.ID
-	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step enqueued", map[string]any{
-		"workflow_run_id": wfRun.ID,
-		"step_run_id":     stepRun.ID,
-		"step_ref":        step.StepRef,
-		"project_id":      wfRun.ProjectID,
-		"job_id":          step.JobID,
-		"job_run_id":      jobRun.ID,
-	})
-
+	if err := e.store.StartStepRuns(ctx, stepRunIDs, jobRunIDs, now); err != nil {
+		return fmt.Errorf("set step runs running: %w", err)
+	}
+	e.markStarted(ctx, starts, now)
 	return nil
 }
 
+// markStarted mirrors in memory what the database holds once the steps are running.
+func (e *WorkflowEngine) markStarted(ctx context.Context, starts []jobStepStart, now time.Time) {
+	for i := range starts {
+		start := &starts[i]
+		e.afterTransition(ctx, start.stepRun.Status, domain.StepRunning)
+		start.stepRun.Status = domain.StepRunning
+		start.stepRun.StartedAt = &now
+		start.stepRun.JobRunID = start.run.ID
+		telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step enqueued", map[string]any{
+			keyWorkflowRunID: start.wfRun.ID,
+			keyStepRunID:     start.stepRun.ID,
+			keyStepRef:       start.step.StepRef,
+			keyProjectID:     start.wfRun.ProjectID,
+			"job_id":         start.step.JobID,
+			"job_run_id":     start.run.ID,
+		})
+	}
+}
+
+// attempt runs a write whose failure must not fail the transition around it.
+// Inside one it runs on a savepoint, because a failed statement aborts the
+// transaction.
+func (e *WorkflowEngine) attempt(ctx context.Context, fn func(context.Context, EngineStore) error) error {
+	if e.effects == nil {
+		return fn(ctx, e.store)
+	}
+	return e.store.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		return fn(ctx, q)
+	})
+}
+
+func (e *WorkflowEngine) afterTransition(ctx context.Context, from, to domain.StepRunStatus) {
+	e.after(ctx, func(ctx context.Context) { recordWorkflowStepTransition(ctx, string(from), string(to)) })
+}
+
+func (e *WorkflowEngine) notifyApprovalRequested(
+	ctx context.Context,
+	approval *domain.WorkflowStepApproval,
+	stepRun *domain.WorkflowStepRun,
+	wfRun *domain.WorkflowRun,
+) {
+	root := e.outside()
+	e.after(ctx, func(ctx context.Context) {
+		root.enqueueApprovalNotifications(ctx, approval, stepRun, wfRun)
+	})
+}
+
 // startSubWorkflowStep triggers a child workflow for a sub_workflow step.
+//
+//nolint:maintidx // Starts a child run and moves its step in one transition; it stays whole.
 func (e *WorkflowEngine) startSubWorkflowStep(
 	ctx context.Context,
 	stepRun *domain.WorkflowStepRun,
@@ -278,17 +447,17 @@ func (e *WorkflowEngine) startSubWorkflowStep(
 		return fmt.Errorf("sub-workflow nesting depth %d exceeds max allowed %d for step %s", currentDepth, maxDepth, step.StepRef)
 	}
 
-	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepRunning, map[string]any{"started_at": now}); err != nil {
+	if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepRunning, map[string]any{fieldStartedAt: now}); err != nil {
 		return fmt.Errorf("set sub-workflow step running: %w", err)
 	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepRunning))
+	e.afterTransition(ctx, stepRun.Status, domain.StepRunning)
 	stepRun.Status = domain.StepRunning
 	stepRun.StartedAt = &now
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow subworkflow step running", map[string]any{
-		"workflow_run_id":   wfRun.ID,
-		"step_run_id":       stepRun.ID,
-		"step_ref":          step.StepRef,
-		"project_id":        wfRun.ProjectID,
+		keyWorkflowRunID:    wfRun.ID,
+		keyStepRunID:        stepRun.ID,
+		keyStepRef:          step.StepRef,
+		keyProjectID:        wfRun.ProjectID,
 		"sub_workflow_id":   step.SubWorkflowID,
 		"max_nesting_depth": maxDepth,
 	})
@@ -311,9 +480,9 @@ func (e *WorkflowEngine) startSubWorkflowStep(
 	telemetry.AddSentryBreadcrumb(ctx, "workflow.state", "subworkflow triggered", map[string]any{
 		"parent_workflow_run_id": wfRun.ID,
 		"child_workflow_run_id":  childRun.ID,
-		"step_run_id":            stepRun.ID,
-		"step_ref":               step.StepRef,
-		"project_id":             wfRun.ProjectID,
+		keyStepRunID:             stepRun.ID,
+		keyStepRef:               step.StepRef,
+		keyProjectID:             wfRun.ProjectID,
 		"nesting_depth":          currentDepth + 1,
 	})
 
@@ -321,7 +490,9 @@ func (e *WorkflowEngine) startSubWorkflowStep(
 }
 
 // startWaitForEventStep pauses execution until an external event is received.
-// No goroutine is held — the wait is a database row.
+// No goroutine is held: the wait is a database row.
+//
+//nolint:maintidx // Creates the wait and moves its step in one transition; it stays whole.
 func (e *WorkflowEngine) startWaitForEventStep(
 	ctx context.Context,
 	stepRun *domain.WorkflowStepRun,
@@ -335,28 +506,27 @@ func (e *WorkflowEngine) startWaitForEventStep(
 	if renderedKey == "" {
 		return fmt.Errorf("event_key is empty for step %s", step.StepRef)
 	}
-	if len(renderedKey) > 512 {
-		return fmt.Errorf("event_key exceeds 512 characters for step %s", step.StepRef)
+	if len(renderedKey) > maxEventKeyLen {
+		return fmt.Errorf("event_key exceeds %d characters for step %s", maxEventKeyLen, step.StepRef)
 	}
 	for i := range len(renderedKey) {
-		if renderedKey[i] < 0x20 {
+		if renderedKey[i] < ' ' {
 			return fmt.Errorf("event_key contains invalid control characters for step %s", step.StepRef)
 		}
 	}
 
-	timeoutSecs := step.EventTimeoutSecs
-	if timeoutSecs <= 0 {
-		timeoutSecs = domain.DefaultEventTimeoutSecs
-	}
-	if timeoutSecs > domain.MaxEventTimeoutSecs {
-		timeoutSecs = domain.MaxEventTimeoutSecs
-	}
+	timeoutSecs := waitSeconds(step.EventTimeoutSecs)
 	expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
 
+	environmentID, err := e.waitEnvironment(ctx, wfRun)
+	if err != nil {
+		return fmt.Errorf("record environment of wait for step %s: %w", step.StepRef, err)
+	}
 	trigger := &domain.EventTrigger{
 		ID:                workflowEventTriggerID(stepRun.ID),
 		EventKey:          renderedKey,
 		ProjectID:         wfRun.ProjectID,
+		EnvironmentID:     environmentID,
 		SourceType:        domain.EventSourceWorkflowStep,
 		WorkflowRunID:     wfRun.ID,
 		WorkflowStepRunID: stepRun.ID,
@@ -365,38 +535,27 @@ func (e *WorkflowEngine) startWaitForEventStep(
 		RequestedAt:       now,
 		ExpiresAt:         expiresAt,
 		NotifyURL:         step.EventNotifyURL,
+		FilterExpr:        step.EventFilterExpr,
 	}
 
-	// Create the trigger BEFORE updating step status. If trigger creation fails
-	// (e.g., key conflict), the step stays in its current status rather than
-	// being stuck in 'waiting' with no trigger row.
-	if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
-		if errors.Is(err, store.ErrEventKeyConflict) {
-			return fmt.Errorf("event key %q already in use — use a unique key pattern like {workflow_id}:{run_id}:{step_ref}: %w", renderedKey, err)
+	detail := map[string]any{"timeout_secs": timeoutSecs, keyExpiresAt: expiresAt.Format(time.RFC3339)}
+	err = e.waitFor(ctx, stepRun, step, wfRun, now, detail, func(ctx context.Context) error {
+		// The trigger goes first, so a key that cannot be taken leaves the step as it was.
+		if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
+			if errors.Is(err, store.ErrEventKeyConflict) {
+				return fmt.Errorf("event key %q already in use, use a unique key pattern like {workflow_id}:{run_id}:{step_ref}: %w", renderedKey, err)
+			}
+			return fmt.Errorf("create event trigger for step %s: %w", step.StepRef, err)
 		}
-		return fmt.Errorf("create event trigger for step %s: %w", step.StepRef, err)
-	}
-
-	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
-		return fmt.Errorf("set wait_for_event step waiting: %w", err)
-	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
-
-	if e.onTriggerCreate != nil {
-		e.onTriggerCreate(trigger)
-	}
-
-	stepRun.Status = domain.StepWaiting
-	stepRun.StartedAt = &now
-	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", map[string]any{
-		"workflow_run_id": wfRun.ID,
-		"step_run_id":     stepRun.ID,
-		"step_ref":        step.StepRef,
-		"step_type":       string(step.StepType),
-		"project_id":      wfRun.ProjectID,
-		"timeout_secs":    timeoutSecs,
-		"expires_at":      expiresAt.Format(time.RFC3339),
+		if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{fieldStartedAt: now}); err != nil {
+			return fmt.Errorf("set wait_for_event step waiting: %w", err)
+		}
+		e.after(ctx, func(ctx context.Context) { e.recordEventTriggerCreated(ctx, trigger) })
+		return nil
 	})
+	if err != nil {
+		return err
+	}
 
 	e.logger.Info("wait_for_event step started",
 		"workflow_run_id", wfRun.ID,
@@ -410,6 +569,8 @@ func (e *WorkflowEngine) startWaitForEventStep(
 
 // startSleepStep creates a "sleep" event trigger that the reaper will complete
 // when the expiry time is reached. No goroutine is held.
+//
+//nolint:maintidx // Creates the timer and moves its step in one transition; it stays whole.
 func (e *WorkflowEngine) startSleepStep(
 	ctx context.Context,
 	stepRun *domain.WorkflowStepRun,
@@ -426,10 +587,15 @@ func (e *WorkflowEngine) startSleepStep(
 	}
 	expiresAt := now.Add(time.Duration(durationSecs) * time.Second)
 
+	environmentID, err := e.waitEnvironment(ctx, wfRun)
+	if err != nil {
+		return fmt.Errorf("record environment of sleep for step %s: %w", step.StepRef, err)
+	}
 	trigger := &domain.EventTrigger{
 		ID:                workflowSleepTriggerID(stepRun.ID),
 		EventKey:          workflowSleepEventKey(wfRun.ID, step.StepRef),
 		ProjectID:         wfRun.ProjectID,
+		EnvironmentID:     environmentID,
 		SourceType:        domain.EventSourceWorkflowStep,
 		WorkflowRunID:     wfRun.ID,
 		WorkflowStepRunID: stepRun.ID,
@@ -440,33 +606,21 @@ func (e *WorkflowEngine) startSleepStep(
 		ExpiresAt:         expiresAt,
 	}
 
-	// Create the trigger BEFORE updating step status. If trigger creation fails,
-	// the step stays in its current status rather than being stuck in 'waiting'
-	// with no trigger row.
-	if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
-		return fmt.Errorf("create sleep trigger for step %s: %w", step.StepRef, err)
-	}
-
-	if err := e.store.UpdateStepRunStatus(ctx, stepRun.ID, domain.StepWaiting, map[string]any{"started_at": now}); err != nil {
-		return fmt.Errorf("set sleep step waiting: %w", err)
-	}
-	recordWorkflowStepTransition(ctx, string(stepRun.Status), string(domain.StepWaiting))
-
-	if e.onTriggerCreate != nil {
-		e.onTriggerCreate(trigger)
-	}
-
-	stepRun.Status = domain.StepWaiting
-	stepRun.StartedAt = &now
-	telemetry.AddSentryBreadcrumb(ctx, "workflow.step", "workflow step waiting", map[string]any{
-		"workflow_run_id": wfRun.ID,
-		"step_run_id":     stepRun.ID,
-		"step_ref":        step.StepRef,
-		"step_type":       string(step.StepType),
-		"project_id":      wfRun.ProjectID,
-		"duration_secs":   durationSecs,
-		"expires_at":      expiresAt.Format(time.RFC3339),
+	detail := map[string]any{"duration_secs": durationSecs, keyExpiresAt: expiresAt.Format(time.RFC3339)}
+	err = e.waitFor(ctx, stepRun, step, wfRun, now, detail, func(ctx context.Context) error {
+		// The trigger goes first, so one that cannot be written leaves the step as it was.
+		if err := e.store.CreateEventTrigger(ctx, trigger); err != nil {
+			return fmt.Errorf("create sleep trigger for step %s: %w", step.StepRef, err)
+		}
+		if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepWaiting, map[string]any{fieldStartedAt: now}); err != nil {
+			return fmt.Errorf("set sleep step waiting: %w", err)
+		}
+		e.after(ctx, func(ctx context.Context) { e.recordEventTriggerCreated(ctx, trigger) })
+		return nil
 	})
+	if err != nil {
+		return err
+	}
 
 	e.logger.Info("sleep step started",
 		"workflow_run_id", wfRun.ID,
@@ -480,6 +634,10 @@ func (e *WorkflowEngine) startSleepStep(
 
 // getNestingDepth calculates how deeply nested a workflow run is by walking up the parent chain.
 func (e *WorkflowEngine) getNestingDepth(ctx context.Context, wfRun *domain.WorkflowRun) (int, error) {
+	scope, err := projectScopeOf(wfRun.ProjectID)
+	if err != nil {
+		return 0, err
+	}
 	depth := 0
 	current := wfRun
 	seen := make(map[string]struct{})
@@ -491,7 +649,7 @@ func (e *WorkflowEngine) getNestingDepth(ctx context.Context, wfRun *domain.Work
 		seen[current.ID] = struct{}{}
 		depth++
 
-		parent, err := e.store.GetWorkflowRun(ctx, current.ParentWorkflowRunID)
+		parent, err := e.store.GetWorkflowRunScoped(ctx, scope, current.ParentWorkflowRunID)
 		if err != nil {
 			return depth, fmt.Errorf("get parent workflow run %s: %w", current.ParentWorkflowRunID, err)
 		}
@@ -519,292 +677,44 @@ func mergePayloads(triggerPayload, stepPayload, parentOutputs json.RawMessage) j
 		}
 	}
 
-	return mergeObjectPayloads(triggerPayload, stepPayload, parentOutputs, triggerKind, stepKind, parentBlank, stepBlank)
+	return mergeObjectPayloads(triggerPayload, stepPayload, parentOutputs)
 }
 
-func mergeObjectPayloads(
-	triggerPayload,
-	stepPayload,
-	parentOutputs json.RawMessage,
-	triggerKind,
-	stepKind byte,
-	parentBlank,
-	stepBlank bool,
-) json.RawMessage {
-	if triggerKind == '{' && stepKind == '{' {
-		if out, ok := mergeJSONObjectPayloads(triggerPayload, stepPayload, parentOutputs, !parentBlank); ok {
-			return out
-		}
-	}
-
-	triggerObj, triggerIsObject := decodeJSONObject(triggerPayload)
-	stepObj, stepIsObject := decodeJSONObject(stepPayload)
-
-	if !triggerIsObject || !stepIsObject {
-		if !stepBlank {
+// mergeObjectPayloads lays the step payload over the trigger payload key by key
+// and adds the parent outputs. A value is never decoded, so a number keeps every
+// digit. The keys of the result are sorted. When a payload is not an object, the
+// step payload wins whole, or the trigger payload without one.
+func mergeObjectPayloads(triggerPayload, stepPayload, parentOutputs json.RawMessage) json.RawMessage {
+	whole := func() json.RawMessage {
+		if !isBlankRaw(stepPayload) {
 			return cloneRaw(stepPayload)
 		}
 		return cloneRaw(triggerPayload)
 	}
 
-	merged := make(map[string]any, len(triggerObj)+len(stepObj)+1)
-	maps.Copy(merged, triggerObj)
-	maps.Copy(merged, stepObj)
-
-	if !parentBlank {
-		var parentValue any
-		if err := json.Unmarshal(parentOutputs, &parentValue); err == nil {
-			merged["parent_outputs"] = parentValue
-		} else {
-			merged["parent_outputs"] = parentOutputs
+	merged := make(map[string]json.RawMessage)
+	for _, payload := range []json.RawMessage{triggerPayload, stepPayload} {
+		if isBlankRaw(payload) {
+			continue
 		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(payload, &fields); err != nil || fields == nil {
+			return whole()
+		}
+		maps.Copy(merged, fields)
+	}
+	if !isBlankRaw(parentOutputs) {
+		merged["parent_outputs"] = parentOutputs
 	}
 
-	out, err := json.Marshal(merged)
-	if err != nil {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(merged); err != nil {
 		slog.Warn("mergePayloads: failed to marshal merged payload, falling back", "error", err)
-		if !stepBlank {
-			return cloneRaw(stepPayload)
-		}
-		return cloneRaw(triggerPayload)
+		return whole()
 	}
-
-	return out
-}
-
-type jsonObjectField struct {
-	key string
-	raw []byte
-}
-
-func mergeJSONObjectPayloads(triggerPayload, stepPayload, parentOutputs json.RawMessage, includeParent bool) (json.RawMessage, bool) {
-	triggerFields, triggerHasDuplicates, ok := splitTopLevelJSONObjectFields(triggerPayload)
-	if !ok {
-		return nil, false
-	}
-	stepFields, stepHasDuplicates, ok := splitTopLevelJSONObjectFields(stepPayload)
-	if !ok {
-		return nil, false
-	}
-
-	var parentValue []byte
-	if includeParent {
-		parentValue = bytes.TrimSpace(parentOutputs)
-		if !json.Valid(parentValue) {
-			return nil, false
-		}
-	}
-
-	var lastTriggerField map[string]int
-	if triggerHasDuplicates {
-		lastTriggerField = lastJSONFieldIndexes(triggerFields)
-	}
-	lastStepField := lastJSONFieldIndexes(stepFields)
-
-	outCap := len(triggerPayload) + len(stepPayload) + len(parentValue) + len(`,"parent_outputs":`)
-	out := make([]byte, 0, outCap)
-	out = append(out, '{')
-	hasField := false
-	appendField := func(raw []byte) {
-		if hasField {
-			out = append(out, ',')
-		}
-		out = append(out, raw...)
-		hasField = true
-	}
-
-	for i, field := range triggerFields {
-		if triggerHasDuplicates && lastTriggerField[field.key] != i {
-			continue
-		}
-		if _, overwritten := lastStepField[field.key]; overwritten {
-			continue
-		}
-		if includeParent && field.key == "parent_outputs" {
-			continue
-		}
-		appendField(field.raw)
-	}
-	for i, field := range stepFields {
-		if stepHasDuplicates && lastStepField[field.key] != i {
-			continue
-		}
-		if includeParent && field.key == "parent_outputs" {
-			continue
-		}
-		appendField(field.raw)
-	}
-	if includeParent {
-		if hasField {
-			out = append(out, ',')
-		}
-		out = append(out, `"parent_outputs":`...)
-		out = append(out, parentValue...)
-	}
-	out = append(out, '}')
-
-	return out, true
-}
-
-func lastJSONFieldIndexes(fields []jsonObjectField) map[string]int {
-	indexes := make(map[string]int, len(fields))
-	for i := range fields {
-		indexes[fields[i].key] = i
-	}
-	return indexes
-}
-
-func splitTopLevelJSONObjectFields(payload json.RawMessage) ([]jsonObjectField, bool, bool) {
-	trimmed := bytes.TrimSpace(payload)
-	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' || !json.Valid(trimmed) {
-		return nil, false, false
-	}
-	if len(trimmed) == 2 {
-		return nil, false, true
-	}
-
-	fields := make([]jsonObjectField, 0, 8)
-	hasDuplicates := false
-	i := 1
-	for {
-		i = skipJSONSpaces(trimmed, i)
-		if i >= len(trimmed)-1 {
-			return fields, hasDuplicates, true
-		}
-
-		fieldStart := i
-		if trimmed[i] != '"' {
-			return nil, false, false
-		}
-		keyStart := i
-		keyEnd, escapedKey, ok := scanJSONString(trimmed, i)
-		if !ok {
-			return nil, false, false
-		}
-		var key string
-		if escapedKey {
-			var err error
-			key, err = strconv.Unquote(string(trimmed[keyStart:keyEnd]))
-			if err != nil {
-				return nil, false, false
-			}
-		} else {
-			key = string(trimmed[keyStart+1 : keyEnd-1])
-		}
-		i = skipJSONSpaces(trimmed, keyEnd)
-		if i >= len(trimmed) || trimmed[i] != ':' {
-			return nil, false, false
-		}
-		i++
-
-		valueEnd, delimiter, ok := scanJSONObjectValue(trimmed, i)
-		if !ok {
-			return nil, false, false
-		}
-		fieldEnd := trimJSONRightSpaces(trimmed, fieldStart, valueEnd)
-		for i := range fields {
-			if fields[i].key == key {
-				hasDuplicates = true
-				break
-			}
-		}
-		fields = append(fields, jsonObjectField{
-			key: key,
-			raw: bytes.TrimSpace(trimmed[fieldStart:fieldEnd]),
-		})
-
-		if delimiter == '}' {
-			return fields, hasDuplicates, true
-		}
-		i = valueEnd + 1
-	}
-}
-
-func skipJSONSpaces(in []byte, i int) int {
-	for i < len(in) {
-		switch in[i] {
-		case ' ', '\n', '\r', '\t':
-			i++
-		default:
-			return i
-		}
-	}
-	return i
-}
-
-func trimJSONRightSpaces(in []byte, start, end int) int {
-	for end > start {
-		switch in[end-1] {
-		case ' ', '\n', '\r', '\t':
-			end--
-		default:
-			return end
-		}
-	}
-	return end
-}
-
-func scanJSONString(in []byte, start int) (int, bool, bool) {
-	escaped := false
-	hasEscapedByte := false
-	for i := start + 1; i < len(in); i++ {
-		if escaped {
-			escaped = false
-			continue
-		}
-		if in[i] == '\\' {
-			hasEscapedByte = true
-			escaped = true
-			continue
-		}
-		if in[i] == '"' {
-			return i + 1, hasEscapedByte, true
-		}
-	}
-	return 0, false, false
-}
-
-func scanJSONObjectValue(in []byte, start int) (end int, delimiter byte, ok bool) {
-	depth := 0
-	inString := false
-	escaped := false
-	for i := start; i < len(in); i++ {
-		c := in[i]
-		if inString {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if c == '\\' {
-				escaped = true
-				continue
-			}
-			if c == '"' {
-				inString = false
-			}
-			continue
-		}
-
-		switch c {
-		case '"':
-			inString = true
-		case '{', '[':
-			depth++
-		case '}', ']':
-			if depth == 0 {
-				if c != '}' {
-					return 0, 0, false
-				}
-				return i, c, true
-			}
-			depth--
-		case ',':
-			if depth == 0 {
-				return i, c, true
-			}
-		}
-	}
-	return 0, 0, false
+	return bytes.TrimSuffix(out.Bytes(), []byte{'\n'})
 }
 
 func isBlankRaw(in json.RawMessage) bool {
@@ -823,22 +733,6 @@ func firstNonSpaceByte(in json.RawMessage) byte {
 	return 0
 }
 
-func decodeJSONObject(payload json.RawMessage) (map[string]any, bool) {
-	if isBlankRaw(payload) {
-		return map[string]any{}, true
-	}
-
-	var obj map[string]any
-	if err := json.Unmarshal(payload, &obj); err != nil {
-		return nil, false
-	}
-	if obj == nil {
-		return nil, false
-	}
-
-	return obj, true
-}
-
 func cloneRaw(in json.RawMessage) json.RawMessage {
 	if len(in) == 0 {
 		return nil
@@ -849,13 +743,20 @@ func cloneRaw(in json.RawMessage) json.RawMessage {
 }
 
 // enqueueApprovalNotification creates notification deliveries for all enabled
-// notification channels in the project for a given approval event.
-func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, projectID, eventType string, payload map[string]any) {
-	channels, err := e.store.ListEnabledNotificationChannels(ctx, projectID)
+// notification channels that hear of the pipeline run, for a given approval event.
+func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, wfRun *domain.WorkflowRun, eventType string, payload map[string]any) {
+	projectID := wfRun.ProjectID
+	scope, err := projectScopeOf(projectID)
+	if err != nil {
+		e.logger.Warn("failed to scope notification channels for approval", "project_id", projectID, "error", err)
+		return
+	}
+	channels, err := e.store.ListEnabledNotificationChannelsScoped(ctx, scope)
 	if err != nil {
 		e.logger.Warn("failed to list notification channels for approval", "project_id", projectID, "error", err)
 		return
 	}
+	channels = lo.Filter(channels, func(ch domain.NotificationChannel, _ int) bool { return ch.Receives(wfRun.EnvironmentID) })
 	if len(channels) == 0 {
 		return
 	}
@@ -866,18 +767,13 @@ func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, projec
 		return
 	}
 
-	for _, ch := range channels {
-		d := &domain.NotificationDelivery{
-			ChannelID:   ch.ID,
-			ProjectID:   projectID,
-			EventType:   eventType,
-			Payload:     payloadBytes,
-			Status:      "pending",
-			MaxAttempts: 3,
-		}
-		if err := e.store.CreateNotificationDelivery(ctx, d); err != nil {
+	deliveries := lo.Map(channels, func(ch domain.NotificationChannel, _ int) domain.NotificationDelivery {
+		return domain.NotificationDelivery{ChannelID: ch.ID, ProjectID: projectID, EventType: eventType, Payload: payloadBytes}
+	})
+	for i, err := range fanout.Notifications(ctx, e.store, deliveries) {
+		if err != nil {
 			e.logger.Warn("failed to create notification delivery",
-				"channel_id", ch.ID, "event_type", eventType, "error", err)
+				"channel_id", deliveries[i].ChannelID, "event_type", eventType, "error", err)
 		}
 	}
 }
@@ -886,18 +782,17 @@ func (e *WorkflowEngine) enqueueApprovalNotification(ctx context.Context, projec
 // notification channels in the project when an approval is requested.
 func (e *WorkflowEngine) enqueueApprovalNotifications(
 	ctx context.Context,
-	projectID string,
 	approval *domain.WorkflowStepApproval,
 	stepRun *domain.WorkflowStepRun,
 	wfRun *domain.WorkflowRun,
 ) {
-	e.enqueueApprovalNotification(ctx, projectID, domain.NotificationEventApprovalRequested, map[string]any{
-		"approval_id":     approval.ID,
-		"workflow_run_id": wfRun.ID,
-		"workflow_id":     wfRun.WorkflowID,
-		"step_ref":        stepRun.StepRef,
-		"approvers":       approval.Approvers,
-		"requested_at":    approval.RequestedAt,
-		"expires_at":      approval.ExpiresAt,
+	e.enqueueApprovalNotification(ctx, wfRun, domain.NotificationEventApprovalRequested, map[string]any{
+		keyApprovalID:    approval.ID,
+		keyWorkflowRunID: wfRun.ID,
+		keyWorkflowID:    wfRun.WorkflowID,
+		keyStepRef:       stepRun.StepRef,
+		"approvers":      approval.Approvers,
+		"requested_at":   approval.RequestedAt,
+		keyExpiresAt:     approval.ExpiresAt,
 	})
 }

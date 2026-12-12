@@ -6,18 +6,6 @@ icon: "users"
 
 RBAC controls what users can do in your Strait project. Assign built-in roles for common access patterns, create custom roles for specific needs, and use policies for fine-grained per-resource control.
 
-## Plan Availability
-
-RBAC is plan gated in cloud:
-
-| RBAC level | Included on | Capability |
-| --- | --- | --- |
-| Basic | Starter and above | Built-in roles, role assignment, and member management |
-| Full | Pro and Scale | Custom roles and role inheritance |
-| Advanced | Business | Resource policies, tag policies, and workflow policies |
-
-Enterprise contracts use negotiated RBAC terms.
-
 ## Built-in Roles
 
 Strait ships with four roles that cover the most common access patterns.
@@ -25,7 +13,7 @@ Strait ships with four roles that cover the most common access patterns.
 | Role | What they can do |
 | --- | --- |
 | `admin` | Full access. Create and delete jobs, manage workflows, configure settings, manage team members. |
-| `operator` | Run and monitor. Trigger jobs, view runs, approve workflow steps, replay `dead_letter` runs. Cannot delete jobs or manage settings. |
+| `operator` | Run and monitor. Trigger jobs, view runs, approve workflow steps, replay `dead_letter` runs. Cannot delete jobs, manage settings, or manage roles and members. |
 | `viewer` | Read-only. View jobs, runs, and workflows. Cannot trigger, modify, or delete anything. |
 | `triggerer` | Trigger only. Can trigger existing jobs and view their runs. Cannot create, modify, or delete jobs. |
 
@@ -37,14 +25,12 @@ Run `POST /v1/seed-roles` to create all four built-in roles in your project.
 
 Add a user to a project with a specific role using the members endpoint.
 
-Cloud plans cap distinct team members per organization: Free includes one member, Starter includes three, Pro includes ten, Scale includes fifty, and Business is unlimited. Member add-ons are not sold at launch.
-
 ```bash
 curl -X POST https://your-strait-instance/v1/members \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "user_id": "user_abc123",
     "role_id": "role_operator"
   }'
@@ -53,23 +39,41 @@ curl -X POST https://your-strait-instance/v1/members \
 ```json Response
 {
   "id": "member_xyz",
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "user_id": "user_abc123",
   "role_id": "role_operator",
   "created_at": "2026-03-15T10:00:00Z"
 }
 ```
 
+A project always keeps one admin. Removing or demoting the only member whose role grants `*`, or editing or deleting that role so nobody holds `*`, answers `409`. Give another member an admin role first.
+
+## Organization owners
+
+An organization owner has no access to a project until they hold a role in it. To get one, the owner calls the self-grant endpoint with the role they want. The grant is written to the audit log in the same transaction.
+
+```bash
+curl -X POST https://your-strait-instance/v1/members/self-grant \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "X-Actor-Id: user_abc123" \
+  -H "X-Project-Id: 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" \
+  -H "Content-Type: application/json" \
+  -d '{"role_id": "role_admin"}'
+```
+
+Everyone else needs another member with `rbac:manage` to assign their role; nobody assigns a role to themselves through `/v1/members`.
+
 ## Creating a Custom Role
 
 When built-in roles don't fit, create a custom role with exactly the permissions you need. This example creates a `deployer` role that can trigger jobs and view runs but cannot delete anything.
+
+The role belongs to the project of the request: the project of your API key, or the one named in the `X-Project-Id` header. The body does not name a project, and a request without one gets `400` with `project_id is required`.
 
 ```bash
 curl -X POST https://your-strait-instance/v1/roles \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
     "name": "deployer",
     "permissions": ["jobs:read", "jobs:trigger", "runs:read", "workflows:read", "workflows:trigger"]
   }'
@@ -78,7 +82,7 @@ curl -X POST https://your-strait-instance/v1/roles \
 ```json Response
 {
   "id": "role_deployer",
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "name": "deployer",
   "permissions": [
     "jobs:read",
@@ -100,7 +104,6 @@ curl -X POST https://your-strait-instance/v1/roles \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
     "name": "senior-operator",
     "parent_role_id": "role_operator",
     "permissions": ["secrets:read", "secrets:write"]
@@ -110,7 +113,7 @@ curl -X POST https://your-strait-instance/v1/roles \
 ```json Response
 {
   "id": "role_senior_operator",
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "name": "senior-operator",
   "parent_role_id": "role_operator",
   "permissions": ["secrets:read", "secrets:write"],
@@ -129,7 +132,7 @@ curl -X POST https://your-strait-instance/v1/resource-policies \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "user_id": "user_def456",
     "resource_type": "job",
     "resource_id": "job_critical",
@@ -140,7 +143,7 @@ curl -X POST https://your-strait-instance/v1/resource-policies \
 ```json Response
 {
   "id": "rpol_abc",
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "user_id": "user_def456",
   "resource_type": "job",
   "resource_id": "job_critical",
@@ -158,7 +161,7 @@ curl -X POST https://your-strait-instance/v1/tag-policies \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
+    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "user_id": "user_def456",
     "tag_key": "team",
     "tag_value": "billing",
@@ -169,7 +172,7 @@ curl -X POST https://your-strait-instance/v1/tag-policies \
 ```json Response
 {
   "id": "tpol_abc",
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "user_id": "user_def456",
   "tag_key": "team",
   "tag_value": "billing",
@@ -198,6 +201,7 @@ API keys are separate and continue to use scope-based authorization.
 | `POST` | `/v1/seed-roles` | Create built-in roles |
 | `POST` | `/v1/members` | Add a member to a project |
 | `POST` | `/v1/members/bulk` | Add multiple members |
+| `POST` | `/v1/members/self-grant` | Grant yourself a role (organization owners only) |
 | `GET` | `/v1/members` | List members |
 | `DELETE` | `/v1/members/{userID}` | Remove a member |
 | `POST` | `/v1/resource-policies` | Create a resource policy |

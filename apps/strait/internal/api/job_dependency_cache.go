@@ -23,7 +23,10 @@ type jobDependencyCache struct {
 
 const jobDependencyCacheNamespace = "api_job_dependencies"
 
-var jobDependencyCachedPageLimits = [...]int{defaultPageLimit + 1, 1000}
+// triggerDependencyLimit is how many dependencies of a job a trigger reads.
+const triggerDependencyLimit = 1000
+
+var jobDependencyCachedPageLimits = [...]int{defaultPageLimit + 1, triggerDependencyLimit}
 
 func newJobDependencyCache(ttl time.Duration, deps ...apiCacheDeps) *jobDependencyCache {
 	if ttl <= 0 {
@@ -52,10 +55,6 @@ func (c *jobDependencyCache) Stop() {
 	c.tier.Stop()
 }
 
-func (c *jobDependencyCache) cacheEnabled() bool {
-	return c != nil && c.tier != nil
-}
-
 func newJobDependencyCacheL2(dep apiCacheDeps) straitcache.L2[jobDepsCacheKey, []domain.JobDependency] {
 	if dep.Redis == nil {
 		return nil
@@ -69,6 +68,9 @@ func newJobDependencyCacheL2(dep apiCacheDeps) straitcache.L2[jobDepsCacheKey, [
 	)
 }
 
+// jobDepsCacheMaxWeight is the most dependencies the cache holds in total.
+const jobDepsCacheMaxWeight = 100_000
+
 func jobDependencyTierConfig(
 	ttl time.Duration,
 	l2 straitcache.L2[jobDepsCacheKey, []domain.JobDependency],
@@ -77,13 +79,13 @@ func jobDependencyTierConfig(
 		Name:          jobDependencyCacheNamespace,
 		L2:            l2,
 		Consistency:   straitcache.Strong,
-		MaximumWeight: 100_000,
+		MaximumWeight: jobDepsCacheMaxWeight,
 		Weigher: func(_ jobDepsCacheKey, deps []domain.JobDependency) uint32 {
 			if len(deps) == 0 {
 				return 1
 			}
-			if len(deps) > 100_000 {
-				return 100_000
+			if len(deps) > jobDepsCacheMaxWeight {
+				return jobDepsCacheMaxWeight
 			}
 			return uint32(len(deps)) // #nosec G115 -- bounded above before conversion.
 		},
@@ -106,11 +108,7 @@ func (c *jobDependencyCache) List(
 		loaded, err := loader(ctx, key)
 		return loaded.Value, err
 	}
-	loaded, err := c.tier.GetConsistentVersioned(ctx, key, 0, loader)
-	if err != nil {
-		return nil, err
-	}
-	return loaded.Value, nil
+	return readThrough(ctx, c.tier, key, loader, prefetched[jobDepsCacheKey, []domain.JobDependency](ctx))
 }
 
 func (c *jobDependencyCache) InvalidateJob(ctx context.Context, jobID string) {
@@ -134,6 +132,9 @@ func (c *jobDependencyCache) InvalidateJobWithVersion(ctx context.Context, jobID
 	}
 }
 
+// RefreshJob replaces the cached dependencies of a job with what loader reads now. A caller
+// in a transaction reads its own change, which the cache gets when that transaction commits
+// and never when it rolls back.
 func (c *jobDependencyCache) RefreshJob(
 	ctx context.Context,
 	jobID string,
@@ -153,16 +154,27 @@ func (c *jobDependencyCache) RefreshJob(
 		if version <= 0 {
 			version = time.Now().UnixNano()
 		}
-		_, _ = c.tier.StrongWriteThrough(
-			ctx,
-			strongCachePolicy(jobDependencyCacheNamespace),
-			key,
-			jobDepsCacheKeyString(key),
-			loaded.Value,
-			version,
-			c.bus,
-		)
+		straitcache.KeepLoaded(ctx, func(ctx context.Context) {
+			_, _ = c.tier.StrongWriteThrough(
+				ctx,
+				strongCachePolicy(jobDependencyCacheNamespace),
+				key,
+				jobDepsCacheKeyString(key),
+				loaded.Value,
+				version,
+				c.bus,
+			)
+		})
 	}
+}
+
+func (c *jobDependencyCache) cacheEnabled() bool {
+	return c != nil && c.tier != nil
+}
+
+// triggerDependenciesKey is the entry a trigger of the job reads.
+func triggerDependenciesKey(jobID string) jobDepsCacheKey {
+	return jobDepsCacheKey{JobID: jobID, Limit: triggerDependencyLimit}
 }
 
 func jobDependencyCacheableLimit(limit int) bool {
@@ -177,9 +189,11 @@ func jobDependencyCacheableLimit(limit int) bool {
 func jobDepsCacheKeyString(key jobDepsCacheKey) string {
 	const maxIntDigits = 20
 	const sepCount = 2
+	// stackKeyBytes covers the usual key without an allocation of its own.
+	const stackKeyBytes = 96
 	size := len(key.JobID) + sepCount + maxIntDigits + len(key.Cursor)
-	if size <= 96 {
-		var buf [96]byte
+	if size <= stackKeyBytes {
+		var buf [stackKeyBytes]byte
 		out := append(buf[:0], key.JobID...)
 		out = append(out, 0)
 		out = strconv.AppendInt(out, int64(key.Limit), 10)

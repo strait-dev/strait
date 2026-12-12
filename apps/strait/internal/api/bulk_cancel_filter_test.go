@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestHasBulkCancelFilter(t *testing.T) {
@@ -24,7 +24,7 @@ func TestHasBulkCancelFilter(t *testing.T) {
 		{name: "job", req: BulkCancelAllRequest{JobID: "job-1"}, want: true},
 		{name: "batch", req: BulkCancelAllRequest{BatchID: "batch-1"}, want: true},
 		{name: "triggered by", req: BulkCancelAllRequest{TriggeredBy: domain.TriggerManual}, want: true},
-		{name: "status", req: BulkCancelAllRequest{Status: domain.StatusQueued}, want: true},
+		{name: "status", req: BulkCancelAllRequest{Status: domain.RunStateQueued}, want: true},
 	}
 
 	for _, tt := range tests {
@@ -44,7 +44,7 @@ func TestHandleBulkCancelAllMapsRequestToStoreFilter(t *testing.T) {
 		JobID:       "job-1",
 		BatchID:     "batch-1",
 		TriggeredBy: domain.TriggerManual,
-		Status:      domain.StatusQueued,
+		Status:      domain.RunStateQueued,
 	}
 	wantFilter := store.BulkCancelFilter{
 		JobID:       req.JobID,
@@ -53,9 +53,9 @@ func TestHandleBulkCancelAllMapsRequestToStoreFilter(t *testing.T) {
 		Status:      req.Status,
 	}
 	ms := &APIStoreMock{
-		BulkCancelByFilterFunc: func(_ context.Context, projectID string, got store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
+		BulkCancelByFilterScopedFunc: func(_ context.Context, scope store.TenantScope, got store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
 			require.Equal(t, "project-1",
-				projectID,
+				scope.ProjectID(),
 			)
 			require.True(
 				t, reflect.
@@ -89,7 +89,7 @@ func TestHandleBulkCancelAllSkipsStoreWhenFilterMissing(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		BulkCancelByFilterFunc: func(context.Context, string, store.BulkCancelFilter, time.Time, string) ([]string, error) {
+		BulkCancelByFilterScopedFunc: func(context.Context, store.TenantScope, store.BulkCancelFilter, time.Time, string) ([]string, error) {
 			require.Fail(t,
 
 				"BulkCancelByFilter must not be called without a filter")

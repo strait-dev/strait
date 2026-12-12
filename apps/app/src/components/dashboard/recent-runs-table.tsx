@@ -17,10 +17,15 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNow } from "date-fns";
-import type { JobRun, PaginatedResponse, RunStatus } from "@/hooks/api/types";
+import type {
+  PaginatedResponse,
+  RunStatus,
+  RunSummary,
+} from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
 import { LIVE_REFETCH_INTERVAL } from "@/hooks/utils";
 import { ActivityIcon } from "@/lib/icons";
+import { shortRunId } from "@/lib/run-id";
 
 function formatDuration(
   startedAt: string | null,
@@ -45,7 +50,7 @@ const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
     refetchInterval: LIVE_REFETCH_INTERVAL,
     refetchIntervalInBackground: false,
   });
-  const typed = data as PaginatedResponse<JobRun> | undefined;
+  const typed = data as PaginatedResponse<RunSummary> | undefined;
   const runs = typed?.data ?? [];
 
   return (
@@ -71,9 +76,10 @@ const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
                   <Link
                     className="font-mono text-sm hover:underline"
                     params={{ id: run.id }}
+                    title={run.id}
                     to="/app/runs/$id"
                   >
-                    {run.id.slice(0, 12)}
+                    {shortRunId(run.id)}
                   </Link>
                 </TableCell>
                 <TableCell className="font-mono text-sm">

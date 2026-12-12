@@ -2,19 +2,21 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
-	"strait/internal/dbscan"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/jackc/pgx/v5"
 )
 
 const pgQueSmallReadyWorkerJobSetLimit = 8
-const pgQueInitialReadyGeneration int64 = 0
+
+// pgQueInitialReadyGeneration is the generation a new run is created with.
+const pgQueInitialReadyGeneration int64 = 1
 
 func (q *PgQueQueue) sendReadyEvent(ctx context.Context, db store.DBTX, run *domain.JobRun) error {
 	routeKey, err := q.routeKeyForRun(ctx, db, run)
@@ -22,10 +24,8 @@ func (q *PgQueQueue) sendReadyEvent(ctx context.Context, db store.DBTX, run *dom
 		return err
 	}
 	state := q.routeState(routeKey)
-	if !state.configured.Load() {
-		if err := q.ensureRoute(ctx, db, routeKey, state.queueName); err != nil {
-			return err
-		}
+	if err := q.ensureRouteForSend(ctx, db, state, routeKey); err != nil {
+		return err
 	}
 	generation, err := q.readyGeneration(ctx, db, run.ID)
 	if err != nil {
@@ -52,10 +52,8 @@ func (q *PgQueQueue) sendFreshReadyEvent(ctx context.Context, db store.DBTX, run
 		return err
 	}
 	state := q.routeState(routeKey)
-	if !state.configured.Load() {
-		if err := q.ensureRoute(ctx, db, routeKey, state.queueName); err != nil {
-			return err
-		}
+	if err := q.ensureRouteForSend(ctx, db, state, routeKey); err != nil {
+		return err
 	}
 	payload := marshalPgQueReadyEventText(pgQueReadyEvent{
 		RunID:      run.ID,
@@ -72,6 +70,46 @@ func (q *PgQueQueue) sendFreshReadyEvent(ctx context.Context, db store.DBTX, run
 	return nil
 }
 
+// readyEventWrite sends the ready event of a run in the statement that creates it, and marks
+// it sent. It is made only for a run created queued in HTTP mode: another mode has another
+// route, and the run keeps no event until one is sent to it.
+type readyEventWrite struct {
+	queueName string
+	payload   string
+	sent      bool
+}
+
+var _ store.RunWrite = (*readyEventWrite)(nil)
+
+// newReadyEventWrite needs the run's id, which preparing its insert sets.
+func (q *PgQueQueue) newReadyEventWrite(run *domain.JobRun) *readyEventWrite {
+	return &readyEventWrite{
+		queueName: q.routeState(pgQueHTTPRouteKey).queueName,
+		payload: marshalPgQueReadyEventText(pgQueReadyEvent{
+			RunID:      run.ID,
+			RouteKey:   pgQueHTTPRouteKey,
+			Generation: pgQueInitialReadyGeneration,
+			Priority:   run.Priority,
+		}),
+	}
+}
+
+// RunWrite implements store.RunWrite. The marker reads from the send, so the send runs.
+func (w *readyEventWrite) RunWrite(bind func(any) string) (expressions, written string) {
+	return `ready_sent AS (
+	SELECT m.id, pgque.send(` + bind(w.queueName) + `::text, ` + bind(pgQueReadyEventType) + `::text, ` + bind(w.payload) + `::text)
+	FROM moved m WHERE m.state = 'queued' AND m.dispatch_mode = 'http'
+),
+ready_marked AS (
+	INSERT INTO strait_pgque_ready_events (run_id, ready_generation)
+	SELECT s.id, ` + bind(pgQueInitialReadyGeneration) + `::bigint FROM ready_sent s
+	RETURNING 1
+)`, "ready_marked"
+}
+
+// Written implements store.RunWrite.
+func (w *readyEventWrite) Written(rows int64) { w.sent = rows > 0 }
+
 func (q *PgQueQueue) sendReadyEvents(ctx context.Context, db store.DBTX, runs []*domain.JobRun) error {
 	readyRuns, runIDs, err := q.readyRunsForEvents(ctx, db, runs)
 	if err != nil {
@@ -84,50 +122,15 @@ func (q *PgQueQueue) sendReadyEvents(ctx context.Context, db store.DBTX, runs []
 	if err != nil {
 		return err
 	}
-
-	routeKey := readyRuns[0].routeKey
-	payloads := make([]string, 0, len(readyRuns))
-	var byRoute map[string][]string
-	readyGenerations := make([]int64, 0, len(readyRuns))
+	ordered := make([]int64, 0, len(readyRuns))
 	for _, readyRun := range readyRuns {
 		generation, ok := generations[readyRun.run.ID]
 		if !ok {
 			return fmt.Errorf("pgque ready generation: missing run %s", readyRun.run.ID)
 		}
-		readyGenerations = append(readyGenerations, generation)
-		payloadText := marshalPgQueReadyEventText(pgQueReadyEvent{
-			RunID:      readyRun.run.ID,
-			RouteKey:   readyRun.routeKey,
-			Generation: generation,
-			Priority:   readyRun.run.Priority,
-		})
-		if byRoute != nil {
-			byRoute[readyRun.routeKey] = append(byRoute[readyRun.routeKey], payloadText)
-			continue
-		}
-		if readyRun.routeKey == routeKey {
-			payloads = append(payloads, payloadText)
-			continue
-		}
-		byRoute = make(map[string][]string, len(readyRuns))
-		byRoute[routeKey] = payloads
-		byRoute[readyRun.routeKey] = append(byRoute[readyRun.routeKey], payloadText)
+		ordered = append(ordered, generation)
 	}
-	if byRoute == nil {
-		if err := q.sendReadyPayloadBatch(ctx, db, routeKey, payloads); err != nil {
-			return err
-		}
-	} else {
-		for routeKey, payloads := range byRoute {
-			if err := q.sendReadyPayloadBatch(ctx, db, routeKey, payloads); err != nil {
-				return err
-			}
-		}
-	}
-	if err := q.recordReadyEmitBatch(ctx, db, runIDs, readyGenerations); err != nil {
-		return err
-	}
-	return nil
+	return q.emitReadyEvents(ctx, db, readyRuns, runIDs, ordered)
 }
 
 func (q *PgQueQueue) sendFreshReadyEvents(ctx context.Context, db store.DBTX, runs []*domain.JobRun) error {
@@ -138,30 +141,38 @@ func (q *PgQueQueue) sendFreshReadyEvents(ctx context.Context, db store.DBTX, ru
 	if len(readyRuns) == 0 {
 		return nil
 	}
+	generations := make([]int64, len(readyRuns))
+	for i := range generations {
+		generations[i] = pgQueInitialReadyGeneration
+	}
+	return q.emitReadyEvents(ctx, db, readyRuns, runIDs, generations)
+}
 
+// emitReadyEvents sends one event per run, in one batch per route, and records what was
+// sent. generations and runIDs are in the order of readyRuns, which is not empty.
+func (q *PgQueQueue) emitReadyEvents(
+	ctx context.Context, db store.DBTX, readyRuns []pgQueReadyRun, runIDs []string, generations []int64,
+) error {
 	routeKey := readyRuns[0].routeKey
 	payloads := make([]string, 0, len(readyRuns))
 	var byRoute map[string][]string
-	readyGenerations := make([]int64, 0, len(readyRuns))
-	for _, readyRun := range readyRuns {
-		readyGenerations = append(readyGenerations, pgQueInitialReadyGeneration)
+	for i, readyRun := range readyRuns {
 		payloadText := marshalPgQueReadyEventText(pgQueReadyEvent{
 			RunID:      readyRun.run.ID,
 			RouteKey:   readyRun.routeKey,
-			Generation: pgQueInitialReadyGeneration,
+			Generation: generations[i],
 			Priority:   readyRun.run.Priority,
 		})
-		if byRoute != nil {
+		switch {
+		case byRoute != nil:
 			byRoute[readyRun.routeKey] = append(byRoute[readyRun.routeKey], payloadText)
-			continue
-		}
-		if readyRun.routeKey == routeKey {
+		case readyRun.routeKey == routeKey:
 			payloads = append(payloads, payloadText)
-			continue
+		default:
+			byRoute = make(map[string][]string, len(readyRuns))
+			byRoute[routeKey] = payloads
+			byRoute[readyRun.routeKey] = append(byRoute[readyRun.routeKey], payloadText)
 		}
-		byRoute = make(map[string][]string, len(readyRuns))
-		byRoute[routeKey] = payloads
-		byRoute[readyRun.routeKey] = append(byRoute[readyRun.routeKey], payloadText)
 	}
 	if byRoute == nil {
 		if err := q.sendReadyPayloadBatch(ctx, db, routeKey, payloads); err != nil {
@@ -174,10 +185,7 @@ func (q *PgQueQueue) sendFreshReadyEvents(ctx context.Context, db store.DBTX, ru
 			}
 		}
 	}
-	if err := q.recordReadyEmitBatch(ctx, db, runIDs, readyGenerations); err != nil {
-		return err
-	}
-	return nil
+	return q.recordReadyEmitBatch(ctx, db, runIDs, generations)
 }
 
 func marshalPgQueReadyEvent(event pgQueReadyEvent) []byte {
@@ -186,7 +194,9 @@ func marshalPgQueReadyEvent(event pgQueReadyEvent) []byte {
 
 func marshalPgQueReadyEventText(event pgQueReadyEvent) string {
 	var out strings.Builder
-	out.Grow(len(event.RunID) + len(event.RouteKey) + 72)
+	// The member names, quotes and two numbers around the two strings.
+	const envelopeLen = 72
+	out.Grow(len(event.RunID) + len(event.RouteKey) + envelopeLen)
 	out.WriteString(`{"run_id":`)
 	writePgQueJSONString(&out, event.RunID)
 	out.WriteString(`,"route_key":`)
@@ -238,7 +248,7 @@ func writePgQueJSONString(out *strings.Builder, value string) {
 			out.WriteString(`\t`)
 			start = i + 1
 		default:
-			if c < 0x20 {
+			if c < firstPrintableByte {
 				out.WriteString(value[start:i])
 				out.WriteString(`\u00`)
 				out.WriteByte(hex[c>>4])
@@ -253,10 +263,8 @@ func writePgQueJSONString(out *strings.Builder, value string) {
 
 func (q *PgQueQueue) sendReadyPayloadBatch(ctx context.Context, db store.DBTX, routeKey string, payloads []string) error {
 	state := q.routeState(routeKey)
-	if !state.configured.Load() {
-		if err := q.ensureRoute(ctx, db, routeKey, state.queueName); err != nil {
-			return err
-		}
+	if err := q.ensureRouteForSend(ctx, db, state, routeKey); err != nil {
+		return err
 	}
 	if err := q.pgque(db).sendTextBatch(ctx, state.queueName, pgQueReadyEventType, payloads); err != nil {
 		return fmt.Errorf("pgque send ready event batch: %w", err)
@@ -270,7 +278,7 @@ func (q *PgQueQueue) readyRunsForEvents(ctx context.Context, db store.DBTX, runs
 	var workerJobIDs []string
 	var seenWorkerJobs map[string]struct{}
 	for _, run := range runs {
-		if run == nil || run.Status != domain.StatusQueued {
+		if run == nil || run.Status != domain.RunStateQueued {
 			continue
 		}
 		if readyRuns == nil {
@@ -287,47 +295,47 @@ func (q *PgQueQueue) readyRunsForEvents(ctx context.Context, db store.DBTX, runs
 		}
 		workerJobIDs, seenWorkerJobs = appendUniqueReadyWorkerJobID(workerJobIDs, seenWorkerJobs, run.JobID)
 	}
-	if len(workerJobIDs) == 0 {
-		for i := range readyRuns {
-			readyRuns[i].routeKey = pgQueHTTPRouteKey
-		}
-		return readyRuns, runIDs, nil
-	}
-	if len(workerJobIDs) == 1 {
-		route, ok, err := q.workerJobRoute(ctx, db, workerJobIDs[0])
-		if err != nil {
-			return nil, nil, err
-		}
-		if !ok {
-			return nil, nil, fmt.Errorf("pgque worker route lookup: missing job %s", workerJobIDs[0])
-		}
-		var lastProjectID, lastQueueName, lastRouteKey string
-		for i := range readyRuns {
-			run := readyRuns[i].run
-			if run.ExecutionMode != domain.ExecutionModeWorker {
-				readyRuns[i].routeKey = pgQueHTTPRouteKey
-				continue
-			}
-			queueName := runQueueName(run.QueueName)
-			if run.QueueName == "" {
-				queueName = route.queueName
-			}
-			if run.ProjectID == lastProjectID && queueName == lastQueueName {
-				readyRuns[i].routeKey = lastRouteKey
-				continue
-			}
-			routeKey := pgQueWorkerRouteKey(run.ProjectID, queueName, route.environmentID)
-			readyRuns[i].routeKey = routeKey
-			lastProjectID = run.ProjectID
-			lastQueueName = queueName
-			lastRouteKey = routeKey
-		}
-		return readyRuns, runIDs, nil
-	}
-	workerRoutes, err := q.workerJobRoutes(ctx, db, workerJobIDs)
+	lookup, err := q.workerRouteLookup(ctx, db, workerJobIDs)
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := setReadyRouteKeys(readyRuns, lookup); err != nil {
+		return nil, nil, err
+	}
+	return readyRuns, runIDs, nil
+}
+
+// workerRouteLookup reads the routes of the jobs at once and returns how to look one up.
+// It reads nothing for no job.
+func (q *PgQueQueue) workerRouteLookup(
+	ctx context.Context, db store.DBTX, jobIDs []string,
+) (func(jobID string) (pgQueWorkerJobRoute, bool), error) {
+	if len(jobIDs) == 1 {
+		route, ok, err := q.workerJobRoute(ctx, db, jobIDs[0])
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("pgque worker route lookup: missing job %s", jobIDs[0])
+		}
+		return func(string) (pgQueWorkerJobRoute, bool) { return route, true }, nil
+	}
+	var routes map[string]pgQueWorkerJobRoute
+	if len(jobIDs) > 0 {
+		var err error
+		if routes, err = q.workerJobRoutes(ctx, db, jobIDs); err != nil {
+			return nil, err
+		}
+	}
+	return func(jobID string) (pgQueWorkerJobRoute, bool) {
+		route, ok := routes[jobID]
+		return route, ok
+	}, nil
+}
+
+// setReadyRouteKeys gives each run the route its event goes to. Consecutive runs of one
+// job, project and queue share the key built for the first.
+func setReadyRouteKeys(readyRuns []pgQueReadyRun, lookup func(jobID string) (pgQueWorkerJobRoute, bool)) error {
 	var lastJobID, lastProjectID, lastQueueName, lastRouteKey string
 	for i := range readyRuns {
 		run := readyRuns[i].run
@@ -335,14 +343,11 @@ func (q *PgQueQueue) readyRunsForEvents(ctx context.Context, db store.DBTX, runs
 			readyRuns[i].routeKey = pgQueHTTPRouteKey
 			continue
 		}
-		route, ok := workerRoutes[run.JobID]
+		route, ok := lookup(run.JobID)
 		if !ok {
-			return nil, nil, fmt.Errorf("pgque worker route lookup: missing job %s", run.JobID)
+			return fmt.Errorf("pgque worker route lookup: missing job %s", run.JobID)
 		}
-		queueName := runQueueName(run.QueueName)
-		if run.QueueName == "" {
-			queueName = route.queueName
-		}
+		queueName := route.queueNameFor(run)
 		if run.JobID == lastJobID && run.ProjectID == lastProjectID && queueName == lastQueueName {
 			readyRuns[i].routeKey = lastRouteKey
 			continue
@@ -354,10 +359,10 @@ func (q *PgQueQueue) readyRunsForEvents(ctx context.Context, db store.DBTX, runs
 		lastQueueName = queueName
 		lastRouteKey = routeKey
 	}
-	return readyRuns, runIDs, nil
+	return nil
 }
 
-func appendUniqueReadyWorkerJobID(workerJobIDs []string, seen map[string]struct{}, jobID string) ([]string, map[string]struct{}) {
+func appendUniqueReadyWorkerJobID(workerJobIDs []string, seen map[string]struct{}, jobID string) (ids []string, index map[string]struct{}) {
 	if seen != nil {
 		if _, ok := seen[jobID]; ok {
 			return workerJobIDs, seen
@@ -366,10 +371,8 @@ func appendUniqueReadyWorkerJobID(workerJobIDs []string, seen map[string]struct{
 		return append(workerJobIDs, jobID), seen
 	}
 
-	for _, workerJobID := range workerJobIDs {
-		if workerJobID == jobID {
-			return workerJobIDs, nil
-		}
+	if slices.Contains(workerJobIDs, jobID) {
+		return workerJobIDs, nil
 	}
 	workerJobIDs = append(workerJobIDs, jobID)
 	if len(workerJobIDs) > pgQueSmallReadyWorkerJobSetLimit {
@@ -386,51 +389,54 @@ type pgQueReadyRun struct {
 	routeKey string
 }
 
+// ReadyEmitStaleAfter is how long a ready marker is trusted. A consumer
+// can finish a batch without claiming every event in it (a batch another
+// process already finished, a nack that finds no batch), and the marker then
+// outlives an event that no longer exists. A run still queued with no claim
+// this long after its marker is treated as having lost its event. The value
+// sits well inside the shortest default start deadline (the job timeout plus
+// 60 seconds) so a lost event is repaired before the run expires.
+const ReadyEmitStaleAfter = 20 * time.Second
+
 // ReconcileReadyRuns re-emits PgQue ready events for currently claimable runs
-// whose ready generation is missing a PgQue emit marker. Active claims remain
-// the execution ownership guard, so re-emitted events cannot duplicate a run.
+// whose ready generation is missing a PgQue emit marker, or whose marker is
+// older than ReadyEmitStaleAfter. A re-emit refreshes the marker, so a run
+// that is only waiting its turn is re-sent at most once per stale period. A
+// parked run has no event on purpose and is left alone. The claim is a
+// compare-and-set, so a re-emitted event cannot run a run twice.
 func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
-	rows, err := q.db.Query(ctx, `
-		SELECT
-			rs.run_id,
-			rs.job_id,
-			rs.project_id,
-			rs.status,
-			rs.attempt,
-			rs.priority,
-			rs.execution_mode,
-			rs.queue_name
-		FROM job_run_read_state rs
-		JOIN job_run_state s ON s.run_id = rs.run_id
-		LEFT JOIN job_run_active_claims claim
-		  ON claim.run_id = rs.run_id
-		 AND claim.ready_generation = rs.ready_generation
-		LEFT JOIN job_run_terminal_state terminal ON terminal.run_id = rs.run_id
+	return q.releaseAsLeader(ctx, "strait:ready-run-reconciler", "reconcile ready runs", func(tx store.DBTX) (int, error) {
+		runs, err := strandedReadyRuns(ctx, tx, limit)
+		if err != nil || len(runs) == 0 {
+			return 0, err
+		}
+		return len(runs), q.sendReadyEvents(ctx, tx, runs)
+	})
+}
+
+func strandedReadyRuns(ctx context.Context, db store.DBTX, limit int) ([]*domain.JobRun, error) {
+	rows, err := db.Query(ctx, `
+		SELECT r.id, r.definition_id, r.project_id, r.state, r.attempt, r.priority,
+		       r.dispatch_mode, r.queue_name
+		FROM runs r
+		JOIN jobs j ON j.id = r.definition_id
 		LEFT JOIN strait_pgque_ready_events emit
-		  ON emit.run_id = rs.run_id
-		 AND emit.ready_generation = rs.ready_generation
-		WHERE rs.status = 'queued'
-		  AND claim.run_id IS NULL
-		  AND terminal.run_id IS NULL
-		  AND emit.run_id IS NULL
-		  AND COALESCE(rs.job_enabled, true) = true
-		  AND COALESCE(rs.job_paused, false) = false
-		  AND (
-		      rs.scheduled_at IS NULL
-		      OR rs.scheduled_at <= NOW()
+		  ON emit.run_id = r.id AND emit.ready_generation = r.ready_generation
+		WHERE r.state = 'queued'
+		  AND (emit.run_id IS NULL OR emit.emitted_at < NOW() - make_interval(secs => $2::double precision))
+		  AND j.enabled AND NOT j.paused
+		  AND (r.next_retry_at IS NULL OR r.next_retry_at <= NOW())
+		  AND NOT EXISTS (
+		      SELECT 1 FROM run_parked p
+		      WHERE p.run_id = r.id AND p.ready_generation = r.ready_generation AND p.released_at IS NULL
 		  )
-		  AND (
-		      rs.next_retry_at IS NULL
-		      OR rs.next_retry_at <= NOW()
-		  )
-		  AND NOT strait_run_retry_blocked(rs.run_id)
-		ORDER BY rs.priority DESC, s.updated_at ASC, rs.run_id ASC
-		LIMIT $1`, limit)
+		ORDER BY r.priority DESC, r.queued_at, r.id
+		LIMIT $1`, limit, ReadyEmitStaleAfter.Seconds())
 	if err != nil {
-		return 0, fmt.Errorf("pgque reconcile ready runs: query: %w", err)
+		return nil, fmt.Errorf("query: %w", err)
 	}
 	defer rows.Close()
 
@@ -447,468 +453,201 @@ func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, 
 			&run.ExecutionMode,
 			&run.QueueName,
 		); err != nil {
-			return 0, fmt.Errorf("pgque reconcile ready runs: scan: %w", err)
+			return nil, fmt.Errorf("scan: %w", err)
 		}
 		runs = append(runs, run)
 	}
 	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("pgque reconcile ready runs: rows: %w", err)
+		return nil, fmt.Errorf("rows: %w", err)
 	}
-	if len(runs) == 0 {
-		return 0, nil
-	}
-	if err := q.sendReadyEvents(ctx, q.db, runs); err != nil {
-		return 0, err
-	}
-	return int64(len(runs)), nil
+	return runs, nil
 }
 
-// ActivateDueRuns promotes due delayed runs and ready retries through the PgQue
-// storage path. Ready-event inserts and PgQue emits happen in one transaction
-// so a crash cannot leave a promoted run without a PgQue event.
+// releaseParkedRunsSQL walks the jobs that have parked runs, one index probe
+// each, and releases from those that may have room, in the job id order every
+// other holder of park locks uses.
+const releaseParkedRunsSQL = `
+	WITH RECURSIVE waiting AS (
+		(SELECT definition_id FROM run_parked WHERE released_at IS NULL AND gate IS NULL
+		 ORDER BY definition_id LIMIT 1)
+		UNION ALL
+		SELECT (SELECT p.definition_id FROM run_parked p
+		        WHERE p.released_at IS NULL AND p.gate IS NULL AND p.definition_id > w.definition_id
+		        ORDER BY p.definition_id LIMIT 1)
+		FROM waiting w
+		WHERE w.definition_id IS NOT NULL
+	)
+	SELECT COALESCE(sum(queue_release_parked(open.id, '{}', $1)), 0)::int
+	FROM (
+		SELECT j.id
+		FROM waiting w
+		JOIN jobs j ON j.id = w.definition_id
+		WHERE j.enabled AND NOT j.paused
+		  AND (COALESCE(j.max_concurrency, 0) = 0
+		       OR j.max_concurrency > (SELECT count(*) FROM run_slots s WHERE s.definition_id = j.id))
+		ORDER BY j.id
+	) open`
+
+// ReleaseParkedRuns releases parked runs that have room, at most perJob of one
+// job. Whatever makes room releases them itself; this covers what that misses: a
+// released run canceled before it was claimed, a release that was capped, a run
+// parked as its job was being changed, and a release a transaction passed over
+// rather than wait for a park lock out of job id order.
+func (q *PgQueQueue) ReleaseParkedRuns(ctx context.Context, perJob int) (int64, error) {
+	if perJob <= 0 {
+		return 0, nil
+	}
+	released, err := q.releaseAsLeader(ctx, "strait:parked-run-release", "release parked runs", func(tx store.DBTX) (int, error) {
+		var released int
+		if err := tx.QueryRow(ctx, releaseParkedRunsSQL, perJob).Scan(&released); err != nil {
+			return 0, fmt.Errorf("release: %w", err)
+		}
+		return released, nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	if released > 0 {
+		if qm, err := Metrics(); err == nil {
+			qm.ParkedRunsSweptTotal.Add(ctx, released)
+		}
+	}
+	return released, nil
+}
+
+// ActivateDueRuns queues due delayed runs and releases due retries. The state
+// change and the ready event share a transaction, so a crash cannot leave a
+// released run without an event.
 func (q *PgQueQueue) ActivateDueRuns(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
-	beginner, ok := q.db.(store.TxBeginner)
-	if !ok {
-		return 0, fmt.Errorf("pgque activate due runs requires transaction support")
-	}
+	return q.releaseAsLeader(ctx, "strait:activate-due-runs", "activate due runs", func(tx store.DBTX) (int, error) {
+		return q.releaseDueRuns(ctx, tx, limit)
+	})
+}
 
-	tx, err := beginner.Begin(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("pgque activate due runs: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
+// releaseDueRuns releases one batch of ActivateDueRuns on its transaction.
+func (q *PgQueQueue) releaseDueRuns(ctx context.Context, tx store.DBTX, limit int) (int, error) {
+	// Half the room is for delayed runs and the rest for retries, so a
+	// backlog of one cannot hold back the other.
 	delayedLimit := limit
 	if limit > 1 {
 		delayedLimit = limit / 2
 	}
-	runs, err := q.promoteDueRunsInTx(ctx, tx, delayedLimit)
+	runs, err := store.ActivateScheduledRuns(ctx, tx, delayedLimit)
 	if err != nil {
 		return 0, err
 	}
 	if remaining := limit - len(runs); remaining > 0 {
-		retryRuns, retryErr := q.promoteReadyRetriesInTx(ctx, tx, remaining)
-		if retryErr != nil {
-			return 0, retryErr
+		retries, err := store.ReleaseDueRetries(ctx, tx, remaining)
+		if err != nil {
+			return 0, err
 		}
-		runs = append(runs, retryRuns...)
+		recordRetryReleaseLag(ctx, retries)
+		runs = append(runs, retries...)
 	}
 	if remaining := limit - len(runs); remaining > 0 && delayedLimit < limit {
-		moreDelayedRuns, delayedErr := q.promoteDueRunsInTx(ctx, tx, remaining)
-		if delayedErr != nil {
-			return 0, delayedErr
+		more, err := store.ActivateScheduledRuns(ctx, tx, remaining)
+		if err != nil {
+			return 0, err
 		}
-		runs = append(runs, moreDelayedRuns...)
+		runs = append(runs, more...)
 	}
+	// Snooze wakes have their own batch, so no backlog above holds them back.
+	woken, err := store.WakeSnoozedRuns(ctx, tx, limit)
+	if err != nil {
+		return 0, err
+	}
+	runs = append(runs, woken...)
 	if len(runs) == 0 {
-		if err := tx.Commit(ctx); err != nil {
-			return 0, fmt.Errorf("pgque activate due runs: commit empty promotion: %w", err)
-		}
 		return 0, nil
 	}
-
 	if err := q.sendReadyEvents(ctx, tx, runs); err != nil {
 		return 0, err
 	}
-	if err := notifyExecutorQueueWake(ctx, tx, "pgque_activate_due_runs", len(runs)); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("pgque activate due runs: commit: %w", err)
-	}
-	return int64(len(runs)), nil
+	return len(runs), nil
 }
 
-// RequeuePausedJobRuns resumes paused workflow-owned runs through PgQue. The
-// state generation bump and ready-event insert share a transaction so resume
-// cannot strand a queued run without a matching PgQue event.
+// RequeuePausedJobRuns resumes paused workflow-owned runs. The state change and
+// the ready event share a transaction so resume cannot strand a queued run
+// without a matching PgQue event.
 func (q *PgQueQueue) RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {
 	if workflowRunID == "" {
 		return 0, nil
 	}
+	return q.releaseInTx(ctx, "requeue paused job runs", func(tx store.DBTX) (int, error) {
+		return q.requeuePausedRuns(ctx, tx, workflowRunID)
+	})
+}
+
+// RequeuePausedJobRunsInTx is RequeuePausedJobRuns on a transaction the caller holds.
+func (q *PgQueQueue) RequeuePausedJobRunsInTx(ctx context.Context, tx store.DBTX, workflowRunID string) (int64, error) {
+	count, err := q.requeuePausedRuns(ctx, tx, workflowRunID)
+	if err != nil {
+		return 0, fmt.Errorf("pgque requeue paused job runs: %w", err)
+	}
+	return int64(count), nil
+}
+
+func (q *PgQueQueue) requeuePausedRuns(ctx context.Context, tx store.DBTX, workflowRunID string) (int, error) {
+	runs, err := store.RequeuePausedRuns(ctx, tx, workflowRunID)
+	if err != nil || len(runs) == 0 {
+		return 0, err
+	}
+	return len(runs), q.sendReadyEvents(ctx, tx, runs)
+}
+
+// releaseAsLeader is releaseInTx for a background loop: while another process
+// holds the loop's advisory lock it releases nothing.
+func (q *PgQueQueue) releaseAsLeader(ctx context.Context, lock, op string, release func(store.DBTX) (int, error)) (int64, error) {
+	return q.releaseInTx(ctx, op, func(tx store.DBTX) (int, error) {
+		var leader bool
+		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, lock).Scan(&leader); err != nil {
+			return 0, fmt.Errorf("leader lock: %w", err)
+		}
+		if !leader {
+			return 0, nil
+		}
+		return release(tx)
+	})
+}
+
+func (q *PgQueQueue) releaseInTx(ctx context.Context, op string, release func(store.DBTX) (int, error)) (int64, error) {
 	beginner, ok := q.db.(store.TxBeginner)
 	if !ok {
-		return 0, fmt.Errorf("pgque requeue paused job runs requires transaction support")
+		return 0, fmt.Errorf("pgque %s requires transaction support", op)
 	}
-
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("pgque requeue paused job runs: begin tx: %w", err)
+		return 0, fmt.Errorf("pgque %s: begin tx: %w", op, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	runs, err := q.requeuePausedJobRunsInTx(ctx, tx, workflowRunID)
+	count, err := release(tx)
 	if err != nil {
-		return 0, err
-	}
-	if len(runs) > 0 {
-		if err := q.sendReadyEvents(ctx, tx, runs); err != nil {
-			return 0, err
-		}
+		return 0, fmt.Errorf("pgque %s: %w", op, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("pgque requeue paused job runs: commit: %w", err)
+		return 0, fmt.Errorf("pgque %s: commit: %w", op, err)
 	}
-	return int64(len(runs)), nil
+	return int64(count), nil
 }
 
-func (q *PgQueQueue) promoteDueRunsInTx(ctx context.Context, tx store.DBTX, limit int) ([]*domain.JobRun, error) {
-	rows, err := tx.Query(ctx, `
-		WITH candidates AS MATERIALIZED (
-			SELECT
-				s.run_id,
-				s.job_id,
-				s.project_id,
-				s.status,
-				s.attempt,
-				s.scheduled_at,
-				s.started_at,
-				s.finished_at,
-				s.heartbeat_at,
-				s.next_retry_at,
-				s.expires_at,
-				s.priority,
-				s.concurrency_key,
-				s.execution_mode,
-				s.ready_generation
-			FROM job_run_state s
-			WHERE s.status = 'delayed'
-			  AND s.scheduled_at <= NOW()
-			  AND NOT EXISTS (
-			      SELECT 1
-			      FROM job_run_terminal_state t
-			      WHERE t.run_id = s.run_id
-			  )
-			  AND NOT EXISTS (
-			      SELECT 1
-			      FROM job_run_ready_events ready
-			      WHERE ready.run_id = s.run_id
-			        AND ready.ready_generation = s.ready_generation
-			        AND ready.reason = 'delayed_due'
-			  )
-			ORDER BY s.scheduled_at ASC, s.run_id ASC
-			LIMIT $1
-			FOR UPDATE OF s SKIP LOCKED
-		),
-		inserted_ready AS (
-			INSERT INTO job_run_ready_events (run_id, ready_generation, attempt, reason)
-			SELECT run_id, ready_generation, attempt, 'delayed_due'
-			FROM candidates c
-			ON CONFLICT (run_id, ready_generation, reason) DO NOTHING
-			RETURNING
-				run_id,
-				ready_generation,
-				attempt
-		),
-		lifecycle_events AS (
-			INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-			SELECT run_id, 'delayed', 'queued', attempt, '{"ready_event": true}'::jsonb
-			FROM inserted_ready
-			RETURNING 1
-		),
-		cache_versions AS (
-			INSERT INTO job_run_cache_versions (run_id, cache_version)
-			SELECT run_id, strait_next_run_cache_version(run_id)
-			FROM inserted_ready
-			RETURNING 1
-		)
-		SELECT
-			jr.id,
-			c.job_id,
-			c.project_id,
-			'queued'::text AS status,
-			r.attempt,
-			jr.payload,
-			jr.result,
-			jr.metadata,
-			jr.error,
-			jr.error_class,
-			jr.triggered_by,
-			c.scheduled_at,
-			c.started_at,
-			c.finished_at,
-			c.heartbeat_at,
-			c.next_retry_at,
-			c.expires_at,
-			jr.parent_run_id,
-			c.priority,
-			jr.idempotency_key,
-			jr.job_version,
-			jr.created_at,
-			jr.workflow_step_run_id,
-			jr.execution_trace,
-			jr.debug_mode,
-			jr.continuation_of,
-			jr.lineage_depth,
-			jr.tags,
-			jr.job_version_id,
-			jr.created_by,
-			jr.batch_id,
-			c.concurrency_key,
-			c.execution_mode,
-			jr.is_rollback,
-			jr.replayed_run_id
-		FROM inserted_ready r
-		JOIN candidates c ON c.run_id = r.run_id
-		JOIN job_runs jr ON jr.id = r.run_id
-		ORDER BY c.scheduled_at ASC, c.run_id ASC`,
-		limit,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("pgque promote due runs: %w", err)
+func recordRetryReleaseLag(ctx context.Context, runs []*domain.JobRun) {
+	metrics, err := Metrics()
+	if err != nil || metrics == nil {
+		return
 	}
-	return scanPgQueReadyRuns(rows, min(limit, 1024), "pgque promote due runs")
-}
-
-func (q *PgQueQueue) promoteReadyRetriesInTx(ctx context.Context, tx store.DBTX, limit int) ([]*domain.JobRun, error) {
-	if limit <= 0 {
-		return nil, nil
-	}
-	rows, err := tx.Query(ctx, `
-		WITH candidates AS MATERIALIZED (
-			SELECT
-				rt.id,
-				rt.run_id,
-				rt.attempt,
-				s.ready_generation,
-				s.job_id,
-				s.project_id,
-				s.scheduled_at,
-				s.expires_at,
-				s.priority,
-				s.concurrency_key,
-				s.execution_mode
-			FROM job_retries rt
-			JOIN job_run_state s ON s.run_id = rt.run_id
-			WHERE rt.next_retry_at <= NOW()
-			  AND rt.cleared = FALSE
-			  AND s.status = 'queued'
-			  AND NOT EXISTS (
-			      SELECT 1
-			      FROM job_run_terminal_state t
-			      WHERE t.run_id = s.run_id
-			  )
-			  AND NOT EXISTS (
-			      SELECT 1
-			      FROM job_retries newer
-			      WHERE newer.run_id = rt.run_id
-			        AND newer.id > rt.id
-			  )
-			ORDER BY rt.next_retry_at ASC, rt.run_id ASC
-			LIMIT $1
-			FOR UPDATE OF rt, s SKIP LOCKED
-		),
-		cleared_retries AS (
-			INSERT INTO job_retries (run_id, next_retry_at, attempt, scheduled_at, cleared)
-			SELECT run_id, NULL::timestamptz, 0, NOW(), TRUE
-			FROM candidates
-			RETURNING
-				run_id
-		),
-		inserted_ready AS (
-			INSERT INTO job_run_ready_events (run_id, ready_generation, attempt, reason)
-			SELECT c.run_id, c.ready_generation, c.attempt, 'retry_ready'
-			FROM candidates c
-			JOIN cleared_retries cleared ON cleared.run_id = c.run_id
-			ON CONFLICT (run_id, ready_generation, reason) DO NOTHING
-			RETURNING
-				run_id,
-				ready_generation,
-				attempt
-		),
-		lifecycle_events AS (
-			INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-			SELECT run_id, 'queued', 'queued', attempt, '{"retry_ready": true, "ready_event": true}'::jsonb
-			FROM inserted_ready
-			RETURNING 1
-		),
-		cache_versions AS (
-			INSERT INTO job_run_cache_versions (run_id, cache_version)
-			SELECT run_id, strait_next_run_cache_version(run_id)
-			FROM inserted_ready
-			RETURNING 1
-		)
-		SELECT
-			jr.id,
-			c.job_id,
-			c.project_id,
-			'queued'::text AS status,
-			r.attempt,
-			jr.payload,
-			jr.result,
-			jr.metadata,
-			jr.error,
-			jr.error_class,
-			jr.triggered_by,
-			c.scheduled_at,
-			NULL::timestamptz AS started_at,
-			NULL::timestamptz AS finished_at,
-			NULL::timestamptz AS heartbeat_at,
-			NULL::timestamptz AS next_retry_at,
-			c.expires_at,
-			jr.parent_run_id,
-			c.priority,
-			jr.idempotency_key,
-			jr.job_version,
-			jr.created_at,
-			jr.workflow_step_run_id,
-			jr.execution_trace,
-			jr.debug_mode,
-			jr.continuation_of,
-			jr.lineage_depth,
-			jr.tags,
-			jr.job_version_id,
-			jr.created_by,
-			jr.batch_id,
-			c.concurrency_key,
-			c.execution_mode,
-			jr.is_rollback,
-			jr.replayed_run_id
-		FROM inserted_ready r
-		JOIN candidates c ON c.run_id = r.run_id
-		JOIN job_runs jr ON jr.id = r.run_id
-		ORDER BY jr.created_at ASC, c.run_id ASC`,
-		limit,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("pgque promote ready retries: %w", err)
-	}
-	return scanPgQueReadyRuns(rows, min(limit, 1024), "pgque promote ready retries")
-}
-
-func (q *PgQueQueue) requeuePausedJobRunsInTx(ctx context.Context, tx store.DBTX, workflowRunID string) ([]*domain.JobRun, error) {
-	rows, err := tx.Query(ctx, `
-		WITH candidates AS MATERIALIZED (
-			SELECT s.run_id, s.attempt
-			FROM job_run_state s
-			JOIN workflow_step_runs wsr ON wsr.job_run_id = s.run_id
-			WHERE wsr.workflow_run_id = $1
-			  AND s.status = 'paused'
-			  AND NOT EXISTS (
-			      SELECT 1
-			      FROM job_run_terminal_state t
-			      WHERE t.run_id = s.run_id
-			  )
-			  AND NOT EXISTS (
-			      SELECT 1
-			      FROM job_run_ready_events ready
-			      WHERE ready.run_id = s.run_id
-			        AND ready.ready_generation = s.ready_generation
-			        AND ready.reason = 'paused_resume'
-			  )
-			FOR UPDATE OF s SKIP LOCKED
-		),
-		updated AS (
-			UPDATE job_run_state s
-			SET started_at = NULL,
-			    finished_at = NULL,
-			    heartbeat_at = NULL,
-			    ready_generation = ready_generation + 1,
-			    updated_at = NOW()
-			FROM candidates c
-			WHERE s.run_id = c.run_id
-			RETURNING
-				s.run_id,
-				s.job_id,
-				s.project_id,
-				s.status,
-				s.attempt,
-				s.scheduled_at,
-				s.started_at,
-				s.finished_at,
-				s.heartbeat_at,
-				s.next_retry_at,
-				s.expires_at,
-				s.priority,
-				s.concurrency_key,
-				s.execution_mode,
-				s.ready_generation
-		),
-		inserted_ready AS (
-			INSERT INTO job_run_ready_events (run_id, ready_generation, attempt, reason)
-			SELECT run_id, ready_generation, attempt, 'paused_resume'
-			FROM updated
-			ON CONFLICT (run_id, ready_generation, reason) DO NOTHING
-			RETURNING run_id, ready_generation, attempt
-		),
-		lifecycle_events AS (
-			INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-			SELECT run_id, 'paused', 'queued', attempt, '{}'::jsonb
-			FROM inserted_ready
-			RETURNING 1
-		),
-		cache_versions AS (
-			INSERT INTO job_run_cache_versions (run_id, cache_version)
-			SELECT run_id, strait_next_run_cache_version(run_id)
-			FROM inserted_ready
-			RETURNING 1
-		)
-		SELECT
-			jr.id,
-			u.job_id,
-			u.project_id,
-			'queued'::text AS status,
-			u.attempt,
-			jr.payload,
-			jr.result,
-			jr.metadata,
-			jr.error,
-			jr.error_class,
-			jr.triggered_by,
-			u.scheduled_at,
-			u.started_at,
-			u.finished_at,
-			u.heartbeat_at,
-			u.next_retry_at,
-			u.expires_at,
-			jr.parent_run_id,
-			u.priority,
-			jr.idempotency_key,
-			jr.job_version,
-			jr.created_at,
-			jr.workflow_step_run_id,
-			jr.execution_trace,
-			jr.debug_mode,
-			jr.continuation_of,
-			jr.lineage_depth,
-			jr.tags,
-			jr.job_version_id,
-			jr.created_by,
-			jr.batch_id,
-			u.concurrency_key,
-			u.execution_mode,
-			jr.is_rollback,
-			jr.replayed_run_id
-		FROM updated u
-		JOIN job_runs jr ON jr.id = u.run_id
-		ORDER BY jr.created_at ASC, u.run_id ASC`,
-		workflowRunID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("pgque requeue paused job runs: %w", err)
-	}
-
-	return scanPgQueReadyRuns(rows, 16, "pgque requeue paused job runs")
-}
-
-func scanPgQueReadyRuns(rows pgx.Rows, capacity int, label string) ([]*domain.JobRun, error) {
-	defer rows.Close()
-
-	runs := make([]*domain.JobRun, 0, capacity)
-	for rows.Next() {
-		run, scanErr := dbscan.ScanRun(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("%s scan: %w", label, scanErr)
+	for _, run := range runs {
+		if run.NextRetryAt == nil {
+			continue
 		}
-		runs = append(runs, run)
+		if lag := time.Since(*run.NextRetryAt).Seconds(); lag >= 0 {
+			metrics.RetryScheduleLag.Record(ctx, lag)
+		}
+		run.NextRetryAt = nil
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%s rows: %w", label, err)
-	}
-	return runs, nil
 }
 
 func (q *PgQueQueue) recordReadyEmitBatch(ctx context.Context, db store.DBTX, runIDs []string, readyGenerations []int64) error {
@@ -916,24 +655,14 @@ func (q *PgQueQueue) recordReadyEmitBatch(ctx context.Context, db store.DBTX, ru
 		return nil
 	}
 	if len(runIDs) != len(readyGenerations) {
-		return fmt.Errorf("pgque record ready emits: mismatched id/generation counts")
+		return errors.New("pgque record ready emits: mismatched id/generation counts")
 	}
 	if _, err := db.Exec(ctx, `
 		INSERT INTO strait_pgque_ready_events (run_id, ready_generation)
-		SELECT run_id, ready_generation
-		FROM unnest($1::text[], $2::bigint[]) AS input(run_id, ready_generation)
-		ON CONFLICT (run_id, ready_generation) DO NOTHING`, runIDs, readyGenerations); err != nil {
+		SELECT DISTINCT run_id, ready_generation
+		FROM unnest($1::uuid[], $2::bigint[]) AS input(run_id, ready_generation)
+		ON CONFLICT (run_id, ready_generation) DO UPDATE SET emitted_at = NOW()`, runIDs, readyGenerations); err != nil {
 		return fmt.Errorf("pgque record ready emits: %w", err)
-	}
-	return nil
-}
-
-func notifyExecutorQueueWake(ctx context.Context, db store.DBTX, reason string, count int) error {
-	if count <= 0 {
-		return nil
-	}
-	if _, err := db.Exec(ctx, `SELECT pg_notify($1, $2)`, QueueWakeChannel, fmt.Sprintf("%s:%d", reason, count)); err != nil {
-		return fmt.Errorf("pgque notify executor wake: %w", err)
 	}
 	return nil
 }

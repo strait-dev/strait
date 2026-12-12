@@ -3,11 +3,13 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
 
+	"strait/internal/domain"
 	"strait/internal/pubsub"
 )
 
@@ -87,6 +89,45 @@ func (b *Bus) PublishInvalidate(ctx context.Context, namespace, key string, vers
 	})
 }
 
+// PublishInvalidations publishes the entries in their order, in one round trip.
+func (b *Bus) PublishInvalidations(ctx context.Context, stale []domain.CacheInvalidation) error {
+	if !b.canPublish() || len(stale) == 0 {
+		return nil
+	}
+	sentAt := time.Now().UTC()
+	messages := make([]pubsub.PubSubMessage, 0, len(stale))
+	for _, entry := range stale {
+		data, err := marshalBusMessage(BusMessage{
+			Action:    BusActionInvalidate,
+			Namespace: entry.Namespace,
+			Key:       entry.Key,
+			Version:   entry.Version,
+			Origin:    b.origin,
+			SentAt:    sentAt,
+		})
+		if err != nil {
+			return fmt.Errorf("marshal cachebus message: %w", err)
+		}
+		messages = append(messages, pubsub.PubSubMessage{Channel: b.channel, Data: data})
+	}
+	if err := b.publisher.PublishBatch(ctx, messages); err != nil {
+		b.logger.Warn("cachebus publish failed; continuing without cross-replica fast invalidation",
+			"channel", b.channel,
+			"action", BusActionInvalidate,
+			"count", len(stale),
+			"error", err,
+		)
+		for _, entry := range stale {
+			recordCacheFailOpen(ctx, entry.Namespace, "cachebus_publish")
+		}
+		return nil
+	}
+	for _, entry := range stale {
+		recordCacheBusEvent(ctx, string(BusActionInvalidate), entry.Namespace, "publish", sentAt)
+	}
+	return nil
+}
+
 func (b *Bus) PublishUpdate(ctx context.Context, namespace, key string, version int64, payload json.RawMessage) error {
 	return b.publish(ctx, BusMessage{
 		Action:    BusActionUpdate,
@@ -97,33 +138,59 @@ func (b *Bus) PublishUpdate(ctx context.Context, namespace, key string, version 
 	})
 }
 
-func (b *Bus) publish(ctx context.Context, msg BusMessage) error {
-	if !b.canPublish() {
+// Run applies the invalidations of other nodes until ctx ends. It subscribes
+// again whenever it has no subscription, and drops the local caches each time
+// messages may have been lost.
+//
+//nolint:gocognit // the subscribe loop and its backoff share one state
+func (b *Bus) Run(ctx context.Context, registry *Registry) error {
+	if !b.canSubscribe(registry) {
+		<-ctx.Done()
 		return nil
 	}
-	msg.Origin = b.origin
-	msg.SentAt = time.Now().UTC()
-	data, err := marshalBusMessage(msg)
-	if err != nil {
-		return fmt.Errorf("marshal cachebus message: %w", err)
+	delay := busRetryFloor
+	failing := false
+	for ctx.Err() == nil {
+		sub, err := b.publisher.Subscribe(ctx, b.channel)
+		switch {
+		case err != nil || sub == nil:
+			// Once per outage, not once per attempt.
+			if !failing && ctx.Err() == nil {
+				b.logger.WarnContext(ctx, "cachebus subscribe failed; local caches rely on their TTL until it succeeds",
+					"channel", b.channel,
+					"error", err,
+				)
+			}
+			failing = true
+		default:
+			if failing {
+				b.logger.InfoContext(ctx, "cachebus subscribed again", "channel", b.channel)
+				failing = false
+			}
+			// Nothing published while there was no subscription will arrive.
+			flushAfterGap(ctx, registry, "subscribed")
+			started := time.Now()
+			b.consume(ctx, sub, registry)
+			sub.Close()
+			if time.Since(started) > busRetryCeiling {
+				delay = busRetryFloor
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+		delay = min(2*delay, busRetryCeiling)
 	}
-	if err := b.publisher.Publish(ctx, b.channel, data); err != nil {
-		b.logger.Warn("cachebus publish failed; continuing without cross-replica fast invalidation",
-			"channel", b.channel,
-			"namespace", msg.Namespace,
-			"action", msg.Action,
-			"error", err,
-		)
-		recordCacheFailOpen(ctx, msg.Namespace, "cachebus_publish")
-		return nil
-	}
-	recordCacheBusEvent(ctx, string(msg.Action), msg.Namespace, "publish", msg.SentAt)
 	return nil
 }
 
+// maxVersionDigits is the longest decimal form of a message version.
+const maxVersionDigits = 20
+
 func marshalBusMessage(msg BusMessage) ([]byte, error) {
 	if len(msg.Payload) > 0 && !json.Valid(msg.Payload) {
-		return nil, fmt.Errorf("invalid cachebus payload")
+		return nil, errors.New("invalid cachebus payload")
 	}
 
 	size := len(`{"action":"","namespace":"","key":"","origin":"","sent_at":""}`) +
@@ -131,7 +198,7 @@ func marshalBusMessage(msg BusMessage) ([]byte, error) {
 		jsonStringExtraBytes(string(msg.Action)) + jsonStringExtraBytes(msg.Namespace) +
 		jsonStringExtraBytes(msg.Key) + jsonStringExtraBytes(msg.Origin)
 	if msg.Version != 0 {
-		size += len(`,"version":`) + 20
+		size += len(`,"version":`) + maxVersionDigits
 	}
 	if len(msg.Payload) > 0 {
 		size += len(`,"payload":`) + len(msg.Payload)
@@ -163,7 +230,7 @@ func jsonStringExtraBytes(value string) int {
 	extra := 0
 	for i := range len(value) {
 		c := value[i]
-		if c < 0x20 {
+		if c < ' ' {
 			extra += len(`\u00xx`) - 1
 			continue
 		}
@@ -174,6 +241,7 @@ func jsonStringExtraBytes(value string) int {
 	return extra
 }
 
+//nolint:gocognit // one escape per character class
 func appendBusJSONString(out []byte, value string) []byte {
 	const hex = "0123456789abcdef"
 
@@ -217,7 +285,7 @@ func appendBusJSONString(out []byte, value string) []byte {
 			start = i + 1
 			continue
 		}
-		if c < 0x20 {
+		if c < ' ' {
 			out = append(out, value[start:i]...)
 			out = append(out, '\\', 'u', '0', '0', hex[c>>4], hex[c&0xf])
 			start = i + 1
@@ -228,39 +296,75 @@ func appendBusJSONString(out []byte, value string) []byte {
 	return out
 }
 
-func (b *Bus) Run(ctx context.Context, registry *Registry) error {
-	if !b.canSubscribe(registry) {
-		<-ctx.Done()
+const (
+	busRetryFloor   = 100 * time.Millisecond
+	busRetryCeiling = 5 * time.Second
+)
+
+func (b *Bus) publish(ctx context.Context, msg BusMessage) error {
+	if !b.canPublish() {
 		return nil
 	}
-	sub, err := b.publisher.Subscribe(ctx, b.channel)
+	msg.Origin = b.origin
+	msg.SentAt = time.Now().UTC()
+	data, err := marshalBusMessage(msg)
 	if err != nil {
-		b.logger.Warn("cachebus subscribe failed; continuing with TTL-backed local cache coherence",
+		return fmt.Errorf("marshal cachebus message: %w", err)
+	}
+	if err := b.publisher.Publish(ctx, b.channel, data); err != nil {
+		b.logger.Warn("cachebus publish failed; continuing without cross-replica fast invalidation",
 			"channel", b.channel,
+			"namespace", msg.Namespace,
+			"action", msg.Action,
 			"error", err,
 		)
+		recordCacheFailOpen(ctx, msg.Namespace, "cachebus_publish")
 		return nil
 	}
-	if sub == nil {
-		return nil
-	}
-	defer sub.Close()
+	recordCacheBusEvent(ctx, string(msg.Action), msg.Namespace, "publish", msg.SentAt)
+	return nil
+}
 
+// consume applies messages until ctx ends or the subscription closes.
+func (b *Bus) consume(ctx context.Context, sub *pubsub.Subscription, registry *Registry) {
 	for {
+		var gap string
 		select {
 		case <-ctx.Done():
-			return nil
+			return
+		case <-sub.Reconnected():
+			gap = "reconnected"
+		case <-sub.Overflowed():
+			gap = "overflowed"
 		case data, ok := <-sub.Ch:
 			if !ok {
-				return nil
+				return
 			}
-			var msg BusMessage
-			if err := json.Unmarshal(data, &msg); err == nil {
-				recordCacheBusEvent(ctx, string(msg.Action), msg.Namespace, "receive", msg.SentAt)
-			}
-			registry.Handle(ctx, data)
+			applyBusMessage(ctx, registry, data)
+			continue
 		}
+		// Apply what was already queued first: an update from before the gap
+		// applied after the flush could restore a value the gap invalidated.
+		for range len(sub.Ch) {
+			if data, ok := <-sub.Ch; ok {
+				applyBusMessage(ctx, registry, data)
+			}
+		}
+		flushAfterGap(ctx, registry, gap)
 	}
+}
+
+func applyBusMessage(ctx context.Context, registry *Registry, data []byte) {
+	var msg BusMessage
+	if err := json.Unmarshal(data, &msg); err == nil {
+		recordCacheBusEvent(ctx, string(msg.Action), msg.Namespace, "receive", msg.SentAt)
+	}
+	registry.Handle(ctx, data)
+}
+
+func flushAfterGap(ctx context.Context, registry *Registry, reason string) {
+	registry.FlushLocal()
+	recordCacheBusFlush(ctx, reason)
 }
 
 func (b *Bus) canPublish() bool {

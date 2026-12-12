@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/golang-jwt/jwt/v5"
+
+	"strait/internal/domain"
 )
 
 // GenerateTestSecret generates a cryptographically random hex-encoded secret
@@ -92,16 +92,17 @@ func GenerateTestSignatureSecret() string {
 // and signing key, matching the format used by the SDK auth system.
 func GenerateTestRunToken(runID, signingKey string) string {
 	claims := struct {
-		Attempt int `json:"attempt,omitempty"`
 		jwt.RegisteredClaims
+
+		Attempt int   `json:"attempt,omitempty"`
+		Claim   int64 `json:"claim,omitempty"`
 	}{
-		Attempt: 1,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    domain.RunTokenIssuer,
-			Subject:   runID,
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Attempt:   1,
+		Claim:     1,
+		Issuer:    domain.RunTokenIssuer,
+		Subject:   runID,
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	signed, err := token.SignedString([]byte(signingKey))
@@ -116,16 +117,15 @@ func GenerateTestRunToken(runID, signingKey string) string {
 func GenerateTestSSEToken(projectID string, scopes []string, signingKey string) string {
 	type sseTokenClaims struct {
 		jwt.RegisteredClaims
+
 		ProjectID string   `json:"pid"`
 		Scopes    []string `json:"scp,omitempty"`
 	}
 	claims := sseTokenClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "strait:sse",
-			Subject:   projectID,
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+		Issuer:    "strait:sse",
+		Subject:   projectID,
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(5 * time.Minute)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ProjectID: projectID,
 		Scopes:    scopes,
 	}

@@ -1,31 +1,53 @@
 # crashpoint
 
-Named kill points on the run, trigger, and requeue paths. The worker, the queue, and the API
-call `Hit(name)` at each point; the crash harness in `internal/crash` arms points to kill a
-process there.
+Named kill points on the run, trigger, requeue, recovery, schedule fire, workflow transition, timer,
+and delivery paths. The worker, the queue, the API, the scheduler, the workflow module, and the
+delivery loops call `Hit(point)` at each point; the crash harness in `internal/crash` arms points to
+kill a process there.
 
 ## Interface
 
-- `Hit(name string)`: a no-op in a normal build. Built with `-tags crash`, it kills the
-  process with SIGKILL when `STRAIT_CRASHPOINTS` arms `name` and a random draw falls under
-  its probability. Before the kill it writes `strait crashpoint hit: <name>` to stderr.
-- `Enabled`: `true` only in a crash build.
-- `Names()` and the point constants:
+- `type Point string`: a kill point's name. `Hit` takes a `Point`, so a caller outside this
+  package passes one of the constants below, and a misspelled name is a compile error.
+- `Hit(point Point)`: a no-op in a normal build. Built with `-tags crash`, it kills the
+  process with SIGKILL when `EnvVar` arms `point` and a random draw falls under its
+  probability. Before the kill it writes `HitMarker` and the name to stderr. When the process
+  cannot signal itself it exits with status 137, so it still never runs past the point.
+- `EnvVar` is `STRAIT_CRASHPOINTS`, the variable that arms points. `HitMarker` is the line
+  prefix `strait crashpoint hit: `, which the harness scans for in a process's logs.
+- `Names() []Point` and the point constants:
 
 | Constant | Name | Where |
 |---|---|---|
 | `WorkerAfterClaim` | `worker.after_claim` | after the executor claimed a batch, before the pool gets it |
-| `WorkerBeforeDispatch` | `worker.before_dispatch` | run is `executing`, before the endpoint call |
+| `WorkerBeforeDispatch` | `worker.before_dispatch` | run is `running`, before the endpoint call |
 | `WorkerAfterDispatch` | `worker.after_dispatch` | endpoint replied, result not saved |
-| `WorkerBeforeComplete` | `worker.before_complete` | before the terminal completion write |
-| `WorkerAfterComplete` | `worker.after_complete` | after the terminal completion write committed |
+| `WorkerBeforeComplete` | `worker.before_complete` | before the terminal completion write, for every outcome (completed, failed, timed out), so it also fires when the write then fails and is retried |
+| `WorkerAfterComplete` | `worker.after_complete` | only after the terminal completion write succeeded, for every outcome |
 | `WorkerBeforeRetrySchedule` | `worker.before_retry_schedule` | before a failed attempt's retry is scheduled |
 | `WorkerAfterRetrySchedule` | `worker.after_retry_schedule` | retry row written, run not back to `queued` |
-| `QueueBeforeReadyEvent` | `queue.before_ready_event` | inside the enqueue transaction: run row written, PgQue ready event not sent |
-| `APIBeforeIdempotencyComplete` | `api.before_idempotency_complete` | request succeeded under a pending idempotency key, result not saved on the key |
+| `QueueBeforeEnqueueCommit` | `queue.before_enqueue_commit` | inside an enqueue transaction: run and PgQue ready event written, not committed |
+| `APIAfterIdempotencyCommit` | `api.after_idempotency_commit` | request succeeded under a pending idempotency key in a request transaction; the transaction committed the work and the key's result; response not written |
+| `APIBeforeIdempotencyComplete` | `api.before_idempotency_complete` | request succeeded under a pending idempotency key without a request transaction; result not saved on the key |
 | `QueueBeforeEnqueueExisting` | `queue.before_enqueue_existing` | a run already moved back to `queued` (worker requeue, worker disconnect recovery, replay), ready event not sent |
+| `WorkerBeforeCompletionBatch` | `worker.before_completion_batch` | two or more finished runs gathered into one batch, statement not sent |
+| `WorkerAfterCompletionBatch` | `worker.after_completion_batch` | that batch committed, no caller answered |
+| `SchedulerBeforeStaleMoves` | `scheduler.before_stale_moves` | the reaper decided where its stale runs go, statement not sent |
+| `SchedulerAfterStaleMoves` | `scheduler.after_stale_moves` | stale runs moved and the dead-letter queue trimmed; workflow callbacks not done |
+| `WorkflowAfterEventsReceived` | `workflow.after_events_received` | inside the transaction that resumes a batch of event waits: waits marked received and their steps completed, steps not counted or advanced |
+| `WorkflowBeforeStartReady` | `workflow.before_start_ready` | inside a step transition: finished steps counted, job runs of the ready dependents not created |
+| `TimersBeforeWaitedRunTimeout` | `timers.before_waited_run_timeout` | inside the timeout of an event wait: wait marked `timed_out`, run not ended |
+| `TimersBeforeCommit` | `timers.before_commit` | in a timer batch's transaction: every timer applied, nothing committed |
+| `SchedulerAfterScheduleAdvance` | `scheduler.after_schedule_advance` | inside the schedule fire transaction: schedules moved to their next times, no fire claimed or admitted |
+| `SchedulerBeforeFireCommit` | `scheduler.before_fire_commit` | inside the schedule fire transaction: fires claimed and runs written, not committed |
+| `WebhookAfterClaim` | `webhook.after_claim` | a claim leased webhook deliveries, no request started |
+| `WebhookAfterSend` | `webhook.after_send` | a webhook attempt got its answer or error, outcome not written |
+| `NotificationAfterClaim` | `notification.after_claim` | a claim leased notification deliveries, none sent |
+| `NotificationAfterSend` | `notification.after_send` | a notification was sent, outcome not written |
+| `LogDrainAfterClaim` | `logdrain.after_claim` | a claim leased a log drain, batch not read |
+| `LogDrainAfterSend` | `logdrain.after_send` | a log drain batch was sent, cursor not moved |
 
-- `Parse(spec)` (crash build): reads the spec. Entries are comma separated `name=probability`
+- `Parse(spec) (map[Point]float64, error)` (crash build): reads the spec. Entries are comma separated `name=probability`
   with probability in [0, 1]; a bare name means 1; `*` sets every point; a later entry
   overrides an earlier one, so `*=0.01,worker.after_claim=0.5` raises one point.
 
@@ -40,8 +62,11 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 
 ## Edges
 
-Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event), and
-`internal/api` (idempotency middleware). Read by `internal/crash` for the names and the hit marker.
+Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event),
+`internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
+fire transaction), `internal/workflow` (step transition and timer batch), and `internal/webhook`,
+`internal/notification` and `internal/logdrain` (the claim and the outcome of a delivery). Read by
+`internal/crash` for the names and the hit marker.
 Imports only the standard library.
 
 ## Data
@@ -65,9 +90,12 @@ None.
 
 `crashpoint_off_test.go` proves the no-op with every point armed. `crashpoint_on_test.go`
 (`-tags crash`) tests `Parse` and re-runs its own test binary to prove the SIGKILL, the
-marker line, unarmed points, and the bad-spec exit.
+marker line, unarmed points, and the bad-spec exit. `crashpoint_sites_test.go` (any build)
+parses the module's Go source and fails unless every `Names()` entry has exactly one `Hit` call
+site, with a constant as its argument.
 
 ## Changing it
 
-A new point needs its constant, an entry in `Names()`, this table, and its call site. The
+A new point needs its constant, an entry in `Names()`, this table, and its one call site; the
+site test fails without any of them. The
 crash harness picks it up through `*`.

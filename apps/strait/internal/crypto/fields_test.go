@@ -32,7 +32,7 @@ func (s fieldCipherStub) Decrypt(ciphertext []byte) ([]byte, error) {
 	return append([]byte(nil), ciphertext[len(prefix):]...), nil
 }
 
-func TestEncryptField(t *testing.T) {
+func TestEncryptField_CRY043(t *testing.T) {
 	t.Parallel()
 
 	t.Run("empty plaintext stays empty without encryptor", func(t *testing.T) {

@@ -7,55 +7,38 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func projectRoleScanFn(now time.Time, withParent bool, isSystem bool) func(dest ...any) error {
+func projectRoleScanFn(now time.Time, withParent, isSystem bool) func(dest ...any) error {
 	return func(dest ...any) error {
 		description := "role description"
-		*(dest[0].(*string)) = "role-1"
-		*(dest[1].(*string)) = "project-1"
-		*(dest[2].(*string)) = "operator"
-		*(dest[3].(**string)) = &description
-		*(dest[4].(*[]string)) = []string{"jobs:read", "runs:read"}
+		*mustBe[*string](dest[0]) = "role-1"
+		*mustBe[*string](dest[1]) = "project-1"
+		*mustBe[*string](dest[2]) = "operator"
+		*mustBe[**string](dest[3]) = &description
+		*mustBe[*[]string](dest[4]) = []string{"jobs:read", "runs:read"}
 		if withParent {
 			parent := "parent-role"
-			*(dest[5].(**string)) = &parent
+			*mustBe[**string](dest[5]) = &parent
 		}
-		*(dest[6].(*bool)) = isSystem
-		*(dest[7].(*time.Time)) = now
-		*(dest[8].(*time.Time)) = now.Add(time.Second)
+		*mustBe[*bool](dest[6]) = isSystem
+		*mustBe[*time.Time](dest[7]) = now
+		*mustBe[*time.Time](dest[8]) = now.Add(time.Second)
 		return nil
 	}
 }
 
-type rbacTx struct {
-	*fakeTx
-	commits   int
-	rollbacks int
-}
-
-func (tx *rbacTx) Commit(context.Context) error {
-	tx.commits++
-	return nil
-}
-
-func (tx *rbacTx) Rollback(context.Context) error {
-	tx.rollbacks++
-	return nil
-}
-
-type rbacBeginner struct {
-	mockDBTX
-	tx *rbacTx
-}
-
-func (b *rbacBeginner) Begin(context.Context) (pgx.Tx, error) {
-	return b.tx, nil
+// noProjectAdminRow answers the admin check for a project with no admin.
+func noProjectAdminRow(context.Context, string, ...any) pgx.Row {
+	return &mockRow{scanFn: func(dest ...any) error {
+		*mustBe[*bool](dest[0]) = false
+		return nil
+	}}
 }
 
 func TestRBACProjectRolesUnit(t *testing.T) {
@@ -73,7 +56,7 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 				case strings.Contains(sql, "SELECT EXISTS"):
 					require.Equal(t, []any{"parent-role", "project-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*bool)) = true
+						*mustBe[*bool](dest[0]) = true
 						return nil
 					}}
 				case strings.Contains(sql, "INSERT INTO project_roles"):
@@ -81,8 +64,8 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 					require.Equal(t, "project-1", args[1])
 					require.Equal(t, "parent-role", args[5])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = now
-						*(dest[1].(*time.Time)) = now
+						*mustBe[*time.Time](dest[0]) = now
+						*mustBe[*time.Time](dest[1]) = now
 						return nil
 					}}
 				default:
@@ -102,7 +85,7 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*bool)) = false
+				*mustBe[*bool](dest[0]) = false
 				return nil
 			}}
 		}
@@ -113,7 +96,7 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 		db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
 			if strings.Contains(sql, "SELECT EXISTS") {
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
+					*mustBe[*bool](dest[0]) = true
 					return nil
 				}}
 			}
@@ -132,55 +115,59 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				switch {
 				case strings.Contains(sql, "SELECT id, project_id"):
-					require.Equal(t, []any{"role-1"}, args)
+					require.Equal(t, []any{"role-1", unitScopeProjectID}, args)
 					return &mockRow{scanFn: projectRoleScanFn(now, false, false)}
 				case strings.Contains(sql, "UPDATE project_roles"):
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = now.Add(2 * time.Second)
+						*mustBe[*time.Time](dest[0]) = now.Add(2 * time.Second)
 						return nil
 					}}
 				default:
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*bool)) = false
+						*mustBe[*bool](dest[0]) = false
 						return nil
 					}}
 				}
 			},
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "created_at < $2")
-				require.Equal(t, []any{"project-1", now, 10}, args)
+				require.Equal(t, []any{unitScopeProjectID, now, 10}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{projectRoleScanFn(now, true, false)}}, nil
 			},
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				if strings.Contains(sql, "pg_advisory_xact_lock") {
+					return pgconn.NewCommandTag("SELECT 1"), nil
+				}
 				require.Contains(t, sql, "DELETE FROM project_roles")
-				require.Equal(t, []any{"role-1"}, args)
+				require.Equal(t, []any{"role-1", unitScopeProjectID}, args)
 				return pgconn.NewCommandTag("DELETE 1"), nil
 			},
 		}
 
-		role, err := New(db).GetProjectRole(context.Background(), "role-1")
+		role, err := New(db).GetProjectRole(context.Background(), scopedProject(unitScopeProjectID), "role-1")
 		require.NoError(t, err)
 		require.Equal(t, "role description", role.Description)
 
-		roles, err := New(db).ListProjectRoles(context.Background(), "project-1", 10, &now)
+		roles, err := New(db).ListProjectRolesScoped(context.Background(), scopedProject(unitScopeProjectID), 10, &domain.PageCursor{CreatedAt: now})
 		require.NoError(t, err)
 		require.Len(t, roles, 1)
 		require.Equal(t, "parent-role", roles[0].ParentRoleID)
 
-		require.NoError(t, New(db).UpdateProjectRole(context.Background(), &domain.ProjectRole{ID: "role-1", Name: "updated"}))
-		require.NoError(t, New(db).DeleteProjectRole(context.Background(), "role-1"))
+		require.NoError(t, New(db).UpdateProjectRole(context.Background(), scopedProject(unitScopeProjectID), &domain.ProjectRole{ID: "role-1", Name: "updated"}))
+		require.NoError(t, New(db).DeleteProjectRole(context.Background(), scopedProject(unitScopeProjectID), "role-1"))
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		_, err = New(db).GetProjectRole(context.Background(), "missing")
+		_, err = New(db).GetProjectRole(context.Background(), scopedProject(unitScopeProjectID), "missing")
 		require.ErrorIs(t, err, ErrRoleNotFound)
-		require.ErrorIs(t, New(db).UpdateProjectRole(context.Background(), &domain.ProjectRole{ID: "missing"}), ErrRoleNotFound)
+		require.ErrorIs(t, New(db).UpdateProjectRole(context.Background(), scopedProject(unitScopeProjectID), &domain.ProjectRole{ID: "missing"}), ErrRoleNotFound)
 
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.NewCommandTag("DELETE 0"), nil
 		}
-		require.ErrorIs(t, New(db).DeleteProjectRole(context.Background(), "missing"), ErrRoleNotFound)
+		db.queryRowFn = noProjectAdminRow
+		require.ErrorIs(t, New(db).DeleteProjectRole(context.Background(), scopedProject(unitScopeProjectID), "missing"), ErrRoleNotFound)
 	})
 
 	t.Run("update blocks system roles self parents and cycles", func(t *testing.T) {
@@ -212,19 +199,19 @@ func TestRBACProjectRolesUnit(t *testing.T) {
 							return &mockRow{scanFn: tc.existing}
 						case strings.Contains(sql, "SELECT EXISTS") && strings.Contains(sql, "WHERE id = $1 AND project_id"):
 							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*bool)) = true
+								*mustBe[*bool](dest[0]) = true
 								return nil
 							}}
 						default:
 							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*bool)) = tc.cycle
+								*mustBe[*bool](dest[0]) = tc.cycle
 								return nil
 							}}
 						}
 					},
 				}
 
-				err := New(db).UpdateProjectRole(context.Background(), tc.role)
+				err := New(db).UpdateProjectRole(context.Background(), scopedProject(unitScopeProjectID), tc.role)
 				if tc.wantIs != nil {
 					require.ErrorIs(t, err, tc.wantIs)
 				} else {
@@ -244,43 +231,52 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		now := time.Now().UTC()
 		grantedBy := "admin"
 		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+			queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
 				switch {
+				case strings.Contains(sql, "AS has_admin"):
+					return noProjectAdminRow(ctx, sql)
+				case strings.Contains(sql, "FROM org_members"):
+					// The user is not an outsider of the project's organization.
+					return &mockRow{scanFn: func(...any) error { return nil }}
 				case strings.Contains(sql, "INSERT INTO project_member_roles"):
 					require.NotEmpty(t, args[0])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = now
+						*mustBe[*string](dest[0]) = mustBe[string](args[0])
+						*mustBe[*time.Time](dest[1]) = now
 						return nil
 					}}
 				default:
-					require.Equal(t, []any{"project-1", "user-1"}, args)
+					require.Equal(t, []any{unitScopeProjectID, "user-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "member-1"
-						*(dest[1].(*string)) = "project-1"
-						*(dest[2].(*string)) = "user-1"
-						*(dest[3].(*string)) = "role-1"
-						*(dest[4].(**string)) = &grantedBy
-						*(dest[5].(*time.Time)) = now
+						*mustBe[*string](dest[0]) = "member-1"
+						*mustBe[*string](dest[1]) = "project-1"
+						*mustBe[*string](dest[2]) = "user-1"
+						*mustBe[*string](dest[3]) = "role-1"
+						*mustBe[**string](dest[4]) = &grantedBy
+						*mustBe[*time.Time](dest[5]) = now
 						return nil
 					}}
 				}
 			},
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "created_at < $2")
-				require.Equal(t, []any{"project-1", now, 5}, args)
+				require.Equal(t, []any{unitScopeProjectID, now, 5}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "member-1"
-						*(dest[1].(*string)) = "project-1"
-						*(dest[2].(*string)) = "user-1"
-						*(dest[3].(*string)) = "role-1"
-						*(dest[4].(**string)) = &grantedBy
-						*(dest[5].(*time.Time)) = now
+						*mustBe[*string](dest[0]) = "member-1"
+						*mustBe[*string](dest[1]) = "project-1"
+						*mustBe[*string](dest[2]) = "user-1"
+						*mustBe[*string](dest[3]) = "role-1"
+						*mustBe[**string](dest[4]) = &grantedBy
+						*mustBe[*time.Time](dest[5]) = now
 						return nil
 					},
 				}}, nil
 			},
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				if strings.Contains(sql, "pg_advisory_xact_lock") {
+					return pgconn.NewCommandTag("SELECT 1"), nil
+				}
 				require.Contains(t, sql, "DELETE FROM project_member_roles")
 				require.Equal(t, []any{"project-1", "user-1"}, args)
 				return pgconn.NewCommandTag("DELETE 1"), nil
@@ -291,11 +287,11 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		require.NoError(t, New(db).AssignMemberRole(context.Background(), member))
 		require.NotEmpty(t, member.ID)
 
-		got, err := New(db).GetMemberRole(context.Background(), "project-1", "user-1")
+		got, err := New(db).GetMemberRoleScoped(context.Background(), scopedProject(unitScopeProjectID), "user-1")
 		require.NoError(t, err)
 		require.Equal(t, "admin", got.GrantedBy)
 
-		members, err := New(db).ListProjectMembers(context.Background(), "project-1", 5, &now)
+		members, err := New(db).ListProjectMembersScoped(context.Background(), scopedProject(unitScopeProjectID), 5, &domain.PageCursor{CreatedAt: now})
 		require.NoError(t, err)
 		require.Len(t, members, 1)
 
@@ -304,77 +300,15 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		got, err = New(db).GetMemberRole(context.Background(), "project-1", "missing")
+		got, err = New(db).GetMemberRoleScoped(context.Background(), scopedProject(unitScopeProjectID), "missing")
 		require.NoError(t, err)
 		require.Nil(t, got)
 
 		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 			return pgconn.NewCommandTag("DELETE 0"), nil
 		}
+		db.queryRowFn = noProjectAdminRow
 		require.ErrorIs(t, New(db).RemoveMemberRole(context.Background(), "project-1", "missing"), ErrMemberNotFound)
-	})
-
-	t.Run("assign member role with org limit", func(t *testing.T) {
-		t.Parallel()
-
-		require.ErrorContains(t, New(&mockDBTX{}).AssignMemberRoleWithOrgLimit(context.Background(), nil, "org-1", 1), "member is nil")
-
-		now := time.Now().UTC()
-		tests := []struct {
-			name         string
-			already      bool
-			count        int
-			wantLimitErr bool
-		}{
-			{name: "existing member bypasses count", already: true},
-			{name: "new member under limit", count: 1},
-			{name: "new member over limit", count: 2, wantLimitErr: true},
-		}
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				var queryRows int
-				tx := &rbacTx{}
-				tx.fakeTx = &fakeTx{
-					execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-						require.True(t, strings.Contains(sql, "pg_advisory_xact_lock") || strings.Contains(sql, "INSERT INTO project_member_roles"))
-						return pgconn.NewCommandTag("OK"), nil
-					},
-					queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
-						queryRows++
-						switch {
-						case strings.Contains(sql, "SELECT EXISTS"):
-							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*bool)) = tc.already
-								return nil
-							}}
-						case strings.Contains(sql, "COUNT(DISTINCT"):
-							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*int)) = tc.count
-								return nil
-							}}
-						default:
-							return &mockRow{scanFn: func(dest ...any) error {
-								*(dest[0].(*time.Time)) = now
-								return nil
-							}}
-						}
-					},
-				}
-
-				err := New(&rbacBeginner{tx: tx}).AssignMemberRoleWithOrgLimit(context.Background(), &domain.ProjectMemberRole{ProjectID: "project-1", UserID: "user-1", RoleID: "role-1"}, "org-1", 2)
-				if tc.wantLimitErr {
-					require.ErrorIs(t, err, ErrMemberLimitReached)
-					require.Zero(t, tx.commits)
-					require.Equal(t, 1, tx.rollbacks)
-					return
-				}
-				require.NoError(t, err)
-				require.Equal(t, 1, tx.commits)
-				require.Positive(t, queryRows)
-			})
-		}
 	})
 
 	t.Run("deduplicates permissions and reports version", func(t *testing.T) {
@@ -383,29 +317,29 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "WITH RECURSIVE role_tree")
-				require.Equal(t, []any{"project-1", "user-1"}, args)
+				require.Equal(t, []any{unitScopeProjectID, "user-1"}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*[]string)) = []string{"jobs:read", "jobs:write"}
-						*(dest[1].(*int64)) = 7
+						*mustBe[*[]string](dest[0]) = []string{"jobs:read", "jobs:write"}
+						*mustBe[*int64](dest[1]) = 7
 						return nil
 					},
 					func(dest ...any) error {
-						*(dest[0].(*[]string)) = []string{"jobs:read", "runs:read"}
-						*(dest[1].(*int64)) = 9
+						*mustBe[*[]string](dest[0]) = []string{"jobs:read", "runs:read"}
+						*mustBe[*int64](dest[1]) = 9
 						return nil
 					},
 				}}, nil
 			},
 		}
-		perms, version, err := New(db).GetUserPermissionsWithVersion(context.Background(), "project-1", "user-1")
+		perms, version, err := New(db).GetUserPermissionsWithVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "user-1")
 		require.NoError(t, err)
 		require.Equal(t, []string{"jobs:read", "jobs:write", "runs:read"}, perms)
 		require.EqualValues(t, 9, version)
 
 		accessDB := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*bool)) = true
+				*mustBe[*bool](dest[0]) = true
 				return nil
 			}}
 		}}
@@ -416,7 +350,7 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		db.queryFn = func(context.Context, string, ...any) (pgx.Rows, error) {
 			return &mockRows{}, nil
 		}
-		perms, version, err = New(db).GetUserPermissionsWithVersion(context.Background(), "project-1", "missing")
+		perms, version, err = New(db).GetUserPermissionsWithVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "missing")
 		require.NoError(t, err)
 		require.Nil(t, perms)
 		require.Zero(t, version)
@@ -436,34 +370,34 @@ func TestRBACPoliciesUnit(t *testing.T) {
 				case strings.Contains(sql, "INSERT INTO resource_policies"):
 					require.NotEmpty(t, args[0])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = now
+						*mustBe[*time.Time](dest[0]) = now
 						return nil
 					}}
 				case strings.Contains(sql, "SELECT actions"):
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*[]string)) = []string{"read"}
+						*mustBe[*[]string](dest[0]) = []string{"read"}
 						return nil
 					}}
 				default:
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "project-1"
-						*(dest[1].(*string)) = "user-1"
+						*mustBe[*string](dest[0]) = "project-1"
+						*mustBe[*string](dest[1]) = "user-1"
 						return nil
 					}}
 				}
 			},
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "created_at < $4")
-				require.Equal(t, []any{"project-1", "job", "job-1", now, 10}, args)
+				require.Equal(t, []any{unitScopeProjectID, "job", "job-1", now, 10}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "policy-1"
-						*(dest[1].(*string)) = "project-1"
-						*(dest[2].(*string)) = "job"
-						*(dest[3].(*string)) = "job-1"
-						*(dest[4].(*string)) = "user-1"
-						*(dest[5].(*[]string)) = []string{"read"}
-						*(dest[6].(*time.Time)) = now
+						*mustBe[*string](dest[0]) = "policy-1"
+						*mustBe[*string](dest[1]) = "project-1"
+						*mustBe[*string](dest[2]) = "job"
+						*mustBe[*string](dest[3]) = "job-1"
+						*mustBe[*string](dest[4]) = "user-1"
+						*mustBe[*[]string](dest[5]) = []string{"read"}
+						*mustBe[*time.Time](dest[6]) = now
 						return nil
 					},
 				}}, nil
@@ -473,7 +407,7 @@ func TestRBACPoliciesUnit(t *testing.T) {
 		require.NoError(t, New(db).CreateResourcePolicy(context.Background(), policy))
 		require.NotEmpty(t, policy.ID)
 
-		actions, err := New(db).GetResourcePolicies(context.Background(), "project-1", "job", "job-1", "user-1")
+		actions, err := New(db).GetResourcePoliciesScoped(context.Background(), scopedProject(unitScopeProjectID), "job", "job-1", "user-1")
 		require.NoError(t, err)
 		require.Equal(t, []string{"read"}, actions)
 
@@ -482,14 +416,14 @@ func TestRBACPoliciesUnit(t *testing.T) {
 		require.Equal(t, "project-1", deletedProject)
 		require.Equal(t, "user-1", userID)
 
-		list, err := New(db).ListResourcePolicies(context.Background(), "project-1", "job", "job-1", 10, &now)
+		list, err := New(db).ListResourcePoliciesScoped(context.Background(), scopedProject(unitScopeProjectID), "job", "job-1", 10, &domain.PageCursor{CreatedAt: now})
 		require.NoError(t, err)
 		require.Len(t, list, 1)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}
-		actions, err = New(db).GetResourcePolicies(context.Background(), "project-1", "job", "job-1", "missing")
+		actions, err = New(db).GetResourcePoliciesScoped(context.Background(), scopedProject(unitScopeProjectID), "job", "job-1", "missing")
 		require.NoError(t, err)
 		require.Nil(t, actions)
 		_, _, err = New(db).DeleteResourcePolicy(context.Background(), "project-1", "missing")
@@ -507,36 +441,36 @@ func TestRBACPoliciesUnit(t *testing.T) {
 				case strings.Contains(sql, "INSERT INTO tag_policies"):
 					require.Nil(t, args[5])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*time.Time)) = now
+						*mustBe[*time.Time](dest[0]) = now
 						return nil
 					}}
 				default:
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "project-1"
-						*(dest[1].(*string)) = "user-1"
+						*mustBe[*string](dest[0]) = "project-1"
+						*mustBe[*string](dest[1]) = "user-1"
 						return nil
 					}}
 				}
 			},
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				if strings.Contains(sql, "SELECT tag_key, tag_value, actions") {
-					require.Equal(t, []any{"project-1", "job", "user-1"}, args)
+					require.Equal(t, []any{unitScopeProjectID, "job", "user-1"}, args)
 					return &mockRows{scanFns: []func(dest ...any) error{
 						func(dest ...any) error {
-							*(dest[0].(*string)) = "team"
-							*(dest[1].(**string)) = &tagValue
-							*(dest[2].(*[]string)) = []string{"read", "write"}
+							*mustBe[*string](dest[0]) = "team"
+							*mustBe[**string](dest[1]) = &tagValue
+							*mustBe[*[]string](dest[2]) = []string{"read", "write"}
 							return nil
 						},
 						func(dest ...any) error {
-							*(dest[0].(*string)) = "team"
-							*(dest[1].(**string)) = &tagValue
-							*(dest[2].(*[]string)) = []string{"read"}
+							*mustBe[*string](dest[0]) = "team"
+							*mustBe[**string](dest[1]) = &tagValue
+							*mustBe[*[]string](dest[2]) = []string{"read"}
 							return nil
 						},
 						func(dest ...any) error {
-							*(dest[0].(*string)) = "region"
-							*(dest[2].(*[]string)) = []string{"ignored"}
+							*mustBe[*string](dest[0]) = "region"
+							*mustBe[*[]string](dest[2]) = []string{"ignored"}
 							return nil
 						},
 					}}, nil
@@ -544,17 +478,17 @@ func TestRBACPoliciesUnit(t *testing.T) {
 				require.Contains(t, sql, "resource_type = $2")
 				require.Contains(t, sql, "user_id = $3")
 				require.Contains(t, sql, "created_at < $4")
-				require.Equal(t, []any{"project-1", "job", "user-1", now, 10}, args)
+				require.Equal(t, []any{unitScopeProjectID, "job", "user-1", now, 10}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
-						*(dest[0].(*string)) = "tag-policy-1"
-						*(dest[1].(*string)) = "project-1"
-						*(dest[2].(*string)) = "job"
-						*(dest[3].(*string)) = "user-1"
-						*(dest[4].(*string)) = "team"
-						*(dest[5].(**string)) = &tagValue
-						*(dest[6].(*[]string)) = []string{"read"}
-						*(dest[7].(*time.Time)) = now
+						*mustBe[*string](dest[0]) = "tag-policy-1"
+						*mustBe[*string](dest[1]) = "project-1"
+						*mustBe[*string](dest[2]) = "job"
+						*mustBe[*string](dest[3]) = "user-1"
+						*mustBe[*string](dest[4]) = "team"
+						*mustBe[**string](dest[5]) = &tagValue
+						*mustBe[*[]string](dest[6]) = []string{"read"}
+						*mustBe[*time.Time](dest[7]) = now
 						return nil
 					},
 				}}, nil
@@ -565,12 +499,12 @@ func TestRBACPoliciesUnit(t *testing.T) {
 		require.NoError(t, New(db).CreateTagPolicy(context.Background(), policy))
 		require.NotEmpty(t, policy.ID)
 
-		list, err := New(db).ListTagPolicies(context.Background(), "project-1", "job", "user-1", 10, &now)
+		list, err := New(db).ListTagPoliciesScoped(context.Background(), scopedProject(unitScopeProjectID), "job", "user-1", 10, &domain.PageCursor{CreatedAt: now})
 		require.NoError(t, err)
 		require.Len(t, list, 1)
 		require.Equal(t, "payments", list[0].TagValue)
 
-		actions, err := New(db).GetTagPolicyActions(context.Background(), "project-1", "job", "user-1", map[string]string{"team": "payments"})
+		actions, err := New(db).GetTagPolicyActionsScoped(context.Background(), scopedProject(unitScopeProjectID), "job", "user-1", map[string]string{"team": "payments"})
 		require.NoError(t, err)
 		require.Equal(t, []string{"read", "write"}, actions)
 
@@ -588,7 +522,7 @@ func TestRBACPoliciesUnit(t *testing.T) {
 		db.queryFn = func(context.Context, string, ...any) (pgx.Rows, error) {
 			return &mockRows{}, nil
 		}
-		actions, err = New(db).GetTagPolicyActions(context.Background(), "project-1", "job", "user-1", map[string]string{"team": "other"})
+		actions, err = New(db).GetTagPolicyActionsScoped(context.Background(), scopedProject(unitScopeProjectID), "job", "user-1", map[string]string{"team": "other"})
 		require.NoError(t, err)
 		require.Nil(t, actions)
 	})
@@ -602,7 +536,7 @@ func TestRBACSeedProjectSystemRolesUnit(t *testing.T) {
 		execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 			require.Contains(t, sql, "ON CONFLICT")
 			require.Equal(t, "project-1", args[1])
-			require.True(t, args[5].(bool))
+			require.True(t, mustBe[bool](args[5]))
 			execs++
 			return pgconn.NewCommandTag("INSERT 0 1"), nil
 		},

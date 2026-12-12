@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestJob_WebhookSecret_NotSerialized(t *testing.T) {
+func TestJob_WebhookSecret_NotSerialized_REST152(t *testing.T) {
 	t.Parallel()
 
 	job := domain.Job{
@@ -28,7 +28,7 @@ func TestJob_WebhookSecret_NotSerialized(t *testing.T) {
 	assert.NotContains(t, string(data), "webhook_secret")
 }
 
-func TestWebhookSubscription_Secret_NotSerialized(t *testing.T) {
+func TestWebhookSubscription_Secret_NotSerialized_EVT081(t *testing.T) {
 	t.Parallel()
 
 	sub := domain.WebhookSubscription{

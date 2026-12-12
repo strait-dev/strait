@@ -4,19 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
-
-	"strait/internal/dbscan"
-	"strait/internal/domain"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
 )
 
-func (q *Queries) CreateJobGroup(ctx context.Context, group *domain.JobGroup) error {
+func (q *Queries) CreateJobGroup(ctx context.Context, scope ProjectScope, group *domain.JobGroup) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJobGroup")
 	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("create job group: %w", err)
+	}
+
+	if err := scope.Stamp(&group.ProjectID); err != nil {
+		return fmt.Errorf("create job group: %w", err)
+	}
 
 	if group.ID == "" {
 		group.ID = uuid.Must(uuid.NewV7()).String()
@@ -27,7 +35,7 @@ func (q *Queries) CreateJobGroup(ctx context.Context, group *domain.JobGroup) er
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING created_at, updated_at`
 
-	err := q.db.QueryRow(
+	err = q.db.QueryRow(
 		ctx,
 		query,
 		group.ID,
@@ -43,16 +51,21 @@ func (q *Queries) CreateJobGroup(ctx context.Context, group *domain.JobGroup) er
 	return nil
 }
 
-func (q *Queries) GetJobGroup(ctx context.Context, id string) (*domain.JobGroup, error) {
+func (q *Queries) GetJobGroup(ctx context.Context, scope ProjectScope, id string) (*domain.JobGroup, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobGroup")
 	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get job group: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, name, slug, description, created_at, updated_at
 		FROM job_groups
-		WHERE id = $1`
+		WHERE id = $1 AND project_id = $2 AND ` + liveProject("$2")
 
-	group, err := scanJobGroup(q.db.QueryRow(ctx, query, id))
+	group, err := scanJobGroup(q.db.QueryRow(ctx, query, id, projectID))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrJobGroupNotFound
@@ -63,26 +76,24 @@ func (q *Queries) GetJobGroup(ctx context.Context, id string) (*domain.JobGroup,
 	return group, nil
 }
 
-func (q *Queries) ListJobGroups(ctx context.Context, projectID string, limit int, cursor *time.Time) ([]domain.JobGroup, error) {
+func (q *Queries) ListJobGroups(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.JobGroup, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobGroups")
 	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list job groups: %w", err)
+	}
 
 	query := `
 		SELECT id, project_id, name, slug, description, created_at, updated_at
 		FROM job_groups
-		WHERE project_id = $1`
+		WHERE project_id = $1 AND ` + liveProject("$1")
 
-	args := []any{projectID}
-	param := 2
+	args := sqlArgs{projectID}
 
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
-	}
-
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -106,9 +117,17 @@ func (q *Queries) ListJobGroups(ctx context.Context, projectID string, limit int
 	return groups, nil
 }
 
-func (q *Queries) UpdateJobGroup(ctx context.Context, group *domain.JobGroup) error {
+func (q *Queries) UpdateJobGroup(ctx context.Context, scope ProjectScope, group *domain.JobGroup) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJobGroup")
 	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update job group: %w", err)
+	}
+	if err := checkStamp(keyProjectID, group.ProjectID, projectID); err != nil {
+		return fmt.Errorf("update job group: %w", err)
+	}
 
 	query := `
 		UPDATE job_groups
@@ -116,16 +135,17 @@ func (q *Queries) UpdateJobGroup(ctx context.Context, group *domain.JobGroup) er
 		    slug = $2,
 		    description = $3,
 		    updated_at = NOW()
-		WHERE id = $4
+		WHERE id = $4 AND project_id = $5 AND ` + liveProject("$5") + `
 		RETURNING updated_at`
 
-	err := q.db.QueryRow(
+	err = q.db.QueryRow(
 		ctx,
 		query,
 		group.Name,
 		group.Slug,
 		dbscan.NilIfEmptyString(group.Description),
 		group.ID,
+		projectID,
 	).Scan(&group.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -137,15 +157,24 @@ func (q *Queries) UpdateJobGroup(ctx context.Context, group *domain.JobGroup) er
 	return nil
 }
 
-func (q *Queries) DeleteJobGroup(ctx context.Context, id string) error {
+func (q *Queries) DeleteJobGroup(ctx context.Context, scope ProjectScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteJobGroup")
 	defer span.End()
 
-	query := `WITH nullify AS (
-		UPDATE jobs SET group_id = NULL WHERE group_id = $1
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("delete job group: %w", err)
+	}
+
+	// Nothing is touched unless the group is in scope. Once it is, every job
+	// that points at it lets go, so the foreign key never blocks the delete.
+	query := `WITH target AS (
+		SELECT id FROM job_groups WHERE id = $1 AND project_id = $2 AND ` + liveProject("$2") + `
+	), nullify AS (
+		UPDATE jobs SET group_id = NULL WHERE group_id IN (SELECT id FROM target)
 	)
-	DELETE FROM job_groups WHERE id = $1`
-	tag, err := q.db.Exec(ctx, query, id)
+	DELETE FROM job_groups WHERE id IN (SELECT id FROM target)`
+	tag, err := q.db.Exec(ctx, query, id, projectID)
 	if err != nil {
 		return fmt.Errorf("delete job group: %w", err)
 	}
@@ -156,61 +185,54 @@ func (q *Queries) DeleteJobGroup(ctx context.Context, id string) error {
 	return nil
 }
 
-func (q *Queries) ListJobsByGroup(ctx context.Context, groupID string, limit int, cursor *time.Time) ([]domain.Job, error) {
+// ListJobsByGroup returns the scope's jobs in one of the scope's groups. A
+// group of another project has none.
+func (q *Queries) ListJobsByGroup(ctx context.Context, scope ProjectScope, groupID string, limit int, cursor *domain.PageCursor) ([]domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobsByGroup")
 	defer span.End()
 
-	query := `
-		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
-		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, execution_window_cron, timezone,
-		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
-		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
-		       max_concurrency_per_key, rate_limit_keys, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size,
-		       execution_mode, preferred_regions, queue_name,
-		       on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
-		       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version
-		FROM jobs
-		WHERE group_id = $1`
-
-	args := []any{groupID}
-	param := 2
-
-	if cursor != nil {
-		query += fmt.Sprintf(" AND created_at < $%d", param)
-		args = append(args, *cursor)
-		param++
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list jobs by group: %w", err)
 	}
 
-	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", param)
-	args = append(args, limit)
+	query := `
+		SELECT id, project_id, group_id, name, slug, description, cron, payload_schema,
+		       tags, endpoint_url, fallback_endpoint_url, max_attempts, timeout_secs, max_concurrency, run_window_cron, timezone,
+		       rate_limit_max, rate_limit_window_secs, dedup_window_secs,
+		       enabled, webhook_url, webhook_secret, run_ttl_secs, retry_strategy, retry_delays_secs, environment_id, version, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at,
+		       max_concurrency_per_key, default_run_metadata, retry_priority_boost, dlq_alert_threshold, queue_depth_alert_threshold, poison_pill_threshold, cron_overlap_policy, result_schema, debounce_window_secs, batch_window_secs, batch_max_size,
+		       dispatch_mode, preferred_regions, queue_name,
+		       on_complete_trigger_workflow, on_complete_trigger_job, on_complete_payload_mapping, on_failure_trigger_job, on_failure_trigger_workflow, on_failure_payload_mapping,
+		       paused, paused_at, pause_reason, endpoint_signing_secret, cache_version, retry_policy, run_timeout_secs
+		FROM jobs
+		WHERE group_id = $1
+		  AND project_id = $2
+		  AND EXISTS (SELECT 1 FROM job_groups g WHERE g.id = jobs.group_id AND g.project_id = $2)
+		  AND ` + liveProject("$2")
+
+	args := sqlArgs{groupID, projectID}
+
+	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
+	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list jobs by group: %w", err)
 	}
-	defer rows.Close()
-
-	jobs := make([]domain.Job, 0, limit)
-	for rows.Next() {
-		job, scanErr := scanJob(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list jobs by group scan: %w", scanErr)
-		}
-		jobs = append(jobs, *job)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list jobs by group rows: %w", err)
-	}
-
-	return jobs, nil
+	return collectList(rows, "list jobs by group", limit, scanJob)
 }
 
-func (q *Queries) PauseJobsByGroup(ctx context.Context, groupID string) error {
+func (q *Queries) PauseJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PauseJobsByGroup")
 	defer span.End()
 
-	if _, err := q.GetJobGroup(ctx, groupID); err != nil {
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("pause jobs by group: %w", err)
+	}
+
+	if _, err := q.GetJobGroup(ctx, scope, groupID); err != nil {
 		return err
 	}
 
@@ -221,19 +243,25 @@ func (q *Queries) PauseJobsByGroup(ctx context.Context, groupID string) error {
 		    pause_reason = 'group pause',
 		    updated_at = NOW()
 		WHERE group_id = $1
+		  AND project_id = $2
 		  AND (paused IS DISTINCT FROM TRUE OR pause_reason IS DISTINCT FROM 'group pause')`
-	if _, err := q.db.Exec(ctx, query, groupID); err != nil {
+	if _, err := q.db.Exec(ctx, query, groupID, scope.ProjectID()); err != nil {
 		return fmt.Errorf("pause jobs by group: %w", err)
 	}
 
 	return nil
 }
 
-func (q *Queries) ResumeJobsByGroup(ctx context.Context, groupID string) error {
+func (q *Queries) ResumeJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResumeJobsByGroup")
 	defer span.End()
 
-	if _, err := q.GetJobGroup(ctx, groupID); err != nil {
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("resume jobs by group: %w", err)
+	}
+
+	if _, err := q.GetJobGroup(ctx, scope, groupID); err != nil {
 		return err
 	}
 
@@ -244,31 +272,33 @@ func (q *Queries) ResumeJobsByGroup(ctx context.Context, groupID string) error {
 		    pause_reason = NULL,
 		    updated_at = NOW()
 		WHERE group_id = $1
+		  AND project_id = $2
 		  AND (paused IS DISTINCT FROM FALSE OR paused_at IS NOT NULL OR pause_reason IS NOT NULL)`
-	if _, err := q.db.Exec(ctx, query, groupID); err != nil {
+	if _, err := q.db.Exec(ctx, query, groupID, scope.ProjectID()); err != nil {
 		return fmt.Errorf("resume jobs by group: %w", err)
 	}
 
 	return nil
 }
 
-func (q *Queries) GetJobGroupStats(ctx context.Context, groupID string) (*JobGroupStats, error) {
+func (q *Queries) GetJobGroupStats(ctx context.Context, scope ProjectScope, groupID string) (*JobGroupStats, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobGroupStats")
 	defer span.End()
 
-	if _, err := q.GetJobGroup(ctx, groupID); err != nil {
+	if _, err := q.GetJobGroup(ctx, scope, groupID); err != nil {
 		return nil, err
 	}
 
 	query := `
-		SELECT COALESCE(s.status, jr.status), COUNT(*)
-		FROM job_runs jr
-		JOIN jobs j ON j.id = jr.job_id
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
+		SELECT jr.state, COUNT(*)
+		FROM runs jr
+		JOIN jobs j ON j.id = jr.definition_id
 		WHERE j.group_id = $1
-		GROUP BY COALESCE(s.status, jr.status)`
+		  AND j.project_id = $2
+		  AND jr.project_id = $2
+		GROUP BY jr.state`
 
-	rows, err := q.db.Query(ctx, query, groupID)
+	rows, err := q.db.Query(ctx, query, groupID, scope.ProjectID())
 	if err != nil {
 		return nil, fmt.Errorf("get job group stats: %w", err)
 	}

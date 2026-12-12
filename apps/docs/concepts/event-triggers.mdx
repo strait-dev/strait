@@ -49,9 +49,9 @@ Use a `wait_for_event` step when a workflow needs an external signal before movi
 ```json
 {
   "step_ref": "approval",
-  "type": "wait_for_event",
+  "step_type": "wait_for_event",
   "event_key": "approval:{{payload.order_id}}",
-  "timeout_secs": 86400,
+  "event_timeout_secs": 86400,
   "depends_on": ["create-order"]
 }
 ```
@@ -73,12 +73,14 @@ Use a `sleep` step when the workflow needs to pause for a known amount of time.
 
 Sleep steps are useful for cooling-off periods, reminders, retry-after windows, and delayed follow-ups.
 
+A sleep ends at its wake time, and an event wait or an approval times out at its deadline. Both usually happen within a second of that time, and later when many are due at once.
+
 ## Waiting from a Job
 
 A job can also pause itself with the SDK run endpoint. This endpoint uses the run token Strait sends to the active job handler, not a project API key.
 
 ```bash
-curl -X POST https://api.strait.dev/sdk/v1/runs/{runID}/wait-for-event \
+curl -X POST http://localhost:8080/sdk/v1/runs/{runID}/wait-for-event \
   -H "Authorization: Bearer $RUN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -89,12 +91,16 @@ curl -X POST https://api.strait.dev/sdk/v1/runs/{runID}/wait-for-event \
 
 When the event arrives, Strait re-queues the run with the event payload available to the handler.
 
+A job can also wait for a child run: spawn it with `await_completion`. When the child ends in any final state, its wait closes, and the parent is re-queued once it has no other wait open. A child spawned without `await_completion` never re-queues its parent.
+
+When the project has an [`event_triggers` limit](/configuration/environment-variables) and its jobs already hold that many waits open, `wait-for-event` and an awaited spawn return `429` with code `limit_exceeded` and the run keeps executing. Waits opened by workflow steps do not count.
+
 ## Sending an Event
 
 Send an event to resolve one waiting key:
 
 ```bash
-curl -X POST https://api.strait.dev/v1/events/approval:order_123/send \
+curl -X POST http://localhost:8080/v1/events/approval:order_123/send \
   -H "Authorization: Bearer strait_..." \
   -H "Content-Type: application/json" \
   -d '{
@@ -106,6 +112,28 @@ curl -X POST https://api.strait.dev/v1/events/approval:order_123/send \
 ```
 
 If the same event is sent again with the same payload, Strait treats it as the same result. If the payload is different, Strait returns a conflict.
+
+## Filtering a Wait
+
+A wait can name which events resolve it. Give `filter_expr` to the SDK wait endpoint, or `event_filter_expr` to a `wait_for_event` step. Both take the [filter expression](/concepts/event-sources#filter-expressions) of an event subscription, and the same filter gives the same answer in both places.
+
+```json
+{
+  "event_key": "payment:invoice_456",
+  "filter_expr": { "eq": [["status", "paid"]] }
+}
+```
+
+An event whose payload does not match leaves the wait waiting, until a matching event arrives or the wait times out:
+
+| How the event arrives | What the sender sees |
+| :--- | :--- |
+| `POST /v1/events/{eventKey}/send` | `422` |
+| Send by key prefix | The wait is not among the resolved ones. |
+| [Event dispatch](/concepts/event-sources#event-dispatch) with an `event_key` | The wait is recorded as rejected with the reason `filter_mismatch`, or `filter_error` when the payload cannot be checked. |
+| A step's `event_emit_key` | Nothing is resolved. |
+
+A filter that cannot be read is refused when the wait or the workflow is created.
 
 ## Timeouts
 
@@ -125,7 +153,7 @@ Use longer timeouts for human approvals and shorter timeouts for machine-to-mach
 Cancel a wait when the external work is no longer needed:
 
 ```bash
-curl -X DELETE https://api.strait.dev/v1/events/approval:order_123 \
+curl -X DELETE http://localhost:8080/v1/events/approval:order_123 \
   -H "Authorization: Bearer strait_..."
 ```
 
@@ -134,14 +162,14 @@ curl -X DELETE https://api.strait.dev/v1/events/approval:order_123 \
 List waiting events:
 
 ```bash
-curl "https://api.strait.dev/v1/events?status=waiting" \
+curl "http://localhost:8080/v1/events?status=waiting" \
   -H "Authorization: Bearer strait_..."
 ```
 
 Stream updates for one event:
 
 ```bash
-curl -N https://api.strait.dev/v1/events/approval:order_123/stream \
+curl -N http://localhost:8080/v1/events/approval:order_123/stream \
   -H "Authorization: Bearer strait_..."
 ```
 

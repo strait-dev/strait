@@ -32,9 +32,17 @@ func (s *Server) handleGetCostInsights(ctx context.Context, input *CostInsightsI
 		return nil, huma.Error400BadRequest("threshold must be a positive number")
 	}
 
-	outliers, oErr := s.analytics().GetCostOutliers(ctx, projectID, from, to, threshold)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	backend, err := s.requireCostRollups()
+	if err != nil {
+		return nil, err
+	}
+	outliers, oErr := backend.GetCostOutliersScoped(ctx, scope, from, to, threshold)
 	if oErr != nil {
-		return nil, huma.Error500InternalServerError("failed to get cost insights")
+		return nil, internalError("failed to get cost insights", oErr)
 	}
 
 	return &CostInsightsOutput{Body: map[string]any{

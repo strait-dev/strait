@@ -7,28 +7,27 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
-// DLQ cap helpers. The trigger in migration 000202 keeps a
-// (project_id, job_id) -> count counter current; this file is the Go API
-// for reading and enforcing it.
+// A dead_letter run is visible while visible_until is NULL; masking sets it. idx_runs_dead_letter
+// covers the visible runs that DeadLetterQueuedSQL counts.
 
-// DLQDepth returns the count of visible dead_letter rows for (projectID, jobID).
-// Reads the counter table (O(1)) rather than SELECT COUNT(*) over job_runs.
+// DLQDepth returns the count of visible dead_letter runs for (projectID, jobID).
 func (q *Queries) DLQDepth(ctx context.Context, projectID, jobID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DLQDepth")
 	defer span.End()
 
 	var count int
-	err := q.db.QueryRow(ctx,
-		`SELECT COALESCE(count, 0) FROM dlq_counts WHERE project_id = $1 AND job_id = $2`,
+	err := q.db.QueryRow(ctx, `
+		SELECT count(*) FROM runs r
+		WHERE r.project_id = $1 AND r.definition_id = $2 AND `+DeadLetterQueuedSQL,
 		projectID, jobID,
 	).Scan(&count)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, nil
-		}
 		return 0, fmt.Errorf("dlq depth: %w", err)
 	}
 	return count, nil
@@ -40,8 +39,9 @@ func (q *Queries) DLQDepthByProject(ctx context.Context, projectID string) (int,
 	defer span.End()
 
 	var count int
-	err := q.db.QueryRow(ctx,
-		`SELECT COALESCE(SUM(count), 0) FROM dlq_counts WHERE project_id = $1`,
+	err := q.db.QueryRow(ctx, `
+		SELECT count(*) FROM runs r
+		WHERE r.project_id = $1 AND `+DeadLetterQueuedSQL,
 		projectID,
 	).Scan(&count)
 	if err != nil {
@@ -50,10 +50,9 @@ func (q *Queries) DLQDepthByProject(ctx context.Context, projectID string) (int,
 	return count, nil
 }
 
-// MaskOldDLQRows soft-deletes up to `limit` dead_letter rows whose
-// finished_at is older than `retention`. Used by the DLQ age-out
-// archiver. Visibility changes are append-only so the fat run ledger is
-// not dirtied by retention sweeps.
+// MaskOldDLQRows soft-deletes up to `limit` dead_letter runs whose finished_at is older than
+// `retention`. Used by the DLQ age-out archiver. A project that keeps dead letters for a number of
+// days of its own sees them for at least that long.
 func (q *Queries) MaskOldDLQRows(ctx context.Context, retention time.Duration, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MaskOldDLQRows")
 	defer span.End()
@@ -61,56 +60,23 @@ func (q *Queries) MaskOldDLQRows(ctx context.Context, retention time.Duration, l
 	if limit <= 0 {
 		limit = 1000
 	}
-	cutoff := time.Now().UTC().Add(-retention)
-	const sql = `
-		WITH victims AS (
-			SELECT jr.id, jr.project_id, jr.job_id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-			LEFT JOIN LATERAL (
-				SELECT e.visible_until, TRUE AS has_event
-				FROM job_run_visibility_events e
-				WHERE e.run_id = jr.id
-				ORDER BY e.id DESC
-				LIMIT 1
-			) visibility ON TRUE
-			WHERE COALESCE(s.status, jr.status) = 'dead_letter'
-			  AND CASE WHEN COALESCE(visibility.has_event, FALSE)
-			           THEN visibility.visible_until IS NULL
-			           ELSE jr.visible_until IS NULL
-			      END
-			  AND COALESCE(s.finished_at, jr.finished_at) IS NOT NULL
-			  AND COALESCE(s.finished_at, jr.finished_at) < $1
-			ORDER BY COALESCE(s.finished_at, jr.finished_at) ASC
+	tag, err := q.db.Exec(ctx, `
+		UPDATE runs SET visible_until = now()
+		WHERE id IN (
+			SELECT r.id FROM runs r
+			LEFT JOIN project_settings s ON s.project_id = r.project_id
+			WHERE r.state = 'dead_letter' AND r.visible_until IS NULL
+			  AND r.finished_at < now() - make_interval(secs => $1::double precision)
+			  AND (s.retention_dead_letter_days IS NULL
+			       OR r.finished_at < now() - make_interval(days => s.retention_dead_letter_days))
+			ORDER BY r.finished_at
 			LIMIT $2
-		),
-		masked AS (
-			INSERT INTO job_run_visibility_events (run_id, visible_until)
-			SELECT id, NOW()
-			FROM victims
-			RETURNING run_id
-		),
-		masked_counts AS (
-			SELECT project_id, job_id, COUNT(*)::int AS count
-			FROM victims
-			GROUP BY project_id, job_id
-		),
-		decremented AS (
-			UPDATE dlq_counts c
-			SET count = GREATEST(c.count - mc.count, 0),
-			    updated_at = NOW()
-			FROM masked_counts mc
-			WHERE c.project_id = mc.project_id
-			  AND c.job_id = mc.job_id
-			RETURNING 1
-		)
-		SELECT COUNT(*) FROM masked`
-	var masked int64
-	err := q.db.QueryRow(ctx, sql, cutoff, limit).Scan(&masked)
+		) AND state = 'dead_letter' AND visible_until IS NULL`,
+		retention.Seconds(), limit)
 	if err != nil {
 		return 0, fmt.Errorf("mask old dlq rows: %w", err)
 	}
-	return masked, nil
+	return tag.RowsAffected(), nil
 }
 
 // OldestUnmaskedDLQAge returns the age in seconds of the oldest visible
@@ -122,76 +88,35 @@ func (q *Queries) OldestUnmaskedDLQAge(ctx context.Context) (float64, error) {
 	defer span.End()
 	var age float64
 	err := q.db.QueryRow(ctx, `
-		SELECT COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(COALESCE(s.finished_at, jr.finished_at)))), 0)
-		FROM job_runs jr
-		LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-		LEFT JOIN LATERAL (
-			SELECT e.visible_until, TRUE AS has_event
-			FROM job_run_visibility_events e
-			WHERE e.run_id = jr.id
-			ORDER BY e.id DESC
-			LIMIT 1
-		) visibility ON TRUE
-		WHERE COALESCE(s.status, jr.status) = 'dead_letter'
-		  AND CASE WHEN COALESCE(visibility.has_event, FALSE)
-		           THEN visibility.visible_until IS NULL
-		           ELSE jr.visible_until IS NULL
-		      END
-		  AND COALESCE(s.finished_at, jr.finished_at) IS NOT NULL
-	`).Scan(&age)
+		SELECT COALESCE(extract(epoch FROM now() - min(finished_at)), 0)
+		FROM runs r
+		WHERE `+DeadLetterQueuedSQL).Scan(&age)
 	if err != nil {
 		return 0, fmt.Errorf("oldest unmasked dlq age: %w", err)
 	}
 	return age, nil
 }
 
-// MaskOldestDLQRow soft-deletes the single oldest dead_letter row for
-// (projectID, jobID). Used by the drop_oldest overflow policy to make room
-// for a new failure without letting the DLQ grow unbounded.
+// MaskOldestDLQRow soft-deletes the single oldest dead_letter run for
+// (projectID, jobID) and returns its id, or "" when there is none. Used by the
+// drop_oldest overflow policy to make room for a new failure without letting
+// the DLQ grow unbounded.
 func (q *Queries) MaskOldestDLQRow(ctx context.Context, projectID, jobID string) (string, error) {
+	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MaskOldestDLQRow")
 	defer span.End()
 
-	const sql = `
-		WITH victim AS (
-			SELECT jr.id, jr.project_id, jr.job_id
-			FROM job_runs jr
-			LEFT JOIN job_run_read_state s ON s.run_id = jr.id
-			LEFT JOIN LATERAL (
-				SELECT e.visible_until, TRUE AS has_event
-				FROM job_run_visibility_events e
-				WHERE e.run_id = jr.id
-				ORDER BY e.id DESC
-				LIMIT 1
-			) visibility ON TRUE
-			WHERE jr.project_id = $1
-			  AND jr.job_id = $2
-			  AND COALESCE(s.status, jr.status) = 'dead_letter'
-			  AND CASE WHEN COALESCE(visibility.has_event, FALSE)
-			           THEN visibility.visible_until IS NULL
-			           ELSE jr.visible_until IS NULL
-			      END
-			ORDER BY COALESCE(s.finished_at, jr.finished_at) ASC
-			LIMIT 1
-		),
-		masked AS (
-			INSERT INTO job_run_visibility_events (run_id, visible_until)
-			SELECT id, NOW()
-			FROM victim
-			RETURNING run_id
-		),
-		decremented AS (
-			UPDATE dlq_counts c
-			SET count = GREATEST(c.count - 1, 0),
-			    updated_at = NOW()
-			FROM victim v
-			WHERE c.project_id = v.project_id
-			  AND c.job_id = v.job_id
-			RETURNING 1
-		)
-		SELECT run_id FROM masked`
 	var id string
-	err := q.db.QueryRow(ctx, sql, projectID, jobID).Scan(&id)
+	err := q.db.QueryRow(ctx, `
+		UPDATE runs SET visible_until = now()
+		WHERE id = (
+			SELECT r.id FROM runs r
+			WHERE r.project_id = $1 AND r.definition_id = $2 AND `+DeadLetterQueuedSQL+`
+			ORDER BY r.finished_at
+			LIMIT 1
+			FOR UPDATE
+		)
+		RETURNING id`, projectID, jobID).Scan(&id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", nil
@@ -201,57 +126,62 @@ func (q *Queries) MaskOldestDLQRow(ctx context.Context, projectID, jobID string)
 	return id, nil
 }
 
-func (q *Queries) incrementVisibleDLQCountForRun(ctx context.Context, runID string) error {
-	_, err := q.db.Exec(ctx, `
-		INSERT INTO dlq_counts (project_id, job_id, count)
-		SELECT jr.project_id, jr.job_id, 1
-		FROM job_runs jr
-		LEFT JOIN LATERAL (
-			SELECT e.visible_until, TRUE AS has_event
-			FROM job_run_visibility_events e
-			WHERE e.run_id = jr.id
-			ORDER BY e.id DESC
-			LIMIT 1
-		) visibility ON TRUE
-		WHERE jr.id = $1
-		  AND CASE WHEN COALESCE(visibility.has_event, FALSE)
-		           THEN (visibility.visible_until IS NULL OR visibility.visible_until > NOW())
-		           ELSE (jr.visible_until IS NULL OR jr.visible_until > NOW())
-		      END
-		ON CONFLICT (project_id, job_id)
-		DO UPDATE SET count = dlq_counts.count + 1, updated_at = NOW()`,
-		runID,
-	)
-	if err != nil {
-		return fmt.Errorf("increment dlq count: %w", err)
-	}
-	return nil
-}
+// DLQScope and DLQCounts are the domain's, so the cap in internal/deadletter reads them
+// without importing the store.
+type (
+	DLQScope  = domain.DLQScope
+	DLQCounts = domain.DLQCounts
+	DLQLimits = domain.DLQLimits
+)
 
-func (q *Queries) decrementVisibleDLQCountForRun(ctx context.Context, runID string) error {
-	_, err := q.db.Exec(ctx, `
-		UPDATE dlq_counts c
-		SET count = GREATEST(c.count - 1, 0),
-		    updated_at = NOW()
-		FROM job_runs jr
-		LEFT JOIN LATERAL (
-			SELECT e.visible_until, TRUE AS has_event
-			FROM job_run_visibility_events e
-			WHERE e.run_id = jr.id
-			ORDER BY e.id DESC
-			LIMIT 1
-		) visibility ON TRUE
-		WHERE jr.id = $1
-		  AND CASE WHEN COALESCE(visibility.has_event, FALSE)
-		           THEN (visibility.visible_until IS NULL OR visibility.visible_until > NOW())
-		           ELSE (jr.visible_until IS NULL OR jr.visible_until > NOW())
-		      END
-		  AND c.project_id = jr.project_id
-		  AND c.job_id = jr.job_id`,
-		runID,
+// DLQDepths is DLQDepth and DLQDepthByProject for many scopes in one statement.
+func (q *Queries) DLQDepths(ctx context.Context, scopes []DLQScope) (DLQCounts, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.DLQDepths")
+	defer span.End()
+
+	counts := DLQCounts{Jobs: make(map[DLQScope]int), Projects: make(map[string]int)}
+	if len(scopes) == 0 {
+		return counts, nil
+	}
+	distinct := lo.Uniq(scopes)
+	projects := make([]string, len(distinct))
+	jobs := make([]string, len(distinct))
+	for i, scope := range distinct {
+		projects[i], jobs[i] = scope.ProjectID, scope.JobID
+	}
+	rows, err := q.db.Query(ctx, `
+		WITH scopes AS (
+			SELECT s.project, s.job, NULLIF(s.project, '')::uuid AS project_id, NULLIF(s.job, '')::uuid AS job_id
+			FROM unnest($1::text[], $2::text[]) AS s(project, job)
+		)
+		SELECT s.project, s.job, (
+			SELECT count(*) FROM runs r
+			WHERE r.project_id = s.project_id AND r.definition_id = s.job_id AND `+DeadLetterQueuedSQL+`)
+		FROM scopes s
+		UNION ALL
+		SELECT p.project, NULL, (
+			SELECT count(*) FROM runs r
+			WHERE r.project_id = p.project_id AND `+DeadLetterQueuedSQL+`)
+		FROM (SELECT DISTINCT project, project_id FROM scopes) p`,
+		projects, jobs,
 	)
 	if err != nil {
-		return fmt.Errorf("decrement dlq count: %w", err)
+		return DLQCounts{}, fmt.Errorf("dlq depths: %w", err)
 	}
-	return nil
+	var (
+		project string
+		job     *string
+		count   int
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&project, &job, &count}, func() error {
+		if job == nil {
+			counts.Projects[project] = count
+		} else {
+			counts.Jobs[DLQScope{ProjectID: project, JobID: *job}] = count
+		}
+		return nil
+	}); err != nil {
+		return DLQCounts{}, fmt.Errorf("dlq depths: %w", err)
+	}
+	return counts, nil
 }

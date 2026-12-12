@@ -13,8 +13,8 @@ var ErrCacheMiss = errors.New("cache miss")
 // Codec serializes Redis L2 cache values. JSON is the v1 codec so the wire
 // format stays inspectable and does not add another runtime dependency.
 type Codec[T any] interface {
-	Marshal(T) ([]byte, error)
-	Unmarshal([]byte, *T) error
+	Marshal(value T) ([]byte, error)
+	Unmarshal(data []byte, value *T) error
 }
 
 type JSONCodec[T any] struct{}

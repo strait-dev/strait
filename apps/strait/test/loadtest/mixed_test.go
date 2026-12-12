@@ -1,10 +1,9 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
 import (
 	"fmt"
-	"net/http"
 	"sync/atomic"
 	"testing"
 
@@ -12,8 +11,7 @@ import (
 )
 
 func TestMixed_ReadHeavyWorkload(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-mix-read-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 	wfID := seedWorkflow(t, projectID)
@@ -40,9 +38,7 @@ func TestMixed_ReadHeavyWorkload(t *testing.T) {
 		path := readPaths[i%int64(len(readPaths))]
 		tgt.Method = "GET"
 		tgt.URL = baseURL + path
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -53,19 +49,18 @@ func TestMixed_ReadHeavyWorkload(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "mixed-read-heavy", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "mixed-read-heavy", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestMixed_WriteHeavyWorkload(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-mix-write-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	var counter atomic.Int64
@@ -101,10 +96,7 @@ func TestMixed_WriteHeavyWorkload(t *testing.T) {
 				projectID, slug, slug,
 			)
 		}
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -115,29 +107,25 @@ func TestMixed_WriteHeavyWorkload(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "mixed-write-heavy", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "mixed-write-heavy", tgt)
-		assertSuccessRate(t, m, 0.85)
+		assertAdmittedSuccessRate(t, m, 0.85)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestMixed_ReadWriteRatio(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-mix-rw-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
 	var counter atomic.Int64
 	tgt := func(tgt *vegeta.Target) error {
 		i := counter.Add(1) - 1
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 
 		// 80% reads, 20% writes
 		if i%5 < 4 {
@@ -170,19 +158,18 @@ func TestMixed_ReadWriteRatio(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "mixed-read-write-80-20", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "mixed-read-write-80-20", tgt)
-		assertSuccessRate(t, m, 0.85)
+		assertAdmittedSuccessRate(t, m, 0.85)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestMixed_CrossModuleWorkload(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-mix-cross-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	wfID := seedWorkflow(t, projectID)
 	groupID := seedJobGroup(t, projectID)
@@ -216,10 +203,7 @@ func TestMixed_CrossModuleWorkload(t *testing.T) {
 		ep := endpoints[i%int64(len(endpoints))]
 		tgt.Method = ep.method
 		tgt.URL = baseURL + ep.path
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		if ep.body != "" {
 			tgt.Body = []byte(ep.body)
 		}
@@ -233,18 +217,18 @@ func TestMixed_CrossModuleWorkload(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "mixed-cross-module", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "mixed-cross-module", tgt)
-		assertSuccessRate(t, m, 0.85)
+		assertAdmittedSuccessRate(t, m, 0.85)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestMixed_HealthEndpoints(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
 	healthPaths := []string{"/health", "/health/ready"}
 
@@ -253,9 +237,7 @@ func TestMixed_HealthEndpoints(t *testing.T) {
 		i := counter.Add(1) - 1
 		tgt.Method = "GET"
 		tgt.URL = baseURL + healthPaths[i%int64(len(healthPaths))]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -266,14 +248,13 @@ func TestMixed_HealthEndpoints(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "health-endpoints", tgt)
-		assertSuccessRate(t, m, 0.99)
+		assertAdmittedSuccessRate(t, m, 0.99)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestMixed_Stats(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-mix-stats-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
@@ -286,19 +267,18 @@ func TestMixed_Stats(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "stats", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "stats", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestMixed_Secrets(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-mix-sec-" + newID()
+	projectID := newProject(t)
 
 	tgt := newTargeter("POST", "/v1/secrets/", func() []byte {
 		return fmt.Appendf(nil,
@@ -322,21 +302,19 @@ func TestMixed_Secrets(t *testing.T) {
 	})
 	t.Run("stress-list", func(t *testing.T) {
 		m := runStress(t, "list-secrets", listTgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestMixed_Reference(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
 	var counter atomic.Int64
 	tgt := func(tgt *vegeta.Target) error {
 		i := counter.Add(1) - 1
 		tgt.Method = "GET"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		if i%2 == 0 {
 			tgt.URL = baseURL + "/reference"
 		} else {
@@ -352,7 +330,7 @@ func TestMixed_Reference(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "reference-endpoints", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }

@@ -211,6 +211,7 @@ func CompareRelationBloatSamples(baseline, candidate []RelationBloatSample, comp
 	return out
 }
 
+//nolint:gocritic // a report is built once per benchmark; by value, the reader cannot change it
 func BuildImprovementHints(comparison QueueBenchmarkComparison) []ImprovementHint {
 	hints := make([]ImprovementHint, 0, 4)
 	if comparison.P99LatencyDelta > 0 {
@@ -309,6 +310,7 @@ func (r QueueBenchmarkReport) Markdown() string {
 	return b.String()
 }
 
+//nolint:gocritic // a report is built once per benchmark; by value, the reader cannot change it
 func (c QueueBenchmarkComparison) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", c.Name)

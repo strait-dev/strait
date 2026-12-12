@@ -24,9 +24,9 @@ import (
 	"strait/internal/store"
 )
 
-// TestEventSource_FilterExpressionInjection verifies that SQL-like injection patterns
+// TestEventSource_FilterExpressionInjection_TRIG074 verifies that SQL-like injection patterns
 // in filter expressions are treated as plain string comparisons and do not cause errors.
-func TestEventSource_FilterExpressionInjection(t *testing.T) {
+func TestEventSource_FilterExpressionInjection_TRIG074(t *testing.T) {
 	t.Parallel()
 
 	maliciousFilters := []json.RawMessage{
@@ -95,9 +95,9 @@ func TestEventSource_FilterExpressionNestedPaths(t *testing.T) {
 	}
 }
 
-// TestEventSource_SchemaValidationBypass verifies that arbitrary JSON in the schema
+// TestEventSource_SchemaValidationBypass_TRIG063 verifies that arbitrary JSON in the schema
 // field is accepted without causing server errors (schema is stored as raw JSON).
-func TestEventSource_SchemaValidationBypass(t *testing.T) {
+func TestEventSource_SchemaValidationBypass_TRIG063(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -122,7 +122,7 @@ func TestEventSource_SchemaValidationBypass(t *testing.T) {
 		w.Code)
 }
 
-func TestEventSource_CreateSignatureSecretRequiresEncryptor(t *testing.T) {
+func TestEventSource_CreateSignatureSecretRequiresEncryptor_TRIG059(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -178,10 +178,10 @@ func TestEventSource_UpdateSignatureSecretRequiresEncryptor(t *testing.T) {
 	)
 }
 
-// TestEventSource_SignatureVerificationEmpty verifies that when the event source
+// TestEventSource_SignatureVerificationEmpty_TRIG058 verifies that when the event source
 // requires signature verification but no encryptor is configured, the server
 // fails closed before dispatching subscriptions.
-func TestEventSource_SignatureVerificationEmpty(t *testing.T) {
+func TestEventSource_SignatureVerificationEmpty_TRIG058(t *testing.T) {
 	t.Parallel()
 
 	subscriptionsCalled := false
@@ -193,7 +193,7 @@ func TestEventSource_SignatureVerificationEmpty(t *testing.T) {
 				SignatureSecretEnc: []byte("encrypted-secret"),
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			subscriptionsCalled = true
 			return nil, nil
 		},
@@ -228,9 +228,9 @@ func TestEventSource_SignatureVerificationWrongAlgorithm(t *testing.T) {
 	}
 }
 
-// TestEventSource_SignatureVerificationReplay verifies that replaying a valid signature
+// TestEventSource_SignatureVerificationReplay_TRIG057 verifies that replaying a valid signature
 // from one payload with a different payload fails validation.
-func TestEventSource_SignatureVerificationReplay(t *testing.T) {
+func TestEventSource_SignatureVerificationReplay_TRIG057(t *testing.T) {
 	t.Parallel()
 
 	secret := "test-secret-key"
@@ -280,11 +280,11 @@ func TestEventSource_MissingSignatureHeaderDoesNotLeakName(t *testing.T) {
 		"401 must not echo the configured signature header name")
 }
 
-// TestEventSource_SignatureReplayReleasedOnDispatchFailure is the regression
+// TestEventSource_SignatureReplayReleasedOnDispatchFailure_TRIG060 is the regression
 // guard for the replay-guard premature-commit bug: the replay key is claimed
 // before dispatch, so when a dispatch step fails the key must be released, or a
 // retry would be rejected as a replay and the event silently dropped.
-func TestEventSource_SignatureReplayReleasedOnDispatchFailure(t *testing.T) {
+func TestEventSource_SignatureReplayReleasedOnDispatchFailure_TRIG060(t *testing.T) {
 	t.Parallel()
 
 	secret := "replay-secret"
@@ -302,14 +302,14 @@ func TestEventSource_SignatureReplayReleasedOnDispatchFailure(t *testing.T) {
 				SignatureSecretEnc: []byte("encrypted:" + secret),
 			}, nil
 		},
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, key string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			acquiredKey = key
 			return store.IdempotencyAcquired, 0, nil, nil, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			return nil, errors.New("db down")
 		},
-		DeleteIdempotencyKeyFunc: func(_ context.Context, _, key string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string) (int64, error) {
 			deletedKey = key
 			return 1, nil
 		},
@@ -322,15 +322,15 @@ func TestEventSource_SignatureReplayReleasedOnDispatchFailure(t *testing.T) {
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 
-	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
 	require.NotEmpty(t, acquiredKey, "replay key should have been claimed")
 	require.Equal(t, acquiredKey, deletedKey,
 		"replay key must be released when dispatch fails so a retry is not blocked")
 }
 
-// TestEventSource_DispatchWithNullPayload verifies dispatching with a null payload
+// TestEventSource_DispatchWithNullPayload_TRIG062 verifies dispatching with a null payload
 // does not crash the server.
-func TestEventSource_DispatchWithNullPayload(t *testing.T) {
+func TestEventSource_DispatchWithNullPayload_TRIG062(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
@@ -339,7 +339,7 @@ func TestEventSource_DispatchWithNullPayload(t *testing.T) {
 				ID: "src-null", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{ID: "sub-1", SourceID: "src-null", TargetType: "job", TargetID: "job-1", Enabled: true},
 			}, nil
@@ -399,7 +399,7 @@ func TestEventSource_SubscriptionFilterBypass(t *testing.T) {
 				ID: "src-filter", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{
 					ID: "sub-block", SourceID: "src-filter", TargetType: "job", TargetID: "job-1",
@@ -428,7 +428,7 @@ func TestEventSource_SubscriptionFilterBypass(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 
-	dispatched := int(resp["dispatched"].(float64))
+	dispatched := int(mustBe[float64](t, resp["dispatched"]))
 	require.Equal(t, 0, dispatched)
 	require.EqualValues(t, 0, enqueued.
 		Load())
@@ -442,12 +442,13 @@ func TestEventSource_ConcurrentDispatch(t *testing.T) {
 	var enqueued atomic.Int32
 
 	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
 		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
 			return &domain.EventSource{
 				ID: "src-conc", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{ID: "sub-conc", SourceID: "src-conc", TargetType: "job", TargetID: "job-1", Enabled: true},
 			}, nil
@@ -496,7 +497,7 @@ func FuzzEventSourceFilter(f *testing.F) {
 
 	payload := json.RawMessage(`{"type":"deploy","status":"ok","field":"present"}`)
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		_, _ = eventfilter.Eval(json.RawMessage(data), payload)
 	})
 }
@@ -513,7 +514,7 @@ func FuzzEventSourcePayload(f *testing.F) {
 
 	filter := json.RawMessage(`{"eq":[["type","deploy"]]}`)
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		_, _ = eventfilter.Eval(filter, json.RawMessage(data))
 	})
 }

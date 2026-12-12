@@ -31,12 +31,6 @@ func NewShardedBulkhead(defaultLimit int) *ShardedBulkhead {
 	return b
 }
 
-func (b *ShardedBulkhead) shard(jobID string) *bulkheadShard {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(jobID))
-	return &b.shards[h.Sum32()%numShards]
-}
-
 // TryAcquire attempts to acquire a slot for the given jobID. Returns true if the
 // slot was acquired, false if the concurrency limit has been reached.
 func (b *ShardedBulkhead) TryAcquire(jobID string, maxConcurrency int) bool {
@@ -101,4 +95,10 @@ func (b *ShardedBulkhead) ActiveCount(jobID string) int {
 		return 0
 	}
 	return int(counter.Load())
+}
+
+func (b *ShardedBulkhead) shard(jobID string) *bulkheadShard {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(jobID))
+	return &b.shards[h.Sum32()%numShards]
 }

@@ -11,7 +11,6 @@ import (
 type SentryTag string
 
 const (
-	TagEdition        SentryTag = "edition"
 	TagSubsystem      SentryTag = "subsystem"
 	TagMode           SentryTag = "mode"
 	TagRegion         SentryTag = "region"
@@ -54,7 +53,7 @@ const (
 	TagDrainID        SentryTag = "drain_id"
 	TagBatchID        SentryTag = "batch_id"
 	TagAttempt        SentryTag = "attempt"
-	TagErrorClass     SentryTag = "error_class"
+	TagFailureReason  SentryTag = "failure_reason"
 )
 
 const (
@@ -64,9 +63,8 @@ const (
 	SubsystemQueue     = "queue"
 	SubsystemWorkflow  = "workflow"
 	SubsystemScheduler = "scheduler"
-	SubsystemBilling   = "billing"
 	SubsystemWebhook   = "webhook"
-	SubsystemCDC       = "cdc"
+	SubsystemEvents    = "events"
 	SubsystemLogDrain  = "logdrain"
 	SubsystemUnknown   = "unknown"
 )
@@ -81,7 +79,6 @@ const (
 // SentryRuntime is the low-cardinality process metadata common to every
 // capture path.
 type SentryRuntime struct {
-	Edition   string
 	Subsystem string
 	Mode      string
 	Region    string
@@ -89,7 +86,6 @@ type SentryRuntime struct {
 }
 
 var knownSentryTags = map[string]SentryTag{
-	string(TagEdition):        TagEdition,
 	string(TagSubsystem):      TagSubsystem,
 	string(TagMode):           TagMode,
 	string(TagRegion):         TagRegion,
@@ -132,7 +128,7 @@ var knownSentryTags = map[string]SentryTag{
 	string(TagDrainID):        TagDrainID,
 	string(TagBatchID):        TagBatchID,
 	string(TagAttempt):        TagAttempt,
-	string(TagErrorClass):     TagErrorClass,
+	string(TagFailureReason):  TagFailureReason,
 
 	// Backward-compatible aliases already emitted by older capture paths.
 	"workflow_run_id": TagWorkflowID,
@@ -159,7 +155,6 @@ func SetSentryTag(scope *sentry.Scope, tag SentryTag, value string) {
 // ApplySentryRuntimeScope applies the required runtime tags to a scope.
 func ApplySentryRuntimeScope(scope *sentry.Scope, runtime SentryRuntime) {
 	for k, v := range RequiredSentryTags(
-		runtime.Edition,
 		runtime.Subsystem,
 		runtime.Mode,
 		runtime.Region,
@@ -191,9 +186,8 @@ func SentryTagStrings(tags map[SentryTag]string) map[string]string {
 }
 
 // RequiredSentryTags returns the baseline tags every Sentry event should carry.
-func RequiredSentryTags(edition, subsystem, mode, region, version string) map[SentryTag]string {
+func RequiredSentryTags(subsystem, mode, region, version string) map[SentryTag]string {
 	return map[SentryTag]string{
-		TagEdition:   strings.ToLower(defaultTag(edition, "unknown")),
 		TagSubsystem: NormalizeSubsystem(subsystem),
 		TagMode:      NormalizeMode(mode),
 		TagRegion:    strings.ToLower(defaultTag(region, "unknown")),
@@ -232,12 +226,10 @@ func NormalizeSubsystem(subsystem string) string {
 		return SubsystemWorkflow
 	case SubsystemScheduler:
 		return SubsystemScheduler
-	case SubsystemBilling:
-		return SubsystemBilling
 	case SubsystemWebhook:
 		return SubsystemWebhook
-	case SubsystemCDC:
-		return SubsystemCDC
+	case SubsystemEvents:
+		return SubsystemEvents
 	case SubsystemLogDrain:
 		return SubsystemLogDrain
 	default:

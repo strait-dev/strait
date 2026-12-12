@@ -3,12 +3,8 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
-
-	"strait/internal/queue"
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
@@ -16,6 +12,8 @@ import (
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"strait/internal/queue"
 )
 
 type fakeDLQAgeOutStore struct {
@@ -42,6 +40,8 @@ func (f *fakeDLQAgeOutStore) OldestUnmaskedDLQAge(_ context.Context) (float64, e
 }
 
 func TestDLQAgeOut_Defaults(t *testing.T) {
+	t.Parallel()
+
 	a := NewDLQAgeOut(&fakeDLQAgeOutStore{}, DLQAgeOutConfig{})
 	assert.Equal(t, 24*
 		time.Hour,
@@ -57,6 +57,8 @@ func TestDLQAgeOut_Defaults(t *testing.T) {
 }
 
 func TestDLQAgeOut_RunOnceMasksRows(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{masked: 7, oldestAge: 42}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{Retention: time.Hour, BatchLimit: 100})
 	require.NoError(t,
@@ -72,6 +74,8 @@ func TestDLQAgeOut_RunOnceMasksRows(t *testing.T) {
 }
 
 func TestDLQAgeOut_AccumulatesAcrossCycles(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{masked: 3}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{})
 	_ = a.runOnce(context.Background())
@@ -81,6 +85,8 @@ func TestDLQAgeOut_AccumulatesAcrossCycles(t *testing.T) {
 }
 
 func TestDLQAgeOut_StoreErrorPropagates(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{err: errors.New("locked")}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{})
 	assert.Error(t, a.runOnce(context.
@@ -88,6 +94,8 @@ func TestDLQAgeOut_StoreErrorPropagates(t *testing.T) {
 }
 
 func TestDLQAgeOut_OldestAgeSampleErrorDoesNotFailRun(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{oldestAgeErr: errors.New("age sample failed")}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{})
 
@@ -95,6 +103,7 @@ func TestDLQAgeOut_OldestAgeSampleErrorDoesNotFailRun(t *testing.T) {
 	assert.Equal(t, 1, s.oldestAgeCalls)
 }
 
+//nolint:paralleltest // swaps the global meter provider and resets the queue metrics
 func TestDLQAgeOut_RecordsOldestUnmaskedAgeMetric(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
@@ -116,6 +125,8 @@ func TestDLQAgeOut_RecordsOldestUnmaskedAgeMetric(t *testing.T) {
 }
 
 func TestDLQAgeOut_PanicReturnsError(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{panicRun: true}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{})
 	require.Error(t, a.
@@ -126,6 +137,8 @@ func TestDLQAgeOut_PanicReturnsError(t *testing.T) {
 }
 
 func TestDLQAgeOut_LockNotAcquired(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{masked: 5}
 	locker := &fakeLocker{acquireOK: false}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{}).WithAdvisoryLocker(locker)
@@ -135,6 +148,8 @@ func TestDLQAgeOut_LockNotAcquired(t *testing.T) {
 }
 
 func TestDLQAgeOut_LockAcquiredAndReleased(t *testing.T) {
+	t.Parallel()
+
 	s := &fakeDLQAgeOutStore{masked: 5}
 	locker := &fakeLocker{acquireOK: true}
 	a := NewDLQAgeOut(s, DLQAgeOutConfig{}).WithAdvisoryLocker(locker)
@@ -145,98 +160,9 @@ func TestDLQAgeOut_LockAcquiredAndReleased(t *testing.T) {
 	)
 }
 
-// scanningDLQStore implements DLQAgeOutStore and DLQPartitionScanner to
-// exercise the parallel-scan path. It tracks peak concurrent scans and
-// verifies that ScanDLQPartitionCandidates runs before MaskOldDLQRows.
-type scanningDLQStore struct {
-	partitions []string
-	masked     int64
-	scanDelay  time.Duration
-
-	mu                sync.Mutex
-	scannedPartitions []string
-	maskCalls         int
-	scansFinishedAt   time.Time
-	maskCalledAt      time.Time
-	active            atomic.Int32
-	peak              atomic.Int32
-}
-
-func (s *scanningDLQStore) MaskOldDLQRows(_ context.Context, _ time.Duration, _ int) (int64, error) {
-	s.mu.Lock()
-	s.maskCalls++
-	s.maskCalledAt = time.Now()
-	s.mu.Unlock()
-	return s.masked, nil
-}
-
-func (s *scanningDLQStore) ListDLQPartitions(_ context.Context) ([]string, error) {
-	return s.partitions, nil
-}
-
-func (s *scanningDLQStore) ScanDLQPartitionCandidates(_ context.Context, partition string, _ time.Duration, _ int) (int64, error) {
-	n := s.active.Add(1)
-	defer s.active.Add(-1)
-	for {
-		peak := s.peak.Load()
-		if n <= peak || s.peak.CompareAndSwap(peak, n) {
-			break
-		}
-	}
-	time.Sleep(s.scanDelay)
-	s.mu.Lock()
-	s.scannedPartitions = append(s.scannedPartitions, partition)
-	s.scansFinishedAt = time.Now()
-	s.mu.Unlock()
-	return 1, nil
-}
-
-func TestDLQAgeOut_ParallelPartitionScan(t *testing.T) {
-	parts := []string{"p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"}
-	s := &scanningDLQStore{partitions: parts, masked: 3, scanDelay: 10 * time.Millisecond}
-	a := NewDLQAgeOut(s, DLQAgeOutConfig{})
-	start := time.Now()
-	require.NoError(t,
-		a.runOnce(
-			context.
-				Background()))
-
-	elapsed := time.Since(start)
-	assert.LessOrEqual(
-		t, elapsed,
-		70*time.
-			Millisecond,
-	)
-	assert.GreaterOrEqual(t, s.peak.
-		Load(), int32(2))
-	assert.LessOrEqual(
-		t, s.peak.
-			Load(),
-		int32(dlqAgeOutScanPoolSize),
-	)
-
-	// Serial = 80ms, parallel (pool 4) ~= 20ms + slack.
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	assert.Len(t, s.scannedPartitions,
-
-		len(parts))
-	assert.Equal(t, 1,
-		s.maskCalls,
-	)
-	assert.False(t, !s.
-		maskCalledAt.
-		After(s.scansFinishedAt) && !s.
-		maskCalledAt.
-		Equal(s.scansFinishedAt))
-	assert.EqualValues(t, 3,
-		a.TotalMasked())
-
-	// Scans should finish before the serial mask.
-}
-
 func TestDLQAgeOut_RunExitsOnCancel(t *testing.T) {
+	t.Parallel()
+
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	s := &fakeDLQAgeOutStore{}
@@ -244,7 +170,7 @@ func TestDLQAgeOut_RunExitsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	concWG.Go(func() {
-		a.Run(ctx)
+		a.Job().Run(ctx)
 		close(done)
 	})
 	time.Sleep(30 * time.Millisecond)

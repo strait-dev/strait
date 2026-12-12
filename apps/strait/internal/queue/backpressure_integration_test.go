@@ -9,10 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/queue"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/queue"
+	"strait/internal/testutil"
 )
 
 func TestBackpressure_FirstConsumeSucceeds(t *testing.T) {
@@ -25,12 +26,11 @@ func TestBackpressure_FirstConsumeSucceeds(t *testing.T) {
 		DefaultRefillPerSec: 1,
 	}, true)
 	assert.NoError(t, bp.TryConsume(ctx,
-		"proj-bp-first",
+		testutil.ID("proj-bp-first"),
 	))
-
 }
 
-func TestBackpressure_ExhaustionThrottles(t *testing.T) {
+func TestBackpressure_ExhaustionThrottles_RUNS195(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	mustClean(t, ctx)
@@ -39,22 +39,19 @@ func TestBackpressure_ExhaustionThrottles(t *testing.T) {
 		DefaultMaxTokens:    3,
 		DefaultRefillPerSec: 1,
 	}, true)
-	project := "proj-bp-exhaust"
+	project := testutil.ID("proj-bp-exhaust")
 
-	// Consume 3 tokens — all should succeed.
+	// Consume 3 tokens: all should succeed.
 	for range 3 {
 		require.NoError(t, bp.TryConsume(
 			ctx, project,
 		))
-
 	}
 	// 4th should throttle.
 	err := bp.TryConsume(ctx, project)
 	thr, ok := queue.AsThrottled(err)
 	require.True(t, ok)
-	assert.False(t, thr.RetryAfter <=
-		0)
-
+	assert.Positive(t, thr.RetryAfter)
 }
 
 func TestBackpressure_ProjectIsolation(t *testing.T) {
@@ -67,22 +64,21 @@ func TestBackpressure_ProjectIsolation(t *testing.T) {
 		DefaultRefillPerSec: 1,
 	}, true)
 	require.NoError(t, bp.TryConsume(
-		ctx, "proj-bp-iso-a",
+		ctx, testutil.ID("proj-bp-iso-a"),
 	))
 
 	// Project A drains its bucket.
 
-	if _, ok := queue.AsThrottled(bp.TryConsume(ctx, "proj-bp-iso-a")); !ok {
+	if _, ok := queue.AsThrottled(bp.TryConsume(ctx, testutil.ID("proj-bp-iso-a"))); !ok {
 		assert.Fail(t,
 
 			"A should be throttled")
 	}
 	assert.NoError(t, bp.TryConsume(ctx,
-		"proj-bp-iso-b",
+		testutil.ID("proj-bp-iso-b"),
 	))
 
 	// Project B unaffected.
-
 }
 
 func TestBackpressure_RefillAfterWait(t *testing.T) {
@@ -94,7 +90,7 @@ func TestBackpressure_RefillAfterWait(t *testing.T) {
 		DefaultMaxTokens:    1,
 		DefaultRefillPerSec: 10, // 10/sec → 100ms per token
 	}, true)
-	project := "proj-bp-refill"
+	project := testutil.ID("proj-bp-refill")
 	require.NoError(t, bp.TryConsume(
 		ctx, project,
 	))
@@ -105,12 +101,11 @@ func TestBackpressure_RefillAfterWait(t *testing.T) {
 			"expected throttle after drain")
 	}
 
-	// Wait 250ms — at 10/sec that's 2 tokens worth of refill.
+	// Wait 250ms: at 10/sec that's 2 tokens worth of refill.
 	time.Sleep(250 * time.Millisecond)
 	assert.NoError(t, bp.TryConsume(ctx,
 		project,
 	))
-
 }
 
 func TestBackpressure_PreservesPartialRefillAcrossSuccessfulConsume(t *testing.T) {
@@ -122,7 +117,7 @@ func TestBackpressure_PreservesPartialRefillAcrossSuccessfulConsume(t *testing.T
 		DefaultMaxTokens:    2,
 		DefaultRefillPerSec: 2, // 2/sec -> 500ms per token
 	}, true)
-	project := "proj-bp-partial-refill"
+	project := testutil.ID("proj-bp-partial-refill")
 
 	require.NoError(t, bp.TryConsume(ctx, project))
 
@@ -149,10 +144,9 @@ func TestBackpressure_DisabledIsNoOp(t *testing.T) {
 	// Hammer 1000 times; none should throttle.
 	for range 1000 {
 		require.NoError(t, bp.TryConsume(
-			ctx, "proj-bp-off",
+			ctx, testutil.ID("proj-bp-off"),
 		),
 		)
-
 	}
 }
 
@@ -165,7 +159,7 @@ func TestBackpressure_ConcurrentConsumers(t *testing.T) {
 		DefaultMaxTokens:    10,
 		DefaultRefillPerSec: 0, // no refill so the cap is deterministic within the run
 	}, true)
-	project := "proj-bp-concurrent"
+	project := testutil.ID("proj-bp-concurrent")
 
 	var allowed, throttled atomic.Int64
 	var wg sync.WaitGroup
@@ -194,5 +188,43 @@ func TestBackpressure_ConcurrentConsumers(t *testing.T) {
 		12)
 
 	// Allowed should be at least 1 and at most ~max_tokens + small slack.
+}
 
+// The gauge reports the emptiest bucket, so an idle project that has refilled
+// since it ran dry must not hold the minimum down.
+func TestBackpressure_SampleReadsLowestRefilledBalanceFirst(t *testing.T) {
+	t.Run("OBS-059 lowest balance across projects with refill earned", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		mustClean(t, ctx)
+
+		bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{DefaultMaxTokens: 10}, true)
+		insert := func(name string, tokens, refillPerSec int) {
+			id := testutil.ID(name)
+			_, err := testDB.Pool.Exec(ctx, `
+				INSERT INTO project_rate_limits (project_id, tokens, max_tokens, refill_per_sec, last_refill_at, updated_at)
+				VALUES ($1, $2, 10, $3, NOW() - INTERVAL '1 hour', NOW() - INTERVAL '1 hour')`,
+				id, tokens, refillPerSec)
+			require.NoError(t, err)
+		}
+		insert("proj-bp-sample-refilled", 0, 1)
+		insert("proj-bp-sample-low", 3, 0)
+		insert("proj-bp-sample-high", 9, 0)
+
+		lowest, ok, err := bp.LowestAvailableTokens(ctx)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.EqualValues(t, 3, lowest)
+	})
+
+	t.Run("OBS-090 with no bucket there is no balance to report", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		mustClean(t, ctx)
+
+		bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{}, true)
+		_, ok, err := bp.LowestAvailableTokens(ctx)
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
 }

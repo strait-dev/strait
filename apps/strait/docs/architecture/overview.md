@@ -1,7 +1,7 @@
 # Architecture overview
 
 How the Go server in `apps/strait` is put together today: the modes, the packages, and the path
-a run takes from trigger to dispatch. Words come from the [glossary](../glossary.md). A
+a run takes from trigger to dispatch. Words come from the [glossary](../../../../GLOSSARY.md). A
 package with its own `README.md` documents itself there; this file covers what crosses
 packages.
 
@@ -10,8 +10,9 @@ packages.
 Strait is one Go binary (module `strait`) inside a Bun and Turbo monorepo. PostgreSQL is the
 source of truth for run state, execution ownership, retries, pipelines, and workers. A vendored
 and modified SQL snapshot of PgQue is the ready-event log. Redis carries pub/sub, SSE, rate
-limits, and the cache bus. Sequin streams Postgres changes (CDC) to Strait's own webhook
-receiver.
+limits, and the cache bus. Changes other parts react to are written to a transactional outbox in
+Postgres, and a relay delivers them after the commit
+([`internal/events`](../../internal/events/README.md)).
 
 Strait never runs customer code. It reaches a job in one of two execution modes
 (`domain.ExecutionMode`):
@@ -19,46 +20,50 @@ Strait never runs customer code. It reaches a job in one of two execution modes
 - `http`: the executor POSTs a signed request to the job's HTTP endpoint.
 - `worker`: a customer worker holds a gRPC stream to the API and receives the run over it.
 
-Strait refuses to boot when Postgres, Redis, or Sequin is missing or unreachable.
+Strait refuses to boot when Postgres or Redis is missing or unreachable.
 
 ## Modes
 
 `cmd/strait` reads `--mode` (or `MODE`) and starts only what that mode needs. It holds wiring,
-not product logic: `main.go` connects dependencies, `services.go` holds one `start*` function
-per service, each returning early when the mode does not run it.
+not product logic: `main.go` connects dependencies, `pools.go` opens
+[one connection pool per path](data-and-tenancy.md#connection-pools), `services.go` holds one
+`start*` function per service, each returning early when the mode does not run it.
 
 | Mode | Starts |
 |---|---|
-| `api` | the HTTP API (chi and Huma, `internal/api`), and the gRPC worker plane (`internal/api/grpc`) when `GRPC_ENABLED` is set |
-| `worker` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the notification and log drain workers |
+| `api` | the HTTP API (chi and Huma, `internal/api`), and when `GRPC_ENABLED` is set the gRPC worker plane (`internal/api/grpc`) with an executor that claims only the worker-mode runs of the queues connected to it |
+| `worker` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the notification and log drain workers, the event relay (`internal/events`) |
 | `all` | everything above, for local development and small self-host |
 
-Every mode also starts the CDC consumer, the webhook delivery worker, the cache bus,
-maintenance, and the database and queue samplers.
+Every mode also starts the webhook delivery worker, the cache bus, maintenance, and the database
+and queue samplers.
 
 ## From trigger to run to dispatch
 
 1. **Trigger.** A run starts from the REST API (`internal/api/trigger*.go`), a schedule
-   (`internal/scheduler/cron.go`), an event trigger (`internal/api/event_triggers.go` with
-   `internal/eventfilter`), a batch flush (`internal/scheduler/batch_flusher.go`), a replay,
-   or a pipeline step. The API handler loads the job and checks idempotency, dedup, rate
-   limits, and project quotas (`trigger_idempotency.go`, `trigger_dedup.go`,
-   `trigger_admission.go`).
+   (`internal/scheduler/cron.go`), an event dispatched to a source
+   (`internal/api/event_dispatch.go` with `internal/eventfilter`), a debounce or batch flush
+   (`internal/scheduler`), a replay, or a pipeline step. The API handler loads the job and checks
+   idempotency, dedup, rate limits, and project quotas (`trigger_idempotency.go`,
+   `trigger_dedup.go`, `trigger_admission.go`). The API, schedules, events, debounce and batch
+   create the run through [`internal/runs`](../../internal/runs/README.md), which owns the
+   job-state, idempotency key and dead-letter rules.
 2. **Persist and enqueue.** `queue.Queue.Enqueue` (or `EnqueueInTx` inside the caller's
-   transaction) writes the `job_runs` row and, when the run is ready, a PgQue ready event in
-   the same transaction (`internal/queue/pgque_enqueue.go`). Future enqueues go through the
-   enqueue outbox (`internal/queue/outbox.go`).
-3. **Wake and claim.** In `worker` mode the executor wakes on Postgres LISTEN/NOTIFY
-   (`queue.NewQueueNotifier`) or its poll interval, then claims up to its free capacity
+   transaction) writes the `runs` row and, when the run is ready, a PgQue ready event in
+   the same transaction (`internal/queue/pgque_enqueue.go`).
+3. **Wake and claim.** After the commit the writing node notifies `strait_queue_wake`
+   ([`internal/wake`](../../internal/wake/README.md)). In `worker` mode the executor wakes on it
+   (`queue.NewQueueNotifier`) or on its poll interval, then claims up to its free capacity
    (`internal/worker/executor_dequeue.go`): HTTP runs first, then runs for worker queues that
-   have a connected worker on this replica. Fair-share mode round-robins across partitions.
-4. **Dispatch.** The executor moves the run to `executing` and calls customer code:
-   `executor_dispatch_http.go` for HTTP endpoints (SSRF guard in
-   `executor_dispatch_guards.go`, request signing in `sign.go`, per-endpoint circuit breaker),
-   or `executor_worker_mode.go`, which hands the run to the
-   gRPC worker plane.
-5. **Finish.** The result moves the run to a terminal state through the FSM in
-   `internal/domain/fsm.go`: completion, retry with backoff, timeout, or dead letter
+   have a connected worker on this replica. Fair-share mode round-robins across partitions. A
+   worker-mode run is claimed by the process that holds the worker's stream, so an `api`
+   process runs an executor limited to those queues (`startWorkerPlaneExecutor`).
+4. **Dispatch.** The claimed run is `running`; the executor checks the endpoint guards
+   (`executor_dispatch_guards.go`), and calls customer code through
+   [`internal/dispatch`](../../internal/dispatch/README.md): a signed POST to an HTTP endpoint,
+   or an assignment over the gRPC worker plane.
+5. **Finish.** The result moves the run on, following the move table described in
+   [run lifecycle](run-lifecycle.md): completion, retry with backoff, or dead letter
    (`executor_completion.go`, `executor_failure.go`, `executor_retry.go`). A run that belongs
    to a pipeline calls back into `internal/workflow`, which starts the next steps. Worker-mode
    results arrive over gRPC and are finalized by the same executor.
@@ -67,8 +72,29 @@ maintenance, and the database and queue samplers.
 
 The scheduler loops recover what the path above can drop: the reaper retries or fails runs
 whose executor went stale and expires old ones (`reaper.go`), the ready-run reconciler re-emits
-missing PgQue ready events, the counter reconciler repairs counters, and retention loops delete
-old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
+missing or stale PgQue ready events every 10 seconds and releases parked runs left behind, the dependency-release sweep queues held runs whose job dependencies are met (`dependency_release.go`), and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`).
+Schedules are fired by one worker, the holder of the schedule lock
+(`internal/scheduler/cron_leader.go`). Each schedule has a row in `schedules` with the next time
+to look at it; triggers on `jobs` and `workflows` keep the rows. The leader takes due rows in
+batches and, in one transaction per batch, moves them on, claims each fire's key and writes the
+job runs (`internal/scheduler/cron_batch.go`). `CRON_FIRE_WORKERS` workers (3 by default, at most half of the
+background pool, so 3 at the default `DB_MAX_CONNS` of 50; `cronFireWorkers` lowers it at start and logs
+it) fire batches at once; each takes only the schedules of the projects in its shard
+(`store.TakeDueScheduleShard`), so two workers never wait for the same project's admission lock
+([specs/cron-shards](../../specs/cron-shards/README.md)). The limit is the database: a fire costs
+about 1.3 ms of server time, nearly all in the run insert, and about 0.1 ms of leader CPU. On a
+4 vCPU sandbox one worker fires 1,000 to 1,600 schedules a second and four fire 1,700 to 3,000, so
+10,000 schedules due in one minute are all fired within 5 s (p99) and 100,000 within 33 s; with 100,000
+schedules spread over the hour, each minute's 1,700 fire within 2 s. It sleeps until the earliest
+row is due, at most one second. A workflow run is written by the engine in transactions of its own, so a workflow
+row moves only after its fire is decided. The next leader finds whatever was not committed still
+due.
+Time-based waits (sleep, event wait timeout, approval timeout, run timeout, and pipeline
+timeout) are rows of the `timers` table, written by the statement that creates the wait. One
+worker leads (`internal/workflow/timers.go`): it fires due timers in batches, deleting each row
+in the transaction that applies its effect, then sleeps until the next due time. Adding a timer
+that is due sooner wakes it through `LISTEN`. A step transition that fails becomes a timer too,
+and a timer that fails on every retry becomes a dead letter that the API lists and replays.
 
 ## The monorepo
 
@@ -77,7 +103,7 @@ old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/adv
 | `apps/strait/` | The Go server, where most work happens |
 | `apps/docs/` | The Mintlify user docs (`.mdx` pages and the `docs.json` nav) |
 | `apps/app/` | The web dashboard |
-| `packages/` | Shared TypeScript workspaces (`billing`, `config`, `transactional`) and repo config and ops helpers (`configs`, `monitoring`, `scripts`) |
+| `packages/` | Shared TypeScript workspaces (`config`) and repo config and ops helpers (`configs`, `monitoring`, `scripts`) |
 | `.github/workflows/` | CI |
 | `lefthook.yml` | Git hooks |
 
@@ -93,35 +119,49 @@ itself; check there first.
 | Package | Purpose |
 |---|---|
 | `api/` | HTTP handlers (chi and Huma), auth, RBAC, idempotency, request validation; the gRPC worker plane server under `api/grpc/` |
+| `access/` | Who a caller is and what they may do: credentials, grants, and permission checks the API wires to the store |
 | `apikeycache/` | API key lookup cache |
-| `worker/` | Dequeue loop, executor pool, HTTP dispatch, gRPC worker-mode dispatch, graceful drain |
+| `projects/` | Projects, environments, settings, secrets, connections and members, and the sealing of every secret value |
+| `runs/` | How a run is created, and runs by tenant scope |
+| `worker/` | Dequeue loop, executor pool, endpoint guards, retries, graceful drain |
+| `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
 | `workflow/` | Pipeline engine: step progression, conditions, undo (compensation), durable waits |
-| `queue/` | PgQue enqueue and claim, the enqueue outbox, backpressure, LISTEN/NOTIFY |
+| `queue/` | PgQue enqueue and claim, backpressure, the executors' listener |
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |
 | `store/` | Raw `pgx/v5` data access, one file per table area |
-| `domain/` | Types, run and pipeline FSMs, execution modes, edition gating |
-| `billing/` | Quotas and Stripe (cloud only) |
-| `transactional/` | Transactional email client |
+| `domain/` | Types, run and pipeline FSMs, execution modes |
+| `deadletter/` | When work is dead-lettered and how many dead letters are kept |
 | `clickhouse/` | Optional analytics export, schema, exporter |
 | `webhook/` | HMAC delivery, retry, circuit breaker, review queue |
-| `cdc/` | Sequin-backed change data capture |
+| `events/` | Transactional event outbox and its relay |
+| `fanout/` | One delivery row per receiver, for the events the scheduler and the pipeline engine announce themselves |
+| `wake/` | The notification a node sends after its commits, to wake the relay, the executors and the timer leader |
+| `pgtuning/` | The PostgreSQL server settings Strait recommends, and the startup check that logs where a server differs |
+| `record/` | The Record: one hash chain of audit events per project, its verification, export and retention |
 | `pubsub/` | Redis (production) and in-memory (tests) pub/sub for SSE |
 | `logdrain/` | Datadog, Splunk, and HTTP log forwarding |
 | `eventfilter/` | Event-trigger matching rules |
-| `notification/` | Slack, email, and PagerDuty channels |
+| `notification/` | Delivery to a project's Slack, Discord, email, and signed webhook channels, from rows written with the event |
 | `health/` | Health checks and scoring |
 | `cache/` | Multi-layer caching primitives |
-| `dbscan/` | Anomaly detection on run metrics |
-| `bundle/` | Export and import of jobs and pipelines as portable bundles |
-| `debug/` | Debug bundles for support |
+| `dbscan/` | Row scanning helpers shared by the store and the queue claim statement |
+| `insights/` | Cost-spike anomaly detection and per-organization anomaly thresholds |
+| `bundle/` | The portable YAML form of a project's configuration and its diff; a library, not yet wired to a route |
+| `debug/` | The statsviz and pprof routes of a running server, behind the internal secret |
 | `migrationlint/` | Safety linter for SQL migrations |
+| `depguardcheck/` | The import rules between packages and their allow-list |
+| `skiplocklint/` | The lint that keeps queues off row locks that skip locked rows |
+| `gostmtlint/` | The lint that keeps `go` statements out of server code, so every goroutine has an owner |
 | `crypto/` | Secret encryption, API key hashing, HMAC signing |
 | `ratelimit/` | Per-job, per-IP, and per-project limits |
+| `redisadapter/` | Deadlines, a circuit breaker, and a named failure policy for every Redis command |
+| `usage/` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets; see [usage and limits](usage-and-limits.md) |
 | `telemetry/` | OpenTelemetry tracing, Prometheus metrics, Pyroscope, Sentry |
-| `errors/` | Typed error helpers |
+| `errors/` | Stack-capturing error wrapping for critical paths; no package imports it yet |
 | `httputil/` | HTTP client helpers: SSRF guards, timeouts |
 | `config/` | Env var loading through `aconfig` |
-| `docscheck/` | The CI check for module READMEs |
+| `docscheck/` | The repository checks: module READMEs and their names and links, dashes, dependency policy |
+| `coveragecheck/` | The check that the v2 plan's coverage matrices agree with each other and the Go tests; run by `cmd/coveragecheck` |
 | `loadtest/` | Throughput, chaos, and endurance harness |
 | `e2e/` | End-to-end test suite |
 | `crash/` | Crash harness: runs the real binary, kills it, and checks that no run is lost or repeated (`-tags crash`) |
@@ -135,25 +175,67 @@ Grafana dashboards).
 
 ## Imports between packages
 
-No lint rule restricts imports between packages today, and some packages reach deep into
-others (for example `worker` imports `billing`, `store`, and `api/grpc`). Before adding an
-import between two packages, list the current edges and keep the graph free of cycles:
+A module is one package under `internal/`, and modules reach each other only along the edges
+below. `depguard` in golangci-lint enforces them; the rules in `.golangci.yml` are generated
+by [`internal/depguardcheck`](../../internal/depguardcheck/README.md).
 
-```bash
-cd apps/strait && go list -f '{{.ImportPath}}: {{join .Imports " "}}' ./internal/... | grep 'strait/internal/<package>'
-```
+### Allowed edges
 
-## Editions
+| Module | May import |
+|---|---|
+| `runs` | `dispatch`, `usage`, `events`, `record`, `projects` |
+| `dispatch` | `workers`, `projects` |
+| `triggers` | `runs` |
+| `pipelines` | `runs`, `dispatch`, `approvals` |
+| `workflows` | `runs`, `dispatch` |
+| `actions` | `runs`, `rules`, `approvals`, `dispatch`, `record`, `usage` |
+| `rules` | nothing (pure; its loader in `rules/loader` reads tables and principals) |
+| `approvals` | `events`, `record`, `access` |
+| `record` | `projects` |
+| `agents` | `runs`, `actions` |
+| `entities` | `runs`, `dispatch`, `events` |
+| `principals`, `access`, `projects`, `usage`, `insights`, `bundles`, `debug` | shared packages only |
+| `events` | shared packages and its sinks |
+| `workers` | `access` |
+| `rest`, `mcp` | any module |
 
-The edition is fixed at compile time by a Go build tag. `STRAIT_EDITION` is ignored.
+Around the table:
 
-- Community (`go build`): self-hosted, open source, no billing.
-- Cloud (`go build -tags cloud`): the hosted orchestrator, with Stripe billing, multiple
-  regions, and advanced analytics. Customer code still runs on customer infrastructure.
+- Every module may use the shared packages: `domain`, `store`, the generated worker protocol
+  types, `crypto`, `config`, `deadletter`, `telemetry`, `testutil`, `errors`, `redisadapter`,
+  `crashpoint`, `pgtuning`, `wake`, and `dispatch/workertask` (the worker task result `dispatch`
+  and the worker plane exchange). `rules`
+  keeps only `domain` and `errors`, and may not read the clock, the network, or the process.
+- `domain`, `crypto`, and `errors` import no module.
+- Only `internal/store` imports the database driver (`pgx`), and `internal/wake`, which hooks
+  the pool's connections.
+- `httputil`, the SSRF-guarded client, is imported only by `dispatch` and the sinks.
+  `cache` and `ratelimit` are imported by `runs`, `rest`, and `access`.
+- `cmd/strait` may import anything, but only its wiring files use the store and the driver.
+- The end-to-end, load, and crash suites, test files, and generated protocol code are exempt.
+- The `workers` module's code is in `internal/api/grpc` today.
 
-`domain.ParseEdition()` returns the compiled edition (`internal/domain/edition_community.go`
-and `edition_cloud.go`). Cloud-only files start with `//go:build cloud`. The Docker build takes
-`--build-arg BUILD_TAGS=cloud`.
+Much of the server does not fit the table yet: `api`, `worker`, `queue`, `scheduler`,
+`workflow`, and the other packages that are not modules may use the shared packages, and each
+of their other internal imports is a line in
+[`allowlist.txt`](../../internal/depguardcheck/allowlist.txt) with the module whose work
+removes it. That list only shrinks. Two of them may also import a module of the home they
+move to: `api` imports `projects`, and `worker` imports `dispatch`. `scheduler` and `workflow`
+may import `fanout`, which they share.
+
+### Queues
+
+No package builds a queue on `SELECT ... FOR UPDATE SKIP LOCKED`. The remaining uses are
+listed in [`internal/skiplocklint`](../../internal/skiplocklint/README.md), and that list only
+shrinks.
+
+## One build
+
+Strait has one edition and one build: `go build` is the only build, with no build tags (the
+crash harness and the test layers use tags, the product does not). There are no plans, tiers,
+or entitlements in the server, and it has no Stripe code. Pricing lives outside the repo and
+reads the usage meters through the API. `STRAIT_EDITION` and the billing variables are ignored;
+`internal/config` logs one warning per removed variable that is still set.
 
 ## Stack
 
@@ -171,7 +253,6 @@ The libraries a change is expected to reuse rather than replace. Versions live i
 | Helpers | `samber/lo`, `samber/oops`, `samber/slog-multi` |
 | CLI internals | `spf13/cobra` |
 | JWT | `golang-jwt/jwt/v5` |
-| Billing (cloud only) | `stripe/stripe-go/v82` |
 | Tests | `testcontainers-go` for real Postgres and Redis |
 | Tooling | golangci-lint, lefthook, Biome, govulncheck, gitleaks, buf, zizmor |
 

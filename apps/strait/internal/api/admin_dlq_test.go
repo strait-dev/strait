@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -10,22 +11,22 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestHandleAdminListDLQ_OK(t *testing.T) {
 	t.Parallel()
 	mock := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			require.NotEmpty(t, projectID)
 
 			return []domain.JobRun{{
 				ID: "run-1", JobID: "job-1", ProjectID: projectID,
-				Status: domain.StatusDeadLetter, CreatedAt: time.Now(),
+				Status: domain.RunStateDeadLetter, CreatedAt: time.Now(),
 			}}, nil
 		},
 	}
@@ -43,7 +44,7 @@ func TestHandleAdminListDLQ_OK(t *testing.T) {
 func TestHandleAdminReplayDLQ_NotFound(t *testing.T) {
 	t.Parallel()
 	mock := &APIStoreMock{
-		ReplayDeadLetterRunWithAuditFunc: func(_ context.Context, _ string, _ *domain.AuditEvent) (*domain.JobRun, error) {
+		GetRunFunc: func(context.Context, string) (*domain.JobRun, error) {
 			return nil, store.ErrRunNotFound
 		},
 	}
@@ -56,79 +57,18 @@ func TestHandleAdminReplayDLQ_NotFound(t *testing.T) {
 	)
 }
 
-func TestHandleAdminReplayDLQ_Conflict(t *testing.T) {
-	t.Parallel()
-	mock := &APIStoreMock{
-		ReplayDeadLetterRunWithAuditFunc: func(_ context.Context, _ string, _ *domain.AuditEvent) (*domain.JobRun, error) {
-			return nil, store.ErrRunConflict
-		},
-	}
-	srv := newTestServer(t, mock, &mockQueue{}, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/admin/dlq/run-conflict/replay", ""))
-	require.Equal(t, http.
-		StatusConflict,
-		w.Code,
-	)
-}
-
-func TestHandleAdminReplayDLQ_OK_WritesAudit(t *testing.T) {
-	t.Parallel()
-	// The admin replay handler delegates the CAS + lineage + audit write
-	// to a single store call in one transaction; verify the audit
-	// envelope it hands in carries the expected action/resource and that
-	// the resolved run is returned to the caller.
-	var seenAudit *domain.AuditEvent
-	mock := &APIStoreMock{
-		ReplayDeadLetterRunWithAuditFunc: func(_ context.Context, id string, audit *domain.AuditEvent) (*domain.JobRun, error) {
-			seenAudit = audit
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.StatusQueued}, nil
-		},
-	}
-	var enqueuedExisting string
-	srv := newTestServer(t, mock, &mockQueue{
-		enqueueExistingFn: func(_ context.Context, run *domain.JobRun) error {
-			enqueuedExisting = run.ID
-			return nil
-		},
-	}, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/admin/dlq/run-1/replay", ""))
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-	require.Len(t, mock.ReplayDeadLetterRunWithAuditCalls(),
-		1)
-	require.NotNil(t, seenAudit)
-	assert.Equal(t, "dlq.replay",
-		seenAudit.
-			Action,
-	)
-	assert.Equal(t, "job_run",
-		seenAudit.
-			ResourceType,
-	)
-	assert.Equal(t, "run-1",
-		seenAudit.
-			ResourceID,
-	)
-	assert.Equal(t, "run-1",
-		enqueuedExisting,
-	)
-}
-
 func TestHandleAdminUnmaskDLQ_Conflict(t *testing.T) {
 	t.Parallel()
 	mock := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "p", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "p", Status: domain.RunStateDeadLetter}, nil
 		},
-		UnmaskDLQRunFunc: func(_ context.Context, _ string) error {
+		UnmaskDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return errors.New("wrap: " + store.ErrRunConflict.Error())
 		},
 	}
 	// Wrap properly via the sentinel to exercise the 409 branch.
-	mock.UnmaskDLQRunFunc = func(_ context.Context, _ string) error {
+	mock.UnmaskDLQRunFunc = func(_ context.Context, _ store.TenantScope, _ string) error {
 		return store.ErrRunConflict
 	}
 	srv := newTestServer(t, mock, &mockQueue{}, nil)
@@ -145,19 +85,23 @@ func TestHandleAdminUnmaskDLQ_AuditFailureFailsRequest(t *testing.T) {
 	unmaskCalls := 0
 	mock := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		UnmaskDLQRunFunc: func(_ context.Context, _ string) error {
+		UnmaskDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			unmaskCalls++
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+			// The write already ran, so the request itself is recorded too.
+			if ev.Action == domain.AuditActionInternalSecretWrite {
+				return nil
+			}
 			require.Equal(t, "dlq.unmask",
 				ev.
 					Action)
 
 			return errors.New("audit unavailable")
-		},
+		}),
 	}
 	srv := newTestServer(t, mock, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -174,19 +118,19 @@ func TestHandleAdminPurgeDLQ_OK(t *testing.T) {
 	purgeCalls := 0
 	mock := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
+		PurgeDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			purgeCalls++
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			assert.Equal(t, "dlq.purge",
 				ev.
 					Action)
 
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, mock, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -202,19 +146,23 @@ func TestHandleAdminPurgeDLQ_AuditFailureFailsRequest(t *testing.T) {
 	purgeCalls := 0
 	mock := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
+		PurgeDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			purgeCalls++
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+			// The write already ran, so the request itself is recorded too.
+			if ev.Action == domain.AuditActionInternalSecretWrite {
+				return nil
+			}
 			require.Equal(t, "dlq.purge",
 				ev.
 					Action)
 
 			return errors.New("audit unavailable")
-		},
+		}),
 	}
 	srv := newTestServer(t, mock, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -272,10 +220,10 @@ func TestHandleAdminListDLQ_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{
-				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", Status: domain.StatusDeadLetter, CreatedAt: time.Now().Add(-time.Minute)},
-				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", Status: domain.StatusDeadLetter, CreatedAt: time.Now().Add(-2 * time.Minute)},
+				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", Status: domain.RunStateDeadLetter, CreatedAt: time.Now().Add(-time.Minute)},
+				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", Status: domain.RunStateDeadLetter, CreatedAt: time.Now().Add(-2 * time.Minute)},
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, jobID string) (*domain.Job, error) {
@@ -295,8 +243,7 @@ func TestHandleAdminListDLQ_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
 	out, err := srv.handleAdminListDLQ(ctx, &ListAdminDLQInput{Limit: "10"})
 	require.NoError(t, err)
 
-	runs, ok := out.Body.Data.([]domain.JobRun)
-	require.True(t, ok)
+	runs := out.Body.Data
 	require.False(t, len(runs) != 1 ||
 		runs[0].ID !=
 			"run-prod",
@@ -309,19 +256,19 @@ func TestHandleAdminListDLQ_FilteredEnvironmentScopeFiltersForeignRuns(t *testin
 	filteredCalls := 0
 	unfilteredCalls := 0
 	ms := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			unfilteredCalls++
 			return nil, nil
 		},
-		ListDeadLetterRunsFilteredFunc: func(_ context.Context, _ string, _ *string, masked *bool, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFilteredFunc: func(_ context.Context, _ string, _ *string, masked *bool, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			filteredCalls++
 			require.False(t, masked ==
 				nil ||
 				!*masked)
 
 			return []domain.JobRun{
-				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", Status: domain.StatusDeadLetter, CreatedAt: time.Now().Add(-time.Minute)},
-				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", Status: domain.StatusDeadLetter, CreatedAt: time.Now().Add(-2 * time.Minute)},
+				{ID: "run-prod", JobID: "job-prod", ProjectID: "proj-1", Status: domain.RunStateDeadLetter, CreatedAt: time.Now().Add(-time.Minute)},
+				{ID: "run-staging", JobID: "job-staging", ProjectID: "proj-1", Status: domain.RunStateDeadLetter, CreatedAt: time.Now().Add(-2 * time.Minute)},
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, jobID string) (*domain.Job, error) {
@@ -341,8 +288,7 @@ func TestHandleAdminListDLQ_FilteredEnvironmentScopeFiltersForeignRuns(t *testin
 	out, err := srv.handleAdminListDLQ(ctx, &ListAdminDLQInput{Masked: "true", Limit: "10"})
 	require.NoError(t, err)
 
-	runs, ok := out.Body.Data.([]domain.JobRun)
-	require.True(t, ok)
+	runs := out.Body.Data
 	require.False(t, len(runs) != 1 ||
 		runs[0].ID !=
 			"run-prod",
@@ -353,6 +299,8 @@ func TestHandleAdminListDLQ_FilteredEnvironmentScopeFiltersForeignRuns(t *testin
 
 // TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed verifies that
 // audit durability is part of the purge transaction.
+//
+//nolint:paralleltest // swaps the process default logger.
 func TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed(t *testing.T) {
 	// Not parallel: we swap the process-wide default slog handler.
 	var buf bytes.Buffer
@@ -362,14 +310,19 @@ func TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed(t *testing.T) {
 
 	mock := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.StatusDeadLetter}, nil
+			return &domain.JobRun{ID: id, ProjectID: "proj-1", JobID: "job-1", Status: domain.RunStateDeadLetter}, nil
 		},
-		PurgeDLQRunFunc: func(_ context.Context, _ string) error {
+		PurgeDLQRunFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
+			// The request's own record is stored in the background; failing it
+			// would log into the buffer this test reads.
+			if ev.Action == domain.AuditActionInternalSecretWrite {
+				return nil
+			}
 			return errors.New("db dead")
-		},
+		}),
 	}
 	srv := newTestServer(t, mock, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
@@ -378,8 +331,8 @@ func TestHandleAdminPurgeDLQ_AuditWriteFailure_FailsClosed(t *testing.T) {
 		StatusInternalServerError,
 
 		w.Code)
-	require.Contains(t, buf.String(), "dlq purge failed")
-	require.Contains(t, buf.String(), "run_id=run-1")
+	require.Contains(t, buf.String(), "failed to purge dlq run")
+	require.Contains(t, buf.String(), "run run-1 of project proj-1")
 }
 
 // TestHandleAdminListDLQ_MaskedFilter verifies the masked filter is
@@ -390,22 +343,19 @@ func TestHandleAdminListDLQ_MaskedFilter(t *testing.T) {
 	filteredCalls := 0
 	unfilteredCalls := 0
 	mock := &APIStoreMock{
-		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			unfilteredCalls++
 			return nil, nil
 		},
-		ListDeadLetterRunsFilteredFunc: func(_ context.Context, projectID string, jobID *string, masked *bool, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ListDeadLetterRunsFilteredFunc: func(_ context.Context, projectID string, jobID *string, masked *bool, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			filteredCalls++
 			require.NotEmpty(t, projectID)
-			require.False(t, masked ==
-				nil ||
-				*masked !=
-					true)
+			require.True(t, masked != nil && *masked)
 			require.Nil(t, jobID)
 
 			return []domain.JobRun{{
 				ID: "run-masked", JobID: "job-1", ProjectID: projectID,
-				Status: domain.StatusDeadLetter, CreatedAt: time.Now(),
+				Status: domain.RunStateDeadLetter, CreatedAt: time.Now(),
 			}}, nil
 		},
 	}

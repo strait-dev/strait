@@ -9,12 +9,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestCanContinueSDKParentRun(t *testing.T) {
@@ -22,14 +22,14 @@ func TestCanContinueSDKParentRun(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		status domain.RunStatus
+		status domain.RunStateName
 		want   bool
 	}{
-		{name: "executing", status: domain.StatusExecuting, want: true},
-		{name: "waiting", status: domain.StatusWaiting, want: true},
-		{name: "queued", status: domain.StatusQueued},
-		{name: "completed", status: domain.StatusCompleted},
-		{name: "failed", status: domain.StatusFailed},
+		{name: "running", status: domain.RunStateRunning, want: true},
+		{name: "waiting", status: domain.RunStateWaiting, want: true},
+		{name: "queued", status: domain.RunStateQueued},
+		{name: "completed", status: domain.RunStateCompleted},
+		{name: "failed", status: domain.RunStateFailed},
 	}
 
 	for _, tt := range tests {
@@ -48,10 +48,10 @@ func TestSDKTerminal_Complete_Success(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	updatedRun := *run
-	updatedRun.Status = domain.StatusCompleted
+	updatedRun.Status = domain.RunStateCompleted
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
@@ -63,17 +63,14 @@ func TestSDKTerminal_Complete_Success(t *testing.T) {
 			}
 			return nil, store.ErrRunNotFound
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, from, to domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, id string, _, to domain.RunStateName, _ map[string]any) error {
 			updateCalled.Store(true)
 			require.Equal(t, "run-1", id)
-			require.Equal(t, domain.StatusCompleted,
+			require.Equal(t, domain.RunStateCompleted,
 				to,
 			)
 
 			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
@@ -94,24 +91,21 @@ func TestSDKTerminal_Complete_EmptyResult(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	updatedRun := *run
-	updatedRun.Status = domain.StatusCompleted
+	updatedRun.Status = domain.RunStateCompleted
 
 	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			if updateCalled.Load() {
 				return &updatedRun, nil
 			}
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateCalled.Store(true)
 			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
@@ -129,7 +123,7 @@ func TestSDKTerminal_Complete_ResultExceedsMaxSize(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
@@ -144,12 +138,11 @@ func TestSDKTerminal_Complete_ResultExceedsMaxSize(t *testing.T) {
 		MaxResultSize:       10, // 10 bytes max
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	// Create a result larger than 10 bytes.
 	bigResult := `{"result":"` + strings.Repeat("x", 20) + `"}`
@@ -184,13 +177,13 @@ func TestSDKTerminal_Complete_Conflict(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 	}
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
 		},
 	}
@@ -210,7 +203,7 @@ func TestSDKTerminal_Complete_SchemaValidationFailure(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	job := &domain.Job{
 		ID:           "job-1",
@@ -242,10 +235,10 @@ func TestSDKTerminal_Complete_PublishesPubSubEvent(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	updatedRun := *run
-	updatedRun.Status = domain.StatusCompleted
+	updatedRun.Status = domain.RunStateCompleted
 
 	var updateDone atomic.Bool
 	ms := &APIStoreMock{
@@ -255,12 +248,9 @@ func TestSDKTerminal_Complete_PublishesPubSubEvent(t *testing.T) {
 			}
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateDone.Store(true)
 			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
 		},
 	}
 	pub := &mockPublisher{
@@ -280,9 +270,7 @@ func TestSDKTerminal_Complete_PublishesPubSubEvent(t *testing.T) {
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.True(
-		t, publishCalled.
-			Load())
+	assert.False(t, publishCalled.Load(), "the outbox relay publishes a run's status")
 }
 
 func TestSDKTerminal_Fail_Success(t *testing.T) {
@@ -292,10 +280,10 @@ func TestSDKTerminal_Fail_Success(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	updatedRun := *run
-	updatedRun.Status = domain.StatusFailed
+	updatedRun.Status = domain.RunStateFailed
 	updatedRun.Error = "something broke"
 
 	ms := &APIStoreMock{
@@ -305,18 +293,15 @@ func TestSDKTerminal_Fail_Success(t *testing.T) {
 			}
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, _, to domain.RunStatus, fields map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, id string, _, to domain.RunStateName, fields map[string]any) error {
 			updateCalled.Store(true)
 			require.Equal(t, "run-1", id)
-			require.Equal(t, domain.StatusFailed,
+			require.Equal(t, domain.RunStateFailed,
 				to)
 			require.Equal(t, "something broke",
 				fields["error"])
 
 			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
@@ -365,13 +350,13 @@ func TestSDKTerminal_Fail_Conflict(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusFailed,
+		Status:    domain.RunStateFailed,
 	}
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
 		},
 	}
@@ -392,10 +377,10 @@ func TestSDKTerminal_Fail_PublishesPubSubEvent(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	updatedRun := *run
-	updatedRun.Status = domain.StatusFailed
+	updatedRun.Status = domain.RunStateFailed
 
 	var updateDone atomic.Bool
 	ms := &APIStoreMock{
@@ -405,12 +390,9 @@ func TestSDKTerminal_Fail_PublishesPubSubEvent(t *testing.T) {
 			}
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateDone.Store(true)
 			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
 		},
 	}
 	pub := &mockPublisher{
@@ -435,65 +417,7 @@ func TestSDKTerminal_Fail_PublishesPubSubEvent(t *testing.T) {
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.True(
-		t, publishCalled.
-			Load())
-}
-
-func TestSDKTerminal_Complete_ResumesWaitingParent(t *testing.T) {
-	t.Parallel()
-	var parentResumed atomic.Bool
-	childRun := &domain.JobRun{
-		ID:          "child-1",
-		JobID:       "job-1",
-		ProjectID:   "proj-1",
-		Status:      domain.StatusExecuting,
-		ParentRunID: "parent-1",
-	}
-	parentRun := &domain.JobRun{
-		ID:        "parent-1",
-		JobID:     "job-1",
-		ProjectID: "proj-1",
-		Status:    domain.StatusWaiting,
-	}
-	completedChild := *childRun
-	completedChild.Status = domain.StatusCompleted
-
-	var updateCount atomic.Int32
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			switch id {
-			case "child-1":
-				if updateCount.Load() > 0 {
-					return &completedChild, nil
-				}
-				return childRun, nil
-			case "parent-1":
-				return parentRun, nil
-			}
-			return nil, store.ErrRunNotFound
-		},
-		UpdateRunStatusFunc: func(_ context.Context, id string, from, to domain.RunStatus, _ map[string]any) error {
-			updateCount.Add(1)
-			if id == "parent-1" && from == domain.StatusWaiting && to == domain.StatusQueued {
-				parentResumed.Store(true)
-			}
-			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
-		},
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
-
-	w := httptest.NewRecorder()
-	r := sdkRequest(t, http.MethodPost, "/sdk/v1/runs/child-1/complete", "child-1", `{}`)
-	srv.ServeHTTP(w, r)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-	require.True(
-		t, parentResumed.
-			Load())
+	assert.False(t, publishCalled.Load(), "the outbox relay publishes a run's status")
 }
 
 func TestSDKTerminal_Complete_VeryLargePayloadWithinLimit(t *testing.T) {
@@ -502,10 +426,10 @@ func TestSDKTerminal_Complete_VeryLargePayloadWithinLimit(t *testing.T) {
 		ID:        "run-1",
 		JobID:     "job-1",
 		ProjectID: "proj-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 	}
 	updatedRun := *run
-	updatedRun.Status = domain.StatusCompleted
+	updatedRun.Status = domain.RunStateCompleted
 
 	var updateDone atomic.Bool
 	ms := &APIStoreMock{
@@ -515,12 +439,9 @@ func TestSDKTerminal_Complete_VeryLargePayloadWithinLimit(t *testing.T) {
 			}
 			return run, nil
 		},
-		UpdateRunStatusFunc: func(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
+		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			updateDone.Store(true)
 			return nil
-		},
-		AreAllDescendantsTerminalFunc: func(_ context.Context, _ string) (bool, error) {
-			return true, nil
 		},
 	}
 
@@ -531,13 +452,12 @@ func TestSDKTerminal_Complete_VeryLargePayloadWithinLimit(t *testing.T) {
 		MaxResultSize:       1048576, // 1 MB
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	// 500 bytes is well within 1MB.
 	largeResult := `{"result":"` + strings.Repeat("a", 500) + `"}`

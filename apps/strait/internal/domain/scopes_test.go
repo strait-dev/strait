@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestValidateScopes(t *testing.T) {
+func TestValidateScopes_ACC027(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -61,7 +61,6 @@ func TestValidateScopes_AllConstants(t *testing.T) {
 		ScopeProjectsRead, ScopeProjectsWrite, ScopeProjectsManage,
 		ScopeWorkersConnect,
 		ScopeDLQRead, ScopeDLQReplay, ScopeDLQPurge,
-		ScopeOutboxRead, ScopeOutboxRetry, ScopeOutboxPurge,
 	}
 	for _, scope := range allScopes {
 		require.NoError(t,
@@ -97,7 +96,7 @@ func TestHasScope(t *testing.T) {
 		required string
 		want     bool
 	}{
-		{"empty scopes allows all", []string{}, "jobs:read", true},
+		{"empty scopes deny", []string{}, "jobs:read", false},
 		{"wildcard allows all", []string{"*"}, "jobs:write", true},
 		{"exact match", []string{"jobs:read"}, "jobs:read", true},
 		{"no match", []string{"jobs:read"}, "jobs:write", false},
@@ -109,7 +108,7 @@ func TestHasScope(t *testing.T) {
 		{"wildcard scope with empty required", []string{"*"}, "", true},
 		{"large scope list last match", makeLargeScopes(100, "target:scope"), "target:scope", true},
 		{"large scope list no match", makeLargeScopes(100, ""), "target:scope", false},
-		{"nil scopes allows all", nil, "jobs:read", true},
+		{"nil scopes deny", nil, "jobs:read", false},
 	}
 
 	for _, tt := range tests {
@@ -119,30 +118,6 @@ func TestHasScope(t *testing.T) {
 			assert.Equal(t,
 				tt.want, got,
 			)
-		})
-	}
-}
-
-func TestHasScopeStrict(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		scopes   []string
-		required string
-		want     bool
-	}{
-		{"nil scopes deny", nil, ScopeJobsRead, false},
-		{"empty scopes deny", []string{}, ScopeJobsRead, false},
-		{"wildcard allows all", []string{ScopeAll}, ScopeJobsWrite, true},
-		{"exact match", []string{ScopeRunsRead}, ScopeRunsRead, true},
-		{"no match", []string{ScopeRunsRead}, ScopeRunsWrite, false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			require.Equal(t, tt.want, HasScopeStrict(tt.scopes, tt.required))
 		})
 	}
 }

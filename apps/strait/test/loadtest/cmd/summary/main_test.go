@@ -11,6 +11,8 @@ import (
 )
 
 func TestParseInputFileCollectsResultsAndPackageStatuses(t *testing.T) {
+	t.Parallel()
+
 	input := writeSummaryInput(t, `
 {"Action":"output","Package":"strait/test/load","Test":"TestThroughput","Output":"--- PASS: TestThroughput\n"}
 {"Action":"output","Package":"strait/test/load","Test":"TestThroughput","Output":"    123/sec, p95=9ms\n"}
@@ -48,6 +50,8 @@ not-json
 }
 
 func TestParseInputFileReturnsOpenAndScanErrors(t *testing.T) {
+	t.Parallel()
+
 	_, _, err := parseInputFile(filepath.Join(t.TempDir(), "missing.jsonl"))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "open input:")
@@ -60,6 +64,8 @@ func TestParseInputFileReturnsOpenAndScanErrors(t *testing.T) {
 }
 
 func TestRenderSummaryIncludesFailuresPackagesAndThroughput(t *testing.T) {
+	t.Parallel()
+
 	results := map[string]*testResult{
 		"pkg/TestPass": {
 			Name:    "TestPass",
@@ -105,6 +111,8 @@ func TestRenderSummaryIncludesFailuresPackagesAndThroughput(t *testing.T) {
 }
 
 func TestRenderSummaryHandlesPassingEmptySuiteWithoutOptionalSections(t *testing.T) {
+	t.Parallel()
+
 	got := renderSummary("", map[string]*testResult{
 		"pkg/TestPass": {Name: "TestPass", Status: "pass"},
 	}, nil)
@@ -117,6 +125,8 @@ func TestRenderSummaryHandlesPassingEmptySuiteWithoutOptionalSections(t *testing
 }
 
 func TestExitCodeValidatesFlagsAndWritesSummary(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -146,6 +156,8 @@ func TestExitCodeValidatesFlagsAndWritesSummary(t *testing.T) {
 }
 
 func TestExitCodeReportsParseFlagAndWriteErrors(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -178,6 +190,8 @@ func TestExitCodeReportsParseFlagAndWriteErrors(t *testing.T) {
 }
 
 func TestExtractThroughputLinesCleansKnownPrefixes(t *testing.T) {
+	t.Parallel()
+
 	got := extractThroughputLines([]*testResult{
 		{
 			Name: "TestA",

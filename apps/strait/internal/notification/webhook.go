@@ -11,19 +11,23 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/failsafe-go/failsafe-go"
+	"github.com/failsafe-go/failsafe-go/retrypolicy"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
-
-	"github.com/failsafe-go/failsafe-go"
-	"github.com/failsafe-go/failsafe-go/retrypolicy"
 )
+
+const webhookMaxRetryDelay = 4 * time.Second
 
 // WebhookSender sends notifications via generic HTTP webhooks with HMAC-SHA256 signing.
 type WebhookSender struct {
-	client                *http.Client
-	retryPolicy           failsafe.Policy[*http.Response]
-	allowPrivateEndpoints bool
+	client      *http.Client
+	retryPolicy failsafe.Policy[*http.Response]
+	// guard is the destination policy of the deployment; the zero value is
+	// strict.
+	guard httputil.Guard
 }
 
 // WebhookSenderOption configures a WebhookSender.
@@ -34,24 +38,25 @@ func WithWebhookRetryPolicy(p failsafe.Policy[*http.Response]) WebhookSenderOpti
 	return func(w *WebhookSender) { w.retryPolicy = p }
 }
 
-// WithWebhookAllowPrivateEndpoints allows notification webhooks to target
-// private endpoints. This should only be enabled for explicit private
-// deployments or local development.
-func WithWebhookAllowPrivateEndpoints(allow bool) WebhookSenderOption {
-	return func(w *WebhookSender) { w.allowPrivateEndpoints = allow }
+// WithAllowPrivateEndpoints allows a WebhookSender to target private
+// endpoints. This should only be enabled for explicit private deployments or
+// local development. A Worker takes its guard from NewWorker instead.
+func WithAllowPrivateEndpoints(allow bool) WebhookSenderOption {
+	return func(w *WebhookSender) { w.guard = httputil.AllowPrivate(allow) }
 }
 
 // NewWebhookSender creates a new WebhookSender with the given HTTP client.
 func NewWebhookSender(client *http.Client, opts ...WebhookSenderOption) *WebhookSender {
+	//nolint:bodyclose // failsafe's generic policy builder holds no response
 	w := &WebhookSender{
 		retryPolicy: retrypolicy.NewBuilder[*http.Response]().
 			WithMaxRetries(2).
-			WithBackoff(time.Second, 4*time.Second).
+			WithBackoff(time.Second, webhookMaxRetryDelay).
 			HandleIf(func(resp *http.Response, err error) bool {
 				if err != nil {
 					return true
 				}
-				return resp.StatusCode == 429 || resp.StatusCode >= 500
+				return resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 			}).
 			Build(),
 	}
@@ -63,7 +68,7 @@ func NewWebhookSender(client *http.Client, opts ...WebhookSenderOption) *Webhook
 	if client == nil {
 		client = &http.Client{
 			Timeout:   10 * time.Second,
-			Transport: httputil.NewExternalTransport(w.allowPrivateEndpoints),
+			Transport: httputil.NewExternalTransport(w.guard),
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -79,15 +84,16 @@ type webhookConfig struct {
 	Secret string `json:"secret"`
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // validate, sign, send and classify, in order
 func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationChannel, delivery *domain.NotificationDelivery) error {
 	var cfg webhookConfig
 	if err := json.Unmarshal(channel.Config, &cfg); err != nil {
 		return fmt.Errorf("parse webhook config: %w", err)
 	}
 	if cfg.URL == "" {
-		return fmt.Errorf("webhook url is empty")
+		return errors.New("webhook url is empty")
 	}
-	if err := httputil.ValidateExternalURL(cfg.URL); err != nil && !w.allowPrivateEndpoints {
+	if err := w.guard.Validate(ctx, cfg.URL); err != nil {
 		return fmt.Errorf("webhook url rejected: %w", err)
 	}
 
@@ -103,39 +109,44 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Event-Type", delivery.EventType)
+		// Delivery is at least once: receivers drop repeats by this id, signed or not.
+		req.Header.Set("X-Strait-Delivery-Id", delivery.ID)
 
 		if cfg.Secret != "" {
 			timestamp := time.Now().UTC().Format(time.RFC3339)
-			straitcrypto.SignWebhookRequest(req, []byte(cfg.Secret), body, delivery.ID, timestamp)
+			if err := straitcrypto.SignWebhookRequest(req, []byte(cfg.Secret), body, delivery.ID, timestamp); err != nil {
+				return nil, fmt.Errorf("sign webhook request: %w", err)
+			}
 		}
 
-		return w.client.Do(req)
+		resp, err := w.client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		// Only the status is read. Closing here releases the connection on
+		// every path, including the attempt that exhausts the retries.
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp, nil
 	}
 
 	var resp *http.Response
 	var err error
 
 	if w.retryPolicy != nil {
+		//nolint:bodyclose // doOnce closes every response it returns
 		resp, err = failsafe.With[*http.Response](w.retryPolicy).
 			WithContext(ctx).
-			GetWithExecution(func(exec failsafe.Execution[*http.Response]) (*http.Response, error) {
-				// Drain and close body from previous retry attempt to release the connection.
-				if prev := exec.LastResult(); prev != nil && prev.Body != nil {
-					_, _ = io.Copy(io.Discard, prev.Body)
-					_ = prev.Body.Close()
-				}
+			GetWithExecution(func(failsafe.Execution[*http.Response]) (*http.Response, error) {
 				return doOnce()
 			})
 	} else {
-		resp, err = doOnce()
+		resp, err = doOnce() //nolint:bodyclose // doOnce closes every response it returns
 	}
 
 	if err != nil {
 		return fmt.Errorf("send webhook notification: %s", sanitizeWebhookError(err))
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
-
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("webhook returned status %d", resp.StatusCode)
 	}
@@ -144,11 +155,9 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 }
 
 func sanitizeWebhookError(err error) string {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		if urlErr.Err != nil {
-			var nested *url.Error
-			if errors.As(urlErr.Err, &nested) {
+			if _, ok := errors.AsType[*url.Error](urlErr.Err); ok {
 				return sanitizeWebhookError(urlErr.Err)
 			}
 			return fmt.Sprintf("%s: %v", urlErr.Op, urlErr.Err)

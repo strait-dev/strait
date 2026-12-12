@@ -1,5 +1,9 @@
 package cache
 
+const (
+	failOpenToDB = "fail-open to DB"
+)
+
 // StrongNamespacePolicy documents and validates the consistency contract for a
 // cache namespace that must not serve stale authorization or quota decisions.
 type StrongNamespacePolicy struct {
@@ -9,10 +13,13 @@ type StrongNamespacePolicy struct {
 	MutationPaths    []string
 	WriteThroughPath string
 	BusPath          string
-	CDCRepairPath    string
-	CDCTables        []string
-	FailureMode      string
-	TestMarker       string
+	// Tables and OutboxTopics are the repair path: a change to one of the tables
+	// publishes an event on one of the topics, and the outbox relay invalidates
+	// the namespace.
+	Tables       []string
+	OutboxTopics []string
+	FailureMode  string
+	TestMarker   string
 }
 
 // StrongNamespacePolicies is the executable counterpart to the human-readable
@@ -27,18 +34,19 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 			"handleRevokeAPIKey",
 			"handleRotateAPIKey",
 			"store.CreateRotatedAPIKey",
+			"store.CreateRotatedAPIKeyScoped",
 		},
 		WriteThroughPath: "apiKeyCache.Set / apiKeyCache.Invalidate via StrongWriteThrough or StrongInvalidate",
 		BusPath:          "cachebus update/invalidate namespace authn_keys",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(api_keys)",
-		CDCTables:        []string{"api_keys"},
+		Tables:           []string{"api_keys"},
+		OutboxTopics:     []string{"cache.api_key"},
 		FailureMode:      "fail-closed: DB confirmation before allow when freshness is uncertain",
 		TestMarker:       "TestStrongAPIKeyCache",
 	},
 	{
 		Namespace:     "permission",
 		CacheKey:      "project_id + user_id",
-		VersionSource: "cache_namespace_versions(permission, project_id/user_id)",
+		VersionSource: "max(project_member_roles.cache_version, project_roles.cache_version) for a fill; the time of the change for a revocation",
 		MutationPaths: []string{
 			"role create/update/delete",
 			"member assign/remove",
@@ -47,44 +55,28 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 			"system role seed",
 		},
 		WriteThroughPath: "permissionCache.SetWithVersion / permissionCache.InvalidateWithVersion",
-		BusPath:          "cachebus invalidate namespace permission and permission_project",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(project_roles, project_member_roles, resource_policies, tag_policies)",
-		CDCTables: []string{
+		BusPath:          "cachebus invalidate namespace permission_cleared and permission_project_cleared, or permission and permission_project when the sender did not clear Redis",
+		Tables: []string{
 			"project_roles",
 			"project_member_roles",
 			"resource_policies",
 			"tag_policies",
 		},
-		FailureMode: "fail-open to DB",
-		TestMarker:  "TestStrongPermissionCache",
+		OutboxTopics: []string{"cache.project_role", "cache.member_permission"},
+		FailureMode:  failOpenToDB,
+		TestMarker:   "TestStrongPermissionCache",
 	},
 	{
 		Namespace:        "quota",
 		CacheKey:         "project_id",
-		VersionSource:    "project_quotas.cache_version",
-		MutationPaths:    []string{"UpdateProjectMaxKeyLifetimeDays", "project quota upserts", "quota admin mutations"},
+		VersionSource:    "project_settings.cache_version",
+		MutationPaths:    []string{"UpdateProjectSettings", "project quota upserts", "quota admin mutations"},
 		WriteThroughPath: "quotaCache.SetWithVersion / quotaCache.InvalidateWithVersion",
 		BusPath:          "cachebus update/invalidate namespace quota",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(project_quotas)",
-		CDCTables:        []string{"project_quotas"},
-		FailureMode:      "fail-open to DB",
+		Tables:           []string{"project_settings"},
+		OutboxTopics:     []string{"cache.project_quota"},
+		FailureMode:      failOpenToDB,
 		TestMarker:       "TestStrongQuotaCache",
-	},
-	{
-		Namespace:     "billing_org_limits",
-		CacheKey:      "org_id",
-		VersionSource: "organization_subscriptions.cache_version",
-		MutationPaths: []string{
-			"subscription create/update/delete",
-			"plan/status/payment/add-on changes",
-			"spending limit changes",
-		},
-		WriteThroughPath: "Enforcer.InvalidateOrgCacheWithVersion",
-		BusPath:          "cachebus invalidate namespace billing_org_limits",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(organization_subscriptions)",
-		CDCTables:        []string{"organization_subscriptions"},
-		FailureMode:      "fail-open to DB except billing fail-closed limit paths already marked fail-closed",
-		TestMarker:       "TestStrongOrgLimitCache",
 	},
 	{
 		Namespace:     "worker_job",
@@ -98,9 +90,9 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		},
 		WriteThroughPath: "worker job tier StrongWriteThrough / StrongInvalidate",
 		BusPath:          "cachebus update/invalidate namespace worker_job",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(jobs)",
-		CDCTables:        []string{"jobs"},
-		FailureMode:      "fail-open to DB",
+		Tables:           []string{"jobs"},
+		OutboxTopics:     []string{"cache.job"},
+		FailureMode:      failOpenToDB,
 		TestMarker:       "TestStrongWorkerJobCache",
 	},
 	{
@@ -115,9 +107,9 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 		},
 		WriteThroughPath: "jobDependencyCache.RefreshJob or StrongInvalidate",
 		BusPath:          "cachebus update/invalidate namespace api_job_dependencies",
-		CDCRepairPath:    "cdc.NewCacheInvalidationHandlers(job_dependencies)",
-		CDCTables:        []string{"job_dependencies"},
-		FailureMode:      "fail-open to DB",
+		Tables:           []string{"job_dependencies"},
+		OutboxTopics:     []string{"cache.job_dependency"},
+		FailureMode:      failOpenToDB,
 		TestMarker:       "TestStrongJobDependencyCache",
 	},
 }

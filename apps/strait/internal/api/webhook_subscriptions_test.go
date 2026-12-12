@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -8,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestHandleCreateWebhookSubscription_Success(t *testing.T) {
@@ -91,7 +92,7 @@ func TestWebhookSubscriptions_EnvironmentScopedKeyRejected(t *testing.T) {
 				"GetWebhookSubscription must not be called for environment-scoped caller")
 			return nil, nil
 		},
-		RotateWebhookSecretFunc: func(context.Context, string, string, time.Time) error {
+		RotateWebhookSecretFunc: func(context.Context, store.ProjectScope, string, string, time.Time) error {
 			require.Fail(t,
 
 				"RotateWebhookSecret must not be called for environment-scoped caller")
@@ -139,6 +140,8 @@ func TestWebhookSubscriptions_EnvironmentScopedKeyRejected(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			err := tc.call()
 			var statusErr huma.StatusError
 			require.ErrorAs(
@@ -150,14 +153,14 @@ func TestWebhookSubscriptions_EnvironmentScopedKeyRejected(t *testing.T) {
 	}
 }
 
-func TestHandleDeleteWebhookSubscription_NotFound(t *testing.T) {
+func TestHandleDeleteWebhookSubscription_NotFound_EVT087(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
 		GetWebhookSubscriptionFunc: func(_ context.Context, _ string) (*domain.WebhookSubscription, error) {
 			return nil, store.ErrWebhookSubscriptionNotFound
 		},
-		DeleteWebhookSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteWebhookSubscriptionFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return store.ErrWebhookSubscriptionNotFound
 		},
 	}

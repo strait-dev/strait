@@ -3,18 +3,16 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestExecutor_Dispatch_Success(t *testing.T) {
@@ -22,7 +20,7 @@ func TestExecutor_Dispatch_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t,
 			"run-1", r.Header.
-				Get("X-Run-ID"),
+				Get("X-Run-Id"),
 		)
 
 		w.Header().Set("Content-Type", "application/json")
@@ -43,35 +41,29 @@ func TestExecutor_Dispatch_Success(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 
-	gotTransitions := []string{
-		fmt.Sprintf("%s->%s", calls[0].from, calls[0].to),
-		fmt.Sprintf("%s->%s", calls[1].from, calls[1].to),
-	}
-	testutil.AssertEqual(t, gotTransitions, []string{
-		"dequeued->executing",
-		"executing->completed",
-	})
+	require.Equal(t, domain.RunStateRunning, calls[0].from)
+	require.Equal(t, domain.RunStateCompleted, calls[0].to)
 
-	gotResult, ok := calls[1].fields["result"].(json.RawMessage)
+	gotResult, ok := calls[0].fields["result"].(json.RawMessage)
 	require.True(t,
 		ok)
 	require.Equal(t,
 		`{"ok":true}`, string(gotResult))
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 		run.
 			Status,
 	)
 }
 
-func TestExecutor_Dispatch_IncludesSecretHeadersWhenEnabled(t *testing.T) {
+func TestExecutor_Dispatch_IncludesSecretHeadersWhenEnabled_DISP137(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t,
 			"super-secret",
-			r.Header.Get("X-Secret-API_KEY"))
+			r.Header.Get("X-Secret-Api_key"))
 
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -91,7 +83,7 @@ func TestExecutor_Dispatch_IncludesSecretHeadersWhenEnabled(t *testing.T) {
 					"env-secret",
 		)
 
-		return []domain.JobSecret{{SecretKey: "API_KEY", EncryptedValue: "super-secret"}}, nil
+		return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("super-secret"))}}, nil
 	}
 
 	exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, server.Client())
@@ -138,10 +130,10 @@ func TestExecutor_Dispatch_NonOKStatus(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusDeadLetter,
-		calls[1].
+		domain.RunStateDeadLetter,
+		calls[0].
 			to)
 }
 
@@ -151,10 +143,10 @@ func TestExecutor_Dispatch_Timeout(t *testing.T) {
 		name        string
 		attempt     int
 		maxAttempts int
-		wantStatus  domain.RunStatus
+		wantStatus  domain.RunStateName
 	}{
-		{name: "retry queued", attempt: 1, maxAttempts: 2, wantStatus: domain.StatusQueued},
-		{name: "final timed out", attempt: 2, maxAttempts: 2, wantStatus: domain.StatusTimedOut},
+		{name: "retry queued", attempt: 1, maxAttempts: 2, wantStatus: domain.RunStateQueued},
+		{name: "final dead lettered", attempt: 2, maxAttempts: 2, wantStatus: domain.RunStateDeadLetter},
 	}
 
 	timeoutTransport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -178,9 +170,9 @@ func TestExecutor_Dispatch_Timeout(t *testing.T) {
 
 			calls := store.statusUpdates()
 			require.Len(t, calls,
-				2)
+				1)
 			require.Equal(t,
-				tt.wantStatus, calls[1].to,
+				tt.wantStatus, calls[0].to,
 			)
 		})
 	}
@@ -205,18 +197,18 @@ func TestExecutor_Dispatch_RetryOnFailure(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusQueued,
-		calls[1].to)
+		domain.RunStateQueued,
+		calls[0].to)
 
-	attempt, ok := calls[1].fields["attempt"].(int)
+	attempt, ok := calls[0].fields["attempt"].(int)
 	require.True(t,
 		ok)
 	require.Equal(t, 2, attempt)
 }
 
-func TestExecutor_SmartRetry_ClientErrorSkipsRetry(t *testing.T) {
+func TestExecutor_SmartRetry_ClientErrorSkipsRetry_DISP095(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -235,10 +227,10 @@ func TestExecutor_SmartRetry_ClientErrorSkipsRetry(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusDeadLetter,
-		calls[1].
+		domain.RunStateDeadLetter,
+		calls[0].
 			to)
 }
 
@@ -261,13 +253,13 @@ func TestExecutor_SmartRetry_ServerErrorRetries(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusQueued,
-		calls[1].to)
+		domain.RunStateQueued,
+		calls[0].to)
 }
 
-func TestExecutor_Fallback_TransientErrorUsesFallbackEndpoint(t *testing.T) {
+func TestExecutor_Fallback_TransientErrorUsesFallbackEndpoint_DISP131(t *testing.T) {
 	t.Parallel()
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -298,14 +290,14 @@ func TestExecutor_Fallback_TransientErrorUsesFallbackEndpoint(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusCompleted,
-		calls[1].
+		domain.RunStateCompleted,
+		calls[0].
 			to)
 }
 
-func TestExecutor_Fallback_ClientErrorDoesNotUseFallback(t *testing.T) {
+func TestExecutor_Fallback_ClientErrorDoesNotUseFallback_DISP132(t *testing.T) {
 	t.Parallel()
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
@@ -336,10 +328,10 @@ func TestExecutor_Fallback_ClientErrorDoesNotUseFallback(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusDeadLetter,
-		calls[1].
+		domain.RunStateDeadLetter,
+		calls[0].
 			to)
 }
 
@@ -362,13 +354,13 @@ func TestExecutor_Dispatch_FinalFailure(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusDeadLetter,
-		calls[1].
+		domain.RunStateDeadLetter,
+		calls[0].
 			to)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		run.
 			Status,
 	)
@@ -394,13 +386,13 @@ func TestExecutor_DLQ_TransitionsToDeadLetterOnExhaustedRetries(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusDeadLetter,
-		calls[1].
+		domain.RunStateDeadLetter,
+		calls[0].
 			to)
 	require.Equal(t,
-		domain.StatusDeadLetter,
+		domain.RunStateDeadLetter,
 		run.
 			Status,
 	)
@@ -424,13 +416,13 @@ func TestExecutor_Dispatch_EmptyResponse(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusCompleted,
-		calls[1].
+		domain.RunStateCompleted,
+		calls[0].
 			to)
 
-	if _, ok := calls[1].fields["result"]; ok {
+	if _, ok := calls[0].fields["result"]; ok {
 		require.Fail(t,
 
 			"result field present for empty response, want absent")

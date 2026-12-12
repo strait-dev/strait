@@ -14,7 +14,7 @@ func benchmarkSentryBreadcrumbRun() *domain.JobRun {
 		JobID:         "job-1",
 		ProjectID:     "proj-1",
 		Attempt:       2,
-		Status:        domain.StatusExecuting,
+		Status:        domain.RunStateRunning,
 		ExecutionMode: domain.ExecutionModeHTTP,
 	}
 }
@@ -25,7 +25,7 @@ func BenchmarkAddWorkerRunBreadcrumb(b *testing.B) {
 
 	benchmarks := []struct {
 		name string
-		ctx  context.Context
+		ctx  context.Context //nolint:containedctx // the benchmark case is its context
 		data func() map[string]any
 	}{
 		{

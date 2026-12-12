@@ -6,9 +6,10 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 func TestUpsertWorkflowPolicy(t *testing.T) {
@@ -17,7 +18,7 @@ func TestUpsertWorkflowPolicy(t *testing.T) {
 	mustClean(t, ctx)
 
 	policy := &domain.WorkflowPolicy{
-		ProjectID:                "project-workflow-policy",
+		ProjectID:                testutil.ID("project-workflow-policy"),
 		MaxFanOut:                10,
 		MaxDepth:                 5,
 		ForbiddenStepTypes:       []string{"dangerous"},
@@ -25,21 +26,18 @@ func TestUpsertWorkflowPolicy(t *testing.T) {
 	}
 	require.NoError(t, q.UpsertWorkflowPolicy(ctx,
 		policy))
-	require.NotEqual(t, "",
-
-		policy.ID,
-	)
+	require.NotEmpty(t, policy.ID)
 	require.False(t, policy.
 		CreatedAt.
 		IsZero())
 
-	got, err := q.GetWorkflowPolicyByProject(ctx, "project-workflow-policy")
+	got, err := q.GetWorkflowPolicyByProjectScoped(ctx, scopedProject(testutil.ID("project-workflow-policy")))
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.EqualValues(t, 10, got.
+	require.Equal(t, 10, got.
 		MaxFanOut,
 	)
-	require.EqualValues(t, 5, got.
+	require.Equal(t, 5, got.
 		MaxDepth)
 	require.True(t, got.RequireApprovalForDeploy)
 	require.False(t, len(got.
@@ -49,7 +47,6 @@ func TestUpsertWorkflowPolicy(t *testing.T) {
 		ForbiddenStepTypes[0] !=
 		"dangerous",
 	)
-
 }
 
 func TestUpsertWorkflowPolicy_Update(t *testing.T) {
@@ -58,7 +55,7 @@ func TestUpsertWorkflowPolicy_Update(t *testing.T) {
 	mustClean(t, ctx)
 
 	policy := &domain.WorkflowPolicy{
-		ProjectID: "project-workflow-policy-update",
+		ProjectID: testutil.ID("project-workflow-policy-update"),
 		MaxFanOut: 5,
 		MaxDepth:  3,
 	}
@@ -75,11 +72,11 @@ func TestUpsertWorkflowPolicy_Update(t *testing.T) {
 		FROM workflow_policies
 		WHERE project_id = $1`,
 
-		"project-workflow-policy-update",
+		testutil.ID("project-workflow-policy-update"),
 	).Scan(&xminBeforeNoop))
 
 	same := &domain.WorkflowPolicy{
-		ProjectID: "project-workflow-policy-update",
+		ProjectID: testutil.ID("project-workflow-policy-update"),
 		MaxFanOut: 5,
 		MaxDepth:  3,
 	}
@@ -94,7 +91,7 @@ func TestUpsertWorkflowPolicy_Update(t *testing.T) {
 		FROM workflow_policies
 		WHERE project_id = $1`,
 
-		"project-workflow-policy-update",
+		testutil.ID("project-workflow-policy-update"),
 	).Scan(&xminAfterNoop))
 	require.Equal(t, xminBeforeNoop,
 
@@ -109,7 +106,7 @@ func TestUpsertWorkflowPolicy_Update(t *testing.T) {
 
 	// Update.
 	updated := &domain.WorkflowPolicy{
-		ProjectID: "project-workflow-policy-update",
+		ProjectID: testutil.ID("project-workflow-policy-update"),
 		MaxFanOut: 20,
 		MaxDepth:  10,
 	}
@@ -117,15 +114,14 @@ func TestUpsertWorkflowPolicy_Update(t *testing.T) {
 		updated),
 	)
 
-	got, err := q.GetWorkflowPolicyByProject(ctx, "project-workflow-policy-update")
+	got, err := q.GetWorkflowPolicyByProjectScoped(ctx, scopedProject(testutil.ID("project-workflow-policy-update")))
 	require.NoError(t, err)
-	require.EqualValues(t, 20, got.
+	require.Equal(t, 20, got.
 		MaxFanOut,
 	)
-	require.EqualValues(t, 10, got.
+	require.Equal(t, 10, got.
 		MaxDepth,
 	)
-
 }
 
 func TestGetWorkflowPolicyByProject_NotFound(t *testing.T) {
@@ -133,8 +129,7 @@ func TestGetWorkflowPolicyByProject_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	got, err := q.GetWorkflowPolicyByProject(ctx, "nonexistent-project")
+	got, err := q.GetWorkflowPolicyByProjectScoped(ctx, scopedProject(testutil.ID("nonexistent-project")))
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }

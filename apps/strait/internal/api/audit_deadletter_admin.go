@@ -3,15 +3,17 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // Admin-only endpoints for the audit deadletter queue. Access is restricted
@@ -24,7 +26,7 @@ import (
 // context yields 400, not a cross-tenant read.
 //
 // Each access emits its own audit event (audit.deadletter_read,
-// audit.deadletter_replayed, audit.deadletter_dropped) — the audit log
+// audit.deadletter_replayed, audit.deadletter_dropped): the audit log
 // audits its own admin surface.
 
 // DeadletterEntry is the wire representation of a single DLQ row. Matches
@@ -60,7 +62,10 @@ type ListDeadletterResponse struct {
 // deadletterMaxLimit bounds how many rows a single list call can fetch.
 // Matches other audit admin surfaces; pagination via cursor is the
 // supported way to walk a larger DLQ backlog.
-const deadletterMaxLimit = 200
+const (
+	deadletterDefaultLimit = 50
+	deadletterMaxLimit     = 200
+)
 
 // requireAdmin enforces the internal-secret auth pattern for DLQ admin
 // endpoints. Only requests positively identified as internal-secret callers
@@ -83,7 +88,7 @@ func (s *Server) requireAdmin(ctx context.Context) error {
 // leaking anything sensitive even if a caller attempted to inject one.
 //
 // The previous implementation was a substring allow-list on a handful
-// of key-name markers ("secret", "token", ...) — trivial to bypass by
+// of key-name markers ("secret", "token", ...), trivial to bypass by
 // encoding the secret under a different name in the value. We instead
 // run the same scanAndRedact used by audit emit, which matches shape
 // regardless of context and replaces the match with a typed marker
@@ -116,31 +121,56 @@ func (s *Server) handleListDeadletter(ctx context.Context, input *ListDeadletter
 	// in the query, it must match the authenticated project context.
 	// Return 404 (not 403) so a probing admin key cannot distinguish
 	// "project B exists but is cross-tenant" from "project B does not
-	// exist" — either response would leak the same information.
+	// exist": either response would leak the same information.
 	if input.ProjectID != "" && input.ProjectID != projectID {
 		return nil, huma.Error404NotFound("deadletter queue not found")
 	}
 
-	limit := 50
-	if input.Limit != "" {
-		n, err := strconv.Atoi(input.Limit)
-		if err != nil || n <= 0 {
-			return nil, huma.Error400BadRequest("limit must be a positive integer")
-		}
-		if n > deadletterMaxLimit {
-			n = deadletterMaxLimit
-		}
-		limit = n
-	}
-
-	events, _, cursors, err := s.store.ListAuditEventsDeadletterByProject(ctx, projectID, limit, input.Cursor)
+	limit, err := parseDeadletterLimit(input.Limit)
 	if err != nil {
-		slog.Error("failed to list audit deadletter", "project_id", projectID, "error", err)
-		return nil, huma.Error500InternalServerError("failed to list deadletter")
+		return nil, err
 	}
 
+	events, _, cursors, err := s.auditDeadletterStore().ListAuditEventsDeadletterByProject(ctx, projectID, limit, input.Cursor)
+	if errors.Is(err, store.ErrInvalidAuditDeadletterCursor) {
+		return nil, huma.Error400BadRequest("invalid cursor format")
+	}
+	if err != nil {
+		return nil, internalError("failed to list deadletter", err)
+	}
+
+	entries := deadletterEntries(events)
+
+	var next string
+	if len(cursors) == limit && len(cursors) > 0 {
+		next = cursors[len(cursors)-1]
+	}
+
+	s.emitAuditEvent(ctx, domain.AuditActionDeadletterRead, "audit_deadletter", projectID, map[string]any{
+		"filter":   redactDeadletterFilter(input.ProjectID, input.Limit, input.Cursor),
+		fieldCount: len(entries),
+	})
+
+	return &ListDeadletterOutput{Body: ListDeadletterResponse{Entries: entries, NextCursor: next}}, nil
+}
+
+// parseDeadletterLimit reads the page size of a deadletter listing, which is
+// capped rather than refused when too large.
+func parseDeadletterLimit(raw string) (int, error) {
+	if raw == "" {
+		return deadletterDefaultLimit, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return 0, huma.Error400BadRequest("limit must be a positive integer")
+	}
+	return min(n, deadletterMaxLimit), nil
+}
+
+func deadletterEntries(events []domain.AuditEvent) []DeadletterEntry {
 	entries := make([]DeadletterEntry, 0, len(events))
-	for _, ev := range events {
+	for i := range events {
+		ev := &events[i]
 		entries = append(entries, DeadletterEntry{
 			ID:            ev.ID,
 			ProjectID:     ev.ProjectID,
@@ -154,18 +184,7 @@ func (s *Server) handleListDeadletter(ctx context.Context, input *ListDeadletter
 			SchemaVersion: ev.SchemaVersion,
 		})
 	}
-
-	var next string
-	if len(cursors) == limit && len(cursors) > 0 {
-		next = cursors[len(cursors)-1]
-	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionDeadletterRead, "audit_deadletter", projectID, map[string]any{
-		"filter": redactDeadletterFilter(input.ProjectID, input.Limit, input.Cursor),
-		"count":  len(entries),
-	})
-
-	return &ListDeadletterOutput{Body: ListDeadletterResponse{Entries: entries, NextCursor: next}}, nil
+	return entries
 }
 
 // ReplayDeadletterInput identifies a single DLQ row to move into the chain.
@@ -206,18 +225,16 @@ func (s *Server) handleReplayDeadletter(ctx context.Context, input *ReplayDeadle
 	replayer, ok := s.store.(auditDeadletterAtomicReplayer)
 	if !ok {
 		slog.Error("audit deadletter replay requires an atomic replayer store",
-			"deadletter_id", input.ID, "project_id", projectID)
+			"deadletter_id", input.ID, fieldProjectID, projectID)
 		return nil, huma.Error500InternalServerError("audit deadletter replay is not supported")
 	}
 
 	// Structural tenant isolation: the atomic replay is scoped by project_id, so
-	// an admin of project A asking for project B's row gets a 404 — never a leak.
+	// an admin of project A asking for project B's row gets a 404, never a leak.
 	newEventID := uuid.Must(uuid.NewV7()).String()
 	newEvent, replayed, replayErr := replayer.ReplayAuditEventDeadletter(ctx, input.ID, projectID, newEventID)
 	if replayErr != nil {
-		slog.Error("audit deadletter atomic replay failed",
-			"deadletter_id", input.ID, "project_id", projectID, "error", replayErr)
-		return nil, huma.Error500InternalServerError("failed to replay deadletter into audit chain")
+		return nil, internalError("failed to replay deadletter into audit chain", fmt.Errorf("deadletter %s: %w", input.ID, replayErr))
 	}
 	if !replayed || newEvent == nil {
 		return nil, huma.Error404NotFound("deadletter entry not found")
@@ -277,17 +294,15 @@ func (s *Server) handleDropDeadletter(ctx context.Context, input *DropDeadletter
 	}
 	auditEvent, auditErr := s.buildAuditEvent(ctx, domain.AuditActionDeadletterDropped, "audit_deadletter", input.ID, map[string]any{
 		"deadletter_id": input.ID,
-		"reason":        reason,
+		fieldReason:     reason,
 	})
 	if auditErr != nil {
-		slog.Error("failed to build audit deadletter drop event", "id", input.ID, "project_id", projectID, "error", auditErr)
-		return nil, huma.Error500InternalServerError("failed to build audit event")
+		return nil, internalError("failed to build audit event", fmt.Errorf("deadletter %s: %w", input.ID, auditErr))
 	}
 
 	dropped, dropErr := dropper.DropAuditEventDeadletterWithAudit(ctx, input.ID, projectID, auditEvent)
 	if dropErr != nil {
-		slog.Error("audit deadletter atomic drop failed", "id", input.ID, "project_id", projectID, "error", dropErr)
-		return nil, huma.Error500InternalServerError("failed to drop deadletter entry")
+		return nil, internalError("failed to drop deadletter entry", fmt.Errorf("deadletter %s: %w", input.ID, dropErr))
 	}
 	if !dropped {
 		return nil, huma.Error404NotFound("deadletter entry not found")

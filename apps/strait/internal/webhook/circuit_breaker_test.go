@@ -5,14 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"strconv"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,21 +24,17 @@ func TestHashURL_UsesSHA256Hex(t *testing.T) {
 	want := hex.EncodeToString(wantSum[:])
 
 	got := hashURL(raw)
-	require.Equal(t,
-		want, got)
-	require.Len(t, got,
-		64)
+	require.Equal(t, want, got)
+	require.Len(t, got, 64)
 }
 
-func TestCircuitBreakerKeysUseHashedURL(t *testing.T) {
+func TestEVT128_CircuitBreakerSharedKeyIsHashed(t *testing.T) {
 	t.Parallel()
 
-	raw := "org-1\x00https://hooks.example.com/webhook"
-	cb := &RedisWebhookCircuitBreaker{}
-	hash := hashURL(raw)
+	raw := "org:o1|https://hooks.example.com/webhook?token=secret"
 
-	require.Equal(t, webhookCircuitFailuresPrefix+hash, cb.failureKey(raw))
-	require.Equal(t, webhookCircuitOpenPrefix+hash, cb.openKey(raw))
+	require.Equal(t, webhookCircuitOpenPrefix+hashURL(raw), openKey(raw))
+	require.NotContains(t, openKey(raw), "secret")
 }
 
 func BenchmarkHashURL(b *testing.B) {
@@ -52,786 +48,545 @@ func BenchmarkHashURL(b *testing.B) {
 	}
 }
 
-func BenchmarkCircuitBreakerKeys(b *testing.B) {
-	cb := &RedisWebhookCircuitBreaker{}
-	raw := "org-1\x00https://hooks.example.com/webhook"
+// BenchmarkCircuitBreaker measures the two calls every delivery to a healthy
+// endpoint makes.
+func BenchmarkCircuitBreaker(b *testing.B) {
+	mr := miniredis.RunT(b)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	b.Cleanup(func() { _ = client.Close() })
+	trips := &countingRedisHook{}
+	client.AddHook(trips)
+	cb := NewRedisWebhookCircuitBreaker(client, true)
+	ctx := context.Background()
+	key := "project:p1|https://hooks.example.com/webhook"
 
-	b.Run("failure", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			if cb.failureKey(raw) == "" {
-				b.Fatal("failureKey returned empty key")
-			}
+	b.ReportAllocs()
+	for b.Loop() {
+		ok, err := cb.CanDeliver(ctx, key)
+		if err != nil || !ok {
+			b.Fatal("healthy endpoint refused")
 		}
-	})
-
-	b.Run("open", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			if cb.openKey(raw) == "" {
-				b.Fatal("openKey returned empty key")
-			}
-		}
-	})
+		cb.RecordSuccess(ctx, key)
+	}
+	b.ReportMetric(float64(trips.count.Load())/float64(b.N), "redis-rt/op")
 }
 
-type redisProcessFunc func(ctx context.Context, cmd redis.Cmder) error
-
-type redisMockHook struct {
-	process redisProcessFunc
+// countingRedisHook counts round trips: a pipeline is one. The handshake of a
+// new connection also passes through the hooks and is not counted.
+type countingRedisHook struct {
+	count atomic.Int64
 }
 
-func (h redisMockHook) DialHook(next redis.DialHook) redis.DialHook {
-	return next
-}
+func (h *countingRedisHook) DialHook(next redis.DialHook) redis.DialHook { return next }
 
-func (h redisMockHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+func (h *countingRedisHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
-		if h.process != nil {
-			return h.process(ctx, cmd)
-		}
+		h.record(cmd)
 		return next(ctx, cmd)
 	}
 }
 
-func (h redisMockHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+func (h *countingRedisHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
 	return func(ctx context.Context, cmds []redis.Cmder) error {
-		if h.process != nil {
-			for _, cmd := range cmds {
-				if err := h.process(ctx, cmd); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
+		h.record(cmds[0])
 		return next(ctx, cmds)
 	}
 }
 
-func newMockRedisClient(process redisProcessFunc) *redis.Client {
-	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:0"})
-	client.AddHook(redisMockHook{process: process})
-	return client
-}
-
-type redisCircuitState struct {
-	mu       sync.Mutex
-	failures map[string][]int64
-	open     map[string]bool
-}
-
-func newRedisCircuitState() *redisCircuitState {
-	return &redisCircuitState{
-		failures: make(map[string][]int64),
-		open:     make(map[string]bool),
+func (h *countingRedisHook) record(first redis.Cmder) {
+	if name := first.Name(); name != "hello" && name != "client" {
+		h.count.Add(1)
 	}
 }
 
-func (s *redisCircuitState) process(_ context.Context, cmd redis.Cmder) error {
-	args := cmd.Args()
-	if len(args) == 0 {
-		return fmt.Errorf("missing redis command")
-	}
-
-	name := strings.ToLower(fmt.Sprint(args[0]))
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	switch name {
-	case "exists":
-		key := fmt.Sprint(args[1])
-		val := int64(0)
-		if s.open[key] {
-			val = 1
-		}
-		if c, ok := cmd.(*redis.IntCmd); ok {
-			c.SetVal(val)
-			return nil
-		}
-		return fmt.Errorf("exists command type")
-	case "zremrangebyscore":
-		key := fmt.Sprint(args[1])
-		maxScore, err := strconv.ParseInt(fmt.Sprint(args[3]), 10, 64)
-		if err != nil {
-			return err
-		}
-		current := s.failures[key]
-		remaining := current[:0]
-		removed := int64(0)
-		for _, score := range current {
-			if score <= maxScore {
-				removed++
-				continue
-			}
-			remaining = append(remaining, score)
-		}
-		s.failures[key] = remaining
-		if c, ok := cmd.(*redis.IntCmd); ok {
-			c.SetVal(removed)
-			return nil
-		}
-		return fmt.Errorf("zremrangebyscore command type")
-	case "zcard":
-		key := fmt.Sprint(args[1])
-		if c, ok := cmd.(*redis.IntCmd); ok {
-			c.SetVal(int64(len(s.failures[key])))
-			return nil
-		}
-		return fmt.Errorf("zcard command type")
-	case "set":
-		key := fmt.Sprint(args[1])
-		s.open[key] = true
-		if c, ok := cmd.(*redis.StatusCmd); ok {
-			c.SetVal("OK")
-			return nil
-		}
-		return fmt.Errorf("set command type")
-	case "zadd":
-		key := fmt.Sprint(args[1])
-		scoreFloat, err := strconv.ParseFloat(fmt.Sprint(args[2]), 64)
-		if err != nil {
-			return err
-		}
-		score := int64(scoreFloat)
-		s.failures[key] = append(s.failures[key], score)
-		if c, ok := cmd.(*redis.IntCmd); ok {
-			c.SetVal(1)
-			return nil
-		}
-		return fmt.Errorf("zadd command type")
-	case "expire":
-		if c, ok := cmd.(*redis.BoolCmd); ok {
-			c.SetVal(true)
-			return nil
-		}
-		return fmt.Errorf("expire command type")
-	case "del":
-		for _, raw := range args[1:] {
-			key := fmt.Sprint(raw)
-			delete(s.open, key)
-			delete(s.failures, key)
-		}
-		if c, ok := cmd.(*redis.IntCmd); ok {
-			c.SetVal(1)
-			return nil
-		}
-		return fmt.Errorf("del command type")
-	default:
-		return fmt.Errorf("unsupported command: %s", name)
-	}
+// breakerClock is a settable clock shared by breakers and the test.
+type breakerClock struct {
+	mu  sync.Mutex
+	now time.Time
 }
 
-func TestRedisWebhookCircuitBreaker_DisabledAllowsDelivery(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(func(context.Context, redis.Cmder) error {
-		require.Fail(t, "redis should not be called when breaker disabled")
-		return nil
-	})
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, false)
-	canDeliver, err := breaker.CanDeliver(t.Context(), "https://example.com/webhook")
-	require.NoError(t,
-		err)
-	require.True(t, canDeliver)
+func newBreakerClock() *breakerClock {
+	return &breakerClock{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 }
 
-func TestRedisWebhookCircuitBreaker_OpensAfterThreshold(t *testing.T) {
-	t.Parallel()
-
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(
-		client,
-		true,
-		WithWebhookCircuitBreakerThreshold(2),
-		WithWebhookCircuitBreakerWindow(time.Minute),
-	)
-
-	url := "https://example.com/webhook"
-	breaker.RecordFailure(t.Context(), url)
-	breaker.RecordFailure(t.Context(), url)
-
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.False(t,
-		canDeliver)
+func (c *breakerClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
 }
 
-// TestRedisWebhookCircuitBreaker_RecordFailureEvictsStale is the regression guard
-// for stale-count false positives: RecordFailure must evict failures older than
-// the window before counting, so failures spread across more than one window
-// never accumulate past the threshold and wrongly open the circuit.
-func TestRedisWebhookCircuitBreaker_RecordFailureEvictsStale(t *testing.T) {
-	t.Parallel()
+func (c *breakerClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
 
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
+func newTestBreaker(clock *breakerClock, opts ...RedisWebhookCircuitBreakerOption) *RedisWebhookCircuitBreaker {
+	cb := NewRedisWebhookCircuitBreaker(nil, true, opts...)
+	cb.now = clock.Now
+	return cb
+}
 
-	now := time.Now()
-	breaker := NewRedisWebhookCircuitBreaker(
-		client,
-		true,
-		WithWebhookCircuitBreakerThreshold(5),
-		WithWebhookCircuitBreakerWindow(time.Minute),
-	)
-	breaker.now = func() time.Time { return now }
-
-	url := "https://example.com/stale-count"
-	for range 4 { // 4 failures within the window, below the threshold of 5
-		breaker.RecordFailure(t.Context(), url)
-	}
-
-	// Advance past the window so the prior 4 failures are stale, then record one
-	// more. Without eviction in RecordFailure, ZCard would see 5 and open the
-	// circuit; with eviction it sees only the 1 recent failure.
-	now = now.Add(2 * time.Minute)
-	breaker.RecordFailure(t.Context(), url)
-
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
+func allowed(t *testing.T, cb *RedisWebhookCircuitBreaker, key string) bool {
+	t.Helper()
+	ok, err := cb.CanDeliver(context.Background(), key)
 	require.NoError(t, err)
-	require.True(t, canDeliver, "stale failures must not trip the breaker open")
+	return ok
 }
 
-func TestRedisWebhookCircuitBreaker_RecordSuccessResetsOpenCircuit(t *testing.T) {
-	t.Parallel()
-
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true, WithWebhookCircuitBreakerThreshold(1))
-	url := "https://example.com/webhook"
-
-	breaker.RecordFailure(t.Context(), url)
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.False(t,
-		canDeliver)
-
-	breaker.RecordSuccess(t.Context(), url)
-	canDeliver, err = breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.True(t, canDeliver)
-}
-
-func TestRedisWebhookCircuitBreaker_CanDeliver_NilClient(t *testing.T) {
-	t.Parallel()
-
-	breaker := NewRedisWebhookCircuitBreaker(nil, true)
-	canDeliver, err := breaker.CanDeliver(t.Context(), "https://example.com/webhook")
-	require.NoError(t,
-		err)
-	require.True(t, canDeliver)
-}
-
-func TestRedisWebhookCircuitBreaker_CanDeliver_EmptyURL(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(func(context.Context, redis.Cmder) error {
-		require.Fail(t, "redis should not be called for empty URL")
-		return nil
-	})
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true)
-	canDeliver, err := breaker.CanDeliver(t.Context(), "")
-	require.NoError(t,
-		err)
-	require.True(t, canDeliver)
-}
-
-func TestRedisWebhookCircuitBreaker_CanDeliver_OpenCircuit(t *testing.T) {
-	t.Parallel()
-
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true, WithWebhookCircuitBreakerThreshold(2))
-	url := "https://example.com/open-test"
-
-	// Push failures to open the circuit.
-	breaker.RecordFailure(t.Context(), url)
-	breaker.RecordFailure(t.Context(), url)
-
-	// Circuit should be open now -- CanDeliver returns false.
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.False(t,
-		canDeliver)
-
-	// Second call should also return false (the open key still exists).
-	canDeliver, err = breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.False(t,
-		canDeliver)
-}
-
-func TestRedisWebhookCircuitBreaker_CanDeliver_ClosedCircuit(t *testing.T) {
-	t.Parallel()
-
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true, WithWebhookCircuitBreakerThreshold(5))
-	url := "https://example.com/closed-test"
-
-	// Record fewer failures than threshold.
-	breaker.RecordFailure(t.Context(), url)
-	breaker.RecordFailure(t.Context(), url)
-
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.True(t, canDeliver)
-}
-
-func TestRedisWebhookCircuitBreaker_CanDeliver_FailureWindowExpiry(t *testing.T) {
-	t.Parallel()
-
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
-
-	now := time.Now()
-	breaker := NewRedisWebhookCircuitBreaker(
-		client,
-		true,
-		WithWebhookCircuitBreakerThreshold(3),
-		WithWebhookCircuitBreakerWindow(time.Minute),
-	)
-	// Override the time function to control failure window.
-	breaker.now = func() time.Time { return now }
-
-	url := "https://example.com/window-test"
-
-	// Record 2 failures at the current time (below threshold of 3).
-	breaker.RecordFailure(t.Context(), url)
-	breaker.RecordFailure(t.Context(), url)
-
-	// With 2 failures below threshold, delivery is allowed.
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.True(t, canDeliver)
-
-	// Move time past the failure window so old failures are pruned by CanDeliver.
-	breaker.now = func() time.Time { return now.Add(2 * time.Minute) }
-
-	// CanDeliver should prune the old failures and see 0 in-window failures.
-	canDeliver, err = breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.True(t, canDeliver)
-}
-
-func TestRedisWebhookCircuitBreaker_RecordSuccess_DisabledNoOp(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(func(context.Context, redis.Cmder) error {
-		require.Fail(t, "redis should not be called when breaker disabled")
-		return nil
-	})
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, false)
-	breaker.RecordSuccess(t.Context(), "https://example.com/webhook")
-}
-
-func TestRedisWebhookCircuitBreaker_RecordSuccess_NilClient(t *testing.T) {
-	t.Parallel()
-
-	breaker := NewRedisWebhookCircuitBreaker(nil, true)
-	// Should not panic.
-	breaker.RecordSuccess(t.Context(), "https://example.com/webhook")
-}
-
-func TestRedisWebhookCircuitBreaker_RecordSuccess_EmptyURL(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(func(context.Context, redis.Cmder) error {
-		require.Fail(t, "redis should not be called for empty URL")
-		return nil
-	})
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true)
-	breaker.RecordSuccess(t.Context(), "")
-}
-
-func TestRedisWebhookCircuitBreaker_RecordFailure_DisabledNoOp(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(func(context.Context, redis.Cmder) error {
-		require.Fail(t, "redis should not be called when breaker disabled")
-		return nil
-	})
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, false)
-	breaker.RecordFailure(t.Context(), "https://example.com/webhook")
-}
-
-func TestRedisWebhookCircuitBreaker_RecordFailure_NilClient(t *testing.T) {
-	t.Parallel()
-
-	breaker := NewRedisWebhookCircuitBreaker(nil, true)
-	// Should not panic.
-	breaker.RecordFailure(t.Context(), "https://example.com/webhook")
-}
-
-func TestRedisWebhookCircuitBreaker_RecordFailure_EmptyURL(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(func(context.Context, redis.Cmder) error {
-		require.Fail(t, "redis should not be called for empty URL")
-		return nil
-	})
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true)
-	breaker.RecordFailure(t.Context(), "")
-}
-
-func TestWithWebhookCircuitBreakerOpenDuration(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(nil)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true,
-		WithWebhookCircuitBreakerOpenDuration(5*time.Minute),
-	)
-	require.Equal(t,
-		5*time.Minute,
-		breaker.openDuration,
-	)
-}
-
-func TestWithWebhookCircuitBreakerOpenDuration_ZeroIgnored(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(nil)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true,
-		WithWebhookCircuitBreakerOpenDuration(0),
-	)
-	require.Equal(t,
-		defaultWebhookOpenDuration,
-		breaker.
-			openDuration,
-	)
-}
-
-func TestWithWebhookCircuitBreakerOpenDuration_NegativeIgnored(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(nil)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true,
-		WithWebhookCircuitBreakerOpenDuration(-time.Second),
-	)
-	require.Equal(t,
-		defaultWebhookOpenDuration,
-		breaker.
-			openDuration,
-	)
-}
-
-func TestWithWebhookCircuitBreakerThreshold_ZeroIgnored(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(nil)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true,
-		WithWebhookCircuitBreakerThreshold(0),
-	)
-	require.Equal(t,
-		defaultWebhookFailureThreshold,
-		breaker.
-			failureThreshold,
-	)
-}
-
-func TestWithWebhookCircuitBreakerWindow_ZeroIgnored(t *testing.T) {
-	t.Parallel()
-
-	client := newMockRedisClient(nil)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true,
-		WithWebhookCircuitBreakerWindow(0),
-	)
-	require.Equal(t,
-		defaultWebhookFailureWindow,
-		breaker.
-			failureWindow,
-	)
-}
-
-func TestRedisWebhookCircuitBreaker_RecordSuccessAfterMultipleFailures(t *testing.T) {
-	t.Parallel()
-
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
-
-	breaker := NewRedisWebhookCircuitBreaker(client, true, WithWebhookCircuitBreakerThreshold(3))
-	url := "https://example.com/recovery"
-
-	// Record failures to open the circuit.
-	breaker.RecordFailure(t.Context(), url)
-	breaker.RecordFailure(t.Context(), url)
-	breaker.RecordFailure(t.Context(), url)
-
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.False(t,
-		canDeliver)
-
-	// A success resets the circuit.
-	breaker.RecordSuccess(t.Context(), url)
-
-	canDeliver, err = breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.True(t, canDeliver)
-}
-
-func TestRedisWebhookCircuitBreaker_CanDeliver_ExactThresholdOpensCircuit(t *testing.T) {
-	t.Parallel()
-
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
-
-	threshold := 3
-	breaker := NewRedisWebhookCircuitBreaker(
-		client, true,
-		WithWebhookCircuitBreakerThreshold(threshold),
-		WithWebhookCircuitBreakerWindow(time.Minute),
-	)
-
-	url := "https://example.com/candeliver-threshold"
-	failureKey := breaker.failureKey(url)
-
-	now := time.Now()
-	breaker.now = func() time.Time { return now }
-
-	// Inject failures directly into the sorted set (bypass RecordFailure
-	// so RecordFailure doesn't set the open key itself).
-	state.mu.Lock()
-	for i := range threshold {
-		state.failures[failureKey] = append(state.failures[failureKey], now.Add(-time.Duration(i)*time.Second).UnixMilli())
+func failTimes(cb *RedisWebhookCircuitBreaker, key string, n int) {
+	for range n {
+		cb.RecordFailure(context.Background(), key)
 	}
-	state.mu.Unlock()
-
-	// CanDeliver must detect failures >= threshold and open the circuit.
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.False(t,
-		canDeliver)
-
-	// Verify the open key was set by CanDeliver (not by RecordFailure).
-	state.mu.Lock()
-	openKey := breaker.openKey(url)
-	isOpen := state.open[openKey]
-	state.mu.Unlock()
-	require.True(t, isOpen)
 }
 
-func TestRedisWebhookCircuitBreaker_CanDeliver_BelowThreshold_StaysClosed(t *testing.T) {
+const breakerTestKey = "project:p1|https://example.com/webhook"
+
+func TestEVT123_BreakerOpensAtThreshold(t *testing.T) {
 	t.Parallel()
 
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Run("EVT-123 four failures stay closed and the fifth opens for the open period", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		cb := newTestBreaker(clock)
 
-	threshold := 3
-	breaker := NewRedisWebhookCircuitBreaker(
-		client, true,
-		WithWebhookCircuitBreakerThreshold(threshold),
-		WithWebhookCircuitBreakerWindow(time.Minute),
-	)
+		failTimes(cb, breakerTestKey, 4)
+		assert.True(t, allowed(t, cb, breakerTestKey))
 
-	url := "https://example.com/below-threshold"
-	failureKey := breaker.failureKey(url)
-	now := time.Now()
-	breaker.now = func() time.Time { return now }
+		failTimes(cb, breakerTestKey, 1)
+		assert.False(t, allowed(t, cb, breakerTestKey))
+		assert.Equal(t, time.Minute, cb.OpenFor(breakerTestKey))
 
-	// Inject threshold-1 failures directly.
-	state.mu.Lock()
-	for i := range threshold - 1 {
-		state.failures[failureKey] = append(state.failures[failureKey], now.Add(-time.Duration(i)*time.Second).UnixMilli())
-	}
-	state.mu.Unlock()
+		clock.Advance(time.Minute - time.Millisecond)
+		assert.False(t, allowed(t, cb, breakerTestKey))
+	})
 
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.True(t, canDeliver)
+	t.Run("EVT-123 a failed probe opens the breaker for another period", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		cb := newTestBreaker(clock, WithWebhookCircuitBreakerThreshold(2))
+		failTimes(cb, breakerTestKey, 2)
+		clock.Advance(time.Minute)
+		require.True(t, allowed(t, cb, breakerTestKey), "the probe goes out")
 
-	// Verify open key was NOT set.
-	state.mu.Lock()
-	isOpen := state.open[breaker.openKey(url)]
-	state.mu.Unlock()
-	require.False(t,
-		isOpen)
+		failTimes(cb, breakerTestKey, 1)
+
+		assert.False(t, allowed(t, cb, breakerTestKey))
+		assert.Equal(t, time.Minute, cb.OpenFor(breakerTestKey))
+	})
+
+	t.Run("EVT-123 a failure that arrives while open does not extend the period", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		cb := newTestBreaker(clock, WithWebhookCircuitBreakerThreshold(1))
+		failTimes(cb, breakerTestKey, 1)
+		clock.Advance(40 * time.Second)
+
+		failTimes(cb, breakerTestKey, 1)
+
+		assert.Equal(t, 20*time.Second, cb.OpenFor(breakerTestKey))
+	})
 }
 
-func TestRedisWebhookCircuitBreaker_FailureWindowBoundary(t *testing.T) {
+func TestEVT124_BreakerFailureWindow(t *testing.T) {
 	t.Parallel()
 
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Run("EVT-124 failures older than the window no longer count", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		cb := newTestBreaker(clock)
+		failTimes(cb, breakerTestKey, 4)
+		clock.Advance(2 * time.Minute)
 
-	window := time.Minute
-	threshold := 2
-	breaker := NewRedisWebhookCircuitBreaker(
-		client, true,
-		WithWebhookCircuitBreakerThreshold(threshold),
-		WithWebhookCircuitBreakerWindow(window),
-	)
+		failTimes(cb, breakerTestKey, 1)
 
-	url := "https://example.com/window-boundary"
-	failureKey := breaker.failureKey(url)
+		assert.True(t, allowed(t, cb, breakerTestKey))
+	})
 
-	now := time.Now()
-	breaker.now = func() time.Time { return now }
+	t.Run("EVT-124 a failure exactly one window old is dropped", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		cb := newTestBreaker(clock, WithWebhookCircuitBreakerThreshold(2))
+		failTimes(cb, breakerTestKey, 1)
+		clock.Advance(time.Minute)
 
-	// Inject a failure at exactly now - window (should be pruned by ZRemRangeByScore
-	// because cutoff = now - window, and score <= cutoff is removed).
-	staleScore := now.Add(-window).UnixMilli()
-	// Inject a failure 1ms inside the window (should survive pruning).
-	freshScore := now.Add(-window + time.Millisecond).UnixMilli()
+		failTimes(cb, breakerTestKey, 1)
 
-	state.mu.Lock()
-	state.failures[failureKey] = []int64{staleScore, freshScore}
-	state.mu.Unlock()
-
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.True(t, canDeliver)
-
-	// Verify the stale failure was pruned and only the fresh one remains.
-	state.mu.Lock()
-	remaining := len(state.failures[failureKey])
-	state.mu.Unlock()
-	require.Equal(t, 1, remaining)
+		assert.True(t, allowed(t, cb, breakerTestKey))
+	})
 }
 
-func TestRedisWebhookCircuitBreaker_RecordFailure_IntermediateState(t *testing.T) {
+func TestEVT125_BreakerClosesOnSuccess(t *testing.T) {
 	t.Parallel()
 
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Run("EVT-125 a success resets the failure count", func(t *testing.T) {
+		t.Parallel()
+		cb := newTestBreaker(newBreakerClock())
+		failTimes(cb, breakerTestKey, 4)
+		cb.RecordSuccess(context.Background(), breakerTestKey)
 
-	threshold := 3
-	breaker := NewRedisWebhookCircuitBreaker(
-		client, true,
-		WithWebhookCircuitBreakerThreshold(threshold),
-		WithWebhookCircuitBreakerWindow(time.Minute),
-	)
+		failTimes(cb, breakerTestKey, 4)
 
-	url := "https://example.com/intermediate"
-	openKey := breaker.openKey(url)
+		assert.True(t, allowed(t, cb, breakerTestKey))
+	})
 
-	// Record threshold-1 failures.
-	for range threshold - 1 {
-		breaker.RecordFailure(t.Context(), url)
+	t.Run("EVT-125 a late success closes an open breaker", func(t *testing.T) {
+		t.Parallel()
+		cb := newTestBreaker(newBreakerClock(), WithWebhookCircuitBreakerThreshold(1))
+		failTimes(cb, breakerTestKey, 1)
+
+		cb.RecordSuccess(context.Background(), breakerTestKey)
+
+		assert.True(t, allowed(t, cb, breakerTestKey))
+		assert.Zero(t, cb.OpenFor(breakerTestKey))
+	})
+
+	t.Run("EVT-125 a successful probe closes the breaker for every delivery", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		cb := newTestBreaker(clock, WithWebhookCircuitBreakerThreshold(1))
+		failTimes(cb, breakerTestKey, 1)
+		clock.Advance(time.Minute)
+		require.True(t, allowed(t, cb, breakerTestKey))
+
+		cb.RecordSuccess(context.Background(), breakerTestKey)
+
+		assert.True(t, allowed(t, cb, breakerTestKey))
+		assert.True(t, allowed(t, cb, breakerTestKey))
+	})
+
+	t.Run("EVT-125 a probe answered with a client error closes the breaker", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		cb := newTestBreaker(clock, WithWebhookCircuitBreakerThreshold(1))
+		failTimes(cb, breakerTestKey, 1)
+		clock.Advance(time.Minute)
+		require.True(t, allowed(t, cb, breakerTestKey))
+
+		cb.Reachable(context.Background(), breakerTestKey)
+
+		assert.True(t, allowed(t, cb, breakerTestKey))
+		assert.True(t, allowed(t, cb, breakerTestKey))
+	})
+
+	t.Run("EVT-125 a client error on a closed breaker keeps the failure count", func(t *testing.T) {
+		t.Parallel()
+		cb := newTestBreaker(newBreakerClock())
+		failTimes(cb, breakerTestKey, 4)
+
+		cb.Reachable(context.Background(), breakerTestKey)
+		failTimes(cb, breakerTestKey, 1)
+
+		assert.False(t, allowed(t, cb, breakerTestKey))
+	})
+}
+
+func TestEVT126_BreakerHalfOpenSendsOneProbe(t *testing.T) {
+	t.Parallel()
+
+	halfOpen := func(t *testing.T) (*RedisWebhookCircuitBreaker, *breakerClock) {
+		t.Helper()
+		clock := newBreakerClock()
+		cb := newTestBreaker(clock, WithWebhookCircuitBreakerThreshold(1))
+		failTimes(cb, breakerTestKey, 1)
+		clock.Advance(time.Minute)
+		return cb, clock
 	}
 
-	// Open key should NOT be set yet.
-	state.mu.Lock()
-	isOpen := state.open[openKey]
-	state.mu.Unlock()
-	require.False(t,
-		isOpen)
+	t.Run("EVT-126 after the open period only one delivery goes out", func(t *testing.T) {
+		t.Parallel()
+		cb, _ := halfOpen(t)
 
-	// Record the threshold-th failure.
-	breaker.RecordFailure(t.Context(), url)
+		var passed atomic.Int32
+		var wg sync.WaitGroup
+		for range 50 {
+			wg.Go(func() {
+				if ok, err := cb.CanDeliver(context.Background(), breakerTestKey); err == nil && ok {
+					passed.Add(1)
+				}
+			})
+		}
+		wg.Wait()
 
-	// Open key should now be set.
-	state.mu.Lock()
-	isOpen = state.open[openKey]
-	state.mu.Unlock()
-	require.True(t, isOpen)
+		assert.EqualValues(t, 1, passed.Load())
+	})
+
+	t.Run("EVT-126 a probe with a neutral outcome frees the probe slot", func(t *testing.T) {
+		t.Parallel()
+		cb, _ := halfOpen(t)
+		require.True(t, allowed(t, cb, breakerTestKey))
+		require.False(t, allowed(t, cb, breakerTestKey))
+
+		cb.Release(context.Background(), breakerTestKey)
+
+		assert.True(t, allowed(t, cb, breakerTestKey), "the next delivery probes")
+		assert.False(t, allowed(t, cb, breakerTestKey))
+	})
+
+	t.Run("EVT-126 a probe that never reports is replaced after its deadline", func(t *testing.T) {
+		t.Parallel()
+		cb, clock := halfOpen(t)
+		require.True(t, allowed(t, cb, breakerTestKey))
+		clock.Advance(webhookCircuitProbeDeadline - time.Millisecond)
+		require.False(t, allowed(t, cb, breakerTestKey))
+
+		clock.Advance(time.Millisecond)
+
+		assert.True(t, allowed(t, cb, breakerTestKey))
+	})
 }
 
-func TestRedisWebhookCircuitBreaker_RecordFailureCountsSameTimestampFailures(t *testing.T) {
+func TestEVT127_BreakerIsPerKey(t *testing.T) {
 	t.Parallel()
 
-	mr := miniredis.RunT(t)
-	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = client.Close() })
+	cases := []struct {
+		name  string
+		other string
+	}{
+		{name: "EVT-127 another endpoint of the same tenant keeps delivering", other: "project:p1|https://example.com/b"},
+		{name: "EVT-128 another tenant with the same URL keeps delivering", other: "project:p2|https://example.com/webhook"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cb := newTestBreaker(newBreakerClock(), WithWebhookCircuitBreakerThreshold(1))
 
-	now := time.Now()
-	breaker := NewRedisWebhookCircuitBreaker(
-		client,
-		true,
-		WithWebhookCircuitBreakerThreshold(2),
-		WithWebhookCircuitBreakerWindow(time.Minute),
-	)
-	breaker.now = func() time.Time { return now }
+			failTimes(cb, breakerTestKey, 1)
 
-	url := "https://example.com/same-timestamp"
-	breaker.RecordFailure(t.Context(), url)
-	breaker.RecordFailure(t.Context(), url)
-
-	failures, err := client.ZCard(t.Context(), breaker.failureKey(url)).Result()
-	require.NoError(t,
-		err)
-	require.EqualValues(t, 2, failures)
-
-	canDeliver, err := breaker.CanDeliver(t.Context(), url)
-	require.NoError(t,
-		err)
-	require.False(t,
-		canDeliver)
+			assert.False(t, allowed(t, cb, breakerTestKey))
+			assert.True(t, allowed(t, cb, tc.other))
+		})
+	}
 }
 
-func TestRedisWebhookCircuitBreaker_DifferentURLsIndependent(t *testing.T) {
+// sharedBreakers returns two breakers, one per node, on one Redis.
+func sharedBreakers(t *testing.T, clock *breakerClock) (a, b *RedisWebhookCircuitBreaker, mr *miniredis.Miniredis, trips *countingRedisHook) {
+	t.Helper()
+	mr = miniredis.RunT(t)
+	trips = &countingRedisHook{}
+	node := func(hook redis.Hook) *RedisWebhookCircuitBreaker {
+		client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+		t.Cleanup(func() { _ = client.Close() })
+		if hook != nil {
+			client.AddHook(hook)
+		}
+		cb := NewRedisWebhookCircuitBreaker(client, true, WithWebhookCircuitBreakerThreshold(2))
+		cb.now = clock.Now
+		return cb
+	}
+	return node(nil), node(trips), mr, trips
+}
+
+func TestEVT129_BreakerOpenStateIsShared(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("EVT-129 a node learns that another node opened the breaker", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		a, b, mr, _ := sharedBreakers(t, clock)
+		failTimes(a, breakerTestKey, 2)
+		require.Equal(t, time.Minute, mr.TTL(openKey(breakerTestKey)))
+
+		b.Sync(ctx, []string{breakerTestKey, "project:p1|https://example.com/healthy"})
+
+		assert.False(t, allowed(t, b, breakerTestKey))
+		assert.True(t, allowed(t, b, "project:p1|https://example.com/healthy"))
+	})
+
+	t.Run("EVT-129 one round trip reads every key of a claim and fresh keys are not read again", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		_, b, _, trips := sharedBreakers(t, clock)
+		keys := make([]string, 0, 40)
+		for i := range 40 {
+			keys = append(keys, fmt.Sprintf("project:p1|https://example.com/%d", i%20))
+		}
+
+		b.Sync(ctx, keys)
+		b.Sync(ctx, keys)
+		assert.EqualValues(t, 1, trips.count.Load())
+
+		clock.Advance(webhookCircuitSyncInterval)
+		b.Sync(ctx, keys)
+		assert.EqualValues(t, 2, trips.count.Load())
+	})
+
+	t.Run("EVT-129 a delivery to a healthy endpoint makes no round trip", func(t *testing.T) {
+		t.Parallel()
+		_, b, _, trips := sharedBreakers(t, newBreakerClock())
+
+		require.True(t, allowed(t, b, breakerTestKey))
+		b.RecordSuccess(ctx, breakerTestKey)
+		failTimes(b, breakerTestKey, 1)
+
+		assert.Zero(t, trips.count.Load())
+	})
+
+	t.Run("EVT-129 a node that recovers removes the shared open state", func(t *testing.T) {
+		t.Parallel()
+		a, b, mr, _ := sharedBreakers(t, newBreakerClock())
+		failTimes(a, breakerTestKey, 2)
+
+		a.RecordSuccess(ctx, breakerTestKey)
+
+		assert.False(t, mr.Exists(openKey(breakerTestKey)))
+		b.Sync(ctx, []string{breakerTestKey})
+		assert.True(t, allowed(t, b, breakerTestKey))
+	})
+
+	t.Run("EVT-129 a learned open breaker half-opens when the shared state expires", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		a, b, mr, _ := sharedBreakers(t, clock)
+		failTimes(a, breakerTestKey, 2)
+		mr.FastForward(45 * time.Second)
+		clock.Advance(45 * time.Second)
+		b.Sync(ctx, []string{breakerTestKey})
+		require.Equal(t, 15*time.Second, b.OpenFor(breakerTestKey))
+
+		clock.Advance(15 * time.Second)
+
+		assert.True(t, allowed(t, b, breakerTestKey), "probe")
+		assert.False(t, allowed(t, b, breakerTestKey))
+	})
+}
+
+func TestEVT130_BreakerWorksWithoutItsStore(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("EVT-130 a node still opens its own breaker when Redis is down", func(t *testing.T) {
+		t.Parallel()
+		cb := NewRedisWebhookCircuitBreaker(trigDownRedis(t), true, WithWebhookCircuitBreakerThreshold(1))
+
+		cb.Sync(ctx, []string{breakerTestKey})
+		require.True(t, allowed(t, cb, breakerTestKey), "failing open: the store says nothing")
+
+		failTimes(cb, breakerTestKey, 1)
+		assert.False(t, allowed(t, cb, breakerTestKey))
+		cb.RecordSuccess(ctx, breakerTestKey)
+		assert.True(t, allowed(t, cb, breakerTestKey))
+	})
+
+	t.Run("EVT-130 after a failed read the store is left alone for a while", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		client := trigDownRedis(t)
+		trips := &countingRedisHook{}
+		client.AddHook(trips)
+		cb := NewRedisWebhookCircuitBreaker(client, true)
+		cb.now = clock.Now
+
+		cb.Sync(ctx, []string{"a"})
+		cb.Sync(ctx, []string{"b"})
+		assert.EqualValues(t, 1, trips.count.Load())
+
+		clock.Advance(webhookCircuitStoreBackoff)
+		cb.Sync(ctx, []string{"c"})
+		assert.EqualValues(t, 2, trips.count.Load())
+	})
+}
+
+func TestEVT130_BreakerDisabledOrWithoutKey(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	cases := []struct {
+		name    string
+		enabled bool
+		key     string
+	}{
+		{name: "EVT-130 a disabled breaker allows everything and never reads the store", enabled: false, key: breakerTestKey},
+		{name: "EVT-130 an empty URL is not tracked", enabled: true, key: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mr := miniredis.RunT(t)
+			client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+			t.Cleanup(func() { _ = client.Close() })
+			trips := &countingRedisHook{}
+			client.AddHook(trips)
+			cb := NewRedisWebhookCircuitBreaker(client, tc.enabled, WithWebhookCircuitBreakerThreshold(1))
+
+			cb.Sync(ctx, []string{tc.key})
+			failTimes(cb, tc.key, 3)
+			cb.Release(ctx, tc.key)
+			cb.Reachable(ctx, tc.key)
+			cb.RecordSuccess(ctx, tc.key)
+
+			assert.True(t, allowed(t, cb, tc.key))
+			assert.Zero(t, cb.OpenFor(tc.key))
+			assert.Zero(t, trips.count.Load())
+		})
+	}
+}
+
+func TestEVT127_BreakerForgetsIdleEndpoints(t *testing.T) {
+	t.Parallel()
+	clock := newBreakerClock()
+	cb := newTestBreaker(clock, WithWebhookCircuitBreakerThreshold(2))
+	for i := range 100 {
+		failTimes(cb, fmt.Sprintf("idle-%d", i), 1)
+	}
+	failTimes(cb, "open", 2)
+
+	clock.Advance(webhookCircuitIdleAfter)
+	failTimes(cb, "busy", 1)
+
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+	assert.Len(t, cb.endpoints, 1, "only the endpoint just used is kept")
+}
+
+func TestWithWebhookCircuitBreakerOptions(t *testing.T) {
 	t.Parallel()
 
-	state := newRedisCircuitState()
-	client := newMockRedisClient(state.process)
-	t.Cleanup(func() { _ = client.Close() })
+	t.Run("EVT-123 the defaults are five failures in a minute and one minute open", func(t *testing.T) {
+		t.Parallel()
+		cb := NewRedisWebhookCircuitBreaker(nil, true,
+			WithWebhookCircuitBreakerThreshold(0),
+			WithWebhookCircuitBreakerWindow(0),
+			WithWebhookCircuitBreakerOpenDuration(-time.Second),
+		)
 
-	breaker := NewRedisWebhookCircuitBreaker(client, true, WithWebhookCircuitBreakerThreshold(1))
+		assert.Equal(t, defaultWebhookFailureThreshold, cb.failureThreshold)
+		assert.Equal(t, defaultWebhookFailureWindow, cb.failureWindow)
+		assert.Equal(t, defaultWebhookOpenDuration, cb.openDuration)
+	})
 
-	urlA := "https://example.com/a"
-	urlB := "https://example.com/b"
+	t.Run("EVT-123 the open period is configurable", func(t *testing.T) {
+		t.Parallel()
+		cb := NewRedisWebhookCircuitBreaker(nil, true, WithWebhookCircuitBreakerOpenDuration(5*time.Minute))
 
-	// Trip circuit for URL A only.
-	breaker.RecordFailure(t.Context(), urlA)
+		assert.Equal(t, 5*time.Minute, cb.openDuration)
+	})
+}
 
-	canA, err := breaker.CanDeliver(t.Context(), urlA)
-	require.NoError(t,
-		err)
-	require.False(t,
-		canA)
+func TestRedisWebhookCircuitBreaker_EndpointCounts(t *testing.T) {
+	t.Parallel()
 
-	canB, err := breaker.CanDeliver(t.Context(), urlB)
-	require.NoError(t,
-		err)
-	require.True(t, canB)
+	t.Run("OBS-058 counts open and half-open endpoints, never closed ones", func(t *testing.T) {
+		t.Parallel()
+		clock := newBreakerClock()
+		cb := newTestBreaker(clock, WithWebhookCircuitBreakerThreshold(2), WithWebhookCircuitBreakerOpenDuration(time.Minute))
+		counts := func() []int64 {
+			open, halfOpen := cb.EndpointCounts()
+			return []int64{open, halfOpen}
+		}
+
+		failTimes(cb, "https://failing-once.example.com", 1)
+		assert.Equal(t, []int64{0, 0}, counts())
+
+		failTimes(cb, "https://a.example.com", 2)
+		failTimes(cb, "https://b.example.com", 2)
+		assert.Equal(t, []int64{2, 0}, counts())
+
+		clock.Advance(2 * time.Minute)
+		assert.Equal(t, []int64{0, 2}, counts())
+
+		cb.RecordSuccess(context.Background(), "https://a.example.com")
+		assert.Equal(t, []int64{0, 1}, counts())
+	})
 }

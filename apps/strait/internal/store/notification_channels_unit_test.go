@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 const notificationUnitEncryptionKey = "0123456789abcdef0123456789abcdef"
@@ -29,14 +29,14 @@ func notificationChannelScanFn(t *testing.T, q *Queries, now time.Time, id, proj
 			require.NoError(t, err)
 		}
 
-		*dest[0].(*string) = id
-		*dest[1].(*string) = projectID
-		*dest[2].(*string) = "slack"
-		*dest[3].(*string) = "Ops"
-		*dest[4].(*json.RawMessage) = json.RawMessage(config)
-		*dest[5].(*bool) = enabled
-		*dest[6].(*time.Time) = now
-		*dest[7].(*time.Time) = now.Add(time.Minute)
+		*mustBe[*string](dest[0]) = id
+		*mustBe[*string](dest[1]) = projectID
+		*mustBe[*string](dest[2]) = "slack"
+		*mustBe[*string](dest[3]) = "Ops"
+		*mustBe[*json.RawMessage](dest[4]) = json.RawMessage(config)
+		*mustBe[*bool](dest[5]) = enabled
+		*mustBe[*time.Time](dest[6]) = now
+		*mustBe[*time.Time](dest[7]) = now.Add(time.Minute)
 		return nil
 	}
 }
@@ -47,35 +47,36 @@ func notificationDeliveryScanFn(now time.Time, includeClaimFields bool) func(des
 		nextRetry := now.Add(time.Minute)
 		deliveredAt := now.Add(2 * time.Minute)
 
-		*dest[0].(*string) = "delivery-1"
-		*dest[1].(*string) = "channel-1"
-		*dest[2].(*string) = "project-1"
-		*dest[3].(*string) = domain.NotificationEventCostAnomaly
-		*dest[4].(*json.RawMessage) = json.RawMessage(`{"run_id":"run-1"}`)
-		*dest[5].(*string) = "processing"
-		*dest[6].(*int) = 2
-		*dest[7].(*int) = 5
-		*dest[8].(**string) = &lastError
-		*dest[9].(**time.Time) = &nextRetry
-		*dest[10].(**time.Time) = &deliveredAt
+		*mustBe[*string](dest[0]) = "delivery-1"
+		*mustBe[*string](dest[1]) = "channel-1"
+		*mustBe[*string](dest[2]) = "project-1"
+		*mustBe[*string](dest[3]) = domain.NotificationEventCostAnomaly
+		*mustBe[*json.RawMessage](dest[4]) = json.RawMessage(`{"run_id":"run-1"}`)
+		*mustBe[*string](dest[5]) = "processing"
+		*mustBe[*int](dest[6]) = 2
+		*mustBe[*int](dest[7]) = 5
+		*mustBe[**string](dest[8]) = &lastError
+		*mustBe[**time.Time](dest[9]) = &nextRetry
+		*mustBe[**time.Time](dest[10]) = &deliveredAt
 
 		if includeClaimFields {
 			leaseExpiry := now.Add(3 * time.Minute)
-			*dest[11].(*string) = "claim-token"
-			*dest[12].(**time.Time) = &leaseExpiry
-			*dest[13].(*time.Time) = now
-			*dest[14].(*time.Time) = now.Add(time.Second)
+			*mustBe[*string](dest[11]) = "claim-token"
+			*mustBe[**time.Time](dest[12]) = &leaseExpiry
+			*mustBe[*time.Time](dest[13]) = now
+			*mustBe[*time.Time](dest[14]) = now.Add(time.Second)
 			return nil
 		}
 
-		*dest[11].(*time.Time) = now
-		*dest[12].(*time.Time) = now.Add(time.Second)
+		*mustBe[*time.Time](dest[11]) = now
+		*mustBe[*time.Time](dest[12]) = now.Add(time.Second)
 		return nil
 	}
 }
 
 type notificationDeliveryTx struct {
 	*fakeTx
+
 	commitErr error
 	commits   int
 	rollbacks int
@@ -93,6 +94,7 @@ func (tx *notificationDeliveryTx) Rollback(context.Context) error {
 
 type notificationDeliveryBeginner struct {
 	mockDBTX
+
 	tx       *notificationDeliveryTx
 	beginErr error
 }
@@ -114,13 +116,13 @@ func TestNotificationChannelCreateAndProjectLimitUnit(t *testing.T) {
 		case strings.Contains(sql, "pg_try_advisory_xact_lock"):
 			require.Equal(t, "notification_channel_limit:project-1", args[0])
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 				return nil
 			}}
 		case strings.Contains(sql, "COUNT(*)") && strings.Contains(sql, "notification_channels"):
 			require.Equal(t, "project-1", args[0])
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*int) = 1
+				*mustBe[*int](dest[0]) = 1
 				return nil
 			}}
 		case strings.Contains(sql, "INSERT INTO notification_channels"):
@@ -129,10 +131,10 @@ func TestNotificationChannelCreateAndProjectLimitUnit(t *testing.T) {
 			require.Equal(t, "slack", args[2])
 			require.Equal(t, "Ops", args[3])
 			require.NotEqual(t, json.RawMessage(`{"url":"https://example.com/hook"}`), args[4])
-			require.True(t, args[5].(bool))
+			require.True(t, mustBe[bool](args[5]))
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*time.Time) = now
-				*dest[1].(*time.Time) = now.Add(time.Minute)
+				*mustBe[*time.Time](dest[0]) = now
+				*mustBe[*time.Time](dest[1]) = now.Add(time.Minute)
 				return nil
 			}}
 		default:
@@ -159,9 +161,9 @@ func TestNotificationChannelCreateAndProjectLimitUnit(t *testing.T) {
 		return &mockRow{scanFn: func(dest ...any) error {
 			switch {
 			case strings.Contains(sql, "pg_try_advisory_xact_lock"):
-				*dest[0].(*bool) = true
+				*mustBe[*bool](dest[0]) = true
 			case strings.Contains(sql, "COUNT(*)"):
-				*dest[0].(*int) = 3
+				*mustBe[*int](dest[0]) = 3
 			default:
 				require.Failf(t, "unexpected query", "%s", sql)
 			}
@@ -191,10 +193,10 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 		case strings.Contains(sql, "UPDATE notification_channels"):
 			require.Equal(t, []any{"channel-1", "Renamed", "email"}, args[:3])
 			require.NotEmpty(t, args[3])
-			require.False(t, args[4].(bool))
-			require.Equal(t, "project-1", args[5])
+			require.False(t, mustBe[bool](args[4]))
+			require.Equal(t, unitScopeProjectID, args[5])
 			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*time.Time) = now.Add(2 * time.Minute)
+				*mustBe[*time.Time](dest[0]) = now.Add(2 * time.Minute)
 				return nil
 			}}
 		default:
@@ -210,7 +212,7 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 				notificationChannelScanFn(t, q, now, "channel-1", "project-1", true),
 			}}, nil
 		case strings.Contains(sql, "WHERE project_id = $1") && strings.Contains(sql, "ORDER BY created_at DESC"):
-			require.Equal(t, []any{"project-1"}, args)
+			require.Equal(t, []any{unitScopeProjectID}, args)
 			return &mockRows{scanFns: []func(dest ...any) error{
 				notificationChannelScanFn(t, q, now, "channel-1", "project-1", true),
 				notificationChannelScanFn(t, q, now.Add(time.Minute), "channel-2", "project-1", false),
@@ -223,12 +225,12 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 			}}, nil
 		default:
 			require.Failf(t, "unexpected query", "%s", sql)
-			return nil, nil
+			return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 		}
 	}
 	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 		require.Contains(t, sql, "DELETE FROM notification_channels")
-		require.Equal(t, []any{"channel-1", "project-1"}, args)
+		require.Equal(t, []any{"channel-1", unitScopeProjectID}, args)
 		return pgconn.NewCommandTag("DELETE 1"), nil
 	}
 	q.db = db
@@ -237,7 +239,7 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"url":"https://example.com/hook"}`, string(got.Config))
 
-	all, err := q.ListNotificationChannels(context.Background(), "project-1")
+	all, err := q.ListNotificationChannelsScoped(context.Background(), scopedProject(unitScopeProjectID))
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	require.False(t, all[1].Enabled)
@@ -258,10 +260,10 @@ func TestNotificationChannelReadListUpdateDeleteUnit(t *testing.T) {
 	got.Name = "Renamed"
 	got.ChannelType = "email"
 	got.Enabled = false
-	require.NoError(t, q.UpdateNotificationChannel(context.Background(), got))
+	require.NoError(t, q.UpdateNotificationChannelScoped(context.Background(), scopedProject(unitScopeProjectID), got))
 	require.Equal(t, now.Add(2*time.Minute), got.UpdatedAt)
 
-	require.NoError(t, q.DeleteNotificationChannel(context.Background(), "channel-1", "project-1"))
+	require.NoError(t, q.DeleteNotificationChannelScoped(context.Background(), scopedProject(unitScopeProjectID), "channel-1"))
 }
 
 func TestNotificationChannelErrorPathsUnit(t *testing.T) {
@@ -290,7 +292,7 @@ func TestNotificationChannelErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 					return nil, queryErr
 				}}
-				_, err := New(db).ListNotificationChannels(context.Background(), "project-1")
+				_, err := New(db).ListNotificationChannelsScoped(context.Background(), scopedProject(unitScopeProjectID))
 				require.ErrorIs(t, err, queryErr)
 				require.Contains(t, err.Error(), "list notification channels")
 			},
@@ -328,7 +330,7 @@ func TestNotificationChannelErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 					return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 				}}
-				err := New(db).UpdateNotificationChannel(context.Background(), &domain.NotificationChannel{ID: "missing", ProjectID: "project-1"})
+				err := New(db).UpdateNotificationChannelScoped(context.Background(), scopedProject(unitScopeProjectID), &domain.NotificationChannel{ID: "missing"})
 				require.ErrorIs(t, err, ErrNotificationChannelNotFound)
 			},
 		},
@@ -339,7 +341,7 @@ func TestNotificationChannelErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					return pgconn.NewCommandTag("DELETE 0"), nil
 				}}
-				err := New(db).DeleteNotificationChannel(context.Background(), "missing", "project-1")
+				err := New(db).DeleteNotificationChannelScoped(context.Background(), scopedProject(unitScopeProjectID), "missing")
 				require.ErrorIs(t, err, ErrNotificationChannelNotFound)
 			},
 		},
@@ -351,7 +353,7 @@ func TestNotificationChannelErrorPathsUnit(t *testing.T) {
 				db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					return pgconn.CommandTag{}, execErr
 				}}
-				err := New(db).DeleteNotificationChannel(context.Background(), "channel-1", "project-1")
+				err := New(db).DeleteNotificationChannelScoped(context.Background(), scopedProject(unitScopeProjectID), "channel-1")
 				require.ErrorIs(t, err, execErr)
 				require.Contains(t, err.Error(), "delete notification channel")
 			},
@@ -388,14 +390,14 @@ func TestNotificationDeliveryCreateClaimAndListUnit(t *testing.T) {
 		require.Equal(t, "channel-1", args[1])
 		require.Equal(t, "project-1", args[2])
 		require.Equal(t, domain.NotificationEventCostAnomaly, args[3])
-		require.JSONEq(t, `{"run_id":"run-1"}`, string(args[4].(json.RawMessage)))
+		require.JSONEq(t, `{"run_id":"run-1"}`, string(mustBe[json.RawMessage](args[4])))
 		require.Equal(t, "pending", args[5])
 		require.Equal(t, 3, args[6])
 		require.Nil(t, args[7])
 		require.Equal(t, "dedupe-1", args[8])
 		return &mockRow{scanFn: func(dest ...any) error {
-			*dest[0].(*time.Time) = now
-			*dest[1].(*time.Time) = now.Add(time.Second)
+			*mustBe[*time.Time](dest[0]) = now
+			*mustBe[*time.Time](dest[1]) = now.Add(time.Second)
 			return nil
 		}}
 	}
@@ -420,14 +422,14 @@ func TestNotificationDeliveryCreateClaimAndListUnit(t *testing.T) {
 
 	tx := &notificationDeliveryTx{fakeTx: &fakeTx{}}
 	tx.queryFn = func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-		require.Contains(t, sql, "FOR UPDATE SKIP LOCKED")
+		require.Contains(t, sql, "FOR UPDATE OF n")
 		require.Equal(t, 10, args[0])
 		require.NotEmpty(t, args[1])
 		require.IsType(t, time.Time{}, args[2])
 		return &mockRows{scanFns: []func(dest ...any) error{notificationDeliveryScanFn(now, true)}}, nil
 	}
 	beginner := &notificationDeliveryBeginner{tx: tx}
-	claimed, err := New(beginner).ClaimPendingNotificationDeliveries(context.Background(), 10, time.Minute)
+	claimed, err := New(beginner).ClaimPendingNotificationDeliveries(context.Background(), NotificationRoom{Total: 10}, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
 	require.Equal(t, "claim-token", claimed[0].ClaimToken)
@@ -437,10 +439,10 @@ func TestNotificationDeliveryCreateClaimAndListUnit(t *testing.T) {
 
 	db.queryFn = func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 		require.Contains(t, sql, "created_at < $2")
-		require.Equal(t, []any{"project-1", now, 20}, args)
+		require.Equal(t, []any{unitScopeProjectID, now, 20}, args)
 		return &mockRows{scanFns: []func(dest ...any) error{notificationDeliveryScanFn(now, false)}}, nil
 	}
-	listed, err := q.ListNotificationDeliveries(context.Background(), "project-1", 20, &now)
+	listed, err := q.ListNotificationDeliveriesScoped(context.Background(), scopedProject(unitScopeProjectID), 20, &domain.PageCursor{CreatedAt: now})
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	require.Equal(t, "temporary failure", listed[0].LastError)
@@ -483,19 +485,19 @@ func TestNotificationDeliveryUpdateAndErrorPathsUnit(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "update claimed notification delivery")
 
-	_, err = New(&mockDBTX{}).ClaimPendingNotificationDeliveries(context.Background(), 1, time.Minute)
+	_, err = New(&mockDBTX{}).ClaimPendingNotificationDeliveries(context.Background(), NotificationRoom{Total: 1}, time.Minute)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "db does not support transactions")
 
 	beginErr := errors.New("begin failed")
-	_, err = New(&notificationDeliveryBeginner{beginErr: beginErr}).ClaimPendingNotificationDeliveries(context.Background(), 1, time.Minute)
+	_, err = New(&notificationDeliveryBeginner{beginErr: beginErr}).ClaimPendingNotificationDeliveries(context.Background(), NotificationRoom{Total: 1}, time.Minute)
 	require.ErrorIs(t, err, beginErr)
 
 	queryErr := errors.New("query failed")
 	tx := &notificationDeliveryTx{fakeTx: &fakeTx{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 		return nil, queryErr
 	}}}
-	_, err = New(&notificationDeliveryBeginner{tx: tx}).ClaimPendingNotificationDeliveries(context.Background(), 1, time.Minute)
+	_, err = New(&notificationDeliveryBeginner{tx: tx}).ClaimPendingNotificationDeliveries(context.Background(), NotificationRoom{Total: 1}, time.Minute)
 	require.ErrorIs(t, err, queryErr)
 }
 

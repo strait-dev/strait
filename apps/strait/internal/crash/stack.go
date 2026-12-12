@@ -7,34 +7,79 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	mathrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/sourcegraph/conc/pool"
+
+	"strait/internal/testutil"
+)
+
+// trueValue is how a flag is set in a header or a process environment.
+const trueValue = "true"
+
+// Random bytes behind each hex value, which has twice as many characters.
+const (
+	encryptionKeyBytes = 16
+	secretBytes        = 32
 )
 
 // BinaryEnv names an environment variable that points at a prebuilt strait
 // binary. When unset, the harness builds one with -tags crash.
 const BinaryEnv = "STRAIT_CRASH_BINARY"
 
+// LeaseEnv names an environment variable that picks the claim lease timings of
+// every process. Unset or "short" keeps the harness timings (stale threshold
+// 4 s, reaper interval 1 s), which keep recovery tests fast. "production" uses
+// the shipped stale threshold and reaper interval (productionLeaseEnv), so a
+// takeover is measured as a default deployment sees it. A test that sets its own
+// lease in Config.Env keeps it in both modes.
+const LeaseEnv = "STRAIT_CRASH_LEASE"
+
+// leaseProduction is the LeaseEnv value that selects the shipped timings.
+const leaseProduction = "production"
+
+// productionLeaseEnv restores the shipped lease timings (config defaults and
+// .env.example) over the harness's short ones.
+var productionLeaseEnv = map[string]string{
+	"HEARTBEAT_INTERVAL":      "5s",
+	"WORKER_DB_SYNC_INTERVAL": "15s",
+	"STALE_THRESHOLD":         "20s",
+	"REAPER_INTERVAL":         "30s",
+	"POLLER_INTERVAL":         "1s",
+}
+
 var (
 	binaryOnce sync.Once
 	binaryPath string
+	binaryDir  string
 	errBinary  error
 )
+
+// removeBuiltBinaries deletes the binaries the harness built into temporary
+// directories, for TestMain. A binary named by BinaryEnv is not the harness's
+// to delete.
+func removeBuiltBinaries() {
+	if binaryDir != "" {
+		_ = os.RemoveAll(binaryDir)
+	}
+	clockBuildDirs.removeAll()
+}
 
 // Binary returns the path of a strait binary built with -tags crash, so kill
 // points are armed. The build runs once per test binary.
@@ -45,13 +90,14 @@ func Binary(tb testing.TB) string {
 			binaryPath = p
 			return
 		}
-		dir, err := os.MkdirTemp("", "strait-crash-bin-")
+		dir, err := os.MkdirTemp("", "strait-crash-bin-") //nolint:usetesting // the binary outlives this test; TestMain removes it
 		if err != nil {
 			errBinary = fmt.Errorf("create binary dir: %w", err)
 			return
 		}
+		binaryDir = dir
 		binaryPath = filepath.Join(dir, "strait")
-		cmd := exec.Command("go", "build", "-tags", "crash", "-o", binaryPath, "strait/cmd/strait")
+		cmd := exec.CommandContext(context.Background(), "go", "build", "-tags", "crash", "-o", binaryPath, "strait/cmd/strait")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			errBinary = fmt.Errorf("build strait with -tags crash: %w\n%s", err, out)
@@ -86,19 +132,22 @@ func DefaultProcesses() []ProcessSpec {
 }
 
 // Stack is a running strait deployment: Postgres and Redis from
-// testcontainers, a fake Sequin, a fake customer endpoint, and the strait
+// testcontainers, a fake customer endpoint, and the strait
 // processes. Every stack has its own database and project.
 type Stack struct {
 	tb        testing.TB
 	env       *testutil.TestEnv
-	sequin    interface{ Close() }
 	procs     []*Process
 	byName    map[string]*Process
 	stopOnce  sync.Once
+	closeMu   sync.Mutex
+	closers   []func()
 	http      *http.Client
 	projectID string
 	dbName    string
 	dbURL     string
+	// appURL is dbURL as the application role, which the processes use.
+	appURL string
 	// internalSecret authenticates the harness against the API through the
 	// internal management secret flow. Every secret is random per stack.
 	internalSecret string
@@ -107,10 +156,49 @@ type Stack struct {
 	DB *pgxpool.Pool
 	// Endpoint is the fake customer endpoint jobs dispatch to.
 	Endpoint *Endpoint
+
+	// endpoints is Endpoint and every endpoint NewEndpoint made; the
+	// invariant check counts the effects and calls of all of them.
+	endpointMu sync.Mutex
+	endpoints  []*Endpoint
+
+	// excluded holds runs a test already reported as a known engine miss, so
+	// the checks that follow in the same stack do not report them again.
+	excludeMu sync.Mutex
+	excluded  map[string]bool
+}
+
+// Exclude drops runs, with their calls and effects, from every later invariant
+// check of this stack. A test
+// that found a run lost to a filed bug, and reported it once, uses it so the
+// checks of the subtests after it measure their own runs.
+func (s *Stack) Exclude(runIDs ...string) {
+	s.excludeMu.Lock()
+	defer s.excludeMu.Unlock()
+	if s.excluded == nil {
+		s.excluded = make(map[string]bool)
+	}
+	for _, id := range runIDs {
+		s.excluded[id] = true
+	}
+}
+
+// NewEndpoint starts another fake customer endpoint, for a job that needs its
+// own answers, latency, or hold. It closes with the stack, and the invariant
+// check counts its calls and effects with the default endpoint's.
+func (s *Stack) NewEndpoint(cfg EndpointConfig) *Endpoint {
+	e := newEndpoint(cfg)
+	s.endpointMu.Lock()
+	s.endpoints = append(s.endpoints, e)
+	s.endpointMu.Unlock()
+	s.addCloser(e.close)
+	return e
 }
 
 // Start brings a stack up and registers Stop with tb.Cleanup. It fails the
 // test when a dependency or a process does not come up.
+//
+//nolint:contextcheck,cyclop,gocognit,gocyclo,maintidx,nolintlint // test harness: the stack outlives any one context, and its bring-up reads top to bottom
 func Start(tb testing.TB, cfg Config) *Stack {
 	tb.Helper()
 	binary := Binary(tb)
@@ -120,18 +208,17 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	if err != nil {
 		tb.Fatalf("crash harness: setup postgres and redis: %v", err)
 	}
-	sequin := newFakeSequin()
 	s := &Stack{
 		tb:        tb,
 		env:       env,
-		sequin:    sequin,
 		byName:    make(map[string]*Process),
 		http:      &http.Client{Timeout: 10 * time.Second},
-		projectID: "proj-crash-" + uuid.NewString(),
-		Endpoint:  newEndpoint(cfg.Endpoint),
+		projectID: testutil.ID("proj-crash-" + uuid.NewString()),
 
 		internalSecret: randomSecret(),
 	}
+	s.Endpoint = newEndpoint(cfg.Endpoint)
+	s.endpoints = []*Endpoint{s.Endpoint}
 	tb.Cleanup(s.Stop)
 	if err := s.createDatabase(ctx); err != nil {
 		tb.Fatalf("crash harness: %v", err)
@@ -143,12 +230,20 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	}
 	readyWait := cfg.ReadyTimeout
 	if readyWait <= 0 {
-		readyWait = 60 * time.Second
+		readyWait = processReadyWait
 	}
-	base := s.baseEnv(sequin.URL)
-	for k, v := range cfg.Env {
-		base[k] = v
+	base := s.baseEnv()
+	if err := s.prepareDatabase(ctx, binary, base); err != nil {
+		tb.Fatalf("crash harness: %v", err)
 	}
+	switch lease := os.Getenv(LeaseEnv); lease {
+	case "", "short":
+	case leaseProduction:
+		maps.Copy(base, productionLeaseEnv)
+	default:
+		tb.Fatalf("crash harness: %s=%q is not \"short\" or %q", LeaseEnv, lease, leaseProduction)
+	}
+	maps.Copy(base, cfg.Env)
 	for _, spec := range specs {
 		if _, dup := s.byName[spec.Name]; dup || spec.Name == "" {
 			tb.Fatalf("crash harness: process name %q is empty or repeated", spec.Name)
@@ -157,20 +252,12 @@ func Start(tb testing.TB, cfg Config) *Stack {
 		if err != nil {
 			tb.Fatalf("crash harness: %v", err)
 		}
-		p := &Process{
-			binary:    binary,
-			spec:      spec,
-			port:      port,
-			baseEnv:   base,
-			readyWait: readyWait,
-			hits:      make(map[string]int),
-			extraEnv:  make(map[string]string),
-		}
+		p := newProcess(binary, spec, port, base, readyWait)
 		s.procs = append(s.procs, p)
 		s.byName[spec.Name] = p
 	}
-	// The first start migrates the empty database; start one process alone
-	// so the others do not wait on the migration lock.
+	// Start one process alone first, so a broken build or configuration fails
+	// once and not in every process.
 	if err := s.procs[0].Start(ctx); err != nil {
 		tb.Fatalf("crash harness: %v\n%s", err, strings.Join(s.procs[0].LogTail(), "\n"))
 	}
@@ -193,12 +280,86 @@ func Start(tb testing.TB, cfg Config) *Stack {
 	return s
 }
 
-func (s *Stack) baseEnv(sequinURL string) map[string]string {
+// ProjectID is the project every job of this stack belongs to.
+func (s *Stack) ProjectID() string { return s.projectID }
+
+// Process returns the process with this name, or nil.
+func (s *Stack) Process(name string) *Process { return s.byName[name] }
+
+// Processes returns every process in start order.
+func (s *Stack) Processes() []*Process {
+	out := make([]*Process, len(s.procs))
+	copy(out, s.procs)
+	return out
+}
+
+// Stop kills every process, runs the closers of the helpers built on the
+// stack, and releases the stack's dependencies. When the test failed it logs
+// each process's last lines. It is safe to call more than once.
+//
+//nolint:gocognit // crash harness: one scenario read top to bottom, proved only by the kill suite
+func (s *Stack) Stop() {
+	s.stopOnce.Do(func() {
+		for _, p := range s.procs {
+			_ = p.Kill()
+			p.life.Wait()
+		}
+		if s.DB != nil {
+			s.checkNoUnscopedAccess(context.Background())
+		}
+		s.closeMu.Lock()
+		closers := slices.Clone(s.closers)
+		s.closeMu.Unlock()
+		for _, fn := range slices.Backward(closers) {
+			fn()
+		}
+		if s.tb.Failed() {
+			for _, p := range s.procs {
+				s.tb.Logf("process %s (%d starts), last log lines:\n%s", p.Name(), p.Starts(), strings.Join(p.LogTail(), "\n"))
+			}
+		}
+		s.Endpoint.close()
+		if s.DB != nil {
+			s.DB.Close()
+		}
+		if s.dbName != "" {
+			if _, err := s.env.DB.Pool.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{s.dbName}.Sanitize()+" WITH (FORCE)"); err != nil {
+				s.tb.Logf("crash harness: drop database %s: %v", s.dbName, err)
+			}
+		}
+		s.env.Cleanup(context.Background())
+	})
+}
+
+func (s *Stack) isExcluded(runID string) bool {
+	s.excludeMu.Lock()
+	defer s.excludeMu.Unlock()
+	return s.excluded[runID]
+}
+
+func (s *Stack) dropExcluded(runs []RunState) []RunState {
+	s.excludeMu.Lock()
+	defer s.excludeMu.Unlock()
+	if len(s.excluded) == 0 {
+		return runs
+	}
+	return slices.DeleteFunc(slices.Clone(runs), func(r RunState) bool { return s.excluded[r.ID] })
+}
+
+// allEndpoints returns the default endpoint and every endpoint made since.
+func (s *Stack) allEndpoints() []*Endpoint {
+	s.endpointMu.Lock()
+	defer s.endpointMu.Unlock()
+	return slices.Clone(s.endpoints)
+}
+
+func (s *Stack) baseEnv() map[string]string {
 	redisURL := fmt.Sprintf("redis://%s/%d", s.env.Redis.Addr, s.env.Redis.DB)
 	// 16 random bytes in hex: the 32-character key the encryptors expect.
-	encryptionKey := randomHex(16)
+	encryptionKey := randomHex(encryptionKeyBytes)
 	return map[string]string{
-		"DATABASE_URL":    s.dbURL,
+		"DATABASE_URL":    s.appURL,
+		"MIGRATION_MODE":  "validate",
 		"REDIS_URL":       redisURL,
 		"INTERNAL_SECRET": s.internalSecret,
 		"JWT_SIGNING_KEY": randomSecret(),
@@ -209,11 +370,7 @@ func (s *Stack) baseEnv(sequinURL string) map[string]string {
 		"STRAIT_ENV":                  "development",
 		"LOG_FORMAT":                  "json",
 		"LOG_LEVEL":                   "info",
-		"SEQUIN_BASE_URL":             sequinURL,
-		"SEQUIN_CONSUMER_NAME":        "strait-crash",
-		"SEQUIN_API_TOKEN":            randomSecret(),
-		"SEQUIN_WEBHOOK_SECRET":       randomSecret(),
-		"ALLOW_PRIVATE_ENDPOINTS":     "true",
+		"ALLOW_PRIVATE_ENDPOINTS":     trueValue,
 		"GRPC_ENABLED":                "false",
 		"RATE_LIMIT_REQUESTS":         "0",
 		"TRIGGER_RATE_LIMIT_REQUESTS": "0",
@@ -235,44 +392,15 @@ func (s *Stack) baseEnv(sequinURL string) map[string]string {
 	}
 }
 
-// ProjectID is the project every job of this stack belongs to.
-func (s *Stack) ProjectID() string { return s.projectID }
-
-// Process returns the process with this name, or nil.
-func (s *Stack) Process(name string) *Process { return s.byName[name] }
-
-// Processes returns every process in start order.
-func (s *Stack) Processes() []*Process {
-	out := make([]*Process, len(s.procs))
-	copy(out, s.procs)
-	return out
-}
-
-// Stop kills every process and releases the stack's dependencies. When the
-// test failed it logs each process's last lines first. It is safe to call
-// more than once.
-func (s *Stack) Stop() {
-	s.stopOnce.Do(func() {
-		for _, p := range s.procs {
-			_ = p.Kill()
-		}
-		if s.tb.Failed() {
-			for _, p := range s.procs {
-				s.tb.Logf("process %s (%d starts), last log lines:\n%s", p.Name(), p.Starts(), strings.Join(p.LogTail(), "\n"))
-			}
-		}
-		s.Endpoint.close()
-		s.sequin.Close()
-		if s.DB != nil {
-			s.DB.Close()
-		}
-		if s.dbName != "" {
-			if _, err := s.env.DB.Pool.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{s.dbName}.Sanitize()+" WITH (FORCE)"); err != nil {
-				s.tb.Logf("crash harness: drop database %s: %v", s.dbName, err)
-			}
-		}
-		s.env.Cleanup(context.Background())
-	})
+// addCloser registers fn to run from Stop, after every process is killed and
+// before the logs are read. Closers run in reverse registration order, so a
+// helper built on another closes first. Every helper that holds a listener, a
+// goroutine, or a proxy in front of the processes registers one here instead
+// of on the test, whose cleanups would run while the processes still live.
+func (s *Stack) addCloser(fn func()) {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	s.closers = append(s.closers, fn)
 }
 
 // createDatabase makes an empty database on the shared Postgres container so
@@ -289,7 +417,8 @@ func (s *Stack) createDatabase(ctx context.Context) error {
 	}
 	u.Path = "/" + name
 	s.dbURL = u.String()
-	return nil
+	s.appURL, err = appURL(s.dbURL)
+	return err
 }
 
 // openCheckerPool opens the harness's own pool and holds its connections
@@ -323,24 +452,42 @@ func randomHex(n int) string {
 
 // randomSecret returns a 64-character secret, above every length minimum the
 // config validator sets.
-func randomSecret() string { return randomHex(32) }
+func randomSecret() string { return randomHex(secretBytes) }
 
+// The ports freePort hands out end below the range Linux gives outgoing connections and mapped
+// container ports (32768 to 60999). A port of that range can be taken between the pick and the
+// process that binds it.
+const (
+	firstFreePort = 20000
+	lastFreePort  = 32767
+	freePortTries = 100
+)
+
+// freePort picks an unused loopback port.
+//
+//nolint:contextcheck,nolintlint // binding a loopback port cannot block, so callers need no context
 func freePort() (int, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, fmt.Errorf("pick a free port: %w", err)
+	var listener net.ListenConfig
+	var lastErr error
+	for range freePortTries {
+		//nolint:gosec // a test port needs no secure randomness
+		port := firstFreePort + mathrand.IntN(lastFreePort-firstFreePort+1)
+		l, err := listener.Listen(context.Background(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if err := l.Close(); err != nil {
+			return 0, fmt.Errorf("release port %d: %w", port, err)
+		}
+		return port, nil
 	}
-	defer l.Close()
-	addr, ok := l.Addr().(*net.TCPAddr)
-	if !ok {
-		return 0, fmt.Errorf("pick a free port: unexpected address %v", l.Addr())
-	}
-	return addr.Port, nil
+	return 0, fmt.Errorf("pick a free port: %w", lastErr)
 }
 
 func migrationsPath(tb testing.TB) string {
 	tb.Helper()
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}").Output()
+	out, err := exec.CommandContext(context.Background(), "go", "list", "-m", "-f", "{{.Dir}}").Output()
 	if err != nil {
 		tb.Fatalf("crash harness: find module root: %v", err)
 	}

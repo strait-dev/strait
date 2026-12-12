@@ -15,6 +15,7 @@ import (
 
 	"strait/internal/pubsub"
 	"strait/internal/testutil"
+	"strait/internal/testutil/leakcheck"
 )
 
 var testRedis *testutil.TestRedis
@@ -29,7 +30,7 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	testRedis.Cleanup(ctx)
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code))
 }
 
 // newPublisher creates a RedisPublisher with a fresh client for test isolation.
@@ -77,7 +78,6 @@ func TestPublishSubscribe_MultipleMessages(t *testing.T) {
 		require.NoError(t, pub.Publish(ctx,
 			"test:multi",
 			[]byte(msg)))
-
 	}
 
 	for i, want := range messages {
@@ -124,7 +124,7 @@ func TestSubscribe_ChannelIsolation(t *testing.T) {
 	case got := <-subB.Ch:
 		assert.Failf(t, "subB received unexpected message", "%q", got)
 	case <-time.After(300 * time.Millisecond):
-		// Expected — no cross-channel leakage.
+		// Expected: no cross-channel leakage.
 	}
 }
 
@@ -137,7 +137,6 @@ func TestPublish_NoSubscribers(t *testing.T) {
 		[]byte("echo")))
 
 	// Publishing with zero subscribers must not return an error.
-
 }
 
 func TestSubscription_CloseStopsReceiving(t *testing.T) {
@@ -147,7 +146,7 @@ func TestSubscription_CloseStopsReceiving(t *testing.T) {
 	sub, err := pub.Subscribe(ctx, "test:close-stop")
 	require.NoError(t, err)
 
-	// Close the subscription — the internal goroutine should exit
+	// Close the subscription; the internal goroutine should exit
 	// and close the channel.
 	sub.Close()
 
@@ -162,13 +161,13 @@ func TestSubscription_CloseStopsReceiving(t *testing.T) {
 				require.FailNow(t, "channel did not close after subscription Close()")
 			}
 		}
-		// ok == false means channel is closed — correct.
+		// ok == false means the channel is closed, as it should be.
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "channel did not close after subscription Close()")
 	}
 }
 
-func TestSubscribe_SlowConsumer(t *testing.T) {
+func TestSubscribe_SlowConsumer_EVT206(t *testing.T) {
 	pub := newPublisher(t)
 	ctx := context.Background()
 
@@ -190,10 +189,9 @@ func TestSubscribe_SlowConsumer(t *testing.T) {
 
 			[]byte(msg),
 		))
-
 	}
 
-	// Drain the channel — we should receive fewer than total because
+	// Drain the channel; we should receive fewer than total because
 	// the non-blocking send drops messages when the buffer is full.
 	var received int
 drain:
@@ -208,8 +206,7 @@ drain:
 			break drain
 		}
 	}
-	assert.False(t, received >=
-		total)
+	assert.Less(t, received, total)
 	assert.NotEqual(t, 0, received)
 
 	t.Logf("received %d/%d messages (buffer=64)", received, total)
@@ -222,6 +219,5 @@ func TestRedisPublisher_Close(t *testing.T) {
 	assert.Error(t, client.Ping(context.
 		Background()).Err())
 
-	// Underlying client should be closed — operations should fail.
-
+	// Underlying client should be closed; operations should fail.
 }

@@ -16,8 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
 	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -25,6 +23,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
 type config struct {
@@ -45,7 +45,7 @@ func main() {
 	cfg, err := loadConfig()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		os.Exit(1) //nolint:gocritic // the process is exiting; nothing is left for cancel to release
 	}
 
 	if err := run(ctx, cfg); err != nil && !errors.Is(err, context.Canceled) {
@@ -65,13 +65,13 @@ func loadConfig() (config, error) {
 		WorkDelay:         envDuration("DOGFOOD_WORKER_DELAY", 100*time.Millisecond),
 	}
 	if cfg.APIKey == "" {
-		return cfg, fmt.Errorf("DOGFOOD_WORKER_API_KEY is required")
+		return cfg, errors.New("DOGFOOD_WORKER_API_KEY is required")
 	}
 	if cfg.Slots <= 0 {
-		return cfg, fmt.Errorf("DOGFOOD_WORKER_SLOTS must be greater than zero")
+		return cfg, errors.New("DOGFOOD_WORKER_SLOTS must be greater than zero")
 	}
 	if raw := strings.TrimSpace(os.Getenv("DOGFOOD_WORKER_JOB_SLUGS")); raw != "" {
-		for _, part := range strings.Split(raw, ",") {
+		for part := range strings.SplitSeq(raw, ",") {
 			if slug := strings.TrimSpace(part); slug != "" {
 				cfg.JobSlugs = append(cfg.JobSlugs, slug)
 			}
@@ -80,6 +80,7 @@ func loadConfig() (config, error) {
 	return cfg, nil
 }
 
+//nolint:cyclop,gocognit,gocyclo,maintidx // the one stream loop of a manual test worker
 func run(ctx context.Context, cfg config) error {
 	conn, err := grpc.NewClient(
 		cfg.GRPCAddr,
@@ -152,9 +153,9 @@ func run(ctx context.Context, cfg config) error {
 				return fmt.Errorf("send task result: %w", err)
 			}
 		case msg := <-inbound:
-			switch payload := msg.Payload.(type) {
+			switch payload := msg.GetPayload().(type) {
 			case *workerv1.ServerMessage_TaskAssignment:
-				assignment := payload.TaskAssignment
+				assignment := payload.TaskAssignment //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 				wg.Go(func() {
 					result := executeAssignment(streamCtx, cfg, assignment)
 					select {
@@ -163,9 +164,9 @@ func run(ctx context.Context, cfg config) error {
 					}
 				})
 			case *workerv1.ServerMessage_Ack:
-				slog.Info("dogfood worker ack", "id", payload.Ack.GetId())
+				slog.Info("dogfood worker ack", "id", payload.Ack.GetId()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 			case *workerv1.ServerMessage_CancelTask:
-				slog.Info("dogfood worker cancel", "run_id", payload.CancelTask.GetRunId(), "reason", payload.CancelTask.GetReason())
+				slog.Info("dogfood worker cancel", "run_id", payload.CancelTask.GetRunId(), "reason", payload.CancelTask.GetReason()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 			}
 		}
 	}

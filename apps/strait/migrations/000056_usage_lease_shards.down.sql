@@ -1,0 +1,8 @@
+ALTER TABLE usage_lease_shards RENAME CONSTRAINT usage_lease_shards_consumed_not_null TO usage_lease_stripes_consumed_not_null;
+ALTER TABLE usage_lease_shards RENAME CONSTRAINT usage_lease_shards_shard_not_null TO usage_lease_stripes_stripe_not_null;
+ALTER TABLE usage_lease_shards RENAME CONSTRAINT usage_lease_shards_lease_id_not_null TO usage_lease_stripes_lease_id_not_null;
+ALTER TABLE usage_lease_shards RENAME CONSTRAINT usage_lease_shards_lease_id_fkey TO usage_lease_stripes_lease_id_fkey;
+ALTER TABLE usage_lease_shards RENAME CONSTRAINT usage_lease_shards_consumed_check TO usage_lease_stripes_consumed_check;
+ALTER TABLE usage_lease_shards RENAME CONSTRAINT usage_lease_shards_pkey TO usage_lease_stripes_pkey;
+ALTER TABLE usage_lease_shards RENAME COLUMN shard TO stripe;
+ALTER TABLE usage_lease_shards RENAME TO usage_lease_stripes;

@@ -7,16 +7,15 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"strait/internal/billing"
-	"strait/internal/domain"
-
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // API Key tests.
 
-func TestRequirePermission_APIKey_AllowsWildcard(t *testing.T) {
+func TestRequirePermission_APIKey_AllowsWildcard_ACC098(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -24,7 +23,7 @@ func TestRequirePermission_APIKey_AllowsWildcard(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{"*"})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	r = r.WithContext(ctx)
@@ -43,7 +42,7 @@ func TestRequirePermission_APIKey_AllowsMatchingScope(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{domain.ScopeJobsRead})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	r = r.WithContext(ctx)
@@ -62,7 +61,7 @@ func TestRequirePermission_APIKey_BlocksMissingScope(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{domain.ScopeJobsRead})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	r = r.WithContext(ctx)
@@ -73,7 +72,7 @@ func TestRequirePermission_APIKey_BlocksMissingScope(t *testing.T) {
 		w.Code)
 }
 
-func TestRequirePermission_APIKey_EmptyScopesAllowAll(t *testing.T) {
+func TestRequirePermission_APIKey_EmptyScopesDenied(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -81,18 +80,18 @@ func TestRequirePermission_APIKey_EmptyScopesAllowAll(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	r = r.WithContext(ctx)
 
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
-	require.Equal(t, http.StatusOK,
+	require.Equal(t, http.StatusForbidden,
 		w.Code)
 }
 
-func TestRequirePermission_APIKey_NilScopesAllowAll(t *testing.T) {
+func TestRequirePermission_APIKey_NilScopesDenied(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -100,14 +99,14 @@ func TestRequirePermission_APIKey_NilScopesAllowAll(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	// nil scopes = internal secret auth shortcut
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	// A key with no scope list is not the management secret.
 	ctx := context.WithValue(r.Context(), ctxActorTypeKey, "api_key")
 	r = r.WithContext(ctx)
 
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
-	require.Equal(t, http.StatusOK,
+	require.Equal(t, http.StatusForbidden,
 		w.Code)
 }
 
@@ -119,7 +118,7 @@ func TestRequirePermission_APIKey_MultipleScopesWithMatch(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{domain.ScopeJobsRead, domain.ScopeRunsRead})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	r = r.WithContext(ctx)
@@ -140,7 +139,7 @@ func TestRequirePermission_InternalSecret_AllowsAll(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxInternalCallerKey, true))
 
 	w := httptest.NewRecorder()
@@ -157,9 +156,9 @@ func TestRequirePermission_InternalSecret_WithActorHeaders(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	// Internal secret with actor headers (for audit) — should still pass
+	// Internal secret with actor headers (for audit); should still pass
 	// because scopes are nil (shortcut fires before actor type check).
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "user-1")
 	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
@@ -173,7 +172,7 @@ func TestRequirePermission_InternalSecret_WithActorHeaders(t *testing.T) {
 
 // Unknown actor type.
 
-func TestRequirePermission_UnknownActorType_Rejected(t *testing.T) {
+func TestRequirePermission_UnknownActorType_Rejected_ACC107(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -181,7 +180,7 @@ func TestRequirePermission_UnknownActorType_Rejected(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	// Must set scopes so the nil-scopes shortcut doesn't fire.
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{"*"})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "bogus")
@@ -215,14 +214,14 @@ func TestRequirePermission_User_WithMatchingPermission(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj-1", "user-1")
+	r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj-1", "user-1")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
 		w.Code)
 }
 
-func TestRequirePermission_User_OIDCScopesDoNotBypassProjectRBAC(t *testing.T) {
+func TestRequirePermission_User_OIDCScopesDoNotBypassProjectRBAC_ACC081(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -234,7 +233,7 @@ func TestRequirePermission_User_OIDCScopesDoNotBypassProjectRBAC(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{domain.ScopeJobsWrite})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
@@ -259,7 +258,7 @@ func TestRequirePermission_User_OIDCScopesAndProjectRBACBothRequired(t *testing.
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{domain.ScopeJobsWrite})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
@@ -284,7 +283,7 @@ func TestRequirePermission_User_MissingPermission(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj-1", "user-1")
+	r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj-1", "user-1")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.StatusForbidden,
@@ -313,7 +312,7 @@ func TestRequirePermission_User_MissingResourcePolicyDoesNotGrantAccess(t *testi
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := userCtx(httptest.NewRequest(http.MethodPatch, "/v1/jobs/job-1", nil), "proj-1", "user-1")
+	req := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/jobs/job-1", nil), "proj-1", "user-1")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("jobID", "job-1")
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
@@ -327,7 +326,7 @@ func TestRequirePermission_User_MissingResourcePolicyDoesNotGrantAccess(t *testi
 		1)
 }
 
-func TestRequirePermission_User_ExplicitResourcePolicyGrantsAccess(t *testing.T) {
+func TestRequirePermission_User_ExplicitResourcePolicyGrantsAccess_ACC116(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -342,7 +341,7 @@ func TestRequirePermission_User_ExplicitResourcePolicyGrantsAccess(t *testing.T)
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := userCtx(httptest.NewRequest(http.MethodPatch, "/v1/jobs/job-1", nil), "proj-1", "user-1")
+	req := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/jobs/job-1", nil), "proj-1", "user-1")
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("jobID", "job-1")
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
@@ -350,36 +349,6 @@ func TestRequirePermission_User_ExplicitResourcePolicyGrantsAccess(t *testing.T)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
-		w.Code)
-}
-
-func TestRequirePermission_User_ResourcePolicyIgnoredBelowAdvancedRBAC(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{}
-	ms.GetUserPermissionsFunc = func(_ context.Context, _, _ string) ([]string, error) {
-		return []string{domain.ScopeJobsRead}, nil
-	}
-	ms.GetResourcePoliciesFunc = func(context.Context, string, string, string, string) ([]string, error) {
-		require.Fail(t,
-
-			"resource policy lookup must not run below Advanced RBAC")
-		return []string{domain.ScopeJobsWrite}, nil
-	}
-	enforcer := &tunableLimitsEnforcer{limits: billing.GetPlanLimits(domain.PlanPro)}
-	srv := newServerWithEnforcer(t, ms, nil, enforcer)
-	handler := srv.requirePermission(domain.ScopeJobsWrite)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-
-	req := userCtx(httptest.NewRequest(http.MethodPatch, "/v1/jobs/job-1", nil), "proj-1", "user-1")
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("jobID", "job-1")
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, req)
-	require.Equal(t, http.StatusForbidden,
 		w.Code)
 }
 
@@ -395,14 +364,14 @@ func TestRequirePermission_User_NoRole(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj-1", "user-1")
+	r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj-1", "user-1")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.StatusForbidden,
 		w.Code)
 }
 
-func TestRequirePermission_User_DBError(t *testing.T) {
+func TestRequirePermission_User_DBError_ACC104(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -414,7 +383,7 @@ func TestRequirePermission_User_DBError(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj-1", "user-1")
+	r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj-1", "user-1")
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	require.Equal(t, http.StatusInternalServerError,
@@ -430,7 +399,7 @@ func TestRequirePermission_User_MissingProjectContext(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{}) // non-nil, empty = DB path
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "user-1")
@@ -443,7 +412,7 @@ func TestRequirePermission_User_MissingProjectContext(t *testing.T) {
 		w.Code)
 }
 
-func TestRequirePermission_User_CacheHit(t *testing.T) {
+func TestRequirePermission_User_CacheHit_ACC106(t *testing.T) {
 	t.Parallel()
 
 	var callCount atomic.Int32
@@ -458,20 +427,20 @@ func TestRequirePermission_User_CacheHit(t *testing.T) {
 	}))
 
 	makeReq := func() *httptest.ResponseRecorder {
-		r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj-1", "user-1")
+		r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj-1", "user-1")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w
 	}
 
-	// First call — cache miss, hits DB
+	// First call: cache miss, hits DB
 	w1 := makeReq()
 	require.Equal(t, http.StatusOK,
 		w1.Code)
 	require.EqualValues(t, 1, callCount.
 		Load())
 
-	// Second call — cache hit, no DB call
+	// Second call: cache hit, no DB call
 	w2 := makeReq()
 	require.Equal(t, http.StatusOK,
 		w2.Code)
@@ -487,7 +456,7 @@ func TestRequirePermission_User_MissingActorID(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{"*"})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
@@ -500,7 +469,7 @@ func TestRequirePermission_User_MissingActorID(t *testing.T) {
 		w.Code)
 }
 
-func TestRequirePermission_User_WildcardPermission(t *testing.T) {
+func TestRequirePermission_User_WildcardPermission_ACC105(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{}
@@ -515,7 +484,7 @@ func TestRequirePermission_User_WildcardPermission(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 		}))
 
-		r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj-1", "user-1")
+		r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj-1", "user-1")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		require.Equal(t, http.StatusOK,
@@ -538,7 +507,7 @@ func TestRequirePermission_User_CacheInvalidationReloads(t *testing.T) {
 	}))
 
 	makeReq := func() {
-		r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj-1", "user-1")
+		r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj-1", "user-1")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		require.Equal(t, http.StatusOK,
@@ -576,7 +545,7 @@ func TestRequirePermission_ChainedMiddleware(t *testing.T) {
 		srv.requirePermission(domain.ScopeJobsWrite)(inner),
 	)
 
-	r := userCtx(httptest.NewRequest(http.MethodGet, "/", nil), "proj-1", "user-1")
+	r := userCtx(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), "proj-1", "user-1")
 	w := httptest.NewRecorder()
 	chained.ServeHTTP(w, r)
 	require.Equal(t, http.StatusForbidden,
@@ -587,7 +556,7 @@ func TestRequirePermission_User_TokenScopesEnforced(t *testing.T) {
 	t.Parallel()
 
 	// When a user has explicit token scopes (from OAuth consent), those
-	// scopes are enforced directly — the DB permission lookup is skipped.
+	// scopes are enforced directly; the DB permission lookup is skipped.
 	// This is the principle of least privilege: the token restricts what
 	// the user can do, even if their database role would allow more.
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
@@ -596,7 +565,7 @@ func TestRequirePermission_User_TokenScopesEnforced(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{domain.ScopeJobsRead}) // only read
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
@@ -624,7 +593,7 @@ func TestRequirePermission_User_EmptyTokenScopesDenyEvenWithProjectRBAC(t *testi
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(req.Context(), ctxScopesKey, []string{})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
@@ -656,7 +625,7 @@ func TestRequirePermission_User_TokenScopesAllow(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(r.Context(), ctxScopesKey, []string{domain.ScopeJobsRead, domain.ScopeRunsRead})
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
 	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")

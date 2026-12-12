@@ -2,11 +2,12 @@ package api
 
 import (
 	"context"
-	"sort"
-
-	"strait/internal/domain"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/access"
+	"strait/internal/domain"
+	"strait/internal/workflow"
 )
 
 type upsertWorkflowPolicyRequest struct {
@@ -29,14 +30,11 @@ func (s *Server) handleUpsertWorkflowPolicy(ctx context.Context, input *UpsertWo
 	if err := requireProjectMatch(ctx, input.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("not found")
 	}
-	if actorTypeFromContext(ctx) == "api_key" && !isInternalCaller(ctx) {
+	if actorType := actorTypeFromContext(ctx); (actorType == fieldAPIKey || actorType == string(access.KindMachine)) && !isInternalCaller(ctx) {
 		return nil, huma.Error403Forbidden("workflow policy changes require an operator or user context")
 	}
 	if !isInternalCaller(ctx) && !s.hasProjectPermission(ctx, domain.ScopeRBACManage) {
 		return nil, huma.Error403Forbidden("workflow policy changes require rbac:manage")
-	}
-	if err := s.checkRBACLevel(ctx, input.ProjectID, "advanced", "Workflow policies"); err != nil {
-		return nil, err
 	}
 	policy := &domain.WorkflowPolicy{
 		ProjectID:                input.ProjectID,
@@ -45,11 +43,11 @@ func (s *Server) handleUpsertWorkflowPolicy(ctx context.Context, input *UpsertWo
 		ForbiddenStepTypes:       input.Body.ForbiddenStepTypes,
 		RequireApprovalForDeploy: input.Body.RequireApprovalForDeploy,
 	}
-	if err := s.store.UpsertWorkflowPolicy(ctx, policy); err != nil {
-		return nil, huma.Error500InternalServerError("failed to save workflow policy")
+	if err := s.workflowStore().UpsertWorkflowPolicy(ctx, policy); err != nil {
+		return nil, internalError("failed to save workflow policy", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWorkflowPolicyUpserted, "workflow_policy", input.ProjectID, map[string]any{
-		"project_id":                  input.ProjectID,
+		fieldProjectID:                input.ProjectID,
 		"max_fan_out":                 input.Body.MaxFanOut,
 		"max_depth":                   input.Body.MaxDepth,
 		"forbidden_step_types":        input.Body.ForbiddenStepTypes,
@@ -70,12 +68,13 @@ func (s *Server) handleGetWorkflowPolicy(ctx context.Context, input *GetWorkflow
 	if err := requireProjectMatch(ctx, input.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("not found")
 	}
-	if err := s.checkRBACLevel(ctx, input.ProjectID, "advanced", "Workflow policies"); err != nil {
+	scope, err := requestProjectScope(input.ProjectID)
+	if err != nil {
 		return nil, err
 	}
-	policy, err := s.store.GetWorkflowPolicyByProject(ctx, input.ProjectID)
+	policy, err := s.workflowStore().GetWorkflowPolicyByProjectScoped(ctx, scope)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get workflow policy")
+		return nil, internalError("failed to get workflow policy", err)
 	}
 	if policy == nil {
 		return nil, huma.Error404NotFound("workflow policy not found")
@@ -92,64 +91,22 @@ type SimulateWorkflowOutput struct {
 }
 
 func (s *Server) handleSimulateWorkflow(ctx context.Context, input *SimulateWorkflowInput) (*SimulateWorkflowOutput, error) {
-	wf, err := s.store.GetWorkflow(ctx, input.WorkflowID)
+	wf, err := s.ownedWorkflow(ctx, input.WorkflowID)
 	if err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
+		return nil, err
 	}
 
-	if err := requireProjectMatch(ctx, wf.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("workflow not found")
-	}
-
-	steps, err := s.store.ListStepsByWorkflowVersion(ctx, input.WorkflowID, wf.Version)
+	scope, err := requestProjectScope(wf.ProjectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to load workflow steps")
+		return nil, err
 	}
-	// Topological sort via Kahn's algorithm for deterministic predicted order.
-	indegree := make(map[string]int, len(steps))
-	adj := make(map[string][]string, len(steps))
-	for _, st := range steps {
-		indegree[st.StepRef] = 0
-		adj[st.StepRef] = []string{}
+	steps, err := s.workflowStore().ListStepsByWorkflowVersionScoped(ctx, scope, input.WorkflowID, wf.Version)
+	if err != nil {
+		return nil, internalError("failed to load workflow steps", err)
 	}
-	for _, st := range steps {
-		for _, dep := range st.DependsOn {
-			adj[dep] = append(adj[dep], st.StepRef)
-			indegree[st.StepRef]++
-		}
-	}
-
-	queue := make([]string, 0, len(steps))
-	for ref, deg := range indegree {
-		if deg == 0 {
-			queue = append(queue, ref)
-		}
-	}
-	sort.Strings(queue)
-
-	order := make([]string, 0, len(steps))
-	for len(queue) > 0 {
-		ref := queue[0]
-		queue = queue[1:]
-		order = append(order, ref)
-		for _, dep := range adj[ref] {
-			indegree[dep]--
-			if indegree[dep] == 0 {
-				queue = append(queue, dep)
-			}
-		}
-		sort.Strings(queue)
-	}
-
-	// Fallback: if cycle detected (should not happen post-validation), use insertion order.
-	if len(order) != len(steps) {
-		order = order[:0]
-		for _, st := range steps {
-			order = append(order, st.StepRef)
-		}
-	}
+	order := workflow.PlanOrder(steps)
 
 	return &SimulateWorkflowOutput{
-		Body: map[string]any{"workflow_id": input.WorkflowID, "version": wf.Version, "predicted_order": order, "step_count": len(order)},
+		Body: map[string]any{fieldWorkflowID: input.WorkflowID, fieldVersion: wf.Version, "predicted_order": order, fieldStepCount: len(order)},
 	}, nil
 }

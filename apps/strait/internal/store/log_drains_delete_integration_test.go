@@ -7,10 +7,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 // Integration tests for DeleteLogDrain, which had zero direct coverage
@@ -21,7 +22,7 @@ import (
 func createDrainForDelete(t *testing.T, ctx context.Context, q *store.Queries, projectID, name string) *domain.LogDrain {
 	t.Helper()
 	drain := &domain.LogDrain{
-		ID:          "drain-" + newID(),
+		ID:          testutil.ID("drain-" + newID()),
 		ProjectID:   projectID,
 		Name:        name,
 		DrainType:   "http",
@@ -39,13 +40,13 @@ func TestDeleteLogDrain_RemovesRow(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-drain-del-" + newID()
+	projectID := testutil.ID("proj-drain-del-" + newID())
 	drain := createDrainForDelete(t, ctx, q, projectID, "deleteme")
 	require.NoError(t, q.DeleteLogDrain(ctx, drain.
 		ID, projectID,
 	))
 
-	if _, err := q.GetLogDrain(ctx, drain.ID, projectID); !errors.Is(err, store.ErrLogDrainNotFound) {
+	if _, err := q.GetLogDrainScoped(ctx, scopedProject(projectID), drain.ID); !errors.Is(err, store.ErrLogDrainNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetLogDrain after delete: err = %v, want ErrLogDrainNotFound", err)
@@ -57,11 +58,9 @@ func TestDeleteLogDrain_NotFound_ReturnsErr(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.DeleteLogDrain(ctx, "drain-does-not-exist", "proj-"+newID())
-	require.True(t, errors.Is(err, store.
-		ErrLogDrainNotFound,
-	))
-
+	err := q.DeleteLogDrain(ctx, testutil.ID("drain-does-not-exist"), testutil.ID("proj-"+newID()))
+	require.ErrorIs(t, err, store.
+		ErrLogDrainNotFound)
 }
 
 func TestDeleteLogDrain_WrongProject_NoOp(t *testing.T) {
@@ -69,8 +68,8 @@ func TestDeleteLogDrain_WrongProject_NoOp(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectA := "proj-drain-a-" + newID()
-	projectB := "proj-drain-b-" + newID()
+	projectA := testutil.ID("proj-drain-a-" + newID())
+	projectB := testutil.ID("proj-drain-b-" + newID())
 
 	drain := createDrainForDelete(t, ctx, q, projectA, "a-drain")
 
@@ -83,11 +82,10 @@ func TestDeleteLogDrain_WrongProject_NoOp(t *testing.T) {
 	}
 
 	// A's drain must still be there.
-	got, err := q.GetLogDrain(ctx, drain.ID, projectA)
+	got, err := q.GetLogDrainScoped(ctx, scopedProject(projectA), drain.ID)
 	require.NoError(t, err)
 	require.Equal(t, drain.
 		ID,
 		got.ID,
 	)
-
 }

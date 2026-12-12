@@ -32,12 +32,16 @@ type hmacSignatureHex [64]byte
 // X-Strait-Signature-256 follows the widely used GitHub "sha256=<hex>"
 // convention, which signs the raw body alone: HMAC-SHA256(secret, body).
 //
-// Callers choose the timestamp and a per-delivery ID. Passing an empty secret is
-// a programming error: SignWebhookRequest returns immediately without setting
-// headers so the caller can decide whether to fail or to deliver unsigned.
-func SignWebhookRequest(req *http.Request, secret []byte, body []byte, deliveryID, timestamp string) {
-	if req == nil || len(secret) == 0 {
-		return
+// Callers choose the timestamp and a per-delivery ID. An empty secret returns
+// ErrMissingSecret and a nil request returns ErrNilRequest, in both cases
+// before any header is set. A caller that wants to deliver unsigned must say so
+// by not calling SignWebhookRequest.
+func SignWebhookRequest(req *http.Request, secret, body []byte, deliveryID, timestamp string) error {
+	if req == nil {
+		return ErrNilRequest
+	}
+	if len(secret) == 0 {
+		return ErrMissingSecret
 	}
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte(timestamp))
@@ -59,9 +63,10 @@ func SignWebhookRequest(req *http.Request, secret []byte, body []byte, deliveryI
 	setCanonicalHeader(req.Header, headerStraitDeliveryID, deliveryID)
 	setCanonicalHeader(req.Header, headerStraitSignature, webhookV1SignatureHeader(sigHex))
 	setCanonicalHeader(req.Header, headerStraitSignature256, webhookSHA256SignatureHeader(bodySigHex))
+	return nil
 }
 
-func setCanonicalHeader(header http.Header, key string, value string) {
+func setCanonicalHeader(header http.Header, key, value string) {
 	values := header[key]
 	if len(values) == 0 {
 		header[key] = []string{value}

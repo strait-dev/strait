@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestCreateJob_EndpointRequireTLS locks in the ENDPOINT_REQUIRE_TLS gate: job
@@ -97,7 +98,8 @@ func TestSetJobEndpoint_EndpointRequireTLSAndScoping(t *testing.T) {
 			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 				return &domain.Job{ID: id, ProjectID: "proj-1"}, nil
 			},
-			UpdateJobEndpointFunc: func(_ context.Context, _, projectID, _, _, _ string) error {
+			UpdateJobEndpointFunc: func(_ context.Context, scope store.TenantScope, _, _, _, _ string) error {
+				projectID := scope.ProjectID()
 				updated.Store(true)
 				if gotProject != nil {
 					*gotProject = projectID

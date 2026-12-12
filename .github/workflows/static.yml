@@ -1,0 +1,176 @@
+name: Static checks
+
+# Called by ci.yml: every check that needs no test containers, in one job. The
+# plan says which of them run (apps/strait/cmd/ciplan), and they run at once, so
+# that one failure does not hide another.
+
+on:
+  workflow_call:
+    inputs:
+      checks:
+        description: JSON object of the checks that run
+        type: string
+        required: true
+    secrets:
+      TURBO_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read # commitlint
+      actions: read # zizmor's online audits
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # gitleaks and commitlint read the commits of the pull request.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - if: ${{ fromJSON(inputs.checks).go || fromJSON(inputs.checks).docs || fromJSON(inputs.checks).workflows || fromJSON(inputs.checks).repository }}
+        uses: $/.github/actions/setup-go
+
+      - if: ${{ fromJSON(inputs.checks).typescript || fromJSON(inputs.checks).docs }}
+        uses: $/.github/actions/setup-js
+        with:
+          node: "true"
+
+      - name: Install golangci-lint
+        if: ${{ fromJSON(inputs.checks).go }}
+        uses: golangci/golangci-lint-action@1e7e51e771db61008b38414a730f564565cf7c20 # v9.2.0
+        with:
+          version: v2.16.0
+          install-only: true
+
+      - name: Cache gitleaks binary
+        if: ${{ fromJSON(inputs.checks).secrets }}
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.local/bin/gitleaks
+          key: gitleaks-${{ runner.os }}-${{ hashFiles('.github/scripts/gitleaks.sh') }}
+
+      - name: Run the checks
+        env:
+          CHECKS: ${{ inputs.checks }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_SHA: ${{ github.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          REF_NAME: ${{ github.ref_name }}
+          # Turbo remote cache, for the one step that runs turbo. Turbo
+          # auto-detects Turbo Cloud when TURBO_TOKEN and TURBO_TEAM are set;
+          # TURBO_API lets you point at a self-hosted cache. When none are
+          # configured, turbo falls back to the local filesystem cache.
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+          TURBO_API: ${{ vars.TURBO_API }}
+        run: |
+          set -euo pipefail
+          want() { jq -e --arg check "$1" '.[$check] // false' <<<"$CHECKS" >/dev/null; }
+          checks=()
+
+          if want secrets; then
+            checks+=("secrets=.github/scripts/gitleaks.sh")
+          fi
+          if want workflows; then
+            checks+=("actionlint=GOBIN=$RUNNER_TEMP/bin go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+              PATH=$RUNNER_TEMP/bin:\$PATH .github/scripts/actionlint.sh")
+          fi
+          if want compose; then
+            checks+=("compose=cp .env.selfhost.example .env.selfhost
+              docker compose -f docker-compose.base.yml -f apps/strait/docker-compose.yml \
+                --profile core --profile debug --profile observability config >/dev/null
+              docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml \
+                --profile core --profile dashboard --profile observability config >/dev/null")
+          fi
+          if want go; then
+            checks+=(
+              "gofumpt=cd apps/strait
+                unformatted=\"\$(go run mvdan.cc/gofumpt@v0.12.0 -l .)\"
+                if [[ -n \"\$unformatted\" ]]; then
+                  echo \"gofumpt would change these files:\"
+                  echo \"\$unformatted\"
+                  exit 1
+                fi"
+              "tidy=cd apps/strait && go mod tidy -diff"
+              "migrations=cd apps/strait && go run ./cmd/migrationlint -dir migrations"
+              "imports=cd apps/strait && go run ./cmd/depguardcheck"
+              # These tests run golangci-lint on fixture modules to prove the
+              # import and forbidden-call rules fire; without it they skip.
+              "lint-rules=cd apps/strait && go test -count=1 -timeout=10m ./internal/depguardcheck/ ./internal/httputil/"
+              # From the source files, so it needs no compile of the crash
+              # build; the crash jobs check the shards again against the binary.
+              "crash-shards=cd apps/strait && go test -count=1 -run 'TestEveryCrashTestIsInOneShard|TestCrashTestsLiveWhereCIRunsThem' ./cmd/ciplan/"
+              "openapi=cd apps/strait && go test -count=1 -timeout=10m -run 'OpenAPI' ./internal/api/"
+              # Tests that read the source of other packages, which no import
+              # leads to: the go-changed job would miss them.
+              "guards=cd apps/strait && go run ./cmd/ciplan guards"
+              "buf=cd apps/strait && go run github.com/bufbuild/buf/cmd/buf@v1.76.0 lint"
+              # The load framework's own tests build only with the tag. Those
+              # skipped here drive a running server.
+              "load-framework=cd apps/strait && go test -count=1 -timeout=10m -tags=loadtest -skip '^(TestQuickValidation|TestThroughputCeiling|TestConcurrencyCeiling|TestProductionSimulation|TestBreakingPoint|TestEndurance|TestEnduranceWeekend|TestErrorScenarios|TestChaosScenarios|TestChaosAll|TestProductionValidation)\$' ./internal/loadtest/..."
+              # A finding is fixed, or silenced on its line with the invariant
+              # that rules it out.
+              "nilaway=cd apps/strait && go run go.uber.org/nilaway/cmd/nilaway@v0.0.0-20261207123437-be94db5d41cc -include-pkgs=strait -test=false ./..."
+            )
+          fi
+          if want repository; then
+            checks+=("repository=cd apps/strait && go run ./cmd/ciplan guards -repository")
+          fi
+          if want docs; then
+            checks+=(
+              "docs-lint=cd apps/docs && bun run lint"
+              "readmes=cd apps/strait && go test -count=1 ./internal/docscheck/..."
+            )
+          fi
+          if want typescript; then
+            checks+=(
+              "biome=bun run manypkg:check && bunx biome check ."
+              "typescript=bun run typecheck && bun run --cwd apps/app build"
+              "knip=bun run knip && bun run --cwd apps/app knip"
+            )
+          fi
+          # A plan that asks for nothing here but these two leaves the list empty.
+          if ((${#checks[@]} > 0)); then
+            .github/scripts/parallel.sh "${checks[@]}"
+          fi
+
+      - name: Conventional Commits
+        if: ${{ !cancelled() && fromJSON(inputs.checks).commits }}
+        uses: wagoid/commitlint-github-action@b948419dd99f3fd78a6548d48f94e3df7f6bf3ed # v6.2.1
+        with:
+          configFile: .commitlintrc.json
+          failOnWarnings: false
+          helpURL: https://www.conventionalcommits.org
+
+      # zizmor checks that the workflows are safe: https://docs.zizmor.sh
+      - name: zizmor
+        if: ${{ !cancelled() && fromJSON(inputs.checks).workflows }}
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          # Fail the job directly on findings instead of uploading SARIF.
+          # SARIF upload to the Security tab requires GitHub Advanced Security,
+          # which is not enabled on this repository. If GHAS is enabled later,
+          # set this to true to surface findings in the Security tab.
+          advanced-security: false
+          # The workflows use the $/ self-repository form for in-repo actions, which
+          # zizmor reads from 1.30 on; the action's default image is older.
+          version: "1.30.1"
+
+      # A warning, not a failure: the release is when somebody reads them.
+      - name: Report expired .trivyignore entries
+        if: ${{ !cancelled() && fromJSON(inputs.checks).trivyignore }}
+        run: |
+          set -euo pipefail
+          if ! expired=$(.github/scripts/trivyignore-expired.sh .trivyignore); then
+            echo "::warning::.trivyignore has expired entries, see the job summary"
+            printf '## Expired .trivyignore entries\n\n%s\n' "$expired" >>"$GITHUB_STEP_SUMMARY"
+          fi

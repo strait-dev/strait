@@ -4,11 +4,11 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
-
-	"strait/internal/domain"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // TestTenantIso_JobVersions_List_RejectsCrossProject ensures listing
@@ -20,7 +20,7 @@ func TestTenantIso_JobVersions_List_RejectsCrossProject(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-bbb"}, nil
 		},
-		ListJobVersionsByJobFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobVersion, error) {
+		ListJobVersionsByJobFunc: func(_ context.Context, _ store.TenantScope, _ string, _ int, _ *domain.PageCursor) ([]domain.JobVersion, error) {
 			require.Fail(t,
 
 				"ListJobVersionsByJob must not be called for cross-project access")
@@ -47,7 +47,7 @@ func TestTenantIso_JobVersions_List_RejectsCrossEnv(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-aaa", EnvironmentID: "env-staging"}, nil
 		},
-		ListJobVersionsByJobFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobVersion, error) {
+		ListJobVersionsByJobFunc: func(_ context.Context, _ store.TenantScope, _ string, _ int, _ *domain.PageCursor) ([]domain.JobVersion, error) {
 			require.Fail(t,
 
 				"ListJobVersionsByJob must not be called for cross-env access")
@@ -72,7 +72,7 @@ func TestTenantIso_JobVersions_List_RejectsCrossEnv(t *testing.T) {
 func TestTenantIso_JobVersions_Get_RejectsCrossProject(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobVersionByVersionIDFunc: func(_ context.Context, _ string) (*domain.JobVersion, error) {
+		GetJobVersionByVersionIDFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string) (*domain.JobVersion, error) {
 			return &domain.JobVersion{JobID: "job-foreign", VersionID: "ver-1"}, nil
 		},
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
@@ -95,7 +95,7 @@ func TestTenantIso_JobVersions_Get_RejectsCrossProject(t *testing.T) {
 func TestTenantIso_JobVersions_Get_RejectsCrossEnv(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetJobVersionByVersionIDFunc: func(_ context.Context, _ string) (*domain.JobVersion, error) {
+		GetJobVersionByVersionIDFunc: func(_ context.Context, _ store.TenantScope, _ string, _ string) (*domain.JobVersion, error) {
 			return &domain.JobVersion{JobID: "job-1", VersionID: "ver-1"}, nil
 		},
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {

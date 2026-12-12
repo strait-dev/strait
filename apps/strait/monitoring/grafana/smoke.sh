@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IMAGE="${GRAFANA_IMAGE:-grafana/grafana:12.1.1}"
+IMAGE="${GRAFANA_IMAGE:-grafana/grafana:13.4.0}"
 PORT="${GRAFANA_PORT:-13000}"
 CONTAINER="strait-grafana-smoke-${PORT}"
 PROM_URL="${PROMETHEUS_URL:-http://prometheus:9090}"
@@ -27,12 +27,14 @@ require curl
 require jq
 
 expected_count="$(find "$ROOT" -maxdepth 1 -name '*.json' | wc -l | tr -d ' ')"
-if [[ "$expected_count" != "10" ]]; then
-  echo "expected 10 dashboard JSON files, found $expected_count" >&2
+if [[ "$expected_count" != "9" ]]; then
+  echo "expected 9 dashboard JSON files, found $expected_count" >&2
   exit 1
 fi
 
 STAGED_DASHBOARDS="$(mktemp -d)"
+# mktemp makes the directory private, and Grafana reads it as another user.
+chmod 755 "$STAGED_DASHBOARDS"
 for dashboard in "$ROOT"/*.json; do
   jq '.dashboard // .' "$dashboard" >"${STAGED_DASHBOARDS}/$(basename "$dashboard")"
 done

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
 )
@@ -12,6 +14,36 @@ import (
 const Namespace = "authn_keys" // #nosec G101 -- cache namespace, not a credential.
 
 type Loader func(context.Context, string) (*domain.APIKey, error)
+
+// maximumEntries bounds the keys one process holds when there is no shared cache.
+const maximumEntries = 50_000
+
+// NewTier is the cache of API keys by hash that the REST and worker planes both
+// read. With a Redis client entries live there only, so the barrier a revocation
+// writes reaches every reader; without one they live in the process.
+func NewTier(client redis.Cmdable, ttl time.Duration) *straitcache.Tier[string, *domain.APIKey] {
+	var l2 straitcache.L2[string, *domain.APIKey]
+	if client != nil {
+		l2 = straitcache.NewRedisL2[string, *domain.APIKey](straitcache.RedisL2Config[string, *domain.APIKey]{
+			Client:    client,
+			Namespace: Namespace,
+		})
+	}
+	return straitcache.NewTier[string, *domain.APIKey](straitcache.TierConfig[string, *domain.APIKey]{
+		Name:           Namespace,
+		L2:             l2,
+		Consistency:    straitcache.Strong,
+		MaximumSize:    maximumEntries,
+		TTL:            ttl,
+		TTLJitter:      0.1,
+		RefreshAfter:   RefreshAfter(ttl),
+		EnableNegative: true,
+		DisableL1:      l2 != nil,
+		DisableL2:      l2 == nil,
+		Clone:          Clone,
+		Sanitize:       Sanitize,
+	})
+}
 
 // RefreshAfter keeps refresh timing consistent across REST and worker-plane auth caches.
 func RefreshAfter(ttl time.Duration) time.Duration {

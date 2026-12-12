@@ -11,7 +11,10 @@ import (
 type httpDispatchReadiness struct {
 	prefetch        dispatchPrefetch
 	releaseBulkhead func()
-	ok              bool
+	// setupErr is why the call cannot be built. The run is started before it
+	// is ended, like any other setup failure.
+	setupErr error
+	ok       bool
 }
 
 func (e *Executor) prepareHTTPDispatch(
@@ -20,7 +23,7 @@ func (e *Executor) prepareHTTPDispatch(
 	job *domain.Job,
 	policy executionPolicy,
 ) httpDispatchReadiness {
-	e.applyEnvironmentEndpointOverride(ctx, run, job)
+	setupErr := e.applyEnvironmentEndpointOverride(ctx, run, job)
 	prefetch := e.prefetchDispatchGuards(ctx, job, policy)
 	if !e.checkEndpointGuards(ctx, run, job, prefetch) {
 		return httpDispatchReadiness{}
@@ -33,6 +36,7 @@ func (e *Executor) prepareHTTPDispatch(
 	return httpDispatchReadiness{
 		prefetch:        prefetch,
 		releaseBulkhead: releaseBulkhead,
+		setupErr:        setupErr,
 		ok:              true,
 	}
 }
@@ -46,7 +50,7 @@ func (e *Executor) acquireHTTPDispatchSlot(
 	bulkheadLimit := httpDispatchConcurrencyLimit(job, prefetch)
 	if !e.tryAcquireBulkheadSlot(job.ID, bulkheadLimit) {
 		bulkheadRetryAt := NextRetryAt(run.Attempt)
-		e.snoozeRun(ctx, run, "job bulkhead at capacity", &bulkheadRetryAt)
+		e.waitRun(ctx, run, "job bulkhead at capacity", &bulkheadRetryAt)
 		return nil, false
 	}
 	return func() {
@@ -55,14 +59,16 @@ func (e *Executor) acquireHTTPDispatchSlot(
 }
 
 func httpDispatchConcurrencyLimit(job *domain.Job, prefetch dispatchPrefetch) int {
-	if prefetch.healthScore == nil {
+	// The probe is the one call an unhealthy endpoint is owed; throttling it to
+	// zero slots would waste the claim.
+	if prefetch.healthScore == nil || prefetch.healthProbe {
 		return job.MaxConcurrency
 	}
 	return ThrottledConcurrency(prefetch.healthScore, job.MaxConcurrency)
 }
 
 func (e *Executor) dispatchTimeout(job *domain.Job, policy executionPolicy, stats *store.JobHealthStats) time.Duration {
-	timeout := time.Duration(policy.timeoutSecs) * time.Second
+	timeout := policy.attemptTimeout()
 	if stats == nil || stats.P95DurationSecs <= 0 {
 		return timeout
 	}
@@ -74,13 +80,20 @@ func (e *Executor) dispatchTimeout(job *domain.Job, policy executionPolicy, stat
 	return adaptiveTimeout
 }
 
-func (e *Executor) getJobHealthStats(ctx context.Context, jobID string, now time.Time) (*store.JobHealthStats, error) {
+func (e *Executor) getJobHealthStats(ctx context.Context, projectID, jobID string, now time.Time) (*store.JobHealthStats, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
 	since := now.Add(-24 * time.Hour)
 	if e.jobHealthCache == nil {
-		return e.store.GetJobHealthStats(ctx, jobID, since)
+		return e.store.GetJobHealthStatsScoped(ctx, scope, jobID, since)
 	}
-	key := e.jobHealthCache.Key(jobID, now)
-	return e.jobHealthCache.Load(ctx, key, func(loadCtx context.Context, loadKey jobHealthKey) (*store.JobHealthStats, error) {
-		return e.store.GetJobHealthStats(loadCtx, loadKey.JobID, since)
+	return e.jobHealthCache.Load(ctx, jobID, func(loadCtx context.Context, id string) (*store.JobHealthStats, error) {
+		// Other dispatches of the job wait on this load, and a refresh runs after
+		// the one that triggered it is done.
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(loadCtx), jobHealthLoadTimeout)
+		defer cancel()
+		return e.store.GetJobHealthStatsScoped(loadCtx, scope, id, since)
 	})
 }

@@ -6,10 +6,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestBoostPriority_TableDriven(t *testing.T) {
@@ -159,8 +159,8 @@ func TestProperty_Priority_HigherFirst(t *testing.T) {
 	t.Parallel()
 
 	for range 2000 {
-		current := rand.IntN(11) // 0-10.
-		boost := rand.IntN(20)   // 0-19.
+		current := rand.IntN(11)
+		boost := rand.IntN(20)
 
 		result := boostPriority(current, boost)
 		require.GreaterOrEqual(t,
@@ -194,14 +194,15 @@ func FuzzHandleFailureRetryPriority(f *testing.F) {
 
 		store := &mockExecutorStore{}
 		exec := NewExecutor(ExecutorConfig{
-			Pool:         NewPool(4),
-			Queue:        &mockExecQueue{},
-			Store:        store,
-			PollInterval: 1<<63 - 1, // max duration, never poll
+			JWTSigningKey: testRunTokenKey,
+			Pool:          NewPool(4),
+			Queue:         &mockExecQueue{},
+			Store:         store,
+			PollInterval:  1<<63 - 1, // max duration, never poll
 		})
 
 		maxAttempts := attempt + 1 // ensure at least one retry is possible
-		run := &domain.JobRun{ID: "run-fuzz", JobID: "job-fuzz", Attempt: attempt, Priority: priority}
+		run := &domain.JobRun{ProjectID: testProjectID, ID: "run-fuzz", JobID: "job-fuzz", Attempt: attempt, Priority: priority}
 		job := &domain.Job{ID: "job-fuzz", EndpointURL: "http://example.com", RetryPriorityBoost: boost, MaxAttempts: maxAttempts}
 		policy := executionPolicy{maxAttempts: maxAttempts, timeoutSecs: 30}
 
@@ -210,7 +211,7 @@ func FuzzHandleFailureRetryPriority(f *testing.F) {
 
 		// Verify invariants on the status update.
 		for _, c := range store.statusUpdates() {
-			if c.from == domain.StatusExecuting && c.to == domain.StatusQueued {
+			if c.from == domain.RunStateRunning && c.to == domain.RunStateQueued {
 				if p, ok := c.fields["priority"]; ok {
 					pInt, isInt := p.(int)
 					if !isInt {

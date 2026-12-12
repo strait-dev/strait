@@ -21,29 +21,29 @@ func canceledCtx() context.Context {
 }
 
 // invertedRange returns from > to for invalid date range testing.
-func invertedRange() (time.Time, time.Time) {
-	to := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	from := time.Date(2024, 1, 8, 0, 0, 0, 0, time.UTC)
+func invertedRange() (from, to time.Time) {
+	to = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	from = time.Date(2024, 1, 8, 0, 0, 0, 0, time.UTC)
 	return from, to
 }
 
 // shortRange returns a range less than 24 hours.
-func shortRange() (time.Time, time.Time) {
-	to := time.Date(2024, 1, 1, 6, 0, 0, 0, time.UTC)
-	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+func shortRange() (from, to time.Time) {
+	to = time.Date(2024, 1, 1, 6, 0, 0, 0, time.UTC)
+	from = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	return from, to
 }
 
 // longRange returns a range greater than 24 hours.
-func longRange() (time.Time, time.Time) {
-	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2024, 1, 8, 0, 0, 0, 0, time.UTC)
+func longRange() (from, to time.Time) {
+	from = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	to = time.Date(2024, 1, 8, 0, 0, 0, 0, time.UTC)
 	return from, to
 }
 
 // GetPerformanceAnalytics
 
-func TestGetPerformanceAnalytics_CanceledCtx(t *testing.T) {
+func TestGetPerformanceAnalytics_CanceledCtx_INS022(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
@@ -51,7 +51,7 @@ func TestGetPerformanceAnalytics_CanceledCtx(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestGetPerformanceAnalytics_EmptyProjectID(t *testing.T) {
+func TestGetPerformanceAnalytics_EmptyProjectID_INS017(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
@@ -95,7 +95,7 @@ func TestGetCostAnalytics_EmptyProjectID(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestGetCostAnalytics_InvertedRange(t *testing.T) {
+func TestGetCostAnalytics_InvertedRange_INS016(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
@@ -171,7 +171,7 @@ func TestGetTopCosts_EmptyProjectID(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestGetTopCosts_ZeroLimit(t *testing.T) {
+func TestGetTopCosts_ZeroLimit_INS018(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
@@ -209,7 +209,7 @@ func TestGetCostOutliers_EmptyProjectID(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestGetCostOutliers_ZeroThreshold(t *testing.T) {
+func TestGetCostOutliers_ZeroThreshold_INS019(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
@@ -409,7 +409,7 @@ func TestGetJobHistory_EmptyProjectID(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestGetJobHistory_EmptyJobID(t *testing.T) {
+func TestGetJobHistory_EmptyJobID_INS020(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)

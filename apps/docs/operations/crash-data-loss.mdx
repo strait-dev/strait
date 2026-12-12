@@ -1,0 +1,62 @@
+---
+title: "What a Crash Can Lose"
+description: "What survives when a Strait server is killed or PostgreSQL crashes, and the few records that do not."
+icon: "shield-alert"
+---
+
+Read this page when you plan for failures, or after a server was killed or the database crashed.
+
+Strait keeps its state in PostgreSQL and answers a call after the change is committed. Two kinds of record are written a moment later, to keep triggers and dispatch fast. A crash in that moment loses them. Nothing else depends on them.
+
+## Never lost
+
+With the [recommended PostgreSQL settings](/guides/deployment#postgresql-settings) (`fsync` and `synchronous_commit` on), these survive a killed server and a crashed database:
+
+- **Runs and workflow runs.** A trigger that was answered is stored, and so is every state a run reached. A run that was executing on a killed server is taken over once its heartbeat is too old, and is called again if it has attempts left. Your code can see the same run twice, so make it [idempotent](/guides/idempotency).
+- **Events.** A state change and the event it causes commit together. Webhook and notification deliveries are made from that event, so they go out after the restart, at least once.
+- **Audit entries of changes in a project.** Creating, changing or deleting a job, workflow, secret, key, member or setting of a project commits together with its audit entry. An entry that is stored stays stored.
+
+## A killed server
+
+A server that is killed (`SIGKILL`, out of memory, a lost host) can lose the audit entries it still holds in memory. They are written in groups, normally within a fraction of a second after the answer. They are the entries for:
+
+- a triggered job or workflow, single or in bulk, and a run that a debounce or batch window collected
+- a dispatched event of an event source
+- a rejected run token
+- a request with the internal secret that wrote outside any other audit entry, or that named no project
+
+A change made by a request that acts in no project, for example on an organization, commits just before its audit entry. A kill between the two loses the entry.
+
+The run, the event or the change itself is stored; only the audit entry about it is missing. While the database is slow, more entries wait. A server that holds many makes each request wait for its entry to be stored, for up to five seconds.
+
+A server that is stopped normally (`SIGTERM`) writes what it holds before it exits. Give it the [time to drain](/guides/deployment#shutdown) instead of killing it.
+
+Copies of audit events [forwarded to a SIEM](/concepts/audit-logging#forwarding-to-siem) are best effort and can be lost with the server too. The audit log keeps the originals.
+
+## A crashed database
+
+A crash of PostgreSQL or of its host can lose what was committed without waiting for the disk. That is the last few hundred milliseconds of two records:
+
+| Record | What its loss means |
+|---|---|
+| The heartbeat of an executing run | Nothing. The next heartbeat replaces it. |
+| The note that the HTTP call of a run is going out | That run is not charged its compute cost: the cost is missing from its [usage](/api-reference/usage) and does not count toward a [cost budget](/concepts/cost-budgets). The run itself continues as usual. |
+
+A restart of Strait alone loses neither, because the database has them.
+
+## A lost or restored database
+
+If the disk of PostgreSQL is lost, you lose everything since the last backup or replica. Strait cannot rebuild it from anywhere else. See [Backup and Restore](/guides/self-host-backup-restore).
+
+## After a crash
+
+1. Check [readiness](/operations/health-readiness) on every process.
+2. Look for runs that were taken over: they fail with the reason `crash`, and are retried while attempts remain.
+3. [Verify the audit chain](/concepts/audit-logging#integrity). It verifies after a crash. A lost entry was never added, so it leaves no gap in the chain, and verification cannot show it.
+4. To find triggers without an audit entry, compare the runs created in the last seconds before the crash with the `job.triggered` entries of the same time.
+
+## Next
+
+- [Incident Response](/operations/incident-response)
+- [Audit Logging](/concepts/audit-logging)
+- [Deployment](/guides/deployment)

@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 type prometheusRuleDoc struct {
@@ -27,11 +28,13 @@ type prometheusRuleDoc struct {
 	} `yaml:"groups"`
 }
 
-// TestPrometheusRules_MetricsExist guards against alert-rule / metric
+// TestPrometheusRules_MetricsExist_OBS044 guards against alert-rule / metric
 // drift: every metric name referenced in monitoring/prometheus-rules.yaml must
 // appear somewhere in the telemetry source tree. If a metric is renamed
 // or removed without updating the rules file, this test fails.
-func TestPrometheusRules_MetricsExist(t *testing.T) {
+func TestPrometheusRules_MetricsExist_OBS044(t *testing.T) {
+	t.Parallel()
+
 	doc := loadPrometheusRuleDoc(t)
 	registered := registeredMetricNames(t)
 
@@ -83,6 +86,8 @@ func TestPrometheusRules_MetricsExist(t *testing.T) {
 }
 
 func TestPrometheusRules_Shape(t *testing.T) {
+	t.Parallel()
+
 	doc := loadPrometheusRuleDoc(t)
 	alerts := map[string]struct{}{}
 	records := map[string]struct{}{}
@@ -144,6 +149,8 @@ func TestPrometheusRules_Shape(t *testing.T) {
 }
 
 func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
+	t.Parallel()
+
 	doc := loadPrometheusRuleDoc(t)
 	want := map[string]struct{}{
 		"strait:http_request_rate5m":                  {},
@@ -162,8 +169,6 @@ func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
 		"strait:scheduler_skew_seconds":               {},
 		"strait:auth_failure_rate5m":                  {},
 		"strait:redis_command_p95_seconds5m":          {},
-		"strait:cdc_shared_dedupe_fallback_rate5m":    {},
-		"strait:billing_quota_block_rate5m":           {},
 		"strait:trigger_admission_direct_ratio5m":     {},
 		"strait:trigger_admission_fallback_rate5m":    {},
 		"strait:trigger_dependency_evaluated_ratio5m": {},
@@ -188,9 +193,11 @@ func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
 }
 
 // TestPrometheusRules_Promtool runs `promtool check rules` when the
-// binary is available. Skips otherwise — CI is not required to install
+// binary is available. Skips otherwise: CI is not required to install
 // it.
 func TestPrometheusRules_Promtool(t *testing.T) {
+	t.Parallel()
+
 	bin, err := exec.LookPath("promtool")
 	if err != nil {
 		t.Skip("promtool not installed; skipping syntactic rule check")
@@ -205,7 +212,7 @@ func TestPrometheusRules_Promtool(t *testing.T) {
 	_, err = tmp.Write(raw)
 	require.NoError(t, err)
 	_ = tmp.Close()
-	cmd := exec.Command(bin, "check", "rules", tmp.Name())
+	cmd := exec.CommandContext(context.Background(), bin, "check", "rules", tmp.Name())
 	out, err := cmd.CombinedOutput()
 	require.NoErrorf(t, err, "%s", out)
 }

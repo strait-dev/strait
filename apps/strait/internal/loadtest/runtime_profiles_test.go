@@ -52,6 +52,10 @@ func TestCaptureRuntimeProfiles_WritesRequestedArtifacts(t *testing.T) {
 	}
 }
 
+// The CPU profile and the execution trace are one per process, so the tests that
+// start either run one at a time.
+//
+//nolint:paralleltest // starts the process-wide CPU profile and execution trace
 func TestCaptureRuntimeProfiles_DefaultKinds(t *testing.T) {
 	artifacts, err := CaptureRuntimeProfiles(context.Background(), RuntimeProfileCapture{
 		Name:        "default profiles",
@@ -81,6 +85,7 @@ func TestCaptureRuntimeProfiles_DefaultKinds(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // starts the process-wide CPU profile
 func TestCaptureRuntimeProfiles_CPUWorkError(t *testing.T) {
 	workErr := errors.New("load generator failed")
 	_, err := CaptureRuntimeProfiles(context.Background(), RuntimeProfileCapture{
@@ -96,6 +101,7 @@ func TestCaptureRuntimeProfiles_CPUWorkError(t *testing.T) {
 	require.ErrorContains(t, err, "run cpu profile work")
 }
 
+//nolint:paralleltest // starts the process-wide CPU profile
 func TestCaptureRuntimeProfiles_CPUContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -110,6 +116,7 @@ func TestCaptureRuntimeProfiles_CPUContextCanceled(t *testing.T) {
 	require.ErrorContains(t, err, "run cpu profile work")
 }
 
+//nolint:paralleltest // starts the process-wide execution trace
 func TestCaptureRuntimeProfiles_TraceWorkError(t *testing.T) {
 	workErr := errors.New("trace workload failed")
 	_, err := CaptureRuntimeProfiles(context.Background(), RuntimeProfileCapture{

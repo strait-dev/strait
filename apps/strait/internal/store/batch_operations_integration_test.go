@@ -4,14 +4,14 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 func TestCreateBatchOperation(t *testing.T) {
@@ -19,7 +19,7 @@ func TestCreateBatchOperation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-create")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-create"))
 
 	op := &domain.BatchOperation{
 		ID:        newID(),
@@ -31,7 +31,7 @@ func TestCreateBatchOperation(t *testing.T) {
 	require.NoError(t, q.CreateBatchOperation(ctx,
 		op))
 
-	got, err := q.GetBatchOperation(ctx, op.ID, op.ProjectID)
+	got, err := q.GetBatchOperation(ctx, scopedProject(op.ProjectID), op.ID)
 	require.NoError(t, err)
 	require.Equal(t, op.ID,
 
@@ -45,10 +45,10 @@ func TestCreateBatchOperation(t *testing.T) {
 
 		got.JobID,
 	)
-	require.EqualValues(t, 10, got.
+	require.Equal(t, 10, got.
 		ItemCount,
 	)
-	require.EqualValues(t, 0, got.
+	require.Equal(t, 0, got.
 		CreatedCount,
 	)
 	require.False(t, got.CreatedAt.
@@ -56,15 +56,14 @@ func TestCreateBatchOperation(t *testing.T) {
 	require.Nil(t, got.
 		FinishedAt,
 	)
-
 }
 
-func TestFinalizeBatchOperation(t *testing.T) {
+func TestFinalizeBatchOperation_RUNS245(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-finalize")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-finalize"))
 
 	op := &domain.BatchOperation{
 		ID:        newID(),
@@ -76,16 +75,15 @@ func TestFinalizeBatchOperation(t *testing.T) {
 	require.NoError(t, q.CreateBatchOperation(ctx,
 		op))
 	require.NoError(t, q.FinalizeBatchOperation(
-		ctx, op.ID,
+		ctx, scopedProject(op.ProjectID), op.ID,
 		3))
 
-	got, err := q.GetBatchOperation(ctx, op.ID, op.ProjectID)
+	got, err := q.GetBatchOperation(ctx, scopedProject(op.ProjectID), op.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, got.
+	require.Equal(t, 3, got.
 		CreatedCount,
 	)
 	require.NotNil(t, got.FinishedAt)
-
 }
 
 func TestGetBatchOperation_NotFound(t *testing.T) {
@@ -93,12 +91,9 @@ func TestGetBatchOperation_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, err := q.GetBatchOperation(ctx, newID(), "nonexistent-project")
+	_, err := q.GetBatchOperation(ctx, scopedProject(testutil.ID("nonexistent-project")), newID())
 	require.Error(t, err)
-	require.True(t, errors.Is(err, pgx.
-		ErrNoRows,
-	))
-
+	require.ErrorIs(t, err, store.ErrBatchOperationNotFound)
 }
 
 func TestListBatchOperations(t *testing.T) {
@@ -106,7 +101,7 @@ func TestListBatchOperations(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-batch-list")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-batch-list"))
 
 	for i := range 3 {
 		op := &domain.BatchOperation{
@@ -123,7 +118,7 @@ func TestListBatchOperations(t *testing.T) {
 	}
 
 	// First page: limit 2
-	page1, err := q.ListBatchOperations(ctx, job.ProjectID, 2, nil)
+	page1, err := q.ListBatchOperations(ctx, scopedProject(job.ProjectID), 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 	require.True(t, page1[0].
@@ -132,10 +127,9 @@ func TestListBatchOperations(t *testing.T) {
 
 	// Second page: cursor = last item's CreatedAt
 	cursor := page1[1].CreatedAt
-	page2, err := q.ListBatchOperations(ctx, job.ProjectID, 2, &cursor)
+	page2, err := q.ListBatchOperations(ctx, scopedProject(job.ProjectID), 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
-
 }
 
 func TestListBatchOperations_CrossProject(t *testing.T) {
@@ -143,8 +137,8 @@ func TestListBatchOperations_CrossProject(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	jobA := mustCreateJob(t, ctx, q, "project-batch-a")
-	jobB := mustCreateJob(t, ctx, q, "project-batch-b")
+	jobA := mustCreateJob(t, ctx, q, testutil.ID("project-batch-a"))
+	jobB := mustCreateJob(t, ctx, q, testutil.ID("project-batch-b"))
 
 	opA := &domain.BatchOperation{
 		ID:        newID(),
@@ -166,12 +160,11 @@ func TestListBatchOperations_CrossProject(t *testing.T) {
 	require.NoError(t, q.CreateBatchOperation(ctx,
 		opB))
 
-	ops, err := q.ListBatchOperations(ctx, jobA.ProjectID, 10, nil)
+	ops, err := q.ListBatchOperations(ctx, scopedProject(jobA.ProjectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, ops, 1)
 	require.Equal(t, jobA.ProjectID,
 
 		ops[0].ProjectID,
 	)
-
 }

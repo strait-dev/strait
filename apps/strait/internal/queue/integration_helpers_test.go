@@ -9,13 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil/leakcheck"
 )
 
 var testDB *testutil.TestDB
@@ -35,18 +37,19 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	testDB.Cleanup(ctx)
-	os.Exit(code)
+	os.Exit(leakcheck.Verify(code))
 }
 
 func mustQueue(t *testing.T) *queue.PgQueQueue {
 	t.Helper()
-	require.False(t, testDB ==
-		nil ||
-		testDB.Pool ==
-			nil,
-	)
+	require.NotNil(t, testDB)
+	return queueOn(t, testDB.Pool)
+}
 
-	q := queue.NewPgQueQueue(testDB.Pool, queue.NewPostgresRunWriter(testDB.Pool), queue.PgQueConfig{
+// queueOn is a queue that writes through pool.
+func queueOn(t *testing.T, pool *pgxpool.Pool) *queue.PgQueQueue {
+	t.Helper()
+	q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{
 		TickInterval:  10 * time.Millisecond,
 		ConsumerName:  "queue-" + newID(),
 		ReceiveWindow: 100,
@@ -72,7 +75,6 @@ func mustClean(t *testing.T, ctx context.Context) {
 	t.Helper()
 	require.NoError(t, testDB.
 		CleanTables(ctx))
-
 }
 
 func mustCreateJob(t *testing.T, ctx context.Context, st *store.Queries, projectID string) *domain.Job {
@@ -111,7 +113,7 @@ func mustEnqueueRun(t *testing.T, ctx context.Context, q enqueueQueue, job *doma
 func markWorkerJobQueue(t *testing.T, ctx context.Context, job *domain.Job, queueName string) {
 	t.Helper()
 	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE jobs SET execution_mode = 'worker', queue_name = $2 WHERE id = $1`,
+		`UPDATE jobs SET dispatch_mode = 'worker', queue_name = $2 WHERE id = $1`,
 		job.ID, queueName,
 	); err != nil {
 		require.Failf(t, "test failure",
@@ -129,8 +131,9 @@ func mustCreateEnvironment(t *testing.T, ctx context.Context, st *store.Queries,
 		Name:      slug,
 		Slug:      slug,
 	}
-	require.NoError(t, st.CreateEnvironment(ctx,
-		env))
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	require.NoError(t, st.CreateEnvironment(ctx, scope, env))
 
 	return env.ID
 }
@@ -138,7 +141,7 @@ func mustCreateEnvironment(t *testing.T, ctx context.Context, st *store.Queries,
 func markWorkerJobQueueEnvironment(t *testing.T, ctx context.Context, job *domain.Job, queueName, environmentID string) {
 	t.Helper()
 	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE jobs SET execution_mode = 'worker', queue_name = $2, environment_id = $3 WHERE id = $1`,
+		`UPDATE jobs SET dispatch_mode = 'worker', queue_name = $2, environment_id = $3 WHERE id = $1`,
 		job.ID, queueName, environmentID,
 	); err != nil {
 		require.Failf(t, "test failure",

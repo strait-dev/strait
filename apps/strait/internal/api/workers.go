@@ -2,7 +2,7 @@ package api
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -11,6 +11,8 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/store"
 )
 
 // -- List workers --.
@@ -39,9 +41,14 @@ func (s *Server) handleListWorkers(ctx context.Context, input *ListWorkersInput)
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	workers, err := s.store.ListWorkers(ctx, projectID, "", limit+1, offset)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list workers")
+		return nil, err
+	}
+
+	workers, err := s.workerStore().ListWorkersScoped(ctx, scope, "", limit+1, offset)
+	if err != nil {
+		return nil, internalError("failed to list workers", err)
 	}
 
 	hasMore := len(workers) > limit
@@ -125,10 +132,13 @@ func retryAfterSeconds(d time.Duration) string {
 }
 
 func (s *Server) getProjectWorker(ctx context.Context, workerID, projectID string) (*domain.Worker, error) {
-	worker, err := s.store.GetWorker(ctx, workerID, projectID)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		// Return 404 regardless of the error to avoid existence leak across projects.
-		return nil, huma.Error404NotFound("worker not found")
+		return nil, err
+	}
+	worker, err := s.workerStore().GetWorkerScoped(ctx, scope, workerID)
+	if err != nil {
+		return nil, lookupError(err, store.ErrWorkerNotFound, "worker not found", "failed to get worker")
 	}
 	if worker == nil {
 		return nil, huma.Error404NotFound("worker not found")
@@ -148,82 +158,97 @@ func (s *Server) handleDeleteWorker(ctx context.Context, input *DeleteWorkerInpu
 		return nil, err
 	}
 
-	// Publish disconnect signal to the owning replica's subscriber.
-	// Without a publisher, the disconnect cannot be propagated cross-replica;
-	// fail loud rather than silently returning success.
-	if s.pubsub == nil {
-		slog.Error("worker force-disconnect: pubsub publisher not configured",
-			"worker_id", input.WorkerID,
-		)
-		return nil, huma.Error503ServiceUnavailable("worker force-disconnect unavailable: pubsub not configured")
-	}
-	ackChannel := workerDisconnectAckChannel(projectID, input.WorkerID)
-	ackSub, subErr := s.pubsub.Subscribe(ctx, ackChannel)
-	if subErr != nil || ackSub == nil {
-		slog.Error("worker force-disconnect: ack subscription failed",
-			"worker_id", input.WorkerID,
-			"error", subErr,
-		)
-		return nil, huma.Error503ServiceUnavailable("worker force-disconnect unavailable: ack subscription failed")
+	ackSub, err := s.subscribeDisconnectAck(ctx, projectID, input.WorkerID)
+	if err != nil {
+		return nil, err
 	}
 	defer ackSub.Close()
 
 	channel := workerDisconnectChannel(projectID, input.WorkerID)
 	if pubErr := s.pubsub.Publish(ctx, channel, []byte(input.WorkerID)); pubErr != nil {
 		slog.Error("worker force-disconnect: publish failed",
-			"worker_id", input.WorkerID,
-			"error", pubErr,
+			fieldWorkerID, input.WorkerID,
+			fieldError, pubErr,
 		)
 		return nil, huma.Error503ServiceUnavailable("failed to broadcast disconnect signal")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWorkerForceDisconnected, "worker", input.WorkerID, map[string]any{
-		"worker_id": input.WorkerID,
-		"reason":    "operator_requested",
+		fieldWorkerID: input.WorkerID,
+		fieldReason:   "operator_requested",
 	})
 
+	if err := s.awaitDisconnectAck(ctx, ackSub, projectID, input.WorkerID); err != nil {
+		return nil, err
+	}
+
+	return &DeleteWorkerOutput{Body: map[string]string{fieldStatus: "disconnected"}}, nil
+}
+
+// subscribeDisconnectAck listens for the owning replica's answer before the
+// signal is published. Without a publisher the disconnect cannot reach another
+// replica, so that fails loudly instead of reporting success.
+func (s *Server) subscribeDisconnectAck(ctx context.Context, projectID, workerID string) (*pubsub.Subscription, error) {
+	if s.pubsub == nil {
+		slog.Error("worker force-disconnect: pubsub publisher not configured",
+			fieldWorkerID, workerID,
+		)
+		return nil, huma.Error503ServiceUnavailable("worker force-disconnect unavailable: pubsub not configured")
+	}
+	ackChannel := workerDisconnectAckChannel(projectID, workerID)
+	ackSub, subErr := s.pubsub.Subscribe(ctx, ackChannel)
+	if subErr != nil || ackSub == nil {
+		slog.Error("worker force-disconnect: ack subscription failed",
+			fieldWorkerID, workerID,
+			fieldError, subErr,
+		)
+		return nil, huma.Error503ServiceUnavailable("worker force-disconnect unavailable: ack subscription failed")
+	}
+	return ackSub, nil
+}
+
+func (s *Server) awaitDisconnectAck(ctx context.Context, ackSub *pubsub.Subscription, projectID, workerID string) error {
 	ackTimeout := s.workerDisconnectAckTimeout()
 	timer := time.NewTimer(ackTimeout)
 	defer timer.Stop()
 	select {
 	case msg, ok := <-ackSub.Ch:
-		if !ok || string(msg) != input.WorkerID {
+		if !ok || string(msg) != workerID {
 			reason := "ack_worker_mismatch"
 			if !ok {
 				reason = "ack_channel_closed"
 			}
-			s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteTimeout, "worker", input.WorkerID, map[string]any{
-				"worker_id":  input.WorkerID,
-				"timeout_ms": ackTimeout.Milliseconds(),
-				"reason":     reason,
+			s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteTimeout, "worker", workerID, map[string]any{
+				fieldWorkerID: workerID,
+				"timeout_ms":  ackTimeout.Milliseconds(),
+				fieldReason:   reason,
 			})
-			err := huma.Error503ServiceUnavailable("worker_disconnect_pending")
-			return nil, huma.ErrorWithHeaders(err, http.Header{
-				"Retry-After": []string{retryAfterSeconds(ackTimeout)},
-			})
+			return disconnectPending(ackTimeout)
 		}
-		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteAcked, "worker", input.WorkerID, map[string]any{
-			"worker_id": input.WorkerID,
+		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteAcked, "worker", workerID, map[string]any{
+			fieldWorkerID: workerID,
 		})
 		slog.Info("worker force-disconnect acknowledged",
-			"worker_id", input.WorkerID,
-			"project_id", projectID,
+			fieldWorkerID, workerID,
+			fieldProjectID, projectID,
 			"actor", actorFromContext(ctx),
 		)
 	case <-timer.C:
-		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteTimeout, "worker", input.WorkerID, map[string]any{
-			"worker_id":  input.WorkerID,
-			"timeout_ms": ackTimeout.Milliseconds(),
+		s.emitAuditEvent(ctx, domain.AuditActionWorkerDeleteTimeout, "worker", workerID, map[string]any{
+			fieldWorkerID: workerID,
+			"timeout_ms":  ackTimeout.Milliseconds(),
 		})
-		err := huma.Error503ServiceUnavailable("worker_disconnect_pending")
-		return nil, huma.ErrorWithHeaders(err, http.Header{
-			"Retry-After": []string{retryAfterSeconds(ackTimeout)},
-		})
+		return disconnectPending(ackTimeout)
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
+	return nil
+}
 
-	return &DeleteWorkerOutput{Body: map[string]string{"status": "disconnected"}}, nil
+func disconnectPending(retryAfter time.Duration) error {
+	return huma.ErrorWithHeaders(huma.Error503ServiceUnavailable("worker_disconnect_pending"), http.Header{
+		headerRetryAfter: []string{retryAfterSeconds(retryAfter)},
+	})
 }
 
 // -- List worker tasks --.
@@ -259,9 +284,13 @@ func (s *Server) handleListWorkerTasks(ctx context.Context, input *ListWorkerTas
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	tasks, err := s.store.ListWorkerTasksByWorker(ctx, input.WorkerID, projectID, "", limit+1, offset)
+	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list worker tasks")
+		return nil, err
+	}
+	tasks, err := s.workerStore().ListWorkerTasksByWorkerScoped(ctx, scope, input.WorkerID, "", limit+1, offset)
+	if err != nil {
+		return nil, internalError("failed to list worker tasks", err)
 	}
 
 	hasMore := len(tasks) > limit
@@ -280,12 +309,12 @@ func (s *Server) handleListWorkerTasks(ctx context.Context, input *ListWorkerTas
 }
 
 // parseSimplePagination parses limit and offset query parameters with sane defaults.
-func parseSimplePagination(limitStr, offsetStr string) (int, int, error) {
+func parseSimplePagination(limitStr, offsetStr string) (pageLimit, pageOffset int, err error) {
 	limit := defaultPageLimit
 	if limitStr != "" {
 		v, err := strconv.Atoi(limitStr)
 		if err != nil || v <= 0 {
-			return 0, 0, fmt.Errorf("limit must be a positive integer")
+			return 0, 0, errors.New("limit must be a positive integer")
 		}
 		if v > maxPageLimit {
 			v = maxPageLimit
@@ -297,7 +326,7 @@ func parseSimplePagination(limitStr, offsetStr string) (int, int, error) {
 	if offsetStr != "" {
 		v, err := strconv.Atoi(offsetStr)
 		if err != nil || v < 0 {
-			return 0, 0, fmt.Errorf("offset must be a non-negative integer")
+			return 0, 0, errors.New("offset must be a non-negative integer")
 		}
 		offset = v
 	}

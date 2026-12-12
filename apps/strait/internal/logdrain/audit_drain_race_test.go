@@ -20,7 +20,7 @@ func TestSIEMDrain_FlushNowAndRunNeverRace(t *testing.T) {
 	t.Parallel()
 
 	// HTTP server that accepts all requests immediately so flushes do not
-	// stall the test. The actual forwarding outcome is irrelevant — we only
+	// stall the test. The actual forwarding outcome is irrelevant; we only
 	// care about the absence of data races.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

@@ -1,6 +1,7 @@
-// Package docscheck checks that every package under apps/strait/internal has a
-// README.md that follows the module README template in
-// apps/strait/docs/contributing/module-readme.md.
+// Package docscheck checks the maintainer docs against the code: every package
+// under apps/strait/internal has a README.md, a module README follows the
+// template in apps/strait/docs/contributing/module-readme.md, and the Go names
+// and relative links a README gives exist.
 package docscheck
 
 import (
@@ -53,6 +54,29 @@ func Packages(internalDir string) ([]string, error) {
 	}
 	slices.Sort(pkgs)
 	return pkgs, nil
+}
+
+// GoPackages returns every directory under internalDir, at any depth, that holds
+// a Go file itself, as sorted slash-separated paths relative to internalDir. It
+// skips the directories the go tool ignores.
+func GoPackages(internalDir string) ([]string, error) {
+	var pkgs []string
+	err := walkFiles(internalDir, func(path string) error {
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		rel, err := filepath.Rel(internalDir, filepath.Dir(path))
+		if err != nil {
+			return fmt.Errorf("locate %s: %w", path, err)
+		}
+		pkgs = append(pkgs, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(pkgs)
+	return slices.Compact(pkgs), nil
 }
 
 func ignoredDir(name string) bool {

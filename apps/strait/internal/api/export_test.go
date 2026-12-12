@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestNormalizeExportFormat(t *testing.T) {
@@ -49,7 +49,7 @@ func TestNormalizeExportFormat(t *testing.T) {
 	}
 }
 
-func TestExportJobs_JSON_ReturnsArray(t *testing.T) {
+func TestExportJobs_JSON_ReturnsArray_BUN019(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		StreamJobsFunc: func(_ context.Context, _ string, fn func(*domain.Job) error) error {
@@ -59,7 +59,7 @@ func TestExportJobs_JSON_ReturnsArray(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -87,7 +87,7 @@ func TestExportJobs_NDJSON_ReturnsLineDelimited(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/jobs?format=ndjson", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/jobs?format=ndjson", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -104,7 +104,7 @@ func TestExportRuns_RequiresFromAndTo(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/runs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/runs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -127,7 +127,7 @@ func TestExportRuns_CSV_HasHeader(t *testing.T) {
 
 	from := now.Add(-1 * time.Hour).Format(time.RFC3339)
 	to := now.Add(1 * time.Hour).Format(time.RFC3339)
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/runs?format=csv&from="+from+"&to="+to, nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/runs?format=csv&from="+from+"&to="+to, nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -147,7 +147,7 @@ func TestExportRuns_MaxWindow90Days(t *testing.T) {
 
 	from := time.Now().Add(-100 * 24 * time.Hour).Format(time.RFC3339)
 	to := time.Now().Format(time.RFC3339)
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/runs?from="+from+"&to="+to, nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/runs?from="+from+"&to="+to, nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -157,11 +157,11 @@ func TestExportRuns_MaxWindow90Days(t *testing.T) {
 	)
 }
 
-func TestExport_InvalidFormat_Returns400(t *testing.T) {
+func TestExport_InvalidFormat_Returns400_BUN020(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/jobs?format=xml", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/jobs?format=xml", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -180,7 +180,7 @@ func TestExportWorkflows_EmptyProject_ReturnsEmptyArray(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/workflows", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/workflows", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -204,7 +204,7 @@ func TestExportRuns_NDJSON_ReturnsLineDelimited(t *testing.T) {
 
 	from := now.Add(-1 * time.Hour).Format(time.RFC3339)
 	to := now.Add(1 * time.Hour).Format(time.RFC3339)
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/runs?format=ndjson&from="+from+"&to="+to, nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/runs?format=ndjson&from="+from+"&to="+to, nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -221,7 +221,7 @@ func TestExport_FromAfterTo_Returns400(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/runs?from=2025-01-02T00:00:00Z&to=2025-01-01T00:00:00Z", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/runs?from=2025-01-02T00:00:00Z&to=2025-01-01T00:00:00Z", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -235,7 +235,7 @@ func TestExport_MalformedRFC3339_Returns400(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/runs?from=not-a-date&to=also-not", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/runs?from=not-a-date&to=also-not", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -255,7 +255,7 @@ func TestExport_EmptyFormat_DefaultsJSON(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/jobs", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -271,7 +271,7 @@ func TestExport_NoProjectID_Returns400(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/jobs", nil)
 	// No project ID in context.
 	w := httptest.NewRecorder()
 
@@ -292,7 +292,7 @@ func TestHandleExportWorkflows_JSON_ReturnsArray(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/workflows?format=json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/workflows?format=json", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -322,7 +322,7 @@ func TestHandleExportWorkflows_NDJSON_ReturnsLineDelimited(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/workflows?format=ndjson", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/workflows?format=ndjson", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -345,7 +345,7 @@ func TestHandleExportWorkflows_InvalidFormat_Returns400(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/workflows?format=csv", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/workflows?format=csv", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -359,7 +359,7 @@ func TestHandleExportWorkflows_NoProjectID_Returns400(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/workflows", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/workflows", nil)
 	w := httptest.NewRecorder()
 
 	TypedHandler(srv, http.StatusOK, srv.handleExportWorkflows)(w, r)
@@ -387,7 +387,7 @@ func TestExportRuns_CSV_CommaInErrorMessage(t *testing.T) {
 
 	from := now.Add(-1 * time.Hour).Format(time.RFC3339)
 	to := now.Add(1 * time.Hour).Format(time.RFC3339)
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/runs?format=csv&from="+from+"&to="+to, nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/runs?format=csv&from="+from+"&to="+to, nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -411,7 +411,7 @@ func TestExportRuns_CSV_CommaInErrorMessage(t *testing.T) {
 		errorField)
 }
 
-func TestExportJobs_WebhookSecretSanitized(t *testing.T) {
+func TestExportJobs_WebhookSecretSanitized_BUN014(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		StreamJobsFunc: func(_ context.Context, _ string, fn func(*domain.Job) error) error {
@@ -426,7 +426,7 @@ func TestExportJobs_WebhookSecretSanitized(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	// Test JSON format.
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/jobs?format=json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/jobs?format=json", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -450,7 +450,7 @@ func TestExportJobs_NDJSON_WebhookSecretSanitized(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/jobs?format=ndjson", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/jobs?format=ndjson", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -472,7 +472,7 @@ func TestExportJobs_JSON_ValidStructure(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/jobs?format=json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/jobs?format=json", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
@@ -496,12 +496,12 @@ func TestExportJobs_JSON_ValidStructure(t *testing.T) {
 	}
 }
 
-func TestExport_SQLInjectionInParams(t *testing.T) {
+func TestExport_SQLInjectionInParams_BUN021(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
 	// Use url-safe SQL injection string.
-	r := httptest.NewRequest(http.MethodGet, "/v1/export/runs?from=1%27%3BDROP+TABLE+job_runs&to=2025-01-01T00:00:00Z", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/runs?from=1%27%3BDROP+TABLE+job_runs&to=2025-01-01T00:00:00Z", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 

@@ -7,32 +7,32 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func fillWorkflowVersionDest(dest []any, id string, createdAt time.Time) {
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "workflow-1"
-	*(dest[2].(*int)) = 2
-	*(dest[3].(*string)) = "project-1"
-	*(dest[4].(*string)) = "Deploy"
-	*(dest[5].(*string)) = "deploy"
-	*(dest[6].(*string)) = "deploy workflow"
-	*(dest[7].(*bool)) = true
-	*(dest[8].(*int)) = 300
-	*(dest[9].(*int)) = 4
-	*(dest[10].(*int)) = 2
-	*(dest[11].(*string)) = "*/5 * * * *"
-	*(dest[12].(*string)) = "UTC"
-	*(dest[13].(*bool)) = true
-	*(dest[14].(*string)) = "version-id-2"
-	*(dest[15].(*string)) = "user-a"
-	*(dest[16].(*string)) = "user-b"
-	*(dest[17].(*time.Time)) = createdAt
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "workflow-1"
+	*mustBe[*int](dest[2]) = 2
+	*mustBe[*string](dest[3]) = "project-1"
+	*mustBe[*string](dest[4]) = "Deploy"
+	*mustBe[*string](dest[5]) = "deploy"
+	*mustBe[*string](dest[6]) = "deploy workflow"
+	*mustBe[*bool](dest[7]) = true
+	*mustBe[*int](dest[8]) = 300
+	*mustBe[*int](dest[9]) = 4
+	*mustBe[*int](dest[10]) = 2
+	*mustBe[*string](dest[11]) = "*/5 * * * *"
+	*mustBe[*string](dest[12]) = "UTC"
+	*mustBe[*bool](dest[13]) = true
+	*mustBe[*string](dest[14]) = "version-id-2"
+	*mustBe[*string](dest[15]) = "user-a"
+	*mustBe[*string](dest[16]) = "user-b"
+	*mustBe[*time.Time](dest[17]) = createdAt
 }
 
 func requireWorkflowVersion(t *testing.T, got *domain.WorkflowVersion, id string, createdAt time.Time) {
@@ -227,7 +227,7 @@ func TestCountRunningWorkflowRuns(t *testing.T) {
 				require.Contains(t, sql, "status = 'running'")
 				require.Equal(t, []any{"workflow-1"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 3
+					*mustBe[*int](dest[0]) = 3
 					return nil
 				}}
 			},
@@ -427,72 +427,6 @@ func TestWorkflowVersionLookups(t *testing.T) {
 				}
 				require.ErrorContains(t, err, "get workflow version by version_id")
 				require.ErrorIs(t, err, tc.scanErr)
-			})
-		}
-	})
-}
-
-func TestListTimedOutWorkflowRuns(t *testing.T) {
-	t.Parallel()
-
-	t.Run("scans runs and wraps row errors", func(t *testing.T) {
-		t.Parallel()
-
-		createdAt := time.Now().UTC()
-		rowErr := errors.New("rows failed")
-		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "expires_at <= NOW()")
-				require.Empty(t, args)
-				return &mockRows{
-					scanFns: []func(dest ...any) error{
-						func(dest ...any) error {
-							fillWorkflowRunDest(dest, "workflow-run-1", createdAt)
-							return nil
-						},
-					},
-					err: rowErr,
-				}, nil
-			},
-		}
-
-		_, err := New(db).ListTimedOutWorkflowRuns(context.Background())
-		require.ErrorContains(t, err, "list timed out workflow runs rows")
-		require.ErrorIs(t, err, rowErr)
-	})
-
-	t.Run("wraps query and scan errors", func(t *testing.T) {
-		t.Parallel()
-
-		tests := []struct {
-			name       string
-			queryErr   error
-			scanErr    error
-			wantString string
-		}{
-			{name: "query", queryErr: errors.New("query failed"), wantString: "list timed out workflow runs"},
-			{name: "scan", scanErr: errors.New("scan failed"), wantString: "list timed out workflow runs scan"},
-		}
-
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				db := &mockDBTX{
-					queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-						if tc.queryErr != nil {
-							return nil, tc.queryErr
-						}
-						return &mockRows{scanFns: []func(dest ...any) error{
-							func(...any) error {
-								return tc.scanErr
-							},
-						}}, nil
-					},
-				}
-
-				_, err := New(db).ListTimedOutWorkflowRuns(context.Background())
-				require.ErrorContains(t, err, tc.wantString)
 			})
 		}
 	})

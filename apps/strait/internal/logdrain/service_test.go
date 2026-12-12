@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/httputil"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/httputil"
 )
 
 func TestNewService_ClientTimeout(t *testing.T) {
 	t.Parallel()
-	svc := NewService()
+	svc := newTestService()
 	assert.Equal(t, 10*
 		time.Second, svc.
 		client.
@@ -29,13 +29,8 @@ func TestNewService_ClientTimeout(t *testing.T) {
 	)
 }
 
-func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime(t *testing.T) {
-	previousTransport := newServiceTransport
-	newServiceTransport = httputil.NewExternalTransport
-	t.Cleanup(func() {
-		newServiceTransport = previousTransport
-	})
-
+//nolint:paralleltest // swaps process state through httputil.SetLookupHostForTest
+func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime_EVT246(t *testing.T) {
 	var lookups atomic.Int32
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
 		if host != "rebind.test" {
@@ -46,7 +41,9 @@ func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime(t *testing.T) 
 	})
 	t.Cleanup(restore)
 
-	svc := NewService()
+	// Registration-time validation is skipped so the dial-time guard is what refuses.
+	svc := NewService(httputil.Strict())
+	svc.validate = func(context.Context, string) error { return nil }
 	err := svc.DrainRunEvents(context.Background(), &domain.LogDrain{
 		EndpointURL: "http://rebind.test/drain",
 		AuthType:    "none",
@@ -63,6 +60,8 @@ func TestDrainRunEvents_DefaultClientBlocksDNSRebindingAtSendTime(t *testing.T) 
 }
 
 func TestDrainRunEvents(t *testing.T) {
+	t.Parallel()
+
 	makeEvents := func() []domain.RunEvent {
 		return []domain.RunEvent{
 			{ID: "evt-1", RunID: "run-1", Message: "step started"},
@@ -201,7 +200,7 @@ func TestDrainRunEvents(t *testing.T) {
 			drain := tt.drain
 			drain.EndpointURL = srv.URL
 
-			svc := NewService()
+			svc := newTestService()
 			err := svc.DrainRunEvents(context.Background(), &drain, makeEvents())
 
 			if tt.wantErr {

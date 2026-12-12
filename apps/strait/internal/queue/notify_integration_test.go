@@ -10,12 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/queue"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/store"
+	"strait/internal/testutil"
+	"strait/internal/wake"
 )
 
 func TestNewQueueNotifier(t *testing.T) {
@@ -30,7 +33,6 @@ func TestNewQueueNotifier(t *testing.T) {
 
 	ch := notifier.Wake()
 	require.NotNil(t, ch)
-
 }
 
 func TestNewQueueNotifier_NilLogger(t *testing.T) {
@@ -42,7 +44,6 @@ func TestNewQueueNotifier_NilLogger(t *testing.T) {
 
 	notifier := queue.NewQueueNotifier(testDB.ConnStr, nil)
 	require.NotNil(t, notifier)
-
 }
 
 func TestQueueNotifier_WakeReceivesNotification(t *testing.T) {
@@ -198,30 +199,33 @@ func TestQueueNotifyTrigger_SingleEnqueueEmitsOneWake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	q := mustQueue(t)
+	// Wakes are sent after the commit, by the pool that made it.
+	pool := testutil.WakingPool(t, testDB.ConnStr)
+	q := queueOn(t, pool)
 	st := mustStore(t)
 	mustClean(t, ctx)
-	job := mustCreateJob(t, ctx, st, "project-notify-single")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-single"))
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
 
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx,
 		run))
-	require.EqualValues(t, 1, countQueueWakeNotifications(t, ctx,
+	require.Equal(t, 1, countQueueWakeNotifications(t, ctx,
 		listener,
 	))
-
 }
 
 func TestQueueNotifyTrigger_BatchEnqueueEmitsOneWake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	q := mustQueue(t)
+	// Wakes are sent after the commit, by the pool that made it.
+	pool := testutil.WakingPool(t, testDB.ConnStr)
+	q := queueOn(t, pool)
 	st := mustStore(t)
 	mustClean(t, ctx)
-	job := mustCreateJob(t, ctx, st, "project-notify-batch")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-batch"))
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
 
@@ -234,20 +238,21 @@ func TestQueueNotifyTrigger_BatchEnqueueEmitsOneWake(t *testing.T) {
 	require.Equal(t, int64(
 		len(runs)),
 		inserted)
-	require.EqualValues(t, 1, countQueueWakeNotifications(t, ctx,
+	require.Equal(t, 1, countQueueWakeNotifications(t, ctx,
 		listener,
 	))
-
 }
 
 func TestQueueNotifyTrigger_StatusUpdateQueuedEmitsOneWakePerStatement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	q := mustQueue(t)
+	// Wakes are sent after the commit, by the pool that made it.
+	pool := testutil.WakingPool(t, testDB.ConnStr)
+	q := queueOn(t, pool)
 	st := mustStore(t)
 	mustClean(t, ctx)
-	job := mustCreateJob(t, ctx, st, "project-notify-update-queued")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-update-queued"))
 
 	future := time.Now().Add(time.Hour)
 	ids := make([]string, 3)
@@ -261,53 +266,54 @@ func TestQueueNotifyTrigger_StatusUpdateQueuedEmitsOneWakePerStatement(t *testin
 		}
 		require.NoError(t, q.Enqueue(ctx,
 			run))
-
 	}
 
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
-	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE job_runs
-		SET status = 'queued', scheduled_at = NULL
+	if _, err := pool.Exec(ctx, `
+		UPDATE runs
+		SET state = 'queued', scheduled_at = NULL
 		WHERE id = ANY($1)
 	`, ids); err != nil {
 		require.Failf(t, "test failure",
 
 			"update delayed runs to queued: %v", err)
 	}
-	require.EqualValues(t, 1, countQueueWakeNotifications(t, ctx,
+	require.Equal(t, 1, countQueueWakeNotifications(t, ctx,
 		listener,
 	))
-
 }
 
 func TestQueueNotifyTrigger_NonQueuedTransitionEmitsNoWake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	// Wakes are sent after the commit, by the pool that made it and not before
+	// the write returns. Only the write under test goes through the pool that
+	// sends them: the enqueue's wake could otherwise arrive after LISTEN.
+	pool := testutil.WakingPool(t, testDB.ConnStr)
 	q := mustQueue(t)
 	st := mustStore(t)
 	mustClean(t, ctx)
-	job := mustCreateJob(t, ctx, st, "project-notify-nonqueued")
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-notify-nonqueued"))
 	run := &domain.JobRun{ID: newID(), JobID: job.ID, ProjectID: job.ProjectID}
 	require.NoError(t, q.Enqueue(ctx,
 		run))
 
 	listener := listenQueueWake(t, ctx)
 	defer listener.Close(context.Background())
-	if _, err := testDB.Pool.Exec(ctx, `
-		UPDATE job_runs
-		SET status = 'executing', started_at = NOW()
+	if _, err := pool.Exec(ctx, `
+		UPDATE runs
+		SET state = 'running', started_at = NOW()
 		WHERE id = $1
 	`, run.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update run to executing: %v", err)
 	}
-	require.EqualValues(t, 0, countQueueWakeNotifications(t, ctx,
+	require.Equal(t, 0, countQueueWakeNotifications(t, ctx,
 		listener,
 	))
-
 }
 
 func listenQueueWake(t *testing.T, ctx context.Context) *pgx.Conn {
@@ -354,4 +360,31 @@ func countQueueWakeNotifications(t *testing.T, ctx context.Context, listener *pg
 			count++
 		}
 	}
+}
+
+func TestQueueNotifierForChannel(t *testing.T) {
+	t.Run("EVT-135 a committed due webhook delivery wakes the webhook listener", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		require.NoError(t, testDB.CleanTables(ctx))
+
+		listener := queue.NewQueueNotifier(testDB.ConnStr, slog.New(slog.DiscardHandler)).ForChannel(wake.WebhookQueue)
+		var running conc.WaitGroup
+		defer running.Wait()
+		defer cancel()
+		running.Go(func() { listener.Run(ctx) })
+		require.Eventually(t, func() bool { return listener.ConnectionAge() > 0 }, 10*time.Second, 5*time.Millisecond)
+
+		due := time.Now().Add(-time.Second)
+		require.NoError(t, store.New(testutil.WakingPool(t, testDB.ConnStr)).CreateWebhookDelivery(ctx, &domain.WebhookDelivery{
+			ProjectID: testutil.ID("webhook-wake"), WebhookURL: "https://example.com/hook",
+			Status: domain.WebhookStatusPending, MaxAttempts: 3, NextRetryAt: &due, Payload: []byte(`{}`),
+		}))
+
+		select {
+		case <-listener.Wake():
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "no wake")
+		}
+	})
 }

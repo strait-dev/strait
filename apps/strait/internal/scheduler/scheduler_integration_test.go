@@ -10,16 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 var (
@@ -71,7 +72,6 @@ func intTestQueue(t *testing.T) *queue.PgQueQueue {
 func intTestClean(t *testing.T, ctx context.Context) {
 	t.Helper()
 	require.NoError(t, getTestDB(t).CleanTables(ctx))
-
 }
 
 func intNewID() string {
@@ -99,6 +99,20 @@ func intCreateJob(t *testing.T, ctx context.Context, st *store.Queries, projectI
 	return job
 }
 
+// intAgeAttempt makes the open attempt of a claimed run look as if its worker sent its last
+// heartbeat at the given time.
+func intAgeAttempt(t *testing.T, ctx context.Context, runID string, heartbeat time.Time) {
+	t.Helper()
+	tag, err := getTestDB(t).Pool.Exec(ctx, `
+		UPDATE run_attempts
+		SET started_at = $2::timestamptz - interval '5 minutes',
+		    heartbeat_at = $2::timestamptz,
+		    lease_duration = interval '0'
+		WHERE run_id = $1::uuid AND outcome IS NULL`, runID, heartbeat)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, tag.RowsAffected())
+}
+
 func intClaimRuns(t *testing.T, ctx context.Context, q *queue.PgQueQueue, want int) []domain.JobRun {
 	t.Helper()
 	claimed := make([]domain.JobRun, 0, want)
@@ -119,37 +133,6 @@ func intClaimRuns(t *testing.T, ctx context.Context, q *queue.PgQueQueue, want i
 	return claimed
 }
 
-// 1. Cron job scheduling with real Postgres: create a cron job, verify
-//    LoadJobs reads it and the scheduler registers the entry.
-
-func TestIntegration_CronLoadJobs(t *testing.T) {
-	ctx := context.Background()
-	st := intTestStore(t)
-	intTestClean(t, ctx)
-	q := intTestQueue(t)
-
-	// Create a cron job (every minute).
-	_ = intCreateJob(t, ctx, st, "proj-cron-load", func(j *domain.Job) {
-		cron := "* * * * *"
-		j.Cron = cron
-	})
-
-	// Also create a disabled cron job -- should not be loaded.
-	_ = intCreateJob(t, ctx, st, "proj-cron-load", func(j *domain.Job) {
-		cron := "*/5 * * * *"
-		j.Cron = cron
-		j.Enabled = false
-	})
-
-	cs := scheduler.NewCronScheduler(ctx, st, q, nil)
-	require.NoError(t, cs.LoadJobs(ctx))
-
-	// Start and immediately stop to verify no panic.
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
-}
-
 // 2. Cron job triggers enqueue into real DB.
 
 func TestIntegration_CronTriggerEnqueuesRun(t *testing.T) {
@@ -160,19 +143,19 @@ func TestIntegration_CronTriggerEnqueuesRun(t *testing.T) {
 
 	// Create a cron job with "every second" (cron library supports seconds only via
 	// custom parser -- use every minute and manually trigger instead).
-	job := intCreateJob(t, ctx, st, "proj-cron-trigger", func(j *domain.Job) {
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-cron-trigger"), func(j *domain.Job) {
 		// Every minute.
 		cron := "* * * * *"
 		j.Cron = cron
 	})
 
-	cs := scheduler.NewCronScheduler(ctx, st, q, nil)
-	require.NoError(t, cs.LoadJobs(ctx))
-
-	cs.Start()
+	cs := scheduler.NewCronScheduler(st, q, nil).WithAdvisoryLocker(st)
+	leadCtx, cancel := context.WithCancel(ctx)
+	var leader conc.WaitGroup
+	leader.Go(func() { cs.Run(leadCtx) })
 	defer func() {
-		stopCtx := cs.Stop()
-		<-stopCtx.Done()
+		cancel()
+		leader.Wait()
 	}()
 
 	// Wait for the cron to fire (up to 70s for next minute boundary).
@@ -212,7 +195,6 @@ done:
 
 		dequeued[0].ProjectID,
 	)
-
 }
 
 // 3. Batch flusher with real DB: items are flushed into a run.
@@ -224,7 +206,7 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 	q := intTestQueue(t)
 
 	// Create a job with batch settings: max_size=3.
-	job := intCreateJob(t, ctx, st, "proj-batch", func(j *domain.Job) {
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-batch"), func(j *domain.Job) {
 		j.BatchMaxSize = 3
 		j.BatchWindowSecs = 0 // flush only on size.
 	})
@@ -241,11 +223,10 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 		}
 		require.NoError(t, st.InsertBatchBufferItem(ctx,
 			item))
-
 	}
 
 	// Verify items are flushable.
-	batches, err := st.ListFlushableBatches(ctx)
+	batches, err := st.ListFlushableBatches(ctx, store.HeldBatches{})
 	require.NoError(t, err)
 	require.NotEmpty(t, batches)
 
@@ -254,7 +235,7 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 	flusherCtx, flusherCancel := context.WithTimeout(ctx, 3*time.Second)
 	defer flusherCancel()
 
-	go flusher.Run(flusherCtx)
+	go flusher.Job().Run(flusherCtx)
 
 	// Poll for enqueued run.
 	deadline := time.After(5 * time.Second)
@@ -277,7 +258,7 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 					require.NotNil(t, r.Payload)
 
 					var payload map[string][]json.RawMessage
-					require.Nil(t, json.
+					require.NoError(t, json.
 						Unmarshal(
 							r.Payload,
 							&payload))
@@ -285,8 +266,8 @@ func TestIntegration_BatchFlusher(t *testing.T) {
 
 					// Batch buffer should be drained.
 					count, cErr := st.CountBatchBufferItems(ctx, job.ID, "default")
-					require.Nil(t, cErr)
-					require.EqualValues(t, 0, count)
+					require.NoError(t, cErr)
+					require.Equal(t, 0, count)
 
 					return
 				}
@@ -304,7 +285,7 @@ func TestIntegration_ReaperStaleRunDetection_RetriesWhenAttemptsRemain(t *testin
 	intTestClean(t, ctx)
 	q := intTestQueue(t)
 
-	job := intCreateJob(t, ctx, st, "proj-stale-reaper")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-stale-reaper"))
 
 	// Create a run and move it to executing state.
 	run := &domain.JobRun{
@@ -318,26 +299,8 @@ func TestIntegration_ReaperStaleRunDetection_RetriesWhenAttemptsRemain(t *testin
 	// Dequeue to move to dequeued status.
 	_ = intClaimRuns(t, ctx, q, 1)
 
-	// Transition to executing with an old heartbeat (simulating stale).
-	staleHeartbeat := time.Now().Add(-10 * time.Minute)
-	startedAt := time.Now().Add(-15 * time.Minute)
-	if _, err := getTestDB(t).Pool.Exec(ctx, `
-		UPDATE job_run_state
-		SET status = $2, started_at = $3, heartbeat_at = $4, finished_at = NULL, updated_at = NOW()
-		WHERE run_id = $1
-	`, run.ID, domain.StatusExecuting, startedAt, staleHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed stale executing state: %v", err)
-	}
-	if _, err := getTestDB(t).Pool.Exec(ctx, `
-		INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-		VALUES ($1, $2, FALSE)
-	`, run.ID, staleHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"age heartbeat row: %v", err)
-	}
+	// Age the heartbeat of the claimed attempt (simulating stale).
+	intAgeAttempt(t, ctx, run.ID, time.Now().Add(-10*time.Minute))
 
 	// Create a reaper with a 5-minute stale threshold.
 	reaper := scheduler.NewReaper(st, time.Second, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil)
@@ -346,31 +309,15 @@ func TestIntegration_ReaperStaleRunDetection_RetriesWhenAttemptsRemain(t *testin
 	// Verify the stale execution was requeued instead of terminally crashed.
 	got, err := st.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, domain.StatusQueued,
+	require.Equal(t, domain.RunStateQueued,
 
 		got.Status,
 	)
-	require.EqualValues(t, 2, got.Attempt)
+	require.Equal(t, 2, got.Attempt)
 	require.Nil(t, got.FinishedAt)
 
-	var retryAttempt int
-	var nextRetryAt time.Time
-	require.NoError(t, getTestDB(t).Pool.
-		QueryRow(ctx,
-			`
-		SELECT attempt, next_retry_at
-		FROM job_retries
-		WHERE run_id = $1 AND cleared = FALSE
-		ORDER BY id DESC
-		LIMIT 1`,
-
-			run.ID,
-		).Scan(&retryAttempt, &nextRetryAt))
-	require.EqualValues(t, 2, retryAttempt)
-	require.True(t, nextRetryAt.
-		After(time.
-			Now().Add(-time.Second)))
-
+	require.NotNil(t, got.NextRetryAt)
+	require.True(t, got.NextRetryAt.After(time.Now().Add(-time.Second)))
 }
 
 func TestIntegration_ReaperStaleRunDetection_CrashesWhenAttemptsExhausted(t *testing.T) {
@@ -379,7 +326,7 @@ func TestIntegration_ReaperStaleRunDetection_CrashesWhenAttemptsExhausted(t *tes
 	intTestClean(t, ctx)
 	q := intTestQueue(t)
 
-	job := intCreateJob(t, ctx, st, "proj-stale-reaper-exhausted", func(j *domain.Job) {
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-stale-reaper-exhausted"), func(j *domain.Job) {
 		j.MaxAttempts = 1
 	})
 
@@ -393,37 +340,18 @@ func TestIntegration_ReaperStaleRunDetection_CrashesWhenAttemptsExhausted(t *tes
 
 	_ = intClaimRuns(t, ctx, q, 1)
 
-	staleHeartbeat := time.Now().Add(-10 * time.Minute)
-	startedAt := time.Now().Add(-15 * time.Minute)
-	if _, err := getTestDB(t).Pool.Exec(ctx, `
-		UPDATE job_run_state
-		SET status = $2, started_at = $3, heartbeat_at = $4, finished_at = NULL, updated_at = NOW()
-		WHERE run_id = $1
-	`, run.ID, domain.StatusExecuting, startedAt, staleHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed stale executing state: %v", err)
-	}
-	if _, err := getTestDB(t).Pool.Exec(ctx, `
-		INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-		VALUES ($1, $2, FALSE)
-	`, run.ID, staleHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"age heartbeat row: %v", err)
-	}
+	intAgeAttempt(t, ctx, run.ID, time.Now().Add(-10*time.Minute))
 
 	reaper := scheduler.NewReaper(st, time.Second, 5*time.Minute, 30*24*time.Hour, 90*24*time.Hour, false, nil)
 	reaper.ReapOnce(ctx)
 
 	got, err := st.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.Equal(t, domain.StatusCrashed,
+	require.Equal(t, domain.RunStateDeadLetter,
 
 		got.Status,
 	)
 	require.NotNil(t, got.FinishedAt)
-
 }
 
 // 5. Advisory lock behavior: verify only one scheduler instance processes.
@@ -469,7 +397,6 @@ func TestIntegration_AdvisoryLockExclusivity(t *testing.T) {
 		lockID))
 
 	// Clean up.
-
 }
 
 // 6. SLO evaluation with real metrics stored in DB.
@@ -479,7 +406,7 @@ func TestIntegration_SLOEvaluation(t *testing.T) {
 	st := intTestStore(t)
 	intTestClean(t, ctx)
 
-	job := intCreateJob(t, ctx, st, "proj-slo-eval")
+	job := intCreateJob(t, ctx, st, testutil.ID("proj-slo-eval"))
 
 	// Create some completed and failed runs so GetJobHealthStats returns data.
 	for i := range 10 {
@@ -494,20 +421,20 @@ func TestIntegration_SLOEvaluation(t *testing.T) {
 		finishedAt := startedAt.Add(time.Duration(i+1) * time.Second)
 
 		// Make 8 out of 10 complete, 2 fail.
-		targetStatus := domain.StatusCompleted
+		targetStatus := domain.RunStateCompleted
 		if i >= 8 {
-			targetStatus = domain.StatusFailed
+			targetStatus = domain.RunStateFailed
 		}
 		run.Status = targetStatus
 		run.StartedAt = &startedAt
 		run.HeartbeatAt = &startedAt
 		run.FinishedAt = &finishedAt
-		if targetStatus == domain.StatusFailed {
+		if targetStatus == domain.RunStateFailed {
 			run.Error = "simulated failure"
+			run.FailureReason = domain.FailureReasonJobError
 		}
 		require.NoError(t, st.CreateRun(ctx,
 			run))
-
 	}
 
 	// Create an SLO: 99% success rate over 24 hours.
@@ -526,6 +453,8 @@ func TestIntegration_SLOEvaluation(t *testing.T) {
 	allSLOs, err := st.ListAllJobSLOs(ctx)
 	require.NoError(t, err)
 	require.Len(t, allSLOs, 1)
+
+	require.NoError(t, testutil.RollUpRuns(ctx, getTestDB(t).Pool))
 
 	// Run the SLO evaluator.
 	evaluator := scheduler.NewSLOEvaluator(st, nil)
@@ -547,10 +476,9 @@ func TestIntegration_SLOEvaluation(t *testing.T) {
 	// budget = 1 - ((1-0.8)/(1-0.99)) = 1 - (0.2/0.01) = 1 - 20 = clamped to 0
 
 	// Verify pruning works without error.
-	pruned, err := st.PruneSLOEvaluations(ctx, 1)
+	pruned, err := st.PruneSLOEvaluationsBefore(ctx, time.Now().Add(-90*24*time.Hour))
 	require.NoError(t, err)
 	assert.EqualValues(t, 0, pruned)
 
-	// We only have 1 evaluation and keep=1, so nothing should be pruned.
-
+	// The only evaluation is fresh, so nothing is pruned.
 }

@@ -5,16 +5,15 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestListRunningStepRunsByWorkflowRun(t *testing.T) {
@@ -22,7 +21,7 @@ func TestListRunningStepRunsByWorkflowRun(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-running-step-runs", domain.StepRunning)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-running-step-runs"), domain.StepRunning)
 
 	// Create a second step run in pending status.
 	pendingSR := testutil.BuildWorkflowStepRun(wfRun.ID, stepRun.WorkflowStepID, &testutil.WorkflowStepRunOpts{
@@ -43,8 +42,7 @@ func TestListRunningStepRunsByWorkflowRun(t *testing.T) {
 	// Empty case.
 	empty, err := q.ListRunningStepRunsByWorkflowRun(ctx, newID(), 100)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestListStepRunStatusesByWorkflowRun(t *testing.T) {
@@ -52,7 +50,7 @@ func TestListStepRunStatusesByWorkflowRun(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-step-run-statuses", domain.StepRunning)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-step-run-statuses"), domain.StepRunning)
 
 	statuses, err := q.ListStepRunStatusesByWorkflowRun(ctx, wfRun.ID)
 	require.NoError(t, err)
@@ -66,8 +64,7 @@ func TestListStepRunStatusesByWorkflowRun(t *testing.T) {
 	// Empty case.
 	empty, err := q.ListStepRunStatusesByWorkflowRun(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestListStepRunsByWorkflowRun_CursorMovesForward(t *testing.T) {
@@ -75,7 +72,7 @@ func TestListStepRunsByWorkflowRun_CursorMovesForward(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	wf, wfRun, first := mustCreateWorkflowStepFixture(t, ctx, q, "project-step-run-cursor-"+newID(), domain.StepPending)
+	wf, wfRun, first := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-step-run-cursor-"+newID()), domain.StepPending)
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(wf.ProjectID)})
 	secondStep := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
 		JobID:   new(stepJob.ID),
@@ -117,20 +114,11 @@ func TestListStepRunsByWorkflowRun_CursorMovesForward(t *testing.T) {
 			ID)
 
 	cursor := page1[1].CreatedAt
-	page2, err := q.ListStepRunsByWorkflowRun(ctx, wfRun.ID, 2, &cursor)
+	page2, err := q.ListStepRunsByWorkflowRun(ctx, wfRun.ID, 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.False(t, len(page2) != 1 ||
 		page2[0].
 			ID != third.ID)
-
-}
-
-func stepRunIDs(stepRuns []domain.WorkflowStepRun) []string {
-	ids := make([]string, 0, len(stepRuns))
-	for _, stepRun := range stepRuns {
-		ids = append(ids, stepRun.ID)
-	}
-	return ids
 }
 
 func TestUpdateStepRunStatusFrom(t *testing.T) {
@@ -138,7 +126,7 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, _, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-step-run-status-from", domain.StepPending)
+	_, _, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-step-run-status-from"), domain.StepPending)
 	require.NoError(t, q.UpdateStepRunStatusFrom(ctx, stepRun.ID,
 		domain.StepPending,
 
@@ -215,7 +203,7 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 
 		xminAfterChange,
 	)
-	require.EqualValues(t, 2, attemptAfterChange)
+	require.Equal(t, 2, attemptAfterChange)
 
 	// Conflict: try from pending again (already running).
 	err = q.UpdateStepRunStatusFrom(ctx, stepRun.ID, domain.StepPending, domain.StepCompleted, nil)
@@ -226,7 +214,6 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 		"bad_field": "x",
 	})
 	require.Error(t, err)
-
 }
 
 func TestCountNonTerminalStepRuns(t *testing.T) {
@@ -234,17 +221,16 @@ func TestCountNonTerminalStepRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, _ := mustCreateWorkflowStepFixture(t, ctx, q, "project-count-non-terminal", domain.StepPending)
+	_, wfRun, _ := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-count-non-terminal"), domain.StepPending)
 
 	count, err := q.CountNonTerminalStepRuns(ctx, wfRun.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	require.Equal(t, 1, count)
 
 	// Empty case.
 	zeroCount, err := q.CountNonTerminalStepRuns(ctx, newID())
 	require.NoError(t, err)
-	require.EqualValues(t, 0, zeroCount)
-
+	require.Equal(t, 0, zeroCount)
 }
 
 func TestListFailedStepRunRefs(t *testing.T) {
@@ -252,7 +238,7 @@ func TestListFailedStepRunRefs(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-failed-step-refs", domain.StepFailed)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-failed-step-refs"), domain.StepFailed)
 
 	refs, err := q.ListFailedStepRunRefs(ctx, wfRun.ID)
 	require.NoError(t, err)
@@ -264,8 +250,7 @@ func TestListFailedStepRunRefs(t *testing.T) {
 	// Empty case.
 	empty, err := q.ListFailedStepRunRefs(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestCancelNonTerminalStepRuns(t *testing.T) {
@@ -273,7 +258,7 @@ func TestCancelNonTerminalStepRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, _ := mustCreateWorkflowStepFixture(t, ctx, q, "project-cancel-step-runs", domain.StepPending)
+	_, wfRun, _ := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-cancel-step-runs"), domain.StepPending)
 
 	now := time.Now().UTC()
 	affected, err := q.CancelNonTerminalStepRuns(ctx, wfRun.ID, now, "workflow canceled")
@@ -284,7 +269,6 @@ func TestCancelNonTerminalStepRuns(t *testing.T) {
 	affected2, err := q.CancelNonTerminalStepRuns(ctx, wfRun.ID, now, "workflow canceled")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, affected2)
-
 }
 
 func TestSkipStepRunsByRefs(t *testing.T) {
@@ -292,7 +276,7 @@ func TestSkipStepRunsByRefs(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-skip-step-runs", domain.StepPending)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-skip-step-runs"), domain.StepPending)
 
 	now := time.Now().UTC()
 	affected, err := q.SkipStepRunsByRefs(ctx, wfRun.ID, []string{stepRun.StepRef}, now)
@@ -310,7 +294,6 @@ func TestSkipStepRunsByRefs(t *testing.T) {
 	zero, err := q.SkipStepRunsByRefs(ctx, wfRun.ID, []string{}, now)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, zero)
-
 }
 
 func TestGetStepOutputs(t *testing.T) {
@@ -318,7 +301,7 @@ func TestGetStepOutputs(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, "project-step-outputs", domain.StepCompleted)
+	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, testutil.ID("project-step-outputs"), domain.StepCompleted)
 	require.NoError(t, q.UpdateStepRunStatus(ctx,
 		stepRun.ID, domain.
 			StepCompleted,
@@ -339,8 +322,7 @@ func TestGetStepOutputs(t *testing.T) {
 	// Unknown step ref.
 	empty, err := q.GetStepOutputs(ctx, wfRun.ID, []string{"nonexistent"})
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestListRunnableStepRunsByWorkflowRun(t *testing.T) {
@@ -348,7 +330,7 @@ func TestListRunnableStepRunsByWorkflowRun(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-runnable-step-runs"
+	projectID := testutil.ID("project-runnable-step-runs")
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 	})
@@ -380,8 +362,7 @@ func TestListRunnableStepRunsByWorkflowRun(t *testing.T) {
 	// Empty case.
 	empty, err := q.ListRunnableStepRunsByWorkflowRun(ctx, newID(), 100)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestGetCostGateDefaultAction(t *testing.T) {
@@ -392,8 +373,7 @@ func TestGetCostGateDefaultAction(t *testing.T) {
 	// Empty result for a nonexistent step run.
 	action, err := q.GetCostGateDefaultAction(ctx, newID())
 	require.NoError(t, err)
-	require.Equal(t, "", action)
-
+	require.Empty(t, action)
 }
 
 func TestGetCostGateDefaultAction_UsesVersionSnapshot(t *testing.T) {
@@ -401,7 +381,7 @@ func TestGetCostGateDefaultAction_UsesVersionSnapshot(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cost-gate-snapshot-" + newID()
+	projectID := testutil.ID("project-cost-gate-snapshot-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("workflow-" + newID()),
@@ -446,7 +426,6 @@ func TestGetCostGateDefaultAction_UsesVersionSnapshot(t *testing.T) {
 
 		action,
 	)
-
 }
 
 func TestGetCostGateDefaultAction_UsesWorkflowRunVersion(t *testing.T) {
@@ -454,7 +433,7 @@ func TestGetCostGateDefaultAction_UsesWorkflowRunVersion(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cost-gate-version-" + newID()
+	projectID := testutil.ID("project-cost-gate-version-" + newID())
 	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
 		ProjectID: new(projectID),
 		Name:      new("workflow-" + newID()),
@@ -536,7 +515,6 @@ func TestGetCostGateDefaultAction_UsesWorkflowRunVersion(t *testing.T) {
 
 		v2Action,
 	)
-
 }
 
 func TestListOrphanedStepRuns_Empty(t *testing.T) {
@@ -546,10 +524,7 @@ func TestListOrphanedStepRuns_Empty(t *testing.T) {
 
 	orphans, err := q.ListOrphanedStepRuns(ctx)
 	require.NoError(t, err)
-	require.Len(t, orphans,
-
-		0)
-
+	require.Empty(t, orphans)
 }
 
 func TestGetWorkflowStepRun_NotFound(t *testing.T) {
@@ -558,10 +533,8 @@ func TestGetWorkflowStepRun_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetWorkflowStepRun(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrWorkflowStepRunNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWorkflowStepRunNotFound)
 }
 
 func TestIncrementStepRunAttempt_NotFound(t *testing.T) {
@@ -571,8 +544,6 @@ func TestIncrementStepRunAttempt_NotFound(t *testing.T) {
 
 	err := q.IncrementStepRunAttempt(ctx, newID(), 2)
 	require.Error(t, err)
-	require.True(t, errors.Is(err, store.
-		ErrWorkflowStepRunNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrWorkflowStepRunNotFound)
 }

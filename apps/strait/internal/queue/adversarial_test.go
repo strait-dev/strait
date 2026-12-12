@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // successMockDB returns a mockDBTX that simulates a successful enqueue.
@@ -64,7 +64,7 @@ func TestEnqueue_AdversarialIdempotencyKey(t *testing.T) {
 	err := q.Enqueue(context.Background(), run)
 	require.NoError(t, err)
 	assert.Equal(t,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 		run.Status,
 	)
 }
@@ -114,7 +114,7 @@ func TestEnqueue_EmptyIdempotencyKey(t *testing.T) {
 		err, domain.ErrIdempotencyConflict)
 }
 
-func TestPriority_IntMin(t *testing.T) {
+func TestPriority_IntMin_RUNS190(t *testing.T) {
 	t.Parallel()
 
 	var capturedArgs []any
@@ -133,14 +133,8 @@ func TestPriority_IntMin(t *testing.T) {
 			Priority,
 	)
 
-	// Verify the priority was passed as arg index 16 (0-based).
-	if len(capturedArgs) > 16 {
-		if p, ok := capturedArgs[16].(int); ok && p != math.MinInt32 {
-			assert.Failf(t, "test failure",
-
-				"captured priority arg = %d, want %d", p, math.MinInt32)
-		}
-	}
+	require.Greater(t, len(capturedArgs), runPriorityArg)
+	assert.Equal(t, math.MinInt32, capturedArgs[runPriorityArg])
 }
 
 func TestPriority_IntMax(t *testing.T) {
@@ -293,7 +287,8 @@ func TestEnqueue_TagsMarshalError(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify tags are marshalled correctly by confirming the run was accepted.
-	tagsJSON, _ := json.Marshal(run.Tags)
+	tagsJSON, err := json.Marshal(run.Tags)
+	require.NoError(t, err)
 	assert.JSONEq(t,
 		`{"key":"value"}`,
 		string(tagsJSON))

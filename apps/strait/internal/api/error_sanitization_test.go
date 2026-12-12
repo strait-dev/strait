@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWriteTypedError_SanitizesRawError(t *testing.T) {
+func TestWriteTypedError_SanitizesRawError_REST083(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -26,25 +27,25 @@ func TestWriteTypedError_SanitizesRawError(t *testing.T) {
 	}{
 		{
 			name:     "SQL error not leaked",
-			err:      fmt.Errorf("pq: relation \"users\" does not exist"),
+			err:      errors.New("pq: relation \"users\" does not exist"),
 			leaked:   "pq: relation",
 			wantCode: http.StatusInternalServerError,
 		},
 		{
 			name:     "file path not leaked",
-			err:      fmt.Errorf("open /var/data/secrets.json: no such file or directory"),
+			err:      errors.New("open /var/data/secrets.json: no such file or directory"),
 			leaked:   "/var/data",
 			wantCode: http.StatusInternalServerError,
 		},
 		{
 			name:     "connection string not leaked",
-			err:      fmt.Errorf("dial tcp 10.0.0.5:5432: connection refused"),
+			err:      errors.New("dial tcp 10.0.0.5:5432: connection refused"),
 			leaked:   "10.0.0.5",
 			wantCode: http.StatusInternalServerError,
 		},
 		{
 			name:     "stack trace not leaked",
-			err:      fmt.Errorf("goroutine 42 [running]:\nmain.handler(0xc0001a2000)"),
+			err:      errors.New("goroutine 42 [running]:\nmain.handler(0xc0001a2000)"),
 			leaked:   "goroutine",
 			wantCode: http.StatusInternalServerError,
 		},
@@ -55,7 +56,7 @@ func TestWriteTypedError_SanitizesRawError(t *testing.T) {
 			t.Parallel()
 
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/test", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 			writeTypedError(w, r, tc.err)
 			assert.Equal(t, tc.wantCode,
@@ -68,11 +69,11 @@ func TestWriteTypedError_SanitizesRawError(t *testing.T) {
 	}
 }
 
-func TestWriteTypedError_PreservesKnownErrorTypes(t *testing.T) {
+func TestWriteTypedError_PreservesKnownErrorTypes_REST084(t *testing.T) {
 	t.Parallel()
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	apiErr := &typedAPIError{
 		status: http.StatusBadRequest,
@@ -108,7 +109,7 @@ func TestWriteTypedError_WrappedError_NoLeak(t *testing.T) {
 	wrapped := fmt.Errorf("database query failed: %w", inner)
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	writeTypedError(w, r, wrapped)
 
@@ -121,7 +122,7 @@ func TestWriteTypedError_Huma5xxDoesNotLeakMessage(t *testing.T) {
 	t.Parallel()
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	writeTypedError(w, r, huma.Error500InternalServerError("failed to retry workflow run: pq: relation workflow_runs missing"))
 	require.Equal(t, http.StatusInternalServerError,
@@ -142,7 +143,7 @@ func TestWriteTypedError_Huma4xxKeepsPublicMessage(t *testing.T) {
 	t.Parallel()
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/test", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	writeTypedError(w, r, huma.Error404NotFound("job not found"))
 	require.Equal(t, http.StatusNotFound,
@@ -152,7 +153,31 @@ func TestWriteTypedError_Huma4xxKeepsPublicMessage(t *testing.T) {
 		String(), "job not found")
 }
 
-func FuzzWriteTypedError(f *testing.F) {
+// plainErrorAnswer is the body writeTypedError writes for an error that carries
+// no answer of its own: the same for every such error, so that none of its text
+// reaches the client.
+func plainErrorAnswer(tb testing.TB, ctx context.Context, err error) (status int, body string) {
+	tb.Helper()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/fuzz", bytes.NewReader(nil))
+	writeTypedError(w, r, err)
+	return w.Code, w.Body.String()
+}
+
+// A short message is found in any body by chance, as "a" is in "an": the body
+// is compared whole with the one for a fixed error instead.
+func TestWriteTypedError_EveryPlainErrorGetsOneAnswer_TOOL183(t *testing.T) {
+	t.Parallel()
+	_, want := plainErrorAnswer(t, t.Context(), errors.New("a fixed failure"))
+	require.NotEmpty(t, want)
+	for _, msg := range []string{"a", "e", "internal", "", "pq: relation \"users\" does not exist"} {
+		code, body := plainErrorAnswer(t, t.Context(), errors.New(msg))
+		assert.Equal(t, http.StatusInternalServerError, code, msg)
+		assert.Equal(t, want, body, msg)
+	}
+}
+
+func FuzzWriteTypedError_REST085(f *testing.F) {
 	f.Add("simple error")
 	f.Add("pq: relation \"users\" does not exist")
 	f.Add("open /etc/passwd: permission denied")
@@ -160,22 +185,13 @@ func FuzzWriteTypedError(f *testing.F) {
 	f.Add("goroutine 1 [running]:\nmain.main()")
 	f.Add("password=hunter2&token=abc123")
 	f.Add("")
+	f.Add("a")
 	f.Add(strings.Repeat("x", 10000))
+	_, want := plainErrorAnswer(f, f.Context(), errors.New("a fixed failure"))
 
 	f.Fuzz(func(t *testing.T, errMsg string) {
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/fuzz", bytes.NewReader(nil))
-
-		writeTypedError(w, r, errors.New(errMsg))
-		assert.Equal(t, http.StatusInternalServerError,
-
-			w.Code)
-
-		body := w.Body.String()
-		assert.False(t, errMsg != "" &&
-			errMsg !=
-				"internal server error" &&
-			strings.Contains(body,
-				errMsg))
+		code, body := plainErrorAnswer(t, t.Context(), errors.New(errMsg))
+		assert.Equal(t, http.StatusInternalServerError, code)
+		assert.Equal(t, want, body, "the answer to a plain error depends on its text")
 	})
 }

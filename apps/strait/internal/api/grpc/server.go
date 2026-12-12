@@ -4,6 +4,7 @@ package grpc
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -12,12 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-	"strait/internal/store"
-
 	"github.com/redis/go-redis/v9"
 	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc"
@@ -25,6 +20,20 @@ import (
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/config"
+	"strait/internal/domain"
+	"strait/internal/pubsub"
+	"strait/internal/store"
+)
+
+// Message size caps on the worker stream. The receive cap keeps a hostile worker
+// from sending a huge message; a message over it closes the stream with
+// ResourceExhausted.
+const (
+	maxWorkerRecvMsgBytes = 1 * 1024 * 1024 // 1 MiB
+	maxWorkerSendMsgBytes = 4 * 1024 * 1024 // 4 MiB
 )
 
 // Server wraps the gRPC server and all its dependencies.
@@ -38,26 +47,33 @@ type Server struct {
 	authLimiter     grpcAuthLimiter
 	apiKeyResolver  apiKeyResolver
 	secretDecryptor SecretDecryptor
-	billingEnforcer planLimitEnforcer
-	edition         domain.Edition
+	connectionLimit ConnectionLimit
 	readyRunQueue   ReadyRunEnqueuer
+	liveness        *workerLiveness
+	logs            *logPublisher
+	audit           *auditGroup
 	gs              *grpc.Server
 	version         string
+	// background replaces the database sync and sweep loops that Serve runs;
+	// tests use it to hold a loop open.
+	background []func(context.Context)
 }
 
-// planLimitEnforcer is the subset of *billing.Enforcer the gRPC stream uses to
-// gate connect-time worker registration. Defined here rather than imported as
-// the concrete *billing.Enforcer so the gRPC package stays free of a
-// circular dep on billing (billing already imports nothing from grpc, but the
-// interface seam keeps tests from needing a full Enforcer).
-type planLimitEnforcer interface {
-	CheckWorkerConnectionLimit(ctx context.Context, orgID string, currentActive int) error
-	GetActiveProjectOrgID(ctx context.Context, projectID string) (string, error)
-}
-
-type workerConnectionReservationEnforcer interface {
-	ReserveWorkerConnection(ctx context.Context, orgID, reservationID string, lease time.Duration) (func(), error)
-	RenewWorkerConnection(ctx context.Context, orgID, reservationID string, lease time.Duration) error
+// ConnectionLimit is the worker connection limit seam. The server calls
+// ReserveConnection while it registers a worker stream, before the stream is
+// added to the registry. A nil ConnectionLimit admits every worker.
+//
+// ReserveConnection returns a release function that the server calls when the
+// stream ends or its registration fails. A non-nil error refuses the stream
+// with codes.ResourceExhausted. RenewConnections extends the leases of many
+// reservations in one call and returns one error per reservation, in order; the
+// server calls it for reservations that have used a third of their lease, and
+// closes the stream of one only once its renewals have failed for as long as a
+// lease lasts. Existing connections are never evicted: this is a connect-time
+// gate.
+type ConnectionLimit interface {
+	ReserveConnection(ctx context.Context, projectID, reservationID string, lease time.Duration) (release func(), err error)
+	RenewConnections(ctx context.Context, refs []domain.WorkerConnectionRef, lease time.Duration) []error
 }
 
 // ReadyRunEnqueuer is implemented by queue backends that can emit a ready
@@ -92,12 +108,11 @@ func WithSecretDecryptor(dec SecretDecryptor) ServerOption {
 	}
 }
 
-// WithBillingEnforcer attaches a plan-limit enforcer used to gate worker
-// registration by tier. Cloud registrations fail closed when this dependency
-// is absent; community/self-hosted builds skip the billing gate.
-func WithBillingEnforcer(enforcer planLimitEnforcer) ServerOption {
+// WithConnectionLimit attaches the worker connection limit consulted when a
+// worker stream registers.
+func WithConnectionLimit(limit ConnectionLimit) ServerOption {
 	return func(s *Server) {
-		s.billingEnforcer = enforcer
+		s.connectionLimit = limit
 	}
 }
 
@@ -115,11 +130,11 @@ func WithReadyRunEnqueuer(enqueuer ReadyRunEnqueuer) ServerOption {
 //     run-result / log-line fan-out. A nil publisher would panic the first
 //     time a worker connects (Subscribe / Publish dereference). We refuse
 //     to boot rather than serve a half-functional stream.
-//   - Returns an error if TLS is configured but cert/key cannot be loaded —
+//   - Returns an error if TLS is configured but cert/key cannot be loaded;
 //     silent fallback to plaintext would leak API keys in transit.
 func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, opts ...ServerOption) (*Server, error) {
 	if pub == nil {
-		return nil, fmt.Errorf("grpc server: pubsub publisher is required (set REDIS_URL or disable GRPC_ENABLED)")
+		return nil, errors.New("grpc server: pubsub publisher is required (set REDIS_URL or disable GRPC_ENABLED)")
 	}
 	s := &Server{
 		cfg:            cfg,
@@ -128,8 +143,7 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 		registry:       NewConnectionRegistry(),
 		resultChannels: NewResultChannelRegistry(),
 		apiKeyResolver: queryAPIKeyResolver(queries),
-		edition:        domain.ParseEdition(""),
-		version:        "unknown",
+		version:        wordUnknown,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -142,7 +156,14 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 		// deployment that omits it does not silently run without throttling.
 		slog.Warn("grpc server: no auth limiter configured; gRPC worker authentication is NOT rate limited")
 	}
-	gs, err := s.buildServer()
+	svc := s.newWorkerService()
+	s.liveness = newWorkerLiveness(s.registry, s.queries, s.connectionLimit, svc.workerConnectionLease(), s.dbSyncInterval())
+	svc.liveness = s.liveness
+	s.logs = newLogPublisher(s.pub, logPublishQueue)
+	svc.logs = s.logs
+	s.audit = newAuditGroup(s.queries)
+	svc.audit = s.audit
+	gs, err := s.buildServer(svc)
 	if err != nil {
 		return nil, err
 	}
@@ -158,8 +179,10 @@ func (s *Server) Registry() *ConnectionRegistry {
 // WorkerDispatcher returns a WorkerDispatcher wired to this server's registry
 // and result channel registry. Used by the executor to dispatch worker-mode runs.
 func (s *Server) WorkerDispatcher(jwtSigningKey string) *WorkerDispatcher {
-	return NewWorkerDispatcher(s.registry, s.queries, jwtSigningKey, s.resultChannels).
+	dispatcher := NewWorkerDispatcher(s.registry, s.queries, jwtSigningKey, s.resultChannels).
 		WithSecretDecryptor(s.secretDecryptor)
+	dispatcher.readyRunQueue = s.readyRunQueue
+	return dispatcher
 }
 
 // SetRunResultFinalizer wires the executor-owned completion path for worker
@@ -170,7 +193,87 @@ func (s *Server) SetRunResultFinalizer(finalizer WorkerRunResultFinalizer) {
 	}
 }
 
-func (s *Server) buildServer() (*grpc.Server, error) {
+// Serve starts the gRPC listener and blocks until ctx is cancelled or an error occurs.
+// It also starts the liveness flush, log publisher, and sweep background loops.
+func (s *Server) Serve(ctx context.Context) error {
+	if !s.cfg.GRPCEnabled {
+		slog.Info("grpc server disabled via GRPC_ENABLED=false")
+		<-ctx.Done()
+		return nil
+	}
+
+	if err := validateGRPCPlaintextExposure(s.cfg); err != nil {
+		return err
+	}
+
+	addr := grpcListenAddress(s.cfg)
+	// The listener must open even when ctx is already over: Serve then stops
+	// it through GracefulStop.
+	ln, err := (&net.ListenConfig{}).Listen(context.WithoutCancel(ctx), "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("grpc listen %s: %w", addr, err)
+	}
+	slog.Info("grpc server listening", "addr", addr)
+
+	defer s.startStreamWork(ctx)()
+
+	// Serve returns only after everything it started has ended, so the caller can
+	// close the database and Redis behind it. The context is ended on every
+	// return, which also ends the loops and the stop watcher when Serve fails on
+	// its own.
+	ctx, cancel := context.WithCancel(ctx)
+	var bgWG, shutdownWG conc.WaitGroup
+	defer bgWG.Wait()
+	defer shutdownWG.Wait()
+	defer cancel()
+
+	for _, loop := range s.backgroundLoops() {
+		bgWG.Go(func() { loop(ctx) })
+	}
+
+	shutdownWG.Go(func() { s.stopWhenDone(ctx) })
+
+	// A context cancelled right after start can reach GracefulStop before
+	// Serve runs; Serve then returns ErrServerStopped, which is a clean stop.
+	if err := s.gs.Serve(ln); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		return fmt.Errorf("grpc serve: %w", err)
+	}
+	return nil
+}
+
+// grpcGracefulStopTimeout is how long open streams get to end before the server
+// closes them.
+const grpcGracefulStopTimeout = 30 * time.Second
+
+// GracefulStop stops the gRPC server gracefully.
+func (s *Server) GracefulStop() {
+	s.gs.GracefulStop()
+}
+
+func (s *Server) dbSyncInterval() time.Duration {
+	if s.cfg == nil {
+		return 0
+	}
+	return s.cfg.WorkerDBSyncInterval
+}
+
+func (s *Server) newWorkerService() *workerService {
+	return &workerService{
+		queries:         s.queries,
+		pub:             s.pub,
+		registry:        s.registry,
+		cfg:             s.cfg,
+		resultChannels:  s.resultChannels,
+		runFinalizer:    &s.runFinalizer,
+		authLimiter:     s.authLimiter,
+		apiKeyResolver:  s.apiKeyResolver,
+		connectionLimit: s.connectionLimit,
+		readyRunQueue:   s.readyRunQueue,
+		resultWrites:    make(chan struct{}, maxExtraResultWrites),
+	}
+}
+
+func (s *Server) buildServer(svc *workerService) (*grpc.Server, error) {
 	kpParams := keepalive.ServerParameters{
 		Time:    s.cfg.GRPCKeepaliveTime,
 		Timeout: s.cfg.GRPCKeepaliveTimeout,
@@ -180,15 +283,11 @@ func (s *Server) buildServer() (*grpc.Server, error) {
 		PermitWithoutStream: true,
 	}
 
-	// Cap inbound message size so a malicious worker cannot send 4 GB protos.
-	const maxRecvBytes = 1 * 1024 * 1024 // 1 MiB
-	const maxSendBytes = 4 * 1024 * 1024 // 4 MiB
-
 	opts := []grpc.ServerOption{
 		grpc.KeepaliveParams(kpParams),
 		grpc.KeepaliveEnforcementPolicy(kpPolicy),
-		grpc.MaxRecvMsgSize(maxRecvBytes),
-		grpc.MaxSendMsgSize(maxSendBytes),
+		grpc.MaxRecvMsgSize(maxWorkerRecvMsgBytes),
+		grpc.MaxSendMsgSize(maxWorkerSendMsgBytes),
 		grpc.ChainUnaryInterceptor(unaryInterceptorChainWithMetadata(s.sentryMetadata())...),
 		grpc.ChainStreamInterceptor(streamInterceptorChainWithMetadata(s.sentryMetadata())...),
 	}
@@ -201,7 +300,7 @@ func (s *Server) buildServer() (*grpc.Server, error) {
 	keyPath := s.cfg.GRPCTLSKeyPath
 	if certPath != "" {
 		if keyPath == "" {
-			return nil, fmt.Errorf("grpc tls: both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH must be set together")
+			return nil, errors.New("grpc tls: both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH must be set together")
 		}
 		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 		if err != nil {
@@ -214,25 +313,12 @@ func (s *Server) buildServer() (*grpc.Server, error) {
 		opts = append(opts, grpc.Creds(credentials.NewTLS(tlsCfg)))
 		slog.Info("grpc TLS enabled", "cert", certPath)
 	} else if keyPath != "" {
-		return nil, fmt.Errorf("grpc tls: both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH must be set together")
+		return nil, errors.New("grpc tls: both GRPC_TLS_CERT_PATH and GRPC_TLS_KEY_PATH must be set together")
 	}
 
 	gs := grpc.NewServer(opts...)
 
 	// Register worker service.
-	svc := &workerService{
-		queries:         s.queries,
-		pub:             s.pub,
-		registry:        s.registry,
-		cfg:             s.cfg,
-		resultChannels:  s.resultChannels,
-		runFinalizer:    &s.runFinalizer,
-		authLimiter:     s.authLimiter,
-		apiKeyResolver:  s.apiKeyResolver,
-		billingEnforcer: s.billingEnforcer,
-		edition:         s.edition,
-		readyRunQueue:   s.readyRunQueue,
-	}
 	workerv1.RegisterWorkerServiceServer(gs, svc)
 
 	// Register standard health service.
@@ -246,7 +332,6 @@ func (s *Server) buildServer() (*grpc.Server, error) {
 
 func (s *Server) sentryMetadata() grpcSentryMetadata {
 	meta := grpcSentryMetadata{
-		edition: string(domain.BuildEdition()),
 		version: s.version,
 	}
 	if s.cfg != nil {
@@ -256,57 +341,6 @@ func (s *Server) sentryMetadata() grpcSentryMetadata {
 	return meta
 }
 
-// Serve starts the gRPC listener and blocks until ctx is cancelled or an error occurs.
-// It also starts the DB sync and sweep background loops.
-func (s *Server) Serve(ctx context.Context) error {
-	if !s.cfg.GRPCEnabled {
-		slog.Info("grpc server disabled via GRPC_ENABLED=false")
-		<-ctx.Done()
-		return nil
-	}
-
-	if err := validateGRPCPlaintextExposure(s.cfg); err != nil {
-		return err
-	}
-
-	addr := grpcListenAddress(s.cfg)
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("grpc listen %s: %w", addr, err)
-	}
-	slog.Info("grpc server listening", "addr", addr)
-
-	var bgWG conc.WaitGroup
-	bgWG.Go(func() { runDBSync(ctx, s.registry, s.queries, s.cfg.WorkerDBSyncInterval) })
-	bgWG.Go(func() {
-		runSweep(ctx, s.registry, s.queries, s.cfg.WorkerHeartbeatTimeout, s.cfg.WorkerDisconnectSweepInterval, s.runResultFinalizer, s.readyRunQueue)
-	})
-
-	var shutdownWG conc.WaitGroup
-	shutdownWG.Go(func() {
-		<-ctx.Done()
-		slog.Info("grpc server shutting down")
-		stopped := make(chan struct{})
-		var stopWG conc.WaitGroup
-		stopWG.Go(func() {
-			s.gs.GracefulStop()
-			close(stopped)
-		})
-		select {
-		case <-stopped:
-			slog.Info("grpc server stopped gracefully")
-		case <-time.After(30 * time.Second):
-			slog.Warn("grpc graceful stop timed out; forcing stop")
-			s.gs.Stop()
-		}
-	})
-
-	if err := s.gs.Serve(ln); err != nil {
-		return fmt.Errorf("grpc serve: %w", err)
-	}
-	return nil
-}
-
 func (s *Server) runResultFinalizer() WorkerRunResultFinalizer {
 	v := s.runFinalizer.Load()
 	if v == nil {
@@ -314,11 +348,6 @@ func (s *Server) runResultFinalizer() WorkerRunResultFinalizer {
 	}
 	finalizer, _ := v.(WorkerRunResultFinalizer)
 	return finalizer
-}
-
-// GracefulStop stops the gRPC server gracefully.
-func (s *Server) GracefulStop() {
-	s.gs.GracefulStop()
 }
 
 func grpcListenAddress(cfg *config.Config) string {
@@ -335,7 +364,7 @@ func grpcBindAddr(cfg *config.Config) string {
 
 func validateGRPCPlaintextExposure(cfg *config.Config) error {
 	if cfg == nil {
-		return fmt.Errorf("grpc config is required")
+		return errors.New("grpc config is required")
 	}
 	if cfg.GRPCTLSCertPath != "" && cfg.GRPCTLSKeyPath != "" {
 		return nil
@@ -356,4 +385,55 @@ func isLoopbackBindAddr(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// startStreamWork runs what open streams depend on and returns what stops it.
+func (s *Server) startStreamWork(ctx context.Context) (stop func()) {
+	// Streams stay open while the server stops gracefully, so the stream work
+	// (liveness flush, log publishing and the group commit of audit events) runs on a context detached from ctx and
+	// stops only after everything below has ended (the caller defers this first, so it
+	// runs last); until then leases are renewed and log lines published.
+	streamCtx, stopStreamWork := context.WithCancel(context.WithoutCancel(ctx))
+	streamWG := &conc.WaitGroup{}
+	streamWG.Go(func() { s.liveness.run(streamCtx) })
+	streamWG.Go(func() { s.logs.run(streamCtx) })
+	streamWG.Go(func() { s.audit.run(streamCtx) })
+	return func() {
+		stopStreamWork()
+		streamWG.Wait()
+	}
+}
+
+func (s *Server) backgroundLoops() []func(context.Context) {
+	if s.background != nil {
+		return s.background
+	}
+	return []func(context.Context){
+		func(ctx context.Context) {
+			runSweep(ctx, s.registry, s.queries, s.cfg.WorkerHeartbeatTimeout, s.cfg.WorkerDisconnectSweepInterval, s.runResultFinalizer, s.readyRunQueue)
+		},
+	}
+}
+
+// stopWhenDone stops the server once ctx ends, by force when open streams do not
+// end in time.
+func (s *Server) stopWhenDone(ctx context.Context) {
+	<-ctx.Done()
+	slog.Info("grpc server shutting down")
+	var stopWG conc.WaitGroup
+	stopped := make(chan struct{})
+	stopWG.Go(func() {
+		s.gs.GracefulStop()
+		close(stopped)
+	})
+	timer := time.NewTimer(grpcGracefulStopTimeout)
+	defer timer.Stop()
+	select {
+	case <-stopped:
+		slog.Info("grpc server stopped gracefully")
+	case <-timer.C:
+		slog.Warn("grpc graceful stop timed out; forcing stop")
+		s.gs.Stop()
+	}
+	stopWG.Wait()
 }

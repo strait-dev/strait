@@ -1,0 +1,108 @@
+---
+title: "Usage API"
+description: "Read a project's usage meters and limit standing, and handle the limit errors, headers, and 429 and 503 responses."
+icon: "gauge"
+---
+
+Strait counts usage per project in five meters and refuses work past the limits you set in `USAGE_LIMITS`. Use this API to read the meters and to handle a refusal. See [Environment Variables](/configuration/environment-variables#usage-limits) for how to set limits.
+
+## Meters
+
+| Meter | Counts | Unit |
+|---|---|---|
+| `runs` | Runs created. A retry or an idempotent repeat is not a new run. | runs |
+| `turns` | Model turns. | turns |
+| `actions` | Actions. | actions |
+| `compute_cost` | Run compute cost. | microusd |
+| `token_cost` | Token cost. | microusd |
+| `reported_cost` | What runs reported they spent themselves, through [cost reports](/concepts/cost-budgets#reporting-what-a-run-costs). Cost budgets count it. It is never charged for. | microusd |
+
+Days and months are UTC.
+
+## Read a project's usage
+
+```bash
+curl -sS "$STRAIT_BASE_URL/v1/usage/meters?project_id=$STRAIT_PROJECT_ID&from=2026-03-01&to=2026-03-15" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+| Query parameter | Description |
+|---|---|
+| `project_id` | Required. The project must belong to the caller's organization, and a project-scoped key can read only its own project. |
+| `from`, `to` | UTC days, `YYYY-MM-DD`, `to` inclusive. Give both or neither. Without them the window is the current month to date. The range may not exceed 370 days. |
+
+```json
+{
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
+  "from": "2026-03-01",
+  "to": "2026-03-15",
+  "meters": [
+    { "meter": "runs", "unit": "runs", "amount": 1240 },
+    { "meter": "turns", "unit": "turns", "amount": 0 },
+    { "meter": "actions", "unit": "actions", "amount": 0 },
+    { "meter": "compute_cost", "unit": "microusd", "amount": 24800 },
+    { "meter": "token_cost", "unit": "microusd", "amount": 0 },
+    { "meter": "reported_cost", "unit": "microusd", "amount": 0 }
+  ],
+  "daily": [
+    { "day": "2026-03-14", "meter": "runs", "amount": 90 }
+  ],
+  "limits": [
+    {
+      "key": "runs_per_month",
+      "meter": "runs",
+      "period": "month",
+      "limit": 100000,
+      "used": 1240,
+      "remaining": 98760,
+      "reset_at": "2026-04-01T00:00:00Z"
+    }
+  ]
+}
+```
+
+Meters belong to the project, so an [environment-scoped key](/concepts/environments#what-the-limit-does-not-cover) with `projects:read` reads the whole project's usage.
+
+`meters` has one entry per meter, with `0` when nothing was recorded. `limits` is empty when the project has no meter limit. `used` and `remaining` are for the current period, not the window you asked for. If the usage store cannot answer, the call returns `503` with code `service_degraded`.
+
+## Usage headers
+
+Every authenticated project response carries the tightest run limit of the project. A project with no run limit gets none of these headers. CORS exposes them, so a browser on an allowed origin can read them.
+
+| Header | Value |
+|---|---|
+| `X-Strait-Usage-Meter` | `runs` |
+| `X-Strait-Usage-Limit` | The limit for the tightest period. |
+| `X-Strait-Usage-Remaining` | Runs left in that period, never below `0`. |
+| `X-Strait-Usage-Reset` | Seconds until the period resets. |
+
+## Limit errors
+
+A call that would pass a limit returns `429`. A subscribe to a full event source (`subscriptions_per_source`) returns `409` with the same body, because only removing a subscription or raising the limit lifts it:
+
+```json
+{
+  "error": {
+    "code": "limit_exceeded",
+    "message": "project limit reached: runs_per_month",
+    "kind": "runs_per_month",
+    "limit": 100000,
+    "current": 100000,
+    "reset_at": "2026-04-01T00:00:00Z"
+  },
+  "request_id": "req_abc123"
+}
+```
+
+- `kind` names the limit key. For a counted resource such as `jobs`, there is no `reset_at` and no `Retry-After`: delete a row or raise the limit.
+- For a meter limit the response carries `Retry-After` in seconds until the period resets.
+- The call that reaches the limit is allowed. The next one is refused.
+- Lowering a limit below current usage keeps existing rows and refuses new ones.
+
+If the usage store cannot answer, a call that a hard limit guards returns `503` with code `service_degraded` and nothing is written. Retry with backoff.
+
+## Request limits
+
+A project's `rest_requests_per_minute` is its request limit. It is shared by every key of the project, replaces the project quota and default limits, and a key's own limit can lower it but never raise it. A limited response carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `Retry-After`.
+
+Each API node counts a share of the window in Redis ahead of time and admits requests from it, so a busy key does not cost a Redis call per request. The window as a whole never admits more than the limit. A node that has held its share for a second checks with Redis that the window is still open, so if Redis loses a window early, for example in a restart without persistence or a forward jump of its clock, each node adds at most its share, for at most a second. With several API nodes, `X-RateLimit-Remaining` on the general request limit is the answering node's view, so it can be higher or lower than what the other nodes would report, and a request can be refused while another node still holds a few unused requests. While Redis does not answer, it counts only what that node has admitted. The audit verify limit also sends the header; it is counted in Redis on every request, so its value is exact. A node holds at most a tenth of what was left when it took its share, and shares shrink to single requests near the limit.

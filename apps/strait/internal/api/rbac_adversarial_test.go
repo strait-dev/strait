@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-// TestHasScope_WildcardBypass verifies that the wildcard scope grants access to every scope.
-func TestHasScope_WildcardBypass(t *testing.T) {
+// TestHasScope_WildcardBypass_ACC099 verifies that the wildcard scope grants access to every scope.
+func TestHasScope_WildcardBypass_ACC099(t *testing.T) {
 	t.Parallel()
 
 	scopes := []string{domain.ScopeAll}
@@ -37,18 +37,11 @@ func TestHasScope_WildcardBypass(t *testing.T) {
 	}
 }
 
-// TestHasScope_EmptyScopes verifies that empty scopes slice is treated as wildcard.
+// TestHasScope_EmptyScopes verifies that an empty or nil list grants nothing.
 func TestHasScope_EmptyScopes(t *testing.T) {
 	t.Parallel()
-	require.True(
-		t, domain.HasScope([]string{}, domain.
-			ScopeJobsRead))
-	require.True(
-		t, domain.HasScope(nil, domain.
-			ScopeJobsRead,
-		))
-
-	// Empty scopes slice should grant access for backwards compatibility.
+	require.False(t, domain.HasScope([]string{}, domain.ScopeJobsRead))
+	require.False(t, domain.HasScope(nil, domain.ScopeJobsRead))
 }
 
 // TestHasScope_NullByteScope verifies that null bytes in scope strings do not bypass matching.
@@ -118,7 +111,7 @@ func FuzzScopeParsing(f *testing.F) {
 	f.Add("jobs:read:extra:colons")
 	f.Add("\t\n\r")
 
-	f.Fuzz(func(t *testing.T, scope string) {
+	f.Fuzz(func(_ *testing.T, scope string) {
 		// ValidateScopes must not panic.
 		_ = domain.ValidateScopes([]string{scope})
 		// HasScope must not panic.
@@ -189,7 +182,7 @@ func FuzzOIDCJWTParsing(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, token string) {
 		// Build a request with the fuzzed token and ensure the middleware does not panic.
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 
@@ -236,7 +229,7 @@ func TestRequirePermission_APIKeyScopeEdgeCases(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			}))
 
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			ctx := context.WithValue(r.Context(), ctxActorTypeKey, "api_key")
 			ctx = context.WithValue(ctx, ctxScopesKey, tt.scopes)
 			r = r.WithContext(ctx)
@@ -258,7 +251,7 @@ func TestSecurityHeaders_AlwaysSet(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 
@@ -286,23 +279,6 @@ func TestSecurityHeaders_AlwaysSet(t *testing.T) {
 func TestSecurityHeaders_NilRequest(t *testing.T) {
 	t.Parallel()
 	require.False(t, (&Server{}).requestIsHTTPS(nil))
-}
-
-// TestSecureCookie_SecurityFlags verifies secure cookie security attributes.
-func TestSecureCookie_SecurityFlags(t *testing.T) {
-	t.Parallel()
-
-	c := SecureCookie("session", "value123", 3600)
-	assert.True(t,
-		c.Secure)
-	assert.True(t,
-		c.HttpOnly)
-	assert.Equal(
-		t, http.SameSiteStrictMode,
-
-		c.SameSite,
-	)
-	assert.Equal(t, 3600, c.MaxAge)
 }
 
 // TestConstantTimeCompare_EmptyInputs verifies constant-time comparison with edge cases.

@@ -38,6 +38,12 @@ Configure the next action on the job:
 
 A job can define both success and failure triggers.
 
+An [environment-scoped API key](/concepts/environments#environment-scoped-api-keys) can save a job only when every chain target is in its environment. This covers the whole job, not only the fields in the request, so editing a job that already chains to another environment needs a project-wide key, or a request that removes the chain.
+
+In one `POST /v1/jobs/batch` request such a key can create jobs that chain to each other, in any order. A job whose target in the same request is not created is not created either, even when a job already has that slug.
+
+Triggering is not limited the same way. A chain belongs to the job, so one that a project-wide key saved runs even when an environment-scoped key triggered the source job, and it may start work in another environment. Keep a chain inside one environment if the keys that trigger it must not reach others.
+
 ## Payload Mapping
 
 By default, the next job receives the completed job's result.
@@ -80,21 +86,54 @@ Failure triggers receive a payload with the failed run and error details.
 {
   "source_job_id": "job_abc123",
   "source_run_id": "run_def456",
-  "status": "failed",
+  "status": "dead_letter",
   "attempt": 3,
   "error": "connection refused",
-  "error_class": "connection",
+  "failure_reason": "unreachable",
   "original_input": {}
 }
 ```
 
 Use failure chains for notifications, cleanup, or a recovery job that can safely retry a separate path.
 
+## When a Chain Does Not Start
+
+A chained job run passes the same checks as a [triggered](/concepts/runs) run, and it is pinned to the target job's current version in the same way. Nothing is created when:
+
+- The target job or workflow does not exist in the project, or is disabled. A paused job is refused too.
+- The target workflow breaks the project's workflow policy, the same check a manual trigger of it passes.
+- The project does not accept runs, or the target job's environment is archived.
+- The project's queued or executing run quota, the target job's rate limit, or the project's daily cost budget is used up.
+- The dead-letter queue is full and the overflow policy is `reject`.
+- The chain is at the project's depth limit.
+
+A refused chain does not change the run that finished, and Strait does not try it again. The reason is in the server logs.
+
+A chained job run does not wait for the target job's dependencies, and the target's payload schema, debounce window, batch window and deduplication window are not applied to it.
+
+A finished run starts each of its targets once, even when its end is reported more than once.
+
+If the server stops after a run finishes and before the chained run is created, the chain is not lost. The same commit that ends the run records the chain, and a background loop starts it within a few seconds of the server coming back. A chain that keeps failing for another reason, such as a database error, is tried up to ten times with a growing delay.
+
 ## Loop Protection
 
-Every run carries the depth of the chain that produced it, and Strait stops following the chain once that depth reaches 10.
+Every chain has a depth: the runs and workflow runs it creates are one level below the run that finished. Once a run is at the project's `max_lineage_depth` (10 by default, [project settings](/concepts/projects)), nothing more is chained from it.
 
-For example, if job A triggers job B and job B triggers job A, the runs climb one level per hop until the tenth, where the next downstream trigger is skipped. A misconfigured cycle cannot run forever.
+For example, if job A triggers job B and job B triggers job A, the runs climb one level per hop until the limit, where the next downstream trigger is skipped. A loop through a workflow is bounded the same way: the jobs a chained workflow runs are at the depth of that workflow run. A misconfigured cycle cannot run forever.
+
+## Job Dependencies
+
+A chain starts a new run. A dependency instead holds a run back: while the job it depends on has not ended as required, a triggered run is created in the `waiting` state. Create one with `POST /v1/jobs/{jobID}/dependencies`. Its `condition` says which end of the other job's latest finished run releases the waiting run:
+
+| Condition | Released by a run that |
+| :--- | :--- |
+| `completed` (default) | completed |
+| `failed` | failed, timed out, expired or went to the dead letter queue |
+| `any` | finished in any state, canceled included |
+
+A canceled run therefore releases only `any` dependencies. This is the same whether it was canceled alone, in bulk, with its parent run or with its workflow run. Runs that depend on `completed` or `failed` stay `waiting` until a later run of that job meets the condition.
+
+When the waiting run has an idempotency key, or a `dependency_key` in its metadata, only runs of the other job with the same key count.
 
 ## Related
 

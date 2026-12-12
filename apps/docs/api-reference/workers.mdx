@@ -11,7 +11,7 @@ Most worker operations are handled by the CLI or SDK worker runtime. Use this pa
 ## Prerequisites
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
@@ -69,6 +69,7 @@ Start the worker with the Strait CLI or SDK worker runtime.
 | Worker disconnects | Check gRPC URL, API key, and proxy idle timeouts. |
 | Worker receives no jobs | Confirm project ID and queue name. |
 | Run retries after disconnect | Make the handler idempotent. |
+| Registration answers `AlreadyExists` | The worker ID is in use in another [environment](/concepts/environments#what-a-key-reads). Give this worker its own ID. |
 
 ## Next
 

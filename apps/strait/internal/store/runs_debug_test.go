@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 type mockRows struct {
@@ -53,14 +53,14 @@ func (m *mockRows) RawValues() [][]byte  { return nil }
 
 func (m *mockRows) Conn() *pgx.Conn { return nil }
 
-func TestGetDebugBundle(t *testing.T) {
+func TestGetDebugBundle_DBG020(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	db := &mockDBTX{}
 
 	db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
 		require.Contains(t,
-			sql, "FROM job_runs")
+			sql, "FROM runs")
 
 		// GetDebugBundle now probes visibility (visible_until) before
 		// fetching the full run row; serve a "visible" answer here so
@@ -70,28 +70,28 @@ func TestGetDebugBundle(t *testing.T) {
 				require.Len(t,
 					dest, 1)
 
-				*dest[0].(**time.Time) = nil
+				*mustBe[**time.Time](dest[0]) = nil
 				return nil
 			}}
 		}
 		return &mockRow{scanFn: func(dest ...any) error {
 			require.Len(t,
-				dest, 35)
+				dest, 38)
 
-			*dest[0].(*string) = "run-1"
-			*dest[1].(*string) = "job-1"
-			*dest[2].(*string) = "proj-1"
-			*dest[3].(*domain.RunStatus) = domain.StatusCompleted
-			*dest[4].(*int) = 1
-			*dest[5].(*[]byte) = json.RawMessage(`{"input":true}`)
-			*dest[6].(*[]byte) = json.RawMessage(`{"ok":true}`)
-			*dest[7].(*[]byte) = json.RawMessage(`{"m":"v"}`)
-			*dest[10].(*string) = domain.TriggerManual
-			*dest[18].(*int) = 5
-			*dest[20].(*int) = 2
-			*dest[21].(*time.Time) = now
-			*dest[24].(*bool) = true
-			*dest[26].(*int) = 0
+			*mustBe[*string](dest[0]) = "run-1"
+			*mustBe[*string](dest[1]) = "job-1"
+			*mustBe[*string](dest[2]) = "proj-1"
+			*mustBe[*domain.RunStateName](dest[3]) = domain.RunStateCompleted
+			*mustBe[*int](dest[4]) = 1
+			*mustBe[*[]byte](dest[5]) = json.RawMessage(`{"input":true}`)
+			*mustBe[*[]byte](dest[6]) = json.RawMessage(`{"ok":true}`)
+			*mustBe[*[]byte](dest[7]) = json.RawMessage(`{"m":"v"}`)
+			*mustBe[*string](dest[10]) = domain.TriggerManual
+			*mustBe[*int](dest[18]) = 5
+			*mustBe[*int](dest[20]) = 2
+			*mustBe[*time.Time](dest[21]) = now
+			*mustBe[*bool](dest[24]) = true
+			*mustBe[*int](dest[26]) = 0
 			// dest[26] = tags, dest[27] = job_version_id, dest[28] = created_by, dest[29] = batch_id, dest[30] = concurrency_key, dest[31] = execution_mode
 			return nil
 		}}
@@ -102,38 +102,38 @@ func TestGetDebugBundle(t *testing.T) {
 		case strings.Contains(sql, "FROM run_events"):
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
-					*dest[0].(*string) = "evt-1"
-					*dest[1].(*string) = "run-1"
-					*dest[2].(*domain.EventType) = domain.EventLog
+					*mustBe[*string](dest[0]) = "evt-1"
+					*mustBe[*string](dest[1]) = "run-1"
+					*mustBe[*domain.EventType](dest[2]) = domain.EventLog
 					level := "info"
-					*dest[3].(**string) = &level
-					*dest[4].(*string) = "hello"
-					*dest[5].(*[]byte) = json.RawMessage(`{"k":"v"}`)
-					*dest[6].(*time.Time) = now
+					*mustBe[**string](dest[3]) = &level
+					*mustBe[*string](dest[4]) = "hello"
+					*mustBe[*[]byte](dest[5]) = json.RawMessage(`{"k":"v"}`)
+					*mustBe[*time.Time](dest[6]) = now
 					return nil
 				},
 			}}, nil
 		case strings.Contains(sql, "FROM run_checkpoints"):
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
-					*dest[0].(*string) = "cp-1"
-					*dest[1].(*string) = "run-1"
-					*dest[2].(*int) = 1
-					*dest[3].(*string) = "sdk"
-					*dest[4].(*[]byte) = json.RawMessage(`{"step":1}`)
-					*dest[5].(*time.Time) = now
+					*mustBe[*string](dest[0]) = "cp-1"
+					*mustBe[*string](dest[1]) = "run-1"
+					*mustBe[*int](dest[2]) = 1
+					*mustBe[*string](dest[3]) = "sdk"
+					*mustBe[*[]byte](dest[4]) = json.RawMessage(`{"step":1}`)
+					*mustBe[*time.Time](dest[5]) = now
 					return nil
 				},
 			}}, nil
 		case strings.Contains(sql, "FROM run_outputs"):
 			return &mockRows{scanFns: []func(dest ...any) error{
 				func(dest ...any) error {
-					*dest[0].(*string) = "out-1"
-					*dest[1].(*string) = "run-1"
-					*dest[2].(*string) = "result"
-					*dest[3].(*[]byte) = json.RawMessage(`{"type":"object"}`)
-					*dest[4].(*[]byte) = json.RawMessage(`{"done":true}`)
-					*dest[5].(*time.Time) = now
+					*mustBe[*string](dest[0]) = "out-1"
+					*mustBe[*string](dest[1]) = "run-1"
+					*mustBe[*string](dest[2]) = "result"
+					*mustBe[*[]byte](dest[3]) = json.RawMessage(`{"type":"object"}`)
+					*mustBe[*[]byte](dest[4]) = json.RawMessage(`{"done":true}`)
+					*mustBe[*time.Time](dest[5]) = now
 					return nil
 				},
 			}}, nil
@@ -141,7 +141,7 @@ func TestGetDebugBundle(t *testing.T) {
 			return &mockRows{scanFns: nil}, nil
 		default:
 			require.Failf(t, "test failure", "unexpected query SQL: %s", sql)
-			return nil, nil
+			return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 		}
 	}
 
@@ -165,65 +165,27 @@ func TestGetDebugBundle(t *testing.T) {
 	)
 }
 
-func TestUpdateRunDebugMode(t *testing.T) {
+func TestUpdateRunDebugMode_DBG002(t *testing.T) {
 	t.Parallel()
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
-		db := &mockDBTX{queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-			require.False(t,
-				!strings.Contains(sql, "UPDATE job_runs") || !strings.Contains(sql, "debug_mode IS DISTINCT FROM"))
-			require.Len(t,
-				args, 2)
-			require.False(t,
-				args[0] != true ||
-					args[1] != "run-1",
-			)
-
-			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = true
-				*dest[1].(*bool) = true
-				return nil
-			}}
+		db := &mockDBTX{queryFn: unitRunInScope("run-1"), execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			require.Contains(t, sql, "UPDATE runs SET debug_mode")
+			require.Equal(t, []any{true, "run-1"}, args)
+			return pgconn.NewCommandTag("UPDATE 1"), nil
 		}}
 
-		q := New(db)
-		require.NoError(t, q.UpdateRunDebugMode(context.
-			Background(), "run-1",
-			true,
-		))
+		require.NoError(t, New(db).UpdateRunDebugMode(context.Background(), scopedProject(unitScopeProjectID), "run-1", true))
 	})
 
 	t.Run("not found", func(t *testing.T) {
 		t.Parallel()
-		db := &mockDBTX{queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
-			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = false
-				*dest[1].(*bool) = false
-				return nil
-			}}
+		db := &mockDBTX{queryFn: unitRunInScope("missing-run"), execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("UPDATE 0"), nil
 		}}
 
-		q := New(db)
-		err := q.UpdateRunDebugMode(context.Background(), "missing-run", false)
-		require.ErrorIs(t,
-			err, ErrRunNotFound)
-	})
-
-	t.Run("no-op existing run", func(t *testing.T) {
-		t.Parallel()
-		db := &mockDBTX{queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
-			return &mockRow{scanFn: func(dest ...any) error {
-				*dest[0].(*bool) = true
-				*dest[1].(*bool) = false
-				return nil
-			}}
-		}}
-
-		q := New(db)
-		require.NoError(t, q.UpdateRunDebugMode(context.
-			Background(), "run-1",
-			true,
-		))
+		err := New(db).UpdateRunDebugMode(context.Background(), scopedProject(unitScopeProjectID), "missing-run", false)
+		require.ErrorIs(t, err, ErrRunNotFound)
 	})
 }
 
@@ -239,7 +201,7 @@ func TestGetDebugBundle_MaskedRun_ReturnsNotFound(t *testing.T) {
 			sql, "visible_until")
 
 		return &mockRow{scanFn: func(dest ...any) error {
-			*dest[0].(**time.Time) = &masked
+			*mustBe[**time.Time](dest[0]) = &masked
 			return nil
 		}}
 	}}

@@ -14,8 +14,8 @@ import { Progress } from "@strait/ui/components/progress";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
-import { projectBudgetQueryOptions } from "@/hooks/billing/use-project-budget";
-import { projectCostsQueryOptions } from "@/hooks/billing/use-project-costs";
+import { projectBudgetQueryOptions } from "@/hooks/usage/use-project-budget";
+import { projectCostsQueryOptions } from "@/hooks/usage/use-project-costs";
 import { formatMicroUsd } from "@/lib/format";
 
 const ProjectCostCard = ({ activeProjectId }: { activeProjectId: string }) => {
@@ -39,8 +39,8 @@ const ProjectCostCard = ({ activeProjectId }: { activeProjectId: string }) => {
         <CardTitle className="font-medium text-sm">
           This project's cost
         </CardTitle>
-        <Button render={<Link to="/app/billing" />} variant="link">
-          View billing
+        <Button render={<Link to="/app/usage" />} variant="link">
+          View usage
         </Button>
       </CardHeader>
       <CardContent>

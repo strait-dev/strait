@@ -3,8 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,13 +11,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
-	"strait/internal/worker"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 // SetJobEndpointRequest is the request body for setting a job's HTTP endpoint.
@@ -56,7 +53,7 @@ func (s *Server) encryptEndpointSigningSecret(secret string) (string, error) {
 		return secret, nil
 	}
 	if s.encryptor == nil {
-		return "", fmt.Errorf("endpoint signing secret encryption is not configured")
+		return "", errors.New("endpoint signing secret encryption is not configured")
 	}
 	return straitcrypto.EncryptField(s.encryptor, secret)
 }
@@ -92,90 +89,85 @@ type VerifyJobEndpointOutput struct {
 
 // handleSetJobEndpoint sets (or replaces) the HTTP endpoint URL for a job,
 // validates against SSRF, and generates a fresh HMAC signing secret.
+//
+//nolint:gocyclo,maintidx,cyclop // The SSRF guard and the endpoint write stay in one place.
 func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpointInput) (*SetJobEndpointOutput, error) {
-	if err := s.validate.Struct(&input.Body); err != nil {
-		return nil, newValidationError(err)
-	}
-
-	if err := s.validateEndpointURL(input.Body.EndpointURL); err != nil {
+	if err := s.validateEndpointURL(ctx, input.Body.EndpointURL); err != nil {
 		slog.Warn("endpoint_url failed SSRF validation",
 			"url", httputil.RedactURLForLog(input.Body.EndpointURL),
 			"err", err.Error(),
 			"actor", actorFromContext(ctx),
-			"project_id", projectIDFromContext(ctx),
+			fieldProjectID, projectIDFromContext(ctx),
 		)
 		return nil, huma.Error400BadRequest("endpoint_url failed validation")
 	}
 	if input.Body.FallbackEndpointURL != "" {
-		if err := s.validateEndpointURL(input.Body.FallbackEndpointURL); err != nil {
+		if err := s.validateEndpointURL(ctx, input.Body.FallbackEndpointURL); err != nil {
 			slog.Warn("fallback_endpoint_url failed SSRF validation",
 				"url", httputil.RedactURLForLog(input.Body.FallbackEndpointURL),
 				"err", err.Error(),
 				"actor", actorFromContext(ctx),
-				"project_id", projectIDFromContext(ctx),
+				fieldProjectID, projectIDFromContext(ctx),
 			)
 			return nil, huma.Error400BadRequest("fallback_endpoint_url failed validation")
 		}
 	}
 
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "set_job_endpoint.project_match", "handleSetJobEndpoint", "job", job.ID)
+	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "set_job_endpoint.project_match", "handleSetJobEndpoint", fieldJob, job.ID)
 	if err := s.requireSecretsWriteForSecretBearingEndpointChange(ctx, job, input.Body.EndpointURL, input.Body.FallbackEndpointURL); err != nil {
 		return nil, err
 	}
 
-	// Default to preserving the existing signing secret. Only generate a fresh
-	// one when the caller explicitly opts in via rotate_signing_secret=true.
+	// An existing signing secret is kept unless the caller asks for a new one
+	// with rotate_signing_secret=true, which is the only case that returns it. A
+	// job that has none gets one.
 	signingSecret := job.EndpointSigningSecret
 	var plaintextSecret string
 	if input.Body.RotateSigningSecret {
-		secretBytes := make([]byte, 32)
-		if _, err := rand.Read(secretBytes); err != nil {
-			return nil, huma.Error500InternalServerError("failed to generate signing secret")
-		}
-		signingSecret = "esec_" + hex.EncodeToString(secretBytes)
+		signingSecret, err = newEndpointSigningSecret()
 		plaintextSecret = signingSecret
+	} else {
+		signingSecret, err = s.ensureEndpointSigningSecret(signingSecret)
+	}
+	if err != nil {
+		return nil, internalError("failed to generate signing secret", err)
 	}
 	signingSecret, err = s.preserveOrEncryptEndpointSigningSecret(signingSecret)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to encrypt endpoint signing secret")
+		return nil, internalError("failed to encrypt endpoint signing secret", err)
 	}
 
-	if err := s.store.UpdateJobEndpoint(ctx, input.JobID, job.ProjectID, input.Body.EndpointURL, input.Body.FallbackEndpointURL, signingSecret); err != nil {
+	scope, err := requestScopeIn(ctx, job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.jobStore().UpdateJobEndpoint(ctx, scope, input.JobID, input.Body.EndpointURL, input.Body.FallbackEndpointURL, signingSecret); err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("job not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to update job endpoint")
+		return nil, internalError("failed to update job endpoint", err)
 	}
 
 	slog.Info("job endpoint set",
-		"job_id", input.JobID,
+		fieldJobID, input.JobID,
 		"endpoint_url_host", urlHost(input.Body.EndpointURL),
 		"rotated_signing_secret", input.Body.RotateSigningSecret,
 		"actor", actorFromContext(ctx),
-		"project_id", projectIDFromContext(ctx),
+		fieldProjectID, projectIDFromContext(ctx),
 	)
-	s.emitAuditEvent(ctx, domain.AuditActionEndpointSet, "job", input.JobID, map[string]any{
-		"job_id":                 input.JobID,
+	s.emitAuditEvent(ctx, domain.AuditActionEndpointSet, fieldJob, input.JobID, map[string]any{
+		fieldJobID:               input.JobID,
 		"endpoint_url_host":      urlHost(input.Body.EndpointURL),
 		"rotated_signing_secret": input.Body.RotateSigningSecret,
 	})
 
-	updated, err := s.store.GetJob(ctx, input.JobID)
+	updated, err := s.tenantJob(ctx, input.JobID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get updated job")
+		return nil, internalError("failed to get updated job", err)
 	}
 
 	return &SetJobEndpointOutput{Body: &SetJobEndpointResponse{
@@ -194,14 +186,13 @@ func (s *Server) requireSecretsWriteForSecretBearingEndpointChange(ctx context.C
 	if s.hasProjectPermission(ctx, domain.ScopeSecretsWrite) {
 		return nil
 	}
-	secrets, err := s.store.ListJobSecrets(ctx, job.ProjectID, job.ID, job.EnvironmentID, 1, nil)
+	scope, err := requestProjectScope(job.ProjectID)
 	if err != nil {
-		slog.Error("failed to check job secrets before endpoint change",
-			"job_id", job.ID,
-			"project_id", job.ProjectID,
-			"error", err,
-		)
-		return huma.Error500InternalServerError("failed to check job secrets")
+		return err
+	}
+	secrets, err := s.jobSecretStore().ListJobSecrets(ctx, scope, job.ID, job.EnvironmentID, 1, nil)
+	if err != nil {
+		return internalError("failed to check job secrets", fmt.Errorf("job %s: %w", job.ID, err))
 	}
 	if len(secrets) > 0 {
 		return huma.Error403Forbidden("changing endpoint for a job with attached secrets requires secrets:write")
@@ -209,23 +200,22 @@ func (s *Server) requireSecretsWriteForSecretBearingEndpointChange(ctx context.C
 	return nil
 }
 
+// What a test call to a caller's URL follows and reads.
+const (
+	maxTestCallRedirects = 3
+	maxTestResponseBytes = 4096
+)
+
 // handleVerifyJobEndpoint sends a signed HMAC test ping to the job's stored
 // endpoint URL and returns the outcome. Mirrors handleTestWebhook.
+//
+//nolint:maintidx // The SSRF guard and the outbound call stay in one place.
 func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEndpointInput) (*VerifyJobEndpointOutput, error) {
-	job, err := s.store.GetJob(ctx, input.JobID)
+	job, err := s.ownedJob(ctx, input.JobID)
 	if err != nil {
-		if errors.Is(err, store.ErrJobNotFound) {
-			return nil, huma.Error404NotFound("job not found")
-		}
-		return nil, huma.Error500InternalServerError("failed to get job")
+		return nil, err
 	}
-	if err := requireProjectMatch(ctx, job.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	if err := requireEnvironmentMatch(ctx, job.EnvironmentID); err != nil {
-		return nil, huma.Error404NotFound("job not found")
-	}
-	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "verify_job_endpoint.project_match", "handleVerifyJobEndpoint", "job", job.ID)
+	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "verify_job_endpoint.project_match", "handleVerifyJobEndpoint", fieldJob, job.ID)
 	if job.EndpointURL == "" {
 		return nil, huma.Error400BadRequest("job has no endpoint_url configured")
 	}
@@ -235,33 +225,33 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, job.EndpointURL, bytes.NewReader(testPayload))
 	if err != nil {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("failed to build request: %s", err.Error()))
+		return nil, huma.Error400BadRequest("failed to build request: " + err.Error())
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Content-Type", mediaTypeJSON)
 	httpReq.Header.Set("User-Agent", "Strait-Endpoint-Verify/1.0")
 	httpReq.Header.Set("X-Strait-Timestamp", ts)
 	if job.EndpointSigningSecret != "" {
 		signingSecret, err := s.decryptEndpointSigningSecret(job.EndpointSigningSecret)
 		if err != nil {
-			return nil, huma.Error500InternalServerError("failed to decrypt endpoint signing secret")
+			return nil, internalError("failed to decrypt endpoint signing secret", err)
 		}
-		httpReq.Header.Set("X-Strait-Signature", worker.SignHTTPDispatch(signingSecret, ts, testPayload))
+		httpReq.Header.Set("X-Strait-Signature", straitcrypto.SignRequest([]byte(signingSecret), ts, "", testPayload))
 	}
 
 	// Re-validate the URL on every hop. Without CheckRedirect, the bare client
-	// follows 3xx by default — an endpoint that registered as a public host can
+	// follows 3xx by default: an endpoint that registered as a public host can
 	// return 302 to http://169.254.169.254/ (cloud metadata) and exfiltrate
 	// IAM credentials. The SSRF guard at registration time only covers the
 	// first hop; this one covers redirect targets.
 	start := time.Now()
 	client := &http.Client{
 		Timeout:   10 * time.Second,
-		Transport: httputil.NewExternalTransport(s.config != nil && s.config.AllowPrivateEndpoints),
+		Transport: httputil.NewExternalTransport(s.outboundGuard()),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return fmt.Errorf("too many redirects")
+			if len(via) >= maxTestCallRedirects {
+				return errors.New("too many redirects")
 			}
-			if err := s.validateURL(req.URL.String()); err != nil {
+			if err := s.validateURL(req.Context(), req.URL.String()); err != nil {
 				return fmt.Errorf("redirect blocked by ssrf guard: %w", err)
 			}
 			return nil
@@ -278,23 +268,23 @@ func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEn
 		errMsg = "connection to endpoint URL failed"
 	} else {
 		defer resp.Body.Close()
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxTestResponseBytes))
 		statusCode = resp.StatusCode
-		success = resp.StatusCode >= 200 && resp.StatusCode < 300
+		success = resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
 	}
 
 	slog.Info("job endpoint verify",
-		"job_id", input.JobID,
+		fieldJobID, input.JobID,
 		"endpoint_url_host", urlHost(job.EndpointURL),
-		"success", success,
+		fieldSuccess, success,
 		"status_code", statusCode,
 		"actor", actorFromContext(ctx),
-		"project_id", projectIDFromContext(ctx),
+		fieldProjectID, projectIDFromContext(ctx),
 	)
-	s.emitAuditEvent(ctx, domain.AuditActionEndpointVerified, "job", input.JobID, map[string]any{
-		"job_id":            input.JobID,
+	s.emitAuditEvent(ctx, domain.AuditActionEndpointVerified, fieldJob, input.JobID, map[string]any{
+		fieldJobID:          input.JobID,
 		"endpoint_url_host": urlHost(job.EndpointURL),
-		"success":           success,
+		fieldSuccess:        success,
 	})
 
 	result := VerifyJobEndpointResult{

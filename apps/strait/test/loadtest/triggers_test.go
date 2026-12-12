@@ -1,8 +1,9 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -10,12 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 )
 
 func TestTriggers_BasicTrigger(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-basic-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
@@ -29,29 +31,25 @@ func TestTriggers_BasicTrigger(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "basic-trigger", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "basic-trigger", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestTriggers_WithUniqueIdempotencyKeys(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-idem-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/trigger"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-			"X-Idempotency-Key": []string{"idem-" + newID()},
-		}
+		tgt.Header = internalHeader()
+		tgt.Header.Set("X-Idempotency-Key", "idem-"+newID())
 		tgt.Body = []byte(`{"payload":{}}`)
 		return nil
 	}
@@ -63,52 +61,62 @@ func TestTriggers_WithUniqueIdempotencyKeys(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-idem-unique", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-idem-unique", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestTriggers_SameIdempotencyKey(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-idem-same-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	fixedKey := "idem-fixed-" + newID()
 
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/trigger"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-			"X-Idempotency-Key": []string{fixedKey},
-		}
+		tgt.Header = internalHeader()
+		tgt.Header.Set("X-Idempotency-Key", fixedKey)
 		tgt.Body = []byte(`{"payload":{"same":"key"}}`)
 		return nil
 	}
 
+	// The first request finishes alone: a repeat that arrives while it runs is answered 409.
+	var first vegeta.Target
+	require.NoError(t, tgt(&first))
+	req, err := first.Request()
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req.WithContext(t.Context()))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "trigger-idem-same", tgt)
 		assertSuccessRate(t, m, 0.99)
+		// A repeat of the key replays the first answer, status and all.
 		assertStatusCodes(t, m, "201")
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-idem-same", tgt)
-		assertSuccessRate(t, m, 0.99)
+		assertAdmittedSuccessRate(t, m, 0.99)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-idem-same", tgt)
-		assertSuccessRate(t, m, 0.99)
+		assertAdmittedSuccessRate(t, m, 0.99)
 	})
+
+	runs, err := testStore.CountRunsForJobSince(context.Background(), jobID, time.Time{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, runs, "every request carried the same key")
 }
 
 func TestTriggers_DelayedScheduling(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-delayed-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
@@ -123,19 +131,18 @@ func TestTriggers_DelayedScheduling(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-delayed", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-delayed", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestTriggers_WithPriority(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-prio-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	var counter atomic.Int64
@@ -152,19 +159,18 @@ func TestTriggers_WithPriority(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-priority", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-priority", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestTriggers_BulkTrigger(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-bulk-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger/bulk", func() []byte {
@@ -185,19 +191,18 @@ func TestTriggers_BulkTrigger(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "bulk-trigger", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "bulk-trigger", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestTriggers_ConcurrentSameJob(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-conc-same-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
@@ -206,14 +211,13 @@ func TestTriggers_ConcurrentSameJob(t *testing.T) {
 
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "concurrent-same-job", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestTriggers_ConcurrentDifferentJobs(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-conc-diff-" + newID()
+	projectID := newProject(t)
 	jobIDs := seedManyJobs(t, projectID, 10)
 
 	var counter atomic.Int64
@@ -221,10 +225,7 @@ func TestTriggers_ConcurrentDifferentJobs(t *testing.T) {
 		idx := counter.Add(1) % int64(len(jobIDs))
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/jobs/" + jobIDs[idx] + "/trigger"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		tgt.Body = fmt.Appendf(nil, `{"payload":{"n":%d}}`, counter.Load())
 		return nil
 	}
@@ -236,19 +237,18 @@ func TestTriggers_ConcurrentDifferentJobs(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "concurrent-diff-jobs", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "concurrent-diff-jobs", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestTriggers_AfterJobUpdate(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-upd-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	httpDo(t, "PATCH", "/v1/jobs/"+jobID+"/", `{"name":"updated-v2","max_attempts":5}`, nil)
@@ -264,19 +264,18 @@ func TestTriggers_AfterJobUpdate(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-after-update", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-after-update", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestTriggers_LargePayload(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-large-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	largeValue := strings.Repeat("x", 10000)
@@ -291,19 +290,18 @@ func TestTriggers_LargePayload(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-large-payload", tgt, withWorkers(20))
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-large-payload", tgt)
-		assertSuccessRate(t, m, 0.85)
+		assertAdmittedSuccessRate(t, m, 0.85)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestTriggers_RapidFire(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-trig-rapid-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
@@ -317,7 +315,7 @@ func TestTriggers_RapidFire(t *testing.T) {
 	})
 	t.Run("rapid-stress", func(t *testing.T) {
 		m := runStress(t, "rapid-fire", tgt, withWorkers(100))
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }

@@ -323,9 +323,9 @@ func TestExecutor_Bulkheads_AtCapacityRequeues(t *testing.T) {
 	)
 	require.False(t,
 		calls[0].from != domain.
-			StatusDequeued ||
+			RunStateRunning ||
 			calls[0].
-				to != domain.StatusQueued,
+				to != domain.RunStateWaiting,
 	)
 	require.Equal(t,
 		"job bulkhead at capacity",
@@ -355,14 +355,9 @@ func TestExecutor_Bulkheads_EnabledUnderLimitExecutes(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2,
+		1,
 	)
-	require.False(t,
-		calls[0].to != domain.
-			StatusExecuting ||
-			calls[1].to !=
-				domain.StatusCompleted,
-	)
+	require.Equal(t, domain.RunStateCompleted, calls[0].to)
 	require.Equal(t, 0, exec.
 		bulkhead.ActiveCount("job-1"))
 }
@@ -374,6 +369,7 @@ func newBulkheadTestExecutor(t *testing.T, defaultLimit int) *Executor {
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	return NewExecutor(ExecutorConfig{
+		JWTSigningKey:            testRunTokenKey,
 		Pool:                     pool,
 		Queue:                    &mockExecQueue{},
 		Store:                    &mockExecutorStore{},

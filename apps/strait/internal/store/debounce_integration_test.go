@@ -8,9 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
+	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 func TestUpsertDebouncePending(t *testing.T) {
@@ -18,7 +21,7 @@ func TestUpsertDebouncePending(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-upsert")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-upsert"))
 
 	d := &domain.DebouncePending{
 		JobID:       job.ID,
@@ -31,20 +34,17 @@ func TestUpsertDebouncePending(t *testing.T) {
 	}
 	require.NoError(t, q.UpsertDebouncePending(ctx,
 		d))
-	require.NotEqual(t, "",
-
-		d.ID)
+	require.NotEmpty(t, d.ID)
 	require.False(t, d.CreatedAt.
 		IsZero())
-
 }
 
-func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
+func TestUpsertDebouncePending_UpsertReplaces_RUNS042(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-replace")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-replace"))
 	fireAt := time.Date(2026, 6, 3, 12, 0, 0, 123456000, time.UTC)
 
 	d1 := &domain.DebouncePending{
@@ -61,16 +61,6 @@ func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
 
 	initialID := d1.ID
 	initialCreatedAt := d1.CreatedAt
-	var xminBeforeNoop string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text
-		FROM debounce_pending
-		WHERE job_id = $1 AND debounce_key = $2`,
-
-		job.ID, "replace-key").
-		Scan(&xminBeforeNoop))
 
 	same := &domain.DebouncePending{
 		JobID:       job.ID,
@@ -84,20 +74,6 @@ func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
 	require.NoError(t, q.UpsertDebouncePending(ctx,
 		same))
 
-	var xminAfterNoop string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT xmin::text
-		FROM debounce_pending
-		WHERE job_id = $1 AND debounce_key = $2`,
-
-		job.ID, "replace-key").
-		Scan(&xminAfterNoop))
-	require.Equal(t, xminBeforeNoop,
-
-		xminAfterNoop,
-	)
 	require.Equal(t, initialID,
 
 		same.
@@ -132,7 +108,7 @@ func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
 
 		job.ID, "replace-key",
 	).Scan(&rowCount))
-	require.EqualValues(t, 1, rowCount)
+	require.Equal(t, 1, rowCount)
 
 	var payload json.RawMessage
 	var priority int
@@ -148,8 +124,7 @@ func TestUpsertDebouncePending_UpsertReplaces(t *testing.T) {
 	require.True(t, jsonEqual(payload,
 		json.RawMessage(`{"v":2}`),
 	))
-	require.EqualValues(t, 10, priority)
-
+	require.Equal(t, 10, priority)
 }
 
 func TestListDueDebouncePending(t *testing.T) {
@@ -157,7 +132,7 @@ func TestListDueDebouncePending(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-list-due")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-list-due"))
 
 	// Create a due debounce (fire_at in the past).
 	due := &domain.DebouncePending{
@@ -183,23 +158,22 @@ func TestListDueDebouncePending(t *testing.T) {
 	require.NoError(t, q.UpsertDebouncePending(ctx,
 		future))
 
-	items, err := q.ListDueDebouncePending(ctx)
+	items, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, "due-key",
 
 		items[0].DebounceKey,
 	)
-
 }
 
-func TestListDueDebouncePending_FairAcrossProjects(t *testing.T) {
+func TestListDueDebouncePending_FairAcrossProjects_RUNS048(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectA := "project-debounce-fair-a"
-	projectB := "project-debounce-fair-b"
+	projectA := testutil.ID("project-debounce-fair-a")
+	projectB := testutil.ID("project-debounce-fair-b")
 	jobA := mustCreateJob(t, ctx, q, projectA)
 	jobB := mustCreateJob(t, ctx, q, projectB)
 	fireAt := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Microsecond)
@@ -214,7 +188,6 @@ func TestListDueDebouncePending_FairAcrossProjects(t *testing.T) {
 		}
 		require.NoError(t, q.UpsertDebouncePending(ctx,
 			d))
-
 	}
 	projectBPending := &domain.DebouncePending{
 		JobID:       jobB.ID,
@@ -228,27 +201,12 @@ func TestListDueDebouncePending_FairAcrossProjects(t *testing.T) {
 		projectBPending,
 	))
 
-	items, err := q.ListDueDebouncePending(ctx)
+	items, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 
-	var projectACount int
-	foundProjectB := false
-	for _, item := range items {
-		switch item.ProjectID {
-		case projectA:
-			projectACount++
-		case projectB:
-			if item.ID == projectBPending.ID {
-				foundProjectB = true
-			}
-		}
-	}
-	require.True(t, foundProjectB)
-	require.LessOrEqual(t,
-		projectACount,
-
-		5)
-
+	require.Len(t, items, store.DueDebouncePage)
+	require.Equal(t, projectA, items[0].ProjectID, "the oldest trigger comes first")
+	require.Equal(t, projectBPending.ID, items[1].ID, "a project's newest trigger waits for one of each other project's")
 }
 
 func TestClaimDueDebouncePending_OnlyClaimsDueRows(t *testing.T) {
@@ -256,7 +214,7 @@ func TestClaimDueDebouncePending_OnlyClaimsDueRows(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-claim")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-claim"))
 	due := &domain.DebouncePending{
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
@@ -290,7 +248,7 @@ func TestClaimDueDebouncePending_OnlyClaimsDueRows(t *testing.T) {
 			DebounceKey !=
 			"claim-due")
 
-	stillDue, err := q.ListDueDebouncePending(ctx)
+	stillDue, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 	require.False(t, len(stillDue) !=
 		1 || stillDue[0].ID != due.
@@ -301,7 +259,6 @@ func TestClaimDueDebouncePending_OnlyClaimsDueRows(t *testing.T) {
 	require.False(t, ok ||
 		claimed !=
 			nil)
-
 }
 
 func TestRescheduleDebouncePending_OnlyIfFireAtUnchanged(t *testing.T) {
@@ -309,7 +266,7 @@ func TestRescheduleDebouncePending_OnlyIfFireAtUnchanged(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-reschedule")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-reschedule"))
 	originalFireAt := time.Now().UTC().Add(-1 * time.Minute).Truncate(time.Microsecond)
 	due := &domain.DebouncePending{
 		JobID:       job.ID,
@@ -326,7 +283,7 @@ func TestRescheduleDebouncePending_OnlyIfFireAtUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, staleUpdated)
 
-	stillDue, err := q.ListDueDebouncePending(ctx)
+	stillDue, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 	require.False(t, len(stillDue) !=
 		1 || stillDue[0].ID != due.
@@ -342,7 +299,6 @@ func TestRescheduleDebouncePending_OnlyIfFireAtUnchanged(t *testing.T) {
 	require.False(t, ok ||
 		claimed !=
 			nil)
-
 }
 
 func TestCompleteDebouncePending_DeletesOnlyUnchangedClaim(t *testing.T) {
@@ -350,7 +306,7 @@ func TestCompleteDebouncePending_DeletesOnlyUnchangedClaim(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-complete")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-complete"))
 	originalFireAt := time.Now().UTC().Add(-1 * time.Minute).Truncate(time.Microsecond)
 	due := &domain.DebouncePending{
 		JobID:       job.ID,
@@ -376,7 +332,6 @@ func TestCompleteDebouncePending_DeletesOnlyUnchangedClaim(t *testing.T) {
 	completed, err = q.CompleteDebouncePending(ctx, due.ID, updated.FireAt)
 	require.NoError(t, err)
 	require.True(t, completed)
-
 }
 
 func TestInsertDebouncePendingIfAbsent_PreservesNewerPending(t *testing.T) {
@@ -384,7 +339,7 @@ func TestInsertDebouncePendingIfAbsent_PreservesNewerPending(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-restore")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-restore"))
 	newer := &domain.DebouncePending{
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
@@ -397,7 +352,7 @@ func TestInsertDebouncePendingIfAbsent_PreservesNewerPending(t *testing.T) {
 		newer))
 
 	oldClaim := &domain.DebouncePending{
-		ID:          "old-claim",
+		ID:          testutil.ID("old-claim"),
 		JobID:       job.ID,
 		ProjectID:   job.ProjectID,
 		DebounceKey: "restore-key",
@@ -409,10 +364,9 @@ func TestInsertDebouncePendingIfAbsent_PreservesNewerPending(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, inserted)
 
-	items, err := q.ListDueDebouncePending(ctx)
+	items, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
-	require.Len(t, items, 0)
-
+	require.Empty(t, items)
 }
 
 func TestDeleteDebouncePending(t *testing.T) {
@@ -420,7 +374,7 @@ func TestDeleteDebouncePending(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debounce-delete")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-delete"))
 
 	d := &domain.DebouncePending{
 		JobID:       job.ID,
@@ -436,7 +390,7 @@ func TestDeleteDebouncePending(t *testing.T) {
 		d.ID))
 
 	// Verify it was deleted by listing due items.
-	items, err := q.ListDueDebouncePending(ctx)
+	items, err := q.ListDueDebouncePending(ctx, store.HeldDebounces{})
 	require.NoError(t, err)
 
 	for _, item := range items {
@@ -444,6 +398,62 @@ func TestDeleteDebouncePending(t *testing.T) {
 
 			item.ID,
 		)
-
 	}
+}
+
+// A trigger that arrives while a poller is firing the slot waits for that
+// transaction and then starts a new pending row. It is never dropped.
+func TestUpsertDebouncePending_DuringFireStartsNewPending(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debounce-during-fire"))
+	first := &domain.DebouncePending{
+		JobID:       job.ID,
+		ProjectID:   job.ProjectID,
+		DebounceKey: "firing",
+		Payload:     json.RawMessage(`{"v":1}`),
+		TriggeredBy: "api",
+		FireAt:      time.Now().UTC().Add(-time.Minute),
+	}
+	require.NoError(t, q.UpsertDebouncePending(ctx, first))
+
+	second := &domain.DebouncePending{
+		JobID:       job.ID,
+		ProjectID:   job.ProjectID,
+		DebounceKey: "firing",
+		Payload:     json.RawMessage(`{"v":2}`),
+		TriggeredBy: "api",
+		FireAt:      time.Now().UTC().Add(time.Minute),
+	}
+	upserted := make(chan error, 1)
+	var wg conc.WaitGroup
+	defer wg.Wait()
+
+	require.NoError(t, q.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+		claimed, ok, err := q.ClaimDueDebouncePendingInTx(txCtx, tx, first.ID)
+		require.NoError(t, err)
+		require.True(t, ok)
+
+		wg.Go(func() { upserted <- q.UpsertDebouncePending(ctx, second) })
+		select {
+		case err := <-upserted:
+			require.Failf(t, "the upsert did not wait for the firing transaction", "error: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+
+		completed, err := q.CompleteDebouncePendingInTx(txCtx, tx, claimed.ID, claimed.FireAt)
+		require.NoError(t, err)
+		require.True(t, completed)
+		return nil
+	}))
+	require.NoError(t, <-upserted)
+	require.NotEqual(t, first.ID, second.ID, "the new trigger has its own pending row")
+
+	var payload string
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT payload::text FROM debounce_pending WHERE job_id = $1 AND debounce_key = $2`,
+		job.ID, "firing").Scan(&payload))
+	require.JSONEq(t, `{"v":2}`, payload)
 }

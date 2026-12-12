@@ -7,7 +7,6 @@ import {
   DescriptionList,
   DescriptionTerm,
 } from "@strait/ui/components/description-list";
-import { FeatureBadge } from "@strait/ui/components/feature-lock";
 import {
   Item,
   ItemActions,
@@ -27,13 +26,7 @@ import { StatusBadge } from "@strait/ui/components/status-badge";
 import { Link } from "@tanstack/react-router";
 import type { Workflow, WorkflowStepType } from "@/hooks/api/types";
 import { useTriggerWorkflow } from "@/hooks/api/use-workflows";
-import { useCurrentPlan } from "@/hooks/billing/use-current-plan";
 import { ClockIcon, PlayActionIcon, TagIcon } from "@/lib/icons";
-import {
-  canUseFeature,
-  getFeatureMinimumPlanLabel,
-  type PlanFeature,
-} from "@/lib/plan-tiers";
 
 type WorkflowDetailSheetProps = {
   workflow: Workflow | null;
@@ -49,27 +42,12 @@ const STEP_TYPE_BADGE_VARIANTS = {
   sleep: "secondary-light",
 } satisfies Record<WorkflowStepType, BadgeProps["variant"]>;
 
-function renderFeatureBadge(currentPlan: string, feature: PlanFeature) {
-  if (canUseFeature(currentPlan, feature)) {
-    return null;
-  }
-
-  return (
-    <FeatureBadge
-      className="ml-1.5"
-      plan={getFeatureMinimumPlanLabel(feature)}
-      size="xs"
-    />
-  );
-}
-
 const WorkflowDetailSheet = ({
   workflow,
   open,
   onOpenChange,
 }: WorkflowDetailSheetProps) => {
   const triggerWorkflow = useTriggerWorkflow();
-  const currentPlan = useCurrentPlan();
 
   if (!workflow) {
     return null;
@@ -129,10 +107,6 @@ const WorkflowDetailSheet = ({
                     >
                       {step.type}
                     </Badge>
-                    {step.type === "approval" &&
-                      renderFeatureBadge(currentPlan, "approval_gates")}
-                    {step.type === "sub_workflow" &&
-                      renderFeatureBadge(currentPlan, "sub_workflows")}
                   </ItemActions>
                 </Item>
               ))}

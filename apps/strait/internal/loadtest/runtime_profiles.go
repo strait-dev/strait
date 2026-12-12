@@ -2,6 +2,7 @@ package loadtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,10 +39,10 @@ type RuntimeProfileCapture struct {
 // report entries that can be embedded in PerformanceBaselineReport.
 func CaptureRuntimeProfiles(ctx context.Context, capture RuntimeProfileCapture) ([]ProfileArtifact, error) {
 	if capture.Name == "" {
-		return nil, fmt.Errorf("capture runtime profiles: name is required")
+		return nil, errors.New("capture runtime profiles: name is required")
 	}
 	if capture.Dir == "" {
-		return nil, fmt.Errorf("capture runtime profiles: dir is required")
+		return nil, errors.New("capture runtime profiles: dir is required")
 	}
 	if len(capture.Kinds) == 0 {
 		capture.Kinds = []RuntimeProfileKind{

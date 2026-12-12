@@ -3,17 +3,16 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func waitForAuditEvent(t *testing.T, ch <-chan *domain.AuditEvent) *domain.AuditEvent {
@@ -52,7 +51,7 @@ func TestTriggerJob_DryRunRejectsPastScheduledAt(t *testing.T) {
 		t, err.Error(), "scheduled_at must not be in the past")
 }
 
-func TestTriggerJob_DryRunRejectsPriorityAboveBillingLimit(t *testing.T) {
+func TestTriggerJob_DryRunRejectsPriorityAboveLimit(t *testing.T) {
 	t.Parallel()
 
 	job := testEnabledJob("job-priority")
@@ -60,13 +59,12 @@ func TestTriggerJob_DryRunRejectsPriorityAboveBillingLimit(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID}, nil
 		},
 	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	srv.edition = domain.EditionCloud
-	srv.billingEnforcer = &triggerDryRunBillingEnforcer{priorityErr: errors.New("dispatch priority exceeds plan limit")}
+	srv := newServerWithPriorityLimit(t, ms, &mockQueue{}, erroringLimit{err: huma.Error402PaymentRequired("dispatch priority exceeds plan limit")})
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/job-priority/trigger", `{"dry_run":true,"priority":10}`))
@@ -78,28 +76,6 @@ func TestTriggerJob_DryRunRejectsPriorityAboveBillingLimit(t *testing.T) {
 			String(), "dispatch priority exceeds plan limit")
 }
 
-func TestCheckTriggerDispatchPriority_CloudNilEnforcerFailsClosed(t *testing.T) {
-	t.Parallel()
-
-	srv := &Server{edition: domain.EditionCloud}
-
-	err := srv.checkTriggerDispatchPriority(context.Background(), "proj-1", 10)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(),
-		"billing enforcement unavailable",
-	)
-}
-
-func TestCheckTriggerDispatchPriority_CommunityNilEnforcerFailsOpen(t *testing.T) {
-	t.Parallel()
-
-	srv := &Server{edition: domain.EditionCommunity}
-	require.NoError(t, srv.checkTriggerDispatchPriority(
-		context.Background(),
-		"proj-1",
-		10))
-}
-
 func TestTriggerJob_DryRunRejectsDailyCostBudgetExceeded(t *testing.T) {
 	t.Parallel()
 
@@ -108,7 +84,8 @@ func TestTriggerJob_DryRunRejectsDailyCostBudgetExceeded(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		SumProjectDailyCostMicrousdFunc: func(_ context.Context, projectID string, timezone string) (int64, error) {
@@ -133,6 +110,8 @@ func TestTriggerJob_DryRunRejectsDailyCostBudgetExceeded(t *testing.T) {
 }
 
 func TestTriggerJob_DebounceSuccessEmitsAuditEvent(t *testing.T) {
+	t.Parallel()
+
 	auditCh := make(chan *domain.AuditEvent, 1)
 	job := testEnabledJob("job-debounce")
 	job.DebounceWindowSecs = 60
@@ -144,10 +123,10 @@ func TestTriggerJob_DebounceSuccessEmitsAuditEvent(t *testing.T) {
 		UpsertDebouncePendingFunc: func(context.Context, *domain.DebouncePending) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			auditCh <- ev
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, job.ProjectID)
@@ -172,16 +151,9 @@ func TestTriggerJob_DebounceSuccessEmitsAuditEvent(t *testing.T) {
 	require.Equal(t, true, details["debounced"])
 }
 
-type triggerDryRunBillingEnforcer struct {
-	mockBillingEnforcer
-	priorityErr error
-}
-
-func (e *triggerDryRunBillingEnforcer) CheckMaxDispatchPriority(_ context.Context, _ string, _ int) error {
-	return e.priorityErr
-}
-
 func TestTriggerJob_BatchBufferSuccessEmitsAuditEvent(t *testing.T) {
+	t.Parallel()
+
 	auditCh := make(chan *domain.AuditEvent, 1)
 	job := testEnabledJob("job-batch")
 	job.BatchWindowSecs = 60
@@ -193,10 +165,10 @@ func TestTriggerJob_BatchBufferSuccessEmitsAuditEvent(t *testing.T) {
 		InsertBatchBufferItemFunc: func(context.Context, *domain.BatchBufferItem) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			auditCh <- ev
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, job.ProjectID)
@@ -217,6 +189,8 @@ func TestTriggerJob_BatchBufferSuccessEmitsAuditEvent(t *testing.T) {
 }
 
 func TestTriggerJob_WaitingDependencySuccessEmitsAuditEvent(t *testing.T) {
+	t.Parallel()
+
 	auditCh := make(chan *domain.AuditEvent, 1)
 	job := testEnabledJob("job-waiting")
 
@@ -224,16 +198,17 @@ func TestTriggerJob_WaitingDependencySuccessEmitsAuditEvent(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
+		ListJobDependenciesFunc: oneDependency,
 		AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) {
 			return false, nil
 		},
 		CreateRunFunc: func(context.Context, *domain.JobRun) error {
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			auditCh <- ev
 			return nil
-		},
+		}),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, job.ProjectID)

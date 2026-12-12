@@ -49,6 +49,16 @@ func TestComponentTracker_WaitWithTimeout(t *testing.T) {
 			timeout:      50 * time.Millisecond,
 			wantTimedOut: 2,
 		},
+		{
+			name: "DUR-370 a component that stopped is not counted behind a stuck one",
+			components: []func(){
+				func() { time.Sleep(300 * time.Millisecond) },
+				func() {},
+				func() { time.Sleep(5 * time.Millisecond) },
+			},
+			timeout:      80 * time.Millisecond,
+			wantTimedOut: 1,
+		},
 	}
 
 	for _, tc := range cases {
@@ -84,7 +94,7 @@ func TestComponentTracker_WaitWithTimeout(t *testing.T) {
 func TestComponentTracker_DefaultShutdownTimeout(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, 15*time.Second, defaultComponentShutdownTimeout())
+	require.Equal(t, 15*time.Second, defaultComponentShutdownTimeout)
 }
 
 // TestComponentTracker_TrackCountsInvocations verifies track actually registers

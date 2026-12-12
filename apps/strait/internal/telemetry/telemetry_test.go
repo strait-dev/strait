@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestInit_NoEndpoint verifies that Init handles empty endpoint gracefully.
-func TestInit_NoEndpoint(t *testing.T) {
+// TestInit_NoEndpoint_OBS001 verifies that Init handles empty endpoint gracefully.
+func TestInit_NoEndpoint_OBS001(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	shutdown, err := Init(ctx, "test-service", "", "test")
@@ -26,9 +26,9 @@ func TestInit_NoEndpoint(t *testing.T) {
 		err)
 }
 
-// TestInit_WithEndpoint verifies that Init can be called with a valid endpoint.
+// TestInit_WithEndpoint_OBS002 verifies that Init can be called with a valid endpoint.
 // Note: This test does not actually connect to an OTLP endpoint.
-func TestInit_WithEndpoint(t *testing.T) {
+func TestInit_WithEndpoint_OBS002(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	// Use a localhost endpoint that won't actually connect
@@ -48,7 +48,8 @@ func TestInit_WithEndpoint(t *testing.T) {
 	// If error occurs, that's acceptable for a non-existent endpoint
 }
 
-func TestInit_RedactsCredentialedEndpointInStartupLog(t *testing.T) {
+//nolint:paralleltest // replaces the process default logger
+func TestInit_RedactsCredentialedEndpointInStartupLog_OBS004(t *testing.T) {
 	ctx := context.Background()
 	var buf bytes.Buffer
 	previous := slog.Default()
@@ -98,8 +99,8 @@ func TestInit_ServiceName(t *testing.T) {
 	}
 }
 
-// TestInit_EmptyEnvironment verifies that Init works with an empty environment.
-func TestInit_EmptyEnvironment(t *testing.T) {
+// TestInit_EmptyEnvironment_OBS005 verifies that Init works with an empty environment.
+func TestInit_EmptyEnvironment_OBS005(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	shutdown, err := Init(ctx, "test-service", "", "")
@@ -111,8 +112,8 @@ func TestInit_EmptyEnvironment(t *testing.T) {
 	_ = shutdown(ctx)
 }
 
-// TestInit_ShutdownIdempotent verifies that shutdown can be called multiple times.
-func TestInit_ShutdownIdempotent(t *testing.T) {
+// TestInit_ShutdownIdempotent_OBS006 verifies that shutdown can be called multiple times.
+func TestInit_ShutdownIdempotent_OBS006(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	shutdown, err := Init(ctx, "test-service", "", "test")
@@ -127,7 +128,7 @@ func TestInit_ShutdownIdempotent(t *testing.T) {
 	}
 }
 
-func TestInit_InvalidURL_ReturnsError(t *testing.T) {
+func TestInit_InvalidURL_ReturnsError_OBS003(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	_, err := Init(ctx, "test-service", "://bad", "test")

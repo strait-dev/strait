@@ -13,12 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/require"
+	"strait/internal/store"
 )
 
 // TestDoS_HTTPRequestTimeout verifies that a handler that takes too long
@@ -43,7 +44,7 @@ func TestDoS_HTTPRequestTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs/slow-job", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs/slow-job", nil)
 	req = req.WithContext(ctx)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 
@@ -154,7 +155,7 @@ func TestDoS_EventTriggerFanout(t *testing.T) {
 				Status:    domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time, _ string) error {
+		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ store.TenantScope, _ string, _ json.RawMessage, _ time.Time, _ string) error {
 			return nil
 		},
 	}
@@ -176,6 +177,8 @@ func TestDoS_EventTriggerFanout(t *testing.T) {
 
 // TestDoS_GoroutineLeakSSE creates SSE-like connections, closes them, and
 // verifies that the goroutine count returns to the baseline.
+//
+//nolint:paralleltest // counts goroutines of the whole process.
 func TestDoS_GoroutineLeakSSE(t *testing.T) {
 	// Not parallel: measures global goroutine count.
 
@@ -271,9 +274,9 @@ func TestDoS_WorkerPoolSaturation(t *testing.T) {
 	// All requests should have completed (either success or error, no hang).
 }
 
-// TestDoS_SSEConnectionLimitGlobal verifies that the SSE connection limiter
+// TestDoS_SSEConnectionLimitGlobal_EVT213 verifies that the SSE connection limiter
 // rejects new connections when the global limit is exceeded.
-func TestDoS_SSEConnectionLimitGlobal(t *testing.T) {
+func TestDoS_SSEConnectionLimitGlobal_EVT213(t *testing.T) {
 	t.Parallel()
 
 	cfg := &config.Config{
@@ -284,12 +287,11 @@ func TestDoS_SSEConnectionLimitGlobal(t *testing.T) {
 		SSEMaxConnsPerProject: 100,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	require.True(
 		t, srv.acquireSSEConn("proj-a"))
 	require.True(
@@ -320,12 +322,11 @@ func TestDoS_SSEConnectionLimitPerProject(t *testing.T) {
 		SSEMaxConnsPerProject: 2,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	require.True(
 		t, srv.acquireSSEConn("proj-1"))
 	require.True(
@@ -350,12 +351,11 @@ func TestDoS_SSEConnectionLimitPerProjectConcurrent(t *testing.T) {
 		SSEMaxConnsPerProject: 1,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	const contenders = 64
 	start := make(chan struct{})
@@ -395,13 +395,12 @@ func TestDoS_SSEConnectionLimit503Response(t *testing.T) {
 		SSEMaxConnsPerProject: 1,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   &APIStoreMock{},
-		Queue:   &mockQueue{},
-		PubSub:  pub,
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  &APIStoreMock{},
+		Queue:  &mockQueue{},
+		PubSub: pub,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	// Exhaust the single allowed connection.
 	srv.acquireSSEConn("proj-1")

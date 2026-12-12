@@ -31,10 +31,10 @@ func TestPanicCleanupRunsAfterContextCancel(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		DeleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			deleteCalled = true
@@ -57,7 +57,7 @@ func TestPanicCleanupRunsAfterContextCancel(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "panic-cleanup-key")
 	ctx := idempotencyTestCtx(r.Context(), "proj-1")
 	cancellable, cancel := context.WithCancel(ctx)
@@ -85,7 +85,7 @@ func TestPanicCleanupRunsAfterContextCancel(t *testing.T) {
 	)
 }
 
-func TestPanicCleanupStripsRequestTransactionFromDetachedContext(t *testing.T) {
+func TestPanicCleanupStripsRequestTransactionFromDetachedContext_REST046(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -94,10 +94,10 @@ func TestPanicCleanupStripsRequestTransactionFromDetachedContext(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		DeleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			_, deleteTxOK = store.TxFromContext(ctx)
@@ -112,7 +112,7 @@ func TestPanicCleanupStripsRequestTransactionFromDetachedContext(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "panic-cleanup-tx")
 	ctx := store.ContextWithTx(idempotencyTestCtx(r.Context(), "proj-1"), &idempotencyCleanupTx{})
 	r = r.WithContext(ctx)
@@ -128,11 +128,11 @@ func TestPanicCleanupStripsRequestTransactionFromDetachedContext(t *testing.T) {
 	require.False(t, deleteTxOK)
 }
 
-// TestNonSuccessCleanupSurvivesTimeout verifies the non-2xx
+// TestNonSuccessCleanupSurvivesTimeout_REST047 verifies the non-2xx
 // cleanup branch: when the handler returns a 500 after the request
 // context has been canceled (e.g. timeout middleware fired), the
 // DeleteIdempotencyKey call must still execute against a live ctx.
-func TestNonSuccessCleanupSurvivesTimeout(t *testing.T) {
+func TestNonSuccessCleanupSurvivesTimeout_REST047(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -142,10 +142,10 @@ func TestNonSuccessCleanupSurvivesTimeout(t *testing.T) {
 	)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		DeleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			deleteCalled = true
@@ -165,7 +165,7 @@ func TestNonSuccessCleanupSurvivesTimeout(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "non-success-cleanup")
 	ctx := idempotencyTestCtx(r.Context(), "proj-1")
 	cancellable, cancel := context.WithCancel(ctx)
@@ -195,10 +195,10 @@ func TestCleanupBoundsCleanupDuration(t *testing.T) {
 	deadlineCh := make(chan time.Duration, 1)
 
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		DeleteIdempotencyKeyFunc: func(ctx context.Context, _, _ string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string) (int64, error) {
 			deadline, ok := ctx.Deadline()
 			if ok {
 				deadlineCh <- time.Until(deadline)
@@ -219,7 +219,7 @@ func TestCleanupBoundsCleanupDuration(t *testing.T) {
 	})
 	wrapped := srv.idempotencyMiddleware(handler)
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "blocking-cleanup")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -248,20 +248,24 @@ func TestCleanupBoundsCleanupDuration(t *testing.T) {
 	}
 }
 
-func TestSuccessCompletionRunsAfterRLSTxCommit(t *testing.T) {
+// TestSuccessCompletionRunsInsideRLSTx pins that a 2xx result is saved on the
+// request transaction before it commits, so the key result and the work it
+// describes commit together (DUR-079).
+func TestSuccessCompletionRunsInsideRLSTx(t *testing.T) {
 	t.Parallel()
 
 	tx := &rlsFakeTx{}
-	var completeAfterCommit bool
+	var completeBeforeCommit, completeOnRequestTx bool
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ int, _ http.Header, _ []byte) error {
-			completeAfterCommit = tx.commitCalls == 1
+		CompleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string, _ int, _ http.Header, _ []byte) error {
+			completeBeforeCommit = tx.commitCalls == 0
+			_, completeOnRequestTx = store.TxFromContext(ctx)
 			return nil
 		},
-		DeleteIdempotencyKeyFunc: func(context.Context, string, string) (int64, error) {
+		DeleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string) (int64, error) {
 			require.Fail(t,
 
 				"DeleteIdempotencyKey should not run on committed success")
@@ -274,7 +278,7 @@ func TestSuccessCompletionRunsAfterRLSTxCommit(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "complete-after-commit")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
@@ -285,27 +289,29 @@ func TestSuccessCompletionRunsAfterRLSTxCommit(t *testing.T) {
 		w.Code)
 	require.Equal(t, 1, tx.
 		commitCalls)
-	require.True(
-		t, completeAfterCommit,
-	)
+	require.True(t, completeBeforeCommit, "the key result must be saved before the request transaction commits")
+	require.True(t, completeOnRequestTx, "the key result must be saved on the request transaction")
 }
 
-func TestSuccessPendingKeyCleanedWhenRLSTxCommitFails(t *testing.T) {
+// TestSuccessKeyIsNotReleasedOutsideTheTxWhenRLSTxCommitFails_REST064 pins that a
+// failed commit needs no separate release: the pending row and the key result
+// were written on the request transaction and roll back with it.
+func TestSuccessKeyIsNotReleasedOutsideTheTxWhenRLSTxCommitFails_REST064(t *testing.T) {
 	t.Parallel()
 
 	tx := &rlsFakeTx{commitErr: errors.New("commit failed")}
-	var completeCalled bool
 	var deleteCalled bool
 	ms := &APIStoreMock{
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
+		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
 			return "acquired", 0, nil, nil, nil
 		},
-		CompleteIdempotencyKeyFunc: func(context.Context, string, string, int, http.Header, []byte) error {
-			completeCalled = true
+		CompleteIdempotencyKeyFunc: func(context.Context, store.ProjectScope, string, int, http.Header, []byte) error {
 			return nil
 		},
-		DeleteIdempotencyKeyFunc: func(context.Context, string, string) (int64, error) {
-			deleteCalled = true
+		DeleteIdempotencyKeyFunc: func(ctx context.Context, _ store.ProjectScope, _ string) (int64, error) {
+			if _, onTx := store.TxFromContext(ctx); !onTx {
+				deleteCalled = true
+			}
 			return 1, nil
 		},
 	}
@@ -315,16 +321,14 @@ func TestSuccessPendingKeyCleanedWhenRLSTxCommitFails(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})))
 
-	r := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil)
 	r.Header.Set("Idempotency-Key", "cleanup-after-commit-fail")
 	r = r.WithContext(idempotencyTestCtx(r.Context(), "proj-1"))
 	w := httptest.NewRecorder()
 
 	handler.ServeHTTP(w, r)
-	require.False(t, completeCalled)
-	require.True(
-		t, deleteCalled,
-	)
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.False(t, deleteCalled, "a detached delete cannot see the uncommitted row and must not be relied on")
 }
 
 type testCancelKey struct{}

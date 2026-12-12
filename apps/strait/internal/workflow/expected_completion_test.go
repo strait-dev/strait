@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestExpectedCompletion_LinearDAG(t *testing.T) {
+func TestExpectedCompletion_LinearDAG_PIPE188(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", ExpectedDurationSecs: 10},
@@ -68,7 +68,7 @@ func TestExpectedCompletion_DiamondDAG(t *testing.T) {
 			want))
 }
 
-func TestExpectedCompletion_Recalculation(t *testing.T) {
+func TestExpectedCompletion_Recalculation_PIPE189(t *testing.T) {
 	t.Parallel()
 	steps := []domain.WorkflowStep{
 		{StepRef: "a", ExpectedDurationSecs: 10},
@@ -298,12 +298,12 @@ func TestRecalculateExpectedCompletion_NonPrefixCompletionUsesFallback(t *testin
 
 // Fuzz tests for expected completion.
 
-func FuzzExpectedCompletionCalculation(f *testing.F) {
+func FuzzExpectedCompletionCalculation_PIPE190(f *testing.F) {
 	f.Add(uint8(3), "a,b,c", ",a,b", 10, 20, 30)
 	f.Add(uint8(1), "x", "", 5, 0, 0)
 	f.Add(uint8(5), "a,b,c,d,e", ",a,a,b,c", 1, 2, 3)
 
-	f.Fuzz(func(t *testing.T, numSteps uint8, refsCSV, depsCSV string, d1, d2, d3 int) {
+	f.Fuzz(func(_ *testing.T, numSteps uint8, refsCSV, depsCSV string, d1, d2, d3 int) {
 		if numSteps == 0 || numSteps > 20 {
 			return
 		}

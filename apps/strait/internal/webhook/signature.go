@@ -5,19 +5,30 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
 	"math"
 	"strconv"
 	"strings"
 	"time"
+
+	straitcrypto "strait/internal/crypto"
 )
 
 var timestampedHMACSeparator = []byte{'.'}
 
 // ValidateSignature verifies the HMAC signature of a webhook body.
 // Supported algorithms: "hmac-sha256", "stripe-v1", "github-sha256".
+//
+// An empty secret is refused with crypto.ErrMissingSecret for every algorithm,
+// so a source whose secret decrypts to nothing cannot be satisfied by a
+// signature made with an empty key. An unknown algorithm wraps
+// crypto.ErrUnsupportedAlgorithm.
 func ValidateSignature(algorithm, secret string, body []byte, headerValue string) error {
+	if secret == "" {
+		return straitcrypto.ErrMissingSecret
+	}
 	switch algorithm {
 	case "hmac-sha256":
 		return validateHMACSHA256(secret, body, headerValue)
@@ -26,7 +37,7 @@ func ValidateSignature(algorithm, secret string, body []byte, headerValue string
 	case "github-sha256":
 		return validateGitHubSHA256(secret, body, headerValue)
 	default:
-		return fmt.Errorf("unsupported signature algorithm: %s", algorithm)
+		return fmt.Errorf("%w: %s", straitcrypto.ErrUnsupportedAlgorithm, algorithm)
 	}
 }
 
@@ -34,14 +45,14 @@ func ValidateSignature(algorithm, secret string, body []byte, headerValue string
 func validateHMACSHA256(secret string, body []byte, headerValue string) error {
 	expected, found := strings.CutPrefix(headerValue, "sha256=")
 	if !found {
-		return fmt.Errorf("invalid hmac-sha256 header format: missing sha256= prefix")
+		return errors.New("invalid hmac-sha256 header format: missing sha256= prefix")
 	}
 
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
 
 	if !equalHMACHexString(expected, mac.Sum(nil)) {
-		return fmt.Errorf("hmac-sha256 signature mismatch")
+		return errors.New("hmac-sha256 signature mismatch")
 	}
 	return nil
 }
@@ -75,6 +86,17 @@ func hmacHexString(mac hash.Hash) string {
 // Signed payload: <timestamp>.<body>
 // Rejects signatures older than 5 minutes.
 func validateStripeV1(secret string, body []byte, headerValue string) error {
+	return validateStripeV1At(time.Now(), secret, body, headerValue)
+}
+
+// stripeV1ToleranceSecs is how far the signed timestamp may sit from the
+// verifier's clock, in either direction, before the signature is rejected.
+const stripeV1ToleranceSecs = 300
+
+// validateStripeV1At is validateStripeV1 against an explicit verifier clock.
+//
+//nolint:cyclop,gocognit,gocyclo // signature verification stays on one ordered path
+func validateStripeV1At(now time.Time, secret string, body []byte, headerValue string) error {
 	var ts string
 	var firstSignature string
 	var extraSignatures []string
@@ -97,7 +119,7 @@ func validateStripeV1(secret string, body []byte, headerValue string) error {
 	}
 
 	if ts == "" || firstSignature == "" {
-		return fmt.Errorf("invalid stripe-v1 header: missing t or v1 components")
+		return errors.New("invalid stripe-v1 header: missing t or v1 components")
 	}
 
 	// Check timestamp freshness (5-minute tolerance).
@@ -105,8 +127,8 @@ func validateStripeV1(secret string, body []byte, headerValue string) error {
 	if err != nil {
 		return fmt.Errorf("invalid stripe-v1 timestamp: %w", err)
 	}
-	age := math.Abs(float64(time.Now().Unix() - tsInt))
-	if age > 300 {
+	age := math.Abs(float64(now.Unix() - tsInt))
+	if age > stripeV1ToleranceSecs {
 		return fmt.Errorf("stripe-v1 timestamp too old: %ds", int(age))
 	}
 
@@ -125,7 +147,7 @@ func validateStripeV1(secret string, body []byte, headerValue string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("stripe-v1 signature mismatch")
+	return errors.New("stripe-v1 signature mismatch")
 }
 
 // validateGitHubSHA256 checks a GitHub X-Hub-Signature-256 header (sha256=<hex>).

@@ -8,90 +8,16 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/billing"
-	"strait/internal/domain"
-
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // Section separator.
 // Anomaly Monitor extended tests.
 // Uses mockAnomalyMonitorStore and mockCooldown from anomaly_monitor_test.go.
 // Section separator.
-
-func TestAnomalyMonitor_WithAdvisoryLock_NotAcquired(t *testing.T) {
-	t.Parallel()
-
-	var checkCalled atomic.Bool
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			checkCalled.Store(true)
-			return nil, nil
-		},
-	}
-
-	locker := &monitorMockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return false, nil
-		},
-	}
-
-	am := NewAnomalyMonitor(s, time.Minute).WithAdvisoryLocker(locker)
-	am.check(context.Background())
-	require.False(t, checkCalled.
-		Load())
-}
-
-func TestAnomalyMonitor_WithAdvisoryLock_AcquireError(t *testing.T) {
-	t.Parallel()
-
-	var checkCalled atomic.Bool
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			checkCalled.Store(true)
-			return nil, nil
-		},
-	}
-
-	locker := &monitorMockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return false, errors.New("lock error")
-		},
-	}
-
-	am := NewAnomalyMonitor(s, time.Minute).WithAdvisoryLocker(locker)
-	am.check(context.Background())
-	require.False(t, checkCalled.
-		Load())
-}
-
-func TestAnomalyMonitor_WithAdvisoryLock_Acquired_ReleasedAfter(t *testing.T) {
-	t.Parallel()
-
-	var lockReleased atomic.Bool
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			return nil, nil
-		},
-	}
-
-	locker := &monitorMockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return true, nil
-		},
-		releaseFn: func(_ context.Context, _ int64) error {
-			lockReleased.Store(true)
-			return nil
-		},
-	}
-
-	am := NewAnomalyMonitor(s, time.Minute).WithAdvisoryLocker(locker)
-	am.check(context.Background())
-	require.True(t, lockReleased.
-		Load())
-}
 
 func TestAnomalyMonitor_DefaultInterval(t *testing.T) {
 	t.Parallel()
@@ -111,75 +37,6 @@ func TestAnomalyMonitor_NegativeInterval_DefaultsTo15Min(t *testing.T) {
 		time.Minute,
 		am.
 			interval)
-}
-
-func TestAnomalyMonitor_CooldownCheckError_SkipsOrg(t *testing.T) {
-	t.Parallel()
-
-	var alertFired atomic.Bool
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			return []string{"org-cd-err"}, nil
-		},
-		createNotificationDeliveryFn: func(_ context.Context, _ *domain.NotificationDelivery) error {
-			alertFired.Store(true)
-			return nil
-		},
-	}
-
-	cd := &extMockCooldown{
-		inCooldownFn: func(_ context.Context, _ string) (bool, error) {
-			return false, errors.New("redis error")
-		},
-	}
-
-	am := NewAnomalyMonitor(s, time.Minute).WithCooldown(cd)
-	am.check(context.Background())
-	require.False(t, alertFired.
-		Load())
-}
-
-func TestAnomalyMonitor_SetCooldownError_ContinuesWithoutPanic(t *testing.T) {
-	t.Parallel()
-
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			return []string{"org-cd-set-err"}, nil
-		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
-			return &billing.OrgSubscription{OrgID: "org-cd-set-err", PlanTier: "pro"}, nil
-		},
-		listProjectsByOrgFn: func(_ context.Context, _ string) ([]string, error) {
-			return []string{"proj-1"}, nil
-		},
-	}
-
-	cd := &extMockCooldown{
-		inCooldownFn: func(_ context.Context, _ string) (bool, error) {
-			return false, nil
-		},
-		setCooldownFn: func(_ context.Context, _ string) error {
-			return errors.New("redis error")
-		},
-	}
-
-	am := NewAnomalyMonitor(s, time.Minute).WithCooldown(cd)
-	am.check(context.Background()) // should not panic
-}
-
-func TestAnomalyMonitor_NilCooldown_NoSkip(t *testing.T) {
-	t.Parallel()
-
-	s := &mockAnomalyMonitorStore{
-		listAllSubscribedOrgIDsFn: func(context.Context) ([]string, error) {
-			return []string{"org-nil-cd"}, nil
-		},
-		getOrgSubscriptionFn: func(_ context.Context, _ string) (*billing.OrgSubscription, error) {
-			return &billing.OrgSubscription{OrgID: "org-nil-cd", PlanTier: "pro"}, nil
-		},
-	}
-	am := NewAnomalyMonitor(s, time.Minute)
-	am.check(context.Background()) // should not panic
 }
 
 // Section separator.
@@ -340,45 +197,6 @@ func TestStatsAggregator_HourTruncation(t *testing.T) {
 // ConcurrentReconciler extended tests.
 // Section separator.
 
-func TestConcurrentReconciler_Run_StopsOnContextCancel(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	t.Parallel()
-
-	enforcer := newTestEnforcer(t)
-	counter := &extMockExecutingRunCounter{}
-	r := NewConcurrentReconciler(enforcer, counter, 10*time.Millisecond)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	concWG.Go(func() {
-		r.Run(ctx)
-		close(done)
-	})
-
-	cancel()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "Run did not stop on context cancel")
-	}
-}
-
-func TestConcurrentReconciler_ReconcileError_ContinuesLoop(t *testing.T) {
-	t.Parallel()
-
-	enforcer := newTestEnforcer(t)
-	counter := &extMockExecutingRunCounter{
-		countErr: errors.New("count error"),
-	}
-	r := NewConcurrentReconciler(enforcer, counter, 10*time.Millisecond)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	r.Run(ctx) // should not panic
-}
-
 // Section separator.
 // Local mock types (prefixed to avoid conflicts with other test files).
 // Section separator.
@@ -439,23 +257,4 @@ func (m *monitorMockStatsStore) AggregateCostStatsHourly(ctx context.Context, ho
 		return m.costFn(ctx, hour)
 	}
 	return nil
-}
-
-type extMockExecutingRunCounter struct {
-	countErr error
-}
-
-func (m *extMockExecutingRunCounter) CountExecutingRunsByOrg(_ context.Context, _ string) (int, error) {
-	return 0, m.countErr
-}
-
-func (m *extMockExecutingRunCounter) BulkCountExecutingRunsByOrg(_ context.Context, orgIDs []string) (map[string]int, error) {
-	if m.countErr != nil {
-		return nil, m.countErr
-	}
-	return make(map[string]int, len(orgIDs)), nil
-}
-
-func (m *extMockExecutingRunCounter) ListOrgsWithExecutingRuns(_ context.Context) ([]string, error) {
-	return nil, m.countErr
 }

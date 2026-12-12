@@ -83,7 +83,11 @@ test.describe("Webhook delivery dashboard", () => {
     ).toBeVisible();
 
     await expect(page.getByText(webhookUrl).first()).toBeVisible();
-    await expect(page.getByRole("row", { name: /Failed\s+400/ })).toBeVisible();
+    // Every workflow that completes in the shared project also fans out to this
+    // subscription, so more than one failed delivery row can be listed.
+    await expect(
+      page.getByRole("row", { name: /Failed\s+400/ }).first()
+    ).toBeVisible();
   });
 
   test("shows failed delivery records created by real dispatch attempts", async ({
@@ -132,6 +136,10 @@ test.describe("Webhook delivery dashboard", () => {
       page.getByRole("tabpanel", { name: "Deliveries" }).getByRole("table")
     ).toBeVisible();
     await expect(page.getByText(webhookUrl).first()).toBeVisible();
-    await expect(page.getByRole("row", { name: /Failed\s+400/ })).toBeVisible();
+    // Every workflow that completes in the shared project also fans out to this
+    // subscription, so more than one failed delivery row can be listed.
+    await expect(
+      page.getByRole("row", { name: /Failed\s+400/ }).first()
+    ).toBeVisible();
   });
 });

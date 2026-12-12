@@ -6,9 +6,10 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // Remaining methods.
@@ -31,7 +32,6 @@ func TestStore_TryAdvisoryLock_AcquireAndRelease(t *testing.T) {
 	require.True(t, acquired)
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID))
-
 }
 
 func TestStore_TryAdvisoryLock_ReacquireAfterRelease(t *testing.T) {
@@ -52,7 +52,6 @@ func TestStore_TryAdvisoryLock_ReacquireAfterRelease(t *testing.T) {
 	require.True(t, acquired2)
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID))
-
 }
 
 func TestStore_TryAdvisoryLock_DifferentLocks(t *testing.T) {
@@ -74,7 +73,6 @@ func TestStore_TryAdvisoryLock_DifferentLocks(t *testing.T) {
 		lockA))
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockB))
-
 }
 
 // WithTx basic scenarios.
@@ -85,7 +83,7 @@ func TestStore_WithTx_NestedCreateAndRead(t *testing.T) {
 
 	jobID := newID()
 	err := store.WithTx(ctx, testDB.Pool, func(q *store.Queries) error {
-		job := baseJob(jobID, "project-withtx-nested")
+		job := baseJob(jobID, testutil.ID("project-withtx-nested"))
 		return q.CreateJob(ctx, job)
 	})
 	require.NoError(t, err)
@@ -96,7 +94,6 @@ func TestStore_WithTx_NestedCreateAndRead(t *testing.T) {
 	require.Equal(t, jobID,
 
 		got.ID)
-
 }
 
 // AdvisoryXactLock.
@@ -109,5 +106,4 @@ func TestStore_AdvisoryXactLock_InTransaction(t *testing.T) {
 		return q.AdvisoryXactLock(ctx, int64(777777))
 	})
 	require.NoError(t, err)
-
 }

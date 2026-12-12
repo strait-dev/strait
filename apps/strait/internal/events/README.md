@@ -1,0 +1,225 @@
+# events
+
+The transactional outbox and its relay. `events` owns how a committed change reaches everything
+that reacts to it: live updates, webhook and notification deliveries, run audit entries (the
+Record), cache invalidation, SLO wakes, the job health rollup, analytics export, and the audit log
+drain. A change and its event commit in one transaction; the relay later turns the event into
+effects, at least once, in order per aggregate. `cmd/strait` runs the relay in `worker` and `all`
+modes. Run events are written by the statements in `internal/store` and `internal/queue` that change
+a run, workflow and cache events by database capture triggers, and Go code that has an event of its
+own calls `Publish` in the transaction that makes the change.
+
+## Interface
+
+`Publish(ctx, tx, events...)` records events in `tx`. They commit and roll back with it and nothing
+is delivered before the commit. Every event is checked before any is written.
+
+- `Event.ProjectID` is required, and in a transaction scoped to a project it must be that project.
+- `Event.Topic` is dotted lower case. `AggregateType` and `AggregateID` name what changed, and the
+  events of one aggregate are delivered in `seq` order.
+- `Event.ID` is optional; a UUIDv7 makes a repeated publish do nothing.
+- `Event.Payload` is JSON of at most `MaxPayloadBytes` (64 KB). It carries ids, states and times,
+  never a run's input or output, a secret, or a sealed value.
+- Typed errors: `ErrNoTransaction`, `ErrPayloadTooLarge`, `ErrInvalidEvent`, `ErrForeignProject`.
+
+`NewRelay(Config)` returns a `Relay`, and `Run(ctx)` publishes until `ctx` ends. `Store` and `Dial`
+are required and a nil sink is off. The listener must reach PostgreSQL directly, so behind a
+transaction-mode pooler set `DATABASE_DIRECT_URL`.
+
+The server calls nothing else. `Drain(ctx)` (publish what is due) and `ExportPending(ctx)` (export
+one batch) take over from any running relay and work in the caller's goroutine; they exist so tests
+and benchmarks, here and in other modules, can run the relay to a known point.
+
+The relay is the only publisher of a run's state and the only exporter of its analytics rows. It
+publishes to `domain.RealtimeChannel(project, feed)` (one envelope per event) and to
+`domain.RunStreamChannel(run)` (a `status_change` per `run.state_changed`; the SDK routes publish what
+a running run reports on the same channel, never a status).
+
+Sinks the relay calls, each an interface so tests record them: `Realtime.PublishBatch`,
+`CacheInvalidator.PublishInvalidations`, `BarrierWriter.WriteBarrier`,
+`ProjectClearer.ClearProject`, `SLOWaker.Wake`, `Analytics.Insert` and `Healthy`, and
+`LogDrain.Enqueue`. `SLOWaker` and `LogDrain` must not block.
+
+## Hides
+
+How the relay is elected and fenced, batching and retry, which topics reach which sink, the outbox
+partitions and their retention, and the shape of the rows the sinks write.
+
+## Seams
+
+- `Store`: `NewStore` over `store.Queries`, and an in-memory store in unit tests. Real.
+- `Listener`: `store.OutboxListener`. Hypothetical.
+- `Realtime` (the Redis publisher), `CacheInvalidator` (the cache bus), `BarrierWriter`
+  (`cache.BarrierWriter`), `ProjectClearer` (`cache.ProjectEntries`), `SLOWaker` (the scheduler's
+  SLO evaluator), `Analytics` (the ClickHouse exporter), `LogDrain` (`internal/logdrain`): each with test recorders. Real.
+
+## Edges
+
+Imports `store`, `domain`, `deadletter`, `pubsub` (the message type) and `clickhouse` (the analytics row).
+Imported by `api`, `runs`, `cmd/strait` and the crash harness.
+
+## Data
+
+Owns `event_outbox` (partitioned by day on the time in the UUIDv7 id, pages filled to 50 percent so
+the two marks of a row land on its page), `event_outbox_relay` (the fence) and `event_export_dead`
+(events whose analytics row ClickHouse refused).
+
+Reads runs, `run_events`, `billing_cost_events`, the errors of step runs, `event_triggers`, webhook
+subscriptions, notification channels, which projects have a log drain, and the Record entries a
+`record.appended` event names. Writes `webhook_deliveries`, `notification_deliveries`,
+`run_stats` (finished runs per job, which health scores, adaptive timeouts and SLOs read instead
+of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in the Record
+(`record_entries`).
+
+| Topic | Written by | Sinks |
+|---|---|---|
+| `run.created`, `.state_changed`, `.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, run log drains, audit, job stats, SLO wake, analytics |
+| `workflow_run.*` | triggers on `workflow_runs` | realtime, webhooks, analytics |
+| `workflow_step_run.*`, `workflow_step_approval.*` | triggers | analytics |
+| `event_trigger.*` | triggers on `event_triggers` | realtime; on `.created` the wait's notify URL (webhooks); analytics |
+| `project.*`, `environment.*`, `secret.*`, `connection.*`, `member.*`, `api_key.*`, `role.*` | triggers on the table | none (the Record reads them elsewhere) |
+| `cache.<aggregate>` | triggers on cached tables | cache invalidation |
+| `record.appended` | every Record append except the relay's own, one event per chain | log drain |
+| `usage.limit_reached`, `budget.breached` | `internal/store` | none |
+| `trigger.rejected` | event dispatch, the scheduler (through `internal/runs`) and the stale buffer sweep | none |
+
+## How it works
+
+1. A change and its event commit together. After the commit the writing node notifies `strait_outbox`,
+   at most once every few milliseconds ([wake](../wake/README.md)). The writing transaction sends
+   nothing itself.
+2. Each node dials a listener and tries the advisory lock. The node that gets it listens, raises the
+   fence on that same session, and drains: it runs passes for as long as they read events. After a
+   drain that read events it pauses until `PassSpacing` (35 ms) has passed since the drain began, then
+   waits for a notification for at most the poll interval (250 ms). The poll alone keeps
+   write-to-dashboard under a second when a notification is lost.
+3. A pass is one transaction. In order, it holds the fence; reads up to 500 due events in `seq` order;
+   plans every row in memory from one read of the delivery targets, one of the runs something is to be
+   sent about and one of the new event waits; reads the announced Record entries; then, under one
+   savepoint, writes the webhook deliveries, the notification deliveries, the `run_stats` upsert
+   and the log drain feed, one statement per table; settles the cache barriers; publishes the
+   invalidations and the live updates, one Redis round trip each; marks the events; and appends the Record entries last (`passAppendingLast`), so
+   a chain's head is locked only for that append and the commit. Round trips do not grow with the
+   batch. With an analytics store, the same mark also sets exported on an event that would write no
+   row.
+4. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record entries
+   the pass appended or announced are queued on the log drain.
+5. A loop on the leader exports finished runs, workflow runs, steps, event waits and approvals to
+   ClickHouse every 2 s. A finished run is one row with its queue wait, duration and costs, then its
+   timeline, read for the whole batch 5,000 rows at a time. A run's event is marked once its last
+   timeline row is in, so a pass given up keeps what it finished ([the model](../../specs/timeline-export/README.md)).
+6. Hourly the leader creates partitions 7 days ahead and drops those whose events were published more
+   than 24 hours ago (14 days when one has a failed event). Both go through database functions,
+   because the server's role owns no table.
+
+The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/job-stats/README.md),
+[timeline-export](../../specs/timeline-export/README.md), [logdrain](../../specs/logdrain/README.md),
+[wake](../../specs/wake/README.md) and [leader-failover](../../specs/leader-failover/README.md).
+
+## Invariants and gotchas
+
+- **At least once, in order per aggregate.** Clients drop repeats by event id; delivery rows carry a
+  dedupe key built from it. An event in backoff holds back later events of its aggregate only.
+- **Order needs serialised producers.** `seq` is taken at insert, not at commit, so every producer of
+  one aggregate takes a common lock before it publishes and holds it to commit: run statements write
+  the `runs` row in the statement that inserts the event, and Record appends lock the chain's
+  `record_heads` row. Otherwise a lower `seq` can commit after a higher one was delivered.
+- **The scan is `published_at IS NULL`, not a high-water mark**, so a late lower `seq` still
+  publishes. It does not use `SKIP LOCKED`; one relay reads at a time.
+- **The fence is raised through the listener session**, never through the pool. A relay whose session
+  is gone has lost the lock, and a raise made another way would fence off its successor.
+- **A live update carries `seq` and `aggregate_id`.** Redis publishes are outside the pass's
+  transaction, so a replaced relay can send an old batch late; a consumer ignores a `seq` lower than
+  one it has seen for the same aggregate.
+- **Sinks take the project from the event row, never the payload.** A run id taken from a payload is
+  used only when the run is in the event's project, and an id that is not a UUID is not looked up.
+- **The relay never calls a customer URL.** It writes rows and publishes to Redis and ClickHouse.
+- **Scope.** The relay's queries take a `store.SystemScope` (a pass spans projects); those for one
+  project's rows take its `ProjectScope`. Producers write the outbox under their transaction's scope,
+  and a session with neither a project nor the platform scope cannot insert.
+- **What is exported is defined once**, in `exportRow` (`export.go`): the pass marks an event with no
+  row exported and the export builds the row of every other. Add a new analytics row there and
+  nowhere else (`TestRelayNeverMarksAnUnexportedRow` fails when a marked event has a row).
+- **`run_stats` adds to what a row holds**, so only the transaction that marks the event may run
+  it. Health figures lag a finished run by one pass; a run whose event is given up on is never counted.
+- **`log_drain_feed` is written only here**, and passes run one at a time behind the fence, so its
+  `seq` is in commit order, which the drain cursors rely on. An outbox `seq` is not.
+- **Payloads are encoded with keys in alphabetical order** (webhook, notification, audit), because a
+  receiver may hash the bytes. A new field goes in its place.
+- **A subscription gets one delivery per state change.** A `dead_letter` run is sent as `run.failed`
+  and an `expired` one as `run.canceled`. A final workflow state is sent as `workflow.completed` or
+  `workflow.failed`, so a run that fails and is then compensated is sent twice.
+- **`last_error` holds the sink and the kind of failure only**; an error's text can repeat a payload,
+  a secret, or a URL with credentials.
+- **Redis is best effort**, except the barrier of a cache event for a permission or an API key
+  (`Config.Barrier`): the entry it replaces is access that was taken away, so its write is part of the
+  delivery. A failed barrier write keeps the event with a backoff of at most 15 s and ends the pass's
+  barrier writes, as does `BarrierPassBudget` (twice the 2 s write timeout), so a slow Redis does not
+  hold the transaction for the sum of its answers. The clearing of a project whose roles changed
+  (`Config.Permissions`) is held to the same rules, and the API servers are then told that Redis is
+  cleared, so none of them does it again.
+- **A run's cost is read when its row is built.** The executor records it just after the run
+  completes, so a row built in between has no compute cost.
+
+### Failure modes and recovery
+
+- **A relay dies.** It loses the leader lock with its connection. One that stops while its connection
+  stays open (a frozen host, a network cut) is dropped by the lock session lease: the holder pings
+  every 5 s and stops within 10 s, and the server frees the lock within 20 s. The fence keeps it from
+  writing if it runs again, and the database ends a pass it left open after
+  `DB_IDLE_IN_TRANSACTION_TIMEOUT`.
+- **A write in a pass fails.** The pass rolls back the savepoint and writes the events one at a time,
+  each under its own savepoint, so one that cannot be written holds back its own aggregate only. That
+  costs a few round trips per event. Live updates of the failed try were already published, so they go
+  out again; a consumer deduplicates on the event id.
+- **An event keeps failing.** It keeps `attempts`, `last_error` and `next_attempt_at` (backoff from 1 s,
+  doubling to 5 min). After 10 attempts (`deadletter.OutboxAttempts`) it gets `failed_at` and is not
+  tried again.
+- **ClickHouse insert after a replaced relay or a pass given up mid-timeline.** The rows go in again; a
+  run that finishes a second time (a dead letter replayed in place) has its whole timeline exported
+  again.
+- **The log drain buffers in memory**, so a process that dies can lose what it queued.
+- **Alerts:** `strait_events_outbox_oldest_unpublished_seconds` over 60 and `strait_events_outbox_failed`
+  over 0, reported by every node. Also `strait_events_outbox_sink_errors_total{sink}` and
+  `strait_events_job_stats_runs_total`.
+
+### Tuning
+
+None of these is an environment variable except the first; the rest are `Config` fields with
+defaults set in `relay.go`, and `cmd/strait` leaves them at the default.
+
+| Knob | Default | Effect |
+|---|---|---|
+| `WEBHOOK_MAX_ATTEMPTS` | 3 | Attempts a webhook delivery row is given (`Config.WebhookMaxAttempts`). |
+| `Config.PassSpacing` | 35 ms | Least time between starts of two busy passes; the most it adds to a delivery. Negative turns it off. |
+| `Config.PollInterval` | 250 ms | How long an idle relay waits for a wake before it looks. |
+| `Config.BatchSize` | 500 | Events one pass reads. |
+| `Config.ExportInterval` | 2 s | Spacing of analytics inserts. |
+| `Config.BarrierPassBudget` | 4 s | Time a pass may spend on cache barriers. |
+
+The measured effect of the pass spacing and of appending the Record last is in the messages of the
+`perf(events)` commits (`bf21716bd`, `92e486720`), and the capacity figures are in
+[capacity](../../docs/perf/capacity.md); neither is copied here.
+
+## Testing
+
+Unit tests use an in-memory `Store` and recording sinks. `*_integration_test.go` runs the real store
+against PostgreSQL and Redis. `internal/crash/outbox_relay_test.go` (`-tags crash`) kills, pauses and
+cuts off relays of the real binary, and `workflow_status_test.go` and `outbox_waits_test.go` there
+kill every process as a workflow change, an approval decision or a new event wait commits. A unit
+test here checks that every strong cache policy has a capture trigger and an invalidation topic. The
+TLA+ models are listed above (`make specs`). Scenario ID prefix: `EVT`.
+
+## Changing it
+
+- A new topic needs its capture trigger or `Publish` call, its sink mapping, and the table above.
+- A new sink needs a `Config` field, its wiring in `cmd/strait`, and a tenant test.
+- A new cached table needs a trigger, an entry in the cache key map, and a strong cache policy.
+- New event types for subscriptions go in `domain.SubscribableWebhookEventTypes` and
+  `apps/docs/concepts/webhook-subscriptions.mdx`.
+- A change to the pass order changes `specs/outbox`; one to the export changes `specs/timeline-export`.
+
+What not to do: do not send a request or call a customer URL from the relay; do not publish
+from a goroutine outside the writing transaction; do not write `log_drain_feed`, `run_stats` or
+Record entries from anywhere else; do not append to the Record before the last write of a pass; and
+do not add a second delivery writer for a subscription, because each delivery carries its event id.

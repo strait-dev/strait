@@ -1,14 +1,14 @@
 name: Trivyignore Expiration
 
+# The release pull request warns about expired .trivyignore entries (the
+# trivyignore job of ci.yml). This workflow runs the same check by hand and opens
+# or updates the tracking issue.
+
 on:
-  schedule:
-    # Weekly on Mondays at 09:00 UTC
-    - cron: "0 9 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: trivyignore-expiration
@@ -19,65 +19,29 @@ jobs:
     name: Check .trivyignore expirations
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # the tracking issue
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
-      - name: Scan .trivyignore for expired entries
-        id: scan
-        run: |
-          set -euo pipefail
-          today=$(date -u +%Y-%m-%d)
-          expired_file=$(mktemp)
-          : > "$expired_file"
-
-          while IFS= read -r line; do
-            # Skip blank lines and comments
-            [[ -z "${line// }" ]] && continue
-            [[ "${line:0:1}" == "#" ]] && continue
-
-            # Extract CVE ID (first token) and exp:YYYY-MM-DD
-            cve=$(awk '{print $1}' <<< "$line")
-            exp=$(grep -oE 'exp:[0-9]{4}-[0-9]{2}-[0-9]{2}' <<< "$line" | head -n1 | cut -d: -f2 || true)
-
-            if [[ -z "$exp" ]]; then
-              echo "::warning::$cve has no exp:YYYY-MM-DD marker"
-              echo "- \`$cve\` — missing \`exp:YYYY-MM-DD\` marker" >> "$expired_file"
-              continue
-            fi
-
-            if [[ "$exp" < "$today" ]]; then
-              echo "::warning::$cve expired on $exp"
-              echo "- \`$cve\` — expired on \`$exp\`" >> "$expired_file"
-            fi
-          done < .trivyignore
-
-          if [[ -s "$expired_file" ]]; then
-            echo "has_expired=true" >> "$GITHUB_OUTPUT"
-            {
-              echo "expired_body<<EOF"
-              cat "$expired_file"
-              echo "EOF"
-            } >> "$GITHUB_OUTPUT"
-          else
-            echo "has_expired=false" >> "$GITHUB_OUTPUT"
-            echo "No expired .trivyignore entries"
-          fi
-
-      - name: Open or update tracking issue
-        if: steps.scan.outputs.has_expired == 'true'
+      - name: Open or update the tracking issue for expired entries
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EXPIRED_BODY: ${{ steps.scan.outputs.expired_body }}
         run: |
           set -euo pipefail
+          if expired=$(.github/scripts/trivyignore-expired.sh .trivyignore); then
+            echo "No expired .trivyignore entries"
+            exit 0
+          fi
           title="chore(security): .trivyignore entries have expired"
 
           body=$(cat <<EOF
           The following \`.trivyignore\` entries have passed their \`exp:YYYY-MM-DD\` date and need to be reassessed.
 
-          $EXPIRED_BODY
+          $expired
 
           For each entry:
           1. Re-check upstream for a fix (new base image, new dependency release).

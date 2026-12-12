@@ -10,19 +10,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func newAPIKeyTestServer(t *testing.T, maxLifetimeDays int) *Server {
 	t.Helper()
 
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
 			return &store.ProjectQuota{
 				ProjectID:          "proj-1",
 				MaxKeyLifetimeDays: maxLifetimeDays,
@@ -41,19 +41,18 @@ func newAPIKeyTestServer(t *testing.T, maxLifetimeDays int) *Server {
 		JWTSigningKey:       testJWTSigningKey,
 	}
 	srv := NewServer(ServerDeps{
-		Config:  cfg,
-		Store:   ms,
-		Queue:   &mockQueue{},
-		PubSub:  &mockPublisher{},
-		Edition: domain.EditionCloud,
+		Config: cfg,
+		Store:  ms,
+		Queue:  &mockQueue{},
+		PubSub: &mockPublisher{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
 func createKeyRequest(t *testing.T, srv *Server, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	w := httptest.NewRecorder()
@@ -82,7 +81,7 @@ func TestCreateAPIKey_MaxLifetime_AutoCaps(t *testing.T) {
 	// generous check
 }
 
-func TestCreateAPIKey_MaxLifetime_AcceptsWithinLimit(t *testing.T) {
+func TestCreateAPIKey_MaxLifetime_AcceptsWithinLimit_ACC029(t *testing.T) {
 	t.Parallel()
 
 	srv := newAPIKeyTestServer(t, 90)
@@ -106,7 +105,7 @@ func TestCreateAPIKey_MaxLifetime_RejectsExceeding(t *testing.T) {
 		body, "exceeds project maximum")
 }
 
-func TestCreateAPIKey_NoMaxLifetime_RequiresExplicitExpiry(t *testing.T) {
+func TestCreateAPIKey_NoMaxLifetime_RequiresExplicitExpiry_ACC030(t *testing.T) {
 	t.Parallel()
 
 	srv := newAPIKeyTestServer(t, 0) // no limit
@@ -129,12 +128,12 @@ func TestCreateAPIKey_NoMaxLifetime_LongExpiry_Accepted(t *testing.T) {
 	)
 }
 
-func TestCreateAPIKey_QuotaLookupFailureFailsClosed(t *testing.T) {
+func TestCreateAPIKey_QuotaLookupFailureFailsClosed_ACC032(t *testing.T) {
 	t.Parallel()
 
 	createCalled := false
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(context.Context, string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 			return nil, errors.New("quota store unavailable")
 		},
 		CreateAPIKeyFunc: func(context.Context, *domain.APIKey) error {
@@ -152,12 +151,12 @@ func TestCreateAPIKey_QuotaLookupFailureFailsClosed(t *testing.T) {
 	require.False(t, createCalled)
 }
 
-func TestRotateAPIKey_MaxLifetime_AutoCapsLegacyNoExpiry(t *testing.T) {
+func TestRotateAPIKey_MaxLifetime_AutoCapsLegacyNoExpiry_ACC048(t *testing.T) {
 	t.Parallel()
 
 	var created *domain.APIKey
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -165,7 +164,8 @@ func TestRotateAPIKey_MaxLifetime_AutoCapsLegacyNoExpiry(t *testing.T) {
 				Scopes:    []string{domain.ScopeJobsRead},
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 30}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
@@ -177,6 +177,7 @@ func TestRotateAPIKey_MaxLifetime_AutoCapsLegacyNoExpiry(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
 	_, err := srv.handleRotateAPIKey(ctx, &RotateAPIKeyInput{KeyID: "key-old"})
 	require.NoError(t, err)
@@ -190,7 +191,7 @@ func TestRotateAPIKey_NoMaxLifetime_RejectsLegacyNoExpiry(t *testing.T) {
 
 	createCalled := false
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -198,7 +199,8 @@ func TestRotateAPIKey_NoMaxLifetime_RejectsLegacyNoExpiry(t *testing.T) {
 				Scopes:    []string{domain.ScopeJobsRead},
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 0}, nil
 		},
 		CreateAPIKeyFunc: func(context.Context, *domain.APIKey) error {
@@ -208,6 +210,7 @@ func TestRotateAPIKey_NoMaxLifetime_RejectsLegacyNoExpiry(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
 	_, err := srv.handleRotateAPIKey(ctx, &RotateAPIKeyInput{KeyID: "key-old"})
 	require.True(
@@ -223,7 +226,7 @@ func TestRotateAPIKey_MaxLifetime_RejectsOverlongLegacyExpiry(t *testing.T) {
 	overlong := time.Now().Add(365 * 24 * time.Hour)
 	createCalled := false
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID:        id,
 				ProjectID: "proj-1",
@@ -232,7 +235,8 @@ func TestRotateAPIKey_MaxLifetime_RejectsOverlongLegacyExpiry(t *testing.T) {
 				ExpiresAt: &overlong,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 30}, nil
 		},
 		CreateAPIKeyFunc: func(context.Context, *domain.APIKey) error {
@@ -242,6 +246,7 @@ func TestRotateAPIKey_MaxLifetime_RejectsOverlongLegacyExpiry(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxInternalCallerKey, true)
 
 	_, err := srv.handleRotateAPIKey(ctx, &RotateAPIKeyInput{KeyID: "key-old"})
 	require.True(
@@ -251,7 +256,7 @@ func TestRotateAPIKey_MaxLifetime_RejectsOverlongLegacyExpiry(t *testing.T) {
 	require.False(t, createCalled)
 }
 
-func TestCreateAPIKey_Adversarial_ExpiresZero_Rejected(t *testing.T) {
+func TestCreateAPIKey_Adversarial_ExpiresZero_Rejected_ACC031(t *testing.T) {
 	t.Parallel()
 
 	srv := newAPIKeyTestServer(t, 90)

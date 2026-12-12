@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 // UserHasProjectAccess.
@@ -26,7 +26,7 @@ func TestRBAC_UserHasProjectAccess_WithRole(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-rbac-access-" + newID()
+	projectID := testutil.ID("project-rbac-access-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
@@ -51,7 +51,6 @@ func TestRBAC_UserHasProjectAccess_WithRole(t *testing.T) {
 	has, err := q.UserHasProjectAccess(ctx, userID, projectID)
 	require.NoError(t, err)
 	require.True(t, has)
-
 }
 
 func TestRBAC_UserHasProjectAccess_NoRole(t *testing.T) {
@@ -59,14 +58,13 @@ func TestRBAC_UserHasProjectAccess_NoRole(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-rbac-no-access-" + newID()
+	projectID := testutil.ID("project-rbac-no-access-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
 	has, err := q.UserHasProjectAccess(ctx, "user-"+newID(), projectID)
 	require.NoError(t, err)
 	require.False(t, has)
-
 }
 
 func TestRBAC_UserHasProjectAccess_NonexistentProject(t *testing.T) {
@@ -74,10 +72,9 @@ func TestRBAC_UserHasProjectAccess_NonexistentProject(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	has, err := q.UserHasProjectAccess(ctx, "user-"+newID(), "nonexistent-"+newID())
+	has, err := q.UserHasProjectAccess(ctx, "user-"+newID(), testutil.ID("nonexistent-"+newID()))
 	require.NoError(t, err)
 	require.False(t, has)
-
 }
 
 // AggregateHourlyStats.
@@ -87,22 +84,23 @@ func TestAnalytics_AggregateHourlyStats_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-analytics-hourly-" + newID()
+	projectID := testutil.ID("project-analytics-hourly-" + newID())
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	// Create a completed run.
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
 	finishedAt := time.Now().UTC()
 	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.StatusExecuting,
+		ID, domain.RunStateRunning,
 
 		domain.
-			StatusCompleted, map[string]any{"started_at": time.
-			Now().UTC().Add(-5 * time.Second), "finished_at": finishedAt,
+			RunStateCompleted, map[string]any{
+			"started_at": time.
+				Now().UTC().Add(-5 * time.Second), "finished_at": finishedAt,
 		}))
 
 	hour := time.Now().UTC().Truncate(time.Hour)
@@ -112,7 +110,6 @@ func TestAnalytics_AggregateHourlyStats_HappyPath(t *testing.T) {
 		hour))
 
 	// Verify by calling again (idempotent).
-
 }
 
 func TestAnalytics_AggregateHourlyStats_EmptyHour(t *testing.T) {
@@ -124,7 +121,6 @@ func TestAnalytics_AggregateHourlyStats_EmptyHour(t *testing.T) {
 	hour := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Hour)
 	require.NoError(t, q.AggregateHourlyStats(ctx,
 		hour))
-
 }
 
 func TestAnalytics_AggregateHourlyStats_Idempotent(t *testing.T) {
@@ -136,7 +132,6 @@ func TestAnalytics_AggregateHourlyStats_Idempotent(t *testing.T) {
 	for range 3 {
 		require.NoError(t, q.AggregateHourlyStats(ctx,
 			hour))
-
 	}
 }
 
@@ -147,7 +142,7 @@ func TestJobMemory_DeleteJobMemory_HappyPath(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-delete-memory")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-memory"))
 	mem := &domain.JobMemory{
 		JobID:     job.ID,
 		ProjectID: job.ProjectID,
@@ -155,15 +150,14 @@ func TestJobMemory_DeleteJobMemory_HappyPath(t *testing.T) {
 		Value:     json.RawMessage(`"data"`),
 		SizeBytes: 4,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, mem, 1024,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(mem.ProjectID), mem, 1024,
 		10))
-	require.NoError(t, q.DeleteJobMemory(ctx, job.
+	require.NoError(t, q.DeleteJobMemory(ctx, scopedProject(job.ProjectID), job.
 		ID, "session"))
 
-	got, err := q.GetJobMemory(ctx, job.ID, "session")
+	got, err := q.GetJobMemory(ctx, scopedProject(job.ProjectID), job.ID, "session")
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 func TestJobMemory_DeleteJobMemory_NonexistentKey(t *testing.T) {
@@ -171,13 +165,12 @@ func TestJobMemory_DeleteJobMemory_NonexistentKey(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-delete-memory-missing")
-	require.NoError(t, q.DeleteJobMemory(ctx, job.
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-memory-missing"))
+	require.NoError(t, q.DeleteJobMemory(ctx, scopedProject(job.ProjectID), job.
 		ID, "nonexistent",
 	))
 
 	// Deleting a nonexistent key should not error.
-
 }
 
 func TestJobMemory_DeleteJobMemory_ReducesSizeBytes(t *testing.T) {
@@ -185,7 +178,7 @@ func TestJobMemory_DeleteJobMemory_ReducesSizeBytes(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-delete-memory-size")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-memory-size"))
 
 	mem1 := &domain.JobMemory{
 		JobID:     job.ID,
@@ -194,7 +187,7 @@ func TestJobMemory_DeleteJobMemory_ReducesSizeBytes(t *testing.T) {
 		Value:     json.RawMessage(`"aaa"`),
 		SizeBytes: 3,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, mem1, 1024,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(mem1.ProjectID), mem1, 1024,
 		10))
 
 	mem2 := &domain.JobMemory{
@@ -204,52 +197,48 @@ func TestJobMemory_DeleteJobMemory_ReducesSizeBytes(t *testing.T) {
 		Value:     json.RawMessage(`"bbb"`),
 		SizeBytes: 3,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, mem2, 1024,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(mem2.ProjectID), mem2, 1024,
 		10))
 
-	totalBefore, err := q.SumJobMemorySizeBytes(ctx, job.ID)
+	totalBefore, err := q.SumJobMemorySizeBytes(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 6, totalBefore)
-	require.NoError(t, q.DeleteJobMemory(ctx, job.
+	require.Equal(t, 6, totalBefore)
+	require.NoError(t, q.DeleteJobMemory(ctx, scopedProject(job.ProjectID), job.
 		ID, "key-a"))
 
-	totalAfter, err := q.SumJobMemorySizeBytes(ctx, job.ID)
+	totalAfter, err := q.SumJobMemorySizeBytes(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 3, totalAfter)
-
+	require.Equal(t, 3, totalAfter)
 }
 
-// SetProjectContext / ClearProjectContext.
+// SetProjectContext / EnterPlatformScope.
 
 func TestStore_SetProjectContext_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 	require.NoError(t, q.SetProjectContext(ctx,
-		"project-ctx-"+newID()))
-
+		testutil.ID("project-ctx-"+newID())))
 }
 
-func TestStore_ClearProjectContext_HappyPath(t *testing.T) {
+func TestStore_EnterPlatformScope_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 	require.NoError(t, q.SetProjectContext(ctx,
-		"project-ctx-clear-"+
-			newID(),
+		testutil.ID("project-ctx-clear-"+
+			newID()),
 	))
-	require.NoError(t, q.ClearProjectContext(ctx))
-
+	require.NoError(t, q.EnterPlatformScope(ctx))
 }
 
-func TestStore_ClearProjectContext_WithoutSet(t *testing.T) {
+func TestStore_EnterPlatformScope_WithoutSet(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
-	require.NoError(t, q.ClearProjectContext(ctx))
+	require.NoError(t, q.EnterPlatformScope(ctx))
 
 	// Clearing without setting should not error.
-
 }
 
 // SetAuditSigningKey.
@@ -265,7 +254,7 @@ func TestStore_SetAuditSigningKey_HappyPath(t *testing.T) {
 	q.SetAuditSigningKey(key)
 
 	// Verify by creating an audit event and checking signature is set.
-	projectID := "project-audit-key-" + newID()
+	projectID := testutil.ID("project-audit-key-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
@@ -278,12 +267,8 @@ func TestStore_SetAuditSigningKey_HappyPath(t *testing.T) {
 		ResourceID:   newID(),
 		Details:      json.RawMessage(`{}`),
 	}
-	require.NoError(t, q.CreateAuditEvent(ctx, ev))
-	require.NotEqual(t, "",
-
-		ev.Signature,
-	)
-
+	require.NoError(t, q.AppendAuditEvents(ctx, ev))
+	require.NotEmpty(t, ev.Signature)
 }
 
 // VerifyAuditChain.
@@ -298,7 +283,7 @@ func TestAudit_VerifyAuditChain_ValidChain(t *testing.T) {
 
 	q.SetAuditSigningKey(key)
 
-	projectID := "project-audit-chain-" + newID()
+	projectID := testutil.ID("project-audit-chain-" + newID())
 	project := &domain.Project{ID: projectID, Name: "test"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
@@ -313,8 +298,7 @@ func TestAudit_VerifyAuditChain_ValidChain(t *testing.T) {
 			ResourceID:   newID(),
 			Details:      json.RawMessage(`{}`),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
-
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 	}
 
 	result, err := q.VerifyAuditChain(ctx, projectID)
@@ -343,15 +327,14 @@ func TestAudit_VerifyAuditChain_EmptyChain(t *testing.T) {
 
 	q.SetAuditSigningKey(key)
 
-	result, err := q.VerifyAuditChain(ctx, "empty-project-"+newID())
+	result, err := q.VerifyAuditChain(ctx, testutil.ID("empty-project-"+newID()))
 	require.NoError(t, err)
 	require.True(t, result.
 		Valid,
 	)
-	require.EqualValues(t, 0, result.
+	require.Equal(t, 0, result.
 		EventsChecked,
 	)
-
 }
 
 func TestAudit_VerifyAuditChain_NoSigningKey(t *testing.T) {
@@ -361,9 +344,8 @@ func TestAudit_VerifyAuditChain_NoSigningKey(t *testing.T) {
 	q := store.New(testDB.Pool)
 	// Do not set signing key.
 
-	_, err := q.VerifyAuditChain(ctx, "any-project")
+	_, err := q.VerifyAuditChain(ctx, testutil.ID("any-project"))
 	require.Error(t, err)
-
 }
 
 // Suppress unused import warning.

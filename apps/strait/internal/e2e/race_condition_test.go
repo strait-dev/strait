@@ -4,8 +4,6 @@ package e2e_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,13 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // TestRace_DoubleDequeue enqueues a single run and races two goroutines to
@@ -50,7 +50,6 @@ func TestRace_DoubleDequeue(t *testing.T) {
 	wg.Wait()
 	require.EqualValues(t, 1, gotRun.
 		Load())
-
 }
 
 // TestRace_ConcurrentEnqueueDequeueInterleaving runs 10 enqueue and 10 dequeue
@@ -89,17 +88,16 @@ func TestRace_ConcurrentEnqueueDequeueInterleaving(t *testing.T) {
 			Load(), int32(half))
 
 	// Dequeued should not exceed enqueued.
-
 }
 
-// TestRace_ConcurrentJobPauseAndTrigger pauses a job while a trigger is
+// TestRace_ConcurrentJobPauseAndTrigger_RUNS167 pauses a job while a trigger is
 // in flight. The trigger should either succeed (if it won the race) or
 // be rejected because the job is paused.
-func TestRace_ConcurrentJobPauseAndTrigger(t *testing.T) {
+func TestRace_ConcurrentJobPauseAndTrigger_RUNS167(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-pause-" + newID()
+	projectID := testutil.ID("proj-pause-" + newID())
 	job := createJob(t, projectID, "pause-race-job", "pause-race-slug-"+newID())
 	jobID := asString(t, job, "id")
 
@@ -114,7 +112,7 @@ func TestRace_ConcurrentJobPauseAndTrigger(t *testing.T) {
 	})
 
 	wg.Go(func() {
-		_ = testStore.PauseJob(ctx, jobID, "race test")
+		_ = testStore.PauseJob(ctx, testutil.AccessProjectScope(projectID), jobID, "race test")
 	})
 
 	wg.Wait()
@@ -130,7 +128,6 @@ func TestRace_ConcurrentJobPauseAndTrigger(t *testing.T) {
 
 	// Trigger either succeeded (201), was blocked by pause (400 "job is
 	// disabled/paused"), or hit a conflict (409).
-
 }
 
 // TestRace_AdvisoryLockContention puts heavy concurrent pressure on
@@ -148,6 +145,9 @@ func TestRace_AdvisoryLockContention(t *testing.T) {
 	var wg conc.WaitGroup
 	var errCount atomic.Int32
 
+	memoryScope, err := store.NewProjectScope(job.ProjectID)
+	require.NoError(t, err)
+
 	for i := range goroutines {
 		idx := i
 		wg.Go(func() {
@@ -159,7 +159,7 @@ func TestRace_AdvisoryLockContention(t *testing.T) {
 				Value:     json.RawMessage(fmt.Sprintf(`{"v":%d}`, idx)),
 				SizeBytes: 50,
 			}
-			if err := testStore.UpsertJobMemoryWithQuota(ctx, mem, maxPerKey, maxPerJob); err != nil {
+			if err := testStore.UpsertJobMemoryWithQuota(ctx, memoryScope, mem, maxPerKey, maxPerJob); err != nil {
 				errCount.Add(1)
 			}
 		})
@@ -167,14 +167,13 @@ func TestRace_AdvisoryLockContention(t *testing.T) {
 	wg.Wait()
 
 	// No deadlock or panic means success. Some quota errors are expected.
-	totalSize, err := testStore.SumJobMemorySizeBytes(ctx, job.ID)
+	totalSize, err := testStore.SumJobMemorySizeBytes(ctx, memoryScope, job.ID)
 	require.NoError(t, err)
 	require.LessOrEqual(t,
 
 		totalSize,
 		maxPerJob,
 	)
-
 }
 
 // TestRace_PubSubSubscribeUnsubscribe concurrently subscribes, publishes, and
@@ -226,7 +225,7 @@ func TestRace_CacheInvalidationDuringRead(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-cache-" + newID()
+	projectID := testutil.ID("proj-cache-" + newID())
 	jobResp := createJob(t, projectID, "cache-job", "cache-slug-"+newID())
 	jobID := asString(t, jobResp, "id")
 
@@ -240,7 +239,7 @@ func TestRace_CacheInvalidationDuringRead(t *testing.T) {
 				continue
 			}
 			job.Description = fmt.Sprintf("updated-%d", i)
-			_ = testStore.UpdateJob(ctx, job)
+			_ = testStore.UpdateJob(ctx, testutil.AccessProjectScope(job.ProjectID), job)
 		}
 	})
 
@@ -249,9 +248,7 @@ func TestRace_CacheInvalidationDuringRead(t *testing.T) {
 	for range readers {
 		wg.Go(func() {
 			w := doRequest(t, http.MethodGet, "/v1/jobs/"+jobID, "")
-			assert.False(t, w.Code >=
-				500)
-
+			assert.Less(t, w.Code, 500)
 		})
 	}
 
@@ -265,11 +262,10 @@ func TestRace_ConcurrentAPIKeyRotation(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-rotate-" + newID()
+	projectID := testutil.ID("proj-rotate-" + newID())
 
 	rawKey := "sk_test_" + newID()
-	h := sha256.Sum256([]byte(rawKey))
-	keyHash := hex.EncodeToString(h[:])
+	keyHash := crypto.HashAPIKey(rawKey)
 
 	apiKey := &domain.APIKey{
 		ID:        uuid.Must(uuid.NewV7()).String(),
@@ -284,11 +280,14 @@ func TestRace_ConcurrentAPIKeyRotation(t *testing.T) {
 		CreateAPIKey(
 			ctx, apiKey))
 
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+
 	var wg conc.WaitGroup
 
 	// Revoke the key in a goroutine.
 	wg.Go(func() {
-		_ = testStore.RevokeAPIKey(ctx, apiKey.ID)
+		_ = testStore.RevokeAPIKey(ctx, scope, apiKey.ID)
 	})
 
 	// Concurrently make requests using the key.
@@ -296,9 +295,7 @@ func TestRace_ConcurrentAPIKeyRotation(t *testing.T) {
 	for range requestors {
 		wg.Go(func() {
 			w := doSDKRequest(t, http.MethodGet, "/v1/jobs/", rawKey, "")
-			assert.False(t, w.Code >=
-				500)
-
+			assert.Less(t, w.Code, 500)
 		})
 	}
 
@@ -317,7 +314,7 @@ func TestRace_StatsAggregationDuringCompletions(t *testing.T) {
 	const runCount = 5
 	runs := make([]*domain.JobRun, runCount)
 	for i := range runCount {
-		status := domain.StatusExecuting
+		status := domain.RunStateRunning
 		runs[i] = testutil.MustCreateRun(t, ctx, testStore, job, &testutil.RunOpts{
 			Status: &status,
 		})
@@ -329,7 +326,7 @@ func TestRace_StatsAggregationDuringCompletions(t *testing.T) {
 	for i := range runCount {
 		idx := i
 		wg.Go(func() {
-			_ = testStore.UpdateRunStatus(ctx, runs[idx].ID, domain.StatusExecuting, domain.StatusCompleted, map[string]any{
+			_ = testStore.UpdateRunStatus(ctx, runs[idx].ID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
 				"finished_at": time.Now(),
 			})
 		})
@@ -358,7 +355,7 @@ func TestRace_WebhookDeliveryRetryAndNew(t *testing.T) {
 
 	ctx := context.Background()
 	job := testutil.MustCreateJob(t, ctx, testStore, nil)
-	status := domain.StatusCompleted
+	status := domain.RunStateCompleted
 	run := testutil.MustCreateRun(t, ctx, testStore, job, &testutil.RunOpts{
 		Status: &status,
 	})
@@ -380,7 +377,7 @@ func TestRace_WebhookDeliveryRetryAndNew(t *testing.T) {
 
 	// Retry the existing delivery.
 	wg.Go(func() {
-		_, _ = testStore.RetryWebhookDelivery(ctx, delivery.ID)
+		_, _ = testStore.RetryWebhookDeliveryScoped(ctx, testutil.AccessProjectScope(job.ProjectID), delivery.ID)
 	})
 
 	// Create new deliveries concurrently.
@@ -430,5 +427,4 @@ func TestRace_CircuitBreakerStateFlip(t *testing.T) {
 	state, err := testStore.GetEndpointCircuitState(ctx, endpointURL)
 	require.NoError(t, err)
 	require.NotNil(t, state)
-
 }

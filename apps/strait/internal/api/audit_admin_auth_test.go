@@ -6,9 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestRequireAdmin_InternalSecretCaller_Allowed verifies that a context
@@ -21,9 +21,9 @@ func TestRequireAdmin_InternalSecretCaller_Allowed(t *testing.T) {
 	require.NoError(t, srv.requireAdmin(ctx))
 }
 
-// TestRequireAdmin_APIKeyCaller_Rejected verifies that a context carrying
+// TestRequireAdmin_APIKeyCaller_Rejected_ACC095 verifies that a context carrying
 // API-key scopes is rejected with 403 even though the scopes are non-nil.
-func TestRequireAdmin_APIKeyCaller_Rejected(t *testing.T) {
+func TestRequireAdmin_APIKeyCaller_Rejected_ACC095(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
@@ -61,7 +61,7 @@ func TestDLQAdminRoutes_NoInternalSecret_Rejected(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/audit/deadletter", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit/deadletter", nil)
 	r.Header.Set("X-Project-Id", "proj-1")
 	// Deliberately omit X-Internal-Secret.
 
@@ -87,11 +87,11 @@ func TestDLQAdminRoutes_WithInternalSecret_Passes(t *testing.T) {
 		ListAuditEventsDeadletterByProjectFunc: func(_ context.Context, _ string, _ int, _ string) ([]domain.AuditEvent, []string, []string, error) {
 			return nil, nil, nil, nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, _ *domain.AuditEvent) error { return nil },
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error { return nil }),
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/audit/deadletter", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/audit/deadletter", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("X-Project-Id", "proj-1")
 
@@ -104,6 +104,6 @@ func TestDLQAdminRoutes_WithInternalSecret_Passes(t *testing.T) {
 	)
 
 	// The request should not be rejected by auth or the middleware layer.
-	// A 400 (missing project context) is acceptable — it means the handler
+	// A 400 (missing project context) is acceptable: it means the handler
 	// was reached and auth passed. 200 is also fine.
 }

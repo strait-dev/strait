@@ -9,6 +9,7 @@ import (
 )
 
 func TestValidateIdent_Valid(t *testing.T) {
+	t.Parallel()
 	valid := []string{
 		"job_runs", "job_runs_p2026_04", "_private", "a", "A123",
 		"idx_runs_queue", "schema_version",
@@ -20,6 +21,7 @@ func TestValidateIdent_Valid(t *testing.T) {
 }
 
 func TestValidateIdent_Invalid(t *testing.T) {
+	t.Parallel()
 	invalid := []string{
 		"", `"; DROP TABLE`, "123abc", "a-b", "a.b",
 		"a b", "a\tb", "a\nb",
@@ -31,12 +33,14 @@ func TestValidateIdent_Invalid(t *testing.T) {
 }
 
 func TestValidateIdent_TooLong(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("a", 129)
 	assert.Error(t,
 		ValidateIdent(long))
 }
 
 func TestSafeQuoteIdent_HappyPath(t *testing.T) {
+	t.Parallel()
 	got, err := SafeQuoteIdent("job_runs_p2026_04")
 	require.NoError(t, err)
 	assert.Equal(t,
@@ -46,6 +50,7 @@ func TestSafeQuoteIdent_HappyPath(t *testing.T) {
 }
 
 func TestSafeQuoteIdent_RejectsInjection(t *testing.T) {
+	t.Parallel()
 	if _, err := SafeQuoteIdent(`"; DROP TABLE`); err == nil {
 		assert.Fail(t,
 
@@ -54,6 +59,7 @@ func TestSafeQuoteIdent_RejectsInjection(t *testing.T) {
 }
 
 func TestSafeQuoteIdent_InjectionPayloads(t *testing.T) {
+	t.Parallel()
 	payloads := []string{
 		"'; DROP TABLE job_runs;--",
 		`" OR 1=1--`,

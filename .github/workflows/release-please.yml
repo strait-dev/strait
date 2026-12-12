@@ -18,6 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
       # Mint a GitHub App installation token. This is required (not the
       # default GITHUB_TOKEN) because tags pushed using GITHUB_TOKEN do not
       # trigger downstream workflows. We need the v* tag push that
@@ -37,7 +41,20 @@ jobs:
           permission-pull-requests: write
 
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      # release-please opens the release pull request as a draft, leaves one that
+      # was marked ready as it is, and pushes to it only when the release notes
+      # change. Every push to master changes what would ship, so this runs even
+      # when release-please did nothing or failed.
+      - name: Return the release pull request to draft and update its branch
+        if: ${{ !cancelled() && steps.app-token.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          BASE: master
+        run: .github/scripts/release-pr.sh

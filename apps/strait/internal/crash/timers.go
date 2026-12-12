@@ -5,83 +5,64 @@ package crash
 import (
 	"context"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
+	"math"
+	"os"
 	"slices"
 	"strconv"
 	"sync"
-	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/sourcegraph/conc/pool"
+
+	"strait/internal/domain"
 )
 
-// scheduleConcurrency bounds the triggers ScheduleRuns keeps in flight. Each
-// trigger locks its project row for admission, so more in flight only turns
-// into 429 "trigger admission busy" answers.
-const scheduleConcurrency = 8
+// defaultScheduleConcurrency is how many triggers ScheduleRuns keeps in flight.
+// Every trigger of the test's one project takes that project's admission lock
+// and holds it to its commit, so the triggers run one after the other and more
+// in flight only wait. The harness's API process has 14 of its 20 connections
+// in its pool, and the gate in front of it lets writes occupy 90 percent of
+// them (12 slots); a request that cannot get a slot within
+// DB_BACKPRESSURE_MAX_WAIT (75 ms) is answered 429. Measured on 4 vCPU against
+// 2,000 triggers sent as fast as they were answered: no 429 up to 12 in
+// flight, 2 of 2,000 at 16 (108 with 6 cores busy) and 889 at 32, where the
+// line for the slots is longer than it drains in 75 ms. The pace was the same
+// at 4 and 8 in flight (3.7 s each; 6.2 s and 4.8 s with 6 cores busy). Four
+// in flight leaves the gate a margin of 8 slots for a stalled trigger.
+const defaultScheduleConcurrency = 4
 
-// scheduleRate paces ScheduleRuns under the project enqueue token bucket
-// (BACKPRESSURE_DEFAULT_MAX_TOKENS 1,000, refill 500 per second). A trigger
-// the bucket throttles answers 429 and leaves its idempotency key locked
-// ("currently being processed") for over a minute, so the harness must not
-// drain the bucket.
-const scheduleRate = 400
+// scheduleConcurrencyEnv overrides defaultScheduleConcurrency, to measure the
+// API with more triggers in flight.
+const scheduleConcurrencyEnv = "STRAIT_CRASH_SCHEDULE_CONCURRENCY"
 
-// TimerJobSpec describes a job for the timer, failover, stall, and clock
-// tests. Unlike JobSpec it names its endpoint. Failed attempts retry on the
-// engine's default policy for job runs, 1 s doubling with jitter: today's
-// worker ignores a job's retry_strategy and retry_delays_secs.
-type TimerJobSpec struct {
-	Name string
-	// URL is the endpoint the job calls. The default is the stack's Endpoint.
-	URL string
-	// MaxAttempts bounds attempts per run. The default is 10.
-	MaxAttempts int
-	// TimeoutSecs bounds one call. The default is 30.
-	TimeoutSecs int
+// scheduleConcurrency is how many triggers ScheduleRuns keeps in flight.
+func scheduleConcurrency() int {
+	if n, err := strconv.Atoi(os.Getenv(scheduleConcurrencyEnv)); err == nil && n > 0 {
+		return n
+	}
+	return defaultScheduleConcurrency
 }
 
-// CreateTimerJob creates an HTTP job in the stack's project and returns its
-// ID.
-func (s *Stack) CreateTimerJob(ctx context.Context, spec TimerJobSpec) (string, error) {
-	if spec.URL == "" {
-		spec.URL = s.Endpoint.URL()
+// defaultScheduleRate paces ScheduleRuns under the project enqueue token bucket
+// (BACKPRESSURE_DEFAULT_MAX_TOKENS 1,000, refill 500 per second), so the
+// harness does not drain it. A trigger the API throttles is sent again with its
+// key: a rejected response releases the key in its own transaction.
+const defaultScheduleRate = 400
+
+// scheduleRateEnv overrides defaultScheduleRate with a number of triggers a
+// second, to measure the API at another pace.
+const scheduleRateEnv = "STRAIT_CRASH_SCHEDULE_RATE"
+
+// scheduleRate is the pace of ScheduleRuns, in triggers a second.
+func scheduleRate() int {
+	if n, err := strconv.Atoi(os.Getenv(scheduleRateEnv)); err == nil && n > 0 {
+		return n
 	}
-	if spec.MaxAttempts == 0 {
-		spec.MaxAttempts = 10
-	}
-	if spec.TimeoutSecs == 0 {
-		spec.TimeoutSecs = 30
-	}
-	body := map[string]any{
-		"project_id":        s.projectID,
-		"name":              spec.Name,
-		"slug":              spec.Name,
-		"endpoint_url":      spec.URL,
-		"max_attempts":      spec.MaxAttempts,
-		"timeout_secs":      spec.TimeoutSecs,
-		"retry_strategy":    "fixed",
-		"retry_delays_secs": []int{1},
-	}
-	var out struct {
-		ID string `json:"id"`
-	}
-	status, err := s.post(ctx, "/v1/jobs/", "", body, &out)
-	if err != nil {
-		return "", fmt.Errorf("create job %s: %w", spec.Name, err)
-	}
-	if status != http.StatusCreated || out.ID == "" {
-		return "", fmt.Errorf("create job %s: status %d", spec.Name, status)
-	}
-	return out.ID, nil
+	return defaultScheduleRate
 }
 
 // ScheduleRuns triggers one delayed run per key, due at its time, at 400 per
-// second with up to 8 in flight. Each trigger sends its key as the idempotency key
+// second with up to 4 in flight. Each trigger sends its key as the idempotency key
 // and in the payload, and retries with that key across API restarts until
 // ctx ends or for a minute, so no key makes two runs. A due time already in the past is
 // rejected by the API and fails the call. It returns each key with its run
@@ -95,8 +76,8 @@ func (s *Stack) ScheduleRuns(ctx context.Context, jobID string, due map[string]t
 	slices.Sort(keys)
 	var mu sync.Mutex
 	out := make(map[string]string, len(keys))
-	p := pool.New().WithContext(ctx).WithCancelOnError().WithFirstError().WithMaxGoroutines(scheduleConcurrency)
-	pace := time.NewTicker(time.Second / scheduleRate)
+	p := pool.New().WithContext(ctx).WithCancelOnError().WithFirstError().WithMaxGoroutines(scheduleConcurrency())
+	pace := time.NewTicker(time.Second / time.Duration(scheduleRate()))
 	defer pace.Stop()
 	for _, k := range keys {
 		select {
@@ -121,36 +102,8 @@ func (s *Stack) ScheduleRuns(ctx context.Context, jobID string, due map[string]t
 func (s *Stack) triggerAt(ctx context.Context, jobID, key string, at time.Time) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	body := map[string]any{"payload": map[string]any{"key": key}, "scheduled_at": at.UTC().Format(time.RFC3339Nano)}
-	backoff := 50 * time.Millisecond
-	var firstErr error
-	for {
-		var out struct {
-			ID string `json:"id"`
-		}
-		status, err := s.post(ctx, "/v1/jobs/"+jobID+"/trigger", key, body, &out)
-		if err == nil && (status == http.StatusCreated || status == http.StatusOK) && out.ID != "" {
-			return out.ID, nil
-		}
-		if err == nil {
-			err = fmt.Errorf("status %d", status)
-		}
-		if firstErr == nil {
-			firstErr = err
-		}
-		// A rejected request fails the same way again; a lost API process, a
-		// server error, or a conflict while the first try is in flight is
-		// worth a retry with the same key.
-		if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
-			return "", fmt.Errorf("trigger job %s with key %s at %s: %w", jobID, key, at.Format(time.RFC3339Nano), err)
-		}
-		select {
-		case <-ctx.Done():
-			return "", fmt.Errorf("trigger job %s with key %s: %w (first error: %w; last error: %w)", jobID, key, ctx.Err(), firstErr, err)
-		case <-time.After(backoff):
-		}
-		backoff = min(backoff*2, time.Second)
-	}
+	body := map[string]any{bodyPayload: map[string]any{bodyKey: key}, "scheduled_at": at.UTC().Format(time.RFC3339Nano)}
+	return s.triggerJob(ctx, jobID, key, body)
 }
 
 // TimerWake is one delayed run as the timer tests see it. Times come from
@@ -158,7 +111,7 @@ func (s *Stack) triggerAt(ctx context.Context, jobID, key string, at time.Time) 
 type TimerWake struct {
 	RunID  string
 	Key    string
-	Status domain.RunStatus
+	Status domain.RunStateName
 	// DueAt is the run's scheduled_at.
 	DueAt time.Time
 	// WokeAt is when the first delayed-to-queued promotion committed; zero
@@ -180,19 +133,18 @@ func (w TimerWake) Late() time.Duration { return w.WokeAt.Sub(w.DueAt) }
 // time and its promotions.
 func (s *Stack) TimerWakes(ctx context.Context) ([]TimerWake, error) {
 	rows, err := s.DB.Query(ctx, `
-		SELECT r.id, COALESCE(r.payload->>'key', ''), rs.status, st.scheduled_at,
+		SELECT r.id, COALESCE(r.payload->>'key', ''), r.state, r.scheduled_at,
 		       w.first_wake, COALESCE(w.wakes, 0),
-		       (SELECT count(*) FROM job_run_ready_events re WHERE re.run_id = r.id AND re.reason = 'delayed_due'),
-		       rs.started_at
-		FROM job_runs r
-		JOIN job_run_state st ON st.run_id = r.id
-		JOIN job_run_read_state rs ON rs.run_id = r.id
+		       -- A delayed run is created at ready generation 1 and activated at 2.
+		       (SELECT count(*) FROM strait_pgque_ready_events re WHERE re.run_id = r.id AND re.ready_generation = 2),
+		       r.started_at
+		FROM runs r
 		LEFT JOIN LATERAL (
 			SELECT min(e.created_at) AS first_wake, count(*) AS wakes
-			FROM job_run_lifecycle_events e
-			WHERE e.run_id = r.id AND e.from_status = 'delayed' AND e.to_status = 'queued'
+			FROM run_events e
+			WHERE e.run_id = r.id AND e.data->>'from' = 'scheduled' AND e.data->>'to' = 'queued'
 		) w ON true
-		WHERE r.project_id = $1 AND st.scheduled_at IS NOT NULL`, s.projectID)
+		WHERE r.project_id = $1 AND r.scheduled_at IS NOT NULL`, s.projectID)
 	if err != nil {
 		return nil, fmt.Errorf("read timer wakes: %w", err)
 	}
@@ -205,7 +157,7 @@ func (s *Stack) TimerWakes(ctx context.Context) ([]TimerWake, error) {
 		if err := rows.Scan(&w.RunID, &w.Key, &status, &w.DueAt, &woke, &w.Wakes, &w.ReadyEvents, &started); err != nil {
 			return nil, fmt.Errorf("scan timer wake: %w", err)
 		}
-		w.Status = domain.RunStatus(status)
+		w.Status = domain.RunStateName(status)
 		if woke != nil {
 			w.WokeAt = *woke
 		}
@@ -228,143 +180,6 @@ func Percentile(ds []time.Duration, p float64) time.Duration {
 	}
 	sorted := slices.Clone(ds)
 	slices.Sort(sorted)
-	rank := int(float64(len(sorted))*p/100+0.999999) - 1
+	rank := int(math.Ceil(float64(len(sorted))*p/100)) - 1
 	return sorted[min(max(rank, 0), len(sorted)-1)]
-}
-
-// TimerEndpointConfig sets how a TimerEndpoint answers.
-type TimerEndpointConfig struct {
-	// FailAttempts answers 500 to every call whose attempt is at or below it,
-	// so each run retries that many times before it succeeds. 0 never fails.
-	FailAttempts int
-}
-
-// TimerCall is one call a TimerEndpoint received.
-type TimerCall struct {
-	// Key is the run ID the call carried (KeyHeader).
-	Key     string
-	Attempt int
-	// At is when the call arrived, on the test's clock.
-	At time.Time
-	// Status is the answer, or 0 when the caller went away first, as a killed
-	// process does.
-	Status int
-	// AnsweredAt is when the endpoint answered or saw the caller go away.
-	AnsweredAt time.Time
-}
-
-// TimerEndpoint is a fake customer endpoint that records when each call
-// arrives, can hold calls in flight until Release, and can fail chosen
-// attempts. The failover and stall tests hold calls so a process owns runs
-// at a known time; the clock tests fail first attempts so the retry timer
-// runs. It runs in the test process, so kills never touch its ledger.
-type TimerEndpoint struct {
-	cfg    TimerEndpointConfig
-	server *httptest.Server
-
-	mu    sync.Mutex
-	calls []TimerCall
-	// holdFrom is the lowest attempt that waits; 0 holds nothing. changed is
-	// closed and replaced on every change, so held calls look again.
-	holdFrom int
-	changed  chan struct{}
-}
-
-// NewTimerEndpoint starts an endpoint and closes it on tb.Cleanup, after
-// releasing every held call.
-func NewTimerEndpoint(tb testing.TB, cfg TimerEndpointConfig) *TimerEndpoint {
-	tb.Helper()
-	e := &TimerEndpoint{cfg: cfg, changed: make(chan struct{})}
-	e.server = httptest.NewServer(http.HandlerFunc(e.serve))
-	tb.Cleanup(func() {
-		e.Release()
-		e.server.Close()
-	})
-	return e
-}
-
-// URL is the address a job calls.
-func (e *TimerEndpoint) URL() string { return e.server.URL + "/run" }
-
-// Hold makes every call, in flight or later, wait unanswered until Release
-// or until its caller goes away.
-func (e *TimerEndpoint) Hold() { e.HoldFrom(1) }
-
-// HoldFrom makes calls of attempt n or later wait, and answers the held calls
-// of earlier attempts. HoldFrom(0) is Release.
-func (e *TimerEndpoint) HoldFrom(n int) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.holdFrom = n
-	close(e.changed)
-	e.changed = make(chan struct{})
-}
-
-// Release answers every held call and stops holding.
-func (e *TimerEndpoint) Release() { e.HoldFrom(0) }
-
-// Arrivals returns a copy of every call so far, in arrival order.
-func (e *TimerEndpoint) Arrivals() []TimerCall {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return slices.Clone(e.calls)
-}
-
-// WaitArrivals waits until at least n calls arrived, or ctx ends.
-func (e *TimerEndpoint) WaitArrivals(ctx context.Context, n int) error {
-	for {
-		e.mu.Lock()
-		got := len(e.calls)
-		e.mu.Unlock()
-		if got >= n {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("endpoint got %d of %d calls: %w", got, n, ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-}
-
-func (e *TimerEndpoint) serve(w http.ResponseWriter, r *http.Request) {
-	// Reading the body to its end lets the server notice a caller that goes
-	// away, so a held call of a killed process ends with Status 0.
-	_, _ = io.Copy(io.Discard, r.Body)
-	attempt, _ := strconv.Atoi(r.Header.Get("X-Attempt"))
-	e.mu.Lock()
-	idx := len(e.calls)
-	e.calls = append(e.calls, TimerCall{Key: r.Header.Get(KeyHeader), Attempt: attempt, At: time.Now()})
-	e.mu.Unlock()
-
-	for {
-		e.mu.Lock()
-		held := e.holdFrom > 0 && attempt >= e.holdFrom
-		changed := e.changed
-		e.mu.Unlock()
-		if !held {
-			break
-		}
-		select {
-		case <-changed:
-		case <-r.Context().Done():
-			e.answer(idx, 0)
-			return
-		}
-	}
-	status := http.StatusOK
-	if attempt <= e.cfg.FailAttempts {
-		status = http.StatusInternalServerError
-	}
-	e.answer(idx, status)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`{"attempt":` + strconv.Itoa(attempt) + `}`))
-}
-
-func (e *TimerEndpoint) answer(idx, status int) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.calls[idx].Status = status
-	e.calls[idx].AnsweredAt = time.Now()
 }

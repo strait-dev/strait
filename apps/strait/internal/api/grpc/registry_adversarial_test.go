@@ -7,17 +7,19 @@ import (
 	"testing"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	workerv1 "strait/internal/api/grpc/proto/workerv1"
 )
 
 // TestAdversarial_WorkerIDHijackSameProject verifies that a second worker
 // with the same ID in the same project but a different API key receives
 // AlreadyExists (surfaced as an error from Register).
 func TestAdversarial_WorkerIDHijackSameProject(t *testing.T) {
+	t.Parallel()
+
 	r := NewConnectionRegistry()
 
 	legit := makeWorker("target-worker", "proj-a", "key-legit", []string{"q"}, 4)
@@ -37,6 +39,8 @@ func TestAdversarial_WorkerIDHijackSameProject(t *testing.T) {
 }
 
 func TestAdversarial_WorkerIDNamespaceAllowsSameIDAcrossProjects(t *testing.T) {
+	t.Parallel()
+
 	r := NewConnectionRegistry()
 	require.NoError(t, r.
 		Register(makeWorker("shared-worker",
@@ -52,17 +56,18 @@ func TestAdversarial_WorkerIDNamespaceAllowsSameIDAcrossProjects(t *testing.T) {
 		2)
 
 	for _, projectID := range []string{"proj-a", "proj-b"} {
-		picked, ok := r.PickWorkerForQueue(projectID, "q")
+		id, _, ok := reserveWorker(r, projectID, "q", "")
 		require.True(t, ok)
-		require.False(t, picked.
-			ProjectID !=
-			projectID ||
-
-			picked.WorkerID != "shared-worker")
+		require.Equal(t, "shared-worker", id)
+	}
+	for _, worker := range r.Snapshot() {
+		require.EqualValues(t, 3, worker.SlotsAvailable, "%s took a slot of its own worker", worker.ProjectID)
 	}
 }
 
-func TestAdversarial_WorkerIDNamespaceProjectScopedSlotRelease(t *testing.T) {
+func TestAdversarial_WorkerIDNamespaceProjectScopedSlotRelease_WRK100(t *testing.T) {
+	t.Parallel()
+
 	r := NewConnectionRegistry()
 	require.NoError(t, r.
 		Register(makeWorker("shared-worker",
@@ -73,7 +78,8 @@ func TestAdversarial_WorkerIDNamespaceProjectScopedSlotRelease(t *testing.T) {
 
 			"proj-b", "key-b", []string{"q"}, 2)))
 
-	r.DecrementProjectSlots("proj-a", "shared-worker")
+	_, _, ok := reserveWorker(r, "proj-a", "q", "")
+	require.True(t, ok)
 	r.IncrementProjectSlots("proj-b", "shared-worker")
 
 	snap := r.Snapshot()
@@ -85,22 +91,27 @@ func TestAdversarial_WorkerIDNamespaceProjectScopedSlotRelease(t *testing.T) {
 	require.EqualValues(t, 2, available["proj-b"])
 }
 
-// TestAdversarial_SlotExhaustion verifies that dispatch beyond SlotsTotal causes
+// TestAdversarial_SlotExhaustion_WRK031 verifies that dispatch beyond SlotsTotal causes
 // slot count to clamp at 0 and does not go negative.
-func TestAdversarial_SlotExhaustion(t *testing.T) {
+func TestAdversarial_SlotExhaustion_WRK031(t *testing.T) {
+	t.Parallel()
+
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 2)
 	require.NoError(t, r.
 		Register(w))
 
 	// Exhaust all slots.
-	r.DecrementSlots("w1")
-	r.DecrementSlots("w1")
+	for range 2 {
+		_, _, ok := reserveWorker(r, "proj-a", "q", "")
+		require.True(t, ok)
+	}
 
-	// Additional decrements beyond zero must clamp to 0.
-	r.DecrementSlots("w1")
-	r.DecrementSlots("w1")
-	r.DecrementSlots("w1")
+	// Further reservations are refused and take nothing.
+	for range 3 {
+		_, _, ok := reserveWorker(r, "proj-a", "q", "")
+		require.False(t, ok)
+	}
 
 	snap := r.Snapshot()
 	assert.GreaterOrEqual(t, snap[0].SlotsAvailable,
@@ -109,13 +120,15 @@ func TestAdversarial_SlotExhaustion(t *testing.T) {
 	assert.EqualValues(t, 0, snap[0].SlotsAvailable)
 
 	// No worker should be pickable.
-	_, ok := r.PickWorkerForQueue("proj-a", "q")
+	_, ok := pickWorker(r, "proj-a", "q")
 	assert.False(t, ok)
 }
 
-// TestAdversarial_RegistrationMaxWorkerIDLen verifies that worker IDs longer than
+// TestAdversarial_RegistrationMaxWorkerIDLen_PROTO002_WRK026 verifies that worker IDs longer than
 // maxWorkerIDLen are caught by the stream handler validation, which enforces the limit.
-func TestAdversarial_RegistrationMaxWorkerIDLen(t *testing.T) {
+func TestAdversarial_RegistrationMaxWorkerIDLen_PROTO002_WRK026(t *testing.T) {
+	t.Parallel()
+
 	// maxWorkerIDLen is defined as 128 in stream.go.
 	longID := strings.Repeat("x", maxWorkerIDLen+1)
 	require.Greater(t, len(
@@ -125,17 +138,21 @@ func TestAdversarial_RegistrationMaxWorkerIDLen(t *testing.T) {
 		maxWorkerIDLen,
 	)
 
-	// The registry itself does not enforce length — that's stream.go's job.
+	// The registry itself does not enforce length; that's stream.go's job.
 	// Verify the constant is set correctly and that the validation is enforceable.
 }
 
-// TestAdversarial_MaxQueuesPerWorker verifies the constant is enforced.
-func TestAdversarial_MaxQueuesPerWorker(t *testing.T) {
+// TestAdversarial_MaxQueuesPerWorker_PROTO003_WRK027 verifies the constant is enforced.
+func TestAdversarial_MaxQueuesPerWorker_PROTO003_WRK027(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, 64, maxQueuesPerWorker)
 }
 
 // TestAdversarial_MaxInFlightTasks verifies the constant is enforced.
 func TestAdversarial_MaxInFlightTasks(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, 256,
 		maxInFlightTasks,
 	)
@@ -143,14 +160,18 @@ func TestAdversarial_MaxInFlightTasks(t *testing.T) {
 
 // TestAdversarial_MaxLogMessageBytes verifies log clamping constant.
 func TestAdversarial_MaxLogMessageBytes(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, 4096,
 		maxLogMessageBytes,
 	)
 }
 
-// TestAdversarial_SlotInflation verifies that IncrementSlots cannot inflate beyond SlotsTotal,
+// TestAdversarial_SlotInflation verifies that IncrementProjectSlots cannot inflate beyond SlotsTotal,
 // preventing a misbehaving worker from becoming the preferred dispatch target.
 func TestAdversarial_SlotInflation(t *testing.T) {
+	t.Parallel()
+
 	r := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-1", []string{"q"}, 5)
 	require.NoError(t, r.
@@ -158,7 +179,7 @@ func TestAdversarial_SlotInflation(t *testing.T) {
 
 	// Attempt to inflate slots beyond SlotsTotal.
 	for range 100 {
-		r.IncrementSlots("w1")
+		r.IncrementProjectSlots("proj-a", "w1")
 	}
 
 	snap := r.Snapshot()
@@ -168,9 +189,11 @@ func TestAdversarial_SlotInflation(t *testing.T) {
 		snap[0].SlotsTotal)
 }
 
-// TestAdversarial_SendChannelDeadlock verifies that a full (blocked) SendCh does not
+// TestAdversarial_SendChannelDeadlock_WRK059 verifies that a full (blocked) SendCh does not
 // cause the registry or dispatch path to deadlock. The slot must be recoverable.
-func TestAdversarial_SendChannelDeadlock(t *testing.T) {
+func TestAdversarial_SendChannelDeadlock_WRK059(t *testing.T) {
+	t.Parallel()
+
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
@@ -193,12 +216,12 @@ func TestAdversarial_SendChannelDeadlock(t *testing.T) {
 	require.NoError(t, r.
 		Register(w))
 
-	// sendCancel uses select with default, so it must not block even on a full channel.
-	d := &WorkerDispatcher{registry: r}
+	// sendCancel waits a bounded time on a full channel, reports it did not queue, and never blocks forever.
+	d := &WorkerDispatcher{registry: r, cancelEnqueueTimeout: 20 * time.Millisecond}
 	done := make(chan struct{})
 	concWG.Go(func() {
 		defer close(done)
-		d.sendCancel(ch, "run-blocked")
+		assert.False(t, d.sendCancel(ch, "run-blocked", cancelReasonStopped))
 	})
 
 	select {
@@ -212,6 +235,8 @@ func TestAdversarial_SendChannelDeadlock(t *testing.T) {
 // TestAdversarial_ReconnectStorm_ByAPIKeyConsistency verifies that after 100 parallel
 // reconnects for the same worker_id+api_key pair, the byAPIKey index has at most 1 entry.
 func TestAdversarial_ReconnectStorm_ByAPIKeyConsistency(t *testing.T) {
+	t.Parallel()
+
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
@@ -251,9 +276,11 @@ func TestAdversarial_ReconnectStorm_ByAPIKeyConsistency(t *testing.T) {
 		1)
 }
 
-// TestAdversarial_SnapshotDuringDrain verifies that SnapshotQueues handles a worker
+// TestAdversarial_SnapshotDuringDrain_WRK064 verifies that SnapshotWorkerQueues handles a worker
 // that transitions to draining mid-iteration without panicking.
-func TestAdversarial_SnapshotDuringDrain(t *testing.T) {
+func TestAdversarial_SnapshotDuringDrain_WRK064(t *testing.T) {
+	t.Parallel()
+
 	var concWG conc.WaitGroup
 	defer concWG.Wait()
 	r := NewConnectionRegistry()
@@ -272,13 +299,15 @@ func TestAdversarial_SnapshotDuringDrain(t *testing.T) {
 		Go(func() {
 			defer wg.Done()
 			for i := range 10 {
-				r.MarkDraining(fmt.Sprintf("w%d", i))
+				w := makeWorker(fmt.Sprintf("w%d", i), "proj-a", fmt.Sprintf("key-%d", i), []string{"q"}, 4)
+				w.Status = "draining"
+				assert.NoError(t, r.Register(w))
 			}
 		})
 	concWG.Go(func() {
 		defer wg.Done()
 		for range 20 {
-			_ = r.SnapshotQueues()
+			_ = r.SnapshotWorkerQueues()
 		}
 	})
 
@@ -288,6 +317,8 @@ func TestAdversarial_SnapshotDuringDrain(t *testing.T) {
 // TestAdversarial_CrossProject_PickWorker verifies that workers from project A
 // are never returned for project B queries.
 func TestAdversarial_CrossProject_PickWorker(t *testing.T) {
+	t.Parallel()
+
 	r := NewConnectionRegistry()
 
 	for i := range 5 {
@@ -296,13 +327,15 @@ func TestAdversarial_CrossProject_PickWorker(t *testing.T) {
 			Register(w))
 	}
 
-	_, ok := r.PickWorkerForQueue("proj-b", "shared-q")
+	_, ok := pickWorker(r, "proj-b", "shared-q")
 	assert.False(t, ok)
 }
 
 // TestAdversarial_CloseByAPIKey_MultipleWorkers verifies that all streams for a given
 // API key are closed, not just the first.
 func TestAdversarial_CloseByAPIKey_MultipleWorkers(t *testing.T) {
+	t.Parallel()
+
 	r := NewConnectionRegistry()
 
 	workers := make([]*ConnectedWorker, 3)

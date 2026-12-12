@@ -8,18 +8,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
-func TestDeleteWorkflow_DeletesTerminalRuns(t *testing.T) {
+func TestDeleteWorkflow_DeletesTerminalRuns_PIPE027(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-delete-workflow-" + newID()
+	projectID := testutil.ID("project-delete-workflow-" + newID())
 	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "delete-workflow", Slug: "delete-workflow-" + newID(), Enabled: true, Version: 1}
 	require.NoError(t, q.CreateWorkflow(ctx, wf))
 
@@ -56,7 +57,6 @@ func TestDeleteWorkflow_DeletesTerminalRuns(t *testing.T) {
 	gotTrigger, err := q.GetEventTriggerByEventKey(ctx, trigger.EventKey)
 	require.NoError(t, err)
 	require.Nil(t, gotTrigger)
-
 }
 
 func TestDeleteWorkflow_RejectsActiveRuns(t *testing.T) {
@@ -64,7 +64,7 @@ func TestDeleteWorkflow_RejectsActiveRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-delete-active-workflow-" + newID()
+	projectID := testutil.ID("project-delete-active-workflow-" + newID())
 	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "delete-active-workflow", Slug: "delete-active-workflow-" + newID(), Enabled: true, Version: 1}
 	require.NoError(t, q.CreateWorkflow(ctx, wf))
 

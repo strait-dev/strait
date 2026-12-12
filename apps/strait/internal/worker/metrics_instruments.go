@@ -30,8 +30,12 @@ type workerRuntimeMetrics struct {
 	payloadBytes     metric.Int64Histogram
 	responseStatus   metric.Int64Counter
 	snoozeSkipped    metric.Int64Counter
+
+	canceledBeforeSend metric.Int64Counter
+	lateResults        metric.Int64Counter
 }
 
+//nolint:maintidx // one registration per instrument in a flat list
 func newWorkerMetrics() workerRuntimeMetrics {
 	meter := otel.Meter("strait/worker_runtime")
 	dispatchDuration, _ := meter.Float64Histogram(
@@ -48,12 +52,10 @@ func newWorkerMetrics() workerRuntimeMetrics {
 	poolActive, _ := meter.Int64Gauge(
 		"strait_worker_pool_active",
 		metric.WithDescription("Active worker pool slots by execution mode"),
-		metric.WithUnit("1"),
 	)
 	poolIdle, _ := meter.Int64Gauge(
 		"strait_worker_pool_idle",
 		metric.WithDescription("Idle worker pool slots by execution mode"),
-		metric.WithUnit("1"),
 	)
 	heartbeatLag, _ := meter.Float64Histogram(
 		"strait_worker_heartbeat_lag_seconds",
@@ -82,15 +84,27 @@ func newWorkerMetrics() workerRuntimeMetrics {
 		metric.WithDescription("Snooze attempts that no-op'd because the run row was already locked by another transaction or had moved past the expected status. Labeled by from-status and reason."),
 		metric.WithUnit("1"),
 	)
+	canceledBeforeSend, _ := meter.Int64Counter(
+		"strait_dispatch_canceled_before_send_total",
+		metric.WithDescription("Calls not made because the run was canceled after its claim, by mode and call"),
+		metric.WithUnit("1"),
+	)
+	lateResults, _ := meter.Int64Counter(
+		"strait_worker_late_results_total",
+		metric.WithDescription("Worker results that arrived after their run had ended, by run state"),
+		metric.WithUnit("1"),
+	)
 	return workerRuntimeMetrics{
-		dispatchDuration: dispatchDuration,
-		retries:          retries,
-		poolActive:       poolActive,
-		poolIdle:         poolIdle,
-		heartbeatLag:     heartbeatLag,
-		dispatchAttempts: dispatchAttempts,
-		payloadBytes:     payloadBytes,
-		responseStatus:   responseStatus,
-		snoozeSkipped:    snoozeSkipped,
+		lateResults:        lateResults,
+		canceledBeforeSend: canceledBeforeSend,
+		dispatchDuration:   dispatchDuration,
+		retries:            retries,
+		poolActive:         poolActive,
+		poolIdle:           poolIdle,
+		heartbeatLag:       heartbeatLag,
+		dispatchAttempts:   dispatchAttempts,
+		payloadBytes:       payloadBytes,
+		responseStatus:     responseStatus,
+		snoozeSkipped:      snoozeSkipped,
 	}
 }

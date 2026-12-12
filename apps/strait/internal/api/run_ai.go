@@ -2,11 +2,10 @@ package api
 
 import (
 	"context"
-	"time"
-
-	"strait/internal/domain"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
 )
 
 type ListRunCheckpointsInput struct {
@@ -29,14 +28,14 @@ func (s *Server) handleListRunCheckpoints(ctx context.Context, input *ListRunChe
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	checkpoints, err := s.store.ListRunCheckpoints(ctx, input.RunID, limit+1, cursor)
+	checkpoints, err := s.runDataStore().ListRunCheckpoints(ctx, input.RunID, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list run checkpoints")
+		return nil, internalError("failed to list run checkpoints", err)
 	}
 
 	return &ListRunCheckpointsOutput{
 		Body: paginatedResult(checkpoints, limit, func(cp domain.RunCheckpoint) string {
-			return cp.CreatedAt.Format(time.RFC3339Nano)
+			return rowCursor(cp.CreatedAt, cp.ID)
 		}),
 	}, nil
 }
@@ -61,14 +60,14 @@ func (s *Server) handleListRunOutputs(ctx context.Context, input *ListRunOutputs
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	outputs, err := s.store.ListRunOutputs(ctx, input.RunID, limit+1, cursor)
+	outputs, err := s.runDataStore().ListRunOutputs(ctx, input.RunID, limit+1, cursor)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to list run outputs")
+		return nil, internalError("failed to list run outputs", err)
 	}
 
 	return &ListRunOutputsOutput{
 		Body: paginatedResult(outputs, limit, func(o domain.RunOutput) string {
-			return o.CreatedAt.Format(time.RFC3339Nano)
+			return rowCursor(o.CreatedAt, o.ID)
 		}),
 	}, nil
 }

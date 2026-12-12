@@ -7,14 +7,52 @@ by hand.
 ## How a release happens
 
 1. Conventional commits land on `master`. The `Release Please` workflow runs on every push and
-   keeps one open release pull request up to date with the next version, the rendered
-   `CHANGELOG.md`, and an updated `.release-please-manifest.json`.
-2. Merging that pull request creates the `vX.Y.Z` tag and a GitHub Release.
-3. The tag push triggers `Publish Docker Images`, which builds, scans (Trivy), signs (cosign
-   keyless), and publishes the community and cloud images and the strait-app image to GHCR.
+   keeps one open release pull request, as a draft, up to date with the next version, the
+   rendered `CHANGELOG.md`, and an updated `.release-please-manifest.json`.
+2. Mark the pull request ready for review. [CI](ci.md) runs the full suite on it: the fast
+   checks, unit (under the race detector), integration (under the race detector), E2E, the crash suite at 200 kills (some shards set their own count) with known
+   failures strict, load, and fuzzing. A draft fails `ci-gate`, so it cannot merge.
+3. Merging it creates the `vX.Y.Z` tag and a GitHub Release.
+4. The tag push triggers `Publish Docker Images`. It first checks that the tagged commit is the
+   merge of a release pull request whose `ci-gate` passed and holds the same files as the head that
+   gate checked. For the API image and the strait-app image it then builds without a cache, pushes
+   to GHCR by digest, scans (Trivy), signs (cosign keyless), and only then tags the image with the
+   version and `latest`. An image that fails the scan is never tagged.
+
+Every push to `master` returns the open release pull request to draft and merges `master` into its
+branch ([`release-pr.sh`](../../../../.github/scripts/release-pr.sh)), whether or not
+release-please pushed to it: a `refactor:`, `build:` or `chore:` commit changes what would ship
+without changing the release notes. Mark it ready again to run the suite on the new head.
+
+A release pull request that is behind `master` fails `ci-gate`. One merged between a push to
+`master` and that update tags commits the suite did not run, and `Publish Docker Images` refuses the
+tag. Do not move it. Cut the next release instead:
+
+1. If a `feat:`, `fix:`, `perf:` or `revert:` commit has landed on `master` since the tag,
+   release-please already has the next release pull request open.
+2. If none has, land an empty commit that names the next version:
+   `git commit --allow-empty -m "chore: release X.Y.Z" -m "Release-As: X.Y.Z"`. A squash merge
+   keeps the version only if the `Release-As:` line stays in the commit body.
+3. Mark that pull request ready, and merge it when `ci-gate` passes.
+
+`draft-pull-request` in `release-please-config.json` drafts the pull request. Its `draft` option
+is another thing, which drafts the GitHub Release and creates no tag; it stays `false`.
+
+Running `Publish Docker Images` by hand runs the same CI check, and it builds images only when
+started from a `v*` tag.
 
 The version source of truth is `.release-please-manifest.json`. release-please writes it;
 leave it to release-please.
+
+## Release checklist
+
+Check these on the release pull request before merging it.
+
+- **The expired `.trivyignore` entries are dealt with.** The `.trivyignore` expiry step of
+  `static checks` lists them in its summary. Remove each one or review it and move its date.
+- **The self-host stack builds from the checkout.** `docker-compose.selfhost.yml` pins no release:
+  it builds `apps/strait` and `apps/app`. Before merging, start it from the release commit on an empty
+  database (`make selfhost`), check `/health/ready`, and run one job to completion.
 
 ## Bump rules
 

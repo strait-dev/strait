@@ -9,9 +9,11 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
+
+	straitcrypto "strait/internal/crypto"
 )
 
-func TestDispatch_IncludesRunTokenIssuer(t *testing.T) {
+func TestDispatch_IncludesRunTokenIssuer_DISP070(t *testing.T) {
 	t.Parallel()
 
 	var token string
@@ -23,12 +25,14 @@ func TestDispatch_IncludesRunTokenIssuer(t *testing.T) {
 
 	exec := newTestExecutor(t, &mockExecutorStore{}, &mockExecQueue{}, time.Hour, srv.Client())
 	exec.jwtSigningKey = "0123456789abcdef0123456789abcdef"
-	require.NoError(
-		t, exec.dispatch(context.Background(), testJob(srv.URL,
-
-			1, 5), testRun(1)))
+	run := testRun(1)
+	run.ClaimGeneration = 4
+	require.NoError(t, exec.dispatch(context.Background(), testJob(srv.URL, 1, 5), run))
 
 	assertRunTokenIssuer(t, token, exec.jwtSigningKey)
+	claims, err := straitcrypto.ParseRunToken(exec.jwtSigningKey, token, time.Now)
+	require.NoError(t, err)
+	require.EqualValues(t, 4, claims.Claim, "ACC-089 the token carries the claim of the run it was sent for")
 }
 
 func TestTracedDispatch_IncludesRunTokenIssuer(t *testing.T) {
@@ -58,8 +62,9 @@ func assertRunTokenIssuer(t *testing.T, token, signingKey string) {
 	require.NotEmpty(t, token)
 
 	claims := struct {
-		Attempt int `json:"attempt,omitempty"`
 		jwt.RegisteredClaims
+
+		Attempt int `json:"attempt,omitempty"`
 	}{}
 	parsed, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) {
 		return []byte(signingKey), nil

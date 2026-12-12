@@ -10,11 +10,13 @@ import (
 
 	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
 )
 
 func TestLoadWorkflow_CreateThroughput(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwf-create-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwf-create-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume()
 
 	start := time.Now()
@@ -23,10 +25,9 @@ func TestLoadWorkflow_CreateThroughput(t *testing.T) {
 			`{"project_id":"%s","name":"load-wf-%d","slug":"load-wf-%d-%d","enabled":true}`,
 			projectID, i, time.Now().UnixNano(), i,
 		))
-		require.EqualValues(t, 201,
+		require.Equal(t, 201,
 
 			w.Code)
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Created %d workflows in %v (%.0f/sec)", volume, elapsed, float64(volume)/elapsed.Seconds())
@@ -34,14 +35,14 @@ func TestLoadWorkflow_CreateThroughput(t *testing.T) {
 
 func TestLoadWorkflow_TriggerThroughput(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwf-trig-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwf-trig-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume() / 2
 
 	w := doRequest(t, "POST", "/v1/workflows/", fmt.Sprintf(
 		`{"project_id":"%s","name":"trig-wf","slug":"trig-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -63,13 +64,13 @@ func TestLoadWorkflow_TriggerThroughput(t *testing.T) {
 
 func TestLoadWorkflow_ConcurrentTrigger(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwf-ctrig-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwf-ctrig-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
 	w := doRequest(t, "POST", "/v1/workflows/", fmt.Sprintf(
 		`{"project_id":"%s","name":"ctrig-wf","slug":"ctrig-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -104,14 +105,14 @@ func TestLoadWorkflow_ConcurrentTrigger(t *testing.T) {
 
 func TestLoadWorkflow_ListRunsPaginated(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lwf-lruns-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lwf-lruns-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume() / 5
 
 	w := doRequest(t, "POST", "/v1/workflows/", fmt.Sprintf(
 		`{"project_id":"%s","name":"lruns-wf","slug":"lruns-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -126,11 +127,10 @@ func TestLoadWorkflow_ListRunsPaginated(t *testing.T) {
 	const iterations = 50
 	for range iterations {
 		resp := doRequest(t, "GET", "/v1/workflows/"+wfID+"/runs?limit=50", "")
-		require.EqualValues(t, 200,
+		require.Equal(t, 200,
 
 			resp.Code,
 		)
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Listed workflow runs %d times in %v (%.0f/sec)", iterations, elapsed, float64(iterations)/elapsed.Seconds())
@@ -148,7 +148,7 @@ func TestLoadWorkflow_MultiWorkflowCreation(t *testing.T) {
 	for p := range projectCount {
 		projIdx := p
 		wg.Go(func() {
-			projectID := fmt.Sprintf("proj-lwf-multi-%d-%d", time.Now().UnixNano(), projIdx)
+			projectID := testutil.ID(fmt.Sprintf("proj-lwf-multi-%d-%d", time.Now().UnixNano(), projIdx))
 			for i := range wfPerProject {
 				resp := doRequest(t, "POST", "/v1/workflows/", fmt.Sprintf(
 					`{"project_id":"%s","name":"mwf-%d","slug":"mwf-%d-%d-%d","enabled":true}`,

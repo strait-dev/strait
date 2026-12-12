@@ -2,41 +2,53 @@ package api
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // runTokenStateOverrides is a per-mock map of overrides for the manually-added
 // runTokenStateGetter shim. The map is keyed by the *APIStoreMock pointer so
 // the override remains scoped to a single mock instance.
-var (
-	runTokenStateMu        sync.Mutex
-	runTokenStateOverrides = make(map[*APIStoreMock]func(context.Context, string) (domain.RunStatus, int, string, error))
-)
+var runTokenStateOverrides mockKeyed[func(context.Context, string) (domain.RunStateName, int, string, error)]
 
 // SetRunTokenStateFunc lets tests opt in to the runTokenStateGetter contract
 // on APIStoreMock without regenerating moq. Production stores implement this
 // directly; runTokenAuth fails closed when neither path is available.
-func (mock *APIStoreMock) SetRunTokenStateFunc(fn func(context.Context, string) (domain.RunStatus, int, string, error)) {
-	runTokenStateMu.Lock()
-	defer runTokenStateMu.Unlock()
-	runTokenStateOverrides[mock] = fn
+func (mock *APIStoreMock) SetRunTokenStateFunc(fn func(context.Context, string) (domain.RunStateName, int, string, error)) {
+	runTokenStateOverrides.set(mock, fn)
 }
 
 // GetRunTokenState is the manual implementation of the runTokenStateGetter
-// interface on the moq-generated APIStoreMock. The default returns a
-// non-terminal status with attempt=0 so tests that do not configure token
-// state keep the same staleness behavior as the SDK guard in sdk.go.
-func (mock *APIStoreMock) GetRunTokenState(ctx context.Context, id string) (domain.RunStatus, int, string, error) {
-	runTokenStateMu.Lock()
-	fn := runTokenStateOverrides[mock]
-	runTokenStateMu.Unlock()
+// interface on the moq-generated APIStoreMock. The default is a running run
+// that still holds the claim the test tokens carry.
+func (mock *APIStoreMock) GetRunTokenState(ctx context.Context, id string) (store.RunTokenState, error) {
+	fn, _ := runTokenStateOverrides.get(mock)
 	if fn == nil {
-		return domain.StatusExecuting, 0, "", nil
+		return fakeRunTokenState(domain.RunStateRunning, 1, "", nil)
 	}
-	return fn(ctx, id)
+	return fakeRunTokenState(fn(ctx, id))
+}
+
+// testTokenClaim is the claim generation the test run tokens carry.
+const testTokenClaim = 1
+
+// fakeRunTokenState is the row a fake store reports for a run still held under
+// testTokenClaim. A run in waiting or paused carries the next generation.
+func fakeRunTokenState(state domain.RunStateName, attempt int, projectID string, err error) (store.RunTokenState, error) {
+	if err != nil {
+		return store.RunTokenState{}, err
+	}
+	generation := int64(testTokenClaim)
+	if state == domain.RunStateWaiting || state == domain.RunStatePaused {
+		generation++
+	}
+	return store.RunTokenState{
+		State: state, Attempt: max(attempt, 1), ClaimGeneration: generation, ProjectID: projectID,
+	}, nil
 }
 
 // ReplayAuditEventDeadletter is the manual implementation of the atomic
@@ -55,7 +67,7 @@ func (mock *APIStoreMock) ReplayAuditEventDeadletter(ctx context.Context, id, pr
 	}
 	newEvent := *ev
 	newEvent.ID = newEventID
-	if err := mock.CreateAuditEvent(ctx, &newEvent); err != nil {
+	if err := mock.AppendAuditEvents(ctx, &newEvent); err != nil {
 		return nil, false, err
 	}
 	if err := mock.MarkAuditDeadletterReclaimed(ctx, id, newEvent.ID); err != nil {
@@ -67,16 +79,643 @@ func (mock *APIStoreMock) ReplayAuditEventDeadletter(ctx context.Context, id, pr
 	return &newEvent, true, nil
 }
 
-// CreateRotatedAPIKey is the manual implementation of the atomic rotation method
+// CreateRotatedAPIKeyScoped is the manual implementation of the atomic rotation method
 // on the moq-generated APIStoreMock. The production store runs CreateAPIKey and
 // MarkAPIKeyRotated in a single transaction; the mock mirrors that by delegating
 // to the configured CreateAPIKeyFunc and MarkAPIKeyRotatedFunc so existing
 // rotation tests keep working. A MarkAPIKeyRotated failure surfaces as this
 // method's error with no compensating revoke, matching the transactional
 // rollback (no orphaned active key).
-func (mock *APIStoreMock) CreateRotatedAPIKey(ctx context.Context, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error {
+func (mock *APIStoreMock) CreateRotatedAPIKeyScoped(ctx context.Context, _ store.ProjectScope, oldKeyID string, newKey *domain.APIKey, graceExpiresAt time.Time) error {
 	if err := mock.CreateAPIKey(ctx, newKey); err != nil {
 		return err
 	}
 	return mock.MarkAPIKeyRotated(ctx, oldKeyID, newKey.ID, graceExpiresAt)
+}
+
+// perAuditEvent adapts a stub that takes one audit event to the batch append.
+func perAuditEvent(fn func(context.Context, *domain.AuditEvent) error) func(context.Context, ...*domain.AuditEvent) error {
+	return func(ctx context.Context, events ...*domain.AuditEvent) error {
+		for _, ev := range events {
+			if err := fn(ctx, ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+var deadLetterRefusals mockKeyed[func(string) error]
+
+// SetDeadLetterRefusal makes ReplayDeadLetter refuse the runs fn returns an
+// error for, as the store does for one that is not a dead letter any more.
+func (mock *APIStoreMock) SetDeadLetterRefusal(fn func(runID string) error) {
+	deadLetterRefusals.set(mock, fn)
+}
+
+// ReplayDeadLetter runs enqueue and then the audit write, as the store does in
+// one transaction.
+func (mock *APIStoreMock) ReplayDeadLetter(ctx context.Context, _ store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error {
+	refusal, _ := deadLetterRefusals.get(mock)
+	if refusal != nil {
+		if err := refusal(runID); err != nil {
+			return err
+		}
+	}
+	if err := enqueue(ctx, nil); err != nil {
+		return err
+	}
+	if audit == nil {
+		return nil
+	}
+	return mock.AppendAuditEvents(ctx, audit)
+}
+
+// LockDeadLetterRuns locks nothing: the mock holds no rows.
+func (mock *APIStoreMock) LockDeadLetterRuns(context.Context, store.ProjectScope, []string) error {
+	return nil
+}
+
+// LockWorkflowRunLimits locks nothing: the mock starts no runs.
+func (mock *APIStoreMock) LockWorkflowRunLimits(context.Context, store.ProjectScope, []string) error {
+	return nil
+}
+
+// ListDeadLetterRunIDs reads the ids of what ListDeadLetterRuns returns.
+func (mock *APIStoreMock) ListDeadLetterRunIDs(ctx context.Context, scope store.TenantScope, limit int) ([]string, error) {
+	runs, err := mock.ListDeadLetterRunsScoped(ctx, scope, limit, nil)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(runs))
+	for i := range runs {
+		run := &runs[i]
+		ids = append(ids, run.ID)
+	}
+	return ids, nil
+}
+
+// eventDispatchMockTable stands in for the events table of one mock. A mock has
+// no transaction, so a row appears only when SetEventOutcomes runs, which is the
+// last write of a dispatch that commits.
+type eventDispatchMockTable struct {
+	accepted  map[string]domain.InboundEvent // by id, not yet committed
+	committed map[string]domain.InboundEvent // by source and dedupe key, or id
+}
+
+var (
+	eventDispatchMockMu     sync.Mutex
+	eventDispatchMockTables mockKeyed[*eventDispatchMockTable]
+)
+
+func eventDispatchMockTableOf(mock *APIStoreMock) *eventDispatchMockTable {
+	return eventDispatchMockTables.getOrCreate(mock, func() *eventDispatchMockTable {
+		return &eventDispatchMockTable{
+			accepted:  map[string]domain.InboundEvent{},
+			committed: map[string]domain.InboundEvent{},
+		}
+	})
+}
+
+func eventDispatchMockKey(event *domain.InboundEvent) string {
+	if event.DedupeKey == "" {
+		return event.ID
+	}
+	return event.SourceID + "\x00" + event.DedupeKey
+}
+
+// CountChildRunsForUpdate reports no children unless a test sets the count.
+func (mock *APIStoreMock) CountChildRunsForUpdate(_ context.Context, _ store.ProjectScope, parentRunID string) (int, error) {
+	if fn, ok := triggerChildCounts.get(mock); ok {
+		return fn(parentRunID), nil
+	}
+	return 0, nil
+}
+
+// triggerChildCounts holds the child count a test gives a mock store.
+var triggerChildCounts mockKeyed[func(string) int]
+
+// AcceptEvent mirrors the dedupe of the production store, without the window.
+func (mock *APIStoreMock) AcceptEvent(_ context.Context, scope store.ProjectScope, event *domain.InboundEvent, _ time.Duration) (bool, error) {
+	if err := scope.Stamp(&event.ProjectID); err != nil {
+		return false, err
+	}
+	eventDispatchMockMu.Lock()
+	defer eventDispatchMockMu.Unlock()
+	table := eventDispatchMockTableOf(mock)
+	if stored, ok := table.committed[eventDispatchMockKey(event)]; ok {
+		*event = stored
+		return true, nil
+	}
+	table.accepted[event.ID] = *event
+	return false, nil
+}
+
+func (mock *APIStoreMock) SetEventOutcomes(_ context.Context, _ store.ProjectScope, eventID string, outcomes []domain.InboundEventOutcome) error {
+	eventDispatchMockMu.Lock()
+	defer eventDispatchMockMu.Unlock()
+	table := eventDispatchMockTableOf(mock)
+	event, ok := table.accepted[eventID]
+	if !ok {
+		for key := range table.committed {
+			if table.committed[key].ID == eventID {
+				event, ok = table.committed[key], true
+			}
+		}
+	}
+	if !ok {
+		return store.ErrInboundEventNotFound
+	}
+	event.Outcomes = append([]domain.InboundEventOutcome(nil), outcomes...)
+	table.committed[eventDispatchMockKey(&event)] = event
+	return nil
+}
+
+// GetLatestWorkflowCanary answers with whatever a test set as the active canary:
+// no API test needs an ended one.
+func (mock *APIStoreMock) GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
+	if mock.GetActiveCanaryDeploymentFunc == nil {
+		return nil, domain.ErrCanaryNotFound
+	}
+	return mock.GetActiveCanaryDeploymentFunc(ctx, scope, workflowID)
+}
+
+// GetRunEnvironmentID reports a run in no environment: the environment rule for
+// child runs is proven against Postgres.
+func (mock *APIStoreMock) GetRunEnvironmentID(context.Context, store.ProjectScope, string) (string, error) {
+	return "", nil
+}
+
+// The scoped reads by id answer as the store does: what the unscoped fake
+// returns, when it belongs to the scope.
+
+func (mock *APIStoreMock) GetRunScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.JobRun, error) {
+	run, err := mock.GetRun(ctx, id)
+	if err == nil && run != nil && (run.ProjectID != scope.ProjectID() || !mock.jobInEnvironment(ctx, scope, run.JobID)) {
+		return nil, store.ErrRunNotFound
+	}
+	return run, err
+}
+
+func (mock *APIStoreMock) GetJobScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.Job, error) {
+	job, err := mock.GetJob(ctx, id)
+	if err != nil || job == nil {
+		return job, err
+	}
+	bound, environmentBound := scope.(store.Scope)
+	if job.ProjectID != scope.ProjectID() || (environmentBound && job.EnvironmentID != bound.EnvironmentID()) {
+		return nil, store.ErrJobNotFound
+	}
+	return job, nil
+}
+
+func (mock *APIStoreMock) GetWorkflowScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.Workflow, error) {
+	workflow, err := mock.GetWorkflow(ctx, id)
+	if err == nil && workflow != nil && workflow.ProjectID != scope.ProjectID() {
+		return nil, store.ErrWorkflowNotFound
+	}
+	return workflow, err
+}
+
+func (mock *APIStoreMock) GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error) {
+	run, err := mock.GetWorkflowRun(ctx, id)
+	if err == nil && run != nil && run.ProjectID != scope.ProjectID() {
+		return nil, store.ErrWorkflowRunNotFound
+	}
+	return run, err
+}
+
+func (mock *APIStoreMock) GetWebhookSubscriptionScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookSubscription, error) {
+	sub, err := mock.GetWebhookSubscription(ctx, id)
+	if err == nil && sub != nil && sub.ProjectID != scope.ProjectID() {
+		return nil, store.ErrWebhookSubscriptionNotFound
+	}
+	return sub, err
+}
+
+func (mock *APIStoreMock) ListStepsByWorkflowScoped(ctx context.Context, _ store.ProjectScope, workflowID string) ([]domain.WorkflowStep, error) {
+	return mock.ListStepsByWorkflow(ctx, workflowID)
+}
+
+func (mock *APIStoreMock) ListStepsByWorkflowVersionScoped(ctx context.Context, _ store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error) {
+	return mock.ListStepsByWorkflowVersion(ctx, workflowID, version)
+}
+
+func (mock *APIStoreMock) ListStepRunsByWorkflowRunScoped(ctx context.Context, _ store.TenantScope, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+	return mock.ListStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor)
+}
+
+func (mock *APIStoreMock) GetStepRunByWorkflowRunAndRefScoped(ctx context.Context, _ store.ProjectScope, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error) {
+	return mock.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
+}
+
+func (mock *APIStoreMock) ListWorkflowVersionsScoped(ctx context.Context, _ store.ProjectScope, workflowID string, limit int) ([]domain.WorkflowVersion, error) {
+	return mock.ListWorkflowVersions(ctx, workflowID, limit)
+}
+
+func (mock *APIStoreMock) GetWorkflowVersionByVersionIDScoped(ctx context.Context, _ store.ProjectScope, workflowID, versionID string) (*domain.WorkflowVersion, error) {
+	return mock.GetWorkflowVersionByVersionID(ctx, workflowID, versionID)
+}
+
+func (mock *APIStoreMock) ListActiveWorkflowVersionsScoped(ctx context.Context, _ store.ProjectScope, workflowID string) ([]store.ActiveVersion, error) {
+	return mock.ListActiveWorkflowVersions(ctx, workflowID)
+}
+
+// The fenced calls of the SDK on the mock. A test that does not care about the fence sets the
+// plain funcs; the fenced forms answer from them, so a handler is exercised through the one call
+// production makes. A test of the fence itself embeds the mock and overrides the fenced form.
+
+func (mock *APIStoreMock) ListRunStateScoped(ctx context.Context, _ store.ProjectScope, runID string) ([]domain.RunState, error) {
+	return mock.ListRunState(ctx, runID)
+}
+
+// EnsureRunActiveForAttempt answers from the run's token state: a run that is final, or that moved
+// on from the claim the token holds, is a conflict, which the handler turns into the answer the
+// token state gives.
+func (mock *APIStoreMock) EnsureRunActiveForAttempt(ctx context.Context, _ store.ProjectScope, runID string, attempt int) error {
+	current, err := mock.GetRunTokenState(ctx, runID)
+	if err != nil {
+		return err
+	}
+	claim, _ := ctx.Value(ctxRunClaimKey).(int64)
+	if current.State.IsFinal() || (claim > 0 && runClaimSuperseded(current, attempt, claim)) {
+		return store.ErrRunConflict
+	}
+	return nil
+}
+
+func (mock *APIStoreMock) InsertEventForActiveRun(ctx context.Context, _ store.ProjectScope, event *domain.RunEvent, _ int) error {
+	return mock.InsertEvent(ctx, event)
+}
+
+func (mock *APIStoreMock) UpdateRunMetadataForActiveRun(ctx context.Context, _ store.ProjectScope, runID string, annotations map[string]string, _ int) error {
+	return mock.UpdateRunMetadata(ctx, runID, annotations)
+}
+
+func (mock *APIStoreMock) UpdateHeartbeatForActiveRun(ctx context.Context, _ store.ProjectScope, runID string, _ int) error {
+	return mock.UpdateHeartbeat(ctx, runID)
+}
+
+func (mock *APIStoreMock) CreateRunCheckpointForActiveRun(ctx context.Context, _ store.ProjectScope, checkpoint *domain.RunCheckpoint, _ int) error {
+	return mock.CreateRunCheckpoint(ctx, checkpoint)
+}
+
+func (mock *APIStoreMock) UpsertRunStateForActiveRun(ctx context.Context, _ store.ProjectScope, state *domain.RunState, _ int) error {
+	return mock.UpsertRunState(ctx, state)
+}
+
+func (mock *APIStoreMock) GetRunStateForActiveRun(ctx context.Context, _ store.ProjectScope, runID, key string, _ int) (*domain.RunState, error) {
+	return mock.GetRunState(ctx, runID, key)
+}
+
+func (mock *APIStoreMock) ListRunStateForActiveRun(ctx context.Context, _ store.ProjectScope, runID string, _ int) ([]domain.RunState, error) {
+	return mock.ListRunState(ctx, runID)
+}
+
+func (mock *APIStoreMock) DeleteRunStateForActiveRun(ctx context.Context, _ store.ProjectScope, runID, key string, _ int) error {
+	return mock.DeleteRunState(ctx, runID, key)
+}
+
+func (mock *APIStoreMock) UpsertRunOutputForActiveRun(ctx context.Context, _ store.ProjectScope, output *domain.RunOutput, _ int) error {
+	return mock.UpsertRunOutput(ctx, output)
+}
+
+func (mock *APIStoreMock) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, _ store.ProjectScope, _ string, mem *domain.JobMemory, maxPerKey, maxPerJob, _ int) error {
+	return mock.UpsertJobMemoryWithQuota(ctx, mem, maxPerKey, maxPerJob)
+}
+
+func (mock *APIStoreMock) GetJobMemoryForActiveRun(ctx context.Context, _ store.ProjectScope, _, jobID, key string, _ int) (*domain.JobMemory, error) {
+	return mock.GetJobMemory(ctx, jobID, key)
+}
+
+func (mock *APIStoreMock) ListJobMemoryForActiveRun(ctx context.Context, _ store.ProjectScope, _, jobID string, _ int) ([]domain.JobMemory, error) {
+	return mock.ListJobMemory(ctx, jobID)
+}
+
+func (mock *APIStoreMock) DeleteJobMemoryForActiveRun(ctx context.Context, _ store.ProjectScope, _, jobID, key string, _ int) error {
+	return mock.DeleteJobMemory(ctx, jobID, key)
+}
+
+func (mock *APIStoreMock) CreateRunResourceSnapshotForActiveRun(ctx context.Context, _ store.ProjectScope, snapshot *domain.RunResourceSnapshot, _ int) error {
+	return mock.CreateRunResourceSnapshot(ctx, snapshot)
+}
+
+func (mock *APIStoreMock) UpdateRunStatusForActiveRunScoped(ctx context.Context, scope store.ProjectScope, runID string, from, to domain.RunStateName, fields map[string]any, _ int) error {
+	return mock.UpdateRunStatusScoped(ctx, scope, runID, from, to, fields)
+}
+
+func (mock *APIStoreMock) ListWebhookDeliveriesScoped(ctx context.Context, scope store.TenantScope, status string, limit int, cursor *domain.PageCursor) ([]domain.WebhookDelivery, error) {
+	deliveries, err := mock.ListWebhookDeliveries(ctx, scope.ProjectID(), status, limit, cursor)
+	return slices.DeleteFunc(slices.Clone(deliveries), func(delivery domain.WebhookDelivery) bool {
+		return delivery.JobID != "" && !mock.jobInEnvironment(ctx, scope, delivery.JobID)
+	}), err
+}
+
+func (mock *APIStoreMock) GetWebhookDeliveryScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.WebhookDelivery, error) {
+	delivery, err := mock.GetWebhookDelivery(ctx, scope.ProjectID(), id)
+	if err == nil && delivery != nil && delivery.JobID != "" && !mock.jobInEnvironment(ctx, scope, delivery.JobID) {
+		return nil, store.ErrWebhookDeliveryNotFound
+	}
+	return delivery, err
+}
+
+func (mock *APIStoreMock) GetAuditEventScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.AuditEvent, error) {
+	return mock.GetAuditEvent(ctx, scope.ProjectID(), id)
+}
+
+func (mock *APIStoreMock) GetJobHealthStatsScoped(ctx context.Context, _ store.ProjectScope, jobID string, since time.Time) (*store.JobHealthStats, error) {
+	return mock.GetJobHealthStats(ctx, jobID, since)
+}
+
+func (mock *APIStoreMock) ListJobDependenciesScoped(ctx context.Context, _ store.ProjectScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobDependency, error) {
+	return mock.ListJobDependencies(ctx, jobID, limit, cursor)
+}
+
+// GetJobDependencyListVersionScoped has no plain func on the mock: a list with no versioned row has
+// version zero, which the cache treats as uncacheable.
+func (mock *APIStoreMock) GetJobDependencyListVersionScoped(context.Context, store.ProjectScope, string) (int64, error) {
+	return 0, nil
+}
+
+func (mock *APIStoreMock) ListWorkflowsScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+	return mock.ListWorkflows(ctx, scope.ProjectID(), limit, cursor)
+}
+
+func (mock *APIStoreMock) ListWorkflowsByTagScoped(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+	return mock.ListWorkflowsByTag(ctx, scope.ProjectID(), tagKey, tagValue, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListWorkflowRunsByProjectScoped(ctx context.Context, scope store.TenantScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	return mock.ListWorkflowRunsByProject(ctx, scope.ProjectID(), status, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListWorkflowRunsByTagScoped(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	return mock.ListWorkflowRunsByTag(ctx, scope.ProjectID(), tagKey, tagValue, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListDeadLetterRunsScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	runs, err := mock.ListDeadLetterRuns(ctx, scope.ProjectID(), limit, cursor)
+	return mock.runsInEnvironment(ctx, scope, runs), err
+}
+
+func (mock *APIStoreMock) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope store.TenantScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	runs, err := mock.ListDeadLetterRunsFiltered(ctx, scope.ProjectID(), jobID, masked, limit, cursor)
+	return mock.runsInEnvironment(ctx, scope, runs), err
+}
+
+func (mock *APIStoreMock) ListChildRunsScoped(ctx context.Context, scope store.TenantScope, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	runs, err := mock.ListChildRuns(ctx, parentRunID, limit, cursor)
+	return mock.runsInEnvironment(ctx, scope, runs), err
+}
+
+func (mock *APIStoreMock) ListRunLineageScoped(ctx context.Context, scope store.TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
+	runs, err := mock.ListRunLineage(ctx, runID, limit, cursor)
+	return mock.runsInEnvironment(ctx, scope, runs), err
+}
+
+// jobInEnvironment reports whether a row of jobID is in the scope's environment.
+// A fake row has no environment of its own, so it is in its job's: the store
+// keeps the two apart when a job moves, which is proven against Postgres.
+func (mock *APIStoreMock) jobInEnvironment(ctx context.Context, scope store.TenantScope, jobID string) bool {
+	environmentID := tenantEnvironmentID(scope)
+	if environmentID == "" || mock.GetJobFunc == nil {
+		return true
+	}
+	job, err := mock.GetJob(ctx, jobID)
+	return err == nil && job != nil && job.EnvironmentID == environmentID
+}
+
+func (mock *APIStoreMock) runsInEnvironment(ctx context.Context, scope store.TenantScope, runs []domain.JobRun) []domain.JobRun {
+	return slices.DeleteFunc(slices.Clone(runs), func(run domain.JobRun) bool {
+		return !mock.jobInEnvironment(ctx, scope, run.JobID)
+	})
+}
+
+func (mock *APIStoreMock) GetLogDrainScoped(ctx context.Context, scope store.ProjectScope, drainID string) (*domain.LogDrain, error) {
+	return mock.GetLogDrain(ctx, drainID, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) ListLogDrainsScoped(ctx context.Context, scope store.ProjectScope) ([]domain.LogDrain, error) {
+	return mock.ListLogDrains(ctx, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) GetEventSourceScoped(ctx context.Context, scope store.ProjectScope, sourceID string) (*domain.EventSource, error) {
+	return mock.GetEventSource(ctx, sourceID, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) GetEventSourceByNameScoped(ctx context.Context, scope store.ProjectScope, name string) (*domain.EventSource, error) {
+	return mock.GetEventSourceByName(ctx, scope.ProjectID(), name)
+}
+
+func (mock *APIStoreMock) ListEventSourcesScoped(ctx context.Context, scope store.ProjectScope) ([]domain.EventSource, error) {
+	return mock.ListEventSources(ctx, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) GetWorkerScoped(ctx context.Context, scope store.TenantScope, workerID string) (*domain.Worker, error) {
+	return mock.GetWorker(ctx, workerID, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) ListWorkersScoped(ctx context.Context, scope store.TenantScope, queueName string, limit, offset int) ([]domain.Worker, error) {
+	return mock.ListWorkers(ctx, scope.ProjectID(), queueName, limit, offset)
+}
+
+func (mock *APIStoreMock) ListWorkerTasksByWorkerScoped(context.Context, store.TenantScope, string, domain.WorkerTaskStatus, int, int) ([]domain.WorkerTask, error) {
+	return nil, nil
+}
+
+func (mock *APIStoreMock) FinalizeDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error) {
+	return mock.FinalizeDeploymentVersion(ctx, deploymentID, scope.ProjectID(), updatedBy)
+}
+
+func (mock *APIStoreMock) PromoteDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error) {
+	return mock.PromoteDeploymentVersion(ctx, deploymentID, scope.ProjectID(), environment, updatedBy)
+}
+
+func (mock *APIStoreMock) RollbackDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error) {
+	return mock.RollbackDeploymentVersion(ctx, deploymentID, scope.ProjectID(), environment, updatedBy)
+}
+
+func (mock *APIStoreMock) RetryWebhookDeliveryScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.WebhookDelivery, error) {
+	project, err := store.NewProjectScope(scope.ProjectID())
+	if err != nil {
+		return nil, err
+	}
+	return mock.RetryWebhookDelivery(ctx, project, id)
+}
+
+func (mock *APIStoreMock) ReplayWebhookDeliveryScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.WebhookDelivery, error) {
+	return mock.ReplayWebhookDelivery(ctx, scope.ProjectID(), id)
+}
+
+func (mock *APIStoreMock) StreamJobsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Job) error) error {
+	return mock.StreamJobs(ctx, scope.ProjectID(), fn)
+}
+
+func (mock *APIStoreMock) StreamRunsScoped(ctx context.Context, scope store.TenantScope, from, to time.Time, fn func(*domain.JobRun) error) error {
+	return mock.StreamRuns(ctx, scope.ProjectID(), from, to, fn)
+}
+
+func (mock *APIStoreMock) StreamWorkflowsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Workflow) error) error {
+	return mock.StreamWorkflows(ctx, scope.ProjectID(), fn)
+}
+
+func (mock *APIStoreMock) ListWorkflowRunsScoped(ctx context.Context, _ store.TenantScope, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+	return mock.ListWorkflowRuns(ctx, workflowID, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListAPIKeysByProjectScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
+	return mock.ListAPIKeysByProject(ctx, scope.ProjectID(), limit, cursor)
+}
+
+func (mock *APIStoreMock) ListNotificationChannelsScoped(ctx context.Context, scope store.TenantScope) ([]domain.NotificationChannel, error) {
+	return mock.ListNotificationChannels(ctx, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) ListNotificationDeliveriesScoped(ctx context.Context, scope store.TenantScope, limit int, cursor *domain.PageCursor) ([]domain.NotificationDelivery, error) {
+	return mock.ListNotificationDeliveries(ctx, scope.ProjectID(), limit, cursor)
+}
+
+func (mock *APIStoreMock) GetNotificationChannelScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.NotificationChannel, error) {
+	return mock.GetNotificationChannel(ctx, id, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) UpdateNotificationChannelScoped(ctx context.Context, _ store.TenantScope, ch *domain.NotificationChannel) error {
+	return mock.UpdateNotificationChannel(ctx, ch)
+}
+
+func (mock *APIStoreMock) DeleteNotificationChannelScoped(ctx context.Context, scope store.TenantScope, id string) error {
+	return mock.DeleteNotificationChannel(ctx, id, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) ListRunsByProjectScoped(ctx context.Context, scope store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error) {
+	return mock.ListRunsByProject(ctx, scope.ProjectID(), filter.Status, filter.MetadataKey, filter.MetadataValue, filter.TriggeredBy, filter.BatchID, filter.PayloadContains, filter.ExecutionMode, filter.FailureReason, filter.Limit, filter.Cursor)
+}
+
+func (mock *APIStoreMock) ListEventTriggersByProjectScoped(ctx context.Context, scope store.TenantScope, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
+	return mock.ListEventTriggersByProject(ctx, scope.ProjectID(), tenantEnvironmentID(scope), status, workflowRunID, sourceType, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListEventTriggersByKeyPrefixScoped(ctx context.Context, scope store.ProjectScope, prefix string) ([]domain.EventTrigger, error) {
+	return mock.ListEventTriggersByKeyPrefix(ctx, prefix, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) GetEventTriggerStatsScoped(ctx context.Context, scope store.TenantScope) (*store.EventTriggerStats, error) {
+	return mock.GetEventTriggerStats(ctx, scope.ProjectID(), tenantEnvironmentID(scope))
+}
+
+// tenantEnvironmentID is the environment of a scope, or "" for a project-wide scope.
+func tenantEnvironmentID(scope store.TenantScope) string {
+	if env, ok := scope.(store.Scope); ok {
+		return env.EnvironmentID()
+	}
+	return ""
+}
+
+func (mock *APIStoreMock) GetUserPermissionsScoped(ctx context.Context, scope store.ProjectScope, userID string) ([]string, error) {
+	return mock.GetUserPermissions(ctx, scope.ProjectID(), userID)
+}
+
+func (mock *APIStoreMock) ListProjectRolesScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectRole, error) {
+	return mock.ListProjectRoles(ctx, scope.ProjectID(), limit, cursor)
+}
+
+func (mock *APIStoreMock) GetMemberRoleScoped(ctx context.Context, scope store.ProjectScope, userID string) (*domain.ProjectMemberRole, error) {
+	return mock.GetMemberRole(ctx, scope.ProjectID(), userID)
+}
+
+func (mock *APIStoreMock) ListProjectMembersScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error) {
+	return mock.ListProjectMembers(ctx, scope.ProjectID(), limit, cursor)
+}
+
+// ListMemberUserIDsByRolesScoped filters the member listing a test set up the
+// way the store's query filters the table.
+func (mock *APIStoreMock) ListMemberUserIDsByRolesScoped(ctx context.Context, scope store.ProjectScope, roleIDs []string) ([]string, error) {
+	members, err := mock.ListProjectMembers(ctx, scope.ProjectID(), maxPageLimit+1, nil)
+	if err != nil {
+		return nil, err
+	}
+	var userIDs []string
+	for i := range members {
+		if slices.Contains(roleIDs, members[i].RoleID) {
+			userIDs = append(userIDs, members[i].UserID)
+		}
+	}
+	return userIDs, nil
+}
+
+func (mock *APIStoreMock) GetResourcePoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, resourceID, userID string) ([]string, error) {
+	return mock.GetResourcePolicies(ctx, scope.ProjectID(), resourceType, resourceID, userID)
+}
+
+func (mock *APIStoreMock) ListResourcePoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, resourceID string, limit int, cursor *domain.PageCursor) ([]domain.ResourcePolicy, error) {
+	return mock.ListResourcePolicies(ctx, scope.ProjectID(), resourceType, resourceID, limit, cursor)
+}
+
+func (mock *APIStoreMock) ListTagPoliciesScoped(ctx context.Context, scope store.ProjectScope, resourceType, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error) {
+	return mock.ListTagPolicies(ctx, scope.ProjectID(), resourceType, userID, limit, cursor)
+}
+
+func (mock *APIStoreMock) GetTagPolicyActionsScoped(ctx context.Context, scope store.ProjectScope, resourceType, userID string, tags map[string]string) ([]string, error) {
+	return mock.GetTagPolicyActions(ctx, scope.ProjectID(), resourceType, userID, tags)
+}
+
+func (mock *APIStoreMock) ListAuditEventsScoped(ctx context.Context, scope store.ProjectScope, actorID, resourceType, resourceID string, limit int, cursor *domain.PageCursor, from, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
+	return mock.ListAuditEvents(ctx, scope.ProjectID(), actorID, resourceType, resourceID, limit, cursor, from, to, ascending)
+}
+
+func (mock *APIStoreMock) GetWorkflowPolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.WorkflowPolicy, error) {
+	return mock.GetWorkflowPolicyByProject(ctx, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) GetDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID string) (*domain.DeploymentVersion, error) {
+	return mock.GetDeploymentVersion(ctx, deploymentID, scope.ProjectID())
+}
+
+func (mock *APIStoreMock) ListDeploymentVersionsScoped(ctx context.Context, scope store.TenantScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error) {
+	return mock.ListDeploymentVersions(ctx, scope.ProjectID(), environment, limit, cursor)
+}
+
+func (mock *APIStoreMock) GetPerformanceAnalyticsScoped(ctx context.Context, scope store.ProjectScope, periodHours int) (*store.PerformanceAnalytics, error) {
+	return mock.GetPerformanceAnalytics(ctx, scope.ProjectID(), periodHours)
+}
+
+func (mock *APIStoreMock) GetCostAnalyticsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.CostAnalytics, error) {
+	return mock.GetCostAnalytics(ctx, scope.ProjectID(), from, to)
+}
+
+func (mock *APIStoreMock) GetCostTrendsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) ([]store.CostTrendPoint, error) {
+	return mock.GetCostTrends(ctx, scope.ProjectID(), from, to)
+}
+
+func (mock *APIStoreMock) GetTopCostsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, limit int) ([]store.TopCostItem, error) {
+	return mock.GetTopCosts(ctx, scope.ProjectID(), from, to, limit)
+}
+
+func (mock *APIStoreMock) GetCostOutliersScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time, threshold float64) ([]store.CostOutlier, error) {
+	return mock.GetCostOutliers(ctx, scope.ProjectID(), from, to, threshold)
+}
+
+func (mock *APIStoreMock) GetApprovalStatsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.ApprovalStats, error) {
+	return mock.GetApprovalStats(ctx, scope.ProjectID(), from, to)
+}
+
+func (mock *APIStoreMock) GetQueueStatsScoped(ctx context.Context, _ store.TenantScope) (*store.QueueStats, error) {
+	return mock.QueueStats(ctx)
+}
+
+// CreateJobWithinLimit creates the job: a mock holds no rows to count.
+func (mock *APIStoreMock) CreateJobWithinLimit(ctx context.Context, job *domain.Job) error {
+	limitedJobCreates.set(mock, limitedJobCreatesOf(mock)+1)
+	return mock.CreateJob(ctx, job)
+}
+
+// LockJobCreate has nothing to lock.
+func (mock *APIStoreMock) LockJobCreate(context.Context, store.ProjectScope) error { return nil }
+
+// limitedJobCreates counts the jobs a mock store created under a limit.
+var limitedJobCreates mockKeyed[int]
+
+func limitedJobCreatesOf(mock *APIStoreMock) int {
+	n, _ := limitedJobCreates.get(mock)
+	return n
 }

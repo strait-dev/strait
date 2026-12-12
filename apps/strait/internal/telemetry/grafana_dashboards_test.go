@@ -1,8 +1,9 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,14 +13,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestGrafanaDashboards_JSONValidAndRegisteredMetrics(t *testing.T) {
+	t.Parallel()
+
 	dashboardPaths, err := filepath.Glob(filepath.Join(moduleRoot(t), "monitoring", "grafana", "*.json"))
 	require.NoError(t, err)
 	require.Len(t, dashboardPaths,
-		10,
+		9,
 	)
 
 	registeredMetrics := registeredMetricNames(t)
@@ -84,6 +87,8 @@ func TestGrafanaDashboards_JSONValidAndRegisteredMetrics(t *testing.T) {
 }
 
 func TestGrafanaDashboards_PromQLShape(t *testing.T) {
+	t.Parallel()
+
 	dashboardPaths, err := filepath.Glob(filepath.Join(moduleRoot(t), "monitoring", "grafana", "*.json"))
 	require.NoError(t, err)
 	require.NotEmpty(t, dashboardPaths)
@@ -105,6 +110,8 @@ func TestGrafanaDashboards_PromQLShape(t *testing.T) {
 }
 
 func TestGrafanaDashboards_DatasourceAndIntervalVariables(t *testing.T) {
+	t.Parallel()
+
 	dashboardPaths, err := filepath.Glob(filepath.Join(moduleRoot(t), "monitoring", "grafana", "*.json"))
 	require.NoError(t, err)
 
@@ -150,6 +157,8 @@ func TestGrafanaDashboards_DatasourceAndIntervalVariables(t *testing.T) {
 }
 
 func TestGrafanaDashboards_MetricRefsRegistered(t *testing.T) {
+	t.Parallel()
+
 	dashboardPaths, err := filepath.Glob(filepath.Join(moduleRoot(t), "monitoring", "grafana", "*.json"))
 	require.NoError(t, err)
 
@@ -182,6 +191,8 @@ func TestGrafanaDashboards_MetricRefsRegistered(t *testing.T) {
 }
 
 func TestGrafanaProvisioningFiles(t *testing.T) {
+	t.Parallel()
+
 	root := filepath.Join(moduleRoot(t), "monitoring", "grafana", "provisioning")
 	files := []string{
 		filepath.Join(root, "dashboards", "strait.yaml"),
@@ -199,6 +210,8 @@ func TestGrafanaProvisioningFiles(t *testing.T) {
 }
 
 func TestGrafanaSmokeScriptSyntax(t *testing.T) {
+	t.Parallel()
+
 	scripts := []string{
 		filepath.Join(moduleRoot(t), "monitoring", "grafana", "smoke.sh"),
 		filepath.Join(moduleRoot(t), "monitoring", "check-scrape-coverage.sh"),
@@ -210,7 +223,7 @@ func TestGrafanaSmokeScriptSyntax(t *testing.T) {
 			require.Failf(t, "script is not executable", "%s mode %s", filepath.Base(script), info.Mode())
 		}
 
-		cmd := exec.Command("bash", "-n", script)
+		cmd := exec.CommandContext(context.Background(), "bash", "-n", script)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			require.NoErrorf(t, err, "bash -n %s failed: %s", filepath.Base(script), out)
 		}
@@ -243,9 +256,10 @@ type grafanaDashboardDoc struct {
 			Title      string            `json:"title"`
 			Datasource grafanaDatasource `json:"datasource"`
 			Targets    []struct {
-				RefID      string            `json:"refId"`
-				Expr       string            `json:"expr"`
-				Datasource grafanaDatasource `json:"datasource"`
+				RefID        string            `json:"refId"` //nolint:tagliatelle // the Grafana dashboard field name
+				Expr         string            `json:"expr"`
+				LegendFormat string            `json:"legendFormat"` //nolint:tagliatelle // the Grafana dashboard field name
+				Datasource   grafanaDatasource `json:"datasource"`
 			} `json:"targets"`
 		} `json:"panels"`
 	} `json:"dashboard"`
@@ -270,21 +284,21 @@ func loadGrafanaDashboard(t *testing.T, path string) grafanaDashboardDoc {
 
 func validatePromQLShape(expr string) error {
 	if regexp.MustCompile(`\b(rate|increase)\s*\([^)]*\)\s+by\s*\(`).MatchString(expr) {
-		return fmt.Errorf("aggregation must wrap range functions, e.g. sum by (...) (rate(metric[window]))")
+		return errors.New("aggregation must wrap range functions, e.g. sum by (...) (rate(metric[window]))")
 	}
 	if !balancedPromQLDelimiters(expr, '(', ')') {
-		return fmt.Errorf("unbalanced parentheses")
+		return errors.New("unbalanced parentheses")
 	}
 	if !balancedPromQLDelimiters(expr, '[', ']') {
-		return fmt.Errorf("unbalanced range selector brackets")
+		return errors.New("unbalanced range selector brackets")
 	}
 	if strings.Count(expr, "\"")%2 != 0 {
-		return fmt.Errorf("unbalanced quotes")
+		return errors.New("unbalanced quotes")
 	}
 	return nil
 }
 
-func balancedPromQLDelimiters(expr string, open, close rune) bool {
+func balancedPromQLDelimiters(expr string, open, closing rune) bool {
 	depth := 0
 	inString := false
 	escaped := false
@@ -307,7 +321,7 @@ func balancedPromQLDelimiters(expr string, open, close rune) bool {
 		switch c {
 		case open:
 			depth++
-		case close:
+		case closing:
 			depth--
 			if depth < 0 {
 				return false

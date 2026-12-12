@@ -1,5 +1,6 @@
 //go:build crash
 
+//nolint:paralleltest // crash tests each run a whole stack and kill its processes, one at a time
 package crash
 
 import (
@@ -36,7 +37,7 @@ func TestAllEngineProcessesKilled(t *testing.T) {
 		require.NoError(t, err)
 		open := 0
 		for _, r := range runs {
-			if !r.Status.IsTerminal() {
+			if !r.Status.IsFinal() {
 				open++
 			}
 		}
@@ -59,5 +60,72 @@ func TestAllEngineProcessesKilled(t *testing.T) {
 		}
 		assert.Empty(t, rep.Problems(), rep.String())
 		assert.Equal(t, rep.Created, rep.Finished, rep.String())
+	})
+}
+
+// TestScheduleMissedDuringOutage kills every scheduler across several fire times
+// of an every-minute schedule and checks that the restart starts one run for the
+// latest of them and then fires normally.
+func TestScheduleMissedDuringOutage(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+
+	s := Start(t, Config{Endpoint: EndpointConfig{Dedupe: true}})
+	workers := []*Process{s.Process("worker-1"), s.Process("worker-2")}
+
+	// Create the schedule early in a minute, so the workers die before its
+	// first fire time.
+	created := time.Now().Truncate(time.Minute).Add(time.Minute)
+	time.Sleep(time.Until(created) + 2*time.Second)
+	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "cron-outage"}, JobOptions{
+		Fields: map[string]any{"cron": "* * * * *"},
+	})
+	require.NoError(t, err)
+	for _, worker := range workers {
+		require.NoError(t, worker.Kill())
+	}
+
+	// Two fire times pass. Restart well after the second one, so its run counts
+	// as a catch-up and the third is still ahead.
+	latestMissed := created.Add(2 * time.Minute)
+	time.Sleep(time.Until(latestMissed) + 25*time.Second)
+	for _, worker := range workers {
+		require.NoError(t, worker.Start(ctx))
+	}
+
+	type scheduled struct{ scheduledAt, catchUp string }
+	scheduledRuns := func() []scheduled {
+		rows, err := s.DB.Query(ctx, `
+			SELECT COALESCE(metadata->>'_scheduled_at', ''), COALESCE(metadata->>'_catch_up', '')
+			FROM runs WHERE project_id = $1 AND definition_id = $2
+			ORDER BY created_at, id`, s.ProjectID(), jobID)
+		require.NoError(t, err)
+		defer rows.Close()
+		var out []scheduled
+		for rows.Next() {
+			var r scheduled
+			require.NoError(t, rows.Scan(&r.scheduledAt, &r.catchUp))
+			out = append(out, r)
+		}
+		require.NoError(t, rows.Err())
+		return out
+	}
+
+	// Both workers have loaded the schedule well before the next fire time.
+	time.Sleep(10 * time.Second)
+	afterRestart := scheduledRuns()
+	time.Sleep(time.Until(latestMissed.Add(time.Minute)) + 10*time.Second)
+	afterNextFire := scheduledRuns()
+
+	_, err = s.DB.Exec(ctx, `UPDATE jobs SET cron = NULL WHERE id = $1`, jobID)
+	require.NoError(t, err)
+
+	t.Run("DUR-058 one run stands for the latest missed time, then the schedule goes on", func(t *testing.T) {
+		missed := scheduled{scheduledAt: latestMissed.UTC().Format(time.RFC3339), catchUp: "true"}
+		assert.Equal(t, []scheduled{missed}, afterRestart)
+		assert.Equal(t, []scheduled{
+			missed,
+			{scheduledAt: latestMissed.Add(time.Minute).UTC().Format(time.RFC3339)},
+		}, afterNextFire)
 	})
 }

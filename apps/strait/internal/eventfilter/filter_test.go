@@ -8,7 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestEval(t *testing.T) {
+func TestEval_TRIG069(t *testing.T) {
+	t.Parallel()
+
 	validPayload := json.RawMessage(`{"type":"deploy","env":"prod","user":{"name":"alice","role":"admin"}}`)
 
 	tests := []struct {
@@ -169,6 +171,8 @@ func TestEval(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
 			got, err := Eval(tt.filter, tt.payload)
 
 			if tt.wantErr {

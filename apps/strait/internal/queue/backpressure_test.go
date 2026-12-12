@@ -9,18 +9,18 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestThrottledError_Unwrap(t *testing.T) {
+	t.Parallel()
 	e := &ThrottledError{ProjectID: "p", RetryAfter: 0}
 	assert.ErrorIs(t, e, ErrEnqueueThrottled)
 }
 
 func TestAsThrottled_Positive(t *testing.T) {
+	t.Parallel()
 	err := &ThrottledError{ProjectID: "p"}
 	throttled, ok := AsThrottled(err)
 	require.True(t, ok)
@@ -28,12 +28,14 @@ func TestAsThrottled_Positive(t *testing.T) {
 }
 
 func TestAsThrottled_Negative(t *testing.T) {
+	t.Parallel()
 	if _, ok := AsThrottled(errors.New("other")); ok {
 		assert.Fail(t, "non-throttled should not match")
 	}
 }
 
 func TestBackpressure_NilSafeAndDisabled(t *testing.T) {
+	t.Parallel()
 	var b *Backpressure
 	require.NoError(t, b.TryConsume(context.Background(), "p"))
 	require.NoError(t, b.TryConsumeN(context.Background(), "p", 3))
@@ -43,30 +45,26 @@ func TestBackpressure_NilSafeAndDisabled(t *testing.T) {
 }
 
 func TestBackpressure_EmptyProjectID(t *testing.T) {
+	t.Parallel()
 	b := NewBackpressure(nil, BackpressureConfig{}, true)
 	require.NoError(t, b.TryConsume(context.Background(), ""))
 }
 
-func TestBackpressure_SampleAvailableTokensNoOpGuards(t *testing.T) {
+func TestBackpressure_LowestAvailableTokensNoOpGuards(t *testing.T) {
 	t.Parallel()
 
-	var b *Backpressure
-	samples, err := b.SampleAvailableTokens(context.Background(), 10)
-	require.NoError(t, err)
-	require.Nil(t, samples)
-
-	disabled := NewBackpressure(nil, BackpressureConfig{}, false)
-	samples, err = disabled.SampleAvailableTokens(context.Background(), 10)
-	require.NoError(t, err)
-	require.Nil(t, samples)
-
-	enabled := NewBackpressure(nil, BackpressureConfig{}, true)
-	samples, err = enabled.SampleAvailableTokens(context.Background(), 0)
-	require.NoError(t, err)
-	require.Nil(t, samples)
+	for name, b := range map[string]*Backpressure{
+		"nil":      nil,
+		"disabled": NewBackpressure(nil, BackpressureConfig{}, false),
+	} {
+		_, ok, err := b.LowestAvailableTokens(context.Background())
+		require.NoError(t, err, name)
+		assert.False(t, ok, name)
+	}
 }
 
 func TestBackpressure_DefaultConfig(t *testing.T) {
+	t.Parallel()
 	b := NewBackpressure(nil, BackpressureConfig{}, true)
 	assert.Equal(t, 1000, b.cfg.DefaultMaxTokens)
 	assert.Equal(t, 100, b.cfg.DefaultRefillPerSec)
@@ -81,9 +79,9 @@ func TestBackpressure_LocalLeaseReducesDBConsumes(t *testing.T) {
 		queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			queryRowCalls++
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*int)) = 0
-				*(dest[1].(*int)) = 10
-				*(dest[2].(*int)) = 1
+				*dest[0].(*int) = 0
+				*dest[1].(*int) = 10
+				*dest[2].(*int) = 1
 				return nil
 			}}
 		},
@@ -119,9 +117,9 @@ func TestBackpressure_LocalLeaseSerializesConcurrentRefill(t *testing.T) {
 				return &mockRow{scanFn: func(...any) error { return ctx.Err() }}
 			case <-release:
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*int)) = 0
-					*(dest[1].(*int)) = 100
-					*(dest[2].(*int)) = 100
+					*dest[0].(*int) = 0
+					*dest[1].(*int) = 100
+					*dest[2].(*int) = 100
 					return nil
 				}}
 			}
@@ -140,12 +138,10 @@ func TestBackpressure_LocalLeaseSerializesConcurrentRefill(t *testing.T) {
 	errs := make(chan error, consumers)
 	var wg sync.WaitGroup
 	for range consumers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			errs <- b.TryConsume(ctx, "project-refill")
-		}()
+		})
 	}
 
 	close(start)
@@ -223,9 +219,9 @@ func TestBackpressure_StrictLeaseConsumesDBEveryCall(t *testing.T) {
 		queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			queryRowCalls++
 			return &mockRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*int)) = 0
-				*(dest[1].(*int)) = 10
-				*(dest[2].(*int)) = 1
+				*dest[0].(*int) = 0
+				*dest[1].(*int) = 10
+				*dest[2].(*int) = 1
 				return nil
 			}}
 		},
@@ -281,106 +277,17 @@ func TestBackpressure_ThrottleRetryAfterUsesRefillRate(t *testing.T) {
 	}
 }
 
-func TestBackpressure_SampleAvailableTokensErrors(t *testing.T) {
+func TestBackpressure_LowestAvailableTokensError(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name    string
-		db      *mockDBTX
-		wantErr string
-	}{
-		{
-			name: "query error",
-			db: &mockDBTX{
-				queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-					return nil, errors.New("db unavailable")
-				},
-			},
-			wantErr: "sample backpressure tokens",
+	b := NewBackpressure(&mockDBTX{
+		queryRowFn: func(context.Context, string, ...any) pgx.Row {
+			return &mockRow{scanFn: func(...any) error { return errors.New("db unavailable") }}
 		},
-		{
-			name: "scan error",
-			db: &mockDBTX{
-				queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-					return &tokenSampleRows{samples: []TokenSample{{ProjectID: "project-a", Tokens: 12}}, scanErr: errors.New("bad row")}, nil
-				},
-			},
-			wantErr: "scan sample",
-		},
-		{
-			name: "rows error",
-			db: &mockDBTX{
-				queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-					return &tokenSampleRows{err: errors.New("rows closed early")}, nil
-				},
-			},
-			wantErr: "rows closed early",
-		},
-	}
+	}, BackpressureConfig{}, true)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	_, ok, err := b.LowestAvailableTokens(context.Background())
 
-			b := NewBackpressure(tt.db, BackpressureConfig{}, true)
-			samples, err := b.SampleAvailableTokens(context.Background(), 3)
-			require.ErrorContains(t, err, tt.wantErr)
-			assert.Empty(t, samples)
-		})
-	}
+	require.ErrorContains(t, err, "sample backpressure tokens")
+	assert.False(t, ok)
 }
-
-type tokenSampleRows struct {
-	samples []TokenSample
-	idx     int
-	scanErr error
-	err     error
-	closed  bool
-}
-
-func (r *tokenSampleRows) Close() { r.closed = true }
-
-func (r *tokenSampleRows) Err() error { return r.err }
-
-func (r *tokenSampleRows) CommandTag() pgconn.CommandTag { return pgconn.CommandTag{} }
-
-func (r *tokenSampleRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
-
-func (r *tokenSampleRows) Next() bool {
-	if r.idx >= len(r.samples) {
-		return false
-	}
-	r.idx++
-	return true
-}
-
-func (r *tokenSampleRows) Scan(dest ...any) error {
-	if r.scanErr != nil {
-		return r.scanErr
-	}
-	if len(dest) != 2 {
-		return errors.New("tokenSampleRows: expected two destinations")
-	}
-	projectID, ok := dest[0].(*string)
-	if !ok {
-		return errors.New("tokenSampleRows: project destination is not *string")
-	}
-	tokens, ok := dest[1].(*int64)
-	if !ok {
-		return errors.New("tokenSampleRows: tokens destination is not *int64")
-	}
-	sample := r.samples[r.idx-1]
-	*projectID = sample.ProjectID
-	*tokens = sample.Tokens
-	return nil
-}
-
-func (r *tokenSampleRows) Values() ([]any, error) {
-	sample := r.samples[r.idx-1]
-	return []any{sample.ProjectID, sample.Tokens}, nil
-}
-
-func (r *tokenSampleRows) TypeMap() *pgtype.Map { return nil }
-func (r *tokenSampleRows) RawValues() [][]byte  { return nil }
-
-func (r *tokenSampleRows) Conn() *pgx.Conn { return nil }

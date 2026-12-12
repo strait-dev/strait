@@ -7,33 +7,23 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/transactional"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 type mockNotificationEmailClient struct {
-	sendFn func(ctx context.Context, req transactional.Request) error
-	calls  []transactional.Request
+	sendFn func(ctx context.Context, msg EmailMessage) error
+	calls  []EmailMessage
 }
 
-func (m *mockNotificationEmailClient) Send(ctx context.Context, req transactional.Request) error {
-	m.calls = append(m.calls, req)
+func (m *mockNotificationEmailClient) Send(ctx context.Context, msg EmailMessage) error {
+	m.calls = append(m.calls, msg)
 	if m.sendFn != nil {
-		return m.sendFn(ctx, req)
+		return m.sendFn(ctx, msg)
 	}
 	return nil
-}
-
-func transactionalPropsMap(t *testing.T, props any) map[string]any {
-	t.Helper()
-	payload, err := json.Marshal(props)
-	require.NoError(t, err)
-	var out map[string]any
-	require.NoError(t, json.Unmarshal(payload, &out))
-	return out
 }
 
 func TestEmailSender_SendSuccess(t *testing.T) {
@@ -62,7 +52,7 @@ func TestEmailSender_SendSuccess(t *testing.T) {
 	req := mock.calls[0]
 	assert.Equal(t, []string{"user@example.com"}, req.To)
 	assert.Equal(t, "alerts@strait.dev", req.From)
-	assert.Equal(t, "notification.budget_threshold", string(req.Template))
+	assert.Contains(t, req.Subject, "Budget threshold reached")
 	assert.Equal(t, "notification:d-1:budget.threshold_reached", req.IdempotencyKey)
 }
 
@@ -70,7 +60,7 @@ func TestEmailSender_SendFailure_ReturnsError(t *testing.T) {
 	t.Parallel()
 
 	mock := &mockNotificationEmailClient{
-		sendFn: func(_ context.Context, _ transactional.Request) error {
+		sendFn: func(_ context.Context, _ EmailMessage) error {
 			return errors.New("app email API error")
 		},
 	}
@@ -86,58 +76,26 @@ func TestEmailSender_SendFailure_ReturnsError(t *testing.T) {
 	defer cancel()
 	err := sender.Send(ctx, channel, delivery)
 	require.Error(t, err)
-	require.ErrorContains(t, err, "send notification email through transactional endpoint")
+	require.ErrorContains(t, err, "send notification email")
 }
 
-func TestEmailSender_MissingClient_Fails(t *testing.T) {
+func TestEmailSender_EVT157_MissingClient_Fails(t *testing.T) {
 	t.Parallel()
 
 	_, err := NewEmailSender(nil, "noreply@strait.dev")
 	require.Error(t, err)
 }
 
-func TestEmailSender_MapsEventPayloadsToTemplates(t *testing.T) {
+func TestEmailSender_EVT156_MapsEventPayloadsToMessages(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name         string
-		eventType    string
-		payload      map[string]any
-		wantTemplate string
-		wantProps    map[string]any
+		name        string
+		eventType   string
+		payload     map[string]any
+		wantSubject string
+		wantText    []string
 	}{
-		{
-			name:      "spending_limit_warning",
-			eventType: domain.NotificationEventSpendingLimitWarning,
-			payload: map[string]any{
-				"org_id":             "org-1",
-				"overage_pct":        80.0,
-				"spending_limit_usd": 100.0,
-				"current_spend_usd":  80.0,
-			},
-			wantTemplate: "notification.spending_limit_warning",
-			wantProps: map[string]any{
-				"orgId":          "org-1",
-				"overagePercent": "80%",
-				"spendingLimit":  "$100.00",
-				"currentSpend":   "$80.00",
-			},
-		},
-		{
-			name:      "spending_limit_reached",
-			eventType: domain.NotificationEventSpendingLimitReached,
-			payload: map[string]any{
-				"org_id":             "org-1",
-				"spending_limit_usd": 100.0,
-				"current_spend_usd":  100.0,
-			},
-			wantTemplate: "notification.spending_limit_reached",
-			wantProps: map[string]any{
-				"orgId":         "org-1",
-				"spendingLimit": "$100.00",
-				"currentSpend":  "$100.00",
-			},
-		},
 		{
 			name:      "anomaly_spike",
 			eventType: domain.NotificationEventCostAnomaly,
@@ -149,32 +107,20 @@ func TestEmailSender_MapsEventPayloadsToTemplates(t *testing.T) {
 				"avg_7d_spend":    1000.0,
 				"top_contributor": "proj-main",
 			},
-			wantTemplate: "notification.cost_anomaly",
-			wantProps: map[string]any{
-				"orgId":           "org-1",
-				"spikeRatio":      "5.0x",
-				"severity":        "high",
-				"todaySpend":      "5000 micro-USD",
-				"sevenDayAverage": "1000 micro-USD",
-				"topContributor":  "proj-main",
-			},
+			wantSubject: "Cost anomaly detected (high)",
+			wantText:    []string{"5.0x", "5000 micro-USD", "1000 micro-USD", "proj-main", "org-1"},
 		},
 		{
-			name:      "usage forecast warning",
-			eventType: notificationEventUsageForecastWarning,
+			name:      "budget_threshold",
+			eventType: domain.NotificationEventBudgetThreshold,
 			payload: map[string]any{
-				"org_id":           "org-forecast",
-				"days_until_limit": 2.0,
-				"recommended_plan": "scale",
-				"projected_runs":   1200000.0,
+				"project_id":          "proj-1",
+				"threshold_pct":       90.0,
+				"daily_cost_microusd": 85000.0,
+				"limit_microusd":      100000.0,
 			},
-			wantTemplate: "notification.usage_forecast_warning",
-			wantProps: map[string]any{
-				"orgId":           "org-forecast",
-				"daysUntilLimit":  2,
-				"recommendedPlan": "scale",
-				"projectedRuns":   int64(1200000),
-			},
+			wantSubject: "Budget threshold reached (90%)",
+			wantText:    []string{"proj-1", "90%", "85000 micro-USD", "100000 micro-USD"},
 		},
 	}
 
@@ -195,25 +141,23 @@ func TestEmailSender_MapsEventPayloadsToTemplates(t *testing.T) {
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			err := sender.Send(ctx, channel, delivery)
-			require.NoError(t, err)
+			require.NoError(t, sender.Send(ctx, channel, delivery))
 			require.Len(t, mock.calls, 1)
 
-			req := mock.calls[0]
-			assert.Equal(t, tt.wantTemplate, string(req.Template))
-			props := transactionalPropsMap(t, req.Props)
-			for key, want := range tt.wantProps {
-				assert.EqualValues(t, want, props[key])
+			msg := mock.calls[0]
+			assert.Equal(t, tt.wantSubject, msg.Subject)
+			for _, want := range tt.wantText {
+				assert.Contains(t, msg.Text, want)
 			}
 		})
 	}
 }
 
-func TestEmailSender_UnknownEventFallsBackToGenericTemplate(t *testing.T) {
+func TestEmailSender_EVT156_UnknownEventFallsBackToGenericMessage(t *testing.T) {
 	t.Parallel()
 
 	mock := &mockNotificationEmailClient{}
-	sender := NewEmailSenderWithClient(mock, "")
+	sender := NewEmailSenderWithClient(mock, "noreply@example.com")
 
 	channel := &domain.NotificationChannel{Config: json.RawMessage(`{"to":"user@example.com"}`)}
 	delivery := &domain.NotificationDelivery{
@@ -226,16 +170,13 @@ func TestEmailSender_UnknownEventFallsBackToGenericTemplate(t *testing.T) {
 	defer cancel()
 	require.NoError(t, sender.Send(ctx, channel, delivery))
 	require.Len(t, mock.calls, 1)
-	assert.Equal(t, "noreply@strait.dev", mock.calls[0].From)
-	assert.Equal(t, "notification.generic", string(mock.calls[0].Template))
-	props := transactionalPropsMap(t, mock.calls[0].Props)
-	assert.Equal(t, "unknown.event", props["eventType"])
-	payload, ok := props["payload"].(string)
-	require.True(t, ok)
-	assert.JSONEq(t, `{"field":"value"}`, payload)
+	assert.Equal(t, "noreply@example.com", mock.calls[0].From)
+	assert.Equal(t, "Strait notification: unknown.event", mock.calls[0].Subject)
+	assert.Contains(t, mock.calls[0].Text, "unknown.event")
+	assert.Contains(t, mock.calls[0].Text, `{"field":"value"}`)
 }
 
-func TestEmailSender_EmptyRecipient_Fails(t *testing.T) {
+func TestEmailSender_EVT157_EmptyRecipient_Fails(t *testing.T) {
 	t.Parallel()
 
 	mock := &mockNotificationEmailClient{}
@@ -253,7 +194,7 @@ func TestEmailSender_EmptyRecipient_Fails(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestEmailSender_InvalidConfig_Fails(t *testing.T) {
+func TestEmailSender_EVT157_InvalidConfig_Fails(t *testing.T) {
 	t.Parallel()
 
 	mock := &mockNotificationEmailClient{}
@@ -269,4 +210,25 @@ func TestEmailSender_InvalidConfig_Fails(t *testing.T) {
 	defer cancel()
 	err := sender.Send(ctx, channel, delivery)
 	require.Error(t, err)
+}
+
+// There is no default sender: an empty from address fails the delivery with
+// the variable to set instead of sending as a domain the operator does not own.
+func TestEmailSender_EmptyFromAddress_FailsWithoutSending(t *testing.T) {
+	t.Parallel()
+
+	for _, from := range []string{"", "   "} {
+		mock := &mockNotificationEmailClient{}
+		sender := NewEmailSenderWithClient(mock, from)
+
+		channel := &domain.NotificationChannel{Config: json.RawMessage(`{"to":"user@example.com"}`)}
+		delivery := &domain.NotificationDelivery{
+			EventType: domain.NotificationEventBudgetThreshold,
+			Payload:   json.RawMessage(`{}`),
+		}
+
+		err := sender.Send(context.Background(), channel, delivery)
+		require.ErrorContains(t, err, "RESEND_FROM_EMAIL")
+		assert.Empty(t, mock.calls)
+	}
 }

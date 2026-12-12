@@ -8,10 +8,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 // Integration coverage for four store methods that had zero test
@@ -31,7 +32,7 @@ func TestGetEventSubscription_FoundAndNotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	src := &domain.EventSource{
-		ProjectID: "project-get-sub-" + newID(),
+		ProjectID: testutil.ID("project-get-sub-" + newID()),
 		Name:      "sub-source-" + newID(),
 		Enabled:   true,
 	}
@@ -48,7 +49,7 @@ func TestGetEventSubscription_FoundAndNotFound(t *testing.T) {
 	require.NoError(t, q.CreateEventSubscription(ctx, sub))
 
 	// Found path.
-	got, err := q.GetEventSubscription(ctx, sub.ID)
+	got, err := q.GetEventSubscription(ctx, scopedProject(src.ProjectID), sub.ID)
 	require.NoError(t, err)
 	require.Equal(t, sub.ID,
 
@@ -68,7 +69,7 @@ func TestGetEventSubscription_FoundAndNotFound(t *testing.T) {
 	require.True(t, got.Enabled)
 
 	// Not-found path.
-	if _, err := q.GetEventSubscription(ctx, "sub-does-not-exist-"+newID()); !errors.Is(err, store.ErrEventSubscriptionNotFound) {
+	if _, err := q.GetEventSubscription(ctx, scopedProject(src.ProjectID), testutil.ID("sub-does-not-exist-"+newID())); !errors.Is(err, store.ErrEventSubscriptionNotFound) {
 		require.Failf(t, "test failure",
 
 			"not-found err = %v, want ErrEventSubscriptionNotFound", err)
@@ -82,7 +83,7 @@ func TestGetJobDependency_FoundAndNotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-get-dep-" + newID()
+	projectID := testutil.ID("project-get-dep-" + newID())
 	job := mustCreateJob(t, ctx, q, projectID)
 	depJob := mustCreateJob(t, ctx, q, projectID)
 
@@ -94,7 +95,7 @@ func TestGetJobDependency_FoundAndNotFound(t *testing.T) {
 		dep))
 
 	// Found path.
-	got, err := q.GetJobDependency(ctx, dep.ID)
+	got, err := q.GetJobDependency(ctx, scopedProject(projectID), dep.ID)
 	require.NoError(t, err)
 	require.Equal(t, dep.ID,
 
@@ -108,7 +109,7 @@ func TestGetJobDependency_FoundAndNotFound(t *testing.T) {
 	)
 
 	// Not-found path.
-	if _, err := q.GetJobDependency(ctx, "dep-does-not-exist-"+newID()); !errors.Is(err, store.ErrJobDependencyNotFound) {
+	if _, err := q.GetJobDependency(ctx, scopedProject(projectID), testutil.ID("dep-does-not-exist-"+newID())); !errors.Is(err, store.ErrJobDependencyNotFound) {
 		require.Failf(t, "test failure",
 
 			"not-found err = %v, want ErrJobDependencyNotFound", err)
@@ -128,43 +129,42 @@ func TestCountEnvironmentsByOrg_CrossOrgAndSoftDelete(t *testing.T) {
 	// Two projects in org A with 2 environments each.
 	projectsA := make([]*domain.Project, 0, 2)
 	for range 2 {
-		p := &domain.Project{ID: "proj-a-" + newID(), Name: "A", OrgID: orgA}
+		p := &domain.Project{ID: testutil.ID("proj-a-" + newID()), Name: "A", OrgID: orgA}
 		require.NoError(t, q.CreateProject(ctx, p))
 
 		projectsA = append(projectsA, p)
 		for range 2 {
 			env := &domain.Environment{
-				ID:        "env-" + newID(),
+				ID:        testutil.ID("env-" + newID()),
 				ProjectID: p.ID,
 				Name:      "env-" + newID(),
 				Slug:      "env-" + newID(),
 			}
 			require.NoError(t, q.CreateEnvironment(ctx,
-				env))
-
+				scopedProject(env.ProjectID), env))
 		}
 	}
 
 	// One project in org B with 1 environment.
-	projB := &domain.Project{ID: "proj-b-" + newID(), Name: "B", OrgID: orgB}
+	projB := &domain.Project{ID: testutil.ID("proj-b-" + newID()), Name: "B", OrgID: orgB}
 	require.NoError(t, q.CreateProject(ctx, projB))
 
 	envB := &domain.Environment{
-		ID:        "env-" + newID(),
+		ID:        testutil.ID("env-" + newID()),
 		ProjectID: projB.ID,
 		Name:      "env-" + newID(),
 		Slug:      "env-" + newID(),
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		envB))
+		scopedProject(envB.ProjectID), envB))
 
 	countA, err := q.CountEnvironmentsByOrg(ctx, orgA)
 	require.NoError(t, err)
-	require.EqualValues(t, 4, countA)
+	require.Equal(t, 4, countA)
 
 	countB, err := q.CountEnvironmentsByOrg(ctx, orgB)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, countB)
+	require.Equal(t, 1, countB)
 
 	// Soft-delete one of org A's projects: its 2 environments must drop
 	// from the count because the subquery excludes deleted_at IS NOT NULL
@@ -179,13 +179,12 @@ func TestCountEnvironmentsByOrg_CrossOrgAndSoftDelete(t *testing.T) {
 
 	countA, err = q.CountEnvironmentsByOrg(ctx, orgA)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, countA)
+	require.Equal(t, 2, countA)
 
 	// Empty org returns zero.
 	countEmpty, err := q.CountEnvironmentsByOrg(ctx, "org-empty-"+newID())
 	require.NoError(t, err)
-	require.EqualValues(t, 0, countEmpty)
-
+	require.Equal(t, 0, countEmpty)
 }
 
 // CountWebhookSubscriptionsByOrg
@@ -198,10 +197,10 @@ func TestCountWebhookSubscriptionsByOrg_CrossOrgAndActiveFilter(t *testing.T) {
 	orgA := "org-ws-a-" + newID()
 	orgB := "org-ws-b-" + newID()
 
-	projA := &domain.Project{ID: "proj-a-" + newID(), Name: "A", OrgID: orgA}
+	projA := &domain.Project{ID: testutil.ID("proj-a-" + newID()), Name: "A", OrgID: orgA}
 	require.NoError(t, q.CreateProject(ctx, projA))
 
-	projB := &domain.Project{ID: "proj-b-" + newID(), Name: "B", OrgID: orgB}
+	projB := &domain.Project{ID: testutil.ID("proj-b-" + newID()), Name: "B", OrgID: orgB}
 	require.NoError(t, q.CreateProject(ctx, projB))
 
 	// Seed three subscriptions in project A: two active, one inactive.
@@ -245,11 +244,11 @@ func TestCountWebhookSubscriptionsByOrg_CrossOrgAndActiveFilter(t *testing.T) {
 
 	countA, err := q.CountWebhookSubscriptionsByOrg(ctx, orgA)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, countA)
+	require.Equal(t, 2, countA)
 
 	countB, err := q.CountWebhookSubscriptionsByOrg(ctx, orgB)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, countB)
+	require.Equal(t, 1, countB)
 
 	// Soft-delete project A to prove the subquery excludes its
 	// subscriptions from the org count.
@@ -263,6 +262,5 @@ func TestCountWebhookSubscriptionsByOrg_CrossOrgAndActiveFilter(t *testing.T) {
 
 	countA, err = q.CountWebhookSubscriptionsByOrg(ctx, orgA)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, countA)
-
+	require.Equal(t, 0, countA)
 }

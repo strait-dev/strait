@@ -10,7 +10,7 @@ The `strait api-keys` command group manages API keys for authenticating with the
 
 ```bash
 strait api-keys create \
-  --project proj_abc123 \
+  --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f \
   --name "ci-deploy-key" \
   --scopes "jobs:write,runs:read,workflows:trigger" \
   --expires-in-days 90
@@ -20,7 +20,7 @@ strait api-keys create \
 |------|----------|-------------|
 | `--project` | Yes | Project ID the key belongs to. |
 | `--name` | Yes | Human-readable label (max 255 characters). |
-| `--scopes` | No | Comma-separated list of scopes. Omit for full access. |
+| `--scopes` | Yes | Comma-separated list of scopes. A key with no scopes is refused. |
 | `--expires-in-days` | No | Key lifetime in days. If the project has a `max_key_lifetime_days` quota, the expiry is capped automatically. |
 | `--environment` | No | Bind the key to a specific environment ID. |
 | `--rotation-interval-days` | No | Set an automatic rotation reminder interval. |
@@ -38,7 +38,7 @@ POST /v1/api-keys
 
 ```json
 {
-  "project_id": "proj_abc123",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "name": "ci-deploy-key",
   "scopes": ["jobs:write", "runs:read", "workflows:trigger"],
   "expires_in_days": 90,
@@ -54,7 +54,7 @@ The response includes `id`, `key`, `key_prefix`, `scopes`, `expires_at`, and `cr
 ## List keys
 
 ```bash
-strait api-keys list --project proj_abc123
+strait api-keys list --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f
 ```
 
 | Flag | Required | Description |
@@ -80,7 +80,7 @@ Pass `org_id` as a query parameter to list across the organization.
 Find keys that will expire within a given window so you can rotate proactively.
 
 ```bash
-strait api-keys expiring --project proj_abc123 --within-days 14
+strait api-keys expiring --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f --within-days 14
 ```
 
 | Flag | Required | Description |
@@ -216,7 +216,7 @@ All `api-keys` subcommands accept `--output` (`-o`) to switch between formats:
 
 ```bash
 # Pipe key creation into jq to extract just the raw key
-strait api-keys create --project proj_abc123 --name "ephemeral" -o json | jq -r '.key'
+strait api-keys create --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f --name "ephemeral" -o json | jq -r '.key'
 ```
 
 ---
@@ -227,7 +227,7 @@ strait api-keys create --project proj_abc123 --name "ephemeral" -o json | jq -r 
 
 ```bash
 strait api-keys create \
-  --project proj_abc123 \
+  --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f \
   --name "github-actions-$(date +%Y%m%d)" \
   --scopes "jobs:trigger,runs:read" \
   --expires-in-days 7
@@ -236,7 +236,7 @@ strait api-keys create \
 ### Audit expiring keys weekly
 
 ```bash
-strait api-keys expiring --project proj_abc123 --within-days 7 -o json \
+strait api-keys expiring --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f --within-days 7 -o json \
   | jq '.[] | select(.days_left != null and .days_left <= 3)'
 ```
 
@@ -250,7 +250,7 @@ vault kv put secret/strait-key value="$NEW_KEY"
 ### Revoke all keys matching a prefix
 
 ```bash
-strait api-keys list --project proj_abc123 -o json \
+strait api-keys list --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f -o json \
   | jq -r '.[] | select(.name | startswith("temp-")) | .id' \
   | xargs -I{} strait api-keys revoke {}
 ```

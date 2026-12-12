@@ -2,17 +2,20 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 type mockActorSyncer struct {
@@ -33,7 +36,7 @@ func (m *mockActorSyncer) UpsertKnownActor(_ context.Context, id, email, name st
 	return nil
 }
 
-func newTestServerWithActorSyncer(t *testing.T, s APIStore, q *mockQueue, pub *mockPublisher, syncer ActorSyncer) *Server {
+func newTestServerWithActorSyncer(t *testing.T, s APIStore, q *mockQueue, _ *mockPublisher, syncer ActorSyncer) *Server {
 	t.Helper()
 	cfg := &config.Config{
 		InternalSecret:      "test-secret-value",
@@ -46,11 +49,11 @@ func newTestServerWithActorSyncer(t *testing.T, s APIStore, q *mockQueue, pub *m
 		Queue:       q,
 		ActorSyncer: syncer,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 	return srv
 }
 
-func TestActorFromContext_WithUserHeader(t *testing.T) {
+func TestActorFromContext_WithUserHeader_ACC129(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.WithValue(context.Background(), ctxActorIDKey, "user_abc123")
@@ -95,7 +98,7 @@ func TestKnownActor_Roundtrip(t *testing.T) {
 	)
 }
 
-func TestActorSyncer_CalledOnSync(t *testing.T) {
+func TestActorSyncer_CalledOnSync_ACC131(t *testing.T) {
 	t.Parallel()
 
 	syncer := &mockActorSyncer{}
@@ -119,7 +122,7 @@ func TestNewServerWithActorSyncer(t *testing.T) {
 	require.NotNil(t, srv.actorSyncer)
 }
 
-func TestInternalSecretAuth_SetsActorFromHeaders(t *testing.T) {
+func TestInternalSecretAuth_SetsActorFromHeaders_ACC094(t *testing.T) {
 	t.Parallel()
 
 	var capturedActor string
@@ -140,8 +143,8 @@ func TestInternalSecretAuth_SetsActorFromHeaders(t *testing.T) {
 	syncer := &mockActorSyncer{}
 	srv := newTestServerWithActorSyncer(t, ms, nil, nil, syncer)
 
-	// Use internal secret with actor headers — should set user context.
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	// Use internal secret with actor headers, should set user context.
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("X-Actor-Id", "user_leo")
 	r.Header.Set("X-Actor-Email", "leo@example.com")
@@ -186,7 +189,7 @@ func TestInternalSecretAuth_SetsActorFromHeaders(t *testing.T) {
 	)
 }
 
-func TestAPIKeyAuth_IgnoresActorHeaders(t *testing.T) {
+func TestAPIKeyAuth_IgnoresActorHeaders_ACC130(t *testing.T) {
 	t.Parallel()
 
 	var capturedActor string
@@ -211,7 +214,7 @@ func TestAPIKeyAuth_IgnoresActorHeaders(t *testing.T) {
 
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer strait_testkey123")
 	// These headers should be IGNORED for API key auth.
 	r.Header.Set("X-Actor-Id", "user_attacker")
@@ -230,7 +233,7 @@ func TestAPIKeyAuth_IgnoresActorHeaders(t *testing.T) {
 	// Verify actor is the API key, NOT the attacker headers.
 }
 
-func TestInternalSecretAuth_NoActorHeaders(t *testing.T) {
+func TestInternalSecretAuth_NoActorHeaders_ACC096(t *testing.T) {
 	t.Parallel()
 
 	var capturedActor string
@@ -242,7 +245,7 @@ func TestInternalSecretAuth_NoActorHeaders(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	// No X-Actor-Id header.
 
@@ -267,7 +270,7 @@ func TestInternalSecretAuth_EmptyActorID(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("X-Actor-Id", "") // Empty string.
 
@@ -286,7 +289,7 @@ func TestAPIKeyAuth_MissingAuthHeader(t *testing.T) {
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	// No Authorization header, no X-Internal-Secret.
 
 	w := httptest.NewRecorder()
@@ -296,12 +299,12 @@ func TestAPIKeyAuth_MissingAuthHeader(t *testing.T) {
 	)
 }
 
-func TestAPIKeyAuth_InvalidBearerPrefix(t *testing.T) {
+func TestAPIKeyAuth_InvalidBearerPrefix_ACC004(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("Authorization", "Bearer invalid_not_strait_prefix")
 
 	w := httptest.NewRecorder()
@@ -321,7 +324,7 @@ func TestActorSyncer_NilSyncer(t *testing.T) {
 	// Create server without ActorSyncer (nil).
 	srv := newTestServer(t, ms, nil, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	r.Header.Set("X-Internal-Secret", "test-secret-value")
 	r.Header.Set("X-Actor-Id", "user_leo")
 
@@ -331,4 +334,61 @@ func TestActorSyncer_NilSyncer(t *testing.T) {
 		w.Code)
 
 	// Should not panic even though syncer is nil.
+}
+
+func TestREST383_AKnownActorIsWrittenOnceAMinuteUnlessItChanges(t *testing.T) {
+	t.Parallel()
+
+	syncer := &mockActorSyncer{}
+	srv := newTestServerWithActorSyncer(t, &APIStoreMock{
+		QueueStatsFunc: func(context.Context) (*store.QueueStats, error) { return &store.QueueStats{}, nil },
+	}, nil, nil, syncer)
+	request := func(email string) {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", http.NoBody)
+		r.Header.Set("X-Internal-Secret", "test-secret-value")
+		r.Header.Set("X-Project-Id", "proj-1")
+		r.Header.Set("X-Actor-Id", "user_leo")
+		r.Header.Set("X-Actor-Email", email)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	}
+	emails := func() []string {
+		syncer.mu.Lock()
+		defer syncer.mu.Unlock()
+		got := make([]string, 0, len(syncer.calls))
+		for _, call := range syncer.calls {
+			got = append(got, call.Email)
+		}
+		return got
+	}
+
+	for range 5 {
+		request("old@example.com")
+	}
+	request("new@example.com")
+
+	require.Eventually(t, func() bool { return len(emails()) >= 2 }, 2*time.Second, 10*time.Millisecond)
+	srv.bgPool.StopAndWait()
+	assert.ElementsMatch(t, []string{"old@example.com", "new@example.com"}, emails())
+}
+
+func TestREST384_AFailedActorWriteIsTriedAgain(t *testing.T) {
+	t.Parallel()
+
+	var attempts atomic.Int32
+	srv := newTestServerWithActorSyncer(t, &APIStoreMock{}, nil, nil, failingActorSyncer{attempts: &attempts})
+
+	srv.syncKnownActor(context.Background(), "user_1", "a@b.com", "Alice")
+	require.Eventually(t, func() bool {
+		srv.syncKnownActor(context.Background(), "user_1", "a@b.com", "Alice")
+		return attempts.Load() >= 2
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+type failingActorSyncer struct{ attempts *atomic.Int32 }
+
+func (f failingActorSyncer) UpsertKnownActor(context.Context, string, string, string) error {
+	f.attempts.Add(1)
+	return errors.New("database is down")
 }

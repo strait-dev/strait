@@ -1,6 +1,7 @@
 package debug
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +18,7 @@ func TestMountDebugRoutes_StatsvizIndexReturnsHTML(t *testing.T) {
 	r := chi.NewRouter()
 	MountDebugRoutes(r)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/debug/statsviz/", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -36,7 +37,7 @@ func TestMountDebugRoutes_StatsvizWsRouteExists(t *testing.T) {
 	r := chi.NewRouter()
 	MountDebugRoutes(r)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/ws", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/debug/statsviz/ws", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -51,7 +52,7 @@ func TestMountDebugRoutes_NonDebugRouteReturns404(t *testing.T) {
 	r := chi.NewRouter()
 	MountDebugRoutes(r)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/jobs", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -64,7 +65,7 @@ func TestMountDebugRoutes_PostMethodNotAllowed(t *testing.T) {
 	r := chi.NewRouter()
 	MountDebugRoutes(r)
 
-	req := httptest.NewRequest(http.MethodPost, "/debug/statsviz/", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/debug/statsviz/", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -83,7 +84,7 @@ func TestMountDebugRoutes_DoesNotAffectExistingRoutes(t *testing.T) {
 	MountDebugRoutes(r)
 
 	// Verify existing route still works.
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -91,7 +92,7 @@ func TestMountDebugRoutes_DoesNotAffectExistingRoutes(t *testing.T) {
 	assert.Equal(t, "ok", w.Body.String())
 
 	// Verify debug route also works.
-	req = httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
+	req = httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/debug/statsviz/", http.NoBody)
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -106,7 +107,7 @@ func TestMountDebugRoutes_MultipleMounts(t *testing.T) {
 	MountDebugRoutes(r)
 	MountDebugRoutes(r)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/debug/statsviz/", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -119,7 +120,7 @@ func TestMountDebugRoutes_StatsvizIndexBodyContainsStatsviz(t *testing.T) {
 	r := chi.NewRouter()
 	MountDebugRoutes(r)
 
-	req := httptest.NewRequest(http.MethodGet, "/debug/statsviz/", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/debug/statsviz/", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -136,7 +137,7 @@ func TestMountDebugRoutes_HeadRequest(t *testing.T) {
 	r := chi.NewRouter()
 	MountDebugRoutes(r)
 
-	req := httptest.NewRequest(http.MethodHead, "/debug/statsviz/", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodHead, "/debug/statsviz/", http.NoBody)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 

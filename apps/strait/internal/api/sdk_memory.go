@@ -6,10 +6,10 @@ import (
 	"errors"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/danielgtaylor/huma/v2"
 )
 
 type SDKSetMemoryRequest struct {
@@ -23,28 +23,50 @@ type SDKSetMemoryInput struct {
 }
 type SDKSetMemoryOutput struct{ Body *domain.JobMemory }
 
+const maxMemoryKeyLength = 256
+
+const (
+	defaultMemoryPerKeyBytes = 1 << 20
+	defaultMemoryPerJobBytes = 10 << 20
+)
+
 func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInput) (*SDKSetMemoryOutput, error) {
 	key := input.Key
-	if len(key) > 256 {
+	if len(key) > maxMemoryKeyLength {
 		return nil, huma.Error400BadRequest("memory key must be 256 characters or fewer")
 	}
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-	run, err := s.store.GetRun(ctx, input.RunID)
+	run, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
-	quota, err := s.quotaCache.Get(ctx, run.ProjectID)
+	maxPerKey, maxPerJob, err := s.jobMemoryLimits(ctx, run.ProjectID)
 	if err != nil {
-		return nil, huma.Error500InternalServerError("failed to get project quota")
+		return nil, err
 	}
-	maxPerKey := 1048576
-	maxPerJob := 10485760
+	var ttlExpiresAt *time.Time
+	if req.TTLSecs != nil && *req.TTLSecs > 0 {
+		t := time.Now().Add(time.Duration(*req.TTLSecs) * time.Second)
+		ttlExpiresAt = &t
+	}
+	mem := &domain.JobMemory{JobID: run.JobID, ProjectID: run.ProjectID, MemoryKey: key, Value: req.Value, SizeBytes: len(req.Value), TTLExpiresAt: ttlExpiresAt}
+	err = s.sdkStore().UpsertJobMemoryWithQuotaForActiveRun(ctx, runTokenScope(ctx), input.RunID, mem, maxPerKey, maxPerJob, runTokenAttemptFromContext(ctx))
+	if err != nil {
+		return nil, s.memoryWriteError(ctx, err)
+	}
+	return &SDKSetMemoryOutput{Body: mem}, nil
+}
+
+// jobMemoryLimits are the project's memory limits, or the defaults.
+func (s *Server) jobMemoryLimits(ctx context.Context, projectID string) (maxPerKey, maxPerJob int, err error) {
+	quota, err := s.quotaCache.Get(ctx, projectID)
+	if err != nil {
+		return 0, 0, internalError("failed to get project quota", err)
+	}
+	maxPerKey, maxPerJob = defaultMemoryPerKeyBytes, defaultMemoryPerJobBytes
 	if quota != nil {
 		if quota.MaxMemoryPerKeyBytes > 0 {
 			maxPerKey = quota.MaxMemoryPerKeyBytes
@@ -53,33 +75,23 @@ func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInpu
 			maxPerJob = quota.MaxMemoryPerJobBytes
 		}
 	}
-	var ttlExpiresAt *time.Time
-	if req.TTLSecs != nil && *req.TTLSecs > 0 {
-		t := time.Now().Add(time.Duration(*req.TTLSecs) * time.Second)
-		ttlExpiresAt = &t
-	}
-	mem := &domain.JobMemory{JobID: run.JobID, ProjectID: run.ProjectID, MemoryKey: key, Value: req.Value, SizeBytes: len(req.Value), TTLExpiresAt: ttlExpiresAt}
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		err = guardedStore.UpsertJobMemoryWithQuotaForActiveRun(ctx, input.RunID, mem, maxPerKey, maxPerJob, runTokenAttemptFromContext(ctx))
-	} else {
-		err = s.store.UpsertJobMemoryWithQuota(ctx, mem, maxPerKey, maxPerJob)
-	}
-	if err != nil {
-		switch {
-		case errors.Is(err, store.ErrRunConflict), errors.Is(err, store.ErrRunNotFound):
-			if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
-				return nil, sdkErr
-			}
-			return nil, huma.Error409Conflict("run is not active for this SDK token")
-		case errors.Is(err, store.ErrJobMemoryPerKeyLimitExceeded):
-			return nil, huma.Error400BadRequest("value exceeds per-key memory limit")
-		case errors.Is(err, store.ErrJobMemoryPerJobLimitExceeded):
-			return nil, huma.Error400BadRequest("value exceeds per-job memory limit")
-		default:
-			return nil, huma.Error500InternalServerError("failed to upsert job memory")
+	return maxPerKey, maxPerJob, nil
+}
+
+func (s *Server) memoryWriteError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, store.ErrRunConflict), errors.Is(err, store.ErrRunNotFound):
+		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
+			return sdkErr
 		}
+		return huma.Error409Conflict("run is not active for this SDK token")
+	case errors.Is(err, store.ErrJobMemoryPerKeyLimitExceeded):
+		return huma.Error400BadRequest("value exceeds per-key memory limit")
+	case errors.Is(err, store.ErrJobMemoryPerJobLimitExceeded):
+		return huma.Error400BadRequest("value exceeds per-job memory limit")
+	default:
+		return internalError("failed to upsert job memory", err)
 	}
-	return &SDKSetMemoryOutput{Body: mem}, nil
 }
 
 type SDKGetMemoryInput struct {
@@ -89,27 +101,22 @@ type SDKGetMemoryInput struct {
 type SDKGetMemoryOutput struct{ Body *domain.JobMemory }
 
 func (s *Server) handleSDKGetMemory(ctx context.Context, input *SDKGetMemoryInput) (*SDKGetMemoryOutput, error) {
-	run, err := s.store.GetRun(ctx, input.RunID)
+	run, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
 	if run == nil {
 		return nil, huma.Error404NotFound("run not found")
 	}
-	var mem *domain.JobMemory
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		mem, err = guardedStore.GetJobMemoryForActiveRun(ctx, input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
-	} else {
-		mem, err = s.store.GetJobMemory(ctx, run.JobID, input.Key)
-	}
+	mem, err := s.sdkStore().GetJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to get job memory")
+		return nil, internalError("failed to get job memory", err)
 	}
 	if mem == nil {
 		return nil, huma.Error404NotFound("memory key not found")
@@ -120,24 +127,19 @@ func (s *Server) handleSDKGetMemory(ctx context.Context, input *SDKGetMemoryInpu
 type SDKListMemoryOutput struct{ Body any }
 
 func (s *Server) handleSDKListMemory(ctx context.Context, input *SDKRunIDInput) (*SDKListMemoryOutput, error) {
-	run, err := s.store.GetRun(ctx, input.RunID)
+	run, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
-	var items []domain.JobMemory
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		items, err = guardedStore.ListJobMemoryForActiveRun(ctx, input.RunID, run.JobID, runTokenAttemptFromContext(ctx))
-	} else {
-		items, err = s.store.ListJobMemory(ctx, run.JobID)
-	}
+	items, err := s.sdkStore().ListJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to list job memory")
+		return nil, internalError("failed to list job memory", err)
 	}
 	return &SDKListMemoryOutput{Body: items}, nil
 }
@@ -148,24 +150,19 @@ type SDKDeleteMemoryInput struct {
 }
 
 func (s *Server) handleSDKDeleteMemory(ctx context.Context, input *SDKDeleteMemoryInput) (*struct{}, error) {
-	run, err := s.store.GetRun(ctx, input.RunID)
+	run, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
 			return nil, huma.Error404NotFound("run not found")
 		}
-		return nil, huma.Error500InternalServerError("failed to get run")
+		return nil, internalError("failed to get run", err)
 	}
-	var deleteErr error
-	if guardedStore, ok := s.store.(activeRunMutationStore); ok {
-		deleteErr = guardedStore.DeleteJobMemoryForActiveRun(ctx, input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
-	} else {
-		deleteErr = s.store.DeleteJobMemory(ctx, run.JobID, input.Key)
-	}
+	deleteErr := s.sdkStore().DeleteJobMemoryForActiveRun(ctx, runTokenScope(ctx), input.RunID, run.JobID, input.Key, runTokenAttemptFromContext(ctx))
 	if deleteErr != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, deleteErr); sdkErr != nil {
 			return nil, sdkErr
 		}
-		return nil, huma.Error500InternalServerError("failed to delete job memory")
+		return nil, internalError("failed to delete job memory", deleteErr)
 	}
-	return nil, nil
+	return noBody[struct{}]()
 }

@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
-func TestHandleCreateAPIKey_Success(t *testing.T) {
+func TestHandleCreateAPIKey_Success_ACC025(t *testing.T) {
 	t.Parallel()
 	var created atomic.Bool
 	var captured *domain.APIKey
@@ -32,10 +32,10 @@ func TestHandleCreateAPIKey_Success(t *testing.T) {
 			key.CreatedAt = time.Now().UTC()
 			return nil
 		},
-		CreateAuditEventFunc: func(_ context.Context, ev *domain.AuditEvent) error {
+		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
 			capturedAudit = ev
 			return nil
-		},
+		}),
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -169,7 +169,7 @@ func TestHandleCreateAPIKey_StoreError(t *testing.T) {
 func TestHandleListAPIKeys_Success(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListAPIKeysByProjectFunc: func(_ context.Context, projectID string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByProjectFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			require.Equal(t, "proj-1", projectID)
 
 			now := time.Now().UTC()
@@ -207,7 +207,7 @@ func TestHandleListAPIKeys_MissingProjectID(t *testing.T) {
 func TestHandleListAPIKeys_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		ListAPIKeysByProjectFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByProjectFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			return nil, errors.New("boom")
 		},
 	}
@@ -222,14 +222,14 @@ func TestHandleListAPIKeys_StoreError(t *testing.T) {
 	)
 }
 
-func TestHandleRevokeAPIKey_Success(t *testing.T) {
+func TestHandleRevokeAPIKey_Success_ACC058(t *testing.T) {
 	t.Parallel()
 	var revokedID string
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, id string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, id string) error {
 			revokedID = id
 			return nil
 		},
@@ -238,7 +238,7 @@ func TestHandleRevokeAPIKey_Success(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.Equal(t, "key-123", revokedID)
@@ -254,10 +254,10 @@ func TestHandleRevokeAPIKey_GRPCEnabledRequiresPubSubBeforeRevoking(t *testing.T
 	t.Parallel()
 	revoked := false
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			revoked = true
 			return nil
 		},
@@ -270,14 +270,13 @@ func TestHandleRevokeAPIKey_GRPCEnabledRequiresPubSubBeforeRevoking(t *testing.T
 			JWTSigningKey:       testJWTSigningKey,
 			GRPCEnabled:         true,
 		},
-		Store:   ms,
-		Queue:   &mockQueue{},
-		Edition: domain.EditionCloud,
+		Store: ms,
+		Queue: &mockQueue{},
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
 	require.Equal(t, http.StatusServiceUnavailable,
 
 		w.Code,
@@ -289,10 +288,10 @@ func TestHandleRevokeAPIKey_GRPCEnabledPublishFailureReturnsUnavailable(t *testi
 	t.Parallel()
 	revoked := false
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			revoked = true
 			return nil
 		},
@@ -310,12 +309,11 @@ func TestHandleRevokeAPIKey_GRPCEnabledPublishFailureReturnsUnavailable(t *testi
 		PubSub: &mockPublisher{publishFn: func(context.Context, string, []byte) error {
 			return errors.New("redis down")
 		}},
-		Edition: domain.EditionCloud,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
 	require.Equal(t, http.StatusServiceUnavailable,
 
 		w.Code,
@@ -331,10 +329,10 @@ func TestHandleRevokeAPIKey_AlreadyRevokedRetriesBroadcast(t *testing.T) {
 	revokeCalled := false
 	published := false
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test", RevokedAt: &revokedAt}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			revokeCalled = true
 			return nil
 		},
@@ -358,12 +356,11 @@ func TestHandleRevokeAPIKey_AlreadyRevokedRetriesBroadcast(t *testing.T) {
 
 			return nil
 		}},
-		Edition: domain.EditionCloud,
 	})
-	t.Cleanup(srv.Close)
+	closeOnCleanup(t, srv)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.False(t, revokeCalled)
@@ -374,7 +371,7 @@ func TestHandleRevokeAPIKey_AlreadyRevokedRetriesBroadcast(t *testing.T) {
 func TestHandleRevokeAPIKey_NotFound(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		RevokeAPIKeyFunc: func(_ context.Context, _ string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
 			return errors.New("not found")
 		},
 	}
@@ -382,7 +379,7 @@ func TestHandleRevokeAPIKey_NotFound(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-123", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
 	require.Equal(t, http.StatusNotFound,
 		w.
 			Code)
@@ -483,7 +480,7 @@ func BenchmarkHashAPIKey(b *testing.B) {
 	}
 }
 
-func TestAPIKeyAuth_ValidKey(t *testing.T) {
+func TestAPIKeyAuth_ValidKey_ACC001(t *testing.T) {
 	t.Parallel()
 	rawKey := "strait_" + strings.Repeat("ab", 32)
 	wantHash := hashAPIKey(rawKey)
@@ -493,19 +490,19 @@ func TestAPIKeyAuth_ValidKey(t *testing.T) {
 		GetAPIKeyByHashFunc: func(_ context.Context, keyHash string) (*domain.APIKey, error) {
 			require.Equal(t, wantHash, keyHash)
 
-			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, id string) error {
 			touched <- id
 			return nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 1, Executing: 2, Delayed: 3}, nil
+			return &store.QueueStats{Queued: 1, Running: 2, Scheduled: 3}, nil
 		},
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -542,7 +539,7 @@ func TestAPIKeyAuth_TouchUsesBoundedDetachedContext(t *testing.T) {
 		GetAPIKeyByHashFunc: func(_ context.Context, keyHash string) (*domain.APIKey, error) {
 			require.Equal(t, wantHash, keyHash)
 
-			return &domain.APIKey{ID: "key-touch", ProjectID: "proj-ctx"}, nil
+			return &domain.APIKey{ID: "key-touch", ProjectID: "proj-ctx", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(ctx context.Context, id string) error {
 			require.Equal(t, "key-touch",
@@ -553,12 +550,12 @@ func TestAPIKeyAuth_TouchUsesBoundedDetachedContext(t *testing.T) {
 			return nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 1, Executing: 0, Delayed: 0}, nil
+			return &store.QueueStats{Queued: 1, Running: 0, Scheduled: 0}, nil
 		},
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -596,12 +593,12 @@ func TestAPIKeyAuth_ExpiredKey(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", ExpiresAt: &expired}, nil
+			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", ExpiresAt: &expired, Scopes: []string{domain.ScopeAll}}, nil
 		},
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -625,12 +622,12 @@ func TestAPIKeyAuth_RevokedKey(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", RevokedAt: &revoked}, nil
+			return &domain.APIKey{ID: "key-123", ProjectID: "proj-1", RevokedAt: &revoked, Scopes: []string{domain.ScopeAll}}, nil
 		},
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -647,16 +644,16 @@ func TestAPIKeyAuth_RevokedKey(t *testing.T) {
 	require.Equal(t, "api key has been revoked", resp.Error.Message)
 }
 
-func TestAPIKeyAuth_InvalidKey(t *testing.T) {
+func TestAPIKeyAuth_InvalidKey_ACC007(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return nil, errors.New("missing")
+			return nil, store.ErrAPIKeyNotFound
 		},
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 	req.Header.Set("Authorization", "Bearer strait_badkey")
 	w := httptest.NewRecorder()
 
@@ -666,11 +663,11 @@ func TestAPIKeyAuth_InvalidKey(t *testing.T) {
 		w.Code)
 }
 
-func TestAPIKeyAuth_MissingHeader(t *testing.T) {
+func TestAPIKeyAuth_MissingHeader_ACC003(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/stats", nil)
 
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusUnauthorized,
@@ -682,7 +679,7 @@ func TestDualAuth_FallbackToInternalSecret(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 7, Executing: 0, Delayed: 0}, nil
+			return &store.QueueStats{Queued: 7, Running: 0, Scheduled: 0}, nil
 		},
 	}
 
@@ -705,10 +702,10 @@ func TestDualAuth_APIKeyTakesPrecedence(t *testing.T) {
 			lookedUp.Store(true)
 			require.Equal(t, wantHash, keyHash)
 
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		QueueStatsFunc: func(_ context.Context) (*store.QueueStats, error) {
-			return &store.QueueStats{Queued: 1, Executing: 1, Delayed: 1}, nil
+			return &store.QueueStats{Queued: 1, Running: 1, Scheduled: 1}, nil
 		},
 	}
 
@@ -735,6 +732,7 @@ func TestCreateAPIKey_OrgScoped_Success(t *testing.T) {
 	t.Parallel()
 	var captured *domain.APIKey
 	ms := &APIStoreMock{
+		GetOrgMembershipFunc: orgOneMembershipStub,
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
 			captured = key
 			key.ID = "key-org-1"
@@ -765,7 +763,7 @@ func TestCreateAPIKey_OrgScoped_RequiresInternalSecret(t *testing.T) {
 	w := httptest.NewRecorder()
 
 	// Using a non-internal-secret auth (no X-Internal-Secret, no valid API key)
-	req := httptest.NewRequest(http.MethodPost, "/v1/api-keys/", strings.NewReader(`{"project_id":"proj-1","org_id":"org-1","name":"Org key"}`))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/api-keys/", strings.NewReader(`{"project_id":"proj-1","org_id":"org-1","name":"Org key"}`))
 	req.Header.Set("Content-Type", "application/json")
 
 	srv.ServeHTTP(w, req)
@@ -783,10 +781,12 @@ func TestOrgScopedKey_CanAccessAllProjectsInOrg(t *testing.T) {
 		GetAPIKeyByHashFunc: func(_ context.Context, keyHash string) (*domain.APIKey, error) {
 			require.Equal(t, wantHash, keyHash)
 
-			return &domain.APIKey{ID: "key-org-1", ProjectID: "proj-1", OrgID: "org-1"}, nil
+			return &domain.APIKey{ID: "key-org-1", ProjectID: "proj-1", OrgID: "org-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
-		ListRunsByOrgFunc: func(_ context.Context, orgID string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc:     orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
+			orgID := org.OrgID()
 			require.Equal(t, "org-1", orgID)
 
 			return []domain.JobRun{
@@ -797,7 +797,7 @@ func TestOrgScopedKey_CanAccessAllProjectsInOrg(t *testing.T) {
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/organizations/org-1/runs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/organizations/org-1/runs", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -817,13 +817,13 @@ func TestOrgScopedKey_CannotAccessOtherOrg(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-org-1", ProjectID: "proj-1", OrgID: "org-1"}, nil
+			return &domain.APIKey{ID: "key-org-1", ProjectID: "proj-1", OrgID: "org-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/organizations/org-other/runs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/organizations/org-other/runs", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -850,7 +850,7 @@ func TestOrgScopedKey_ListReturnsOrgKeys(t *testing.T) {
 			}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(context.Context, string) error { return nil },
-		ListAPIKeysByOrgFunc: func(_ context.Context, orgID string, _ int, _ *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByOrgFunc: func(_ context.Context, orgID string, _ int, _ *domain.PageCursor) ([]domain.APIKey, error) {
 			require.Equal(t, "org-1", orgID)
 
 			return []domain.APIKey{
@@ -862,7 +862,7 @@ func TestOrgScopedKey_ListReturnsOrgKeys(t *testing.T) {
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 
 	srv.ServeHTTP(w, req)
@@ -888,7 +888,7 @@ func TestOrgScopedKey_ListRejectsProjectScopedCaller(t *testing.T) {
 			}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(context.Context, string) error { return nil },
-		ListAPIKeysByOrgFunc: func(context.Context, string, int, *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByOrgFunc: func(context.Context, string, int, *domain.PageCursor) ([]domain.APIKey, error) {
 			require.Fail(t,
 
 				"project-scoped caller must not reach org-wide key list")
@@ -898,7 +898,7 @@ func TestOrgScopedKey_ListRejectsProjectScopedCaller(t *testing.T) {
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusForbidden,
@@ -908,6 +908,7 @@ func TestOrgScopedKey_ListRejectsProjectScopedCaller(t *testing.T) {
 
 type apiKeyListContextStore struct {
 	APIStore
+
 	setProjects []string
 	clearCalls  int
 }
@@ -917,12 +918,14 @@ func (s *apiKeyListContextStore) SetProjectContext(_ context.Context, projectID 
 	return nil
 }
 
-func (s *apiKeyListContextStore) ClearProjectContext(context.Context) error {
+func (s *apiKeyListContextStore) EnterPlatformScope(context.Context) error {
 	s.clearCalls++
 	return nil
 }
 
 func TestOrgScopedKey_ListClearsAndRestoresProjectRLSContext(t *testing.T) {
+	t.Parallel()
+
 	rawKey := "strait_" + strings.Repeat("ef", 32)
 	base := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(context.Context, string) (*domain.APIKey, error) {
@@ -934,40 +937,33 @@ func TestOrgScopedKey_ListClearsAndRestoresProjectRLSContext(t *testing.T) {
 			}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(context.Context, string) error { return nil },
-		ListAPIKeysByOrgFunc: func(context.Context, string, int, *time.Time) ([]domain.APIKey, error) {
+		ListAPIKeysByOrgFunc: func(context.Context, string, int, *domain.PageCursor) ([]domain.APIKey, error) {
 			return []domain.APIKey{{ID: "key-1", ProjectID: "proj-other", OrgID: "org-1", CreatedAt: time.Now().UTC()}}, nil
 		},
 	}
 	wrappedStore := &apiKeyListContextStore{APIStore: base}
 	srv := newTestServer(t, wrappedStore, &mockQueue{}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/api-keys/?org_id=org-1", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK,
 		w.Code)
-	require.Equal(t, 2, wrappedStore.
-		clearCalls,
-	)
-	require.False(t, len(wrappedStore.
-		setProjects,
-	) != 2 ||
-		wrappedStore.setProjects[0] !=
-			"proj-anchor" ||
-		wrappedStore.
-			setProjects[1] != "proj-anchor",
-	)
+	// The list widens the request transaction once, narrows it back, and the
+	// request ends by naming no project, never by widening.
+	require.Equal(t, 1, wrappedStore.clearCalls)
+	require.Equal(t, []string{"proj-anchor", "proj-anchor", ""}, wrappedStore.setProjects)
 }
 
 func TestOrgScopedKey_RevokeWorks(t *testing.T) {
 	t.Parallel()
 	var revokedID string
 	ms := &APIStoreMock{
-		GetAPIKeyByIDFunc: func(_ context.Context, id string) (*domain.APIKey, error) {
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
 			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test"}, nil
 		},
-		RevokeAPIKeyFunc: func(_ context.Context, id string) error {
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, id string) error {
 			revokedID = id
 			return nil
 		},
@@ -976,9 +972,48 @@ func TestOrgScopedKey_RevokeWorks(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/api-keys/key-org-1", ""))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-org-1", "", "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.Equal(t, "key-org-1",
 		revokedID)
+}
+
+// FAILOPEN-REVOKE-1: a revocation whose cache entry cannot be cleared must not
+// answer success, and a retry finishes the job.
+func TestHandleRevokeAPIKey_CacheNotClearedAnswersUnavailableUntilRetried(t *testing.T) {
+	t.Parallel()
+
+	client, proxy := faultyRedis(t)
+	var revokedAt *time.Time
+	revokeCalls := 0
+	ms := &APIStoreMock{
+		GetAPIKeyByIDFunc: func(_ context.Context, _ store.ProjectScope, id string) (*domain.APIKey, error) {
+			return &domain.APIKey{ID: id, ProjectID: "proj-1", Name: "test", KeyHash: "hash-1", CacheVersion: 4, RevokedAt: revokedAt}, nil
+		},
+		RevokeAPIKeyFunc: func(_ context.Context, _ store.ProjectScope, _ string) error {
+			revokeCalls++
+			now := time.Now()
+			revokedAt = &now
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	srv.apiKeyCache = newAPIKeyCache(time.Minute, apiCacheDeps{Redis: client})
+	t.Cleanup(srv.apiKeyCache.Stop)
+
+	revoke := func() int {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v1/api-keys/key-123", "", "proj-1"))
+		return w.Code
+	}
+
+	proxy.Refuse()
+	require.Equal(t, http.StatusServiceUnavailable, revoke(),
+		"the key is revoked in the database but its cache entry may still be served")
+	require.Equal(t, 1, revokeCalls)
+
+	proxy.Heal()
+	require.Equal(t, http.StatusOK, revoke(), "a retry clears the cache entry and succeeds")
+	require.Equal(t, 1, revokeCalls, "the retry does not revoke again")
 }

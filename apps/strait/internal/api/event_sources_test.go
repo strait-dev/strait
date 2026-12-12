@@ -5,16 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestEventSourceSignatureReplayKey(t *testing.T) {
@@ -97,7 +96,7 @@ func TestHandleCreateEventSource_MissingName(t *testing.T) {
 
 // handleListEventSources.
 
-func TestHandleListEventSources_Success(t *testing.T) {
+func TestHandleListEventSources_Success_TRIG055(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	ms := &APIStoreMock{
@@ -297,7 +296,7 @@ func TestHandleListEventSourceSubscriptions_Success(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{ID: "sub-1", SourceID: sourceID, TargetType: "job", TargetID: "job-1", Enabled: true},
 			}, nil
@@ -324,10 +323,10 @@ func TestHandleDeleteEventSubscription_Success(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, subID string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, subID string) (*domain.EventSubscription, error) {
 			return &domain.EventSubscription{ID: subID, SourceID: "src-1"}, nil
 		},
-		DeleteEventSubscriptionFunc: func(_ context.Context, _ string) error {
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
 			return nil
 		},
 	}
@@ -346,7 +345,7 @@ func TestHandleDeleteEventSubscription_NotFound(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
 		},
-		GetEventSubscriptionFunc: func(_ context.Context, _ string) (*domain.EventSubscription, error) {
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.EventSubscription, error) {
 			return nil, store.ErrEventSubscriptionNotFound
 		},
 	}
@@ -369,7 +368,7 @@ func TestHandleDispatchEvent_Success(t *testing.T) {
 				ID: "src-1", ProjectID: projectID, Name: name, Enabled: true,
 			}, nil
 		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 			return []domain.EventSubscription{
 				{
 					ID: "sub-1", SourceID: sourceID, TargetType: "job", TargetID: "job-1",
@@ -400,7 +399,7 @@ func TestHandleDispatchEvent_Success(t *testing.T) {
 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Equal(t, 1, int(resp["dispatched"].(float64)))
+	require.Equal(t, 1, int(mustBe[float64](t, resp["dispatched"])))
 }
 
 func TestHandleDispatchEvent_TargetJobUnavailableSkipsDispatch(t *testing.T) {
@@ -411,7 +410,7 @@ func TestHandleDispatchEvent_TargetJobUnavailableSkipsDispatch(t *testing.T) {
 		job    *domain.Job
 		jobErr error
 	}{
-		{name: "lookup error", jobErr: errors.New("lookup failed")},
+		{name: "job deleted", jobErr: store.ErrJobNotFound},
 		{name: "missing job"},
 		{name: "disabled job", job: &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: false}},
 	}
@@ -426,7 +425,7 @@ func TestHandleDispatchEvent_TargetJobUnavailableSkipsDispatch(t *testing.T) {
 						ID: "src-1", ProjectID: projectID, Name: name, Enabled: true,
 					}, nil
 				},
-				ListEventSubscriptionsBySourceFunc: func(_ context.Context, sourceID string) ([]domain.EventSubscription, error) {
+				ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 					return []domain.EventSubscription{
 						{
 							ID: "sub-1", SourceID: sourceID, TargetType: "job", TargetID: "job-1",
@@ -455,7 +454,7 @@ func TestHandleDispatchEvent_TargetJobUnavailableSkipsDispatch(t *testing.T) {
 
 			var resp map[string]any
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-			require.Equal(t, 0, int(resp["dispatched"].(float64)))
+			require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 		})
 	}
 }

@@ -2,15 +2,14 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"time"
 
+	"github.com/sourcegraph/conc"
+
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
-
-	"github.com/sourcegraph/conc"
 )
 
 // dispatchPrefetch groups the endpoint guards that must be evaluated after
@@ -22,7 +21,10 @@ type dispatchPrefetch struct {
 	healthScore    *domain.EndpointHealthScore
 	healthAllowed  bool
 	healthErr      error
-	adaptiveStats  *store.JobHealthStats
+	// healthProbe marks a call admitted to an unhealthy endpoint as its probe.
+	// A probe answer is never cached: the next call must ask again.
+	healthProbe   bool
+	adaptiveStats *store.JobHealthStats
 }
 
 func (e *Executor) prefetchDispatchGuards(
@@ -30,11 +32,17 @@ func (e *Executor) prefetchDispatchGuards(
 	job *domain.Job,
 	policy executionPolicy,
 ) dispatchPrefetch {
-	endpointKey := endpointStateKey(job.ProjectID, job.EndpointURL)
+	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
 	now := time.Now().UTC()
-	if cached, ok := e.endpointGuardCache.get(endpointKey, now); ok {
+	if state, ok := e.endpointGuardCache.Get(endpointKey, now); ok {
+		cached := dispatchPrefetch{
+			circuitAllowed: state.CircuitAllowed,
+			circuitRetryAt: state.CircuitRetryAt,
+			healthScore:    state.HealthScore,
+			healthAllowed:  state.HealthAllowed,
+		}
 		if e.shouldLoadAdaptiveTimeoutStats(policy) {
-			cached.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ID, now)
+			cached.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ProjectID, job.ID, now)
 		}
 		return cached
 	}
@@ -48,21 +56,43 @@ func (e *Executor) prefetchDispatchGuards(
 			now,
 		)
 	})
-	prefetchWG.Go(func() {
-		result.healthScore, result.healthAllowed, result.healthErr = e.healthScorer.CheckHealth(ctx, endpointKey)
-	})
+	prefetchWG.Go(func() { e.prefetchEndpointHealth(ctx, endpointKey, &result) })
 	if e.shouldLoadAdaptiveTimeoutStats(policy) {
 		prefetchWG.Go(func() {
-			result.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ID, now)
+			result.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ProjectID, job.ID, now)
 		})
 	}
 	prefetchWG.Wait()
-	e.endpointGuardCache.setAllowed(endpointKey, now, result)
+	if !result.healthProbe && result.circuitErr == nil && result.healthErr == nil {
+		e.endpointGuardCache.SetAllowed(endpointKey, now, dispatch.GuardState{
+			CircuitAllowed: result.circuitAllowed,
+			CircuitRetryAt: result.circuitRetryAt,
+			HealthScore:    result.healthScore,
+			HealthAllowed:  result.healthAllowed,
+		})
+	}
 	return result
 }
 
+// prefetchEndpointHealth fills in the endpoint's health. An unhealthy endpoint is allowed
+// one probe at a time.
+func (e *Executor) prefetchEndpointHealth(ctx context.Context, endpointKey string, result *dispatchPrefetch) {
+	result.healthScore, result.healthAllowed, result.healthErr = e.healthScorer.CheckHealth(ctx, endpointKey)
+	if result.healthErr != nil || result.healthAllowed {
+		return
+	}
+	claimed, claimErr := e.healthScorer.ClaimProbe(ctx, endpointKey)
+	switch {
+	case claimErr != nil:
+		result.healthErr = claimErr
+	case claimed:
+		result.healthAllowed = true
+		result.healthProbe = true
+	}
+}
+
 func (e *Executor) shouldLoadAdaptiveTimeoutStats(policy executionPolicy) bool {
-	return e != nil && e.adaptiveTimeoutEnabled && policy.timeoutSecs > 0
+	return e != nil && e.adaptiveTimeoutEnabled && policy.timeoutSecs > 0 && !policy.timeoutFromTrigger
 }
 
 func (e *Executor) checkEndpointGuards(
@@ -83,7 +113,8 @@ func (e *Executor) checkEndpointGuards(
 		return false
 	}
 	if !prefetch.circuitAllowed {
-		e.snoozeRun(ctx, run, "endpoint circuit breaker open", prefetch.circuitRetryAt)
+		gate := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+		e.holdAtGate(ctx, run, gate, "endpoint circuit breaker open", prefetch.circuitRetryAt)
 		return false
 	}
 	if prefetch.healthErr != nil {
@@ -98,28 +129,14 @@ func (e *Executor) checkEndpointGuards(
 	if prefetch.healthAllowed {
 		return true
 	}
-	healthRetryAt := NextRetryAt(run.Attempt)
 	e.logger.Info(
-		"endpoint unhealthy, snoozing run",
+		"endpoint unhealthy, holding run until its gate opens",
 		"run_id", run.ID,
 		"endpoint", httputil.RedactURLForLog(job.EndpointURL),
 		"health_score", prefetch.healthScore.HealthScore,
 	)
-	e.snoozeRun(ctx, run, "endpoint health score below threshold", &healthRetryAt)
+	probeAt := time.Now().Add(domain.EndpointProbeCooldown)
+	gate := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+	e.holdAtGate(ctx, run, gate, "endpoint health score below threshold", &probeAt)
 	return false
-}
-
-func endpointStateKey(projectID, endpointURL string) string {
-	if projectID == "" {
-		return endpointURL
-	}
-	sum := sha256.Sum256([]byte(endpointURL))
-	const prefix = "project:"
-	const separator = ":endpoint:"
-	out := make([]byte, len(prefix)+len(projectID)+len(separator)+sha256.Size*2)
-	n := copy(out, prefix)
-	n += copy(out[n:], projectID)
-	n += copy(out[n:], separator)
-	hex.Encode(out[n:], sum[:])
-	return string(out)
 }

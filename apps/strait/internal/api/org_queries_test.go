@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,20 +9,21 @@ import (
 	"testing"
 	"time"
 
-	"context"
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/store"
 )
 
-func TestListOrgRuns_ReturnsRunsFromAllProjects(t *testing.T) {
+func TestListOrgRuns_ReturnsRunsFromAllProjects_ACC123(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
 	const orgUUID = "00000000-0000-4000-8000-000000000001"
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, orgID string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
+			orgID := org.OrgID()
 			require.Equal(t, orgUUID,
 				orgID,
 			)
@@ -56,19 +58,19 @@ func TestListOrgRuns_ReturnsRunsFromAllProjects(t *testing.T) {
 		2)
 }
 
-func TestListOrgRuns_CrossOrg_Forbidden(t *testing.T) {
+func TestListOrgRuns_CrossOrg_Forbidden_ACC124(t *testing.T) {
 	t.Parallel()
 	rawKey := "strait_" + strings.Repeat("ee", 32)
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", OrgID: "org-1"}, nil
+			return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", OrgID: "org-1", Scopes: []string{domain.ScopeAll}}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	req := httptest.NewRequest(http.MethodGet, "/v1/organizations/org-different/runs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/organizations/org-different/runs", nil)
 	req.Header.Set("Authorization", "Bearer "+rawKey)
 	w := httptest.NewRecorder()
 
@@ -91,7 +93,7 @@ func TestListOrgRuns_RequiresAuth(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/organizations/org-1/runs", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/organizations/org-1/runs", nil)
 
 	srv.ServeHTTP(w, req)
 	require.Equal(t, http.
@@ -105,7 +107,9 @@ func TestListOrgJobs_ReturnsJobsFromAllProjects(t *testing.T) {
 	const orgUUID = "00000000-0000-4000-8000-000000000001"
 
 	ms := &APIStoreMock{
-		ListJobsByOrgFunc: func(_ context.Context, orgID string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListJobsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
+			orgID := org.OrgID()
 			require.Equal(t, orgUUID,
 				orgID,
 			)
@@ -142,7 +146,8 @@ func TestListOrgRuns_Pagination_Works(t *testing.T) {
 	const orgUUID = "00000000-0000-4000-8000-000000000001"
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, limit int, cursor *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			callCount++
 			// First call: return limit+1 items to indicate has_more.
 			if cursor == nil {
@@ -188,7 +193,8 @@ func TestListOrgRuns_EmptyOrg_ReturnsEmpty(t *testing.T) {
 	const orgUUID = "00000000-0000-4000-8000-0000000000ee"
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{}, nil
 		},
 	}
@@ -204,4 +210,15 @@ func TestListOrgRuns_EmptyOrg_ReturnsEmpty(t *testing.T) {
 	var runs []domain.JobRun
 	decodePaginatedList(t, w.Body.Bytes(), &runs)
 	require.Empty(t, runs)
+}
+
+// orgOneMembershipStub places every project in org-1, with no members.
+func orgOneMembershipStub(context.Context, store.ProjectScope, string) (domain.OrgMembership, error) {
+	return domain.OrgMembership{OrgID: "org-1"}, nil
+}
+
+// orgScopeStub resolves an organization to itself with no projects, for mocks
+// whose list function answers from the organization id alone.
+func orgScopeStub(_ context.Context, orgID string) (store.OrgScope, error) {
+	return store.NewOrgScope(orgID)
 }

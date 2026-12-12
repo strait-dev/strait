@@ -34,7 +34,7 @@ func TestAuditDMLGuardProbe_DegradedWhenUnrestricted(t *testing.T) {
 	probe := NewAuditDMLGuardProbe(checker)
 	err := probe.Check(context.Background())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "UPDATE/DELETE/TRUNCATE")
+	assert.Contains(t, err.Error(), "update, delete or truncate record_entries")
 }
 
 func TestAuditDMLGuardProbe_ErrorReturnsDegraded(t *testing.T) {

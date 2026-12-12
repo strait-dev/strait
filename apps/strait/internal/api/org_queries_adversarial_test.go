@@ -7,20 +7,22 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
-
-	"strait/internal/domain"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
 )
 
-// TestOrgQuery_EmptyOrgID verifies that an empty org ID in the URL path
+// TestOrgQuery_EmptyOrgID_ACC125 verifies that an empty org ID in the URL path
 // results in a 400 or 404 rather than leaking data.
-func TestOrgQuery_EmptyOrgID(t *testing.T) {
+func TestOrgQuery_EmptyOrgID_ACC125(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, orgID string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, org store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
+			orgID := org.OrgID()
 			require.NotEmpty(t, orgID)
 
 			return nil, nil
@@ -45,10 +47,11 @@ func TestOrgQuery_NullByteOrgID(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{}, nil
 		},
-		ListJobsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return []domain.Job{}, nil
 		},
 	}
@@ -82,7 +85,8 @@ func TestOrgQuery_PathTraversalOrgID(t *testing.T) {
 	}
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{}, nil
 		},
 	}
@@ -113,6 +117,7 @@ func TestOrgQuery_CrossOrgAccess(t *testing.T) {
 				ID:        "key-1",
 				ProjectID: "proj-1",
 				OrgID:     "org-attacker",
+				Scopes:    []string{domain.ScopeAll},
 			}, nil
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error { return nil },
@@ -124,7 +129,7 @@ func TestOrgQuery_CrossOrgAccess(t *testing.T) {
 		"/v1/organizations/org-victim/runs",
 		"/v1/organizations/org-victim/jobs",
 	} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+rawKey)
 		w := httptest.NewRecorder()
 
@@ -159,7 +164,7 @@ func TestOrgQuery_ProjectScopedKeyRejectsOrg(t *testing.T) {
 		"/v1/organizations/org-1/runs",
 		"/v1/organizations/org-1/jobs",
 	} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+rawKey)
 		w := httptest.NewRecorder()
 
@@ -176,7 +181,8 @@ func TestOrgQuery_PaginationOverflow(t *testing.T) {
 
 	var capturedLimit int
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, limit int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, limit int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			capturedLimit = limit
 			return []domain.JobRun{}, nil
 		},
@@ -210,7 +216,8 @@ func FuzzOrgQueryIDs(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, orgID string) {
 		ms := &APIStoreMock{
-			ListRunsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+			ResolveOrgScopeFunc: orgScopeStub,
+			ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 				return []domain.JobRun{}, nil
 			},
 		}
@@ -234,10 +241,11 @@ func TestOrgQuery_LongOrgID(t *testing.T) {
 	longOrgID := strings.Repeat("a", 10*1024)
 
 	ms := &APIStoreMock{
-		ListRunsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.JobRun, error) {
+		ResolveOrgScopeFunc: orgScopeStub,
+		ListRunsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return []domain.JobRun{}, nil
 		},
-		ListJobsByOrgFunc: func(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.Job, error) {
+		ListJobsByOrgFunc: func(_ context.Context, _ store.OrgScope, _ int, _ *domain.PageCursor) ([]domain.Job, error) {
 			return []domain.Job{}, nil
 		},
 	}

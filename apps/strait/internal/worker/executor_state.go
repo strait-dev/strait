@@ -7,28 +7,37 @@ import (
 	"sync/atomic"
 	"time"
 
-	"strait/internal/billing"
-	"strait/internal/domain"
-	"strait/internal/pubsub"
-	"strait/internal/queue"
-	"strait/internal/store"
-	"strait/internal/telemetry"
-
 	"github.com/sourcegraph/conc"
+
+	"strait/internal/deadletter"
+	"strait/internal/dispatch"
+	"strait/internal/domain"
+	"strait/internal/httputil"
+	"strait/internal/queue"
+	"strait/internal/telemetry"
 )
 
 // Executor polls the queue and executes job runs via HTTP dispatch.
 type Executor struct {
-	pool                         *Pool
-	concurrencyLimit             ConcurrencyLimitProvider
-	queue                        queue.Queue
-	wake                         <-chan struct{}
-	store                        ExecutorStore
-	txPool                       store.TxBeginner
-	httpClient                   *http.Client
-	pollInterval                 time.Duration
+	pool             *Pool
+	concurrencyLimit ConcurrencyLimitProvider
+	queue            queue.Queue
+	// gates is queue when it can hold runs behind an endpoint gate, else nil.
+	gates       GateParker
+	wake        <-chan struct{}
+	store       ExecutorStore
+	calls       callRecorder
+	completions *completionCoalescer // nil without a database pool
+	httpClient  *http.Client
+	// endpointGuard is the deployment's outbound guard, for the URLs the executor
+	// chooses itself.
+	endpointGuard  httputil.Guard
+	pollInterval   time.Duration
+	wakePollGap    time.Duration
+	wakePollGapMax time.Duration
+	// lastClaimed is how many runs the last poll claimed.
+	lastClaimed                  atomic.Int64
 	heartbeat                    *HeartbeatSender
-	publisher                    pubsub.Publisher
 	metrics                      *telemetry.Metrics
 	workflowCallback             WorkflowCallback
 	workerDispatcher             WorkerRunDispatcher
@@ -59,9 +68,8 @@ type Executor struct {
 	runVersionCache              *tierWorkflowRunVersionCache
 	stepsVersionCache            *tierWorkflowStepsVersionCache
 	jobHealthCache               *tierJobHealthCache
-	endpointGuardCache           *endpointGuardCache
+	endpointGuardCache           *dispatch.GuardCache
 	dispatchSecretsCache         *executorMetadataCache[[]domain.JobSecret]
-	webhookSubscriptionsCache    *executorMetadataCache[[]domain.WebhookSubscription]
 	memoryPressureThreshold      float64
 	maxSnoozeCount               int
 	jwtSigningKey                string
@@ -69,22 +77,18 @@ type Executor struct {
 	defaultRegion                string
 	mode                         string
 	version                      string
-	edition                      domain.Edition
-	sentryEnvironment            string
-	billingEnforcement           bool
-	stripeWebhookSecret          string
-	billingEnforcer              *billing.Enforcer
-	stripeUsageReporter          *billing.StripeUsageReporter
-	stripeUsageWG                conc.WaitGroup // tracks in-flight Stripe usage event goroutines
-	runCostRecorder              *billing.RunCostRecorder
-	dlqCapEnforcer               *DLQCapEnforcer
+	runAdmission                 RunAdmission
+	runCostRecorder              RunCostRecorder
+	costRecordWG                 afterRunWork // the run cost records queued and in flight
+	costSettled                  sync.Map     // run id to struct{}: the move that finished the run wrote its cost
+	deadLetterCap                *deadletter.Cap
 	secretDecryptor              SecretDecryptor
 	stop                         chan struct{}
 	done                         chan struct{}
 	stopOnce                     sync.Once
 	pollWG                       sync.WaitGroup
 	bgWG                         conc.WaitGroup
-	callbackWG                   conc.WaitGroup
+	callbackWG                   afterRunWork // the workflow callbacks queued and in flight
 	pollInFlight                 atomic.Int64
 	runStarted                   atomic.Bool
 	drain                        *drainController
@@ -99,6 +103,8 @@ type Executor struct {
 	// worker-mode runs filtered to those queues. Injected from the gRPC
 	// ConnectionRegistry via QueueSnapshotter interface (no circular import).
 	queueSnapshotter QueueSnapshotter
+	// workerQueuesOnly drops the HTTP and partition passes of a claim.
+	workerQueuesOnly bool
 	// queueMetrics caches the process-wide queue metrics handle so the
 	// hot-path lifecycle emit/drop paths avoid a sync.Once + error-check
 	// lookup per event. Resolved once in NewExecutor; may be nil if the

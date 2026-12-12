@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package api
 
 import (
@@ -7,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestAdminEndpointsReachability guards against the failure mode where an
@@ -17,14 +18,14 @@ import (
 // mounted on the chi router that actually serves requests. Every admin
 // path below is hit with an authenticated request; the test only requires
 // that the response is NOT a "route not found" 404, proving the endpoint
-// exists. 401/403/400/500 are all acceptable — they prove the handler
+// exists. 401/403/400/500 are all acceptable: they prove the handler
 // ran.
 func TestAdminEndpointsReachability(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
 		// Stub enough of the store surface that handlers can run without
-		// panicking. Return values do not matter — the test only asserts
+		// panicking. Return values do not matter; the test only asserts
 		// reachability, not behavior.
 		ListAuditEventsDeadletterByProjectFunc: func(_ context.Context, _ string, _ int, _ string) ([]domain.AuditEvent, []string, []string, error) {
 			return nil, nil, nil, nil
@@ -32,10 +33,6 @@ func TestAdminEndpointsReachability(t *testing.T) {
 		GetAuditEventDeadletterFunc: func(_ context.Context, _, _ string) (*domain.AuditEvent, error) {
 			return nil, nil
 		},
-		GetAuditRetentionDaysFunc: func(_ context.Context, _ string) (int, bool, error) {
-			return 0, false, nil
-		},
-		SetAuditRetentionDaysFunc: func(_ context.Context, _ string, _ int) error { return nil },
 		GetAuditExportRowCapFunc:  func(_ context.Context, _ string) (int64, error) { return 0, nil },
 		SetAuditExportRowCapFunc:  func(_ context.Context, _ string, _ int64) error { return nil },
 		RotateAuditSigningKeyFunc: func(_ context.Context, _, _ string) (int, error) { return 1, nil },
@@ -63,6 +60,8 @@ func TestAdminEndpointsReachability(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			r := authedProjectRequest(tc.method, tc.path, tc.body, "proj-a")
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, r)
