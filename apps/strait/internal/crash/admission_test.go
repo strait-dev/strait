@@ -164,9 +164,16 @@ func TestUsageLeaseKilledBetweenCountAndFlush(t *testing.T) {
 	trigger := func(t *testing.T) TriggerResult {
 		t.Helper()
 		sent++
-		result, err := s.TriggerOnce(ctx, jobID, "metered-"+strconv.Itoa(sent))
-		require.NoError(t, err)
-		return result
+		for {
+			result, err := s.TriggerOnce(ctx, jobID, "metered-"+strconv.Itoa(sent))
+			require.NoError(t, err)
+			// A busy connection pool also answers 429. That says nothing of the limit, and
+			// the same key is sent again as a client does.
+			if !strings.Contains(result.Refusal, "database admission control throttled") {
+				return result
+			}
+			require.NoError(t, sleepCtx(ctx, 100*time.Millisecond))
+		}
 	}
 	// killHoldingLease triggers until the API can be killed while it holds room it
 	// has not used and counts it has not flushed.
