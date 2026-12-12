@@ -12,6 +12,10 @@ Migrations run automatically when the stack starts. Always take a database backu
 A database created by Strait `0.1.x` cannot be upgraded in place: the server refuses it. Back it up, run `make selfhost-reset`, which deletes the data and the secrets, and start the new version on an empty database.
 </Warning>
 
+<Warning>
+The stack moved from the Alpine to the Debian image of PostgreSQL 19. The two images sort text differently, so a data folder made by the Alpine image needs a dump and restore. PostgreSQL starts on such a folder without a warning, and its text indexes are then wrong: lookups miss rows and unique values can be stored twice. Follow [Move From the Alpine Image](#move-from-the-alpine-image) instead of steps 3 and 4.
+</Warning>
+
 ## 1. Check the Current Version
 
 ```bash
@@ -101,13 +105,64 @@ docker compose --env-file .env.selfhost \
   logs --tail=200 strait-api
 ```
 
+## Move From the Alpine Image
+
+Check which image made the data folder, while the old stack still runs:
+
+```bash
+docker exec strait-postgres psql -U strait strait -Atc \
+  "SELECT coalesce(datcollversion, 'alpine') FROM pg_database WHERE datname = 'strait'"
+```
+
+A version number, such as `2.41`, means the folder is from the Debian image: there is nothing to do. `alpine` means it needs this move. Plan for the API to be down until the restore is done.
+
+1. Get the new version first, because its backup script also saves the database roles. Do not start the stack yet:
+
+```bash
+git pull
+./packages/scripts/selfhost-init.sh
+```
+
+2. Stop the API and the dashboard, so nothing is written after the dump, and take the dump from the old server:
+
+```bash
+docker stop strait-api strait-app
+./packages/scripts/selfhost-backup.sh
+ls -lh backups
+```
+
+3. Stop the stack and keep a copy of the old folder until you have checked the new one:
+
+```bash
+make selfhost-down
+docker volume create strait_pgdata_alpine
+docker run --rm -v strait_pgdata:/from:ro -v strait_pgdata_alpine:/to \
+  postgres:19.0 cp -a /from/. /to/
+docker volume rm strait_pgdata
+```
+
+4. Start the new PostgreSQL alone, on an empty folder, and restore the dump. Two errors are expected, because the new server already has these roles: `role "strait" already exists` and `role "strait_app" already exists`. Any other error means the restore is not complete.
+
+```bash
+docker compose --env-file .env.selfhost \
+  -f docker-compose.base.yml \
+  -f docker-compose.selfhost.yml \
+  --profile core up -d --wait postgres
+gunzip -c backups/strait_20260325_120000.sql.gz | \
+  docker exec -i strait-postgres psql -U strait strait
+```
+
+5. Start the stack with `make selfhost` and go on with step 5, Verify Health. When everything is there, delete the copy with `docker volume rm strait_pgdata_alpine`.
+
+A managed PostgreSQL is not affected. If you run your own PostgreSQL container, the same rule holds: never start one image on a data folder that the other one made.
+
 ## Roll Back
 
 Rollback means going back to the previous version and, when required, restoring the database backup.
 
 1. Stop the stack.
 2. Check out the version you recorded, or set `STRAIT_IMAGE` and `STRAIT_APP_IMAGE` back to the previous tags.
-3. Restore the database backup if the release notes require it.
+3. Restore the database backup if the release notes require it. Going back to a version that ran PostgreSQL on Alpine needs the Alpine folder you kept, or a dump and restore.
 4. Start the stack.
 5. Run the health and ready checks again.
 

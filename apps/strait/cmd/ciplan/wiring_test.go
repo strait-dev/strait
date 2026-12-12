@@ -292,7 +292,7 @@ func TestNothingRunsOnItsOwn(t *testing.T) {
 		// A release follows the colon; a port, as in redis:6379, has four digits.
 		image := regexp.MustCompile(`(?:^|[^\w./@:-])(?:postgres|redis):(?:\d{1,3}(?:[.-]|\b)|latest)`)
 		action := repoFile(t, ".github/actions/service-images/action.yml")
-		assert.Regexp(t, `POSTGRES: postgres:\d+\.\d+-alpine\n`, action)
+		assert.Regexp(t, `POSTGRES: postgres:\d+\.\d+\n`, action)
 		assert.Regexp(t, `REDIS: redis:\d+\.\d+\.\d+-alpine\n`, action)
 		for name, workflow := range workflows(t) {
 			assert.Empty(t, image.FindAllString(workflow, -1), name)

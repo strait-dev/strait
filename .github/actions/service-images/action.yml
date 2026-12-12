@@ -24,7 +24,7 @@ runs:
     - id: images
       shell: bash
       env:
-        POSTGRES: postgres:19.0-alpine
+        POSTGRES: postgres:19.0
         REDIS: redis:8.12.2-alpine
       run: |
         {

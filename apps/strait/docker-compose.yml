@@ -23,7 +23,7 @@ services:
   strait-roles:
     profiles: ["core"]
     container_name: strait-roles
-    image: postgres:19.0-alpine
+    image: postgres:19.0
     restart: "no"
     environment:
       PGHOST: postgres

@@ -25,7 +25,7 @@ var serviceImages = map[string]string{
 	"clickhouse/clickhouse-server": "26.11.16.15-alpine",
 	"edoburu/pgbouncer":            "v1.26.1-p0",
 	"grafana/grafana":              "13.4.0",
-	"postgres":                     "19.0-alpine",
+	"postgres":                     "19.0",
 	"prom/prometheus":              "v3.17.0",
 	"redis":                        "8.12.2-alpine",
 	"redis/redisinsight":           "3.10.2",
@@ -34,7 +34,7 @@ var serviceImages = map[string]string{
 // otherReleases are the references that name another release on purpose.
 var otherReleases = map[string]string{
 	// The server migrations must refuse.
-	"apps/strait/internal/store/migrations_integration_test.go": "postgres:18.7-alpine",
+	"apps/strait/internal/store/migrations_integration_test.go": "postgres:18.7",
 }
 
 // locallyBuiltImages are built from this checkout, so they have no release.
@@ -331,6 +331,19 @@ func TestTOOL057_ServiceImagesMatchEverywhere(t *testing.T) {
 		t.Parallel()
 		for _, file := range serviceFiles(t) {
 			assert.Empty(t, unlistedImages(file, string(repoFile(t, file))), file)
+		}
+	})
+
+	// The Alpine image sorts text as bytes whatever the locale says, so a suite or
+	// a stack on it would not see the order production has.
+	t.Run("TOOL-210 no file names an Alpine image of PostgreSQL", func(t *testing.T) {
+		t.Parallel()
+		for _, file := range serviceFiles(t) {
+			for _, m := range serviceRefRE.FindAllStringSubmatch(string(repoFile(t, file)), -1) {
+				if m[1] == "postgres" {
+					assert.NotContains(t, m[2], "alpine", file)
+				}
+			}
 		}
 	})
 

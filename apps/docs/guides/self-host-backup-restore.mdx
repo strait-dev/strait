@@ -16,7 +16,7 @@ Run the bundled backup script from the repo root:
 ./packages/scripts/selfhost-backup.sh
 ```
 
-The script writes a gzipped SQL dump to `./backups` and prunes backups older than 30 days.
+The script writes a gzipped SQL dump to `./backups` and prunes backups older than 30 days. The dump holds the database and the roles it grants rights to, without their passwords, which stay in `.env.selfhost`.
 
 Check the result:
 
@@ -50,14 +50,16 @@ Protect backups like production data. They contain job payloads, run metadata, a
 
 ## 4. Restore Into a Running Stack
 
-Stop application traffic first. Then restore the dump into PostgreSQL:
+A dump holds no statement that deletes what is there, so restore it into an empty database: a new host, or a stack whose `strait_pgdata` volume you removed. Start PostgreSQL alone first, as in [Move From the Alpine Image](/guides/self-host-upgrades#move-from-the-alpine-image), so that no migration runs before the restore. Then restore the dump:
 
 ```bash
 gunzip -c backups/strait_20260325_120000.sql.gz | \
   docker exec -i strait-postgres psql -U strait strait
 ```
 
-Restart Strait after restore:
+The errors `role "strait" already exists` and `role "strait_app" already exists` are expected. Any other error means the restore is not complete.
+
+Start the rest of the stack after the restore. It sets the role passwords again:
 
 ```bash
 docker compose --env-file .env.selfhost \

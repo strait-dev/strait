@@ -13,7 +13,9 @@ list is in `.env.example` at the repo root; the self-host stack is
    cd apps/strait && docker compose up -d
    ```
 
-   Done when `docker compose ps` shows every service running.
+   Done when `docker compose ps` shows every service running. A `pgdata` volume from before the move
+   to the Debian image of PostgreSQL sorts text in another order: drop it once with `make dev-reset`
+   from the repo root, which also deletes the local data.
 
 2. Export the required env vars. `INTERNAL_SECRET` and `JWT_SIGNING_KEY` need 32 or more
    characters each, and `ENCRYPTION_KEY` is 32 random bytes in base64

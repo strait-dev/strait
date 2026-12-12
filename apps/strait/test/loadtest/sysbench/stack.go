@@ -24,7 +24,7 @@ import (
 const (
 	postgresName  = "sysbench-postgres"
 	redisName     = "sysbench-redis"
-	postgresImage = "postgres:19.0-alpine"
+	postgresImage = "postgres:19.0"
 	redisImage    = "redis:8.12.2-alpine"
 	postgresPort  = 55432
 	redisPort     = 56379

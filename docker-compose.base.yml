@@ -33,7 +33,7 @@ services:
   postgres:
     profiles: ["core"]
     container_name: strait-postgres
-    image: postgres:19.0-alpine
+    image: postgres:19.0
     restart: unless-stopped
     shm_size: 256mb
     environment:

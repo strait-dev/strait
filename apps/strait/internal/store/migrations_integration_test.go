@@ -551,7 +551,7 @@ func TestDB071And072SchemaVersusBinary(t *testing.T) {
 func TestDB073ServerOlderThan19IsRefused(t *testing.T) {
 	t.Run("DB-073 a PostgreSQL 18 server fails naming the minimum before any table is created", func(t *testing.T) {
 		ctx := context.Background()
-		container, err := tcpostgres.Run(ctx, "postgres:18.7-alpine",
+		container, err := tcpostgres.Run(ctx, "postgres:18.7",
 			tcpostgres.WithDatabase("testdb"),
 			tcpostgres.WithUsername("test"),
 			tcpostgres.WithPassword("test"),

@@ -41,7 +41,7 @@ type TestDB struct {
 
 // PostgresImage is the container image test databases run on: the one
 // PostgreSQL release Strait supports.
-const PostgresImage = "postgres:19.0-alpine"
+const PostgresImage = "postgres:19.0"
 
 // testPostgresSettings are the server settings of test databases, in the order
 // they are passed. Tests run on the settings production runs on (see

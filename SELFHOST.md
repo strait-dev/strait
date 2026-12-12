@@ -82,6 +82,9 @@ compose file or list them in `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`. See
 A database created by Strait `0.1.x` cannot be upgraded in place: the server refuses it. Back it up,
 run `make selfhost-reset`, which deletes the data and the secrets, and start again.
 
+A data folder made by the Alpine image of PostgreSQL, which the stack used until this version, needs a dump and restore, because the Debian image sorts text differently. See
+[Move From the Alpine Image](apps/docs/guides/self-host-upgrades.mdx#move-from-the-alpine-image).
+
 The first run creates `.env.selfhost` with random secrets and database passwords. Keep that file private and back it up with the database if you intend to keep the deployment. Do not commit it.
 
 Stop or reset:

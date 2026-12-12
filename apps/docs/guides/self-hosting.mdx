@@ -52,7 +52,7 @@ make selfhost-reset   # stop and wipe data and secrets
 |---|---|---|---|
 | `strait-api` | Built from `apps/strait` | 8080 | API server and worker |
 | `strait-app` | Built from `apps/app` | 3000 | Dashboard |
-| `strait-postgres` | `postgres:19.0-alpine` | none | Source of truth and queue |
+| `strait-postgres` | `postgres:19.0` | none | Source of truth and queue |
 | `strait-redis` | `redis:8.12.2-alpine` | none | Pub/sub, SSE, worker-plane signalling |
 
 `docker-compose.base.yml` defines the required runtime and `docker-compose.selfhost.yml` builds the server and dashboard from the checkout you start it in, so both always match it. To run images you already have, set `STRAIT_IMAGE`, `STRAIT_APP_IMAGE`, and `STRAIT_PULL_POLICY=missing` in `.env.selfhost`.
@@ -173,6 +173,10 @@ make selfhost
 ```
 
 Migrations run automatically on startup.
+
+<Warning>
+Do not start this version on a data folder made by the Alpine image of PostgreSQL, which the stack used before. The Debian image sorts text differently, so the database needs a dump and restore: see [Move From the Alpine Image](/guides/self-host-upgrades#move-from-the-alpine-image).
+</Warning>
 
 ## Backups
 
