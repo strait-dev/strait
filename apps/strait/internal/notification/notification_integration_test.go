@@ -286,7 +286,7 @@ func TestClaimPendingNotificationDeliveries(t *testing.T) {
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
-	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, 5, 2*time.Minute)
+	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 5}, 2*time.Minute)
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
 	assert.Equal(t, d.ID, claimed[0].ID)
@@ -296,7 +296,7 @@ func TestClaimPendingNotificationDeliveries(t *testing.T) {
 	assert.NotEmpty(t, claimed[0].ClaimToken)
 
 	// A second claim should return nothing since the delivery is now processing.
-	claimed2, err := st.ClaimPendingNotificationDeliveries(ctx, 5, 2*time.Minute)
+	claimed2, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 5}, 2*time.Minute)
 	require.NoError(t, err)
 	require.Empty(t, claimed2)
 }
@@ -323,7 +323,7 @@ func TestConcurrentClaims_NoDoubleClaim(t *testing.T) {
 	var wg conc.WaitGroup
 	for range concurrency {
 		wg.Go(func() {
-			claimed, err := st.ClaimPendingNotificationDeliveries(ctx, 1, 2*time.Minute)
+			claimed, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, 2*time.Minute)
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -354,7 +354,7 @@ func TestUpdateClaimedNotificationDelivery(t *testing.T) {
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
-	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, 1, 2*time.Minute)
+	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, 2*time.Minute)
 	require.False(t, err != nil ||
 
 		len(claimed) != 1)
@@ -394,7 +394,7 @@ func TestUpdateClaimedNotificationDelivery_WrongToken(t *testing.T) {
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
-	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, 1, 2*time.Minute)
+	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, 2*time.Minute)
 	require.False(t, err != nil ||
 
 		len(claimed) != 1)
@@ -430,7 +430,7 @@ func TestDeliveryStatusLifecycle_PendingToDelivered(t *testing.T) {
 	require.Equal(t, "pending", deliveries[0].Status)
 
 	// Claim: pending -> processing.
-	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, 1, 2*time.Minute)
+	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, 2*time.Minute)
 	require.False(t, err != nil ||
 
 		len(claimed) != 1)
@@ -470,7 +470,7 @@ func TestDeliveryStatusLifecycle_PendingToFailed(t *testing.T) {
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
-	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, 1, 2*time.Minute)
+	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, 2*time.Minute)
 	require.False(t, err != nil ||
 
 		len(claimed) != 1)
@@ -512,7 +512,7 @@ func TestDeliveryRetryFlow(t *testing.T) {
 		d))
 
 	// First attempt: claim, fail, set retry in the past so it becomes claimable again.
-	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, 1, 2*time.Minute)
+	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, 2*time.Minute)
 	require.False(t, err != nil ||
 
 		len(claimed) != 1)
@@ -530,7 +530,7 @@ func TestDeliveryRetryFlow(t *testing.T) {
 		!updated)
 
 	// Second attempt: the delivery should be claimable again because next_retry_at is in the past.
-	claimed2, err := st.ClaimPendingNotificationDeliveries(ctx, 1, 2*time.Minute)
+	claimed2, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, 2*time.Minute)
 	require.NoError(t, err)
 	require.Len(t, claimed2, 1)
 	assert.Equal(t, d.ID, claimed2[0].ID)
@@ -550,7 +550,7 @@ func TestDeliveryRetryNotClaimableBeforeNextRetryAt(t *testing.T) {
 	require.NoError(t, st.CreateNotificationDelivery(ctx,
 		d))
 
-	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, 1, 2*time.Minute)
+	claimed, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, 2*time.Minute)
 	require.False(t, err != nil ||
 
 		len(claimed) != 1)
@@ -568,7 +568,7 @@ func TestDeliveryRetryNotClaimableBeforeNextRetryAt(t *testing.T) {
 		!updated)
 
 	// The delivery should not be claimable because next_retry_at is in the future.
-	claimed2, err := st.ClaimPendingNotificationDeliveries(ctx, 1, 2*time.Minute)
+	claimed2, err := st.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, 2*time.Minute)
 	require.NoError(t, err)
 	require.Empty(t, claimed2)
 }
@@ -849,4 +849,64 @@ func TestDeleteChannelCascadesDeliveries_EVT181(t *testing.T) {
 	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Empty(t, deliveries)
+}
+
+// TestAHangingChannelDelaysNoOther runs the worker against the real claim: a
+// receiver that never answers has a backlog, and another channel does not wait.
+func TestAHangingChannelDelaysNoOther(t *testing.T) {
+	ctx := context.Background()
+	st := mustStore(t)
+	mustClean(t, ctx)
+	projectID := testutil.ID("proj-hanging")
+	hanging := makeChannel(projectID, domain.ChannelTypeWebhook, "hanging", json.RawMessage(`{}`))
+	quick := makeChannel(projectID, domain.ChannelTypeWebhook, "quick", json.RawMessage(`{}`))
+	require.NoError(t, st.CreateNotificationChannel(ctx, hanging))
+	require.NoError(t, st.CreateNotificationChannel(ctx, quick))
+	for _, ch := range []*domain.NotificationChannel{hanging, quick} {
+		for range 12 {
+			require.NoError(t, st.CreateNotificationDelivery(ctx,
+				makeDelivery(ch.ID, projectID, domain.NotificationEventCostAnomaly, json.RawMessage(`{}`))))
+		}
+	}
+
+	release, sent := make(chan struct{}), make(chan struct{}, 12)
+	w := notification.NewWorker(st, &http.Client{}, httputil.Strict())
+	w.RegisterSender(domain.ChannelTypeWebhook, notification.ChannelSenderFunc(
+		func(_ context.Context, ch *domain.NotificationChannel, _ *domain.NotificationDelivery) error {
+			if ch.ID == hanging.ID {
+				<-release
+				return nil
+			}
+			sent <- struct{}{}
+			return nil
+		}))
+	w.Start(ctx)
+	t.Cleanup(w.Stop)
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+
+	t.Run("EVT-352 the other channel is sent while one hangs", func(t *testing.T) {
+		deadline := time.After(10 * time.Second)
+		for i := range 12 {
+			select {
+			case <-sent:
+			case <-deadline:
+				require.FailNow(t, "the quick channel waited", "%d of 12 were sent", i)
+			}
+		}
+		var leased int
+		require.NoError(t, testDB.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM notification_deliveries WHERE channel_id = $1 AND status = 'processing'`, hanging.ID).Scan(&leased))
+		assert.Equal(t, 2, leased, "a delivery that cannot be sent was leased")
+	})
+
+	t.Run("EVT-352 the backlog is sent when the channel answers again", func(t *testing.T) {
+		unblock()
+		require.Eventually(t, func() bool {
+			var left int
+			err := testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM notification_deliveries WHERE status <> 'delivered'`).Scan(&left)
+			return err == nil && left == 0
+		}, 10*time.Second, 20*time.Millisecond)
+	})
 }

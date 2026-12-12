@@ -57,7 +57,7 @@ func TestClaimPendingNotificationDeliveries_CompetingNodes(t *testing.T) {
 			wg.Go(func() {
 				idle := 0
 				for idle < 3 {
-					got, err := q.ClaimPendingNotificationDeliveries(ctx, 11, time.Minute)
+					got, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 11}, time.Minute)
 					if err != nil {
 						t.Errorf("unexpected error: %v", err)
 						return
@@ -85,16 +85,16 @@ func TestClaimPendingNotificationDeliveries_CompetingNodes(t *testing.T) {
 
 	t.Run("EVT-132 a node that dies holding rows loses them to the next claim and cannot settle them", func(t *testing.T) {
 		q, all := newDeliveries(t, 6)
-		dead, err := q.ClaimPendingNotificationDeliveries(ctx, 6, time.Minute)
+		dead, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 6}, time.Minute)
 		require.NoError(t, err)
 		require.Len(t, dead, 6)
-		again, err := q.ClaimPendingNotificationDeliveries(ctx, 6, time.Minute)
+		again, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 6}, time.Minute)
 		require.NoError(t, err)
 		assert.Empty(t, again, "rows under a live lease were claimed again")
 
 		_, err = testDB.Pool.Exec(ctx, `UPDATE notification_deliveries SET lease_expires_at = now() - interval '1 second'`)
 		require.NoError(t, err)
-		next, err := q.ClaimPendingNotificationDeliveries(ctx, 6, time.Minute)
+		next, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 6}, time.Minute)
 		require.NoError(t, err)
 		require.ElementsMatch(t, all, lo.Map(next, func(d domain.NotificationDelivery, _ int) string { return d.ID }))
 

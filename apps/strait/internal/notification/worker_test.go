@@ -45,7 +45,7 @@ func (s *stubNotificationStore) CreateNotificationDelivery(_ context.Context, _ 
 	return nil
 }
 
-func (s *stubNotificationStore) ClaimPendingNotificationDeliveries(_ context.Context, _ int, _ time.Duration) ([]domain.NotificationDelivery, error) {
+func (s *stubNotificationStore) ClaimPendingNotificationDeliveries(_ context.Context, _ store.NotificationRoom, _ time.Duration) ([]domain.NotificationDelivery, error) {
 	return nil, nil
 }
 
@@ -111,7 +111,7 @@ type panicNotificationStore struct {
 	called chan struct{}
 }
 
-func (s *panicNotificationStore) ClaimPendingNotificationDeliveries(_ context.Context, _ int, _ time.Duration) ([]domain.NotificationDelivery, error) {
+func (s *panicNotificationStore) ClaimPendingNotificationDeliveries(_ context.Context, _ store.NotificationRoom, _ time.Duration) ([]domain.NotificationDelivery, error) {
 	select {
 	case <-s.called:
 	default:

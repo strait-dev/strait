@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 
@@ -416,8 +418,24 @@ func scanNotificationDelivery(scanner scanTarget, includeClaimFields bool) (*dom
 	return &d, nil
 }
 
+// NotificationRoom is how many deliveries a worker can send now. Sending holds how
+// many it already sends to each channel, and a claim takes a channel's share up to
+// PerChannel with them. A PerChannel of zero is no share: one channel may take all.
+type NotificationRoom struct {
+	Total      int
+	PerChannel int
+	Sending    map[string]int
+}
+
+func (r NotificationRoom) perChannel() int64 {
+	if r.PerChannel <= 0 {
+		return math.MaxInt64
+	}
+	return int64(r.PerChannel)
+}
+
 //nolint:maintidx // One claim statement and its rows.
-func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, limit int, leaseDuration time.Duration) ([]domain.NotificationDelivery, error) {
+func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, room NotificationRoom, leaseDuration time.Duration) ([]domain.NotificationDelivery, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimPendingNotificationDeliveries")
 	defer span.End()
 
@@ -438,18 +456,28 @@ func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, limit 
 	// The oldest due rows are read without a lock, locked in key order and
 	// checked again, so a row another node took in between is left out and no
 	// two claims wait on each other in a cycle. The model is specs/rowclaim.
+	// A channel with no room is left out before the limit is applied, and so is
+	// what another has beyond its room, so neither hides the rows behind it.
 	query := `
-		WITH picked AS MATERIALIZED (
-			SELECT id
-			FROM notification_deliveries
-			WHERE (
-				status = 'pending'
-				AND (next_retry_at IS NULL OR next_retry_at <= NOW())
+		WITH sending AS MATERIALIZED (
+			SELECT * FROM unnest($4::uuid[], $5::bigint[]) AS s(channel_id, sends)
+		), due AS (
+			SELECT n.id, n.created_at, $6 - COALESCE(s.sends, 0) AS room,
+			       row_number() OVER (PARTITION BY n.channel_id ORDER BY n.created_at, n.id) AS place
+			FROM notification_deliveries n
+			LEFT JOIN sending s ON s.channel_id = n.channel_id
+			WHERE ((
+				n.status = 'pending'
+				AND (n.next_retry_at IS NULL OR n.next_retry_at <= NOW())
 			) OR (
-				status = 'processing'
-				AND lease_expires_at IS NOT NULL
-				AND lease_expires_at <= NOW()
-			)
+				n.status = 'processing'
+				AND n.lease_expires_at IS NOT NULL
+				AND n.lease_expires_at <= NOW()
+			)) AND COALESCE(s.sends, 0) < $6
+		), picked AS MATERIALIZED (
+			SELECT id
+			FROM due
+			WHERE place <= room
 			ORDER BY created_at ASC
 			LIMIT $1
 		), claimable AS MATERIALIZED (
@@ -475,13 +503,15 @@ func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, limit 
 		RETURNING d.id, d.channel_id, d.project_id, d.event_type, d.payload, d.status, d.attempts, d.max_attempts,
 		          d.last_error, d.next_retry_at, d.delivered_at, d.claim_token, d.lease_expires_at, d.created_at, d.updated_at`
 
-	rows, err := tx.Query(ctx, query, limit, claimToken, leaseExpiry)
+	channels := lo.Keys(room.Sending)
+	sends := lo.Map(channels, func(id string, _ int) int64 { return int64(room.Sending[id]) })
+	rows, err := tx.Query(ctx, query, room.Total, claimToken, leaseExpiry, channels, sends, room.perChannel())
 	if err != nil {
 		return nil, fmt.Errorf("claim pending notification deliveries: %w", err)
 	}
 	defer rows.Close()
 
-	deliveries := make([]domain.NotificationDelivery, 0, limit)
+	deliveries := make([]domain.NotificationDelivery, 0, room.Total)
 	for rows.Next() {
 		d, err := scanNotificationDelivery(rows, true)
 		if err != nil {

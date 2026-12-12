@@ -13,6 +13,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/store"
 )
 
 // shutdownStore serves one claimed delivery and records how it was finished.
@@ -27,7 +28,7 @@ type shutdownStore struct {
 	finishOK atomic.Bool // the context of the update had not ended
 }
 
-func (s *shutdownStore) ClaimPendingNotificationDeliveries(ctx context.Context, _ int, _ time.Duration) ([]domain.NotificationDelivery, error) {
+func (s *shutdownStore) ClaimPendingNotificationDeliveries(ctx context.Context, _ store.NotificationRoom, _ time.Duration) ([]domain.NotificationDelivery, error) {
 	n := s.claims.Add(1)
 	if s.panicOn > 0 && n == s.panicOn {
 		panic("claim panicked")

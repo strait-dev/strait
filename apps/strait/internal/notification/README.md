@@ -44,7 +44,10 @@ The webhook sender signs each request with the channel's secret (`crypto.SignWeb
 1. On a wake, when a slot frees, every 5 s, and once at start, the worker claims as many due
    deliveries as it has free slots, with a two-minute lease. A retry waits for the poll. The claim locks rows in key order and has a 30 s deadline, so a holder that never lets go
    ends one pass, not the loop ([specs/rowclaim](../../specs/rowclaim/README.md)).
-2. Up to eight sends run at once. A slow receiver holds its own slot; the others go on. A delivery whose channel cannot be read, is disabled, or has a type
+2. Up to eight sends run at once on a node, and at most two of them go to one channel, so a receiver
+   that hangs leaves six for the others. The claim is told what each channel is being sent
+   (`store.NotificationRoom`): it leases no delivery that cannot start, and a channel with no room does
+   not hide the deliveries behind it. Its next one is claimed when one of its sends ends. A delivery whose channel cannot be read, is disabled, or has a type
    with no sender is marked `failed` without a send and is not retried.
 3. A success marks the row delivered. A failure schedules a retry with exponential backoff
    (30 s, 120 s, 480 s, and so on) until `deadletter.Exhausted(attempts, max)` marks it `failed` for good.
@@ -61,6 +64,9 @@ The webhook sender signs each request with the channel's secret (`crypto.SignWeb
   idempotency key. Slack and Discord take no key.
 - A shutdown lets a send in flight finish and record its result for ten seconds, because a result
   lost to a canceled context sends twice.
+- The share is per node: with three nodes one channel is sent at most six deliveries at a time.
+- A claim ranks every delivery that is due, by channel. It takes about 10 ms with 10,000 due and 85 ms
+  with 100,000.
 - A panic in one pass is recovered and logged; the loop continues.
 - Outbound requests use the SSRF-guarded client from `httputil`, and the Slack, Discord and webhook
   senders refuse redirects. Do not build a client of your own.

@@ -35,9 +35,9 @@ type controllableNotificationStore struct {
 	updateFn  func(ctx context.Context, d *domain.NotificationDelivery) (bool, error)
 }
 
-func (s *controllableNotificationStore) ClaimPendingNotificationDeliveries(ctx context.Context, limit int, lease time.Duration) ([]domain.NotificationDelivery, error) {
+func (s *controllableNotificationStore) ClaimPendingNotificationDeliveries(ctx context.Context, room store.NotificationRoom, lease time.Duration) ([]domain.NotificationDelivery, error) {
 	if s.claimFn != nil {
-		return s.claimFn(ctx, limit, lease)
+		return s.claimFn(ctx, room.Total, lease)
 	}
 	return nil, nil
 }

@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/store"
 )
 
 // lockedClaimStore waits inside the claim as a statement does while another
@@ -20,7 +21,7 @@ type lockedClaimStore struct {
 	entered chan struct{}
 }
 
-func (s *lockedClaimStore) ClaimPendingNotificationDeliveries(ctx context.Context, _ int, _ time.Duration) ([]domain.NotificationDelivery, error) {
+func (s *lockedClaimStore) ClaimPendingNotificationDeliveries(ctx context.Context, _ store.NotificationRoom, _ time.Duration) ([]domain.NotificationDelivery, error) {
 	select {
 	case s.entered <- struct{}{}:
 	default:

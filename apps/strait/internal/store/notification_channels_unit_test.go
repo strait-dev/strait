@@ -429,7 +429,7 @@ func TestNotificationDeliveryCreateClaimAndListUnit(t *testing.T) {
 		return &mockRows{scanFns: []func(dest ...any) error{notificationDeliveryScanFn(now, true)}}, nil
 	}
 	beginner := &notificationDeliveryBeginner{tx: tx}
-	claimed, err := New(beginner).ClaimPendingNotificationDeliveries(context.Background(), 10, time.Minute)
+	claimed, err := New(beginner).ClaimPendingNotificationDeliveries(context.Background(), NotificationRoom{Total: 10}, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
 	require.Equal(t, "claim-token", claimed[0].ClaimToken)
@@ -485,19 +485,19 @@ func TestNotificationDeliveryUpdateAndErrorPathsUnit(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "update claimed notification delivery")
 
-	_, err = New(&mockDBTX{}).ClaimPendingNotificationDeliveries(context.Background(), 1, time.Minute)
+	_, err = New(&mockDBTX{}).ClaimPendingNotificationDeliveries(context.Background(), NotificationRoom{Total: 1}, time.Minute)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "db does not support transactions")
 
 	beginErr := errors.New("begin failed")
-	_, err = New(&notificationDeliveryBeginner{beginErr: beginErr}).ClaimPendingNotificationDeliveries(context.Background(), 1, time.Minute)
+	_, err = New(&notificationDeliveryBeginner{beginErr: beginErr}).ClaimPendingNotificationDeliveries(context.Background(), NotificationRoom{Total: 1}, time.Minute)
 	require.ErrorIs(t, err, beginErr)
 
 	queryErr := errors.New("query failed")
 	tx := &notificationDeliveryTx{fakeTx: &fakeTx{queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
 		return nil, queryErr
 	}}}
-	_, err = New(&notificationDeliveryBeginner{tx: tx}).ClaimPendingNotificationDeliveries(context.Background(), 1, time.Minute)
+	_, err = New(&notificationDeliveryBeginner{tx: tx}).ClaimPendingNotificationDeliveries(context.Background(), NotificationRoom{Total: 1}, time.Minute)
 	require.ErrorIs(t, err, queryErr)
 }
 

@@ -445,7 +445,7 @@ func TestClaimPendingNotificationDeliveries(t *testing.T) {
 	require.NoError(t, q.CreateNotificationDelivery(ctx, d))
 
 	// Claim.
-	claimed, err := q.ClaimPendingNotificationDeliveries(ctx, 10, time.Minute)
+	claimed, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 10}, time.Minute)
 	require.NoError(t, err)
 	require.GreaterOrEqual(
 		t,
@@ -470,7 +470,7 @@ func TestClaimPendingNotificationDeliveries(t *testing.T) {
 	)
 
 	// Second claim should not return our delivery again (already processing).
-	second, err := q.ClaimPendingNotificationDeliveries(ctx, 10, time.Minute)
+	second, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 10}, time.Minute)
 	require.NoError(t, err)
 
 	for _, s := range second {
@@ -506,7 +506,7 @@ func TestUpdateClaimedNotificationDelivery(t *testing.T) {
 	}
 	require.NoError(t, q.CreateNotificationDelivery(ctx, d))
 
-	claimed, err := q.ClaimPendingNotificationDeliveries(ctx, 1, time.Minute)
+	claimed, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, claimed,
 

@@ -5063,7 +5063,7 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	require.NoError(t, q.CreateNotificationDelivery(ctx,
 		delivery))
 
-	firstClaim, err := q.ClaimPendingNotificationDeliveries(ctx, 1, time.Minute)
+	firstClaim, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, firstClaim,
 
@@ -5074,7 +5074,7 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	require.NotEmpty(t, firstClaim[0].ClaimToken)
 	require.NotNil(t, firstClaim[0].LeaseExpiry)
 
-	secondClaim, err := q.ClaimPendingNotificationDeliveries(ctx, 1, time.Minute)
+	secondClaim, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, time.Minute)
 	require.NoError(t, err)
 
 	// Verify our specific delivery is NOT re-claimed (others may exist from parallel tests).
@@ -5098,13 +5098,13 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 		expiringDelivery),
 	)
 
-	expiredClaim, err := q.ClaimPendingNotificationDeliveries(ctx, 1, -time.Second)
+	expiredClaim, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, -time.Second)
 	require.NoError(t, err)
 	require.Len(t, expiredClaim,
 
 		1)
 
-	reclaimed, err := q.ClaimPendingNotificationDeliveries(ctx, 10, time.Minute)
+	reclaimed, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 10}, time.Minute)
 	require.NoError(t, err)
 
 	// Find our specific expired delivery in the reclaimed batch (other tests may have deliveries too).

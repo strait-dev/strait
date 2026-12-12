@@ -129,7 +129,11 @@ Failed deliveries are retried up to 5 times with exponential backoff:
 | 4 | 8 minutes |
 | 5 | ~32 minutes |
 
-The notification worker polls every 30 seconds. After 5 failed attempts, the delivery is marked as permanently failed and visible in the deliveries API.
+A new notification is picked up at once, and a retry within 5 seconds of when it is due. After 5 failed attempts, the delivery is marked as permanently failed and visible in the deliveries API.
+
+## Slow Receivers
+
+A Strait process sends up to eight notifications at a time, and at most two of them to one channel. A receiver that hangs delays its own notifications and leaves the other channels on time. Its backlog goes out, oldest first, as it answers.
 
 ## Delivery Is At Least Once
 

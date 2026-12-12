@@ -204,7 +204,7 @@ func TestPurgeProjectBatch_BesideClaims(t *testing.T) {
 		}
 		notificationNode := func() {
 			for !stop.Load() {
-				got, err := f.q.ClaimPendingNotificationDeliveries(ctx, 9, time.Minute)
+				got, err := f.q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 9}, time.Minute)
 				if err != nil {
 					t.Errorf("unexpected error: %v", err)
 					return

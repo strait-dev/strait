@@ -69,6 +69,9 @@ const (
 	// time. A claim takes no more than can start at once, so no delivery waits
 	// on a lease behind another.
 	notificationWorkerConcurrent = 8
+	// channelConcurrent is how many of them go to one channel, so a receiver that
+	// hangs leaves the other sends to the other channels.
+	channelConcurrent = 2
 	// notificationClaimTimeout bounds one claim. The claim locks its rows in key
 	// order and waits for one another node holds, so it must not wait without end.
 	notificationClaimTimeout = 30 * time.Second
@@ -176,9 +179,8 @@ func (w *Worker) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-sends.finished:
-			sends.inFlight--
-			if !sends.more {
+		case channelID := <-sends.finished:
+			if !sends.end(channelID) {
 				continue
 			}
 		case <-ticker.C:
@@ -191,18 +193,35 @@ func (w *Worker) run(ctx context.Context) {
 }
 
 // sendSlots claims deliveries as slots free up, so one slow receiver holds its
-// own slot and not the deliveries behind it. The worker's loop owns every field.
+// own slots and not the deliveries behind it. The worker's loop owns every field.
 type sendSlots struct {
 	worker   *Worker
 	inFlight int
-	more     bool // the last claim may have left due deliveries behind
-	// finished has room for every send, so one that ends never waits for the loop.
-	finished chan struct{}
+	// sending counts the sends in flight by channel.
+	sending map[string]int
+	more    bool // the last claim may have left due deliveries behind
+	// finished carries the channel of each send that ended. It has room for every
+	// send, so one that ends never waits for the loop.
+	finished chan string
 	sends    conc.WaitGroup
 }
 
 func newSendSlots(w *Worker) *sendSlots {
-	return &sendSlots{worker: w, finished: make(chan struct{}, notificationWorkerConcurrent)}
+	return &sendSlots{
+		worker: w, sending: map[string]int{}, finished: make(chan string, notificationWorkerConcurrent),
+	}
+}
+
+// end frees the slot of a send to channelID and reports whether a delivery may be
+// waiting for it: one of any channel, or of this one when it had no slot left.
+func (s *sendSlots) end(channelID string) bool {
+	s.inFlight--
+	wasFull := s.sending[channelID] >= channelConcurrent
+	s.sending[channelID]--
+	if s.sending[channelID] <= 0 {
+		delete(s.sending, channelID)
+	}
+	return s.more || wasFull
 }
 
 // fill claims on claimCtx what can start now and sends it on sendCtx, which may
@@ -215,7 +234,9 @@ func (s *sendSlots) fill(claimCtx, sendCtx context.Context) {
 		return
 	}
 	telemetry.RunRecovered("notification worker", func() {
-		deliveries, err := s.worker.claim(claimCtx, free)
+		deliveries, err := s.worker.claim(claimCtx, store.NotificationRoom{
+			Total: free, PerChannel: channelConcurrent, Sending: s.sending,
+		})
 		if err != nil {
 			if claimCtx.Err() == nil {
 				slog.Error("failed to claim pending notification deliveries", "error", err)
@@ -235,8 +256,10 @@ func (s *sendSlots) fill(claimCtx, sendCtx context.Context) {
 
 func (s *sendSlots) start(ctx context.Context, d *domain.NotificationDelivery) {
 	s.inFlight++
+	s.sending[d.ChannelID]++
+	channelID := d.ChannelID
 	s.sends.Go(func() {
-		defer func() { s.finished <- struct{}{} }()
+		defer func() { s.finished <- channelID }()
 		telemetry.RunRecovered("notification delivery", func() {
 			if err := s.worker.dispatch(ctx, d); err != nil {
 				slog.Warn("notification delivery failed", "delivery_id", d.ID, "channel_id", d.ChannelID, "error", err)
@@ -248,17 +271,17 @@ func (s *sendSlots) start(ctx context.Context, d *domain.NotificationDelivery) {
 // wait returns when every send has ended.
 func (s *sendSlots) wait() { s.sends.Wait() }
 
-// claim leases up to limit due deliveries. The claim waits for a row another node
+// claim leases the due deliveries that room can take. The claim waits for a row another node
 // holds, so it has a deadline: a holder that never lets go ends this pass, not
 // the loop.
-func (w *Worker) claim(ctx context.Context, limit int) ([]domain.NotificationDelivery, error) {
+func (w *Worker) claim(ctx context.Context, room store.NotificationRoom) ([]domain.NotificationDelivery, error) {
 	timeout := w.claimTimeout
 	if timeout <= 0 {
 		timeout = notificationClaimTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return w.store.ClaimPendingNotificationDeliveries(ctx, limit, deliveryLeaseDuration)
+	return w.store.ClaimPendingNotificationDeliveries(ctx, room, deliveryLeaseDuration)
 }
 
 //nolint:gocognit,maintidx,nestif // one status change per delivery outcome
