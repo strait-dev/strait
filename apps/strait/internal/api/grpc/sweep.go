@@ -11,6 +11,10 @@ import (
 
 const staleOfflineWorkerDeleteAfter = 24 * time.Hour
 
+// lostWorkerTaskReason is the error of an attempt the sweep gives up: its worker went silent, or
+// the process that waited for its result died.
+const lostWorkerTaskReason = "worker or its server was lost before the result arrived"
+
 // sweepStatementTimeout bounds each statement of a sweep pass. The claim and the recovery lock
 // the task rows they move in id order and wait for a row another writer holds, so a holder that
 // stalled would otherwise stop the sweep loop, and with it the recovery of every worker's tasks,
@@ -37,7 +41,7 @@ type workerResultRecoveryQueries interface {
 }
 
 const (
-	defaultSweepInterval         = 30 * time.Second
+	defaultSweepInterval         = 10 * time.Second
 	defaultSweepHeartbeatTimeout = 30 * time.Second
 )
 
@@ -93,7 +97,7 @@ func sweepOnce(
 	recoverDurableResultHandoffs(ctx, q, finalizer, cutoff)
 	connectedWorkers := connectedWorkerRefs(registry)
 	recoverCtx, recoverCancel := sweepStatement(ctx)
-	lost, err := q.RecoverStaleWorkerTasksExceptRefs(recoverCtx, cutoff, "worker heartbeat expired before reporting result", connectedWorkers)
+	lost, err := q.RecoverStaleWorkerTasksExceptRefs(recoverCtx, cutoff, lostWorkerTaskReason, connectedWorkers)
 	recoverCancel()
 	if err != nil {
 		slog.Warn("grpc sweep: recover stale worker tasks failed", fieldError, err)

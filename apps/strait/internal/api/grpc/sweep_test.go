@@ -93,7 +93,7 @@ func TestSweepOnce_RecoversRequeuesEvictsAndDeletes_WRK072(t *testing.T) {
 	require.Len(t, queries.recoverActiveWorkers, 1)
 	require.Equal(t, store.ActiveWorkerRef{WorkerID: "worker-active", ProjectID: "project-1"}, queries.recoverActiveWorkers[0])
 	require.Equal(t, queries.recoverActiveWorkers, queries.evictActiveWorkers)
-	require.Equal(t, "worker heartbeat expired before reporting result", queries.recoverReason)
+	require.Equal(t, lostWorkerTaskReason, queries.recoverReason)
 	require.Equal(t, int64(3), queries.evictedCount)
 	require.Equal(t, int64(4), queries.deletedCount)
 	require.Equal(t, []string{"run-queued"}, readyQueue.enqueuedRunIDs)

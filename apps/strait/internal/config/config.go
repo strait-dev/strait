@@ -426,7 +426,7 @@ type Config struct {
 	// gRPC Worker connection management.
 	WorkerHeartbeatTimeout        time.Duration `env:"WORKER_HEARTBEAT_TIMEOUT" default:"30s"`
 	WorkerDBSyncInterval          time.Duration `env:"WORKER_DB_SYNC_INTERVAL" default:"15s"`
-	WorkerDisconnectSweepInterval time.Duration `env:"WORKER_DISCONNECT_SWEEP_INTERVAL" default:"30s"`
+	WorkerDisconnectSweepInterval time.Duration `env:"WORKER_DISCONNECT_SWEEP_INTERVAL" default:"10s"`
 	WorkerDisconnectAckTimeout    time.Duration `env:"WORKER_DISCONNECT_ACK_TIMEOUT" default:"5s"`
 }
 

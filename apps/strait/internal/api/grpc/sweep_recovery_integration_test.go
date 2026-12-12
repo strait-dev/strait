@@ -155,3 +155,49 @@ func TestIntegration_SweepEnqueuesWhatItRequeues(t *testing.T) {
 		require.Equal(t, []string{runID}, ready.runIDs)
 	})
 }
+
+// The worker of every case is connected and healthy: only the process that waited for the result
+// can be lost, and its heartbeat of the attempt is the evidence.
+func TestIntegration_SweepRecoversTasksOfADeadDispatcher(t *testing.T) {
+	const lease = "20 seconds"
+	for _, tc := range []struct {
+		name      string
+		silent    string
+		recovered bool
+	}{
+		{"WRK-215 an attempt silent for a lease and a half is requeued", "31 seconds", true},
+		{"WRK-216 an attempt silent for just over a lease still waits for the worker's report", "24 seconds", false},
+		{"WRK-216 an attempt its dispatcher heartbeats is left alone", "1 second", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			env := cleanIntegrationEnv(t, ctx)
+			q := store.New(env.DB.Pool)
+			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+			require.NoError(t, q.RenewWorkerStreamLease(ctx, workerID, projectID, time.Now().Add(time.Minute)))
+			tag, err := env.DB.Pool.Exec(ctx, `UPDATE run_attempts
+				SET lease_duration = $2::text::interval, heartbeat_at = now() - $3::text::interval
+				WHERE run_id = $1 AND attempt_number = 1 AND outcome IS NULL`, runID, lease, tc.silent)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, tag.RowsAffected(), "the run has one open attempt")
+			ready := &recordingReadyRunQueue{}
+
+			sweepOnce(ctx, NewConnectionRegistry(), q, time.Minute, nil, ready)
+
+			run, err := q.GetRun(ctx, runID)
+			require.NoError(t, err)
+			task, err := q.GetWorkerTask(ctx, taskID)
+			require.NoError(t, err)
+			if !tc.recovered {
+				require.Equal(t, domain.RunStateRunning, run.Status)
+				require.Equal(t, domain.WorkerTaskStatusAssigned, task.Status)
+				require.Empty(t, ready.runIDs)
+				return
+			}
+			require.Equal(t, domain.RunStateQueued, run.Status)
+			require.Equal(t, 2, run.Attempt)
+			require.Equal(t, domain.WorkerTaskStatusFailed, task.Status, "a late result of the lost attempt is refused")
+			require.Equal(t, []string{runID}, ready.runIDs)
+		})
+	}
+}

@@ -285,8 +285,13 @@ func (q *Queries) RecoverStaleWorkerTasksExcept(ctx context.Context, cutoff time
 	return q.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, activeWorkerRefsFromIDs(activeWorkerIDs))
 }
 
-// RecoverStaleWorkerTasksExceptRefs requeues open tasks owned by stale workers
-// unless the exact (project_id, worker_id) pair is still connected locally.
+// RecoverStaleWorkerTasksExceptRefs requeues the open tasks nobody will answer. Those are the
+// tasks of a stale worker, unless the exact (project_id, worker_id) pair is still connected
+// locally, and the tasks whose attempt has had no heartbeat for a lease and a half. The second
+// kind has lost the process that waited for its result. The worker may be connected again, to any
+// node, and may have sent its result to the dead process, so it would never send it again and
+// nothing else would move the run. The lease proves the process is gone; the half is the worker's
+// time to reconnect and report the result itself.
 func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, activeWorkers []ActiveWorkerRef) (LostWorkerTasks, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecoverStaleWorkerTasks")
 	defer span.End()
@@ -297,12 +302,18 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 	FROM worker_tasks wt
 	JOIN workers w ON w.id = wt.worker_id AND w.project_id = wt.project_id
 	WHERE wt.status IN ('assigned', 'accepted')
-	  AND w.last_seen_at < $1
-	  AND (w.stream_lease_expires_at IS NULL OR w.stream_lease_expires_at < now())
-	  AND NOT EXISTS (
-	    SELECT 1 FROM unnest($3::text[], $4::uuid[]) AS active(id, project_id)
-	    WHERE active.id = w.id AND active.project_id = w.project_id
-	  )`, "$2")
+	  AND ((
+	    w.last_seen_at < $1
+	    AND (w.stream_lease_expires_at IS NULL OR w.stream_lease_expires_at < now())
+	    AND NOT EXISTS (
+	      SELECT 1 FROM unnest($3::text[], $4::uuid[]) AS active(id, project_id)
+	      WHERE active.id = w.id AND active.project_id = w.project_id
+	    )
+	  ) OR EXISTS (
+	    SELECT 1 FROM run_attempts a
+	    WHERE a.run_id = wt.run_id AND a.attempt_number = wt.attempt AND a.outcome IS NULL
+	      AND a.heartbeat_at < now() - 1.5 * a.lease_duration
+	  ))`, "$2")
 
 	var lost LostWorkerTasks
 	if err := q.db.QueryRow(ctx, query, cutoff, reason, activeWorkerIDs, activeProjectIDs).Scan(&lost.Tasks, &lost.RequeuedRunIDs); err != nil {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -957,7 +958,10 @@ func TestJobGatewayKilled(t *testing.T) {
 		require.GreaterOrEqual(t, len(tasks), 2, "the attempt on the dead gateway was not retried")
 		assert.Equal(t, g.addrs[0], tasks[0].Gateway)
 		assert.Equal(t, g.addrs[1], tasks[len(tasks)-1].Gateway)
-		assert.Equal(t, 1, answered(tasks), "results for the run")
+		// The worker can send its answer before it sees the connection close. That answer
+		// is lost with the gateway, so only the ones the living gateway got count.
+		assert.Equal(t, 1, answered(lo.Filter(tasks, func(task Task, _ int) bool { return task.Gateway == g.addrs[1] })),
+			"results for the run")
 		takeoverBar(t, finished, "failover bar")
 	})
 }

@@ -383,7 +383,7 @@ Use these when running connected workers.
 | `GRPC_KEEPALIVE_TIMEOUT` | `10s` | gRPC keepalive timeout. |
 | `WORKER_DB_SYNC_INTERVAL` | `15s` | How often the `last_seen_at` of each connected worker is refreshed. Heartbeats are recorded separately: each node writes the stream leases of its workers in one statement every 2 seconds. Must be greater than `HEARTBEAT_INTERVAL` and less than `STALE_THRESHOLD`. |
 | `WORKER_HEARTBEAT_TIMEOUT` | `30s` | Max time a worker stream may send nothing before the gateway closes it, marks the worker offline, and retries its open runs. |
-| `WORKER_DISCONNECT_SWEEP_INTERVAL` | `30s` | Interval for sweeping disconnected worker records. |
+| `WORKER_DISCONNECT_SWEEP_INTERVAL` | `10s` | How often the server looks for lost workers, and for runs whose server died while it waited for the worker's result, and retries them. |
 | `WORKER_DISCONNECT_ACK_TIMEOUT` | `5s` | Maximum time `DELETE /workers/{id}` waits for worker-plane disconnect acknowledgement before returning `503` with `Retry-After`. |
 | `GRPC_PUBSUB_STARTUP_TIMEOUT` | `30s` | Maximum time gRPC startup waits for pubsub readiness before refusing to serve worker streams. |
 | `EXTERNAL_API_URL` | - | Base URL workers use to call back to the Strait API. |

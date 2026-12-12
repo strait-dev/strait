@@ -45,5 +45,6 @@ is what promise 1 needs.
 - A silent but connected stream. The gateway closes it from the heartbeat time it holds in memory,
   which batching does not change.
 - Connection reservations in Redis, modelled in [connlease](../connlease/README.md).
-- A worker that reconnects to another node. `requeueLostWorkerRunsSQL` and the run claim are
-  modelled in [runs](../runs/README.md).
+- A worker that reconnects to another node, and a node that dies while it waits for a result.
+  `requeueLostWorkerRunsSQL` and the run claim are modelled in [runs](../runs/README.md), where the
+  sweep recovers the open task of a dead engine whether or not its worker is connected.
