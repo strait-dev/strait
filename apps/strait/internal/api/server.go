@@ -584,6 +584,10 @@ func (s *Server) Close() {
 	if s.bgPool != nil {
 		s.bgPool.StopAndWait()
 	}
+	s.oidcVerifier.close()
+	if s.sessions != nil {
+		s.sessions.Keys.Close()
+	}
 	s.stopAuditAsyncDrain()
 }
 

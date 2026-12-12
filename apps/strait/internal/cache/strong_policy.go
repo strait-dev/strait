@@ -55,7 +55,7 @@ var StrongNamespacePolicies = []StrongNamespacePolicy{
 			"system role seed",
 		},
 		WriteThroughPath: "permissionCache.SetWithVersion / permissionCache.InvalidateWithVersion",
-		BusPath:          "cachebus invalidate namespace permission and permission_project",
+		BusPath:          "cachebus invalidate namespace permission_cleared and permission_project_cleared, or permission and permission_project when the sender did not clear Redis",
 		Tables: []string{
 			"project_roles",
 			"project_member_roles",

@@ -107,6 +107,13 @@ func newOIDCVerifier(cfg *config.Config) (*oidcVerifier, error) {
 	return v, nil
 }
 
+// close waits for a running fetch of the signing keys.
+func (v *oidcVerifier) close() {
+	if v != nil && v.keys != nil {
+		v.keys.Close()
+	}
+}
+
 // verifyContext checks a bearer token. Keys that cannot be fetched are
 // access.ErrUnavailable; every other error is a token to refuse.
 func (v *oidcVerifier) verifyContext(ctx context.Context, token string) (*oidcClaims, error) {
