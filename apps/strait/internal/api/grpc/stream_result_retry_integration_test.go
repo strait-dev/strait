@@ -227,3 +227,76 @@ func TestIntegration_AResultTheDatabaseDoesNotTakeAtOnce(t *testing.T) {
 		assert.Less(t, time.Since(started), 5*time.Second)
 	})
 }
+
+// PostgreSQL stores no NUL, neither in text nor in jsonb, and no text that is not UTF-8.
+func TestIntegration_AResultPostgresCannotStoreFailsTheAttempt(t *testing.T) {
+	ctx := context.Background()
+	results := map[string]struct {
+		status, message, output string
+	}{
+		"a NUL in the output":     {status: "success", output: `{"text":"\u0000"}`},
+		"an output not in UTF-8":  {status: "success", output: "{\"text\":\"\xff\"}"},
+		"a NUL in the error text": {status: "failed", message: "broken \x00 pipe"},
+	}
+	for name, sent := range results {
+		t.Run("WRK-211 "+name+" fails the attempt a dispatch waits for", func(t *testing.T) {
+			env := cleanIntegrationEnv(t, ctx)
+			q := store.New(env.DB.Pool)
+			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+			svc := fallbackService(q)
+			waiting, ok := svc.resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+			require.True(t, ok)
+			result := assignedTaskResult(runID, taskID, sent.status)
+			result.ErrorMessage, result.OutputJson = sent.message, []byte(sent.output)
+
+			require.NoError(t, svc.handleTaskResult(ctx, workerID, projectID, result))
+
+			require.Len(t, waiting, 1, "the run waits for its timeout")
+			got := taskResult(taskID, <-waiting)
+			assert.Equal(t, "failed", got.Status)
+			assert.Equal(t, unstorableWorkerResultError, got.Error)
+			assert.Empty(t, got.Output)
+		})
+
+		t.Run("WRK-211 "+name+" fails the attempt no dispatch waits for", func(t *testing.T) {
+			env := cleanIntegrationEnv(t, ctx)
+			q := store.New(env.DB.Pool)
+			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+			finalizer := &recordingRunFinalizer{}
+			result := assignedTaskResult(runID, taskID, sent.status)
+			result.ErrorMessage, result.OutputJson = sent.message, []byte(sent.output)
+
+			require.NoError(t, fallbackServiceWithFinalizer(q, finalizer).handleTaskResult(ctx, workerID, projectID, result))
+
+			requireUnstorableResult(t, ctx, q, finalizer, taskID)
+		})
+
+		t.Run("WRK-211 "+name+" fails the attempt a reconnecting worker reports", func(t *testing.T) {
+			env := cleanIntegrationEnv(t, ctx)
+			q := store.New(env.DB.Pool)
+			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
+			finalizer := &recordingRunFinalizer{}
+			status := sent.status
+			if status == "success" {
+				status = "completed"
+			}
+
+			require.NoError(t, fallbackServiceWithFinalizer(q, finalizer).reconcileInFlightTasks(ctx, workerID, projectID, []*workerv1.InFlightTask{{
+				RunId: runID, AssignmentId: taskID, Attempt: 1, Status: status, ErrorMessage: sent.message, OutputJson: []byte(sent.output),
+			}}))
+
+			requireUnstorableResult(t, ctx, q, finalizer, taskID)
+		})
+	}
+}
+
+func requireUnstorableResult(t *testing.T, ctx context.Context, q *store.Queries, finalizer *recordingRunFinalizer, taskID string) {
+	t.Helper()
+	require.Len(t, finalizer.calls, 1, "the run waits for its timeout")
+	assert.Equal(t, "failed", finalizer.calls[0].status)
+	assert.Equal(t, unstorableWorkerResultError, finalizer.calls[0].errorMessage)
+	assert.Empty(t, finalizer.calls[0].output)
+	task, err := q.GetWorkerTask(ctx, taskID)
+	require.NoError(t, err)
+	assert.Equal(t, domain.WorkerTaskStatusFailed, task.Status)
+}

@@ -271,7 +271,10 @@ func (e resultChannelEntry) matches(projectID, workerID string, result *workerv1
 // Deprecated: use ErrNoWorkerForQueue.
 var ErrNoWorkerAvailable = ErrNoWorkerForQueue
 
-const invalidWorkerOutputError = "worker returned invalid output_json"
+const (
+	invalidWorkerOutputError    = "worker returned invalid output_json"
+	unstorableWorkerResultError = "worker returned a result that cannot be stored, such as one with a NUL character"
+)
 
 // WorkerDispatch assigns a run to the least-loaded active worker for the
 // run's queue and project. It:

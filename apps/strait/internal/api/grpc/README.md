@@ -38,6 +38,8 @@ in a request; `internal/worker` reaches it through `internal/dispatch`.
   that stream's receive loop. If that does not help, the stream closes with `Unavailable`
   (disconnect reason `result_not_stored`) and its open assignments stay open: the worker has 30 s to
   reconnect and report the result in `in_flight_tasks`, then each waiting dispatch requeues its own.
+- A result PostgreSQL cannot store (a NUL character, text that is not UTF-8) fails the attempt at once, as
+  an output that is not JSON does. The stored error is a fixed text.
 - A result no dispatch waits for is stored with its assignment before the finalizer runs, so the
   sweep takes it over when the finalizer fails.
 - A panic in a goroutine of a stream closes that stream with `Internal` (disconnect reason

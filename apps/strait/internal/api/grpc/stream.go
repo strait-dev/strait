@@ -1184,6 +1184,23 @@ func retryResultWrite(ctx context.Context, until time.Time, write func(context.C
 	}
 }
 
+// storeResultOrFail is retryResultWrite for a result whose value the database may
+// refuse, such as a text with a NUL character. It would be refused each time, and
+// the run would wait for its timeout, so fail then makes the result a failure
+// with a text the database takes, and that is stored instead.
+func storeResultOrFail(
+	ctx context.Context, until time.Time, workerID, runID string, write func(context.Context) error, fail func(),
+) error {
+	err := retryResultWrite(ctx, until, write)
+	if !resultRefused(err) {
+		return err
+	}
+	slog.Warn("grpc worker result: the database refuses its value - treating as failure",
+		fieldWorkerID, workerID, "run_id", runID, fieldError, err)
+	fail()
+	return retryResultWrite(ctx, until, write)
+}
+
 func tryResultWrite(ctx context.Context, write func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, taskResultWriteTimeout)
 	defer cancel()
@@ -1292,8 +1309,10 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 		tr.OutputJson = nil
 	}
 
-	err := retryResultWrite(ctx, s.resultRetryUntil(), func(ctx context.Context) error {
+	err := storeResultOrFail(ctx, s.resultRetryUntil(), workerID, tr.GetRunId(), func(ctx context.Context) error {
 		return s.storeTaskResult(ctx, workerID, projectID, tr)
+	}, func() {
+		tr.Status, tr.ErrorMessage, tr.OutputJson = wordFailed, unstorableWorkerResultError, nil
 	})
 	if err == nil {
 		return nil
@@ -1596,9 +1615,9 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			t.OutputJson = nil
 		}
 
-		err := retryResultWrite(ctx, retryUntil, func(ctx context.Context) error {
+		err := storeResultOrFail(ctx, retryUntil, workerID, t.GetRunId(), func(ctx context.Context) error {
 			return s.reconcileInFlightTask(ctx, scope, workerID, projectID, t)
-		})
+		}, func() { failUnstorableTask(t) })
 		if err == nil {
 			continue
 		}
@@ -1613,6 +1632,15 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 		}
 	}
 	return nil
+}
+
+// failUnstorableTask makes the report of t a failure whose text the database takes.
+// An abandoned attempt stays one: it counts differently from a failure.
+func failUnstorableTask(t *workerv1.InFlightTask) {
+	if t.GetStatus() != workertask.StatusAbandoned {
+		t.Status = wordFailed
+	}
+	t.ErrorMessage, t.OutputJson = unstorableWorkerResultError, nil
 }
 
 // reconcileInFlightTask makes one try at settling a task the worker reports. An
