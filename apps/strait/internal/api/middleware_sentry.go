@@ -24,7 +24,7 @@ func (s *Server) sentryScope(next http.Handler) http.Handler {
 //
 //nolint:contextcheck,nolintlint // the request passed in carries the context.
 func (s *Server) serveAuthenticated(next http.Handler, w http.ResponseWriter, r *http.Request) {
-	r = r.WithContext(databaseScope(r))
+	r = s.prefetchPersonTrigger(r.WithContext(databaseScope(r)))
 	s.configureHTTPSentryScope(r)
 	next.ServeHTTP(w, r)
 }

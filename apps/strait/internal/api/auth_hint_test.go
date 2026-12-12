@@ -36,8 +36,10 @@ type trip []string
 type tripLog struct {
 	mu    sync.Mutex
 	trips []trip
-	// failNextPipeline makes the next pipeline fail before it reaches Redis.
+	// failNextPipeline makes the next pipeline fail before it reaches Redis, and failPipelineOf the
+	// next one with this command.
 	failNextPipeline atomic.Bool
+	failPipelineOf   atomic.Pointer[string]
 }
 
 func (l *tripLog) DialHook(next redis.DialHook) redis.DialHook {
@@ -89,6 +91,9 @@ func (l *tripLog) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.Proc
 			l.trips = append(l.trips, t)
 			l.mu.Unlock()
 			if l.failNextPipeline.CompareAndSwap(true, false) {
+				return net.ErrClosed
+			}
+			if of := l.failPipelineOf.Load(); of != nil && slices.Contains(t, *of) && l.failPipelineOf.CompareAndSwap(of, nil) {
 				return net.ErrClosed
 			}
 		}

@@ -111,7 +111,12 @@ func (c *permissionCache) GetContext(ctx context.Context, projectID, userID stri
 		}
 		return nil, false
 	}
-	perms, err := c.inner.Get(ctx, c.key(projectID, userID), nil)
+	key := c.key(projectID, userID)
+	if perms, ok := c.inner.Prefetched(ctx, key, prefetched[string, []string](ctx)); ok {
+		c.hits.Add(ctx, 1)
+		return perms, true
+	}
+	perms, err := c.inner.Get(ctx, key, nil)
 	if err != nil {
 		c.misses.Add(ctx, 1)
 		return nil, false

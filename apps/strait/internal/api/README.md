@@ -88,6 +88,12 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    answers 429 with `Retry-After` past its line; then `rlsTxMiddleware` begins a transaction with the
    project set as the row level security scope (`store.BeginRequestTx`, which sends both with the first
    statement of the handler).
+
+   What decides a trigger is read from Redis on every request: the authentication throttle, the key, the
+   quota and the job's dependencies in one pipeline (`prefetchAuth`), or, for a signed-in person, the
+   permissions, the quota and the dependencies (`prefetchPersonTrigger`). Each cache serves such a read
+   only where it would have served its own, so a revoked key, a removed permission or a lowered quota holds
+   for the next request.
 5. **Handler**: builds a scope from the request, calls the store and the owning module, and returns
    typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
    run and its ready event commit together.

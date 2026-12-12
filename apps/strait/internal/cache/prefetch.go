@@ -47,19 +47,32 @@ func (t *Tier[K, V]) GetConsistentVersionedPrefetched(
 	loader VersionedLoadFunc[K, V],
 	pre *Prefetch[K, V],
 ) (Versioned[V], error) {
-	if t != nil && pre != nil && pre.tier == t && pre.key == key {
-		if entry, ok := t.servePrefetched(ctx, key, minVersion, pre); ok {
-			if entry.Negative {
-				var zero V
-				return Versioned[V]{Value: zero, Version: entry.Version}, nil
-			}
-			return Versioned[V]{Value: t.clone(entry.Value), Version: entry.Version}, nil
+	if entry, ok := t.servePrefetched(ctx, key, minVersion, pre); ok {
+		if entry.Negative {
+			var zero V
+			return Versioned[V]{Value: zero, Version: entry.Version}, nil
 		}
+		return Versioned[V]{Value: t.clone(entry.Value), Version: entry.Version}, nil
 	}
 	return t.GetConsistentVersioned(ctx, key, minVersion, loader)
 }
 
+// Prefetched returns the value of a read made already, under the rule of
+// GetConsistentVersionedPrefetched, for a cache that does not load through its tier. False means
+// the caller reads as usual.
+func (t *Tier[K, V]) Prefetched(ctx context.Context, key K, pre *Prefetch[K, V]) (V, bool) {
+	entry, ok := t.servePrefetched(ctx, key, 0, pre)
+	if !ok || entry.Negative {
+		var zero V
+		return zero, false
+	}
+	return t.clone(entry.Value), true
+}
+
 func (t *Tier[K, V]) servePrefetched(ctx context.Context, key K, minVersion int64, pre *Prefetch[K, V]) (cacheEntry[V], bool) {
+	if t == nil || pre == nil || pre.tier != t || pre.key != key {
+		return cacheEntry[V]{}, false
+	}
 	entry, err := pre.l2.decodeGet(pre.cmd)
 	if err != nil || entry.Barrier || entry.Version < max(minVersion, t.floors.get(key)) {
 		return cacheEntry[V]{}, false

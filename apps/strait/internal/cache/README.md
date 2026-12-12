@@ -12,6 +12,7 @@ each process, an optional shared L2 in Redis, and a bus that tells other nodes w
   pipeline the caller sends with other reads, and the read that serves it. The tier serves the
   answer only when `GetConsistentVersioned` would have served the entry it read (not a barrier, not
   older than the minimum version or a floor); every other answer, or none, is read the ordinary way.
+  `Tier.Prefetched` returns the value alone, under the same rules, for a cache with a loader of its own.
 - `L2[K, V]` and `NewRedisL2`: the shared level. An L2 failure is never a caller's error: the
   loader runs instead.
 - `Registry`: maps a bus namespace to a `NamespaceHandler`. `Handle` applies one message;

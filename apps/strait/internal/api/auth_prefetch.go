@@ -13,14 +13,14 @@ import (
 )
 
 // authPrefetch is what the first round trip of an API key request found: the
-// lockout of the client address, the shared-cache entry of the key and, when the
-// process has seen the key before, the quota of the project it expects the key to
-// belong to. The reads share one pipeline.
+// lockout of the client address, the shared-cache entry of the key, for a trigger
+// the dependencies of the job its path names and, when the process has seen the
+// key before, the quota of the project it expects the key to belong to. The reads
+// share one pipeline.
 //
-// Only the first two are what the request needs. The third is a guess, and it
-// is used only when the key row names the project that was guessed (see
-// settle); every other outcome drops it and the quota is read when the rate
-// limit needs it, as it was before.
+// The quota is a guess, and it is used only when the key row names the project
+// that was guessed (see settle); every other outcome drops it and the quota is
+// read when the rate limit needs it.
 type authPrefetch struct {
 	keyHash string
 	check   ratelimit.AuthCheck
@@ -28,6 +28,8 @@ type authPrefetch struct {
 	// guess is the project the hint named, empty when it named none.
 	guess string
 	quota *straitcache.Prefetch[string, *store.ProjectQuota]
+	// dependencies is nil unless the request triggers a job.
+	dependencies *jobDependencyRead
 }
 
 // prefetchAuth sends the lockout, key and guessed quota reads of a request in one
@@ -53,6 +55,7 @@ func (s *Server) prefetchAuth(r *http.Request, clientIP string) *authPrefetch {
 			}
 		}
 	}
+	pre.dependencies = s.queueJobDependencies(ctx, pipe, r)
 	// The send's error is read by the checks: a missing counter answers redis.Nil,
 	// and a pipeline that did not reach Redis leaves every read unanswered, which
 	// they treat as no answer.
@@ -79,6 +82,7 @@ func (p *authPrefetch) lookup(s *Server) access.KeyLookup {
 // the request only when the key belongs to the project that was guessed; the hint
 // is learned or corrected from the key row either way.
 func (p *authPrefetch) settle(ctx context.Context, s *Server, key *domain.APIKey) context.Context {
+	ctx = withPrefetch(ctx, p.dependencies)
 	switch p.guess {
 	case "":
 		recordAuthKeyHint(ctx, authKeyHintMiss)

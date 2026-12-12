@@ -208,7 +208,7 @@ func (s *Server) jobHasDependencies(ctx context.Context, projectID, jobID string
 		s.recordTriggerDependencyGate(ctx, "list_error")
 		return false, fmt.Errorf("scope job dependencies: %w", err)
 	}
-	deps, err := s.listCachedJobDependencies(ctx, scope, jobID, 1000)
+	deps, err := s.listCachedJobDependencies(ctx, scope, jobID, triggerDependencyLimit)
 	if err != nil {
 		s.recordTriggerDependencyGate(ctx, "list_error")
 		return false, fmt.Errorf("list job dependencies: %w", err)

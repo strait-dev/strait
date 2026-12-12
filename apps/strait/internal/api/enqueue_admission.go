@@ -26,6 +26,12 @@ type leasePreparer interface {
 	PrepareLeases(ctx context.Context, projectIDs []string)
 }
 
+// What follows the id in the path of a request that creates runs.
+const (
+	triggerAction     = "trigger"
+	bulkTriggerAction = "trigger/bulk"
+)
+
 // isWorkflowTriggerRequest reports whether r triggers a workflow, which creates the runs of its
 // first steps in the request's transaction.
 func isWorkflowTriggerRequest(r *http.Request) bool {
@@ -37,7 +43,7 @@ func isWorkflowTriggerRequest(r *http.Request) bool {
 		return false
 	}
 	workflowID, tail, ok := strings.Cut(rest, "/")
-	return ok && workflowID != "" && tail == "trigger"
+	return ok && workflowID != "" && tail == triggerAction
 }
 
 // prepareLeaseBeforeTx tops up the project's rate limit lease for a request that triggers a
@@ -68,7 +74,7 @@ func isSingleTriggerRequest(r *http.Request) bool {
 		return false
 	}
 	jobID, tail, ok := strings.Cut(rest, "/")
-	return ok && jobID != "" && tail == "trigger"
+	return ok && jobID != "" && tail == triggerAction
 }
 
 // admitEnqueueBeforeTx takes the project's enqueue token for a request that

@@ -23,7 +23,10 @@ type jobDependencyCache struct {
 
 const jobDependencyCacheNamespace = "api_job_dependencies"
 
-var jobDependencyCachedPageLimits = [...]int{defaultPageLimit + 1, 1000}
+// triggerDependencyLimit is how many dependencies of a job a trigger reads.
+const triggerDependencyLimit = 1000
+
+var jobDependencyCachedPageLimits = [...]int{defaultPageLimit + 1, triggerDependencyLimit}
 
 func newJobDependencyCache(ttl time.Duration, deps ...apiCacheDeps) *jobDependencyCache {
 	if ttl <= 0 {
@@ -105,7 +108,7 @@ func (c *jobDependencyCache) List(
 		loaded, err := loader(ctx, key)
 		return loaded.Value, err
 	}
-	return readThrough(ctx, c.tier, key, loader, nil)
+	return readThrough(ctx, c.tier, key, loader, prefetched[jobDepsCacheKey, []domain.JobDependency](ctx))
 }
 
 func (c *jobDependencyCache) InvalidateJob(ctx context.Context, jobID string) {
@@ -162,6 +165,11 @@ func (c *jobDependencyCache) RefreshJob(
 
 func (c *jobDependencyCache) cacheEnabled() bool {
 	return c != nil && c.tier != nil
+}
+
+// triggerDependenciesKey is the entry a trigger of the job reads.
+func triggerDependenciesKey(jobID string) jobDepsCacheKey {
+	return jobDepsCacheKey{JobID: jobID, Limit: triggerDependencyLimit}
 }
 
 func jobDependencyCacheableLimit(limit int) bool {
