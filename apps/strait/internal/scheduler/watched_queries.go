@@ -26,6 +26,8 @@ func DefaultWatchedQueries() []WatchedQuery {
 		},
 		{
 			Name: "StaleRuns",
+			// state-ok: the open attempts are read through their own partial index, and each names
+			// its run.
 			SQL: `SELECT r.id FROM runs r
 				JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
 				WHERE r.state = 'running' AND a.heartbeat_at < now() - a.lease_duration

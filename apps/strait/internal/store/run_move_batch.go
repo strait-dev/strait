@@ -276,6 +276,7 @@ const (
 	WHERE i.ord BETWEEN 0 AND 2147483647
 )`
 
+	// state-ok: each input row names its run by id.
 	runBatchCandidates = `SELECT r.id, i.* FROM runs r
 	JOIN input i ON i.run_id = r.id
 	WHERE r.state = i.from_state

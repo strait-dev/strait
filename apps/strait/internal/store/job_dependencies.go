@@ -410,6 +410,7 @@ func (q *Queries) ListRunsWithSatisfiedDependencies(ctx context.Context, runs []
 
 	// One deciding run is read for each distinct job and key, however many runs
 	// wait on it. Each branch keeps a predicate its index can serve.
+	// state-ok: idx_runs_definition_created and idx_runs_idempotency find the runs of the job.
 	const latest = `
 		SELECT r.state FROM runs r
 		WHERE r.definition_id = k.depends_on_job_id
@@ -482,6 +483,7 @@ func (q *Queries) ListRunsWithSatisfiedDependencies(ctx context.Context, runs []
 }
 
 func (q *Queries) findLatestTerminalDependencyRun(ctx context.Context, jobID, idempotencyKey, dependencyKey string) (*domain.JobRun, error) {
+	// state-ok: idx_runs_definition_created and idx_runs_idempotency find the runs of the job.
 	baseQuery := `SELECT ` + runSelectColumns() + `
 		FROM runs r
 		WHERE r.definition_id = $1

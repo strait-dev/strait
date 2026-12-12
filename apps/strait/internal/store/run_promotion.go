@@ -31,6 +31,7 @@ func ActivateScheduledRuns(ctx context.Context, db DBTX, limit int) ([]*domain.J
 // continues, so a pause does not spend an attempt.
 func RequeuePausedRuns(ctx context.Context, db DBTX, workflowRunID string) ([]*domain.JobRun, error) {
 	query := quietMoveRunsSQL(
+		// state-ok: the steps of the workflow run name their runs by id.
 		workflowRunMembers+` AND r.state = 'paused' ORDER BY r.id FOR UPDATE OF r`,
 		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(),
 		 started_at = NULL, finished_at = NULL, next_retry_at = NULL`,

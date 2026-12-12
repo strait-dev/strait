@@ -1332,6 +1332,19 @@ linters:
               desc: "runs may import cache, dispatch, events, projects, ratelimit, record, usage and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
+        runstatelint:
+          list-mode: lax
+          files:
+            - "**/internal/runstatelint/**"
+            - "!$test"
+          allow:
+            - "strait/internal/runstatelint$"
+            - "strait/internal/runstatelint/"
+          deny:
+            - pkg: "strait/"
+              desc: "runstatelint may import no other internal package; see docs/architecture/overview.md"
+            - pkg: "github.com/jackc/pgx"
+              desc: "only internal/store imports the database driver"
         scheduler:
           list-mode: lax
           files:
@@ -1730,6 +1743,7 @@ linters:
             - "!**/internal/rest/**"
             - "!**/internal/rules/**"
             - "!**/internal/runs/**"
+            - "!**/internal/runstatelint/**"
             - "!**/internal/scheduler/**"
             - "!**/internal/skiplocklint/**"
             - "!**/internal/store/**"

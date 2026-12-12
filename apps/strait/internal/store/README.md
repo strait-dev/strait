@@ -160,7 +160,9 @@ created by Strait v1 is refused.
   update or delete of that kind does the same, or reads `moved`.
 - **A query that finds runs by state names `index_state` too.** It reads `active` for queued and for running
   runs and the state itself for every other, and the state indexes of `runs` name it instead of `state`, so a
-  claim is a HOT update that writes no index. `state` stays in the query and decides. An index that names `state`, also in its predicate, makes every claim
+  claim is a HOT update that writes no index. `state` stays in the query and decides. `internal/runstatelint`
+  fails the test run for a query with `state` alone; one that another index serves says which in a
+  `// state-ok: <reason>` comment above it. An index that names `state`, also in its predicate, makes every claim
   write all the indexes again.
 - **Queued and running runs are counted from the slots** (`run_counts.go`). Running is the slots whose run is
   `running`, queued is the active runs less those, both in one statement. Every running run has a slot, so a

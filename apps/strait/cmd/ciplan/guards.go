@@ -60,6 +60,7 @@ var sourceGuards = []guard{
 	{dir: "internal/queue", tests: []string{
 		"TestReaderDiscipline_ASTWalkHasNoPanic", "TestReaderDiscipline_RunSelectsFilterVisibility",
 	}},
+	{dir: "internal/runstatelint", tests: []string{"TestRepositoryFindsRunsByIndexState"}},
 	{dir: "internal/skiplocklint", tests: []string{"TestRepositoryUsesOnlyTheAllowList"}},
 	{dir: "internal/store", tests: []string{
 		"TestBigValuePlacement", "TestDB087EveryPoolGoesThroughNewPoolConfig", "TestEngineUnscopedReadsAreListed",

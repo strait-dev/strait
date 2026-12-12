@@ -203,6 +203,7 @@ const runInsertValues = `i.id, s.project_id, s.environment_id, s.definition_id, 
 	CASE WHEN i.triggered_by = '` + string(domain.TriggerWorkflow) + `' THEN i.timeout_secs
 		ELSE LEAST(i.timeout_secs, s.timeout_secs) END`
 
+// state-ok: idx_runs_idempotency finds the runs of the key.
 const runInsertIdempotencyGuard = `
 	  AND NOT EXISTS (
 		SELECT 1 FROM runs d

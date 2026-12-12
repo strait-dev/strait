@@ -254,6 +254,7 @@ func toolUnits() []Unit {
 		tool("docscheck"),
 		tool("gostmtlint"),
 		tool("migrationlint"),
+		tool("runstatelint"),
 		tool("skiplocklint"),
 	}
 }

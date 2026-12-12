@@ -200,6 +200,7 @@ func runStateSets(args *sqlArgs, to domain.RunStateName, fields map[string]any) 
 func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, attempt *int, within *runTenant) (bool, error) {
 	var args sqlArgs
 	idArg := args.add(id)
+	// state-ok: the first condition names the run by id.
 	where := []string{"r.id = " + idArg, "r.state = " + args.add(from)}
 	if attempt != nil {
 		where = append(where, "r.attempt = "+args.add(*attempt))
@@ -590,6 +591,7 @@ func (q *Queries) cancelChildRuns(ctx context.Context, parentIDs []string, finis
 		args = append(args, projectID)
 	}
 	query := moveRunsSQL(
+		// state-ok: idx_runs_parent finds the children.
 		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND state IN `+runUnfinishedStates+within+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT count(*) FROM moved`,
@@ -788,6 +790,7 @@ func (q *Queries) cancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID 
 		args = append(args, projectID)
 	}
 	query := moveRunsSQL(
+		// state-ok: the steps of the workflow run name their runs by id.
 		`SELECT r.id FROM runs r
 		 JOIN workflow_step_runs wsr ON wsr.job_run_id = r.id
 		 WHERE wsr.workflow_run_id = $3::uuid AND r.state IN `+runUnfinishedStates+within+`
@@ -808,6 +811,7 @@ func (q *Queries) MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRu
 	defer span.End()
 
 	query := quietMoveRunsSQL(
+		// state-ok: the steps of the workflow run name their runs by id.
 		workflowRunMembers+` AND r.state = 'running' ORDER BY r.id FOR UPDATE OF r`,
 		`state = 'paused', `+runReleaseClaimSet,
 		`SELECT count(*) FROM moved`,

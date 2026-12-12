@@ -51,6 +51,7 @@ func (q *Queries) AggregateHourlyStats(ctx context.Context, hour time.Time) erro
 	// Launch performance analytics do not read retired model usage cost. Runtime
 	// cost totals come from billing_cost_events, and per-job compute-cost
 	// attribution can be wired here when that source includes job IDs.
+	// state-ok: the hour is read by created_at, and no index of runs on state leads with the time.
 	query := `
 		WITH target_runs AS (
 			SELECT

@@ -184,7 +184,9 @@ and deleting a step would scan every step run without it.
 `index_state` is a stored generated column, so it cannot drift from `state`. An index on an expression
 over `state` would not do: Postgres counts it as naming `state`, and the claim is then not HOT. A
 query that finds runs by state filters on both columns, `index_state` for the index and `state` for
-the truth.
+the truth, or names in a `// state-ok:` comment the other index that finds its runs.
+[`internal/runstatelint`](../../internal/runstatelint/README.md) fails the test run for one that does
+neither.
 
 ### Counting queued and running runs
 
