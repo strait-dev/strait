@@ -18,6 +18,8 @@ Run the bundled backup script from the repo root:
 
 The script writes a gzipped SQL dump to `./backups` and prunes backups older than 30 days. The dump holds the database and the roles it grants rights to, without their passwords, which stay in `.env.selfhost`.
 
+When PostgreSQL cannot be dumped, the script prints the reason, exits with status 1, writes no backup, and removes none. A file named `strait_*.sql.gz` is always a complete backup.
+
 Check the result:
 
 ```bash
@@ -32,7 +34,7 @@ Example cron entry:
 0 3 * * * cd /path/to/strait && ./packages/scripts/selfhost-backup.sh
 ```
 
-Send backup logs to the same place as your host logs. A backup that fails silently is not a backup.
+Send backup logs to the same place as your host logs, and alert on an exit status other than 0. A backup that fails silently is not a backup.
 
 ## 3. Copy Backups Off the Host
 
