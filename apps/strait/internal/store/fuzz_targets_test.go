@@ -111,9 +111,6 @@ type fuzzCaptureTx struct {
 }
 
 func (t *fuzzCaptureTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if strings.Contains(sql, "pg_advisory_xact_lock") {
-		return pgconn.CommandTag{}, nil
-	}
 	return t.capture.Exec(ctx, sql, args...)
 }
 
@@ -122,6 +119,9 @@ func (t *fuzzCaptureTx) Query(ctx context.Context, sql string, args ...any) (pgx
 }
 
 func (t *fuzzCaptureTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "pg_try_advisory_xact_lock") {
+		return lockTakenRow{}
+	}
 	return t.capture.QueryRow(ctx, sql, args...)
 }
 

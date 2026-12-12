@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,20 @@ import (
 type fakeNoRowsRow struct{}
 
 func (fakeNoRowsRow) Scan(_ ...any) error { return pgx.ErrNoRows }
+
+// lockTakenRow answers a try-lock statement: every lock it asks for was free.
+type lockTakenRow struct{}
+
+func (lockTakenRow) Scan(dest ...any) error {
+	for _, d := range dest {
+		taken, ok := d.(*bool)
+		if !ok {
+			return fmt.Errorf("lockTakenRow: cannot scan into %T", d)
+		}
+		*taken = true
+	}
+	return nil
+}
 
 type idempotencyDeleteErrBeginner struct {
 	tx *idempotencyDeleteErrTx
@@ -51,9 +66,6 @@ type idempotencyDeleteErrTx struct {
 
 func (d *idempotencyDeleteErrTx) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 	switch {
-	case strings.Contains(sql, "pg_advisory_xact_lock"):
-		d.calls = append(d.calls, "advisory_lock")
-		return pgconn.CommandTag{}, nil
 	case strings.Contains(sql, "DELETE FROM idempotency_keys"):
 		d.calls = append(d.calls, "delete")
 		return pgconn.CommandTag{}, d.deleteErr
@@ -68,6 +80,9 @@ func (d *idempotencyDeleteErrTx) Query(_ context.Context, _ string, _ ...any) (p
 
 func (d *idempotencyDeleteErrTx) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	switch {
+	case strings.Contains(sql, "pg_try_advisory_xact_lock"):
+		d.calls = append(d.calls, "advisory_lock")
+		return lockTakenRow{}
 	case strings.Contains(sql, "INSERT INTO idempotency_keys"):
 		d.calls = append(d.calls, "insert")
 	case strings.Contains(sql, "SELECT status"):

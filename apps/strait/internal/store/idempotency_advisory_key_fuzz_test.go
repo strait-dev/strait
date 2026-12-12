@@ -19,8 +19,8 @@ func FuzzIdempotencyAdvisoryKey_DeterministicAndDistinct(f *testing.F) {
 	f.Add(string([]byte{0, 1, 2, 255}), string([]byte{255, 254, 253}))
 
 	f.Fuzz(func(t *testing.T, projectID, key string) {
-		a := idempotencyAdvisoryKey(projectID, key)
-		b := idempotencyAdvisoryKey(projectID, key)
+		a := idempotencyAdvisoryKeys(projectID, key)
+		b := idempotencyAdvisoryKeys(projectID, key)
 		require.Equal(t,
 
 			b,
@@ -29,7 +29,7 @@ func FuzzIdempotencyAdvisoryKey_DeterministicAndDistinct(f *testing.F) {
 		// Swap: must usually differ. When projectID == key the hash is naturally
 		// equal under swap, so only assert when they differ.
 		if projectID != key {
-			swapped := idempotencyAdvisoryKey(key, projectID)
+			swapped := idempotencyAdvisoryKeys(key, projectID)
 			require.NotEqual(
 				t,
 				a, swapped)

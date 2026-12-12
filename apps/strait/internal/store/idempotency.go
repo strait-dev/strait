@@ -66,8 +66,14 @@ func (q *Queries) sameRequestHash(stored, requestHash string) bool {
 
 // idempotencyMaxAttempts bounds the retry budget when Postgres reports a
 // transient failure (serialization_failure, deadlock_detected, lock_timeout)
-// during the advisory-lock-protected insert path.
+// during the advisory-lock-protected insert path, or when only one of the key's
+// two locks was free.
 const idempotencyMaxAttempts = 3
+
+// errIdempotencyLockSplit means one of the key's two advisory locks was free and
+// the other was not: either two requests with this key took one each, which a
+// second try settles, or another key holds one of them.
+var errIdempotencyLockSplit = errors.New("idempotency locks are split")
 
 type encryptedIdempotencyResponseBody struct {
 	Encrypted bool   `json:"encrypted"`
@@ -109,29 +115,16 @@ func idempotencyBackoffWithJitter(attempt int) time.Duration {
 	return time.Duration(float64(base) * (1 + delta))
 }
 
-// idempotencyAdvisoryKey derives a stable 64-bit advisory-lock key from
-// (projectID, key). Length-prefixing each segment removes ambiguity from a
-// shared separator byte (e.g., ("a", "b:c") vs ("a:b", "c")).
+// idempotencyAdvisoryKeys derives the two advisory-lock keys of (projectID, key)
+// from the two halves of one SHA-256. Length-prefixing each segment removes
+// ambiguity from a shared separator byte (e.g., ("a", "b:c") vs ("a:b", "c")).
 //
-// Collision math: SHA-256 truncated to 64 bits behaves as a uniform hash
-// over the advisory-lock keyspace (2^64). By the birthday bound, the
-// probability of any collision among N distinct (project, key) pairs is
-// roughly N^2 / 2^65. Examples:
-//
-//	N = 1,000,000      -> ~2.7e-8  (1 chance in 37 million)
-//	N = 100,000,000    -> ~2.7e-4  (1 chance in ~3,700)
-//	N = 1,000,000,000  -> ~2.7e-2  (~3%, exceptionally large tenant scale)
-//
-// A collision means two unrelated (project, key) pairs serialize on the
-// same pg_advisory_xact_lock, costing one extra microsecond of contention
-// (project_id, key) PRIMARY KEY constraint on idempotency_keys; the
-// advisory lock is purely a contention reducer that lets us avoid the
-// row-lock + deadlock-prone INSERT-then-SELECT pattern.
-//
-// If the platform ever scales past ~10^8 active idempotency keys in a
-// single instance, revisit: either widen the advisory key (e.g., go to
-// 128-bit advisory keys via the two-bigint API) or shard by project_id.
-func idempotencyAdvisoryKey(projectID, key string) int64 {
+// The advisory-lock space is 64 bits wide and every lock of the database shares
+// it, so one lock can be held for another key, or for something else entirely. A
+// key counts as held only when both its locks are, which two different keys
+// share with a chance of 2^-128. The (project_id, key) primary key decides who
+// owns the key in every case; the locks only answer without waiting.
+func idempotencyAdvisoryKeys(projectID, key string) [2]int64 {
 	h := sha256.New()
 	var lenBuf [4]byte
 	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(projectID))) //nolint:gosec // projectID is a bounded identifier (well under 2^32 bytes)
@@ -141,7 +134,10 @@ func idempotencyAdvisoryKey(projectID, key string) int64 {
 	_, _ = h.Write(lenBuf[:])
 	_, _ = h.Write([]byte(key))
 	sum := h.Sum(nil)
-	return int64(binary.BigEndian.Uint64(sum[:8])) //nolint:gosec // intentional truncation to advisory-lock key space
+	return [2]int64{
+		int64(binary.BigEndian.Uint64(sum[:8])),   //nolint:gosec // intentional truncation to advisory-lock key space
+		int64(binary.BigEndian.Uint64(sum[8:16])), //nolint:gosec // intentional truncation to advisory-lock key space
+	}
 }
 
 // logIdempotencyRollbackErr emits a structured warning when a deferred
@@ -181,10 +177,12 @@ func isIdempotencyTransientError(err error) bool {
 // request, "" when there is none to compare; a live key that another hash
 // claimed answers "mismatch" and none of its response.
 //
-// Hot keys are serialized via pg_advisory_xact_lock keyed on a hash of
-// (projectID, key), which bounds contention by lock acquisition rather than
-// row-lock waits on the (project_id, key) primary key. Transient failures
-// (40001/40P01/55P03) are retried up to idempotencyMaxAttempts times.
+// The request that takes a key holds the key's advisory locks until its
+// transaction ends, and its pending row is invisible to others until then. A
+// request that finds the locks taken does not wait, which would hold a
+// connection for as long as the first request runs: it answers from the committed
+// row, or "pending" when there is none. Transient failures (40001/40P01/55P03)
+// are retried up to idempotencyMaxAttempts times.
 func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectScope, key, requestHash string, ttl time.Duration) (outcome string, code int, headers http.Header, body []byte, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TryAcquireIdempotencyKey")
 	defer span.End()
@@ -199,8 +197,12 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 		return "", 0, nil, nil, errors.New("idempotency acquire requires transactional database handle")
 	}
 
-	advisoryKey := idempotencyAdvisoryKey(projectID, key)
-	expiresAt := time.Now().Add(ttl)
+	claim := idempotencyClaim{
+		key:         key,
+		requestHash: requestHash,
+		locks:       idempotencyAdvisoryKeys(projectID, key),
+		expiresAt:   time.Now().Add(ttl),
+	}
 
 	var lastErr error
 	for attempt := range idempotencyMaxAttempts {
@@ -211,11 +213,14 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 			case <-time.After(idempotencyBackoffWithJitter(attempt)):
 			}
 		}
-		status, rs, hdr, body, err := q.tryAcquireWithAdvisoryLock(ctx, beginner, advisoryKey, projectID, key, requestHash, expiresAt)
+		// Locks that stay split belong to another key, so the last attempt goes
+		// on to the primary key instead of refusing a key nobody holds.
+		claim.allowSplit = attempt == idempotencyMaxAttempts-1
+		answer, err := q.tryAcquireWithAdvisoryLock(ctx, beginner, projectID, claim)
 		if err == nil {
-			return status, rs, hdr, body, nil
+			return answer.status, answer.code, answer.headers, answer.body, nil
 		}
-		if !isIdempotencyTransientError(err) {
+		if !errors.Is(err, errIdempotencyLockSplit) && !isIdempotencyTransientError(err) {
 			return "", 0, nil, nil, err
 		}
 		lastErr = err
@@ -223,11 +228,29 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 	return "", 0, nil, nil, fmt.Errorf("idempotency acquire: retries exhausted: %w", lastErr)
 }
 
-//nolint:cyclop,gocognit,gocyclo,maintidx // One transaction under an advisory lock: read the key, then take or refuse it.
-func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeginner, advisoryKey int64, projectID, key, requestHash string, expiresAt time.Time) (outcome string, code int, headers http.Header, body []byte, err error) {
+// idempotencyClaim is one request's attempt to take a key. Its project travels
+// beside it as a plain argument, where TestScopedWritesBind follows it.
+type idempotencyClaim struct {
+	key, requestHash string
+	locks            [2]int64
+	expiresAt        time.Time
+	// allowSplit goes on with only one of the two locks.
+	allowSplit bool
+}
+
+// idempotencyAnswer is what a request with a key is told. Only a completed key
+// carries a response.
+type idempotencyAnswer struct {
+	status  string
+	code    int
+	headers http.Header
+	body    []byte
+}
+
+func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeginner, projectID string, claim idempotencyClaim) (idempotencyAnswer, error) {
 	tx, err := beginner.Begin(ctx)
 	if err != nil {
-		return "", 0, nil, nil, fmt.Errorf("begin idempotency tx: %w", err)
+		return idempotencyAnswer{}, fmt.Errorf("begin idempotency tx: %w", err)
 	}
 	committed := false
 	defer func() {
@@ -237,86 +260,109 @@ func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeg
 		logIdempotencyRollbackErr(tx.Rollback(ctx))
 	}()
 
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", advisoryKey); err != nil {
-		return "", 0, nil, nil, fmt.Errorf("advisory lock: %w", err)
+	answer, err := q.claimIdempotencyKey(ctx, tx, projectID, claim)
+	if err != nil {
+		return idempotencyAnswer{}, err
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return idempotencyAnswer{}, fmt.Errorf("commit idempotency claim: %w", err)
+	}
+	committed = true
+	return answer, nil
+}
 
+// claimIdempotencyKey takes the key on tx, or answers for the request that has
+// it. The locks it takes last until the outermost transaction ends.
+func (q *Queries) claimIdempotencyKey(ctx context.Context, tx pgx.Tx, projectID string, claim idempotencyClaim) (idempotencyAnswer, error) {
+	var first, second bool
+	if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock($1), pg_try_advisory_xact_lock($2)",
+		claim.locks[0], claim.locks[1]).Scan(&first, &second); err != nil {
+		return idempotencyAnswer{}, fmt.Errorf("advisory lock: %w", err)
+	}
+	if !first && !second {
+		// Another request has this key. It may only be replaying the response, so
+		// a committed row answers; without one the request is still running.
+		answer, found, err := q.getIdempotencyKey(ctx, tx, projectID, claim)
+		if err != nil || found {
+			return answer, err
+		}
+		return idempotencyAnswer{status: IdempotencyPending}, nil
+	}
+	if first != second && !claim.allowSplit {
+		return idempotencyAnswer{}, errIdempotencyLockSplit
+	}
+	return q.insertIdempotencyKey(ctx, tx, projectID, claim)
+}
+
+// insertIdempotencyKey takes the key unless a live row already has it.
+func (q *Queries) insertIdempotencyKey(ctx context.Context, tx pgx.Tx, projectID string, claim idempotencyClaim) (idempotencyAnswer, error) {
 	// Insert with RETURNING so the winner avoids the second round-trip.
+	sealedHash := q.sealRequestHash(claim.requestHash)
 	var insertedExpires time.Time
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		INSERT INTO idempotency_keys (project_id, key, status, expires_at, request_hash)
 		VALUES ($1, $2, 'pending', $3, NULLIF($4, ''))
 		ON CONFLICT (project_id, key) DO NOTHING
 		RETURNING expires_at`,
-		projectID, key, expiresAt, q.sealRequestHash(requestHash),
+		projectID, claim.key, claim.expiresAt, sealedHash,
 	).Scan(&insertedExpires)
 	if err == nil {
-		if cmErr := tx.Commit(ctx); cmErr != nil {
-			return "", 0, nil, nil, fmt.Errorf("commit idempotency insert: %w", cmErr)
-		}
-		committed = true
-		return IdempotencyAcquired, 0, nil, nil, nil
+		return idempotencyAnswer{status: IdempotencyAcquired}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", 0, nil, nil, fmt.Errorf("insert idempotency key: %w", err)
+		return idempotencyAnswer{}, fmt.Errorf("insert idempotency key: %w", err)
 	}
 
 	// Conflict: an existing row holds the key. Read it.
-	var status string
+	answer, found, err := q.getIdempotencyKey(ctx, tx, projectID, claim)
+	if err != nil || found {
+		return answer, err
+	}
+	// The existing row has expired. The advisory locks keep this serialized;
+	// replace the stale row in-place.
+	status, err := replaceExpiredIdempotencyRow(ctx, tx, projectID, claim.key, sealedHash, claim.expiresAt)
+	if err != nil {
+		return idempotencyAnswer{}, err
+	}
+	return idempotencyAnswer{status: status}, nil
+}
+
+// getIdempotencyKey answers from the committed row of a key. found is false
+// when there is no live row.
+func (q *Queries) getIdempotencyKey(ctx context.Context, tx pgx.Tx, projectID string, claim idempotencyClaim) (answer idempotencyAnswer, found bool, err error) {
 	var responseStatus *int
-	var responseHeaders []byte
-	var responseBody []byte
+	var responseHeaders, responseBody []byte
 	var storedHash string
 	err = tx.QueryRow(ctx, `
 		SELECT status, response_status, response_headers, response_body, COALESCE(request_hash, '')
 		FROM idempotency_keys
 		WHERE project_id = $1 AND key = $2 AND expires_at > NOW()`,
-		projectID, key,
-	).Scan(&status, &responseStatus, &responseHeaders, &responseBody, &storedHash)
+		projectID, claim.key,
+	).Scan(&answer.status, &responseStatus, &responseHeaders, &responseBody, &storedHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return idempotencyAnswer{}, false, nil
+	}
 	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return "", 0, nil, nil, fmt.Errorf("select idempotency key: %w", err)
-		}
-		// Existing row expired between INSERT and SELECT. The advisory lock
-		// keeps this serialized; replace the stale row in-place.
-		outStatus, replaceErr := replaceExpiredIdempotencyRow(ctx, tx, projectID, key, q.sealRequestHash(requestHash), expiresAt)
-		if replaceErr != nil {
-			return "", 0, nil, nil, replaceErr
-		}
-		if cmErr := tx.Commit(ctx); cmErr != nil {
-			return "", 0, nil, nil, fmt.Errorf("commit expired idempotency replace: %w", cmErr)
-		}
-		committed = true
-		return outStatus, 0, nil, nil, nil
+		return idempotencyAnswer{}, false, fmt.Errorf("select idempotency key: %w", err)
 	}
-
-	if cmErr := tx.Commit(ctx); cmErr != nil {
-		return "", 0, nil, nil, fmt.Errorf("commit idempotency read: %w", cmErr)
+	if !q.sameRequestHash(storedHash, claim.requestHash) {
+		return idempotencyAnswer{status: IdempotencyMismatch}, true, nil
 	}
-	committed = true
-
-	if !q.sameRequestHash(storedHash, requestHash) {
-		return IdempotencyMismatch, 0, nil, nil, nil
-	}
-
-	rs := 0
 	if responseStatus != nil {
-		rs = *responseStatus
+		answer.code = *responseStatus
 	}
-	hdr, hdrErr := unmarshalIdempotencyHeaders(responseHeaders)
-	if hdrErr != nil {
-		return "", 0, nil, nil, fmt.Errorf("decode idempotency headers: %w", hdrErr)
+	if answer.headers, err = unmarshalIdempotencyHeaders(responseHeaders); err != nil {
+		return idempotencyAnswer{}, false, fmt.Errorf("decode idempotency headers: %w", err)
 	}
-	body, bodyErr := q.decryptIdempotencyResponseBody(responseBody)
-	if bodyErr != nil {
-		return "", 0, nil, nil, fmt.Errorf("decode idempotency response body: %w", bodyErr)
+	if answer.body, err = q.decryptIdempotencyResponseBody(responseBody); err != nil {
+		return idempotencyAnswer{}, false, fmt.Errorf("decode idempotency response body: %w", err)
 	}
-	return status, rs, hdr, body, nil
+	return answer, true, nil
 }
 
 // replaceExpiredIdempotencyRow handles the rare race where the SELECT inside
-// tryAcquireWithAdvisoryLock found no live row (the existing entry expired
-// between the INSERT and SELECT). The advisory lock keeps this serialized:
+// insertIdempotencyKey found no live row (the existing entry expired
+// between the INSERT and SELECT). The advisory locks keep this serialized:
 // delete the stale row in-place and re-attempt the INSERT. Returns
 // IdempotencyAcquired on insert win, IdempotencyPending when a concurrent
 // winner inserted ahead of us, or an error otherwise. The caller is

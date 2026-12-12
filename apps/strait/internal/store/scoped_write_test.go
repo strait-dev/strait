@@ -49,7 +49,7 @@ var (
 	// bound queries of their caller. TestScopedWritesBind requires every caller to
 	// bind first.
 	boundByCaller = []string{
-		"deleteJobTx", "deleteWebhookSubscriptionLocked", "tryAcquireWithAdvisoryLock",
+		"deleteJobTx", "deleteWebhookSubscriptionLocked", "tryAcquireWithAdvisoryLock", "claimIdempotencyKey", "insertIdempotencyKey",
 		"dropAuditEventDeadletterWithAuditTx", "replayAuditEventDeadletterTx",
 		"createNotificationChannelWithProjectLimitLocked", "createWebhookSubscriptionWithLimitsLocked", "takeWorkflowRunPlace",
 	}
