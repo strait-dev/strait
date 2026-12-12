@@ -158,8 +158,13 @@ func splitConns(total int32, shares []poolShare) []int32 {
 // or index to find the rows of a short list. Each of its statements names the runs it works on, and
 // such a plan is the cheaper one only while the tables are a few pages long. Postgres keeps the
 // plan of a prepared statement until the table is analyzed again, so a connection that planned on a
-// nearly empty table went on reading all of it for every claim and completion while it grew. Behind
-// a transaction pooler a session setting cannot be sent.
+// nearly empty table went on reading all of it for every claim and completion while it grew.
+//
+// It also keeps every plan it makes. A statement or a trigger that takes arrays looks cheaper to
+// Postgres when planned for the arrays of one call, so it was planned again on every call, which
+// cost several times what running it did. No plan of the pool is better for knowing the ids.
+//
+// Behind a transaction pooler a session setting cannot be sent, and the pool has none of these.
 func NewClassPoolConfig(cfg *config.Config, spec PoolSpec) (*pgxpool.Config, error) {
 	sized := *cfg
 	sized.DBMaxConns, sized.DBMinConns = spec.MaxConns, spec.MinConns
@@ -181,6 +186,7 @@ func NewClassPoolConfig(cfg *config.Config, spec PoolSpec) (*pgxpool.Config, err
 		for _, name := range []string{"enable_seqscan", "enable_hashjoin", "enable_mergejoin"} {
 			params[name] = "off"
 		}
+		params["plan_cache_mode"] = "force_generic_plan"
 	}
 	return poolConfig, nil
 }

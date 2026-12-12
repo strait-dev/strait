@@ -100,6 +100,20 @@ func TestDispatchFindsRunsByIDWhenPlannedOnASmallDatabase(t *testing.T) {
 		return !regexp.MustCompile(`\b(runs|run_attempts)\b`).MatchString(sql)
 	})
 
+	t.Run("DB-103 a statement is planned once, whatever arrays it is given", func(t *testing.T) {
+		var planned, kept int64
+		for _, conn := range pool.AcquireAllIdle(ctx) {
+			var custom, generic int64
+			require.NoError(t, conn.QueryRow(ctx, `
+				SELECT COALESCE(sum(custom_plans), 0), COALESCE(sum(generic_plans), 0)
+				FROM pg_prepared_statements`).Scan(&custom, &generic))
+			planned, kept = planned+custom, kept+generic
+			conn.Release()
+		}
+		assert.Zero(t, planned, "executions that were planned for their own arguments")
+		assert.Positive(t, kept)
+	})
+
 	for _, tc := range []struct{ name, statistics string }{
 		{"DB-102 tables that were never analyzed", `SELECT 1`},
 		{"DB-102 tables analyzed while they hold a few rows", `ANALYZE runs, run_attempts, run_slots, jobs`},

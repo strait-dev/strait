@@ -163,7 +163,7 @@ func TestNewClassPoolConfig(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "mine", got.ConnConfig.RuntimeParams["application_name"])
 	})
-	t.Run("DB-102 only the dispatch pool plans without table scans, and not behind a pooler", func(t *testing.T) {
+	t.Run("DB-102 only the dispatch pool plans without table scans and keeps every plan, and not behind a pooler", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
 			class     store.PoolClass
@@ -183,6 +183,11 @@ func TestNewClassPoolConfig(t *testing.T) {
 			for _, name := range []string{"enable_seqscan", "enable_hashjoin", "enable_mergejoin"} {
 				assert.Equal(t, tc.want, got.ConnConfig.RuntimeParams[name], "%s on %s, pooler %t", name, tc.class, tc.pgBouncer)
 			}
+			wantPlans := ""
+			if tc.want != "" {
+				wantPlans = "force_generic_plan"
+			}
+			assert.Equal(t, wantPlans, got.ConnConfig.RuntimeParams["plan_cache_mode"], "%s, pooler %t", tc.class, tc.pgBouncer)
 		}
 	})
 }
