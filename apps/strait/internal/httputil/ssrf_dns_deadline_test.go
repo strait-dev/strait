@@ -13,16 +13,9 @@ import (
 // so a name server that never answers held the calling goroutine, and the request slot behind
 // it, for the resolver's own timeouts after the request was canceled.
 //
-//nolint:paralleltest // changes the package variable lookupHost
+//nolint:paralleltest // changes net.DefaultResolver
 func TestDUR330_TheGuardedDialDoesNotOutliveItsContextInADNSLookup(t *testing.T) {
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	orig := lookupHost
-	t.Cleanup(func() { lookupHost = orig })
-	lookupHost = func(string) ([]string, error) {
-		<-release
-		return []string{"93.184.216.34"}, nil
-	}
+	silentDNS(t)
 	dial := safeDialContext(nil, func(context.Context, string, string) (net.Conn, error) {
 		t.Error("the dial ran although the lookup never answered")
 		return nil, errors.New("unreachable")

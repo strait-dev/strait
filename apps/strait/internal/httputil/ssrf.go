@@ -73,39 +73,39 @@ func mustParsePrivateRanges() []*net.IPNet {
 // "localhost.", "a.localhost", and "instance-data.ec2.internal" all match.
 var blockedHosts = append([]string{"localhost"}, metadataHosts...)
 
-// lookupHost is the DNS resolver function, replaceable in tests.
-var lookupHost = net.LookupHost
+// lookupHost answers lookups in place of DNS in tests. It is nil in the server.
+var lookupHost func(host string) ([]string, error)
 
 // dnsLookupTimeout is the longest the guard waits for one answer from DNS, however long the
 // request that needs it is willing to wait.
 var dnsLookupTimeout = 10 * time.Second
 
 // lookupHostContext resolves host and returns when ctx ends or dnsLookupTimeout passes, whichever
-// is first. net.LookupHost takes no context, so a name server that never answers would hold the
-// caller for the resolver's own timeouts after its request was canceled. The lookup goroutine
-// itself ends when the resolver gives up, and its buffered answer is dropped.
+// is first, so a name server that never answers does not hold the caller after its request was
+// canceled.
+//
+// It calls LookupIPAddr and not LookupHost: both give the same addresses, but Go's own resolver
+// reads a canceled context only between queries, and only LookupIPAddr returns while a query is
+// still waiting. Callers that look up one name at the same moment may share an answer. Each of
+// them judges every address of it, and dials only an address it judged.
 func lookupHostContext(ctx context.Context, host string) ([]string, error) {
+	if lookupHost != nil {
+		return lookupHost(host)
+	}
 	ctx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
 	defer cancel()
-	type answer struct {
-		addrs []string
-		err   error
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
 	}
-	answered := make(chan answer, 1)
-	lookup := lookupHost
-	go func() {
-		addrs, err := lookup(host)
-		answered <- answer{addrs: addrs, err: err}
-	}()
-	select {
-	case a := <-answered:
-		return a.addrs, a.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	addrs := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		addrs = append(addrs, ip.String())
 	}
+	return addrs, nil
 }
 
-// SetLookupHostForTest replaces the DNS resolver every Guard uses.
+// SetLookupHostForTest answers the lookups of every Guard with fn instead of DNS.
 // It returns a restore function that must be called to reset the original resolver.
 // This is intended for use in tests outside the httputil package.
 func SetLookupHostForTest(fn func(string) ([]string, error)) func() {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -147,12 +148,16 @@ func TestBatchInsertOrder(t *testing.T) {
 func TestEndpointValidationEndsWithTheRequest(t *testing.T) {
 	// A name server that has not answered. With one that answers at once, the
 	// answer and the end of the request race each other.
-	answer := make(chan struct{})
-	t.Cleanup(httputil.SetLookupHostForTest(func(string) ([]string, error) {
-		<-answer
-		return []string{"93.184.216.34"}, nil
-	}))
-	t.Cleanup(func() { close(answer) })
+	t.Cleanup(httputil.SetLookupHostForTest(nil))
+	resolver := net.DefaultResolver
+	t.Cleanup(func() { net.DefaultResolver = resolver })
+	net.DefaultResolver = &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 

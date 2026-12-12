@@ -7,18 +7,6 @@ import (
 	"time"
 )
 
-func blockedLookup(t *testing.T) {
-	t.Helper()
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	orig := lookupHost
-	t.Cleanup(func() { lookupHost = orig })
-	lookupHost = func(string) ([]string, error) {
-		<-release
-		return []string{"93.184.216.34"}, nil
-	}
-}
-
 func returnsWithin(t *testing.T, limit time.Duration, fn func() error) error {
 	t.Helper()
 	done := make(chan error, 1)
@@ -37,10 +25,10 @@ func returnsWithin(t *testing.T, limit time.Duration, fn func() error) error {
 // so a name server that never answered held the API request that registered the URL for the
 // resolver's own timeouts.
 //
-//nolint:paralleltest // changes the package variable lookupHost
+//nolint:paralleltest // changes net.DefaultResolver
 func TestDUR334_ValidatingAURLDoesNotWaitForDNSWithoutABound(t *testing.T) {
 	t.Run("DUR-334 the context of the caller ends the lookup", func(t *testing.T) {
-		blockedLookup(t)
+		silentDNS(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		err := returnsWithin(t, 2*time.Second, func() error {
@@ -55,7 +43,7 @@ func TestDUR334_ValidatingAURLDoesNotWaitForDNSWithoutABound(t *testing.T) {
 	})
 
 	t.Run("DUR-334 a caller with no context still gets a deadline", func(t *testing.T) {
-		blockedLookup(t)
+		silentDNS(t)
 		orig := dnsLookupTimeout
 		dnsLookupTimeout = 50 * time.Millisecond
 		t.Cleanup(func() { dnsLookupTimeout = orig })

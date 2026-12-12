@@ -22,7 +22,8 @@ it; nothing outbound to a customer address bypasses it.
 - `Guard.Validate(ctx, raw)` and `Guard.ValidateViaList(ctx, raw)`: refuse an empty URL, a scheme other
   than http and https, a missing host, internal host names and their subdomains, ambiguous IP spellings
   (octal, short and integer forms), private IP literals, and names that resolve to private addresses. The
-  lookup has its own deadline and ends with `ctx`. `ValidateViaList` also says whether every address the
+  lookup has its own deadline and ends with `ctx`, and leaves no goroutine of this package behind (it uses
+  `LookupIPAddr`, because `LookupHost` waits for the DNS server after its context ended). `ValidateViaList` also says whether every address the
   URL can reach was admitted only because of the list, so a caller can skip its port list for it; a name
   with one public answer does not count. `AllowPrivate(true)` checks the scheme, the IP spelling, and the
   metadata rules, keeps no port list, and accepts a name that does not resolve yet.
