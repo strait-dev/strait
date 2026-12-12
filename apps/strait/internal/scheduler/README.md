@@ -11,7 +11,9 @@ and dispatched by `internal/worker`.
 
 - `New(ctx, cfg, store, queue, wfCallback, wfTrigger, opts...) *Scheduler` and `Scheduler.Start`
   and `Stop`. Every loop is a `schedulerComponent` in `components.go`; `trackComponents` runs each in
-  a goroutine with panic capture and a bounded shutdown (`SCHEDULER_COMPONENT_SHUTDOWN_TIMEOUT`).
+  a goroutine with panic capture, restarts, and a bounded shutdown
+  (`SCHEDULER_COMPONENT_SHUTDOWN_TIMEOUT`). A component that panicked and started again is still
+  running for `Stop`, which names it when it is not done at the deadline.
 - `Job`: one periodic pass, with its name, interval, advisory lock and pass. `Job.Run` ticks,
   checks in with Sentry and logs a failed pass; `Job.RunOnce` makes one pass. A job with a `Next`
   passes sooner than its interval when that names work due earlier. A component gives its

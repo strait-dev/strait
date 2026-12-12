@@ -83,36 +83,41 @@ type sentrySchedulerMetadata struct {
 // the process exits and the process manager replaces it. A shutdown during the
 // backoff ends the component without a restart.
 func safeGoWithContext(ctx context.Context, meta sentrySchedulerMetadata, wg *conc.WaitGroup, name string, fn func(context.Context)) {
-	wg.Go(func() {
-		policy := componentRestartPolicy
-		var panics []time.Time
-		for {
-			if !runComponentAttempt(ctx, meta, name, fn) {
-				return
-			}
+	wg.Go(func() { superviseComponent(ctx, meta, name, fn) })
+}
 
-			panics = panicsWithin(panics, time.Now(), policy.window)
-
-			if len(panics) >= policy.maxPanics {
-				slog.Error("scheduler component keeps panicking, crashing process",
-					componentKey, name, "panics", len(panics), "window", policy.window)
-				recordComponentPanic(ctx, name, "crash_loop_exit")
-				exitFunc(1)
-				return
-			}
-			if ctx.Err() != nil {
-				return
-			}
-
-			backoff := restartBackoff(policy.initialBackoff, policy.maxBackoff, len(panics))
-			slog.Warn("scheduler component restarting after panic",
-				componentKey, name, "backoff", backoff, "panics_in_window", len(panics))
-			recordComponentPanic(ctx, name, "restarted")
-			if !waitToRestart(ctx, backoff) {
-				return
-			}
+// superviseComponent runs fn under the restart policy of safeGoWithContext. It
+// returns when the component has ended for good: fn returned, ctx is over, or no
+// restart is left.
+func superviseComponent(ctx context.Context, meta sentrySchedulerMetadata, name string, fn func(context.Context)) {
+	policy := componentRestartPolicy
+	var panics []time.Time
+	for {
+		if !runComponentAttempt(ctx, meta, name, fn) {
+			return
 		}
-	})
+
+		panics = panicsWithin(panics, time.Now(), policy.window)
+
+		if len(panics) >= policy.maxPanics {
+			slog.Error("scheduler component keeps panicking, crashing process",
+				componentKey, name, "panics", len(panics), "window", policy.window)
+			recordComponentPanic(ctx, name, "crash_loop_exit")
+			exitFunc(1)
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+
+		backoff := restartBackoff(policy.initialBackoff, policy.maxBackoff, len(panics))
+		slog.Warn("scheduler component restarting after panic",
+			componentKey, name, "backoff", backoff, "panics_in_window", len(panics))
+		recordComponentPanic(ctx, name, "restarted")
+		if !waitToRestart(ctx, backoff) {
+			return
+		}
+	}
 }
 
 // panicsWithin adds a panic at now to the earlier ones still inside the window.
@@ -371,16 +376,18 @@ type componentHandle struct {
 	done chan struct{}
 }
 
-// track launches fn with panic recovery (via safeGo) and registers a
-// per-component done channel so Stop can enforce a shutdown deadline.
+// track launches fn with panic recovery and restarts, and registers a done
+// channel for it so Stop can enforce a shutdown deadline. The channel closes once,
+// when the component has ended for good: between a panic and the restart it is
+// still running for Stop.
 func (t *componentTracker) track(ctx context.Context, wg *conc.WaitGroup, name string, fn func(context.Context)) {
 	done := make(chan struct{})
 	t.mu.Lock()
 	t.items = append(t.items, componentHandle{name: name, done: done})
 	t.mu.Unlock()
-	safeGoWithContext(ctx, t.sentry, wg, name, func(componentCtx context.Context) {
+	wg.Go(func() {
 		defer close(done)
-		fn(componentCtx)
+		superviseComponent(ctx, t.sentry, name, fn)
 	})
 }
 
