@@ -648,7 +648,7 @@ func TestAPIKeyAuth_InvalidKey_ACC007(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return nil, errors.New("missing")
+			return nil, store.ErrAPIKeyNotFound
 		},
 	}
 

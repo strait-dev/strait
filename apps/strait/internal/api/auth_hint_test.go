@@ -462,8 +462,8 @@ func TestAuthHint_KeyStatesWinOverTheGuess(t *testing.T) {
 		require.True(t, known)
 
 		revokedAt := time.Now()
-		a.key.RevokedAt = &revokedAt
-		require.NoError(t, f.server.apiKeyCache.InvalidateWithVersion(t.Context(), a.hash, time.Now().UnixNano()))
+		a.key.RevokedAt, a.key.CacheVersion = &revokedAt, revokedAt.UnixNano()
+		require.NoError(t, f.server.apiKeyCache.InvalidateWithVersion(t.Context(), a.hash, a.key.CacheVersion))
 
 		_, known = f.server.apiKeyCache.hints.get(a.hash)
 		assert.False(t, known, "revoking a key drops what the process guessed for it")
@@ -480,10 +480,10 @@ func TestAuthHint_KeyStatesWinOverTheGuess(t *testing.T) {
 		require.Equal(t, http.StatusOK, f.get(a.raw).Code)
 
 		revokedAt := time.Now()
-		a.key.RevokedAt = &revokedAt
+		a.key.RevokedAt, a.key.CacheVersion = &revokedAt, revokedAt.UnixNano()
 		other := newAPIKeyCache(time.Minute, apiCacheDeps{Redis: f.client})
 		t.Cleanup(other.Stop)
-		require.NoError(t, other.InvalidateWithVersion(t.Context(), a.hash, time.Now().UnixNano()))
+		require.NoError(t, other.InvalidateWithVersion(t.Context(), a.hash, a.key.CacheVersion))
 		_, known := f.server.apiKeyCache.hints.get(a.hash)
 		require.True(t, known, "this process was not told")
 

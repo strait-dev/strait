@@ -4,7 +4,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -266,7 +265,7 @@ func TestHandleSDKSpawn_CrossProject_InvalidKey(t *testing.T) {
 			return &domain.JobRun{ID: id, ProjectID: "proj-source", Status: domain.RunStateRunning}, nil
 		},
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return nil, errors.New("key not found")
+			return nil, store.ErrAPIKeyNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

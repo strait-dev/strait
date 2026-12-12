@@ -12,6 +12,7 @@ import (
 	"strait/internal/access"
 	"strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 const (
@@ -52,7 +53,7 @@ func keyAuthenticator(key *domain.APIKey) access.KeyAuthenticator {
 		Lockout: &openLockout{},
 		Lookup: func(_ context.Context, hash string) (*domain.APIKey, error) {
 			if key == nil || hash != crypto.HashAPIKey(testRawKey) {
-				return nil, errors.New("api key not found")
+				return nil, store.ErrAPIKeyNotFound
 			}
 			return key, nil
 		},

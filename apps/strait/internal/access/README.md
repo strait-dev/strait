@@ -7,7 +7,7 @@ the API wires to the store and its caches.
 ## Interface
 
 - `KeyAuthenticator.Authenticate(ctx, clientIP, authorization)` verifies an API key and
-  returns the `Actor` and the key row. It counts failures against a `Lockout`.
+  returns the `Actor` and the key row. It counts wrong keys against a `Lockout`.
 - `SessionAuthenticator.Authenticate(ctx, clientIP, token, projectID)` verifies a dashboard
   session token, refuses ended sessions, and admits the user to the project: `projectID`, or
   the one the token names when that is empty. An `Actor` with no `RoleID` may only use the
@@ -124,7 +124,8 @@ seams.
   counter with the lockout (`ratelimit.Check`), so the clear sends nothing when the address has no
   failure on record.
 - `ErrTokenInvalid` is the caller's fault and counts toward the lockout. `ErrUnavailable`,
-  such as an unreachable key set, does not.
+  such as an unreachable key set or a store that could not look the key or the session up, does
+  not. A `KeyLookup` says which by returning `store.ErrAPIKeyNotFound` for a key nobody has.
 - An admin is a member whose role, or a parent of it, grants `*`. The store counts admins
   before and after each change under a per-project lock, in the change's transaction.
 

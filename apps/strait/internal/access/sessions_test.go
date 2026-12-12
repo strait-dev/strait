@@ -246,4 +246,28 @@ func TestSessionAdmission(t *testing.T) {
 		require.ErrorIs(t, err, access.ErrTokenInvalid)
 		assert.Equal(t, 1, lockout.failures)
 	})
+
+	t.Run("ACC-224 an issuer or a store that cannot answer counts against nobody", func(t *testing.T) {
+		t.Parallel()
+		down := newTestIssuer(t)
+		down.setDown(true)
+		broken := memberOfTestOrg()
+		broken.err = errors.New("connection refused")
+		lockout := &openLockout{}
+
+		for name, authenticator := range map[string]access.SessionAuthenticator{
+			"issuer": {Verifier: down.verifier(), Store: memberOfTestOrg(), Lockout: lockout},
+			"store":  {Verifier: issuer.verifier(), Store: broken, Lockout: lockout},
+		} {
+			signer := issuer
+			if name == "issuer" {
+				signer = down
+			}
+			token := signer.sign(t, "key-1", sessionClaims("user-1", "session-1", time.Now()))
+			_, _, err := authenticator.Authenticate(context.Background(), "10.0.0.1", token, testProject)
+
+			require.ErrorIs(t, err, access.ErrUnavailable, name)
+		}
+		assert.Zero(t, lockout.failures)
+	})
 }

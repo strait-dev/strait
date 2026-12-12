@@ -110,6 +110,8 @@ curl -X DELETE "$STRAIT_BASE_URL/v1/api-keys/key_abc123" \
 
 Revoked keys immediately return 401 on subsequent requests. A revoked or expired key, or one past its rotation grace period, stays listed for 90 days and is then deleted.
 
+Ten failed sign-ins from one address block it for a minute, and longer after more, with `429` and a `Retry-After` header. Only a wrong credential counts: when Strait cannot check the key, because its database does not answer, the request gets `500` and the key is not at fault. Retry it.
+
 ---
 
 ## API Key Rotation

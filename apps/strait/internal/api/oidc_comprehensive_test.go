@@ -11,7 +11,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -542,7 +541,7 @@ func TestOIDCAuth_StraitPrefixRoutesToAPIKey_ACC080(t *testing.T) {
 	_, pubPEM := mustOIDCKeyPair(t)
 	ms := &APIStoreMock{}
 	ms.GetAPIKeyByHashFunc = func(_ context.Context, _ string) (*domain.APIKey, error) {
-		return nil, errors.New("key not found")
+		return nil, store.ErrAPIKeyNotFound
 	}
 	srv := oidcProjectTestServer(t, pubPEM, ms)
 

@@ -2,17 +2,20 @@ package access
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/ratelimit"
+	"strait/internal/store"
 )
 
 // KeyLookup finds an API key by the hash of its secret. It is the one lookup
 // made before a project is known; the project comes from the row it returns,
-// never from the request.
+// never from the request. A hash that no key has is store.ErrAPIKeyNotFound or a
+// nil key; any other error is a lookup that could not be made.
 type KeyLookup func(ctx context.Context, keyHash string) (*domain.APIKey, error)
 
 // Lockout counts failed attempts per client address.
@@ -39,7 +42,9 @@ type KeyAuthenticator struct {
 }
 
 // Authenticate checks the key. It returns the key row beside the actor for the
-// caller's bookkeeping.
+// caller's bookkeeping. A key that is wrong counts against clientIP; a lookup
+// that could not be made is ErrUnavailable and does not, so an outage never locks
+// out a caller whose key is right.
 func (a KeyAuthenticator) Authenticate(ctx context.Context, clientIP, authorization string) (Actor, *domain.APIKey, error) {
 	var check ratelimit.AuthCheck
 	if a.Checked != nil {
@@ -52,7 +57,9 @@ func (a KeyAuthenticator) Authenticate(ctx context.Context, clientIP, authorizat
 	}
 	key, err := a.verify(ctx, authorization)
 	if err != nil {
-		a.Lockout.RecordFailureScoped(ctx, clientIP, ratelimit.AuthScopeAPIKey)
+		if errors.Is(err, ErrUnauthenticated) {
+			a.Lockout.RecordFailureScoped(ctx, clientIP, ratelimit.AuthScopeAPIKey)
+		}
 		return Actor{}, nil, err
 	}
 	// A correct key clears the counter, so a few typos before it do not leave
@@ -79,10 +86,10 @@ func (a KeyAuthenticator) verify(ctx context.Context, authorization string) (*do
 		return nil, deny(ErrUnauthenticated, "invalid or missing api key")
 	}
 	key, err := a.Lookup(ctx, hash)
-	if err != nil {
-		return nil, denyCause(ErrUnauthenticated, "invalid api key", err)
+	if err != nil && !errors.Is(err, store.ErrAPIKeyNotFound) {
+		return nil, denyCause(ErrUnavailable, "unable to check the api key", err)
 	}
-	if key == nil {
+	if err != nil || key == nil {
 		return nil, deny(ErrUnauthenticated, "invalid api key")
 	}
 	now := time.Now()

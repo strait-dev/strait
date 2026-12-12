@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -72,7 +71,7 @@ func TestAPIKey_RotationGracePeriod_ACC040(t *testing.T) {
 			if keyHash == oldKey.KeyHash {
 				return oldKey, nil
 			}
-			return nil, errors.New("not found")
+			return nil, store.ErrAPIKeyNotFound
 		},
 		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
 			return nil
@@ -250,7 +249,7 @@ func TestAPIKey_BruteForceResistance(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return nil, errors.New("not found")
+			return nil, store.ErrAPIKeyNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -283,7 +282,7 @@ func TestAPIKey_InvalidLookupOutcomesRejected_ACC008(t *testing.T) {
 		name   string
 		keyErr error
 	}{
-		{name: "lookup error", keyErr: errors.New("not found")},
+		{name: "unknown key", keyErr: store.ErrAPIKeyNotFound},
 		{name: "nil key"},
 	}
 
@@ -317,7 +316,7 @@ func TestAPIKey_NullByteInKey_ACC006(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return nil, errors.New("not found")
+			return nil, store.ErrAPIKeyNotFound
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -627,7 +626,7 @@ func FuzzAPIKeyAuth_ACC018(f *testing.F) {
 	f.Fuzz(func(t *testing.T, header string) {
 		ms := &APIStoreMock{
 			GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-				return nil, errors.New("not found")
+				return nil, store.ErrAPIKeyNotFound
 			},
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)

@@ -99,12 +99,13 @@ func (p *authPrefetch) settle(ctx context.Context, s *Server, key *domain.APIKey
 
 // refused is called when the request did not authenticate. The guessed quota is
 // dropped with it, and the hint of a key that was refused is dropped too, so the
-// next request for it does not read a quota it will not use.
+// next request for it does not read a quota it will not use. A key that could not
+// be checked keeps its hint.
 func (p *authPrefetch) refused(ctx context.Context, s *Server, err error) {
 	if p.guess != "" {
 		recordAuthKeyHint(ctx, authKeyHintRefused)
 	}
-	if !errors.Is(err, access.ErrLockedOut) {
+	if errors.Is(err, access.ErrUnauthenticated) {
 		s.apiKeyCache.keyHints().forget(p.keyHash)
 	}
 }
