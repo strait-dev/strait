@@ -36,8 +36,9 @@ publishes to `domain.RealtimeChannel(project, feed)` (one envelope per event) an
 a running run reports on the same channel, never a status).
 
 Sinks the relay calls, each an interface so tests record them: `Realtime.PublishBatch`,
-`CacheInvalidator.PublishInvalidate`, `BarrierWriter.WriteBarrier`, `SLOWaker.Wake`,
-`Analytics.Insert` and `Healthy`, and `LogDrain.Enqueue`. `SLOWaker` and `LogDrain` must not block.
+`CacheInvalidator.PublishInvalidations`, `BarrierWriter.WriteBarrier`,
+`ProjectClearer.ClearProject`, `SLOWaker.Wake`, `Analytics.Insert` and `Healthy`, and
+`LogDrain.Enqueue`. `SLOWaker` and `LogDrain` must not block.
 
 ## Hides
 
@@ -49,8 +50,8 @@ partitions and their retention, and the shape of the rows the sinks write.
 - `Store`: `NewStore` over `store.Queries`, and an in-memory store in unit tests. Real.
 - `Listener`: `store.OutboxListener`. Hypothetical.
 - `Realtime` (the Redis publisher), `CacheInvalidator` (the cache bus), `BarrierWriter`
-  (`cache.BarrierWriter`), `SLOWaker` (the scheduler's SLO evaluator), `Analytics` (the ClickHouse
-  exporter), `LogDrain` (`internal/logdrain`): each with test recorders. Real.
+  (`cache.BarrierWriter`), `ProjectClearer` (`cache.ProjectEntries`), `SLOWaker` (the scheduler's
+  SLO evaluator), `Analytics` (the ClickHouse exporter), `LogDrain` (`internal/logdrain`): each with test recorders. Real.
 
 ## Edges
 
@@ -154,7 +155,9 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
   (`Config.Barrier`): the entry it replaces is access that was taken away, so its write is part of the
   delivery. A failed barrier write keeps the event with a backoff of at most 15 s and ends the pass's
   barrier writes, as does `BarrierPassBudget` (twice the 2 s write timeout), so a slow Redis does not
-  hold the transaction for the sum of its answers.
+  hold the transaction for the sum of its answers. The clearing of a project whose roles changed
+  (`Config.Permissions`) is held to the same rules, and the API servers are then told that Redis is
+  cleared, so none of them does it again.
 - **A run's cost is read when its row is built.** The executor records it just after the run
   completes, so a row built in between has no compute cost.
 

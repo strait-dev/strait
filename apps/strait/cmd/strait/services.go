@@ -360,7 +360,9 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 		relayCfg.Cache = deps.cacheBus
 	}
 	if deps.redisClient != nil {
-		relayCfg.Barrier = straitcache.NewBarrierWriter(deps.redisClient, barrierTTLs(cfg))
+		ttls := barrierTTLs(cfg)
+		relayCfg.Barrier = straitcache.NewBarrierWriter(deps.redisClient, ttls)
+		relayCfg.Permissions = straitcache.NewProjectEntries(deps.redisClient, permissionNamespace, ttls[permissionNamespace])
 	}
 	if deps.sloEvaluator != nil {
 		relayCfg.SLO = deps.sloEvaluator
@@ -373,6 +375,9 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	}
 	return events.NewRelay(relayCfg)
 }
+
+// permissionNamespace holds the permission entries of internal/api in Redis.
+const permissionNamespace = "permission"
 
 // defaultPermissionCacheTTL is the lifetime internal/api gives a permission
 // entry when PERMISSION_CACHE_TTL is unset.
@@ -387,8 +392,8 @@ func barrierTTLs(cfg *config.Config) map[string]time.Duration {
 		permission = defaultPermissionCacheTTL
 	}
 	return map[string]time.Duration{
-		"permission": max(2*permission, time.Minute),
-		"authn_keys": max(2*cfg.APIKeyCacheTTL, time.Minute),
+		permissionNamespace: max(2*permission, time.Minute),
+		"authn_keys":        max(2*cfg.APIKeyCacheTTL, time.Minute),
 	}
 }
 

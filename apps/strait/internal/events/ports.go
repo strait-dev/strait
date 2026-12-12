@@ -98,6 +98,13 @@ type BarrierWriter interface {
 	WriteBarrier(ctx context.Context, namespace, key string, version int64) error
 }
 
+// ProjectClearer removes a project's permissions from the shared cache and keeps
+// older ones from being stored again. Like a barrier, an error means that it is
+// not done, and the relay does it again.
+type ProjectClearer interface {
+	ClearProject(ctx context.Context, projectID string) error
+}
+
 // SLOWaker asks for an early evaluation of a job's objectives. It must not block.
 type SLOWaker interface {
 	Wake(jobID string)

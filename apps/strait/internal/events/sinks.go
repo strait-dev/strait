@@ -432,9 +432,12 @@ var cacheKeys = map[string]struct {
 	// of the change, not the row's cache_version, which a deleted row cannot
 	// advance: the relay's barrier then has to be as new as the clock.
 	clocked bool
+	// clearedAs is the namespace that tells the API servers that the value is gone
+	// from Redis, so each forgets only its own copy.
+	clearedAs string
 }{
 	"api_key":      {namespace: "authn_keys", key: func(p cachePayload) string { return p.KeyHash }},
-	"project_role": {namespace: "permission_project", key: func(p cachePayload) string { return p.ProjectID }},
+	"project_role": {namespace: "permission_project", clearedAs: "permission_project_cleared", key: func(p cachePayload) string { return p.ProjectID }},
 	"member_permission": {namespace: "permission", clocked: true, key: func(p cachePayload) string {
 		if p.ProjectID == "" || p.UserID == "" {
 			return ""
@@ -459,8 +462,9 @@ var projectStateTopics = []string{"project.suspended", "project.resumed", "proje
 type staleEntry struct {
 	namespace, key string
 	version        int64
-	// clocked is the namespace's flag in cacheKeys.
-	clocked bool
+	// clocked and clearedAs are the namespace's in cacheKeys.
+	clocked   bool
+	clearedAs string
 }
 
 // invalidation returns the cache entry an event makes stale, or nil: for a topic
@@ -489,7 +493,7 @@ func invalidation(event store.OutboxEvent) *staleEntry {
 	if version <= 0 {
 		version = event.CreatedAt.UnixNano()
 	}
-	return &staleEntry{namespace: target.namespace, key: key, version: version, clocked: target.clocked}
+	return &staleEntry{namespace: target.namespace, key: key, version: version, clocked: target.clocked, clearedAs: target.clearedAs}
 }
 
 // broadcast publishes live updates and cache invalidations in event order. Both

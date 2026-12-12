@@ -216,11 +216,10 @@ func TestPermissionCache_FailedClearIsTriedAgain(t *testing.T) {
 		})
 	}
 
-	t.Run("ACC-199 the outbox relay's message about a role makes every server clear", func(t *testing.T) {
+	t.Run("ACC-199 a message whose sender did not clear makes every server clear", func(t *testing.T) {
 		t.Parallel()
 		servers := newPermissionServers(t, 2)
 		servers.servers[0].SetWithVersion("proj", "user", []string{domain.ScopeJobsWrite}, rowVersion)
-		// The relay publishes this without clearing Redis.
 		publishTestInvalidate(t, servers.servers[1].registry, permissionProjectCacheNamespace, "proj")
 
 		assertPermissionGone(t, servers)
@@ -252,6 +251,59 @@ func TestPermissionCache_OldPermissionsStoredAfterTheClear(t *testing.T) {
 			servers.deliverHeld(t.Context())
 
 			assertPermissionGone(t, servers)
+		})
+	}
+}
+
+// A server can die between the commit of a role change and its clearing. The
+// change's event then makes the outbox relay clear the project.
+func TestPermissionCache_RelayRepairsARoleChange_ACC205(t *testing.T) {
+	t.Parallel()
+	servers := newPermissionServers(t, 3)
+	servers.servers[0].SetWithVersion("proj", "user", []string{domain.ScopeJobsWrite}, rowVersion)
+	relay := straitcache.NewProjectEntries(redis.NewClient(&redis.Options{Addr: servers.redis.Addr()}), permissionCacheNamespace, time.Minute)
+	sent := make([]int64, len(servers.servers))
+	for i, server := range servers.servers {
+		sent[i] = server.commands.Load()
+	}
+
+	require.NoError(t, relay.ClearProject(t.Context(), "proj"))
+	publishTestInvalidate(t, servers.servers[1].registry, permissionProjectClearedNamespace, "proj")
+
+	for i, server := range servers.servers {
+		assert.Zero(t, server.commands.Load()-sent[i], "commands server %d sent", i)
+	}
+	assertPermissionGone(t, servers)
+
+	// A server that read the old permissions before the change stores them now.
+	servers.servers[2].SetWithVersion("proj", "user", []string{domain.ScopeJobsWrite}, rowVersion)
+	assertPermissionGone(t, servers)
+}
+
+// The barrier of a removed member refuses that member's old permissions on its
+// own. Clearing the project for a role must leave it in place.
+func TestPermissionCache_ClearingAProjectKeepsBarriers_ACC206(t *testing.T) {
+	t.Parallel()
+	for name, indexed := range map[string]bool{"from the index": true, "by looking through Redis": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			servers := newPermissionServers(t, 2)
+			changed, peer := servers.servers[0], servers.servers[1]
+			peer.SetWithVersion("proj", "other", []string{domain.ScopeJobsWrite}, rowVersion)
+			if indexed {
+				peer.SetWithVersion("proj", "user", []string{domain.ScopeJobsWrite}, rowVersion)
+			} else {
+				servers.redis.Del("strait:cache:index:permission:proj")
+			}
+			changed.InvalidateWithVersionContext(t.Context(), "proj", "user", time.Now().UnixNano())
+
+			changed.InvalidateProject(t.Context(), "proj", time.Now().UnixNano())
+
+			kept, err := servers.redis.Get("strait:cache:permission:proj\x00user")
+			require.NoError(t, err, "the removed member's barrier is still there")
+			assert.Contains(t, kept, `"barrier":true`)
+			_, ok := peer.GetContext(t.Context(), "proj", "other")
+			assert.False(t, ok, "the other member's entry is gone")
 		})
 	}
 }

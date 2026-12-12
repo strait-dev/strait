@@ -220,7 +220,7 @@ func TestPermissionCache_ProjectInvalidationClearsRedisL2(t *testing.T) {
 	cache := newPermissionCache(time.Minute, deps)
 	cache.Set("proj", "user-a", []string{"jobs:read"})
 	cache.Set("proj", "user-b", []string{"jobs:write"})
-	indexKey := cache.redisProjectIndexKey("proj")
+	const indexKey = "strait:cache:index:permission:proj"
 
 	members, err := deps.Redis.SMembers(t.Context(), indexKey).Result()
 	require.NoError(t, err)
@@ -254,13 +254,9 @@ func TestPermissionCache_ProjectKeyIndexGuards(t *testing.T) {
 	assert.False(t, c.canIndexProjectKey("", "key"))
 	assert.False(t, c.canIndexProjectKey("proj", ""))
 	assert.True(t, c.canIndexProjectKey("proj", "key"))
-	assert.False(t, c.canIndexRedisProject("proj"))
-	assert.False(t, c.canIndexRedisProjectKey("proj", "key"))
 
 	var nilCache *permissionCache
 	assert.False(t, nilCache.canIndexProjectKey("proj", "key"))
-	assert.False(t, nilCache.canIndexRedisProject("proj"))
-	assert.False(t, nilCache.canIndexRedisProjectKey("proj", "key"))
 }
 
 func TestPermissionCache_ProjectKeyTrackingSkipsInvalidKeys(t *testing.T) {

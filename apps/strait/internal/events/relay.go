@@ -71,8 +71,11 @@ type Config struct {
 	// to access: a removed permission, a revoked key. A nil Barrier leaves them to
 	// the best-effort Cache message.
 	Barrier BarrierWriter
-	// BarrierPassBudget bounds the time one pass spends writing barriers while
-	// it holds its transaction. Zero means twice barrierTimeout.
+	// Permissions clears a project whose roles changed. Without it the relay asks
+	// every API server to clear the project.
+	Permissions ProjectClearer
+	// BarrierPassBudget bounds the time one pass spends writing barriers and
+	// clearing projects while it holds its transaction. Zero means twice barrierTimeout.
 	BarrierPassBudget time.Duration
 	SLO               SLOWaker
 	Analytics         Analytics
@@ -527,7 +530,7 @@ func (r *Relay) write(ctx context.Context, tx Store, events []*batchEvent, tried
 func (r *Relay) settle(ctx context.Context, events []*batchEvent, started time.Time, apart func(*batchEvent) error) (handled, error) {
 	done := handled{delivered: make([]*batchEvent, 0, len(events))}
 	blocked := make(map[aggregateKey]bool)
-	barriers := barrierPass{budget: r.cfg.BarrierPassBudget}
+	barriers := barrierPass{budget: r.cfg.BarrierPassBudget, cleared: make(map[string]bool)}
 	if barriers.budget <= 0 {
 		barriers.budget = 2 * barrierTimeout
 	}
@@ -568,16 +571,21 @@ type barrierPass struct {
 	// budget is how long the pass may spend writing barriers in all, and spent
 	// how long it has.
 	budget, spent time.Duration
+	// cleared are the projects cleared in the pass. Every change of the pass was
+	// committed before it began, so one clearing covers them all.
+	cleared map[string]bool
 }
 
-// writeBarrier puts the barrier of a cache event into the shared cache. Once one
+// writeBarrier makes the shared cache refuse what a cache event made stale: it
+// writes the entry's barrier, or clears the project whose roles changed. Once one
 // write in a pass has failed, the rest of the pass does not try: Redis is down
 // for all of them, and each try would hold the pass's transaction for a timeout.
 // A Redis that answers slowly is held to the same bound: when the writes of the
 // pass have used up the pass's budget, the rest wait for the next pass, so the
 // transaction is not held for the sum of the slow answers.
 func (r *Relay) writeBarrier(ctx context.Context, stale *staleEntry, pass *barrierPass) error {
-	if r.cfg.Barrier == nil || stale == nil {
+	write := r.barrierFor(stale, pass)
+	if write == nil {
 		return nil
 	}
 	if pass.down || pass.spent >= pass.budget {
@@ -586,18 +594,46 @@ func (r *Relay) writeBarrier(ctx context.Context, stale *staleEntry, pass *barri
 	}
 	ctx, cancel := context.WithTimeout(ctx, min(barrierTimeout, pass.budget-pass.spent))
 	defer cancel()
-	version := stale.version
-	if stale.clocked {
-		version = max(version, time.Now().UnixNano())
-	}
 	started := time.Now()
-	err := r.cfg.Barrier.WriteBarrier(ctx, stale.namespace, stale.key, version)
+	err := write(ctx)
 	pass.spent += time.Since(started)
 	if err != nil {
 		pass.down = true
 		return &sinkError{sink: sinkBarrier, err: err}
 	}
 	return nil
+}
+
+// barrierFor returns the write that a stale entry needs, or nil when it needs
+// none.
+func (r *Relay) barrierFor(stale *staleEntry, pass *barrierPass) func(context.Context) error {
+	switch {
+	case stale == nil:
+		return nil
+	case stale.clearedAs != "" && r.cfg.Permissions != nil:
+		if pass.cleared[stale.key] {
+			stale.namespace = stale.clearedAs
+			return nil
+		}
+		return func(ctx context.Context) error {
+			if err := r.cfg.Permissions.ClearProject(ctx, stale.key); err != nil {
+				return err
+			}
+			pass.cleared[stale.key] = true
+			stale.namespace = stale.clearedAs
+			return nil
+		}
+	case r.cfg.Barrier != nil:
+		return func(ctx context.Context) error {
+			version := stale.version
+			if stale.clocked {
+				version = max(version, time.Now().UnixNano())
+			}
+			return r.cfg.Barrier.WriteBarrier(ctx, stale.namespace, stale.key, version)
+		}
+	default:
+		return nil
+	}
 }
 
 var errBarrierSkipped = errors.New("an earlier barrier in the pass failed")

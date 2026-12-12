@@ -18,6 +18,8 @@ each process, an optional shared L2 in Redis, and a bus that tells other nodes w
   `FlushLocal` flushes every handler.
 - `Bus`: `PublishInvalidate`, `PublishUpdate`, `PublishInvalidations` (many entries in one round
   trip, in their order), and `Run`, which blocks until its context ends.
+- `ProjectEntries`: removes a whole project's entries of one namespace from Redis and keeps older ones
+  out (`ClearProject`), and indexes the entries by project (`Index`, `Unindex`).
 - `LoadOnce`: one load for the callers that ask for a key while it runs, for caches outside a `Tier`.
 - `ErrCacheMiss`, `ErrStaleVersion`.
 
@@ -72,6 +74,10 @@ No tables. Redis keys under the namespace of each L2, and one pub/sub channel,
   relay until Redis takes it.
 - `BarrierWriter` writes under the keys a `Tier` over `NewRedisL2` uses, `strait:cache:<namespace>:<key>`.
   A namespace it was not given a TTL for is skipped.
+- `ProjectEntries` is the only code that clears a project: `api` uses it for the server that changed a
+  role, and the outbox relay for the same change, so a server that died before its clearing is
+  repaired. A clearing leaves the barriers of single entries in place. When the index of a project
+  is empty it looks through all of Redis, and a try that ran out of time is continued by the next.
 - The API key and permission tiers of `api` turn the L1 off when there is an L2, so a revocation
   there does not depend on the bus.
 - A shared load runs on the context of the caller that started it. `LoadOnce` starts it again for

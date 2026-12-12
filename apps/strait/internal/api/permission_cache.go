@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -14,13 +13,12 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	straitcache "strait/internal/cache"
-	"strait/internal/redisadapter"
 )
 
 // The bus namespaces of permission changes. A message on one of the first two
-// asks every server to remove the entry from Redis: its sender could not, or is
-// the outbox relay, which does not clear a project. A message on a "cleared" one
-// says that the sender has removed it, so a server only forgets its own copy.
+// asks every server to remove the entry from Redis, because its sender could not.
+// A message on a "cleared" one says that the sender, a server or the outbox
+// relay, has removed it, so a server only forgets its own copy.
 const (
 	permissionCacheNamespace          = "permission"
 	permissionProjectCacheNamespace   = "permission_project"
@@ -43,11 +41,10 @@ type permissionCache struct {
 	// barriers writes barriers to Redis and, unlike the tier, says whether one
 	// was written.
 	barriers *straitcache.BarrierWriter
-	// barrierTTL is how long a barrier lives: longer than an entry, and than a
-	// request that read the old permissions can take to store them.
-	barrierTTL time.Duration
-	mu         sync.Mutex
-	byProject  map[string]map[string]struct{}
+	// projects clears a whole project from Redis. It is nil without Redis.
+	projects  *straitcache.ProjectEntries
+	mu        sync.Mutex
+	byProject map[string]map[string]struct{}
 
 	hits      metric.Int64Counter
 	misses    metric.Int64Counter
@@ -73,18 +70,19 @@ func newPermissionCache(ttl time.Duration, deps ...apiCacheDeps) *permissionCach
 			Namespace: permissionCacheNamespace,
 		})
 	}
+	// A barrier outlives an entry, and a request that read the old permissions.
 	barrierTTL := max(2*ttl, time.Minute)
 	c := &permissionCache{
-		disabled:   ttl <= 0,
-		bus:        dep.Bus,
-		redis:      dep.Redis,
-		barriers:   straitcache.NewBarrierWriter(dep.Redis, map[string]time.Duration{permissionCacheNamespace: barrierTTL}),
-		barrierTTL: barrierTTL,
-		byProject:  make(map[string]map[string]struct{}),
-		hits:       hits,
-		misses:     misses,
-		evictions:  evictions,
-		entriesUp:  entriesUp,
+		disabled:  ttl <= 0,
+		bus:       dep.Bus,
+		redis:     dep.Redis,
+		barriers:  straitcache.NewBarrierWriter(dep.Redis, map[string]time.Duration{permissionCacheNamespace: barrierTTL}),
+		projects:  straitcache.NewProjectEntries(dep.Redis, permissionCacheNamespace, barrierTTL),
+		byProject: make(map[string]map[string]struct{}),
+		hits:      hits,
+		misses:    misses,
+		evictions: evictions,
+		entriesUp: entriesUp,
 	}
 	if !c.disabled {
 		c.startTier(ttl, l2, dep.Registry)
@@ -278,33 +276,21 @@ func (c *permissionCache) barShared(ctx context.Context, key string, version int
 // clearForPeer is what a server does for a message whose sender did not clear
 // Redis.
 func (c *permissionCache) clearForPeer(ctx context.Context, projectID string) {
-	if c.canIndexRedisProject(projectID) {
-		if err := c.clearSharedProject(ctx, projectID); err != nil {
-			slog.Warn("permission cache: project not cleared for another server", fieldProjectID, projectID, fieldError, err)
-		}
+	if err := c.projects.ClearProjectKeys(ctx, projectID, c.projectKeys(projectID)); err != nil {
+		slog.Warn("permission cache: project not cleared for another server", fieldProjectID, projectID, fieldError, err)
 	}
 	c.forgetProject(ctx, projectID)
 }
 
 // clearChangedProject clears a project this server changed, trying again when
 // Redis fails.
-//
-// A server that read the permissions before the change may store them after the
-// clearing. The barrier is written first, and a server looks for it after it has
-// stored and indexed an entry. So either the clearing finds that entry, or the
-// server finds the barrier and takes the entry back.
 func (c *permissionCache) clearChangedProject(ctx context.Context, projectID string) error {
 	var err error
 	for attempt := range permissionClearAttempts {
 		if attempt > 0 {
 			time.Sleep(permissionClearBackoff << (attempt - 1))
 		}
-		err = c.redis.Set(redisadapter.With(ctx, redisadapter.CacheInvalidate), c.redisProjectBarrierKey(projectID), 1, c.barrierTTL).Err()
-		if err != nil {
-			err = fmt.Errorf("write project barrier: %w", err)
-			continue
-		}
-		if err = c.clearSharedProject(ctx, projectID); err == nil {
+		if err = c.projects.ClearProjectKeys(ctx, projectID, c.projectKeys(projectID)); err == nil {
 			return nil
 		}
 	}
@@ -346,7 +332,7 @@ func (c *permissionCache) trackProjectKey(ctx context.Context, projectID, key st
 	keys[key] = struct{}{}
 	c.mu.Unlock()
 
-	return c.addRedisProjectKey(ctx, projectID, key)
+	return c.projects.Index(ctx, projectID, key)
 }
 
 func (c *permissionCache) untrackProjectKey(ctx context.Context, projectID, key string) {
@@ -354,7 +340,7 @@ func (c *permissionCache) untrackProjectKey(ctx context.Context, projectID, key 
 		return
 	}
 	if c.dropProjectKey(projectID, key) {
-		c.removeRedisProjectKey(ctx, projectID, key)
+		c.projects.Unindex(ctx, projectID, key)
 	}
 }
 
@@ -391,52 +377,6 @@ func (c *permissionCache) projectKeys(projectID string) []string {
 	return out
 }
 
-// clearSharedProject deletes a project's entries from Redis. When the index names
-// none, or cannot be read, it has to look through every key.
-func (c *permissionCache) clearSharedProject(ctx context.Context, projectID string) error {
-	ctx = redisadapter.With(ctx, redisadapter.CacheInvalidate)
-	indexKey := c.redisProjectIndexKey(projectID)
-	members := c.redis.SMembers(ctx, indexKey).Val()
-	// An entry this process stored may be missing from the shared index.
-	known := append(c.projectKeys(projectID), members...)
-	keys := make([]string, 0, len(known)+1)
-	for _, key := range known {
-		keys = append(keys, c.redisPermissionKey(key))
-	}
-	if err := c.redis.Del(ctx, append(keys, indexKey)...).Err(); err != nil {
-		return fmt.Errorf("delete project entries: %w", err)
-	}
-	if len(members) > 0 {
-		return nil
-	}
-	return c.scanDeleteRedisProjectKeys(ctx, projectID)
-}
-
-// addRedisProjectKey indexes a stored entry in Redis and reports whether the
-// entry may stay. It may not when the project was cleared meanwhile, or when
-// that cannot be told. The one pipeline keeps the order clearChangedProject
-// relies on.
-func (c *permissionCache) addRedisProjectKey(ctx context.Context, projectID, key string) bool {
-	if !c.canIndexRedisProjectKey(projectID, key) {
-		return true
-	}
-	ctx = redisadapter.With(ctx, redisadapter.CacheIndex)
-	var barred *redis.IntCmd
-	_, err := c.redis.Pipelined(ctx, func(pipe redis.Pipeliner) error {
-		pipe.SAdd(ctx, c.redisProjectIndexKey(projectID), key)
-		barred = pipe.Exists(ctx, c.redisProjectBarrierKey(projectID))
-		return nil
-	})
-	return err == nil && barred.Val() == 0
-}
-
-func (c *permissionCache) removeRedisProjectKey(ctx context.Context, projectID, key string) {
-	if !c.canIndexRedisProjectKey(projectID, key) {
-		return
-	}
-	_ = c.redis.SRem(redisadapter.With(ctx, redisadapter.Cache), c.redisProjectIndexKey(projectID), key).Err()
-}
-
 func (c *permissionCache) canIndexProjectKey(projectID, key string) bool {
 	if c == nil {
 		return false
@@ -445,57 +385,6 @@ func (c *permissionCache) canIndexProjectKey(projectID, key string) bool {
 		return false
 	}
 	return key != ""
-}
-
-func (c *permissionCache) canIndexRedisProject(projectID string) bool {
-	if c == nil {
-		return false
-	}
-	if projectID == "" {
-		return false
-	}
-	return redisCmdableReady(c.redis)
-}
-
-func (c *permissionCache) canIndexRedisProjectKey(projectID, key string) bool {
-	if !c.canIndexRedisProject(projectID) {
-		return false
-	}
-	return key != ""
-}
-
-func (c *permissionCache) redisProjectIndexKey(projectID string) string {
-	return "strait:cache:index:" + permissionCacheNamespace + ":" + projectID
-}
-
-// redisProjectBarrierKey is present while entries of the project may have been
-// read before its permissions changed.
-func (c *permissionCache) redisProjectBarrierKey(projectID string) string {
-	return "strait:cache:barrier:" + permissionProjectCacheNamespace + ":" + projectID
-}
-
-func (c *permissionCache) redisPermissionKey(key string) string {
-	return "strait:cache:" + permissionCacheNamespace + ":" + key
-}
-
-func (c *permissionCache) scanDeleteRedisProjectKeys(ctx context.Context, projectID string) error {
-	pattern := "strait:cache:" + permissionCacheNamespace + ":" + projectID + "\x00*"
-	var cursor uint64
-	for {
-		keys, next, err := c.redis.Scan(ctx, cursor, pattern, 100).Result()
-		if err != nil {
-			return fmt.Errorf("scan project entries: %w", err)
-		}
-		if len(keys) > 0 {
-			if err := c.redis.Del(ctx, keys...).Err(); err != nil {
-				return fmt.Errorf("delete scanned project entries: %w", err)
-			}
-		}
-		cursor = next
-		if cursor == 0 {
-			return nil
-		}
-	}
 }
 
 func redisCmdableReady(client redis.Cmdable) bool {
