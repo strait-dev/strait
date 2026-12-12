@@ -70,6 +70,18 @@ Both calls check the whole chain. With `incremental=true`, a valid result is als
 
 Key rotation is supported via `POST /v1/projects/{id}/audit/rotate-key`. Existing audit history remains verifiable after rotation.
 
+## What a Crash Can Lose
+
+An entry in the audit log is never lost to a crash: it is stored durably and the chain still verifies. The entry of a change in a project commits together with the change.
+
+A few entries are written a moment after the answer, to keep busy calls fast, and wait in the memory of the server until then. A server that is killed in that moment loses them:
+
+- triggers of jobs and workflows, and dispatched events of an event source
+- rejected run tokens
+- requests with the internal secret that wrote outside any other audit entry, or that named no project
+
+The run or event exists, without its audit entry. Verification cannot show this, because the entry was never in the chain. A server that stops normally writes what it holds first. See [What a Crash Can Lose](/operations/crash-data-loss) for the full list.
+
 ## Forwarding to SIEM
 
 Operators can forward persisted audit events to an external security platform by setting `AUDIT_SIEM_ENDPOINT` on the nodes that run in `worker` or `all` mode. Events are forwarded after they commit and are batched as newline-delimited JSON.

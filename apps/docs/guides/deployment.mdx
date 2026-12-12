@@ -280,16 +280,16 @@ Strait ships with the server settings below, and it logs at start when your serv
 | `full_page_writes` | `on` | Turning it off saves 27 percent of the post-checkpoint WAL and risks a torn page after a crash. Never turn it off. |
 | `checkpoint_timeout` | `15min` or more | A checkpoint makes the next write to each page log a full page image. Checkpoints as close together as the writes cost 33 percent more WAL per run than warm pages (16.1 KB against 12.1 KB). |
 | `max_wal_size` | `4GB` or more | Size it to the WAL written in `checkpoint_timeout`, at about 12 KB per run: 1,000 runs a second for 15 minutes is 10 GB. A smaller value makes WAL volume force checkpoints early. |
-| `fsync`, `synchronous_commit` | `on` | Run state, the event outbox, and the audit log are durable when a call returns. Heartbeats alone commit without waiting for the flush (see below). |
+| `fsync`, `synchronous_commit` | `on` | Run state, the event outbox, and the audit log are durable when a call returns. Heartbeats and the note that an HTTP call is going out commit without waiting for the flush (see below). |
 | `autovacuum` | `on` | The hot tables (`runs`, `run_attempts`, the `event_outbox` partitions) carry their own thresholds, and the daemon has to run to read them. |
 | `shared_buffers` | about 25 percent of memory, `256MB` at least | No effect on WAL or latency in the harness (128 MB, 256 MB, and 1 GB gave the same 11.8 KB per run and the same completion latency within noise). Size it for your working set. |
 | `effective_io_concurrency`, `random_page_cost` | `200` and `1.1` on SSD or NVMe | No effect measured on the memory-resident harness. They keep the planner on the run indexes on fast disks. |
 
 ### What commits without waiting for the disk
 
-Only the lease heartbeat of a run commits with `synchronous_commit = off`, set for that one statement. On the disk of the harness a flushed commit took 41 ms, and a heartbeat batch that did not wait took 0.65 ms. A database crash can lose the last heartbeats, which is safe: a lease lasts tens of seconds, the next heartbeat refreshes it, and the lost-worker reaper acts only on a heartbeat older than the lease.
+Two records of a run commit with `synchronous_commit = off`, each set for its one statement: the lease heartbeat, and the note that an HTTP call is going out. On the disk of the harness a flushed commit took 41 ms, and a heartbeat batch that did not wait took 0.65 ms. A database crash can lose the last heartbeats, which is safe: a lease lasts tens of seconds, the next heartbeat refreshes it, and the lost-worker reaper acts only on a heartbeat older than the lease. It can also lose the note of a call that went out in the last moments before it, and then that run is not charged its compute cost. The run continues as usual.
 
-Everything else commits synchronously: run state changes, the event outbox, and the audit log. A state change committed after a heartbeat is flushed with it, because the log is flushed in order. A crash test kills the database server with `SIGKILL` and shows the lost heartbeat, the intact run, and the durable state change.
+Everything else commits synchronously: run state changes, the event outbox, and the audit log. A state change committed after a heartbeat is flushed with it, because the log is flushed in order. A crash test kills the database server with `SIGKILL` and shows the lost heartbeat, the intact run, and the durable state change. [What a Crash Can Lose](/operations/crash-data-loss) lists every record a crash can cost you.
 
 ### Reading the start-up log
 

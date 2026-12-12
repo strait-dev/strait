@@ -73,6 +73,7 @@
                   "operations/observability",
                   "operations/health-readiness",
                   "operations/incident-response",
+                  "operations/crash-data-loss",
                   "operations/queue-backlog",
                   "operations/database-saturation",
                   "operations/live-updates-outage",
