@@ -105,9 +105,11 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 		ItemCount: len(req.Items),
 		CreatedBy: actorFromContext(ctx),
 	}
-	state := newBulkTriggerState(s, job, projectQuota, batchID, req.Items, now)
-	state.trace = trace
-	if err := s.writeBulkTrigger(ctx, state, batchOperation, req.Items); err != nil {
+	items, refusal := s.readBulkTriggerItems(job, req.Items)
+	state := newBulkTriggerState(s, job, projectQuota, batchID, items)
+	state.refusal = refusal
+	state.base = newTriggerRunBase(ctx, &trace, bulkTriggerJobRoute, now)
+	if err := s.writeBulkTrigger(ctx, state, batchOperation); err != nil {
 		return nil, s.triggerLimitAPIError(err, "failed to enqueue bulk trigger")
 	}
 
@@ -160,7 +162,7 @@ func bulkTriggerTrace(input *BulkTriggerJobInput) (TriggerJobInput, error) {
 
 // writeBulkTrigger writes every item in one transaction: a refused item leaves
 // none of the earlier ones behind.
-func (s *Server) writeBulkTrigger(ctx context.Context, state *bulkTriggerState, batch *domain.BatchOperation, items []BulkTriggerItem) error {
+func (s *Server) writeBulkTrigger(ctx context.Context, state *bulkTriggerState, batch *domain.BatchOperation) error {
 	return s.withTriggerLimitGuard(ctx, state.job, state.projectQuota, func(guardCtx context.Context, tx store.DBTX) error {
 		return s.inSavepoint(guardCtx, tx, func(txCtx context.Context, writeTx store.DBTX) error {
 			state.ctx = txCtx
@@ -169,15 +171,10 @@ func (s *Server) writeBulkTrigger(ctx context.Context, state *bulkTriggerState, 
 			if err := s.batchOperationStore().CreateBatchOperation(txCtx, batch); err != nil {
 				return fmt.Errorf("create batch operation: %w", err)
 			}
-			if err := state.loadAdmissionCounters(); err != nil {
+			if err := state.admitItems(); err != nil {
 				return err
 			}
-			for _, item := range items {
-				if err := state.processItem(item); err != nil {
-					return err
-				}
-			}
-			return state.enqueuePendingRuns()
+			return state.createRuns()
 		})
 	})
 }

@@ -41,12 +41,12 @@ func TestNewTriggerRun_BuildsDelayedRun(t *testing.T) {
 		ConcurrencyKey: "customer-1",
 	}
 
-	run, err := (&Server{config: &config.Config{}}).newTriggerRun(ctx, &TriggerJobInput{}, &triggerRequestState{
+	run, err := (&Server{config: &config.Config{}}).newTriggerRun(newTriggerRunBase(ctx, &TriggerJobInput{}, bulkTriggerJobRoute, now), &triggerRequestState{
 		job:            job,
 		req:            item.triggerRequest(),
 		payload:        json.RawMessage(`{"n":1}`),
 		idempotencyKey: item.IdempotencyKey,
-	}, bulkTriggerJobRoute, now)
+	})
 	require.NoError(t, err)
 	require.NotEmpty(t, run.ID)
 	require.False(t, run.JobID !=
@@ -113,14 +113,14 @@ func TestNewTriggerRun_BuildsQueuedRun(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
-	run, err := (&Server{config: &config.Config{}}).newTriggerRun(context.Background(), &TriggerJobInput{}, &triggerRequestState{
+	run, err := (&Server{config: &config.Config{}}).newTriggerRun(newTriggerRunBase(context.Background(), &TriggerJobInput{}, bulkTriggerJobRoute, now), &triggerRequestState{
 		job: &domain.Job{
 			ID:          "job-bulk",
 			ProjectID:   "project-1",
 			TimeoutSecs: 30,
 		},
 		payload: json.RawMessage(`{}`),
-	}, bulkTriggerJobRoute, now)
+	})
 	require.NoError(t, err)
 	require.Equal(t, domain.RunStateQueued,
 

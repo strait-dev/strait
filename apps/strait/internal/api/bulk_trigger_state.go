@@ -3,39 +3,72 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
 	"strait/internal/runs"
 	"strait/internal/store"
 )
 
-// bulkTriggerState keeps the mutable counters and response rows that must
-// move together while the trigger limit guard is held.
+// bulkTriggerState decides what each item of one bulk trigger becomes, in order,
+// and then creates the new runs together. What the items have in common is read
+// once, so the number of statements does not grow with them.
 type bulkTriggerState struct {
 	server *Server
 	ctx    context.Context //nolint:containedctx // Built and dropped within one request.
 	// tx is the admission guard's transaction, or nil when the job needs no
 	// admission locks. writeTx is the transaction the runs are written on.
-	tx                 store.DBTX
-	writeTx            store.DBTX
-	job                *domain.Job
-	projectQuota       *store.ProjectQuota
-	batchID            string
-	trace              TriggerJobInput
-	now                time.Time
-	hasIdempotencyKey  bool
+	tx           store.DBTX
+	writeTx      store.DBTX
+	job          *domain.Job
+	projectQuota *store.ProjectQuota
+	batchID      string
+	base         triggerRunBase
+
+	// items are the items before the first invalid one, and refusal is the error
+	// of that one, nil when every item is valid.
+	items   []bulkItem
+	refusal error
+
+	// metered says that the request spends enqueue tokens and that an item
+	// deduplicates against the earlier items too. Both hold for a request with an
+	// idempotency key or with admission locks, and not for a plain one.
+	metered bool
+
+	// queuedRuns, activeRuns and recentRuns count the runs before this request.
 	queuedRuns         int
 	activeRuns         int
-	enqueuedInBatch    int
+	recentRuns         int
 	dailyBudgetChecked bool
-	pendingRuns        []*domain.JobRun
-	results            []BulkTriggerResult
-	created            int
+	// gated says whether the job's runs may wait for a dependency, once gateKnown.
+	gated     bool
+	gateKnown bool
+
+	keyHolders     map[string]store.RunRef
+	payloadMatches []store.PayloadMatch
+	// createdByKey and createdByPayload find the run of this request that an
+	// earlier item with the same key or payload creates, as an index of newRuns.
+	createdByKey     map[string]int
+	createdByPayload map[int]int
+
+	newRuns []*domain.JobRun
+	answers []bulkItemAnswer
+	results []BulkTriggerResult
+	created int
+}
+
+// bulkItemAnswer is the run an item resolved to: one that existed before the
+// request, or the run at newRun in newRuns.
+type bulkItemAnswer struct {
+	existing *store.RunRef
+	newRun   int
+	// repeats is set when an earlier item creates newRun.
+	repeats        bool
+	idempotencyHit bool
 }
 
 func newBulkTriggerState(
@@ -43,169 +76,183 @@ func newBulkTriggerState(
 	job *domain.Job,
 	projectQuota *store.ProjectQuota,
 	batchID string,
-	items []BulkTriggerItem,
-	now time.Time,
+	items []bulkItem,
 ) *bulkTriggerState {
 	return &bulkTriggerState{
-		server:            s,
-		job:               job,
-		projectQuota:      projectQuota,
-		batchID:           batchID,
-		now:               now,
-		hasIdempotencyKey: bulkHasIdempotencyKey(items),
-		pendingRuns:       make([]*domain.JobRun, 0, len(items)),
-		results:           make([]BulkTriggerResult, 0, len(items)),
+		server:           s,
+		job:              job,
+		projectQuota:     projectQuota,
+		batchID:          batchID,
+		items:            items,
+		createdByKey:     make(map[string]int),
+		createdByPayload: make(map[int]int),
+		newRuns:          make([]*domain.JobRun, 0, len(items)),
+		answers:          make([]bulkItemAnswer, 0, len(items)),
 	}
+}
+
+// admitItems resolves every item in order. The first refusal in that order
+// answers the request, so the refusal of an invalid item comes last.
+func (b *bulkTriggerState) admitItems() error {
+	b.metered = b.tx != nil || lo.SomeBy(b.items, func(item bulkItem) bool { return item.idempotencyKey != "" })
+	if err := b.loadAdmissionCounters(); err != nil {
+		return err
+	}
+	if err := b.loadExistingRuns(); err != nil {
+		return err
+	}
+	for i := range b.items {
+		answer, err := b.admitItem(i, &b.items[i])
+		if err != nil {
+			return err
+		}
+		b.answers = append(b.answers, answer)
+	}
+	return b.refusal
 }
 
 func (b *bulkTriggerState) loadAdmissionCounters() error {
-	if b.projectQuota == nil {
-		return nil
-	}
-	if b.projectQuota.MaxQueuedRuns > 0 {
-		count, err := b.countProjectQueuedRuns()
-		if err != nil {
+	admission := b.server.triggerAdmission()
+	var err error
+	if b.projectQuota != nil && b.projectQuota.MaxQueuedRuns > 0 {
+		if b.queuedRuns, err = admission.CountQueued(b.ctx, b.tx, b.job.ProjectID); err != nil {
 			return internalError("failed to count project queued runs", err)
 		}
-		b.queuedRuns = count
 	}
-	if b.projectQuota.MaxExecutingRuns > 0 {
-		count, err := b.countProjectActiveRuns()
-		if err != nil {
+	if b.projectQuota != nil && b.projectQuota.MaxExecutingRuns > 0 {
+		if b.activeRuns, err = admission.CountExecuting(b.ctx, b.tx, b.job.ProjectID); err != nil {
 			return internalError("failed to count project active runs", err)
 		}
-		b.activeRuns = count
 	}
-	return nil
-}
-
-func (b *bulkTriggerState) countProjectQueuedRuns() (int, error) {
-	return b.server.triggerAdmission().CountQueued(b.ctx, b.tx, b.job.ProjectID)
-}
-
-func (b *bulkTriggerState) countProjectActiveRuns() (int, error) {
-	return b.server.triggerAdmission().CountExecuting(b.ctx, b.tx, b.job.ProjectID)
-}
-
-//nolint:gocyclo,cyclop // Admission and idempotency of one bulk item read top to bottom.
-func (b *bulkTriggerState) processItem(item BulkTriggerItem) error {
-	itemIdx := len(b.results)
-	if err := b.server.validateBulkTriggerItem(b.job, item, itemIdx); err != nil {
-		return err
-	}
-
-	payload, _, err := canonicalizePayload(item.Payload)
-	if err != nil {
-		return huma.Error400BadRequest(fmt.Sprintf("invalid payload for item %d: %v", itemIdx, err))
-	}
-	if hit, err := b.appendIdempotencyHit(item, itemIdx); err != nil || hit {
-		return err
-	}
-	if err := b.server.checkTriggerDispatchPriority(b.ctx, b.job.ProjectID, item.Priority); err != nil {
-		return bulkItemError(itemIdx, err)
-	}
-	if err := b.checkAdmissionLimits(); err != nil {
-		return err
-	}
-	if hit, err := b.appendDedupHit(payload); err != nil || hit {
-		return err
-	}
-	if err := b.checkDailyBudgetOnce(); err != nil {
-		return err
-	}
-
-	run, err := b.server.newTriggerRun(b.ctx, &b.trace, &triggerRequestState{
-		job:            b.job,
-		req:            item.triggerRequest(),
-		payload:        payload,
-		idempotencyKey: item.IdempotencyKey,
-		projectQuota:   b.projectQuota,
-	}, bulkTriggerJobRoute, b.now)
-	if err != nil {
-		return err
-	}
-	run.BatchID = b.batchID
-	if run.Status == domain.RunStateQueued {
-		if _, err := b.server.holdForDependencies(b.ctx, run); err != nil {
-			return internalError(fmt.Sprintf("failed to enqueue item %d", itemIdx), err)
+	if jobHasRateLimit(b.job) {
+		since := time.Now().Add(-time.Duration(b.job.RateLimitWindowSecs) * time.Second)
+		if b.recentRuns, err = admission.CountRunsSince(b.ctx, b.tx, b.job.ID, since); err != nil {
+			return internalError("failed to evaluate job rate limit", err)
 		}
 	}
-	handled, err := b.enqueueOrBufferRun(run, item, itemIdx)
-	if err != nil || handled {
-		return err
-	}
-	b.appendCreatedRun(run)
 	return nil
 }
 
-func (b *bulkTriggerState) appendIdempotencyHit(item BulkTriggerItem, itemIdx int) (bool, error) {
-	if item.IdempotencyKey == "" {
-		return false, nil
+// loadExistingRuns finds the runs that already answer for the items: the
+// holders of their keys and, for a job that deduplicates, the recent runs with
+// their payloads.
+func (b *bulkTriggerState) loadExistingRuns() error {
+	keys := lo.Uniq(lo.FilterMap(b.items, func(item bulkItem, _ int) (string, bool) {
+		return item.idempotencyKey, item.idempotencyKey != ""
+	}))
+	scope, err := requestProjectScope(b.job.ProjectID)
+	if err != nil {
+		return err
 	}
-	if err := validateTriggerCallerKey(item.IdempotencyKey); err != nil {
-		return false, huma.Error400BadRequest(fmt.Sprintf("invalid idempotency key for item %d: %v", itemIdx, err))
+	if b.keyHolders, err = b.server.runTriggerer().ExistingByKey(b.ctx, scope, b.job.ID, keys); err != nil {
+		return internalError("failed to check idempotency keys", err)
+	}
+	if b.job.DedupWindowSecs <= 0 {
+		return nil
+	}
+	payloads := lo.Map(b.items, func(item bulkItem, _ int) json.RawMessage { return item.payload })
+	since := time.Now().Add(-time.Duration(b.job.DedupWindowSecs) * time.Second)
+	if b.payloadMatches, err = b.server.recentRunsByPayloads(b.ctx, scope, b.job.ID, payloads, since); err != nil {
+		return internalError("failed to evaluate payload deduplication", err)
+	}
+	return nil
+}
+
+// admitItem resolves one item: to a run that exists, to the run of an earlier
+// item, or to a new one.
+func (b *bulkTriggerState) admitItem(itemIdx int, item *bulkItem) (bulkItemAnswer, error) {
+	if answer, ok := b.keyHit(itemIdx, item); ok {
+		return answer, nil
+	}
+	if err := b.server.checkTriggerDispatchPriority(b.ctx, b.job.ProjectID, item.req.Priority); err != nil {
+		return bulkItemAnswer{}, bulkItemError(itemIdx, err)
+	}
+	if err := b.checkAdmissionLimits(); err != nil {
+		return bulkItemAnswer{}, err
+	}
+	if answer, ok := b.payloadHit(itemIdx); ok {
+		return answer, nil
+	}
+	if err := b.checkDailyBudgetOnce(); err != nil {
+		return bulkItemAnswer{}, err
 	}
 
-	existingRun, err := b.server.runTriggerer().Existing(b.ctx, b.job.ID, item.IdempotencyKey)
+	run, err := b.server.newTriggerRun(b.base, &triggerRequestState{
+		job:            b.job,
+		req:            item.req,
+		payload:        item.payload,
+		idempotencyKey: item.idempotencyKey,
+		projectQuota:   b.projectQuota,
+	})
 	if err != nil {
-		return false, internalError(fmt.Sprintf("failed to check idempotency key for item %d", itemIdx), err)
+		return bulkItemAnswer{}, err
 	}
-	if existingRun == nil {
-		return false, nil
+	run.BatchID = b.batchID
+	if err := b.holdWhileDependent(run); err != nil {
+		return bulkItemAnswer{}, internalError("failed to enqueue batch", err)
+	}
+	return b.addRun(itemIdx, run), nil
+}
+
+// addRun puts run in the request's intake, where later items can find it.
+func (b *bulkTriggerState) addRun(itemIdx int, run *domain.JobRun) bulkItemAnswer {
+	index := len(b.newRuns)
+	b.newRuns = append(b.newRuns, run)
+	if run.IdempotencyKey != "" {
+		b.createdByKey[run.IdempotencyKey] = index
+	}
+	if b.payloadMatches != nil && (b.metered || run.Status == domain.RunStateWaiting) {
+		b.createdByPayload[b.payloadMatches[itemIdx].First] = index
+	}
+	return bulkItemAnswer{newRun: index}
+}
+
+func (b *bulkTriggerState) keyHit(itemIdx int, item *bulkItem) (bulkItemAnswer, bool) {
+	if item.idempotencyKey == "" {
+		return bulkItemAnswer{}, false
+	}
+	if index, ok := b.createdByKey[item.idempotencyKey]; ok {
+		return bulkItemAnswer{newRun: index, repeats: true, idempotencyHit: true}, true
+	}
+	holder, ok := b.keyHolders[item.idempotencyKey]
+	if !ok {
+		return bulkItemAnswer{}, false
 	}
 	slog.Info("idempotency hit",
 		fieldJobID, b.job.ID,
-		"idempotency_key_hash", hashIdempotencyKey(item.IdempotencyKey),
-		"existing_run_id", existingRun.ID,
-		"existing_run_status", existingRun.Status,
+		"idempotency_key_hash", hashIdempotencyKey(item.idempotencyKey),
+		"existing_run_id", holder.ID,
+		"existing_run_status", holder.State,
 		"item_index", itemIdx)
-	b.appendExistingRun(existingRun, true)
-	return true, nil
+	return bulkItemAnswer{existing: &holder, idempotencyHit: true}, true
 }
 
+func (b *bulkTriggerState) payloadHit(itemIdx int) (bulkItemAnswer, bool) {
+	if b.payloadMatches == nil {
+		return bulkItemAnswer{}, false
+	}
+	match := b.payloadMatches[itemIdx]
+	if index, ok := b.createdByPayload[match.First]; ok {
+		return bulkItemAnswer{newRun: index, repeats: true}, true
+	}
+	return bulkItemAnswer{existing: match.Run}, match.Run != nil
+}
+
+// checkAdmissionLimits refuses a run over a limit. The runs of the earlier items
+// count, as the runs that were there before the request do.
 func (b *bulkTriggerState) checkAdmissionLimits() error {
-	if b.projectQuota != nil {
-		if b.projectQuota.MaxQueuedRuns > 0 && (b.queuedRuns+b.enqueuedInBatch) >= b.projectQuota.MaxQueuedRuns {
+	if quota := b.projectQuota; quota != nil {
+		if quota.MaxQueuedRuns > 0 && b.queuedRuns+len(b.newRuns) >= quota.MaxQueuedRuns {
 			return huma.Error429TooManyRequests("project queued quota exceeded")
 		}
-		if b.projectQuota.MaxExecutingRuns > 0 && b.activeRuns >= b.projectQuota.MaxExecutingRuns {
+		if quota.MaxExecutingRuns > 0 && b.activeRuns >= quota.MaxExecutingRuns {
 			return huma.Error429TooManyRequests("project executing quota exceeded")
 		}
 	}
-	if !jobHasRateLimit(b.job) {
-		return nil
-	}
-	since := time.Now().Add(-time.Duration(b.job.RateLimitWindowSecs) * time.Second)
-	runCount, err := b.server.triggerAdmission().CountRunsSince(b.ctx, b.tx, b.job.ID, since)
-	if err != nil {
-		return internalError("failed to evaluate job rate limit", err)
-	}
-	// Inside the admission transaction the count already holds the runs written
-	// by this request.
-	unwritten := b.enqueuedInBatch
-	if b.tx != nil {
-		unwritten = 0
-	}
-	if runCount+unwritten >= b.job.RateLimitMax {
+	if jobHasRateLimit(b.job) && b.recentRuns+len(b.newRuns) >= b.job.RateLimitMax {
 		return huma.Error429TooManyRequests("job rate limit exceeded")
 	}
 	return nil
-}
-
-func (b *bulkTriggerState) appendDedupHit(payload json.RawMessage) (bool, error) {
-	if b.job.DedupWindowSecs <= 0 {
-		return false, nil
-	}
-	since := time.Now().Add(-time.Duration(b.job.DedupWindowSecs) * time.Second)
-	existingRun, err := b.server.runIntakeStore().FindRecentRunByPayload(b.ctx, b.job.ID, payload, since)
-	if err != nil {
-		return false, internalError("failed to evaluate payload deduplication", err)
-	}
-	if existingRun == nil {
-		return false, nil
-	}
-	b.appendExistingRun(existingRun, false)
-	return true, nil
 }
 
 func (b *bulkTriggerState) checkDailyBudgetOnce() error {
@@ -219,106 +266,103 @@ func (b *bulkTriggerState) checkDailyBudgetOnce() error {
 	return nil
 }
 
-func (b *bulkTriggerState) enqueueOrBufferRun(run *domain.JobRun, item BulkTriggerItem, itemIdx int) (bool, error) {
-	// A run held for a dependency is stored without the queue, so it cannot go
-	// in the batch that is enqueued at the end.
-	if run.Status != domain.RunStateWaiting && !b.hasIdempotencyKey && b.tx == nil {
-		if len(b.pendingRuns) == 0 {
-			if err := b.server.checkTriggerDeadLetterLimit(b.ctx, run.ProjectID, run.JobID); err != nil {
-				return false, err
-			}
+// holdWhileDependent makes a run that is due now wait while a job dependency of
+// it is unmet. Only the runs of a job with dependencies are looked at.
+func (b *bulkTriggerState) holdWhileDependent(run *domain.JobRun) error {
+	if run.Status != domain.RunStateQueued {
+		return nil
+	}
+	if !b.gateKnown {
+		gated, err := b.server.jobHasDependencies(b.ctx, run.ProjectID, run.JobID)
+		if err != nil {
+			return err
 		}
-		b.pendingRuns = append(b.pendingRuns, run)
-		return false, nil
+		b.gated, b.gateKnown = gated, true
 	}
-	triggered, err := b.server.runTriggerer().Trigger(b.ctx, runs.TriggerRequest{
-		Run:   run,
-		Tx:    b.writeDB(),
-		Admit: b.server.admitWaitingRun(run),
-	})
-	if err != nil {
-		return false, b.enqueueError(err, itemIdx)
+	if !b.gated {
+		return nil
 	}
-	if triggered.Existing {
-		slog.Info("idempotency conflict resolved",
-			fieldJobID, run.JobID,
-			"idempotency_key_hash", hashIdempotencyKey(item.IdempotencyKey),
-			"winning_run_id", triggered.Run.ID,
-			"item_index", itemIdx)
-		b.appendExistingRun(triggered.Run, true)
-		return true, nil
-	}
-	return false, nil
+	_, err := b.server.holdWhileUnmet(b.ctx, run)
+	return err
 }
 
-func (b *bulkTriggerState) writeDB() store.DBTX {
+// createRuns creates the new runs and answers every item. A key that another
+// request took since admitItems looked answers with that request's run.
+func (b *bulkTriggerState) createRuns() error {
+	var created []runs.IntakeResult
+	if len(b.newRuns) > 0 {
+		if err := b.server.checkTriggerDeadLetterLimit(b.ctx, b.job.ProjectID, b.job.ID); err != nil {
+			return err
+		}
+		var err error
+		created, err = b.server.runTriggerer().CreateBatch(b.ctx, runs.IntakeRequest{
+			Runs: b.newRuns, Tx: b.intakeTx(), Throttled: b.metered,
+		})
+		if err != nil {
+			if apiErr := enqueueAPIError(err); apiErr != nil {
+				return apiErr
+			}
+			return internalError("failed to enqueue batch", err)
+		}
+	}
+	b.results = make([]BulkTriggerResult, len(b.answers))
+	for i, answer := range b.answers {
+		b.results[i] = answer.result(created)
+	}
+	b.created = lo.CountBy(created, func(r runs.IntakeResult) bool { return !r.Existing })
+	return nil
+}
+
+func (a bulkItemAnswer) result(created []runs.IntakeResult) BulkTriggerResult {
+	run, idempotencyHit := a.existing, a.idempotencyHit
+	if run == nil {
+		run = &created[a.newRun].Run
+		idempotencyHit = idempotencyHit || (created[a.newRun].Existing && !a.repeats)
+	}
+	return BulkTriggerResult{ID: run.ID, Status: string(run.State), IdempotencyHit: idempotencyHit}
+}
+
+// intakeTx is the transaction that already holds the batch row, which the runs
+// reference and no other connection sees until it commits: the one this request
+// writes on, otherwise the request's.
+func (b *bulkTriggerState) intakeTx() store.DBTX {
 	if b.writeTx != nil {
 		return b.writeTx
 	}
-	return b.tx
-}
-
-func (b *bulkTriggerState) enqueueError(err error, itemIdx int) error {
-	if apiErr := triggerRunsAPIError(err); apiErr != nil {
-		return apiErr
+	if b.tx != nil {
+		return b.tx
 	}
-	if apiErr := enqueueAPIError(err); apiErr != nil {
-		return apiErr
-	}
-	return internalError(fmt.Sprintf("failed to enqueue item %d", itemIdx), err)
-}
-
-func (b *bulkTriggerState) enqueuePendingRuns() error {
-	if len(b.pendingRuns) == 0 {
-		return nil
-	}
-	if _, err := b.enqueueBatch(); err != nil {
-		if apiErr := enqueueAPIError(err); apiErr != nil {
-			return apiErr
-		}
-		return internalError("failed to enqueue batch", err)
+	if requestTx, ok := store.TxFromContext(b.ctx); ok {
+		return requestTx
 	}
 	return nil
 }
 
-// bulkTriggerTxEnqueuer is implemented by queues that can store a batch of runs
-// on a caller-owned transaction.
-type bulkTriggerTxEnqueuer interface {
-	EnqueueBatchInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) (int64, error)
+// payloadLookupStore finds the recent runs with many payloads in one statement.
+type payloadLookupStore interface {
+	ListRecentRunsByPayloads(ctx context.Context, scope store.ProjectScope, jobID string, payloads []json.RawMessage, since time.Time) ([]store.PayloadMatch, error)
 }
 
-// enqueueBatch stores the pending runs on the transaction that already holds
-// the batch row: the one this request writes on, otherwise the request's. The runs reference the batch row, which is not
-// visible to any other connection until that transaction commits.
-func (b *bulkTriggerState) enqueueBatch() (int64, error) {
-	if txEnqueuer, ok := b.server.queue.(bulkTriggerTxEnqueuer); ok {
-		tx := b.writeDB()
-		if tx == nil {
-			if requestTx, inRequestTx := store.TxFromContext(b.ctx); inRequestTx {
-				tx = requestTx
-			}
+var _ payloadLookupStore = (*store.Queries)(nil)
+
+func (s *Server) recentRunsByPayloads(ctx context.Context, scope store.ProjectScope, jobID string, payloads []json.RawMessage, since time.Time) ([]store.PayloadMatch, error) {
+	if lookup, ok := s.store.(payloadLookupStore); ok {
+		return lookup.ListRecentRunsByPayloads(ctx, scope, jobID, payloads, since)
+	}
+	matches := make([]store.PayloadMatch, len(payloads))
+	first := make(map[string]int, len(payloads))
+	for i, payload := range payloads {
+		if _, repeated := first[string(payload)]; !repeated {
+			first[string(payload)] = i
 		}
-		if tx != nil {
-			return txEnqueuer.EnqueueBatchInTx(b.ctx, tx, b.pendingRuns)
+		matches[i].First = first[string(payload)]
+		run, err := s.runIntakeStore().FindRecentRunByPayload(ctx, jobID, payload, since)
+		if err != nil {
+			return nil, err
+		}
+		if run != nil {
+			matches[i].Run = &store.RunRef{ID: run.ID, State: run.Status}
 		}
 	}
-	return b.server.queue.EnqueueBatch(b.ctx, b.pendingRuns)
-}
-
-func (b *bulkTriggerState) appendExistingRun(run *domain.JobRun, idempotencyHit bool) {
-	b.results = append(b.results, BulkTriggerResult{
-		ID:             run.ID,
-		Status:         string(run.Status),
-		IdempotencyHit: idempotencyHit,
-	})
-}
-
-func (b *bulkTriggerState) appendCreatedRun(run *domain.JobRun) {
-	b.results = append(b.results, BulkTriggerResult{
-		ID:             run.ID,
-		Status:         string(run.Status),
-		IdempotencyHit: false,
-	})
-	b.created++
-	b.enqueuedInBatch++
+	return matches, nil
 }

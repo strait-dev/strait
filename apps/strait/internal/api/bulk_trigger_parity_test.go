@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // A bulk item and a single trigger of one job must give runs that live equally
@@ -73,14 +74,21 @@ func TestTRIG101_BulkItemExpiryFollowsTheSingleTriggerRule(t *testing.T) {
 // dependenciesMet is the dependency gate of a job that has nothing to wait for.
 func dependenciesMet(context.Context, *domain.JobRun) (bool, error) { return true, nil }
 
+// oneDependency gives every job a dependency, without which its gate is not asked.
+func oneDependency(context.Context, string, int, *domain.PageCursor) ([]domain.JobDependency, error) {
+	return []domain.JobDependency{{DependsOnJobID: "job-up", Condition: "completed"}}, nil
+}
+
 // newBulkParityServer serves bulk triggers of one enabled job whose dependency
-// gate answers satisfied. It records what is enqueued and what is stored
-// without the queue.
+// gate answers satisfied. It records the runs the intake creates, those that
+// wait apart.
 type bulkParityServer struct {
 	*Server
 
 	enqueued []*domain.JobRun
 	stored   []*domain.JobRun
+	// intakes counts the calls that created runs.
+	intakes int
 }
 
 func newBulkParityServer(t *testing.T, satisfied bool) *bulkParityServer {
@@ -90,20 +98,21 @@ func newBulkParityServer(t *testing.T, satisfied bool) *bulkParityServer {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 		},
-		CreateRunFunc: func(_ context.Context, run *domain.JobRun) error {
-			p.stored = append(p.stored, run)
-			return nil
-		},
-		ListJobDependenciesFunc: func(context.Context, string, int, *domain.PageCursor) ([]domain.JobDependency, error) {
-			return []domain.JobDependency{{DependsOnJobID: "job-up", Condition: "completed"}}, nil
-		},
+		ListJobDependenciesFunc: oneDependency,
 		AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) {
 			return satisfied, nil
 		},
 	}
-	p.Server = newTestServer(t, ms, &mockQueue{enqueueFn: func(_ context.Context, run *domain.JobRun) error {
-		p.enqueued = append(p.enqueued, run)
-		return nil
+	p.Server = newTestServer(t, ms, &mockQueue{createRunsFn: func(_ context.Context, _ store.DBTX, runs []*domain.JobRun, _ bool) ([]string, error) {
+		p.intakes++
+		for _, run := range runs {
+			if run.Status == domain.RunStateWaiting {
+				p.stored = append(p.stored, run)
+			} else {
+				p.enqueued = append(p.enqueued, run)
+			}
+		}
+		return make([]string, len(runs)), nil
 	}}, nil)
 	// A payload over the payload limit still has to reach the handler.
 	p.maxRequestBodySize = 2 * maxPayloadSize

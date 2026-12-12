@@ -27,7 +27,7 @@ func BenchmarkNewTriggerRun_Minimal(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		benchmarkImmediateRunSink, _ = srv.newTriggerRun(ctx, input, state, triggerJobRoute, now)
+		benchmarkImmediateRunSink, _ = srv.newTriggerRun(newTriggerRunBase(ctx, input, triggerJobRoute, now), state)
 	}
 }
 
@@ -55,6 +55,6 @@ func BenchmarkNewTriggerRun_WithRequestMetadata(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		benchmarkImmediateRunSink, _ = srv.newTriggerRun(ctx, input, state, triggerJobRoute, now)
+		benchmarkImmediateRunSink, _ = srv.newTriggerRun(newTriggerRunBase(ctx, input, triggerJobRoute, now), state)
 	}
 }

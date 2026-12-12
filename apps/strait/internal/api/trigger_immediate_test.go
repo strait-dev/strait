@@ -52,7 +52,7 @@ func TestNewImmediateTriggerRunBuildsRunEnvelope(t *testing.T) {
 
 	state.req.ScheduledAt = &scheduledAt
 	state.req.TTLSecs = new(300)
-	run, err := srv.newTriggerRun(ctx, input, state, triggerJobRoute, scheduledAt.Add(-time.Hour))
+	run, err := srv.newTriggerRun(newTriggerRunBase(ctx, input, triggerJobRoute, scheduledAt.Add(-time.Hour)), state)
 	require.NoError(t, err)
 	require.NotEmpty(t, run.ID)
 	require.False(t, run.JobID !=
@@ -262,6 +262,7 @@ func TestOBS070_TheDependencyWaitCountHasNoIDLabels(t *testing.T) {
 		Meter("dependency-waits").Int64Counter("strait_workflow_dependency_waits_total")
 	require.NoError(t, err)
 	srv := newTestServer(t, &APIStoreMock{
+		ListJobDependenciesFunc:         oneDependency,
 		AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) { return false, nil },
 	}, &mockQueue{}, nil)
 	srv.jobDependencyCache = nil
@@ -282,7 +283,7 @@ func TestOBS070_TheDependencyWaitCountHasNoIDLabels(t *testing.T) {
 	assert.Zero(t, sum.DataPoints[0].Attributes.Len())
 }
 
-func TestTriggerDependenciesSatisfiedSkipsSatisfactionCheckWhenNoDependencies(t *testing.T) {
+func TestHoldForDependenciesSkipsSatisfactionCheckWhenNoDependencies(t *testing.T) {
 	t.Parallel()
 
 	listCalls := 0
@@ -312,10 +313,10 @@ func TestTriggerDependenciesSatisfiedSkipsSatisfactionCheckWhenNoDependencies(t 
 		metrics:            &telemetry.Metrics{TriggerDependencyGate: counter},
 	}
 
-	satisfied, err := srv.triggerDependenciesSatisfied(context.Background(), &domain.JobRun{JobID: "job-1", ProjectID: "proj-1"})
+	held, err := srv.holdForDependencies(context.Background(), &domain.JobRun{JobID: "job-1", ProjectID: "proj-1"})
 
 	require.NoError(t, err)
-	require.True(t, satisfied)
+	require.False(t, held)
 	require.Equal(t, 1, listCalls)
 	assertTriggerDependencyGateMetric(t, reader, "skipped")
 }

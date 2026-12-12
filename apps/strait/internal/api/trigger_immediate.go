@@ -20,7 +20,7 @@ import (
 
 func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobInput, state *triggerRequestState) (*TriggerJobOutput, error) {
 	job := state.job
-	run, err := s.newTriggerRun(ctx, input, state, triggerJobRoute, time.Now())
+	run, err := s.newTriggerRun(newTriggerRunBase(ctx, input, triggerJobRoute, time.Now()), state)
 	if err != nil {
 		return nil, err
 	}
@@ -44,27 +44,40 @@ func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobIn
 	return triggerRunOutput(run, state.payloadHash, false), nil
 }
 
+// triggerRunBase is what every run one request asks for shares.
+type triggerRunBase struct {
+	metadata  map[string]string
+	createdBy string
+	now       time.Time
+}
+
+// newTriggerRunBase reads the request once. route names the endpoint in the
+// metadata of its runs.
+func newTriggerRunBase(ctx context.Context, input *TriggerJobInput, route string, now time.Time) triggerRunBase {
+	metadata := sentryRunMetadata(ctx, route, nil)
+	return triggerRunBase{
+		metadata:  applyRunTraceHeaderMetadata(metadata, input.Traceparent, input.Tracestate, input.SentryTrace, input.Baggage),
+		createdBy: actorFromContext(ctx),
+		now:       now,
+	}
+}
+
 // newTriggerRun builds the run one trigger asks for. A single trigger is a bulk
 // of one: both build every run here, from the request as the single trigger reads
-// it. route names the endpoint in the run's metadata.
-func (s *Server) newTriggerRun(
-	ctx context.Context,
-	input *TriggerJobInput,
-	state *triggerRequestState,
-	route string,
-	now time.Time,
-) (*domain.JobRun, error) {
+// it.
+func (s *Server) newTriggerRun(base triggerRunBase, state *triggerRequestState) (*domain.JobRun, error) {
 	job := state.job
 	req := state.req
-	scheduledAt, err := triggerScheduledAt(job, state.projectQuota, req.ScheduledAt, now)
+	scheduledAt, err := triggerScheduledAt(job, state.projectQuota, req.ScheduledAt, base.now)
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	metadata := sentryRunMetadata(ctx, route, nil)
+	metadata := base.metadata
 	if dependencyKey := extractDependencyKey(state.payload); dependencyKey != "" {
+		// The other runs of the request share the base.
+		metadata = copyStringMapWithCapacity(metadata, 1)
 		metadata[dependencyKeyMetadata] = dependencyKey
 	}
-	metadata = applyRunTraceHeaderMetadata(metadata, input.Traceparent, input.Tracestate, input.SentryTrace, input.Baggage)
 
 	return runs.NewRun(job, runs.Spec{
 		Run: domain.JobRun{
@@ -76,7 +89,7 @@ func (s *Server) newTriggerRun(
 			ConcurrencyKey: req.ConcurrencyKey,
 			IdempotencyKey: state.idempotencyKey,
 			VersionNamed:   req.Version != 0,
-			CreatedBy:      actorFromContext(ctx),
+			CreatedBy:      base.createdBy,
 			DebugMode:      req.DebugMode,
 			Metadata:       metadata,
 
@@ -87,7 +100,7 @@ func (s *Server) newTriggerRun(
 		JobDefaults: true,
 		TTL:         triggerTTL(req),
 		DefaultTTL:  s.defaultRunTTL(),
-		Now:         now,
+		Now:         base.now,
 	}), nil
 }
 
@@ -161,7 +174,19 @@ func (s *Server) admitWaitingRun(run *domain.JobRun) func(context.Context, store
 // holdForDependencies makes a run that is due now wait while a job dependency
 // of it is unmet, and reports whether it did.
 func (s *Server) holdForDependencies(ctx context.Context, run *domain.JobRun) (bool, error) {
-	satisfied, err := s.triggerDependenciesSatisfied(ctx, run)
+	gated, err := s.jobHasDependencies(ctx, run.ProjectID, run.JobID)
+	if err != nil {
+		return false, fmt.Errorf("evaluate job dependencies: %w", err)
+	}
+	if !gated {
+		return false, nil
+	}
+	return s.holdWhileUnmet(ctx, run)
+}
+
+// holdWhileUnmet is holdForDependencies for a run whose job has dependencies.
+func (s *Server) holdWhileUnmet(ctx context.Context, run *domain.JobRun) (bool, error) {
+	satisfied, err := s.jobDependencyStore().AreJobDependenciesSatisfied(ctx, run)
 	if err != nil {
 		return false, fmt.Errorf("evaluate job dependencies: %w", err)
 	}
@@ -175,27 +200,25 @@ func (s *Server) holdForDependencies(ctx context.Context, run *domain.JobRun) (b
 	return true, nil
 }
 
-func (s *Server) triggerDependenciesSatisfied(ctx context.Context, run *domain.JobRun) (bool, error) {
-	if s.jobDependencyCache == nil {
-		s.recordTriggerDependencyGate(ctx, "uncached")
-		return s.jobDependencyStore().AreJobDependenciesSatisfied(ctx, run)
-	}
-	scope, err := requestProjectScope(run.ProjectID)
+// jobHasDependencies reports whether the runs of a job may have to wait. A
+// request asks once for all its runs.
+func (s *Server) jobHasDependencies(ctx context.Context, projectID, jobID string) (bool, error) {
+	scope, err := requestProjectScope(projectID)
 	if err != nil {
 		s.recordTriggerDependencyGate(ctx, "list_error")
 		return false, fmt.Errorf("scope job dependencies: %w", err)
 	}
-	deps, err := s.listCachedJobDependencies(ctx, scope, run.JobID, 1000)
+	deps, err := s.listCachedJobDependencies(ctx, scope, jobID, 1000)
 	if err != nil {
 		s.recordTriggerDependencyGate(ctx, "list_error")
 		return false, fmt.Errorf("list job dependencies: %w", err)
 	}
 	if len(deps) == 0 {
 		s.recordTriggerDependencyGate(ctx, wordSkipped)
-		return true, nil
+		return false, nil
 	}
 	s.recordTriggerDependencyGate(ctx, "evaluated")
-	return s.jobDependencyStore().AreJobDependenciesSatisfied(ctx, run)
+	return true, nil
 }
 
 func (s *Server) recordTriggerDependencyGate(ctx context.Context, result string) {

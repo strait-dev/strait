@@ -24,6 +24,7 @@ func newWaitingTriggerServer(t *testing.T, admit func(context.Context, store.DBT
 				EndpointURL: "https://example.com/callback", Enabled: true, TimeoutSecs: 300, MaxAttempts: 3,
 			}, nil
 		},
+		ListJobDependenciesFunc:         oneDependency,
 		AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) { return false, nil },
 		CreateRunFunc: func(context.Context, *domain.JobRun) error {
 			*created++

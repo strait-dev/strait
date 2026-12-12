@@ -198,6 +198,7 @@ func TestTriggerJob_WaitingDependencySuccessEmitsAuditEvent(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
+		ListJobDependenciesFunc: oneDependency,
 		AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) {
 			return false, nil
 		},

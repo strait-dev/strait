@@ -186,7 +186,8 @@ func TestBulkTriggerAttemptTimeout(t *testing.T) {
 		t.Run("RUNS-131 an item "+name+" is refused", func(t *testing.T) {
 			t.Parallel()
 			var status huma.StatusError
-			require.ErrorAs(t, srv.validateBulkTriggerItem(job, item, 0), &status)
+			_, err := srv.readBulkTriggerItem(job, &item, 0)
+			require.ErrorAs(t, err, &status)
 			assert.Equal(t, http.StatusBadRequest, status.GetStatus())
 		})
 	}
@@ -194,9 +195,10 @@ func TestBulkTriggerAttemptTimeout(t *testing.T) {
 	t.Run("RUNS-131 an item's timeout is stored on its run", func(t *testing.T) {
 		t.Parallel()
 		item := BulkTriggerItem{TimeoutSecs: 15}
-		require.NoError(t, srv.validateBulkTriggerItem(job, item, 0))
-		run, err := srv.newTriggerRun(context.Background(), &TriggerJobInput{},
-			&triggerRequestState{job: job, req: item.triggerRequest()}, bulkTriggerJobRoute, time.Now())
+		read, err := srv.readBulkTriggerItem(job, &item, 0)
+		require.NoError(t, err)
+		base := newTriggerRunBase(context.Background(), &TriggerJobInput{}, bulkTriggerJobRoute, time.Now())
+		run, err := srv.newTriggerRun(base, &triggerRequestState{job: job, req: read.req})
 		require.NoError(t, err)
 		assert.Equal(t, 15, run.TimeoutSecsOverride)
 	})

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 
 	"strait/internal/domain"
 	"strait/internal/pubsub"
@@ -26,6 +27,7 @@ type mockQueue struct {
 	enqueueFn           func(ctx context.Context, run *domain.JobRun) error
 	enqueueExistingFn   func(ctx context.Context, run *domain.JobRun) error
 	enqueueBatchFn      func(ctx context.Context, runs []*domain.JobRun) (int64, error)
+	createRunsFn        func(ctx context.Context, tx store.DBTX, runs []*domain.JobRun, throttled bool) ([]string, error)
 	dequeueFn           func(ctx context.Context) (*domain.JobRun, error)
 	dequeueNFn          func(ctx context.Context, n int) ([]domain.JobRun, error)
 	dequeueNByProjectFn func(ctx context.Context, n int, projectID string) ([]domain.JobRun, error)
@@ -76,6 +78,30 @@ func (m *mockQueue) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (in
 		}
 	}
 	return int64(len(runs)), nil
+}
+
+// CreateRunsInTx hands the runs to createRunsFn, or to what stands in for the
+// batch and the single enqueue. An enqueue that meets a held key holds its run.
+func (m *mockQueue) CreateRunsInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun, throttled bool) ([]string, error) {
+	if m.createRunsFn != nil {
+		return m.createRunsFn(ctx, tx, runs, throttled)
+	}
+	heldBy := make([]string, len(runs))
+	if m.enqueueBatchFn != nil {
+		_, err := m.enqueueBatchFn(ctx, runs)
+		return heldBy, err
+	}
+	for i, run := range runs {
+		err := m.Enqueue(ctx, run)
+		if errors.Is(err, domain.ErrIdempotencyConflict) {
+			heldBy[i] = "run-holding-the-key"
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return heldBy, nil
 }
 
 func (m *mockQueue) DequeueNByProject(ctx context.Context, n int, projectID string) ([]domain.JobRun, error) {

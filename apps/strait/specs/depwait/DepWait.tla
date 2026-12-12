@@ -45,7 +45,7 @@ Init ==
     /\ started = [r \in Runs |-> FALSE]
     /\ owed = {} /\ pass = {} /\ swept = {} /\ crashes = 0 /\ early = FALSE /\ resumed = FALSE
 
-\* triggerDependenciesSatisfied: AreJobDependenciesSatisfied inside the guard
+\* holdForDependencies: AreJobDependenciesSatisfied inside the guard
 \* transaction. Without TriggerRace it is the same transaction as the insert and
 \* the dependency's commit is ordered wholly before or after both.
 TriggerRead(r) ==

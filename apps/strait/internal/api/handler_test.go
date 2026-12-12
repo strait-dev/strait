@@ -820,16 +820,16 @@ func TestHandleTriggerJob_WaitsForUnsatisfiedDependencies(t *testing.T) {
 		ms := &APIStoreMock{
 			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 				return &domain.Job{
-					ID:          id,
-					ProjectID:   "proj-1",
-					Name:        "Dependent",
-					Slug:        "dependent",
+					ID:        id,
+					ProjectID: "proj-1",
+					Name:      "Dependent", Slug: "dependent",
 					EndpointURL: "https://example.com/callback",
 					Enabled:     true,
 					TimeoutSecs: 300,
 					MaxAttempts: 3,
 				}, nil
 			},
+			ListJobDependenciesFunc: oneDependency,
 			AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
 				return false, nil
 			},

@@ -14,7 +14,7 @@ three at once, and the three single-cause configurations pass with the sweep and
 
 | Action | Code |
 |---|---|
-| `TriggerRead` | `triggerDependenciesSatisfied`, `AreJobDependenciesSatisfied`, `internal/api/trigger_immediate.go`, `internal/store/job_dependencies.go`: a plain read in the guard transaction |
+| `TriggerRead` | `holdForDependencies`, `AreJobDependenciesSatisfied`, `internal/api/trigger_immediate.go`, `internal/store/job_dependencies.go`: a plain read in the guard transaction |
 | `TriggerWrite` | `Triggerer.Trigger`, `createWaiting`, `internal/runs/trigger.go`: the run is stored `waiting`, or queued when the gate said met |
 | `DepEnds` | the dependency's run reaches a final state: the executor, the reaper or the SDK handlers commit it |
 | `Crash` | the process dies after that commit and before `OnJobRunTerminal`, or in the middle of a pass or of a sweep |
