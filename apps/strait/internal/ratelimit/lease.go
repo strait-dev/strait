@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -19,6 +20,9 @@ const confirmEvery = time.Second
 // node that still holds a slice names its window in holding, and zero
 // otherwise: while that window is the open one nothing more is leased.
 type askFunc func(ctx context.Context, want int, holding int64) (leaseReply, error)
+
+// errAskPanicked is what the requests waiting on a call get when it panics.
+var errAskPanicked = errors.New("rate limit lease call panicked")
 
 type leaseReply struct {
 	granted int
@@ -106,39 +110,50 @@ func (l *leases) take(ctx context.Context, key string, limit int, window time.Du
 }
 
 // fetch makes the call that pending stands for and answers its own request from
-// it. Tokens held when the call fails stay unconfirmed, and so unspent.
+// it. Tokens held when the call fails stay unconfirmed, and so unspent. A call
+// that panics fails its waiters too: left pending, it would hold every later
+// request of the key until that request's own deadline.
 func (l *leases) fetch(
 	ctx context.Context, held *lease, pending *refill, want int, holding int64, ask askFunc,
-) (RateLimitResult, error) {
+) (result RateLimitResult, err error) {
 	sent := l.now()
+	var reply leaseReply
+	err = errAskPanicked
+	defer func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		defer close(pending.done)
+		held.pending = nil
+		pending.err = err
+		if err == nil {
+			result = held.refillLocked(sent, reply)
+		}
+	}()
 	// Others wait on this call, so it does not end with the request that
 	// happened to make it. The Redis adapter gives it its deadline.
-	reply, err := ask(context.WithoutCancel(ctx), want, holding)
+	reply, err = ask(context.WithoutCancel(ctx), want, holding)
+	return RateLimitResult{}, err
+}
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	defer close(pending.done)
-	held.pending = nil
-	pending.err = err
-	if err != nil {
-		return RateLimitResult{}, err
-	}
+// refillLocked takes over the slice of a reply to a call sent at sent, and
+// answers the request that made the call.
+func (held *lease) refillLocked(sent time.Time, reply leaseReply) RateLimitResult {
 	held.left = reply.left
 	held.ends = sent.Add(reply.ttl)
 	held.confirmed = sent.Add(confirmEvery)
 	if reply.kept {
 		// This request takes one of the tokens the call confirmed.
 		held.tokens--
-		return RateLimitResult{Allowed: true, Remaining: held.left + held.tokens}, nil
+		return RateLimitResult{Allowed: true, Remaining: held.left + held.tokens}
 	}
 	held.holds = reply.window
 	if reply.granted <= 0 {
 		held.tokens = 0
-		return RateLimitResult{}, nil
+		return RateLimitResult{}
 	}
 	// The store counted this request when it granted the slice.
 	held.tokens = reply.granted - 1
-	return RateLimitResult{Allowed: true, Remaining: held.left + held.tokens}, nil
+	return RateLimitResult{Allowed: true, Remaining: held.left + held.tokens}
 }
 
 // leaseLocked returns the lease of key. A changed limit or window starts a new

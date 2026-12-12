@@ -218,3 +218,47 @@ func TestREST165_TheNumberOfLeasesHeldIsBounded(t *testing.T) {
 	}
 	assert.LessOrEqual(t, len(l.keys), 10)
 }
+
+func TestREST442_ACallThatPanicsFailsItsWaiters(t *testing.T) {
+	t.Parallel()
+	t.Run("REST-442 the waiters get an error and the key's next request asks again", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			l := newLeases(time.Now)
+			release := make(chan struct{})
+			var wg conc.WaitGroup
+			wg.Go(func() {
+				defer func() { assert.Equal(t, "boom", recover(), "the panic goes on to the caller") }()
+				_, _ = l.take(t.Context(), "key", 5000, time.Minute, func(context.Context, int, int64) (leaseReply, error) {
+					<-release
+					panic("boom")
+				})
+			})
+			synctest.Wait()
+
+			waiting, stop := context.WithTimeout(t.Context(), time.Minute)
+			defer stop()
+			next := &gatedStore{release: make(chan struct{}), granted: 5}
+			close(next.release)
+			var waiters outcomes
+			for range 5 {
+				wg.Go(func() { waiters.take(waiting, l, next.ask) })
+			}
+			synctest.Wait()
+			close(release)
+			wg.Wait()
+
+			require.Len(t, waiters.errs, 5)
+			for _, err := range waiters.errs {
+				require.ErrorIs(t, err, errAskPanicked)
+			}
+
+			after, stopAfter := context.WithTimeout(t.Context(), time.Minute)
+			defer stopAfter()
+			result, err := l.take(after, "key", 5000, time.Minute, next.ask)
+			require.NoError(t, err)
+			assert.True(t, result.Allowed)
+		})
+	})
+}
