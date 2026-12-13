@@ -4,6 +4,8 @@ package conformance
 
 import (
 	"cmp"
+	"context"
+	"encoding/json"
 	"io/fs"
 	"net/http"
 	"slices"
@@ -30,7 +32,11 @@ func TestConformance(t *testing.T) {
 		deployed := startServer(t, binary, modes...)
 		server = deployed
 		for _, script := range scripts {
-			t.Run("PROTO-046 PROTO-047 the reference client keeps to "+script.Version.String()+" "+script.Name+" with "+deployment, func(t *testing.T) {
+			id := "PROTO-046 PROTO-047"
+			if script.Name == "canceled" {
+				id = "PROTO-056"
+			}
+			t.Run(id+" the reference client keeps to "+script.Version.String()+" "+script.Name+" with "+deployment, func(t *testing.T) {
 				t.Parallel()
 				runner := Runner{Server: deployed, HTTP: http.DefaultClient}
 				result, err := runner.Run(t.Context(), script, ReferenceWorker)
@@ -39,6 +45,23 @@ func TestConformance(t *testing.T) {
 			})
 		}
 	}
+
+	t.Run("PROTO-056 the suite fails a client that does not stop the handler of a canceled call", func(t *testing.T) {
+		t.Parallel()
+		script := scripts[slices.IndexFunc(scripts, func(s *Script) bool { return s.Name == "canceled" })]
+		runner := Runner{Server: server, HTTP: http.DefaultClient}
+		_, err := runner.Run(t.Context(), script, func(ctx context.Context, session Session) error {
+			handle := session.Handle
+			session.Handle = func(_ context.Context, attempt int, payload json.RawMessage) (Answer, error) {
+				return handle(ctx, attempt, payload)
+			}
+			return ReferenceWorker(ctx, session)
+		})
+		var diverged *DivergenceError
+		require.ErrorAs(t, err, &diverged)
+		assert.Equal(t, "worker task_result", diverged.Want)
+		assert.Equal(t, "worker task_result where task_result.output_json is missing", diverged.Got)
+	})
 
 	named := func(name string) *Script {
 		return scripts[slices.IndexFunc(scripts, func(s *Script) bool { return s.Name == name })]

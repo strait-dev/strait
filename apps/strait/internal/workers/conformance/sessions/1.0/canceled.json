@@ -1,0 +1,132 @@
+{
+  "description": "The call takes longer than its attempt may, so Strait ends it and tells the worker to stop it. The handler does not stop at once. The worker connects again and reports the call as running, is told once more, and answers it all the same: the answer is refused, and the stream stays open. The next attempt is ten minutes away, so it is not part of the session.",
+  "job": {"max_attempts": 2, "timeout_secs": 2, "retry_strategy": "custom", "retry_delays_secs": [600]},
+  "answers": [{"output": {"ok": true}}],
+  "steps": [
+    {
+      "worker": {
+        "registration": {
+          "worker_id": "{{worker_id}}",
+          "name": "{{_?}}",
+          "queues": ["{{queue}}"],
+          "job_slugs": ["{{job_slug}}"],
+          "sdk_version": "{{_}}",
+          "sdk_language": "{{_}}",
+          "hostname": "{{_?}}",
+          "slots_total": "{{_}}",
+          "slots_available": "{{_?}}",
+          "metadata": "{{_?}}",
+          "protocol_version": "{{protocol_version}}"
+        }
+      }
+    },
+    {"server": {"ack": {"id": "{{worker_id}}"}}},
+    {
+      "server": {
+        "connected": {
+          "protocol_version": "{{server_version}}",
+          "connection_token": {"token": "{{_}}", "expires_at": "{{_}}", "refresh_after_ms": "{{_}}"},
+          "upgrade_notice": "{{upgrade_notice?}}"
+        }
+      }
+    },
+    {
+      "server": {
+        "task_assignment": {
+          "run_id": "{{run_id}}",
+          "job_slug": "{{job_slug}}",
+          "queue": "{{queue}}",
+          "payload_json": {"answers": [{"output": {"ok": true}}]},
+          "run_token_jwt": "{{_}}",
+          "assignment_id": "{{assignment_id}}",
+          "attempt": 1,
+          "idempotency_key": "{{idempotency_key}}",
+          "claim_generation": "{{claim_generation}}"
+        }
+      }
+    },
+    {"worker": {"ack": {"id": "{{run_id}}", "assignment_id": "{{assignment_id}}"}}},
+    {
+      "server": {
+        "cancel_task": {
+          "run_id": "{{run_id}}",
+          "assignment_id": "{{assignment_id}}",
+          "reason": "{{_}}"
+        }
+      }
+    },
+    {"worker": {"reconnect": {}}},
+    {
+      "worker": {
+        "registration": {
+          "worker_id": "{{worker_id}}",
+          "name": "{{_?}}",
+          "queues": ["{{queue}}"],
+          "job_slugs": ["{{job_slug}}"],
+          "sdk_version": "{{_}}",
+          "sdk_language": "{{_}}",
+          "hostname": "{{_?}}",
+          "slots_total": "{{_}}",
+          "slots_available": "{{_?}}",
+          "metadata": "{{_?}}",
+          "in_flight_tasks": [
+            {
+              "run_id": "{{run_id}}",
+              "status": "running",
+              "assignment_id": "{{assignment_id}}",
+              "attempt": 1,
+              "claim_generation": "{{claim_generation}}"
+            }
+          ],
+          "protocol_version": "{{protocol_version}}"
+        }
+      }
+    },
+    {"server": {"ack": {"id": "{{worker_id}}"}}},
+    {
+      "server": {
+        "connected": {
+          "protocol_version": "{{server_version}}",
+          "connection_token": {"token": "{{_}}", "expires_at": "{{_}}", "refresh_after_ms": "{{_}}"},
+          "upgrade_notice": "{{upgrade_notice?}}"
+        }
+      }
+    },
+    {
+      "server": {
+        "cancel_task": {
+          "run_id": "{{run_id}}",
+          "assignment_id": "{{assignment_id}}",
+          "reason": "{{_}}"
+        }
+      }
+    },
+    {"worker": {"heartbeat": {"slots_available": "{{_?}}", "timestamp_unix": "{{_?}}", "sent_at": "{{_?}}"}}, "repeats": true},
+    {
+      "worker": {
+        "task_result": {
+          "run_id": "{{run_id}}",
+          "status": "success",
+          "output_json": {"ok": true},
+          "duration_ms": "{{_?}}",
+          "assignment_id": "{{assignment_id}}",
+          "attempt": 1,
+          "claim_generation": "{{claim_generation}}"
+        }
+      }
+    },
+    {
+      "server": {
+        "error": {
+          "code": "ERROR_CODE_STALE_ASSIGNMENT",
+          "message": "{{_}}",
+          "run_id": "{{run_id}}",
+          "assignment_id": "{{assignment_id}}"
+        }
+      }
+    },
+    {"worker": {"close": {}}}
+  ],
+  "run": {"status": "queued", "attempt": 2},
+  "worker": {"status": "offline"}
+}

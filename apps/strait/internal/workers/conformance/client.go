@@ -28,7 +28,8 @@ const (
 // Client is the reference worker: the smallest client that keeps every rule of the
 // worker protocol that the sessions need. It sends nothing before its registration, beats from
 // connected on, acknowledges a call before it runs it, answers with the identity and
-// claim of the assignment, and reports the calls that run when it connects again.
+// claim of the assignment, reports the calls that run when it connects again, and stops the handler of a
+// call the server cancels.
 type Client struct {
 	session Session
 	// edit changes a message before it is sent, or drops it by returning nil. It is how
@@ -58,7 +59,8 @@ func (c *Client) Run(ctx context.Context) error {
 	defer cancel()
 	return c.serve(ctx, &serving{
 		worker: workerv1.NewWorkerServiceClient(conn), loops: &loops,
-		answers: make(chan *workerv1.WorkerMessage), running: make(map[string]*workerv1.TaskAssignment), stop: c.session.Stop,
+		answers: make(chan *workerv1.WorkerMessage), running: make(map[string]*workerv1.TaskAssignment),
+		stops: make(map[string]context.CancelFunc), stop: c.session.Stop,
 	})
 }
 
@@ -85,7 +87,9 @@ type serving struct {
 	// stream.
 	answers chan *workerv1.WorkerMessage
 	running map[string]*workerv1.TaskAssignment
-	tokens  protocol.TokenKeeper
+	// stops end the handlers of the running calls.
+	stops  map[string]context.CancelFunc
+	tokens protocol.TokenKeeper
 	// connected turns true with the server's answer, and closed with the worker's close.
 	connected, closed bool
 	// stop tells the worker to close. It is nil while the server has still to confirm a drain, because a
@@ -179,8 +183,17 @@ func (c *Client) answer(s *serving, answer *workerv1.WorkerMessage) error {
 	if s.closed {
 		return nil
 	}
-	delete(s.running, answer.GetTaskResult().GetAssignmentId())
+	s.forget(answer.GetTaskResult().GetAssignmentId())
 	return c.send(s.stream, answer)
+}
+
+// forget drops a call that has its result.
+func (s *serving) forget(assignment string) {
+	if stop, ok := s.stops[assignment]; ok {
+		stop()
+	}
+	delete(s.stops, assignment)
+	delete(s.running, assignment)
 }
 
 // end is what Run returns for a stream that ended with err. A server that has stored every result sent
@@ -218,6 +231,10 @@ func (c *Client) receive(ctx context.Context, s *serving, msg *workerv1.ServerMe
 	if msg.GetDrainConfirmed() != nil {
 		s.stop = c.session.Stop
 	}
+	// The call runs until its handler has returned, and the server refuses the result it may still send.
+	if stop, ok := s.stops[msg.GetCancelTask().GetAssignmentId()]; ok {
+		stop()
+	}
 	task := msg.GetTaskAssignment()
 	if task == nil || s.closed {
 		return nil
@@ -225,10 +242,11 @@ func (c *Client) receive(ctx context.Context, s *serving, msg *workerv1.ServerMe
 	if err := c.send(s.stream, acknowledge(task)); err != nil {
 		return err
 	}
-	s.running[task.GetAssignmentId()] = task
+	called, stop := context.WithCancel(ctx)
+	s.running[task.GetAssignmentId()], s.stops[task.GetAssignmentId()] = task, stop
 	s.loops.Go(func() {
 		select {
-		case s.answers <- c.call(ctx, task):
+		case s.answers <- c.call(called, task):
 		case <-ctx.Done():
 		}
 	})

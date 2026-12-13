@@ -173,3 +173,15 @@ func (s *Script) next(at int, from Side, kind string) int {
 	}
 	return -1
 }
+
+// canceled reports whether the server stops the nth call before its result, which is the step at result.
+func (s *Script) canceled(attempt, result int) bool {
+	assigned := -1
+	for range attempt {
+		if assigned = s.next(assigned+1, SideServer, "task_assignment"); assigned < 0 {
+			return false
+		}
+	}
+	stop := s.next(assigned, SideServer, "cancel_task")
+	return stop >= 0 && stop < result
+}

@@ -35,7 +35,8 @@ type Server struct {
 }
 
 // Session is what a worker under test is given. A worker connects to Addr, serves Queue,
-// answers every call with Handle, opens another stream and reports its calls there once Reconnect is
+// answers every call with Handle, ends the ctx of one that cancel_task stops and sends what Handle still
+// returns, opens another stream and reports its calls there once Reconnect is
 // closed, asks for a drain once Drain is closed, and ends its side of the stream once Stop is closed.
 type Session struct {
 	Addr, APIKey             string
@@ -100,7 +101,7 @@ func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (*Resul
 	signals, ended := signals{
 		kindReconnect: make(chan struct{}), kindDrain: make(chan struct{}), kindClose: make(chan struct{}),
 	}, make(chan error, 1)
-	session := r.session(name, gateway.addr, script, check, signals)
+	session := r.session(ctx, name, gateway.addr, script, check, signals)
 	var running conc.WaitGroup
 	defer running.Wait()
 	defer cancel()
@@ -125,13 +126,13 @@ func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (*Resul
 	return &Result{Messages: check.messages(), Values: check.bound()}, nil
 }
 
-func (r *Runner) session(name, addr string, script *Script, check *checker, signals signals) Session {
+func (r *Runner) session(ctx context.Context, name, addr string, script *Script, check *checker, signals signals) Session {
 	return Session{
 		Addr: addr, APIKey: r.Server.APIKey,
 		WorkerID: name, Queue: name, JobSlug: name,
 		ProtocolVersion: script.Version.String(),
 		HeartbeatEvery:  defaultHeartbeatEvery,
-		Handle:          r.handler(script, check),
+		Handle:          r.handler(ctx, script, check),
 		Reconnect:       signals[kindReconnect],
 		Drain:           signals[kindDrain],
 		Stop:            signals[kindClose],
@@ -170,7 +171,11 @@ func (r *Runner) stepTimeout() time.Duration { return cmp.Or(r.StepTimeout, defa
 
 // handler returns the handler of the session's job. It answers from the payload once the
 // script wants the result, so the session is the same however fast the machine is.
-func (r *Runner) handler(script *Script, check *checker) func(context.Context, int, json.RawMessage) (Answer, error) {
+//
+// It stands for customer code that does not stop the moment it is told to: it holds the answer of a call
+// that cancel_task stopped until the script wants it. The call's ctx has to have ended by then.
+func (r *Runner) handler(session context.Context, script *Script, check *checker) func(context.Context, int, json.RawMessage) (Answer, error) {
+	timeout := cmp.Or(r.HandlerTimeout, defaultHandlerTimeout)
 	return func(ctx context.Context, attempt int, payload json.RawMessage) (Answer, error) {
 		var given struct {
 			Answers []Answer `json:"answers"`
@@ -190,8 +195,22 @@ func (r *Runner) handler(script *Script, check *checker) func(context.Context, i
 				return given.Answers[attempt-1], nil
 			}
 		}
-		check.reached(ctx, step, cmp.Or(r.HandlerTimeout, defaultHandlerTimeout))
+		check.reached(session, step, timeout)
+		if script.canceled(attempt, step) && !stopped(ctx, timeout) {
+			return Answer{Error: "cancel_task did not reach the handler"}, nil
+		}
 		return given.Answers[attempt-1], nil
+	}
+}
+
+func stopped(ctx context.Context, timeout time.Duration) bool {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return true
+	case <-timer.C:
+		return false
 	}
 }
 

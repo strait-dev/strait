@@ -16,7 +16,8 @@ compares it on the way. Only tests use it.
 - `Worker`: starts a worker for one `Session`. `ReferenceWorker` is the client of this package. For an SDK,
   it starts a process of the SDK with the address, the key and the names of the session.
 - `Client`: the reference worker. It connects again only when `Reconnect` closes, not when its stream ends, and
-  it ignores `cancel_task` and the server's `drain`, because no session has them yet.
+  it ignores the server's `drain`, because no session has it yet. `cancel_task` ends the context of the call,
+  and the call runs on until its handler has returned.
 - `Server`: the addresses, the project and the API key of the Strait under test. `Runner.HTTP` is the client for
   its REST API. The package builds none, so the caller decides which addresses it reaches.
 
@@ -46,9 +47,15 @@ side of the stream when `Stop` closes, then read until the stream has ended: tha
 last result. When `Drain` closes, the worker sends `drain` and goes on with the call it has. It does not end its
 side before `drain_confirmed` has come. When `Reconnect` closes, the worker opens another stream, registers with
 its running call in `in_flight_tasks`, answers it there, and drops the former stream once `connected` has come.
-The payload of the run is `{"answers": [...]}`: attempt n returns the nth one, its `output` or its `error`, and an error with `non_retryable` is sent as
-`FAILURE_REASON_NON_RETRYABLE`. `Handle` does that, and holds the result back until the heartbeat of the
-script has arrived; an SDK in another process calls it over whatever connects the two.
+The payload of the run is `{"answers": [...]}`: attempt n returns the nth one, its `output` or its `error`, and
+an error with `non_retryable` is sent as `FAILURE_REASON_NON_RETRYABLE`. `Handle` does that, and holds the
+result back until the heartbeat of the script has arrived; an SDK in another process calls it over whatever
+connects the two.
+
+When `cancel_task` comes, the worker ends the context it gave to `Handle` for that call, reports the call as
+running while `Handle` has not returned, and sends what it returns. `Handle` stands for code that does not stop
+at once, so its answer comes to a closed call: the server refuses it with `ERROR_CODE_STALE_ASSIGNMENT`, which
+needs nothing more from the worker. If its context does not end, `Handle` returns an error and the session fails.
 
 ## Invariants and gotchas
 
@@ -66,4 +73,4 @@ script has arrived; an SDK in another process calls it over whatever connects th
 `go test ./internal/workers/conformance/` covers the scripts and the comparison without a server. With
 `-tags integration` the sessions run against the binary, as one process and as an `api`, an `engine` and a
 `gateway`, and the self test runs clients that break one rule
-each. The scenario IDs are `PROTO-046` to `PROTO-048` and `PROTO-055`.
+each. The scenario IDs are `PROTO-046` to `PROTO-048`, `PROTO-055` and `PROTO-056`.
