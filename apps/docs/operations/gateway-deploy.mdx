@@ -27,7 +27,7 @@ curl -sS http://localhost:8081/readyz
 sum(strait_grpc_worker_streams_open)
 ```
 
-Expected result: every gateway answers `200`. Note the number of streams to compare later.
+Expected result: every gateway answers `200`. The sum is the number of connected worker streams, each counted once however many queues it serves. Note it to compare later.
 
 ## 2. Stop One Gateway
 

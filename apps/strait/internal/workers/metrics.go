@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -36,7 +37,7 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 	meter := otel.Meter("strait/grpc_worker")
 	streamsOpen, _ := meter.Int64UpDownCounter(
 		"strait_grpc_worker_streams_open",
-		metric.WithDescription("Open gRPC worker streams by queue"),
+		metric.WithDescription("Open gRPC worker streams, each counted once, by the kind of its queues: default, custom or mixed"),
 		metric.WithUnit("1"),
 	)
 	streamDisconnects, _ := meter.Int64Counter(
@@ -194,20 +195,24 @@ func recordGatewayDeliveryError(ctx context.Context, step string) {
 	grpcMetrics.gatewayErrors.Add(ctx, 1, metric.WithAttributes(attribute.String("step", step)))
 }
 
+// recordWorkerStreamsOpen counts one stream, once for all its queues: the sum of the metric is the number
+// of open streams.
 func recordWorkerStreamsOpen(ctx context.Context, queues []string, delta int64) {
-	if len(queues) == 0 {
-		queues = []string{wordDefault}
-	}
-	for _, queue := range queues {
-		grpcMetrics.streamsOpen.Add(ctx, delta, metric.WithAttributes(attribute.String("queue_kind", workerQueueMetricKind(queue))))
-	}
+	grpcMetrics.streamsOpen.Add(ctx, delta, metric.WithAttributes(attribute.String("queue_kind", workerQueueMetricKind(queues))))
 }
 
-func workerQueueMetricKind(queue string) string {
-	if queue == "" || queue == wordDefault {
+// workerQueueMetricKind says which kind of queue a stream serves without naming one: only the default
+// queue, only queues of the customer, or both.
+func workerQueueMetricKind(queues []string) string {
+	isDefault := func(queue string) bool { return queue == "" || queue == wordDefault }
+	switch {
+	case !slices.ContainsFunc(queues, func(queue string) bool { return !isDefault(queue) }):
 		return wordDefault
+	case slices.ContainsFunc(queues, isDefault):
+		return "mixed"
+	default:
+		return "custom"
 	}
-	return "custom"
 }
 
 func recordWorkerStreamDisconnect(ctx context.Context, reason string) {
