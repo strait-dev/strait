@@ -90,8 +90,9 @@ func statementLogDir() string {
 	return os.Getenv("SYSBENCH_PG_LOG_DIR")
 }
 
-// startInfra (re)creates both containers and waits until they answer.
-func startInfra(ctx context.Context) (*infra, error) {
+// startInfra (re)creates both containers, waits until they answer and adds databaseDelay to each round
+// trip to Postgres.
+func startInfra(ctx context.Context, databaseDelay time.Duration) (*infra, error) {
 	_, _ = docker(ctx, "rm", "-f", "-v", postgresName, redisName)
 	args := []string{
 		"run", "-d", "--name", postgresName,
@@ -124,7 +125,12 @@ func startInfra(ctx context.Context) (*infra, error) {
 		conn, err := pgx.Connect(ctx, adminDSN("postgres"))
 		if err == nil {
 			if _, err = conn.Exec(ctx, statementMarker+` CREATE EXTENSION IF NOT EXISTS pg_stat_statements`); err == nil {
-				return &infra{admin: conn}, nil
+				in := &infra{admin: conn}
+				if err := delayDatabase(ctx, databaseDelay); err != nil {
+					in.close(context.WithoutCancel(ctx))
+					return nil, err
+				}
+				return in, nil
 			}
 			_ = conn.Close(ctx)
 		}

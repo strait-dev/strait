@@ -521,7 +521,7 @@ func runCapacity(ctx context.Context, rawBins []string, only, configs, outDir st
 	if err := os.MkdirAll(logDir, 0o750); err != nil {
 		return fmt.Errorf("create %s: %w", logDir, err)
 	}
-	in, err := startInfra(ctx)
+	in, err := startInfra(ctx, sc.DatabaseDelay)
 	if err != nil {
 		return err
 	}

@@ -247,6 +247,9 @@ func (e *env) attackReads(project string, recent *recentIDs, duration time.Durat
 // delayDatabase makes every packet to the Postgres container wait, so a round trip to the
 // database takes delay longer, as on a network. It needs Linux, tc and a password-less sudo.
 func delayDatabase(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return nil
+	}
 	link, err := docker(ctx, "exec", postgresName, "cat", "/sys/class/net/eth0/iflink")
 	if err != nil {
 		return fmt.Errorf("find the link of the database: %w", err)

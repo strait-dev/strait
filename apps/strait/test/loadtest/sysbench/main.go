@@ -273,16 +273,11 @@ func runAll(ctx context.Context, rawBins []string, only string, rounds int, outD
 	if err := os.MkdirAll(logDir, 0o750); err != nil {
 		return fmt.Errorf("create %s: %w", logDir, err)
 	}
-	in, err := startInfra(ctx)
+	in, err := startInfra(ctx, sc.DatabaseDelay)
 	if err != nil {
 		return err
 	}
 	defer in.close(context.WithoutCancel(ctx))
-	if sc.DatabaseDelay > 0 {
-		if err := delayDatabase(ctx, sc.DatabaseDelay); err != nil {
-			return err
-		}
-	}
 
 	var failures []healthFailure
 	for round := 1; round <= rounds; round++ {
