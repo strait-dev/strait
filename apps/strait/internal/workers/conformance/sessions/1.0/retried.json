@@ -1,7 +1,12 @@
 {
   "description": "The first attempt fails. The second is a new assignment with the same idempotency key, and it completes the run.",
-  "job": {"max_attempts": 2, "timeout_secs": 60, "retry_strategy": "custom", "retry_delays_secs": [1]},
-  "answers": [{"error": "card declined"}, {"output": {"ok": true}}],
+  "job": {
+    "max_attempts": 2,
+    "timeout_secs": 60,
+    "retry_strategy": "custom",
+    "retry_delays_secs": [1]
+  },
+  "answers": [{ "error": "card declined" }, { "output": { "ok": true } }],
   "steps": [
     {
       "worker": {
@@ -20,8 +25,15 @@
         }
       }
     },
-    {"server": {"ack": {"id": "{{worker_id}}"}}},
-    {"server": {"connected": {"protocol_version": "{{server_version}}", "upgrade_notice": "{{upgrade_notice?}}"}}},
+    { "server": { "ack": { "id": "{{worker_id}}" } } },
+    {
+      "server": {
+        "connected": {
+          "protocol_version": "{{server_version}}",
+          "upgrade_notice": "{{upgrade_notice?}}"
+        }
+      }
+    },
     {
       "server": {
         "task_assignment": {
@@ -33,8 +45,21 @@
         }
       }
     },
-    {"worker": {"ack": {"id": "{{run_id}}", "assignment_id": "{{first_assignment}}"}}},
-    {"worker": {"heartbeat": {"slots_available": "{{_?}}", "timestamp_unix": "{{_?}}", "sent_at": "{{_?}}"}}, "repeats": true},
+    {
+      "worker": {
+        "ack": { "id": "{{run_id}}", "assignment_id": "{{first_assignment}}" }
+      }
+    },
+    {
+      "worker": {
+        "heartbeat": {
+          "slots_available": "{{_?}}",
+          "timestamp_unix": "{{_?}}",
+          "sent_at": "{{_?}}"
+        }
+      },
+      "repeats": true
+    },
     {
       "worker": {
         "task_result": {
@@ -60,13 +85,17 @@
         }
       }
     },
-    {"worker": {"ack": {"id": "{{run_id}}", "assignment_id": "{{second_assignment}}"}}},
+    {
+      "worker": {
+        "ack": { "id": "{{run_id}}", "assignment_id": "{{second_assignment}}" }
+      }
+    },
     {
       "worker": {
         "task_result": {
           "run_id": "{{run_id}}",
           "status": "success",
-          "output_json": {"ok": true},
+          "output_json": { "ok": true },
           "duration_ms": "{{_?}}",
           "assignment_id": "{{second_assignment}}",
           "attempt": 2,
@@ -74,8 +103,8 @@
         }
       }
     },
-    {"worker": {"close": {}}}
+    { "worker": { "close": {} } }
   ],
-  "run": {"status": "completed", "attempt": 2, "result": {"ok": true}},
-  "worker": {"status": "offline"}
+  "run": { "status": "completed", "attempt": 2, "result": { "ok": true } },
+  "worker": { "status": "offline" }
 }

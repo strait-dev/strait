@@ -1,7 +1,7 @@
 {
   "description": "A worker is told to stop while it runs a call: it asks for a drain, the server confirms that no call follows, and the worker answers the one it has and closes.",
-  "job": {"max_attempts": 1, "timeout_secs": 60},
-  "answers": [{"output": {"ok": true}}],
+  "job": { "max_attempts": 1, "timeout_secs": 60 },
+  "answers": [{ "output": { "ok": true } }],
   "steps": [
     {
       "worker": {
@@ -20,12 +20,16 @@
         }
       }
     },
-    {"server": {"ack": {"id": "{{worker_id}}"}}},
+    { "server": { "ack": { "id": "{{worker_id}}" } } },
     {
       "server": {
         "connected": {
           "protocol_version": "{{server_version}}",
-          "connection_token": {"token": "{{_}}", "expires_at": "{{_}}", "refresh_after_ms": "{{_}}"},
+          "connection_token": {
+            "token": "{{_}}",
+            "expires_at": "{{_}}",
+            "refresh_after_ms": "{{_}}"
+          },
           "upgrade_notice": "{{upgrade_notice?}}"
         }
       }
@@ -36,7 +40,7 @@
           "run_id": "{{run_id}}",
           "job_slug": "{{job_slug}}",
           "queue": "{{queue}}",
-          "payload_json": {"answers": [{"output": {"ok": true}}]},
+          "payload_json": { "answers": [{ "output": { "ok": true } }] },
           "run_token_jwt": "{{_}}",
           "assignment_id": "{{assignment_id}}",
           "attempt": 1,
@@ -45,16 +49,29 @@
         }
       }
     },
-    {"worker": {"ack": {"id": "{{run_id}}", "assignment_id": "{{assignment_id}}"}}},
-    {"worker": {"heartbeat": {"slots_available": "{{_?}}", "timestamp_unix": "{{_?}}", "sent_at": "{{_?}}"}}, "repeats": true},
-    {"worker": {"drain": {"reason": "{{_?}}"}}},
-    {"server": {"drain_confirmed": {}}},
+    {
+      "worker": {
+        "ack": { "id": "{{run_id}}", "assignment_id": "{{assignment_id}}" }
+      }
+    },
+    {
+      "worker": {
+        "heartbeat": {
+          "slots_available": "{{_?}}",
+          "timestamp_unix": "{{_?}}",
+          "sent_at": "{{_?}}"
+        }
+      },
+      "repeats": true
+    },
+    { "worker": { "drain": { "reason": "{{_?}}" } } },
+    { "server": { "drain_confirmed": {} } },
     {
       "worker": {
         "task_result": {
           "run_id": "{{run_id}}",
           "status": "success",
-          "output_json": {"ok": true},
+          "output_json": { "ok": true },
           "duration_ms": "{{_?}}",
           "assignment_id": "{{assignment_id}}",
           "attempt": 1,
@@ -62,8 +79,8 @@
         }
       }
     },
-    {"worker": {"close": {}}}
+    { "worker": { "close": {} } }
   ],
-  "run": {"status": "completed", "attempt": 1, "result": {"ok": true}},
-  "worker": {"status": "offline"}
+  "run": { "status": "completed", "attempt": 1, "result": { "ok": true } },
+  "worker": { "status": "offline" }
 }

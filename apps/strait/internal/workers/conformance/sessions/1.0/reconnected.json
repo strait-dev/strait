@@ -1,7 +1,7 @@
 {
   "description": "A worker opens another stream while it runs a call, as after a break in the network that the server has not seen yet. It reports the call as running, and answers it on the new stream. The job has one attempt, so a call that was given up would fail the run.",
-  "job": {"max_attempts": 1, "timeout_secs": 60},
-  "answers": [{"output": {"ok": true}}],
+  "job": { "max_attempts": 1, "timeout_secs": 60 },
+  "answers": [{ "output": { "ok": true } }],
   "steps": [
     {
       "worker": {
@@ -20,12 +20,16 @@
         }
       }
     },
-    {"server": {"ack": {"id": "{{worker_id}}"}}},
+    { "server": { "ack": { "id": "{{worker_id}}" } } },
     {
       "server": {
         "connected": {
           "protocol_version": "{{server_version}}",
-          "connection_token": {"token": "{{_}}", "expires_at": "{{_}}", "refresh_after_ms": "{{_}}"},
+          "connection_token": {
+            "token": "{{_}}",
+            "expires_at": "{{_}}",
+            "refresh_after_ms": "{{_}}"
+          },
           "upgrade_notice": "{{upgrade_notice?}}"
         }
       }
@@ -36,7 +40,7 @@
           "run_id": "{{run_id}}",
           "job_slug": "{{job_slug}}",
           "queue": "{{queue}}",
-          "payload_json": {"answers": [{"output": {"ok": true}}]},
+          "payload_json": { "answers": [{ "output": { "ok": true } }] },
           "run_token_jwt": "{{_}}",
           "assignment_id": "{{assignment_id}}",
           "attempt": 1,
@@ -45,8 +49,12 @@
         }
       }
     },
-    {"worker": {"ack": {"id": "{{run_id}}", "assignment_id": "{{assignment_id}}"}}},
-    {"worker": {"reconnect": {}}},
+    {
+      "worker": {
+        "ack": { "id": "{{run_id}}", "assignment_id": "{{assignment_id}}" }
+      }
+    },
+    { "worker": { "reconnect": {} } },
     {
       "worker": {
         "registration": {
@@ -73,23 +81,36 @@
         }
       }
     },
-    {"server": {"ack": {"id": "{{worker_id}}"}}},
+    { "server": { "ack": { "id": "{{worker_id}}" } } },
     {
       "server": {
         "connected": {
           "protocol_version": "{{server_version}}",
-          "connection_token": {"token": "{{_}}", "expires_at": "{{_}}", "refresh_after_ms": "{{_}}"},
+          "connection_token": {
+            "token": "{{_}}",
+            "expires_at": "{{_}}",
+            "refresh_after_ms": "{{_}}"
+          },
           "upgrade_notice": "{{upgrade_notice?}}"
         }
       }
     },
-    {"worker": {"heartbeat": {"slots_available": "{{_?}}", "timestamp_unix": "{{_?}}", "sent_at": "{{_?}}"}}, "repeats": true},
+    {
+      "worker": {
+        "heartbeat": {
+          "slots_available": "{{_?}}",
+          "timestamp_unix": "{{_?}}",
+          "sent_at": "{{_?}}"
+        }
+      },
+      "repeats": true
+    },
     {
       "worker": {
         "task_result": {
           "run_id": "{{run_id}}",
           "status": "success",
-          "output_json": {"ok": true},
+          "output_json": { "ok": true },
           "duration_ms": "{{_?}}",
           "assignment_id": "{{assignment_id}}",
           "attempt": 1,
@@ -97,8 +118,8 @@
         }
       }
     },
-    {"worker": {"close": {}}}
+    { "worker": { "close": {} } }
   ],
-  "run": {"status": "completed", "attempt": 1, "result": {"ok": true}},
-  "worker": {"status": "offline"}
+  "run": { "status": "completed", "attempt": 1, "result": { "ok": true } },
+  "worker": { "status": "offline" }
 }

@@ -1,7 +1,12 @@
 {
   "description": "The call takes longer than its attempt may, so Strait ends it and tells the worker to stop it. The handler does not stop at once. The worker connects again and reports the call as running, is told once more, and answers it all the same: the answer is refused, and the stream stays open. The next attempt is ten minutes away, so it is not part of the session.",
-  "job": {"max_attempts": 2, "timeout_secs": 2, "retry_strategy": "custom", "retry_delays_secs": [600]},
-  "answers": [{"output": {"ok": true}}],
+  "job": {
+    "max_attempts": 2,
+    "timeout_secs": 2,
+    "retry_strategy": "custom",
+    "retry_delays_secs": [600]
+  },
+  "answers": [{ "output": { "ok": true } }],
   "steps": [
     {
       "worker": {
@@ -20,12 +25,16 @@
         }
       }
     },
-    {"server": {"ack": {"id": "{{worker_id}}"}}},
+    { "server": { "ack": { "id": "{{worker_id}}" } } },
     {
       "server": {
         "connected": {
           "protocol_version": "{{server_version}}",
-          "connection_token": {"token": "{{_}}", "expires_at": "{{_}}", "refresh_after_ms": "{{_}}"},
+          "connection_token": {
+            "token": "{{_}}",
+            "expires_at": "{{_}}",
+            "refresh_after_ms": "{{_}}"
+          },
           "upgrade_notice": "{{upgrade_notice?}}"
         }
       }
@@ -36,7 +45,7 @@
           "run_id": "{{run_id}}",
           "job_slug": "{{job_slug}}",
           "queue": "{{queue}}",
-          "payload_json": {"answers": [{"output": {"ok": true}}]},
+          "payload_json": { "answers": [{ "output": { "ok": true } }] },
           "run_token_jwt": "{{_}}",
           "assignment_id": "{{assignment_id}}",
           "attempt": 1,
@@ -45,7 +54,11 @@
         }
       }
     },
-    {"worker": {"ack": {"id": "{{run_id}}", "assignment_id": "{{assignment_id}}"}}},
+    {
+      "worker": {
+        "ack": { "id": "{{run_id}}", "assignment_id": "{{assignment_id}}" }
+      }
+    },
     {
       "server": {
         "cancel_task": {
@@ -55,7 +68,7 @@
         }
       }
     },
-    {"worker": {"reconnect": {}}},
+    { "worker": { "reconnect": {} } },
     {
       "worker": {
         "registration": {
@@ -82,12 +95,16 @@
         }
       }
     },
-    {"server": {"ack": {"id": "{{worker_id}}"}}},
+    { "server": { "ack": { "id": "{{worker_id}}" } } },
     {
       "server": {
         "connected": {
           "protocol_version": "{{server_version}}",
-          "connection_token": {"token": "{{_}}", "expires_at": "{{_}}", "refresh_after_ms": "{{_}}"},
+          "connection_token": {
+            "token": "{{_}}",
+            "expires_at": "{{_}}",
+            "refresh_after_ms": "{{_}}"
+          },
           "upgrade_notice": "{{upgrade_notice?}}"
         }
       }
@@ -101,13 +118,22 @@
         }
       }
     },
-    {"worker": {"heartbeat": {"slots_available": "{{_?}}", "timestamp_unix": "{{_?}}", "sent_at": "{{_?}}"}}, "repeats": true},
+    {
+      "worker": {
+        "heartbeat": {
+          "slots_available": "{{_?}}",
+          "timestamp_unix": "{{_?}}",
+          "sent_at": "{{_?}}"
+        }
+      },
+      "repeats": true
+    },
     {
       "worker": {
         "task_result": {
           "run_id": "{{run_id}}",
           "status": "success",
-          "output_json": {"ok": true},
+          "output_json": { "ok": true },
           "duration_ms": "{{_?}}",
           "assignment_id": "{{assignment_id}}",
           "attempt": 1,
@@ -125,8 +151,8 @@
         }
       }
     },
-    {"worker": {"close": {}}}
+    { "worker": { "close": {} } }
   ],
-  "run": {"status": "queued", "attempt": 2},
-  "worker": {"status": "offline"}
+  "run": { "status": "queued", "attempt": 2 },
+  "worker": { "status": "offline" }
 }

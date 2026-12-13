@@ -1,7 +1,12 @@
 {
   "description": "The worker says that a retry cannot help. The run fails at once, with attempts left.",
-  "job": {"max_attempts": 3, "timeout_secs": 60, "retry_strategy": "custom", "retry_delays_secs": [1]},
-  "answers": [{"error": "card expired", "non_retryable": true}],
+  "job": {
+    "max_attempts": 3,
+    "timeout_secs": 60,
+    "retry_strategy": "custom",
+    "retry_delays_secs": [1]
+  },
+  "answers": [{ "error": "card expired", "non_retryable": true }],
   "steps": [
     {
       "worker": {
@@ -20,8 +25,15 @@
         }
       }
     },
-    {"server": {"ack": {"id": "{{worker_id}}"}}},
-    {"server": {"connected": {"protocol_version": "{{server_version}}", "upgrade_notice": "{{upgrade_notice?}}"}}},
+    { "server": { "ack": { "id": "{{worker_id}}" } } },
+    {
+      "server": {
+        "connected": {
+          "protocol_version": "{{server_version}}",
+          "upgrade_notice": "{{upgrade_notice?}}"
+        }
+      }
+    },
     {
       "server": {
         "task_assignment": {
@@ -33,8 +45,21 @@
         }
       }
     },
-    {"worker": {"ack": {"id": "{{run_id}}", "assignment_id": "{{assignment}}"}}},
-    {"worker": {"heartbeat": {"slots_available": "{{_?}}", "timestamp_unix": "{{_?}}", "sent_at": "{{_?}}"}}, "repeats": true},
+    {
+      "worker": {
+        "ack": { "id": "{{run_id}}", "assignment_id": "{{assignment}}" }
+      }
+    },
+    {
+      "worker": {
+        "heartbeat": {
+          "slots_available": "{{_?}}",
+          "timestamp_unix": "{{_?}}",
+          "sent_at": "{{_?}}"
+        }
+      },
+      "repeats": true
+    },
     {
       "worker": {
         "task_result": {
@@ -49,8 +74,13 @@
         }
       }
     },
-    {"worker": {"close": {}}}
+    { "worker": { "close": {} } }
   ],
-  "run": {"status": "dead_letter", "attempt": 1, "failure_reason": "non_retryable", "error": "card expired"},
-  "worker": {"status": "offline"}
+  "run": {
+    "status": "dead_letter",
+    "attempt": 1,
+    "failure_reason": "non_retryable",
+    "error": "card expired"
+  },
+  "worker": { "status": "offline" }
 }
