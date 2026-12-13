@@ -12,6 +12,9 @@ gRPC worker plane.
   - `AllowStrict` is for audit export, audit verify and profiling. Every call is counted in Redis.
     It returns an error when Redis does not answer, and the caller must refuse the request.
   - `Allow` admits the request when Redis does not answer.
+  - `TakeToken` is a token bucket with a rate and a burst, for limits per second. It returns what is left, or
+    how long until the next token. Every call is one script in Redis. While Redis does not answer, or
+    without one, the bucket is this process's own.
 - `RedisConcurrencyLimiter`: numbered slots with a TTL. Admits when Redis does not answer.
 - `AuthLimiter`: failed-authentication counts and lockouts per address and scope. When Redis does
   not answer it counts and locks out in this process with the same thresholds (bounded, and a lockout
@@ -35,7 +38,7 @@ gRPC worker plane.
   pipeline failed. The API key path uses this to read the lockout, the key and the quota in one
   round trip (`docs/cache-strong-consistency.md`).
 
-A disabled limiter, or one with no client, admits everything.
+A disabled limiter, or one with no client, admits everything, except `TakeToken`.
 
 ## Hides
 
