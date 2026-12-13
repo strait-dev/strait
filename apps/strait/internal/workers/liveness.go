@@ -78,7 +78,8 @@ type workerLiveness struct {
 	registry *ConnectionRegistry
 	store    livenessStore
 	limit    ConnectionLimit
-	lease    time.Duration
+	// lease is that of the worker's row, and slotLease that of its stream's place in the limits.
+	lease, slotLease time.Duration
 	// gatewayID is the name of this process as a gateway, empty when it delivers for no other.
 	gatewayID string
 	// seenEvery is how often last_seen_at is refreshed.
@@ -93,7 +94,7 @@ func newWorkerLiveness(registry *ConnectionRegistry, q livenessStore, limit Conn
 	if seenEvery <= 0 {
 		seenEvery = 10 * time.Second
 	}
-	return &workerLiveness{registry: registry, store: q, limit: limit, lease: lease, seenEvery: seenEvery}
+	return &workerLiveness{registry: registry, store: q, limit: limit, lease: lease, slotLease: streamSlotLease(lease), seenEvery: seenEvery}
 }
 
 // renewalsPerLease is how often a lease is renewed within its own length, so
@@ -103,7 +104,7 @@ const renewalsPerLease = 3
 // run flushes until ctx ends.
 func (l *workerLiveness) run(ctx context.Context) {
 	interval := livenessFlushInterval
-	if third := l.lease / renewalsPerLease; third > 0 && third < interval {
+	if third := l.slotLease / renewalsPerLease; third > 0 && third < interval {
 		interval = third
 	}
 	timer := time.NewTimer(interval)
@@ -297,9 +298,9 @@ func (l *workerLiveness) renewConnections(ctx context.Context, workers []Connect
 	if len(refs) == 0 {
 		return time.Time{}
 	}
-	renewCtx, cancel := context.WithTimeout(ctx, min(l.lease/renewalsPerLease, livenessRenewTimeout))
+	renewCtx, cancel := context.WithTimeout(ctx, min(l.slotLease/renewalsPerLease, livenessRenewTimeout))
 	defer cancel()
-	errs := l.limit.RenewConnections(renewCtx, refs, l.lease)
+	errs := l.limit.RenewConnections(renewCtx, refs, l.slotLease)
 
 	return l.settleRenewals(ctx, due, errs, now)
 }
@@ -310,7 +311,7 @@ func (l *workerLiveness) dueRenewals(workers []ConnectedWorker, now time.Time) (
 	var refs []domain.WorkerConnectionRef
 	for i := range workers {
 		w := &workers[i]
-		if w.live.reservationID == "" || now.Sub(w.live.renewedAt) < l.lease/3 {
+		if w.live.reservationID == "" || now.Sub(w.live.renewedAt) < l.slotLease/renewalsPerLease {
 			continue
 		}
 		select {
@@ -336,10 +337,10 @@ func (l *workerLiveness) settleRenewals(ctx context.Context, due []ConnectedWork
 			w.live.renewedAt = now
 		case ctx.Err() != nil:
 			// The node is stopping; that says nothing about the lease.
-		case now.Sub(w.live.renewedAt) < l.lease:
+		case now.Sub(w.live.renewedAt) < l.slotLease:
 			recordWorkerConnectionRenewalFailure(ctx, "tolerated")
 			tolerated, toleratedErr = tolerated+1, errs[i]
-			if ends := w.live.renewedAt.Add(l.lease); lapse.IsZero() || ends.Before(lapse) {
+			if ends := w.live.renewedAt.Add(l.slotLease); lapse.IsZero() || ends.Before(lapse) {
 				lapse = ends
 			}
 		default:

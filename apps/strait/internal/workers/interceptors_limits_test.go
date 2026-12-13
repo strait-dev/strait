@@ -186,7 +186,7 @@ func TestStreamConnectionRefusal(t *testing.T) {
 		assert.EqualValues(t, 30_000, refusal.GetRetryAfterMs())
 		assert.Equal(t, []string{"100"}, trailer.Get("x-ratelimit-limit"))
 		assert.Equal(t, []string{"0"}, trailer.Get("x-ratelimit-remaining"))
-		assert.Equal(t, []string{"30"}, trailer.Get("retry-after"))
+		assert.Equal(t, []string{"10"}, trailer.Get("retry-after"))
 	})
 
 	t.Run("SDK-084 a limit that could not be checked is not a quota error and does not say why", func(t *testing.T) {

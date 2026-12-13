@@ -75,14 +75,14 @@ func assertOpen(t *testing.T, ended <-chan struct{}, msg string) {
 
 func TestWRK165_AFailedRenewalDoesNotCloseAStreamWhoseLeaseRuns(t *testing.T) {
 	t.Parallel()
-	const lease = 30 * time.Second // renewed from 10s on
+	const lease = 18 * time.Second // renewed from 6s on
 
 	t.Run("WRK-165 an outage shorter than the lease keeps the stream", func(t *testing.T) {
 		t.Parallel()
 
 		synctest.Test(t, func(t *testing.T) {
 			start := time.Now()
-			limit := &slotLimit{up: func() bool { since := time.Since(start); return since < 5*time.Second || since > 25*time.Second }}
+			limit := &slotLimit{up: func() bool { since := time.Since(start); return since < 5*time.Second || since > 15*time.Second }}
 			ended, _, stop := renewing(t, limit, lease)
 			defer stop()
 
@@ -98,12 +98,12 @@ func TestWRK165_AFailedRenewalDoesNotCloseAStreamWhoseLeaseRuns(t *testing.T) {
 
 		synctest.Test(t, func(t *testing.T) {
 			start := time.Now()
-			// The last renewal to succeed is the one at 10s: the lease ends at 40s.
-			limit := &slotLimit{up: func() bool { return time.Since(start) < 15*time.Second }}
+			// The last renewal to succeed is the one at 6s: the lease ends at 24s.
+			limit := &slotLimit{up: func() bool { return time.Since(start) < 10*time.Second }}
 			ended, reason, stop := renewing(t, limit, lease)
 			defer stop()
 
-			time.Sleep(40*time.Second - time.Millisecond)
+			time.Sleep(24*time.Second - time.Millisecond)
 			synctest.Wait()
 			assertOpen(t, ended(), "WRK-165 before the lease ends")
 
@@ -125,10 +125,10 @@ func TestWRK165_AFailedRenewalDoesNotCloseAStreamWhoseLeaseRuns(t *testing.T) {
 
 		synctest.Test(t, func(t *testing.T) {
 			limit := &slotLimit{up: func() bool { return false }}
-			ended, _, stop := renewing(t, limit, 31*time.Second)
+			ended, _, stop := renewing(t, limit, 19*time.Second)
 			defer stop()
 
-			time.Sleep(31*time.Second - time.Millisecond)
+			time.Sleep(19*time.Second - time.Millisecond)
 			synctest.Wait()
 			assertOpen(t, ended(), "WRK-165 before the lease ends")
 
@@ -150,7 +150,7 @@ func TestWRK165_AFailedRenewalDoesNotCloseAStreamWhoseLeaseRuns(t *testing.T) {
 			ended, reason, stop := renewing(t, limit, lease)
 			defer stop()
 
-			time.Sleep(35 * time.Second) // the lease, plus the one call in flight at its end
+			time.Sleep(23 * time.Second) // the lease, plus the one call in flight at its end
 			synctest.Wait()
 			select {
 			case <-ended():

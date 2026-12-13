@@ -103,6 +103,7 @@ func TestWorkerLiveness(t *testing.T) {
 	t.Parallel()
 
 	const lease = 90 * time.Second
+	const slotLease = maxStreamSlotLease
 	const seenEvery = 15 * time.Second
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
@@ -201,16 +202,16 @@ func TestWorkerLiveness(t *testing.T) {
 		assert.True(t, calls[1][0].LeaseExpiresAt.Equal(start.Add(time.Second+lease)))
 	})
 
-	t.Run("WRK-047 reservations are renewed together at a third of the lease, without heartbeats", func(t *testing.T) {
+	t.Run("WRK-047 reservations are renewed together at a third of their lease, without heartbeats", func(t *testing.T) {
 		t.Parallel()
 		limit := &recordingConnectionLimit{}
 		_, liveness := setup(t, &recordingLivenessStore{}, limit, "a", "b")
 
-		liveness.flush(t.Context(), start.Add(lease/3-time.Second))
+		liveness.flush(t.Context(), start.Add(slotLease/3-time.Second))
 		require.Empty(t, limit.calls)
 
-		liveness.flush(t.Context(), start.Add(lease/3))
-		liveness.flush(t.Context(), start.Add(lease/3+2*time.Second))
+		liveness.flush(t.Context(), start.Add(slotLease/3))
+		liveness.flush(t.Context(), start.Add(slotLease/3+2*time.Second))
 		require.Len(t, limit.calls, 1)
 		assert.ElementsMatch(t, []domain.WorkerConnectionRef{
 			{ProjectID: "project-1", APIKeyID: "key-1", ReservationID: "reservation-a"},
@@ -223,7 +224,7 @@ func TestWorkerLiveness(t *testing.T) {
 		limit := &recordingConnectionLimit{fail: map[string]bool{"reservation-a": true}}
 		registry, liveness := setup(t, &recordingLivenessStore{}, limit, "a", "b")
 
-		assert.Equal(t, start.Add(lease), liveness.flush(t.Context(), start.Add(lease/3)), "the flush says when the lease ends")
+		assert.Equal(t, start.Add(slotLease), liveness.flush(t.Context(), start.Add(slotLease/3)), "the flush says when the lease ends")
 		for _, w := range registry.Snapshot() {
 			select {
 			case <-w.abortCh:
@@ -231,7 +232,7 @@ func TestWorkerLiveness(t *testing.T) {
 			default:
 			}
 		}
-		liveness.flush(t.Context(), start.Add(lease))
+		liveness.flush(t.Context(), start.Add(slotLease))
 
 		for _, w := range registry.Snapshot() {
 			select {

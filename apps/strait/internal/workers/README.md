@@ -219,6 +219,11 @@ anew.
 - `interceptors_limits.go` is the only place that enforces the stream and message limits; the registry counts
   nothing. A stream over a limit gets `ERROR_CODE_QUOTA_EXCEEDED`, and one whose limit cannot be checked
   `ERROR_CODE_UNAVAILABLE`.
+- The streams of a gateway that was killed stay counted until their places run out, at most 20 s. The
+  workers that reconnect count a second time meanwhile, so an API key or a project with more than half
+  of its limit on that gateway gets the rest back only then: a refused worker is told to try again after
+  10 s. The gateway renews the places of its streams itself, so this is shorter than the lease of a
+  worker's row, which waits for heartbeats.
 - A message check reads no database and no Redis: the limit comes with the reservation and is an atomic
   load.
 - The message limit delays reads, so nothing is lost and the stream stays open. A stream is in order, so a

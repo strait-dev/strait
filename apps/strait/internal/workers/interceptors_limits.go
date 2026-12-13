@@ -131,9 +131,21 @@ type workerConnection struct {
 	release    func()
 }
 
-// workerQuotaRetryAfter is when a worker over a stream limit tries again: the slots
-// of a process that died come back when their lease ends.
-const workerQuotaRetryAfter = 30 * time.Second
+const (
+	// maxStreamSlotLease bounds how long the streams of a gateway that died stay counted. Their workers
+	// connect elsewhere at once and count a second time until then, so with more than half of a limit on
+	// that gateway the rest wait for it. It is apart from the lease of the worker's row, which has to
+	// outlast missed heartbeats: the gateway renews a slot by itself.
+	maxStreamSlotLease = 20 * time.Second
+	// workerQuotaRetryAfter is when a worker over a stream limit tries again. With the lease of a slot
+	// it stays well under the 45 s in which workers have to be back after a gateway died.
+	workerQuotaRetryAfter = 10 * time.Second
+)
+
+// streamSlotLease is how long a stream's place in the limits lasts without a renewal.
+func streamSlotLease(workerLease time.Duration) time.Duration {
+	return min(workerLease, maxStreamSlotLease)
+}
 
 // reserveWorkerConnection takes a place for the stream in the limits of its project and API
 // key, and sets the stream's message limit. It comes right after authentication, so a stream
@@ -145,7 +157,7 @@ func (s *workerService) reserveWorkerConnection(ctx context.Context, apiKey *dom
 	held := workerConnection{reservationID: uuid.Must(uuid.NewV7()).String(), reservedAt: time.Now(), release: func() {}}
 	connection, err := s.connectionLimit.ReserveConnection(ctx, domain.WorkerConnectionRef{
 		ProjectID: apiKey.ProjectID, APIKeyID: apiKey.ID, ReservationID: held.reservationID,
-	}, s.workerConnectionLease())
+	}, streamSlotLease(s.workerConnectionLease()))
 	if err != nil {
 		return workerConnection{}, refuseConnection(ctx, apiKey.ProjectID, err)
 	}
