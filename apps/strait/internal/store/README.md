@@ -82,8 +82,9 @@ created by Strait v1 is refused.
    scope on the transaction). The method binds the scope's ids as parameters and filters on them, and
    `forWrite` or `forRecord` binds the row level security project around the statement in one batch, so no
    round trip is added and no pooled connection carries a project to its next user.
-2. Row level security is the second fence (`app.current_project_id` or `app.platform_scope`). Dispatch and
-   background pools connect with the platform scope as a startup parameter; the API pool has none.
+2. Row level security is the second fence (`app.current_project_id` or `app.platform_scope`). Dispatch,
+   timer and background pools connect with the platform scope as a startup parameter; the API, trigger and
+   analytics pools have none.
 3. A state move is one compare-and-set statement: `WHERE state = from AND claim matches`, with the side rows
    (deliveries, circuit close, dead-letter trim, cost) written by the same statement. `MoveRuns` sends a batch
    as one statement over `moveRunsSQL`, fencing each row on its own.
@@ -212,6 +213,9 @@ created by Strait v1 is refused.
 - A pool full of transactions that each wait for a second connection stalls; transactions use one connection
   and leader passes use the lock pool (`specs/lock-sessions`). Waiting for work of another caller that needs a
   connection stalls the same way: ask `HoldsConnection` first, as `cache.LoadOnce` does.
+- A trigger request does all its work on its path's own pool in a `TriggerContext`, which moves it to the
+  trigger pool (`ScopedPool.WithTriggerPool`). Mixing the two pools in one request would let triggers and
+  other requests wait for each other (`specs/path-pools`).
 - Postgres keeps the plan a connection made while the tables were nearly empty until they are analyzed
   again. The dispatch pool therefore plans without sequential scans, hash joins and merge joins, and keeps
   one generic plan per statement (`plan_cache_mode`). Its statements also look a run up by id with any other
@@ -226,7 +230,7 @@ created by Strait v1 is refused.
 | Variable | Default | Effect |
 |---|---|---|
 | `DB_MAX_CONNS`, `DB_MIN_CONNS` | 50, 10 | Total connections and the floor; below 16 one shared pool serves every path. |
-| `DB_API_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS`, `DB_LOCK_MAX_CONNS` | 0 | Pin one pool; 0 takes its share (all modes 50, 25, 15, 10 percent; api mode 70, 0, 20, 10; engine mode dispatch 60 and background 40; gateway mode dispatch 70 and background 30). |
+| `DB_API_MAX_CONNS`, `DB_TRIGGER_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_TIMER_MAX_CONNS`, `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS`, `DB_LOCK_MAX_CONNS` | 0 | Pin one pool; 0 takes the share `PlanPools` gives it in the mode (`pool_split.go`). |
 | `DB_STATEMENT_TIMEOUT` | 30 s | Per statement. |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT` | 30 s | Ends a transaction left open. |
 | `DB_LOCK_TIMEOUT` | 5 s | Wait for a row lock. |

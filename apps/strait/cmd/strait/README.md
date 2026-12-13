@@ -44,8 +44,8 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
 
 1. `main.go` (`runServe`) loads and validates config, then starts telemetry, Sentry, metrics, the log
    bridge, ClickHouse (optional) and the profiler.
-2. `pools.go` opens one connection pool per database path (API, dispatch, background, analytics, and one for
-   leader locks) from `DB_MAX_CONNS`; a path the mode does not run shares the background pool, and a
+2. `pools.go` opens one connection pool per database path (API, trigger, dispatch, timer, background,
+   analytics, and one for leader locks) from `DB_MAX_CONNS`; a path the mode does not run shares the background pool, and a
    budget too small to split is one pool ([data and tenancy](../../docs/architecture/data-and-tenancy.md#connection-pools)).
 3. Migrations run (or are checked in manual mode), the cache warmer runs, and startup safety checks
    refuse a database with missing queue triggers or a bad migration state.

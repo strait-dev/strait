@@ -15,6 +15,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 type watchdogPool struct {
@@ -192,6 +195,55 @@ func TestPoolSamplerDefaultsAndRun(t *testing.T) {
 	case <-time.After(time.Second):
 		require.Fail(t, "pool sampler did not stop")
 	}
+}
+
+// A pool reports who waits for its connections, under its own name.
+//
+//nolint:paralleltest // It replaces the meter provider of the process.
+func TestPoolSamplerCountsWaits(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	previous := otel.GetMeterProvider()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	t.Cleanup(func() { otel.SetMeterProvider(previous) })
+
+	cfg, err := pgxpool.ParseConfig("postgres://user:pass@127.0.0.1:1/db?sslmode=disable")
+	require.NoError(t, err)
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	sampler, err := NewPoolSampler(pool, time.Hour, nil)
+	require.NoError(t, err)
+	sampler.Named("trigger")
+
+	// The pool is new and has counted nothing, so this reads as three waits of two
+	// seconds since the last sample.
+	sampler.lastWaits, sampler.lastWaited = -3, -2*time.Second
+	sampler.sample(t.Context())
+	sampler.sample(t.Context())
+
+	var collected metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &collected))
+	counted := map[string]float64{}
+	for _, scope := range collected.ScopeMetrics {
+		for _, instrument := range scope.Metrics {
+			switch sum := instrument.Data.(type) {
+			case metricdata.Sum[int64]:
+				for _, point := range sum.DataPoints {
+					pool, _ := point.Attributes.Value("pool")
+					counted[instrument.Name+" "+pool.AsString()] = float64(point.Value)
+				}
+			case metricdata.Sum[float64]:
+				for _, point := range sum.DataPoints {
+					pool, _ := point.Attributes.Value("pool")
+					counted[instrument.Name+" "+pool.AsString()] = point.Value
+				}
+			}
+		}
+	}
+	require.Equal(t, map[string]float64{
+		"strait_db_pool_acquire_waits_total trigger":        3,
+		"strait_db_pool_acquire_wait_seconds_total trigger": 2,
+	}, counted, "each wait is counted once")
 }
 
 func TestTelemetryMutationHelpers(t *testing.T) {

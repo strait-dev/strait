@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sourcegraph/conc"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
@@ -363,6 +364,35 @@ func TestScheduler_New(t *testing.T) {
 
 	s := New(context.Background(), testSchedulerConfig(), st, &mockQueue{}, nil, nil)
 	require.NotNil(t, s)
+}
+
+// What is due at a time runs on the timer path, and nothing else moves there.
+func TestWithTimerPathMovesOnlyTheTimeBoundLoops(t *testing.T) {
+	t.Parallel()
+
+	newStore := func() *mockSchedulerStore {
+		return &mockSchedulerStore{
+			cron: &mockCronStore{}, poller: &mockPollerStore{}, reaper: &mockReaperStore{}, index: &mockIndexMaintenanceStore{},
+		}
+	}
+	background, timer := newStore(), newStore()
+	backgroundQueue, timerQueue := &mockQueue{}, &mockQueue{}
+
+	s := New(context.Background(), testSchedulerConfig(), background, backgroundQueue, nil, nil,
+		WithTimerPath(TimerPath{Store: timer, Queue: timerQueue}))
+
+	t.Run("DB-108 the schedule leader and the release of scheduled runs use the timer path", func(t *testing.T) {
+		t.Parallel()
+		assert.Same(t, timer, s.cron.store)
+		assert.Same(t, timerQueue, s.cron.queue)
+		assert.Same(t, timer, s.poller.store)
+	})
+	t.Run("DB-108 the other loops keep the background path", func(t *testing.T) {
+		t.Parallel()
+		assert.Same(t, background, s.reaper.store)
+		assert.Same(t, background, s.debouncePoller.store)
+		assert.Same(t, backgroundQueue, s.debouncePoller.queue)
+	})
 }
 
 func TestScheduler_Components_RegistersRequiredLoops(t *testing.T) {

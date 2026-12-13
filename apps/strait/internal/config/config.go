@@ -116,7 +116,9 @@ type Config struct {
 	DBMaxConns           int32 `env:"DB_MAX_CONNS" default:"50"`
 	DBMinConns           int32 `env:"DB_MIN_CONNS" default:"10"`
 	DBAPIMaxConns        int32 `env:"DB_API_MAX_CONNS" default:"0"`
+	DBTriggerMaxConns    int32 `env:"DB_TRIGGER_MAX_CONNS" default:"0"`
 	DBDispatchMaxConns   int32 `env:"DB_DISPATCH_MAX_CONNS" default:"0"`
+	DBTimerMaxConns      int32 `env:"DB_TIMER_MAX_CONNS" default:"0"`
 	DBBackgroundMaxConns int32 `env:"DB_BACKGROUND_MAX_CONNS" default:"0"`
 	DBAnalyticsMaxConns  int32 `env:"DB_ANALYTICS_MAX_CONNS" default:"0"`
 	DBLockMaxConns       int32 `env:"DB_LOCK_MAX_CONNS" default:"0"`

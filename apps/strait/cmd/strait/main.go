@@ -309,11 +309,13 @@ func runServe(ctx context.Context, modeOverride string) error {
 	}
 	apiWorkflows := newWorkflows(paths.api)
 	dispatchWorkflows := newWorkflows(paths.dispatch)
+	timerWorkflows := newWorkflows(paths.timer)
 	backgroundWorkflows := newWorkflows(paths.background)
 
-	// All three paths end runs, so they share one job dependents cache and its listener.
+	// All four paths end runs, so they share one job dependents cache and its listener.
 	dependents := dispatchWorkflows.callback.WithJobDependentsCache()
 	apiWorkflows.callback.ShareJobDependentsCache(dependents)
+	timerWorkflows.callback.ShareJobDependentsCache(dependents)
 	backgroundWorkflows.callback.ShareJobDependentsCache(dependents)
 
 	probePool, err := connectProbeDatabase(ctx, cfg)
@@ -354,7 +356,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		config:             cfg,
 		queries:            paths.api.queries,
 		txPool:             paths.api.db,
-		dbPool:             paths.api.pool,
+		pools:              pools,
 		analyticsDB:        pools.analyticsDB,
 		queue:              paths.api.queue,
 		publisher:          pub,
@@ -380,6 +382,9 @@ func runServe(ctx context.Context, modeOverride string) error {
 		analyticsDB: pools.analyticsDB,
 		dispatch: dispatchRuntime{
 			dataPath: paths.dispatch, engine: dispatchWorkflows.engine, stepCallback: dispatchWorkflows.callback,
+		},
+		timer: timerRuntime{
+			dataPath: paths.timer, engine: timerWorkflows.engine, stepCallback: timerWorkflows.callback,
 		},
 		queue:              paths.background.queue,
 		backpressure:       bp,

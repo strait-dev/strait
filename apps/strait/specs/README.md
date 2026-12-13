@@ -57,6 +57,7 @@ which function or statement each action stands for.
 | [revoke-barrier](revoke-barrier/README.md) | a revoked API key against its shared cache entry: the barrier write, its fallbacks, and what the handler answers |
 | [key-hint](key-hint/README.md) | the guess about an API key's project that lets its quota be read with the key: a wrong guess never applies, and a revoked key is refused whatever the hint says |
 | [lock-sessions](lock-sessions/README.md) | scheduler leader lock sessions against the background connection pool: no pool deadlock |
+| [path-pools](path-pools/README.md) | the pools of API requests, triggers and timers: a full one stops only its own path, and no paths wait for each other |
 | [route-setup](route-setup/README.md) | the first setup of a queue route against callers that hold a transaction and a small pool: no pool deadlock |
 | [admission](admission/README.md) | the last free place of a project run quota, wanted by schedule fires and API triggers: one lock order for both |
 | [cron-shards](cron-shards/README.md) | schedule fire workers that own disjoint projects: no quota overrun, no double fire, no waiting for another worker, no deadlock |

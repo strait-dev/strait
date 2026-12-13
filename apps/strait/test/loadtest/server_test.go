@@ -24,7 +24,7 @@ import (
 const internalSecret = "test-secret-value"
 
 // harness is what the API server under load is built from. It follows the API
-// path of `strait --mode all`: the configuration defaults, the request pool and
+// path of `strait --mode all`: the configuration defaults, the request pools and
 // the background pool sized as the server sizes them, the context-routed store
 // with a transaction per request, secret sealing, pub/sub and the workflow
 // engine. Rate limits are off, because a load test sends everything from one
@@ -56,6 +56,14 @@ func newHarness(ctx context.Context) (*harness, error) {
 		return nil, err
 	}
 	h.db = store.NewScopedPool(own, background, plan.Background.SpansProjects())
+	if plan.Trigger != plan.API {
+		triggers, err := h.openPool(ctx, plan, plan.Trigger)
+		if err != nil {
+			h.close()
+			return nil, err
+		}
+		h.db.WithTriggerPool(triggers)
+	}
 	return h, nil
 }
 

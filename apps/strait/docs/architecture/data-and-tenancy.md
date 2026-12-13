@@ -247,7 +247,7 @@ through a `store.ScopedPool`, which runs them under the scope their context name
 |---|---|
 | `store.ProjectScopedContext(ctx, id)` | The statement or transaction names `id` |
 | `store.PlatformContext(ctx, reason)` | Every project |
-| Neither | What the pool's sessions have: every project on the dispatch and background pools, nothing anywhere else |
+| Neither | What the pool's sessions have: every project on the dispatch, timer and background pools, nothing anywhere else |
 
 The last scope put on a context wins. A scope is named by `set_config(..., true)` as the first
 statement of the same implicit or explicit transaction, so it ends with the statement and never
@@ -255,7 +255,7 @@ stays on a connection that a pooler hands to someone else. `store.SetProjectCont
 on a transaction that other code opens, and `EnterPlatformScope` lifts one transaction to every
 project.
 
-The dispatch and background pools connect with `app.platform_scope=on` as a startup parameter, to
+The dispatch, timer and background pools connect with `app.platform_scope=on` as a startup parameter, to
 `DATABASE_DIRECT_URL` when it is set. A transaction-mode pooler does not carry startup parameters,
 so behind one with no direct URL, `DATABASE_PLATFORM_URL` names a role that has the setting. Below
 16 `DB_MAX_CONNS` one pool serves every path without the parameter, and platform work names the
@@ -267,10 +267,16 @@ Where a statement that spans projects runs:
 | Path | Runs on |
 |---|---|
 | API requests, workflow progression they drive | The background pool |
-| API key and run token lookups | The API pool, so authentication never waits on background work |
-| Usage and backpressure, which every path calls | The API pool |
+| API key and run token lookups | The request's own pool, so authentication never waits on background work |
+| Usage and backpressure, which every path calls | The request's own pool; the API pool outside a request |
 | Analytics reads and the anomaly monitor | The analytics pool |
-| Dispatch and background work | Its own pool |
+| Dispatch, timer and background work | Its own pool |
+
+A request that creates runs (a single, bulk or workflow trigger, or an event send) has the trigger pool
+for its own, and every other request the API pool. `markTriggers` in `internal/api` puts a
+`store.TriggerContext` on the first kind, and everything the request does then goes there, so it never
+holds a connection of one of the two pools while it waits for the other
+([specs/path-pools](../../specs/path-pools/README.md)).
 
 - A request runs under the caller's project. The internal secret naming no project, and an
   organization route of a caller naming none, span projects (`databaseScope` in `internal/api`). A
@@ -460,15 +466,18 @@ path its own `store.Queries`, queue and workflow engine.
 
 | Pool | What runs on it |
 |---|---|
-| `api` | HTTP requests, triggers included, and the usage meter |
+| `api` | HTTP requests other than the ones below, and the usage meter |
+| `trigger` | the requests that create runs: single, bulk and workflow triggers, and event sends |
 | `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, workflow progression, the queue ticker |
-| `background` | the scheduler's loops, the event relay, webhook, notification and log drain delivery, samplers |
+| `timer` | what is due at a time: step timers, the release of scheduled runs, the fires of schedules |
+| `background` | the scheduler's other loops, the event relay, webhook, notification and log drain delivery, samplers |
 | `analytics` | `/v1/analytics`, cost and anomaly queries |
 | `locks` | the sessions of the scheduler's leader locks, and nothing else |
 
-A pool a mode does not open is the background pool there: an `engine` has no `api` or `analytics`
-pool, a `gateway` neither of those nor `locks`, and an `api` process no `dispatch` pool and no
-`locks`. A budget under 16 connections is one pool. The database health check runs on one further connection, outside the budget (`connectProbeDatabase`).
+A path a mode has no pool for runs on the background pool: an `engine` has no `api`, `trigger` or
+`analytics` pool, a `gateway` only `dispatch` and `background`, and an `api` node no `dispatch` or `timer`
+pool. Only a process with a scheduler has `locks`, and a budget under 16 connections is one pool. `poolsOfMode` in `internal/store` is the one place that says which. The
+database health check runs on one further connection, outside the budget (`connectProbeDatabase`).
 
 - Leader locks have a pool of their own because a pass keeps its lock session while it takes other
   connections. Out of one pool, loops can each hold the first and wait for the second forever
@@ -501,14 +510,19 @@ pool, a `gateway` neither of those nor `locks`, and an `api` process no `dispatc
 - New code takes the store of the path it runs on. A request handler that must not wait behind
   other requests is not a reason to use the `dispatch` or `background` pool.
 
-### Load shedding on the `api` pool
+### Load shedding on the request pools
 
-`dbBackpressure` (`internal/api/db_admission_gate.go`) holds reads and writes each to a share of the
-`api` pool: `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` for GET, HEAD and OPTIONS, and
-`DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` for everything else. A request over its share waits in line
-for a slot for at most `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429. The queue is the
-way overload is absorbed: the pool never holds more than the shares allow, so the database sees the
-same number of concurrent statements as before and a request pays a short wait instead of an error.
+The `api`, `trigger` and `analytics` pools each have a gate and a sampler of their own
+(`internal/api/db_pool_gates.go`), so a full pool refuses only the requests that run on it. The
+`dispatch` and `timer` pools serve no requests: the executor claims less while its pool is slow, and
+timers wait for a connection.
+
+`dbBackpressure` (`internal/api/db_admission_gate.go`) holds reads and writes each to a share of their
+pool: `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` for GET, HEAD and OPTIONS, and
+`DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` for everything else, rounded up to a whole connection. A request
+over its share waits in line for a slot for at most `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429. The queue is the way overload is absorbed: the pool never holds more than the shares
+allow, so the database sees the same number of concurrent statements as before and a request pays a
+short wait instead of an error.
 
 - A slot is held from admission to the first byte of the response, so a stream does not keep one.
   A write buffers its response until after commit, so its slot covers the transaction.
@@ -518,7 +532,7 @@ same number of concurrent statements as before and a request pays a short wait i
   counts each connect as a wait, so nothing is shed for the wait until it has opened them all.
 - `Retry-After` is that drain estimate in whole seconds, from 1 to 30.
 - `strait_db_backpressure_shed_total` is labeled by `reason` (`occupancy`, `queue_depth`,
-  `acquire_wait`) and `class`. `strait_db_admission_wait_seconds` and
+  `acquire_wait`), `class` and `pool`. `strait_db_admission_wait_seconds` and
   `strait_db_admission_queue_items` show the wait and the line.
 
 ## The event outbox

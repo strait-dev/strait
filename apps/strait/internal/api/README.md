@@ -86,8 +86,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    (`prepareLeaseBeforeTx`), so the runs of its first steps spend lease tokens and the request does not
    lock the project's bucket row until it commits; a bulk trigger that spends tokens (an item has a key, or
    a limit counts the runs of the job) reserves one for each item (`reserveBulkBeforeTx`) and gives back
-   what it did not use once the transaction ended; the database admission gate (`db_admission_gate.go`) bounds writers by pool size and
-   answers 429 with `Retry-After` past its line; then `rlsTxMiddleware` begins a transaction with the
+   what it did not use once the transaction ended; the database admission gate (`db_admission_gate.go`) bounds requests by the size of the pool they run on
+   (API, trigger or analytics, `db_pool_gates.go`) and answers 429 with `Retry-After` past its line; then `rlsTxMiddleware` begins a transaction with the
    project set as the row level security scope (`store.BeginRequestTx`, which sends both with the first
    statement of the handler).
 

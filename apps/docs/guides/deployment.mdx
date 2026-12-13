@@ -67,7 +67,7 @@ Then point `DATABASE_URL` at `strait_app`, keep the owner for `strait migrate`, 
 
 ## Platform Connection
 
-The [dispatch and background pools](/configuration/environment-variables#connection-pools) serve work that spans projects, such as claiming runs and scheduling. Their connections ask for that reach with the startup parameter `app.platform_scope=on`. No other pool has it.
+The [dispatch, timer, and background pools](/configuration/environment-variables#connection-pools) serve work that spans projects, such as claiming runs and scheduling. Their connections ask for that reach with the startup parameter `app.platform_scope=on`. No other pool has it.
 
 They connect to `DATABASE_DIRECT_URL` when it is set, and to `DATABASE_URL` otherwise. Nothing more is needed unless a transaction-mode pooler such as PgBouncer is the only way to your database: it does not pass startup parameters through. In that case give those pools their own role that carries the setting, and point `DATABASE_PLATFORM_URL` at it:
 

@@ -11,7 +11,7 @@ import (
 	"strait/internal/store"
 )
 
-// Only the dispatch and background pools connect with the platform scope. It
+// Only the dispatch, timer and background pools connect with the platform scope. It
 // reaches the server as a startup parameter, or from the role of
 // DATABASE_PLATFORM_URL, and never as a statement a pooler could leave on a
 // shared connection.
@@ -32,6 +32,8 @@ func TestNewClassPoolConfigPlatformScope(t *testing.T) {
 	}{
 		{name: "DB-025 dispatch asks for the scope as it connects", class: store.PoolDispatch, host: "pooler", user: "strait_app", asks: true},
 		{name: "DB-025 background prefers the direct URL", class: store.PoolBackground, direct: direct, host: "postgres", user: "strait_app", asks: true},
+		{name: "DB-025 timer asks for the scope as it connects", class: store.PoolTimer, host: "pooler", user: "strait_app", asks: true},
+		{name: "DB-025 trigger never asks", class: store.PoolTrigger, direct: direct, named: role, host: "pooler", user: "strait_app"},
 		{name: "DB-025 a platform URL leaves the scope to its role", class: store.PoolBackground, direct: direct, named: role, host: "pooler", user: "strait_platform"},
 		{name: "DB-025 api never asks", class: store.PoolAPI, direct: direct, named: role, host: "pooler", user: "strait_app"},
 		{name: "DB-025 analytics never asks", class: store.PoolAnalytics, direct: direct, named: role, host: "pooler", user: "strait_app"},

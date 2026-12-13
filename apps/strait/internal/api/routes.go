@@ -60,7 +60,7 @@ const (
 	seedRolesRateLimit    = 5
 )
 
-//nolint:gocognit,gocyclo,maintidx,cyclop // The route table carries the permissions and rate limits and reads as one list.
+//nolint:maintidx // The route table carries the permissions and rate limits and reads as one list.
 func (s *Server) routes() chi.Router {
 	mux := chi.NewRouter()
 	// Every endpoint registered on r takes only well formed ids in its path.
@@ -95,7 +95,8 @@ func (s *Server) routes() chi.Router {
 	r.Use(s.sentryScope)
 	r.Use(chimw.Recoverer)
 	r.Use(apiVersionHeader)
-	if s.poolStatter != nil && !s.config.DBBackpressureDisabled {
+	r.Use(markTriggers)
+	if s.dbGates.api != nil {
 		r.Use(s.dbBackpressure)
 	}
 	requestTimeout := s.config.RequestTimeout

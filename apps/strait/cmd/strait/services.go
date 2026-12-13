@@ -633,8 +633,8 @@ type apiServerDeps struct {
 	config  *config.Config
 	queries *store.Queries
 	txPool  store.TxBeginner
-	// dbPool is the pool requests wait on.
-	dbPool             *pgxpool.Pool
+	// pools are the ones requests wait on.
+	pools              *databasePools
 	analyticsDB        *store.ScopedPool
 	queue              queue.Queue
 	publisher          pubsub.Publisher
@@ -704,6 +704,13 @@ func startAPIServer(deps apiServerDeps) {
 	costService := usage.NewCostService(usage.NewCostPGStore(deps.analyticsDB))
 	anomalyService := insights.NewService(insights.NewPgStore(deps.analyticsDB))
 
+	apiStats, triggerStats, analyticsStats := deps.pools.requestPoolStats()
+	if deps.analyticsStore != nil {
+		// ClickHouse answers these requests, so the size of the Postgres pool says nothing
+		// about them.
+		analyticsStats = nil
+	}
+
 	srv := api.NewServer(api.ServerDeps{
 		Config:               cfg,
 		Store:                queries,
@@ -716,7 +723,9 @@ func startAPIServer(deps apiServerDeps) {
 		WorkflowCallback:     newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback),
 		WorkflowEngine:       deps.workflowEngine,
 		TxPool:               deps.txPool,
-		PoolStatter:          poolStatterFromPgxPool(deps.dbPool),
+		PoolStatter:          apiStats,
+		TriggerPoolStatter:   triggerStats,
+		AnalyticsPoolStatter: analyticsStats,
 		AnalyticsDB:          deps.analyticsDB,
 		RedisClient:          deps.redisClient,
 		CacheBus:             deps.cacheBus,
@@ -979,7 +988,7 @@ func waitForPubsubReady(ctx context.Context, pub pubsub.Publisher, budget time.D
 }
 
 // workerRuntimeDeps is what a worker runs on. The database fields are the
-// background path; the executor runs on dispatch.
+// background path; the executor runs on dispatch, and what is due at a time on timer.
 type workerRuntimeDeps struct {
 	group              *pool.ContextPool
 	config             *config.Config
@@ -988,6 +997,7 @@ type workerRuntimeDeps struct {
 	db                 *store.ScopedPool
 	analyticsDB        *store.ScopedPool
 	dispatch           dispatchRuntime
+	timer              timerRuntime
 	queue              scheduler.CronQueue
 	backpressure       *queue.Backpressure
 	publisher          pubsub.Publisher
@@ -1150,7 +1160,11 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	defer closePurger()
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
-		scheduler.WithTimers(workflow.NewTimerDriver(queries, deps.stepCallback, listenURL(cfg), slog.Default())))
+		scheduler.WithTimers(workflow.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, listenURL(cfg), slog.Default())),
+		scheduler.WithTimerPath(scheduler.TimerPath{
+			Store: deps.timer.queries, Queue: deps.timer.queue, WorkflowTrigger: deps.timer.engine,
+			WorkflowCallback: newChainingStepCallback(cfg, deps.timer.queries, deps.timer.queue, deps.timer.engine, deps.timer.stepCallback),
+		}))
 
 	callback := newChainingStepCallback(cfg, queries, deps.queue, deps.workflowEngine, deps.stepCallback)
 	schedOpts = append(schedOpts, scheduler.WithJobs(scheduler.NewChainRelay(queries, callback, scheduler.ChainRelayConfig{

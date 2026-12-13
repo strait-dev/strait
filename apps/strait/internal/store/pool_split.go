@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -15,26 +16,32 @@ type PoolClass string
 const (
 	// PoolShared serves every path when there are too few connections to split.
 	PoolShared PoolClass = "shared"
-	// PoolAPI serves HTTP requests, triggers included.
+	// PoolAPI serves HTTP requests other than the ones PoolTrigger serves.
 	PoolAPI PoolClass = "api"
+	// PoolTrigger serves the requests that create runs: single, bulk and workflow
+	// triggers and event sends.
+	PoolTrigger PoolClass = "trigger"
 	// PoolDispatch serves claims, heartbeats and completions.
 	PoolDispatch PoolClass = "dispatch"
-	// PoolBackground serves the scheduler, the outbox relay and the delivery
-	// workers.
+	// PoolTimer serves what is due at a time: the timer leader, the release of
+	// scheduled runs and the fires of schedules.
+	PoolTimer PoolClass = "timer"
+	// PoolBackground serves the other loops of the scheduler, the outbox relay and
+	// the delivery workers.
 	PoolBackground PoolClass = "background"
 	// PoolAnalytics serves analytics reads.
 	PoolAnalytics PoolClass = "analytics"
 	// PoolLocks holds the sessions of the scheduler's leader locks. A pass keeps
-	// its lock session while it takes background connections, so the two cannot
-	// come out of one pool: see specs/lock-sessions.
+	// its lock session while it takes background or timer connections, so they
+	// cannot come out of one pool: see specs/lock-sessions.
 	PoolLocks PoolClass = "locks"
 )
 
 // SpansProjects reports whether a pool of the class connects with the platform
-// scope: the executor's path and the background one. A shared pool serves API
-// requests too, so it does not.
+// scope: the executor's path, the timers' and the background one. A shared pool
+// serves API requests too, so it does not.
 func (c PoolClass) SpansProjects() bool {
-	return c == PoolDispatch || c == PoolBackground
+	return c == PoolDispatch || c == PoolTimer || c == PoolBackground
 }
 
 // Bounds of the lock session pool. A loop that finds it full waits for another
@@ -51,11 +58,14 @@ type PoolSpec struct {
 	MinConns int32
 }
 
-// PoolPlan is the pools a process opens and which of them serves each path.
+// PoolPlan is the pools a process opens and which of them serves each path. A
+// path the process has no pool for is served by the background pool.
 type PoolPlan struct {
 	Pools      []PoolSpec
 	API        PoolClass
+	Trigger    PoolClass
 	Dispatch   PoolClass
+	Timer      PoolClass
 	Background PoolClass
 	Analytics  PoolClass
 	// Locks is empty when leader locks are taken on the background pool's own
@@ -63,55 +73,108 @@ type PoolPlan struct {
 	Locks PoolClass
 }
 
+// Size returns the connections of the plan's pool of class, zero when it has none.
+func (p PoolPlan) Size(class PoolClass) int32 {
+	for _, spec := range p.Pools {
+		if spec.Class == class {
+			return spec.MaxConns
+		}
+	}
+	return 0
+}
+
 type poolShare struct {
-	class      PoolClass
-	percent    int32
-	configured int32
+	class   PoolClass
+	percent int32
+}
+
+// modePools is what one mode opens: a share of the budget for each path it runs,
+// after the lock sessions took theirs.
+type modePools struct {
+	shares []poolShare
+	// locks says the mode runs the scheduler, whose leader locks need sessions.
+	locks bool
+}
+
+// poolsOfMode is the one place that turns a mode into pools.
+func poolsOfMode(mode string) modePools {
+	switch mode {
+	case config.ModeAPI:
+		return apiPools()
+	case config.ModeEngine:
+		return enginePools()
+	case config.ModeGateway:
+		return gatewayPools()
+	default:
+		return allPools()
+	}
+}
+
+// allPools is for a process that runs every path. Near the most runs a node can start, a
+// trigger pool of 14 of 50 connections refused more triggers than one pool for all
+// requests did, one of 18 did not, and taking dispatch below 10 for more cost more.
+func allPools() modePools {
+	return modePools{locks: true, shares: []poolShare{
+		{class: PoolTrigger, percent: 41},
+		{class: PoolAPI, percent: 12},
+		{class: PoolDispatch, percent: 22},
+		{class: PoolTimer, percent: 11},
+		{class: PoolBackground, percent: 7},
+		{class: PoolAnalytics, percent: 7},
+	}}
+}
+
+// apiPools is for a process that serves requests, executes nothing and runs no
+// scheduler. Its background pool serves the statements of requests that span
+// projects, the wakes of committed runs and the samplers.
+func apiPools() modePools {
+	return modePools{shares: []poolShare{
+		{class: PoolTrigger, percent: 54},
+		{class: PoolAPI, percent: 24},
+		{class: PoolBackground, percent: 14},
+		{class: PoolAnalytics, percent: 8},
+	}}
+}
+
+// enginePools is for a process that claims and runs, with the scheduler, and
+// serves no request.
+func enginePools() modePools {
+	return modePools{locks: true, shares: []poolShare{
+		{class: PoolDispatch, percent: 62},
+		{class: PoolTimer, percent: 19},
+		{class: PoolBackground, percent: 19},
+	}}
+}
+
+// gatewayPools is for a process that holds the streams of workers and runs their
+// runs: those are dispatch work, and worker liveness is background work. It runs no
+// scheduler, so it opens no lock sessions.
+func gatewayPools() modePools {
+	return modePools{shares: []poolShare{
+		{class: PoolDispatch, percent: 70},
+		{class: PoolBackground, percent: 30},
+	}}
 }
 
 // PlanPools splits DB_MAX_CONNS between the paths the mode of cfg runs.
-//
-//nolint:maintidx // One table of pool sizes by mode.
 func PlanPools(cfg *config.Config) PoolPlan {
 	if cfg.DBMaxConns < config.DBMinConnsForPoolSplit {
 		return PoolPlan{
 			Pools: []PoolSpec{{Class: PoolShared, MaxConns: cfg.DBMaxConns, MinConns: cfg.DBMinConns}},
-			API:   PoolShared, Dispatch: PoolShared, Background: PoolShared, Analytics: PoolShared,
+			API:   PoolShared, Trigger: PoolShared, Dispatch: PoolShared, Timer: PoolShared,
+			Background: PoolShared, Analytics: PoolShared,
 		}
 	}
 
-	plan := PoolPlan{API: PoolAPI, Dispatch: PoolDispatch, Background: PoolBackground, Analytics: PoolAnalytics}
-	// Requests are what a node holds connections for under load: a trigger keeps
-	// one from its first statement to its commit. A node that runs every path keeps
-	// half for requests.
-	apiPercent, dispatchPercent, backgroundPercent, analyticsPercent := int32(50), int32(25), int32(15), int32(10) //nolint:mnd // The shares explained above.
-	api := poolShare{class: PoolAPI, percent: apiPercent, configured: cfg.DBAPIMaxConns}
-	dispatch := poolShare{class: PoolDispatch, percent: dispatchPercent, configured: cfg.DBDispatchMaxConns}
-	background := poolShare{class: PoolBackground, percent: backgroundPercent, configured: cfg.DBBackgroundMaxConns}
-	analytics := poolShare{class: PoolAnalytics, percent: analyticsPercent, configured: cfg.DBAnalyticsMaxConns}
-
-	shares := []poolShare{api, dispatch, background, analytics}
-	switch cfg.Mode {
-	case config.ModeAPI:
-		// It executes nothing. Its background pool serves the statements of requests
-		// that span projects and the wakes of committed runs.
-		api.percent, background.percent, analytics.percent = 70, 20, 10
-		shares = []poolShare{api, background, analytics}
-		plan.Dispatch = PoolBackground
-	case config.ModeEngine:
-		dispatch.percent, background.percent = 60, 40
-		shares = []poolShare{dispatch, background}
-		plan.API, plan.Analytics = PoolBackground, PoolBackground
-	case config.ModeGateway:
-		// The rows of its streams' tasks are dispatch work.
-		dispatch.percent, background.percent = 70, 30
-		shares = []poolShare{dispatch, background}
-		plan.API, plan.Analytics = PoolBackground, PoolBackground
+	mode := poolsOfMode(cfg.Mode)
+	plan := PoolPlan{
+		API: mode.serves(PoolAPI), Trigger: mode.serves(PoolTrigger), Dispatch: mode.serves(PoolDispatch),
+		Timer: mode.serves(PoolTimer), Background: PoolBackground, Analytics: mode.serves(PoolAnalytics),
 	}
 
 	remaining := cfg.DBMaxConns
 	var locks int32
-	if cfg.Mode == config.ModeEngine || cfg.Mode == config.ModeAll {
+	if mode.locks {
 		plan.Locks = PoolLocks
 		locks = min(max(cfg.DBMaxConns/8, minLockConns), maxLockConns)
 		remaining -= locks
@@ -120,12 +183,13 @@ func PlanPools(cfg *config.Config) PoolPlan {
 		}
 	}
 
-	for i, size := range splitConns(remaining, shares) {
-		if shares[i].configured > 0 {
-			size = shares[i].configured
+	for i, size := range splitConns(remaining, mode.shares) {
+		class := mode.shares[i].class
+		if configured := configuredConns(cfg, class); configured > 0 {
+			size = configured
 		}
 		plan.Pools = append(plan.Pools, PoolSpec{
-			Class:    shares[i].class,
+			Class:    class,
 			MaxConns: size,
 			MinConns: int32(min(int64(cfg.DBMinConns)*int64(size)/int64(cfg.DBMaxConns), int64(size))), //nolint:gosec // At most size, an int32.
 		})
@@ -137,21 +201,63 @@ func PlanPools(cfg *config.Config) PoolPlan {
 	return plan
 }
 
-// splitConns divides total in proportion to the shares. What rounding down
-// leaves over goes one connection at a time to the first shares.
+// serves returns the pool that serves class in the mode.
+func (m modePools) serves(class PoolClass) PoolClass {
+	for _, share := range m.shares {
+		if share.class == class {
+			return class
+		}
+	}
+	return PoolBackground
+}
+
+// configuredConns is the size the operator set for the pool of class, zero when it
+// takes its share.
+func configuredConns(cfg *config.Config, class PoolClass) int32 {
+	switch class { // The shared pool is the whole budget, and the lock sessions are sized apart.
+	case PoolAPI:
+		return cfg.DBAPIMaxConns
+	case PoolTrigger:
+		return cfg.DBTriggerMaxConns
+	case PoolDispatch:
+		return cfg.DBDispatchMaxConns
+	case PoolTimer:
+		return cfg.DBTimerMaxConns
+	case PoolBackground:
+		return cfg.DBBackgroundMaxConns
+	case PoolAnalytics:
+		return cfg.DBAnalyticsMaxConns
+	default:
+		return 0
+	}
+}
+
+// splitConns divides total in proportion to the shares. What rounding down leaves
+// over goes to the shares that lost most by it, and a share too small for a
+// connection takes one from the largest, so no path is left without.
 func splitConns(total int32, shares []poolShare) []int32 {
 	var percents int32
 	for _, share := range shares {
 		percents += share.percent
 	}
-	sizes := make([]int32, len(shares))
+	sizes, lost := make([]int32, len(shares)), make([]int32, len(shares))
 	left := total
 	for i, share := range shares {
-		sizes[i] = int32(int64(total) * int64(share.percent) / int64(percents)) //nolint:gosec // A share of total, an int32.
+		wanted := int64(total) * int64(share.percent)
+		sizes[i] = int32(wanted / int64(percents)) //nolint:gosec // A share of total, an int32.
+		lost[i] = int32(wanted % int64(percents))  //nolint:gosec // Less than percents, an int32.
 		left -= sizes[i]
 	}
-	for i := range left {
-		sizes[int(i)%len(sizes)]++
+	for range left {
+		i := slices.Index(lost, slices.Max(lost))
+		sizes[i]++
+		lost[i] = -1
+	}
+	for i := range sizes {
+		if sizes[i] == 0 {
+			sizes[slices.Index(sizes, slices.Max(sizes))]--
+			sizes[i]++
+		}
 	}
 	return sizes
 }

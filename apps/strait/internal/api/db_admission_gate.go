@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"math"
 	"net"
 	"net/http"
 	"sync"
@@ -55,6 +56,10 @@ const (
 	// dbAdmissionServiceWeight is the share of each new hold time in the moving
 	// average the queue estimates its drain time from.
 	dbAdmissionServiceWeight = 8
+
+	// occupancyEpsilon keeps a share that is a whole number of connections from
+	// rounding up for the sake of a floating point error.
+	occupancyEpsilon = 1e-6
 
 	dbBackpressureReasonQueueDepth dbBackpressureReason = "queue_depth"
 	dbBackpressureReasonCanceled   dbBackpressureReason = "canceled"
@@ -154,20 +159,22 @@ func (t *dbAdmissionTicket) Release() {
 	})
 }
 
-// capacity returns how many requests of a class may be in flight. ok is false
-// when the pool size is not known, in which case nothing is held back.
+// capacity returns how many requests of a class may be in flight: its share of the
+// pool, rounded up so that a small pool refuses nothing below the threshold. ok is
+// false when the pool size is not known, in which case nothing is held back.
 func (g *dbAdmissionGate) capacity(class dbAdmissionClass, stats PoolBackpressureStats) (limit int, ok bool) {
 	if stats.MaxConns <= 0 {
 		return 0, false
 	}
-	limit = int(float64(stats.MaxConns) * g.thresholds[class])
+	limit = int(math.Ceil(float64(stats.MaxConns)*g.thresholds[class] - occupancyEpsilon))
 	return max(limit, 1), true
 }
 
 // admissibleLocked reports whether one more request of the lane may start: the
-// class has a free slot and the pool as a whole is not over the class's share.
+// class has a free slot, the pool as a whole is not over the class's share, and it
+// has a connection left to give.
 func (l *dbAdmissionLane) admissibleLocked(limit int, stats PoolBackpressureStats) bool {
-	return l.inflight < limit && int(stats.AcquiredConns) <= limit
+	return l.inflight < limit && int(stats.AcquiredConns) <= min(limit, int(stats.MaxConns)-1)
 }
 
 // drainLocked estimates how long a request that joins the line behind depth

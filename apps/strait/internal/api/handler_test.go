@@ -2540,10 +2540,10 @@ func TestDBBackpressure_DoesNotThrottleHealthWhenAcquireWaitSpikes(t *testing.T)
 	// Stop the async sampler so we can drive a single deterministic sample
 	// without racing the ticker; the published shedding atomic is what the
 	// middleware reads, and sampleOnce updates it synchronously.
-	srv.poolBackpressure.Stop()
+	srv.dbGates.api.sampler.Stop()
 	statter.emptyAcquire.Store(10)
 	statter.emptyAcquireWait.Store(int64(time.Second)) // avg = 100ms (above 50ms threshold)
-	srv.poolBackpressure.sampleOnce()
+	srv.dbGates.api.sampler.sampleOnce()
 
 	for _, path := range []string{"/health", "/health/ready"} {
 		w := httptest.NewRecorder()
@@ -2569,10 +2569,10 @@ func TestDBBackpressure_AllowsSmallAcquireWait(t *testing.T) {
 	})
 	closeOnCleanup(t, srv)
 
-	srv.poolBackpressure.Stop()
+	srv.dbGates.api.sampler.Stop()
 	statter.emptyAcquire.Store(10)
 	statter.emptyAcquireWait.Store(int64(100 * time.Millisecond)) // avg = 10ms (below threshold)
-	srv.poolBackpressure.sampleOnce()
+	srv.dbGates.api.sampler.sampleOnce()
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))

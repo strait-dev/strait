@@ -46,6 +46,37 @@ func isWorkflowTriggerRequest(r *http.Request) bool {
 	return ok && workflowID != "" && tail == triggerAction
 }
 
+// isEventSendRequest reports whether r sends or dispatches an event, which creates the
+// runs that wait for it.
+func isEventSendRequest(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(r.URL.Path, "/"), "/v1/events/")
+	return ok && (rest == "dispatch" || strings.HasSuffix(rest, "/send"))
+}
+
+// usesTriggerPool reports whether r runs on the trigger pool: a trigger of a job or a
+// workflow, single or bulk, or an event send. It reads the path alone, because the
+// request is admitted before it is routed.
+func usesTriggerPool(r *http.Request) bool {
+	if _, job := triggeredJobID(r); job {
+		return true
+	}
+	return isWorkflowTriggerRequest(r) || isEventSendRequest(r)
+}
+
+// markTriggers gives a request that creates runs a context that runs it on the trigger
+// pool.
+func markTriggers(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if usesTriggerPool(r) {
+			r = r.WithContext(store.TriggerContext(r.Context()))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // prepareLeaseBeforeTx tops up the project's rate limit lease for a request that triggers a
 // workflow, before the request begins its transaction. The request then spends tokens from the
 // process lease and takes none from the bucket row, which it would otherwise lock until it commits

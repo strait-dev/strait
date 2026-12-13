@@ -23,6 +23,8 @@ and dispatched by `internal/worker`.
   `cmd/strait` adds the
   rest. `WithTimers` (the timer leader of `internal/workflow`) and `WithSLOEvaluator` have loops of
   their own, as the schedule leader does, because they also wake between ticks.
+- `WithTimerPath` moves the schedule leader and `DelayedPoller` to a store and a queue on the timer pool,
+  so a full background pool makes nothing that is due at a time late.
 - `AdvisoryLocker` and `AdvisoryLockRunner`: how a loop becomes a singleton. The store implements
   both; a nil locker runs the loop unlocked, which only tests do.
 - `Reaper.ReapOnce` and `CronScheduler.FireDue` run one pass for integration tests.
