@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 const (
@@ -104,11 +105,16 @@ func (w *taskWaiter) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-w.wake:
-			w.look(ctx, true)
+			w.pass(ctx, true)
 		case <-ticker.C:
-			w.look(ctx, false)
+			w.pass(ctx, false)
 		}
 	}
+}
+
+// pass is one look that outlives its panic: without another, no call of this engine would return.
+func (w *taskWaiter) pass(ctx context.Context, closedOnly bool) {
+	telemetry.RunRecovered("worker task waiter", func() { w.look(ctx, closedOnly) })
 }
 
 func (w *taskWaiter) look(ctx context.Context, closedOnly bool) {

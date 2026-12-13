@@ -19,12 +19,17 @@ type nodesDB struct {
 	sent  [][]string
 	err   error
 	calls int
+	// panics is how many calls panic before the rest are answered.
+	panics int
 }
 
 func (d *nodesDB) Exec(_ context.Context, _ string, args ...any) (pgconn.CommandTag, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls++
+	if d.calls <= d.panics {
+		panic("bug")
+	}
 	if d.err != nil {
 		return pgconn.CommandTag{}, d.err
 	}
@@ -73,6 +78,22 @@ func TestNodes(t *testing.T) {
 		n.Wake("lost")
 		require.Eventually(t, func() bool { return db.count() == 1 }, 5*time.Second, time.Millisecond)
 		db.set(nil)
+		n.Wake("later")
+		require.Eventually(t, func() bool { return db.count() == 2 }, 5*time.Second, time.Millisecond)
+		cancel()
+		wg.Wait()
+		assert.Equal(t, [][]string{{"later"}}, db.sent)
+	})
+
+	t.Run("a wake that panics is dropped and later ones are sent", func(t *testing.T) {
+		t.Parallel()
+		db := &nodesDB{panics: 1}
+		n := NewNodes(nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg conc.WaitGroup
+		wg.Go(func() { n.Run(ctx, db) })
+		n.Wake("lost")
+		require.Eventually(t, func() bool { return db.count() == 1 }, 5*time.Second, time.Millisecond)
 		n.Wake("later")
 		require.Eventually(t, func() bool { return db.count() == 2 }, 5*time.Second, time.Millisecond)
 		cancel()

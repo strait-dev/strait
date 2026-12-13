@@ -17,7 +17,7 @@ server's pool with it, so every writer is covered without calling it. `store`, `
   once. Stop it after the writers and before the pool closes.
 - `NewNodes(logger) *Nodes`: wakes single processes. `Nodes.Wake(channel)` never blocks, and
   `Nodes.Run(ctx, db)` sends, with at most one notification under way and one per channel in it. A
-  notification that fails is dropped: whoever is woken polls the row it is about.
+  notification that fails is dropped: whoever is woken polls the row it is about. One that panics is logged and dropped too.
 - `NodeChannel(role, id)`: the channel of one process, for any id. Engines and gateways use it for
   worker tasks ([workers](../workers/README.md#sending-a-task-to-another-process)).
 - `Outbox`, `RunQueue`, `WebhookQueue`, `LogDrainQueue`, `NotificationQueue`, `Timers`, and

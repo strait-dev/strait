@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -59,10 +60,10 @@ func (n *Nodes) Run(ctx context.Context, db Execer) {
 	for {
 		select {
 		case <-ctx.Done():
-			n.send(ctx, db, failing)
+			n.pass(ctx, db, failing)
 			return
 		case <-n.pending:
-			failing = n.send(ctx, db, failing)
+			failing = n.pass(ctx, db, failing)
 		}
 		if !failing {
 			continue
@@ -74,6 +75,19 @@ func (n *Nodes) Run(ctx context.Context, db Execer) {
 		}
 		pause.Stop()
 	}
+}
+
+// pass is one send that outlives its panic, which counts as a failed one: without another, no wake
+// would be sent until the process ends. It is telemetry.RunRecovered, which this package cannot
+// import: telemetry imports store, and store this package.
+func (n *Nodes) pass(ctx context.Context, db Execer, failing bool) (nowFailing bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			nowFailing = true
+			n.logger.Error("background task panicked", "task", "wake of another process", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	return n.send(ctx, db, failing)
 }
 
 // send notifies the channels owed and reports whether sending is failing.
