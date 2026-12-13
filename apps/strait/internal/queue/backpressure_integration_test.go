@@ -132,6 +132,51 @@ func TestBackpressure_PreservesPartialRefillAcrossSuccessfulConsume(t *testing.T
 	require.NoError(t, bp.TryConsume(ctx, project))
 }
 
+// setBucket stores a bucket as a process left it, idle for the given time.
+func setBucket(t *testing.T, ctx context.Context, project string, tokens, maxTokens, perSecond int, idle time.Duration) {
+	t.Helper()
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO project_rate_limits (project_id, tokens, max_tokens, refill_per_sec, last_refill_at, updated_at)
+		VALUES ($1, $2, $3, $4, now() - $5::interval, now())`, project, tokens, maxTokens, perSecond, idle)
+	require.NoError(t, err)
+}
+
+// Each take of a busy project refills its bucket for the few milliseconds since the one before.
+func TestBackpressureRefill(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mustClean(t, ctx)
+	bp := queue.NewBackpressure(testDB.Pool, queue.BackpressureConfig{DefaultMaxTokens: 1000, DefaultRefillPerSec: 500, LocalLeaseSize: 1}, true)
+
+	for _, tc := range []struct {
+		name                         string
+		tokens, maxTokens, perSecond int
+		idle                         time.Duration
+		// wantTokens is the balance after one take, and wantKept the earning time left for the next.
+		wantTokens int
+		wantKept   float64
+	}{
+		{name: "the part of a token a take cannot use counts for the next", maxTokens: 1000, perSecond: 1, idle: 2500 * time.Millisecond, wantTokens: 1, wantKept: 0.5},
+		{name: "a full bucket earns nothing", tokens: 10, maxTokens: 10, perSecond: 1, idle: 2500 * time.Millisecond, wantTokens: 9},
+		{name: "a bucket idle for a year is full", maxTokens: 1000, perSecond: 1000, idle: 365 * 24 * time.Hour, wantTokens: 999},
+	} {
+		t.Run("RUNS-195 "+tc.name, func(t *testing.T) {
+			project := testutil.ID("proj-bp-refill " + tc.name)
+			setBucket(t, ctx, project, tc.tokens, tc.maxTokens, tc.perSecond, tc.idle)
+
+			require.NoError(t, bp.TryConsume(ctx, project))
+
+			var tokens int
+			var kept float64
+			require.NoError(t, testDB.Pool.QueryRow(ctx, `
+				SELECT tokens, EXTRACT(EPOCH FROM updated_at - last_refill_at)::float8 FROM project_rate_limits WHERE project_id = $1`,
+				project).Scan(&tokens, &kept))
+			assert.Equal(t, tc.wantTokens, tokens)
+			assert.InDelta(t, tc.wantKept, kept, 0.3)
+		})
+	}
+}
+
 func TestBackpressure_DisabledIsNoOp(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

@@ -498,36 +498,36 @@ func (b *Backpressure) localLeaseSize() int {
 	return leaseSize
 }
 
+const (
+	// earnedSinceRefill is the whole tokens a bucket earned since its last refill.
+	earnedSinceRefill = `GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - bucket.last_refill_at)) * bucket.refill_per_sec))`
+	// refilledBalance is the balance of a bucket with what it earned, up to its size.
+	refilledBalance = `LEAST(bucket.max_tokens, bucket.tokens + ` + earnedSinceRefill + `)::int`
+)
+
 func (b *Backpressure) tryConsumeNOnDB(ctx context.Context, db store.DBTX, projectID string, n int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.Backpressure.TryConsume")
 	defer span.End()
 
-	// The DO UPDATE SET computes: refilled = LEAST(max, old + earned) then
-	// subtracts n. This can produce a negative token balance when a large
-	// batch exhausts the bucket -- that is intentional burst debt. The
-	// negative value is recovered naturally on the next refill cycle via
-	// the LEAST(max_tokens, ...) cap, so no special handling is needed.
+	// The bucket is refilled with the whole tokens earned since last_refill_at and then pays n. The
+	// refill time moves on by the time those whole tokens took and not to now, so the part of a token
+	// earned since then counts for the next take: many takes a second would each lose one otherwise,
+	// and the project get less than its rate. A full bucket earns nothing, so it starts from now. The
+	// tokens are numeric until the cap, because a bucket idle for weeks earns more than an integer holds.
 	const sql = `
-		INSERT INTO project_rate_limits (project_id, tokens, max_tokens, refill_per_sec, last_refill_at, updated_at)
+		INSERT INTO project_rate_limits AS bucket (project_id, tokens, max_tokens, refill_per_sec, last_refill_at, updated_at)
 		SELECT $1::uuid, $2::int - $4::int, $2::int, $3::int, NOW(), NOW()
 		WHERE $2::int >= $4::int
 		ON CONFLICT (project_id) DO UPDATE SET
-			tokens = LEAST(
-				project_rate_limits.max_tokens,
-				project_rate_limits.tokens +
-					GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - project_rate_limits.last_refill_at)) * project_rate_limits.refill_per_sec)::int)
-			) - $4::int,
+			tokens = ` + refilledBalance + ` - $4::int,
 			last_refill_at = CASE
-				WHEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - project_rate_limits.last_refill_at)) * project_rate_limits.refill_per_sec)::int) > 0
-				THEN NOW()
-				ELSE project_rate_limits.last_refill_at
+				WHEN bucket.tokens + ` + earnedSinceRefill + ` >= bucket.max_tokens THEN GREATEST(bucket.last_refill_at, NOW())
+				WHEN ` + earnedSinceRefill + ` > 0
+				THEN bucket.last_refill_at + make_interval(secs => (` + earnedSinceRefill + ` / bucket.refill_per_sec)::double precision)
+				ELSE bucket.last_refill_at
 			END,
 			updated_at = NOW()
-		WHERE LEAST(
-			project_rate_limits.max_tokens,
-			project_rate_limits.tokens +
-				GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - project_rate_limits.last_refill_at)) * project_rate_limits.refill_per_sec)::int)
-		) >= $4::int
+		WHERE ` + refilledBalance + ` >= $4::int
 		RETURNING tokens, max_tokens, refill_per_sec`
 
 	var tokens, maxTokens, refill int
