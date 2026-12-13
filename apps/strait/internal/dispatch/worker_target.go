@@ -70,8 +70,6 @@ func workerError(err error) error {
 		return fmt.Errorf("%w: %w", ErrCallRequeued, err)
 	case errors.Is(err, workers.ErrWorkerLost):
 		return fmt.Errorf("%w: %w", ErrWorkerLost, err)
-	case errors.Is(err, workers.ErrWorkerGone):
-		return fmt.Errorf("%w: %w", ErrTargetUnreachable, err)
 	default:
 		return err
 	}

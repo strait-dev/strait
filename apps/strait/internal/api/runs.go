@@ -521,7 +521,7 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 			var err error
 			replays[i], err = s.bulkReplayDeadLetterRun(itemCtx, runIDs[i])
 			return err
-		}, fieldRunID, runIDs[i])
+		}, fieldRunID, runIDs[i]) //nolint:nilaway // i indexes runIDs
 	}
 
 	runs := make([]domain.JobRun, 0, len(runIDs))

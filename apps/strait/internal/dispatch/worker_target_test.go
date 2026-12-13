@@ -72,9 +72,8 @@ func TestWorkerTarget(t *testing.T) {
 		_, err := Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrWorkerLost}}), nil, testOptions())
 		require.ErrorIs(t, err, ErrWorkerLost)
 		require.ErrorIs(t, err, ErrTargetUnreachable)
-		_, err = Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrWorkerGone}}), nil, testOptions())
+		_, err = Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrCallNotSent}}), nil, testOptions())
 		require.NotErrorIs(t, err, ErrWorkerLost)
-		require.ErrorIs(t, err, ErrTargetUnreachable)
 	})
 
 	t.Run("WRK-251 a call that reached no worker was not sent and is not an unreachable target", func(t *testing.T) {
@@ -96,7 +95,7 @@ func TestWorkerTarget(t *testing.T) {
 
 	t.Run("WRK-124 a worker that is gone is unreachable and the run was not requeued", func(t *testing.T) {
 		t.Parallel()
-		_, err := Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrWorkerGone}}), nil, testOptions())
+		_, err := Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrWorkerLost}}), nil, testOptions())
 		require.ErrorIs(t, err, ErrTargetUnreachable)
 		require.NotErrorIs(t, err, ErrCallRequeued)
 	})

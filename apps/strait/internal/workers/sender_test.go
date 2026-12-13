@@ -239,11 +239,11 @@ func TestSender(t *testing.T) {
 		},
 		"a sent task of a lost worker ends the attempt": {
 			table: &taskTable{written: always(store.AwaitedTask{Status: open, Delivered: true, LeaseEnded: true})},
-			want:  ErrWorkerGone, to: []string{"a"}, closes: []string{"lost"}, notified: []string{"g-a"},
+			want:  ErrWorkerLost, to: []string{"a"}, closes: []string{"lost"}, notified: []string{"g-a"},
 		},
 		"a task closed by another process ends the attempt": {
 			table: &taskTable{written: always(store.AwaitedTask{Status: failed, Delivered: true})},
-			want:  ErrWorkerGone, to: []string{"a"}, notified: []string{"g-a"},
+			want:  ErrWorkerLost, to: []string{"a"}, notified: []string{"g-a"},
 		},
 		"WRK-251 the fourth refusal costs no attempt, with no call made": {
 			table: &taskTable{written: always(store.AwaitedTask{Status: failed, Declined: true})},

@@ -553,7 +553,7 @@ func TestGatewayDelivery(t *testing.T) {
 						if err == nil {
 							return
 						}
-						if !errors.Is(err, ErrNoWorkerForQueue) && !errors.Is(err, ErrWorkerGone) {
+						if !errors.Is(err, ErrNoWorkerForQueue) && !errors.Is(err, ErrCallNotSent) {
 							assert.NoError(t, err)
 							return
 						}

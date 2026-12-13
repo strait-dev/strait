@@ -22,16 +22,14 @@ const (
 	closeTaskTimeout = 5 * time.Second
 )
 
-// ErrWorkerGone is returned when the worker that had the task will not answer.
-var ErrWorkerGone = errors.New("the worker is gone")
-
 // ErrCallNotSent is returned when the call reached no worker: each one it was offered to refused it, or
 // the database did not take its task. Nothing was done, so it costs no attempt, and asking again at once
 // would most likely end the same way.
 var ErrCallNotSent = errors.New("the call reached no worker")
 
-// ErrWorkerLost is ErrWorkerGone for a worker that was sent the task, so the call may have been made.
-var ErrWorkerLost = fmt.Errorf("%w with its task", ErrWorkerGone)
+// ErrWorkerLost is returned when the worker that was sent the task will not answer, so the call may have
+// been made.
+var ErrWorkerLost = errors.New("the worker is gone with its task")
 
 // EngineChannel is the channel on which the engine called engineID learns that a task it waits for
 // was closed.

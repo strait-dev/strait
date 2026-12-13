@@ -315,12 +315,14 @@ func (g *auditGroup) commit(ctx context.Context, batch []*auditRequest) {
 // commitProject appends the events of one project together, or one by one when that fails, releases
 // their callers and returns how many are lost.
 func (g *auditGroup) commitProject(ctx context.Context, group []*auditRequest) (failed int) {
-	if err := g.appendHeld(ctx, group); err == nil {
+	err := g.appendHeld(ctx, group)
+	if err == nil {
 		for _, req := range group {
 			req.done <- nil
 		}
 		return 0
 	}
+	slog.Warn("grpc audit project commit failed; appending one by one", "events", len(group), fieldError, err)
 	for _, req := range group {
 		err := g.appendAlone(ctx, req)
 		if err != nil {

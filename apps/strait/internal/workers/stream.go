@@ -743,7 +743,7 @@ func (s *workerService) appendWorkerAudit(ctx context.Context, ev *domain.AuditE
 	return newAuditGroup(s.queries).submit(ctx, ev)
 }
 
-// emitWorkerAudit writes an audit event for a worker lifecycle transition. Failures are logged but do
+// emitWorkerAudit writes an audit event for a worker lifecycle transition. A failure does
 // not abort the caller, and while the database is away the event is written later. So a caller that can
 // still refuse its stream must not call it yet.
 func (s *workerService) emitWorkerAudit(ctx context.Context, action, projectID, workerID string, details map[string]any) {
@@ -762,11 +762,6 @@ func (s *workerService) emitWorkerAudit(ctx context.Context, action, projectID, 
 		Details:      json.RawMessage(raw),
 		CreatedAt:    time.Now(),
 	}
-	if err := s.appendWorkerAudit(ctx, ev); err != nil && !errors.Is(err, errAuditHeld) {
-		slog.Warn("grpc audit: create event failed",
-			"action", action,
-			fieldWorkerID, workerID,
-			fieldError, err,
-		)
-	}
+	// The committer logs an event that is lost, whole. Any other error means that the event still waits.
+	_ = s.appendWorkerAudit(ctx, ev) //nolint:errcheck // see above
 }

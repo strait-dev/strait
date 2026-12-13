@@ -357,7 +357,7 @@ func TestSenderRoutesAcrossGateways(t *testing.T) {
 		run := r.run()
 		_, err := r.engine(r.q, r.q).WorkerDispatch(within(t), run, r.job)
 		require.ErrorIs(t, err, ErrCallNotSent)
-		require.NotErrorIs(t, err, ErrWorkerGone)
+		require.NotErrorIs(t, err, ErrWorkerLost)
 		assert.Len(t, r.tasks(run.ID), 1+maxReroutes)
 		assert.False(t, r.callRecorded(run.ID), "no worker got the call, so the run owes nothing for it")
 	})
