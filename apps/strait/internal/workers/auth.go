@@ -29,7 +29,6 @@ const (
 	grpcCtxProjectIDKey     grpcContextKey = "grpc_project_id"
 	grpcCtxOrgIDKey         grpcContextKey = "grpc_org_id"
 	grpcCtxAPIKeyIDKey      grpcContextKey = "grpc_api_key_id"         //nolint:gosec // not a credential; context-key name
-	grpcCtxAPIKeyKey        grpcContextKey = "grpc_api_key"            //nolint:gosec // not a credential; context-key name
 	grpcCtxAPIKeyExpiresKey grpcContextKey = "grpc_api_key_expires_at" //nolint:gosec // context key label, not a credential
 	grpcCtxEnvironmentIDKey grpcContextKey = "grpc_environment_id"
 )
@@ -69,10 +68,6 @@ func queryAPIKeyResolver(q *store.Queries) apiKeyResolver {
 	return apiKeyResolverFunc(func(ctx context.Context, keyHash string) (*domain.APIKey, error) {
 		return q.GetAPIKeyByHash(store.PlatformContext(ctx, store.PlatformCredential), keyHash)
 	})
-}
-
-func resolveAPIKeyFromContextWithLimit(ctx context.Context, q *store.Queries, limiter grpcAuthLimiter) (*domain.APIKey, error) {
-	return resolveAPIKeyFromContextWithLimitAndResolver(ctx, queryAPIKeyResolver(q), limiter)
 }
 
 func resolveAPIKeyFromContextWithLimitAndResolver(ctx context.Context, resolver apiKeyResolver, limiter grpcAuthLimiter) (*domain.APIKey, error) {
@@ -119,16 +114,10 @@ func grpcPeerHasAddress(ok bool, p *peer.Peer) bool {
 	return ok && p != nil && p.Addr != nil
 }
 
-// resolveAPIKeyFromContext extracts the Bearer token from the gRPC metadata
+// resolveAPIKeyFromContextWithResolver extracts the Bearer token from the gRPC metadata
 // attached to ctx, resolves it against the API key store, validates its
 // lifecycle (revoked, expired), and returns the key. On any failure it
 // returns a gRPC status error suitable for returning directly from a handler.
-//
-//nolint:unparam // q is exercised by integration tests and legacy callers.
-func resolveAPIKeyFromContext(ctx context.Context, q *store.Queries) (*domain.APIKey, error) {
-	return resolveAPIKeyFromContextWithResolver(ctx, queryAPIKeyResolver(q))
-}
-
 func resolveAPIKeyFromContextWithResolver(ctx context.Context, resolver apiKeyResolver) (*domain.APIKey, error) {
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
@@ -238,7 +227,6 @@ func withAPIKeyContext(ctx context.Context, apiKey *domain.APIKey) context.Conte
 	ctx = store.ProjectScopedContext(ctx, apiKey.ProjectID)
 	ctx = context.WithValue(ctx, grpcCtxProjectIDKey, apiKey.ProjectID)
 	ctx = context.WithValue(ctx, grpcCtxAPIKeyIDKey, apiKey.ID)
-	ctx = context.WithValue(ctx, grpcCtxAPIKeyKey, apiKey)
 	if expiresAt, ok := workerAPIKeyExpiresAt(apiKey); ok {
 		ctx = context.WithValue(ctx, grpcCtxAPIKeyExpiresKey, expiresAt)
 	}
@@ -269,31 +257,10 @@ func workerAPIKeyExpiresAt(apiKey *domain.APIKey) (time.Time, bool) {
 	return expiresAt, ok
 }
 
-// ProjectIDFromContext extracts the project ID set by withAPIKeyContext.
-func ProjectIDFromContext(ctx context.Context) (string, error) {
-	v, ok := ctx.Value(grpcCtxProjectIDKey).(string)
-	if !ok || v == "" {
-		return "", errors.New("project_id not found in context")
-	}
-	return v, nil
-}
-
 // OrgIDFromContext extracts the org ID set by withAPIKeyContext (may be empty).
 func OrgIDFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(grpcCtxOrgIDKey).(string)
 	return v
-}
-
-// EnvironmentIDFromContext extracts the environment ID set by withAPIKeyContext.
-func EnvironmentIDFromContext(ctx context.Context) string {
-	v, _ := ctx.Value(grpcCtxEnvironmentIDKey).(string)
-	return v
-}
-
-// APIKeyFromContext extracts the resolved APIKey set by withAPIKeyContext.
-func APIKeyFromContext(ctx context.Context) (*domain.APIKey, bool) {
-	v, ok := ctx.Value(grpcCtxAPIKeyKey).(*domain.APIKey)
-	return v, ok
 }
 
 func APIKeyExpiresAtFromContext(ctx context.Context) (time.Time, bool) {

@@ -276,11 +276,6 @@ func (s *Server) Serve(ctx context.Context) error {
 	return nil
 }
 
-// GracefulStop stops the gRPC server once its streams have ended by themselves. Serve drains them.
-func (s *Server) GracefulStop() {
-	s.gs.GracefulStop()
-}
-
 func (s *Server) dbSyncInterval() time.Duration {
 	if s.cfg == nil {
 		return 0

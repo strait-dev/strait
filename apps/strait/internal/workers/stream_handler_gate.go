@@ -52,16 +52,6 @@ func (g *streamHandlerGate) leave() {
 	}
 }
 
-// run calls fn unless the gate is closed. It reports whether fn ran.
-func (g *streamHandlerGate) run(fn func()) bool {
-	if !g.enter() {
-		return false
-	}
-	defer g.leave()
-	fn()
-	return true
-}
-
 // closeAndWait waits for the handlers that are running and rejects all
 // later ones.
 func (g *streamHandlerGate) closeAndWait() {

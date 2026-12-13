@@ -178,7 +178,7 @@ func TestStreamLoggingInterceptor_PassesThrough(t *testing.T) {
 func TestUnaryInterceptorChain_OrderAndCount(t *testing.T) {
 	t.Parallel()
 
-	chain := unaryInterceptorChain()
+	chain := unaryInterceptorChainWithMetadata(grpcSentryMetadata{})
 	assert.Len(t,
 		chain, 3)
 }
@@ -187,7 +187,7 @@ func TestUnaryInterceptorChain_OrderAndCount(t *testing.T) {
 func TestStreamInterceptorChain_OrderAndCount(t *testing.T) {
 	t.Parallel()
 
-	chain := streamInterceptorChain()
+	chain := streamInterceptorChainWithMetadata(grpcSentryMetadata{})
 	assert.Len(t,
 		chain, 4)
 }

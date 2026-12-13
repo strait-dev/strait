@@ -207,7 +207,7 @@ func TestNewServer_Plaintext(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, srv)
 
-	srv.GracefulStop()
+	srv.gs.GracefulStop()
 }
 
 func TestNewServer_AppliesOptionsAndSkipsNilOption(t *testing.T) {
@@ -232,7 +232,7 @@ func TestNewServer_AppliesOptionsAndSkipsNilOption(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.NotNil(t, srv)
-	defer srv.GracefulStop()
+	defer srv.gs.GracefulStop()
 
 	require.Same(t, limiter, srv.authLimiter)
 	require.Equal(t, "test-version", srv.version)
@@ -249,7 +249,7 @@ func TestServer_Registry(t *testing.T) {
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
 
-	defer srv.GracefulStop()
+	defer srv.gs.GracefulStop()
 
 	reg := srv.Registry()
 	require.NotNil(t, reg)
@@ -263,7 +263,7 @@ func TestServer_WorkerDispatcher(t *testing.T) {
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
 
-	defer srv.GracefulStop()
+	defer srv.gs.GracefulStop()
 
 	d := srv.WorkerDispatcher("test-jwt-key")
 	require.NotNil(t, d)
@@ -316,7 +316,7 @@ func TestServer_ServeDisabledWaitsForContext(t *testing.T) {
 	cfg.GRPCEnabled = false
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
-	defer srv.GracefulStop()
+	defer srv.gs.GracefulStop()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -330,7 +330,7 @@ func TestServer_ServeRejectsPublicPlaintext(t *testing.T) {
 	cfg.GRPCBindAddr = "0.0.0.0"
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
-	defer srv.GracefulStop()
+	defer srv.gs.GracefulStop()
 
 	err = srv.Serve(context.Background())
 	require.Error(t, err)
@@ -345,7 +345,7 @@ func TestServer_ServeReportsListenError(t *testing.T) {
 	cfg.GRPCAllowPlaintext = true
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
-	defer srv.GracefulStop()
+	defer srv.gs.GracefulStop()
 
 	err = srv.Serve(context.Background())
 	require.Error(t, err)
@@ -374,7 +374,7 @@ func TestServer_ServeReturnsNilAfterGracefulStop(t *testing.T) {
 	case err := <-errCh:
 		require.NoError(t, err)
 	case <-time.After(2 * time.Second):
-		srv.GracefulStop()
+		srv.gs.GracefulStop()
 		t.Fatal("Serve did not return after context cancellation")
 	}
 }
@@ -391,7 +391,7 @@ func TestServer_ServeReturnsNilWhenStoppedBeforeServing(t *testing.T) {
 	cfg.WorkerDisconnectSweepInterval = time.Hour
 	srv, err := NewServer(cfg, nil, noopPub{})
 	require.NoError(t, err)
-	srv.GracefulStop()
+	srv.gs.GracefulStop()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

@@ -10,11 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// unaryInterceptorChain returns the ordered list of unary server interceptors.
-func unaryInterceptorChain() []grpc.UnaryServerInterceptor {
-	return unaryInterceptorChainWithMetadata(grpcSentryMetadata{})
-}
-
+// unaryInterceptorChainWithMetadata returns the ordered list of unary server interceptors.
 func unaryInterceptorChainWithMetadata(meta grpcSentryMetadata) []grpc.UnaryServerInterceptor {
 	return []grpc.UnaryServerInterceptor{
 		unaryRecoveryInterceptor(),
@@ -23,11 +19,7 @@ func unaryInterceptorChainWithMetadata(meta grpcSentryMetadata) []grpc.UnaryServ
 	}
 }
 
-// streamInterceptorChain returns the ordered list of stream server interceptors.
-func streamInterceptorChain() []grpc.StreamServerInterceptor {
-	return streamInterceptorChainWithMetadata(grpcSentryMetadata{})
-}
-
+// streamInterceptorChainWithMetadata returns the ordered list of stream server interceptors.
 func streamInterceptorChainWithMetadata(meta grpcSentryMetadata) []grpc.StreamServerInterceptor {
 	return []grpc.StreamServerInterceptor{
 		streamRecoveryInterceptor(),

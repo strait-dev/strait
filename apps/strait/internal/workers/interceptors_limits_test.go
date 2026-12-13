@@ -254,7 +254,7 @@ func (s *floodSink) StreamTasks(stream workerv1.WorkerService_StreamTasksServer)
 func TestStreamMessageLimit_AFloodIsDelayedOverGRPC(t *testing.T) {
 	t.Parallel()
 	sink := &floodSink{arrived: make(chan time.Time, 2)}
-	gs := grpc.NewServer(grpc.ChainStreamInterceptor(streamInterceptorChain()...))
+	gs := grpc.NewServer(grpc.ChainStreamInterceptor(streamInterceptorChainWithMetadata(grpcSentryMetadata{})...))
 	workerv1.RegisterWorkerServiceServer(gs, sink)
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)

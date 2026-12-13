@@ -21,11 +21,15 @@ func TestStreamHandlerGate(t *testing.T) {
 		started := make(chan struct{})
 		release := make(chan struct{})
 		var finished atomic.Bool
-		go gate.run(func() {
+		go func() {
+			if !gate.enter() {
+				return
+			}
+			defer gate.leave()
 			close(started)
 			<-release
 			finished.Store(true)
-		})
+		}()
 		<-started
 
 		closed := make(chan struct{})
@@ -53,9 +57,7 @@ func TestStreamHandlerGate(t *testing.T) {
 
 		gate := &streamHandlerGate{}
 		gate.closeAndWait()
-		var ran atomic.Bool
-		assert.False(t, gate.run(func() { ran.Store(true) }))
-		assert.False(t, ran.Load())
+		assert.False(t, gate.enter())
 	})
 }
 

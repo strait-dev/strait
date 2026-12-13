@@ -60,20 +60,7 @@ func TestProjectIDFromContext_HappyPath(t *testing.T) {
 	}
 	ctx := withAPIKeyContext(context.Background(), apiKey)
 
-	projectID, err := ProjectIDFromContext(ctx)
-	require.NoError(t, err)
-	assert.Equal(t,
-		"proj-abc", projectID,
-	)
-}
-
-// TestProjectIDFromContext_Missing verifies error when project ID is absent from context.
-func TestProjectIDFromContext_Missing(t *testing.T) {
-	t.Parallel()
-
-	_, err := ProjectIDFromContext(context.Background())
-	require.Error(
-		t, err)
+	assert.Equal(t, "proj-abc", grpcProjectIDFromContext(ctx))
 }
 
 // TestOrgIDFromContext_Present verifies org ID is extracted correctly when set.
@@ -100,51 +87,23 @@ func TestOrgIDFromContext_Empty(t *testing.T) {
 		orgID)
 }
 
-// TestAPIKeyFromContext_HappyPath verifies that the full APIKey is retrievable.
-func TestAPIKeyFromContext_HappyPath(t *testing.T) {
-	t.Parallel()
-
-	apiKey := &domain.APIKey{ID: "key-42", ProjectID: "proj-x"}
-	ctx := withAPIKeyContext(context.Background(), apiKey)
-
-	got, ok := APIKeyFromContext(ctx)
-	require.True(t,
-		ok)
-	assert.Equal(t,
-		"key-42", got.ID,
-	)
-}
-
 func TestEnvironmentIDFromContext_Present(t *testing.T) {
 	t.Parallel()
 
 	apiKey := &domain.APIKey{ID: "key-42", ProjectID: "proj-x", EnvironmentID: "env-prod"}
 	ctx := withAPIKeyContext(context.Background(), apiKey)
 	require.Equal(
-		t, "env-prod", EnvironmentIDFromContext(
+		t, "env-prod", grpcEnvironmentIDFromContext(
 			ctx))
 }
-
-// TestAPIKeyFromContext_Missing verifies (nil, false) when context has no API key.
-func TestAPIKeyFromContext_Missing(t *testing.T) {
-	t.Parallel()
-
-	_, ok := APIKeyFromContext(context.Background())
-	assert.False(t,
-		ok)
-}
-
-// resolveAPIKeyFromContext tests require a real store.Queries (DB-backed). We test the
-// metadata extraction and header parsing logic through a table-driven approach using
-// the exported helpers that cover the pure logic paths.
 
 // TestResolveAPIKey_MissingMetadata_WRK002 verifies that missing gRPC metadata returns Unauthenticated.
 func TestResolveAPIKey_MissingMetadata_WRK002(t *testing.T) {
 	t.Parallel()
 
-	// No metadata attached: resolveAPIKeyFromContext must return Unauthenticated.
+	// No metadata attached: the resolve must return Unauthenticated.
 	ctx := context.Background()
-	_, err := resolveAPIKeyFromContext(ctx, nil)
+	_, err := resolveAPIKeyFromContextWithResolver(ctx, nil)
 	require.Error(
 		t, err)
 
@@ -164,7 +123,7 @@ func TestResolveAPIKey_MissingAuthorizationHeader(t *testing.T) {
 	md := metadata.Pairs("x-other", "value")
 	ctx := metadata.NewIncomingContext(context.Background(), md)
 
-	_, err := resolveAPIKeyFromContext(ctx, nil)
+	_, err := resolveAPIKeyFromContextWithResolver(ctx, nil)
 	require.Error(
 		t, err)
 
@@ -266,7 +225,7 @@ func TestResolveAPIKey_InvalidAuthorizationFormat(t *testing.T) {
 	md := metadata.Pairs("authorization", "Basic dXNlcjpwYXNz")
 	ctx := metadata.NewIncomingContext(context.Background(), md)
 
-	_, err := resolveAPIKeyFromContext(ctx, nil)
+	_, err := resolveAPIKeyFromContextWithResolver(ctx, nil)
 	require.Error(
 		t, err)
 
@@ -295,7 +254,7 @@ func TestResolveAPIKey_RejectsMalformedAPIKeyBeforeStoreLookup(t *testing.T) {
 			md := metadata.Pairs("authorization", "Bearer "+rawKey)
 			ctx := metadata.NewIncomingContext(context.Background(), md)
 
-			_, err := resolveAPIKeyFromContext(ctx, nil)
+			_, err := resolveAPIKeyFromContextWithResolver(ctx, nil)
 			require.Error(
 				t, err)
 
@@ -399,7 +358,7 @@ func TestResolveAPIKeyFromContextWithLimit_BlockedBeforeStoreLookup_WRK008(t *te
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer strait_invalid"))
 	ctx = peer.NewContext(ctx, &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("203.0.113.10"), Port: 443}})
 
-	_, err := resolveAPIKeyFromContextWithLimit(ctx, nil, limiter)
+	_, err := resolveAPIKeyFromContextWithLimitAndResolver(ctx, nil, limiter)
 	require.Error(
 		t, err)
 
@@ -420,7 +379,7 @@ func TestResolveAPIKeyFromContextWithLimit_RecordsMalformedAuthFailure(t *testin
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer not-a-strait-key"))
 	ctx = peer.NewContext(ctx, &peer.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("198.51.100.7"), Port: 443}})
 
-	_, err := resolveAPIKeyFromContextWithLimit(ctx, nil, limiter)
+	_, err := resolveAPIKeyFromContextWithLimitAndResolver(ctx, nil, limiter)
 	require.Error(
 		t, err)
 
