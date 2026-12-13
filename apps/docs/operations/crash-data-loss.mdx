@@ -24,6 +24,7 @@ A server that is killed (`SIGKILL`, out of memory, a lost host) can lose the aud
 - a dispatched event of an event source
 - a rejected run token
 - a request with the internal secret that wrote outside any other audit entry, or that named no project
+- a worker that connected or disconnected while the database was away
 
 A change made by a request that acts in no project, for example on an organization, commits just before its audit entry. A kill between the two loses the entry.
 
@@ -31,7 +32,7 @@ The run, the event or the change itself is stored; only the audit entry about it
 
 A server that is stopped normally (`SIGTERM`) writes what it holds before it exits. Give it the [time to drain](/guides/deployment#shutdown) instead of killing it.
 
-While the database is away, as in a restart or a [failover](/operations/database-failover), a server keeps these entries in memory and writes them, in order, once the database is back. The time of such an entry is the time it was written. If the server is stopped while the database is still away, it waits a few seconds for the database. It then logs each entry it could not write in full, as `audit event deadletter write ALSO failed, event lost`, and counts it in `strait_audit_events_dropped_total`.
+While the database is away, as in a restart or a [failover](/operations/database-failover), a server keeps these entries in memory and writes them, in order, once the database is back. The time of such an entry is the time it was written. If the server is stopped while the database is still away, it waits a few seconds for the database. It then logs each entry it could not write in full, as `audit event deadletter write ALSO failed, event lost`, or as `audit event write failed, event lost` for a worker that connected or disconnected. It counts each one in `strait_audit_events_dropped_total`.
 
 Copies of audit events [forwarded to a SIEM](/concepts/audit-logging#forwarding-to-siem) are best effort and can be lost with the server too. The audit log keeps the originals.
 

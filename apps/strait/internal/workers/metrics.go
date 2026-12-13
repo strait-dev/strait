@@ -29,6 +29,7 @@ type workerPlaneMetrics struct {
 	auditGroupItems   metric.Int64Histogram
 	auditGroupCommit  metric.Float64Histogram
 	auditGroupWait    metric.Float64Histogram
+	auditLost         metric.Int64Counter
 }
 
 func newWorkerPlaneMetrics() workerPlaneMetrics {
@@ -142,6 +143,13 @@ func (m *workerPlaneMetrics) registerAuditInstruments(meter metric.Meter) {
 		metric.WithDescription("How long a worker lifecycle audit event waits from submit to commit"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 10),
+	)
+	// The counter of the API's audit writer, with the same help text, which Prometheus wants for one
+	// name (internal/telemetry/metrics.go).
+	m.auditLost, _ = meter.Int64Counter(
+		"strait_audit_events_dropped_total",
+		metric.WithDescription("Total audit events stored nowhere (rejected or unwritable), labeled by reason"),
+		metric.WithUnit("1"),
 	)
 }
 

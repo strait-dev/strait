@@ -91,6 +91,7 @@ func lifecycleEvent(project, id string) *domain.AuditEvent {
 func startAuditGroup(t *testing.T, appender auditAppender) (g *auditGroup, stop func()) {
 	t.Helper()
 	group := newAuditGroup(appender)
+	group.retryDelays = []time.Duration{time.Millisecond, 2 * time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); group.run(ctx) }()

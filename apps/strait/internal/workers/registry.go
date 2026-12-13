@@ -73,6 +73,10 @@ type ConnectedWorker struct {
 	// runs are the runs the worker may publish log lines for. A reconnect under
 	// the same worker ID takes them over.
 	runs *streamRuns
+	// announced is true once the audit log is told that the worker connected. A reconnect under the
+	// same worker ID shares it, so the stream that is refused in place of an announced one still says
+	// that the worker is gone, and one that was never announced says nothing.
+	announced *atomic.Bool
 
 	// The rest is for a gateway, which is told by a task row and not by a waiting dispatch when a
 	// slot is free again. It belongs to the registry, under its lock.
@@ -183,6 +187,7 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 		if existing != w {
 			existing.handoff.replace()
 			w.runs = existing.runs
+			w.announced = existing.announced
 			w.unsent = existing.unsentLocked()
 		}
 		if existing.revokeCh != nil {
@@ -217,6 +222,9 @@ func (w *ConnectedWorker) fillDefaults() {
 	}
 	if w.handoff == nil {
 		w.handoff = newStreamHandoff()
+	}
+	if w.announced == nil {
+		w.announced = &atomic.Bool{}
 	}
 	if w.live == nil {
 		w.live = newStreamLiveness("", w.Status, time.Now())

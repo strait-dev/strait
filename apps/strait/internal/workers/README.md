@@ -332,7 +332,12 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 - A node records liveness for all its streams in one batch per interval. The stored lease counts
   from the heartbeat, not from the batch ([specs/workerliveness](../../specs/workerliveness/README.md)).
 - A worker lifecycle audit event is committed before its stream counts as connected
-  ([specs/auditgroup](../../specs/auditgroup/README.md)).
+  ([specs/auditgroup](../../specs/auditgroup/README.md)). While the database is away the stream goes on
+  and the event waits in memory, in order, for at most `auditGroupQueue` events. An event that is lost
+  (refused by the Record, left when the shutdown budget is over, or without room in an outage) is logged
+  whole and counted in `strait_audit_events_dropped_total`, like one of the API.
+- A stream that is refused leaves no `worker.connected` event, and a `worker.disconnected` one only when
+  it replaced a connected stream of the same worker.
 
 - `credits` and `tool_catalog` are part of the protocol, but nothing handles them yet: a registered
   worker may send them, and they are ignored and counted against one of the stream's message rates. A

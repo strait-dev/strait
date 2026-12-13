@@ -133,7 +133,9 @@ range.
   the events behind it wait in the queue, so the chain keeps their order. Their `created_at` is the
   time of the write. Only an event the Record refuses goes to the deadletter table, after its
   retries. A shutdown ends the wait, and an event that neither table takes by then is logged whole
-  and counted in `strait_audit_events_dropped_total`.
+  and counted in `strait_audit_events_dropped_total`. The worker plane's group commit
+  (`internal/workers/audit_group.go`) does the same through `store.HoldForAuditDatabase`, without the
+  deadletter table: an event of its own that the Record refuses is logged whole and counted.
 - The hash covers `data` as `jsonb` returns it, not as it was sent.
 - The log drain is best effort. It buffers in memory, so an entry can be lost between the relay's
   commit and delivery. The chain is the durable copy; export it to fill a gap.

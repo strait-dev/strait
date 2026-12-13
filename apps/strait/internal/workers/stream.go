@@ -497,7 +497,7 @@ func (s *workerService) releaseLostStream(projectID string, worker *ConnectedWor
 		if s.delivery != nil {
 			grace = defaultLostStreamGrace
 		}
-		s.recordDisconnect(projectID, worker.WorkerID, grace)
+		s.recordDisconnect(projectID, worker.WorkerID, grace, worker.announced.Load())
 	}
 }
 
@@ -653,7 +653,7 @@ func grpcWorkerLogChannel(runID string) string {
 // audit log is missing the disconnect event entirely.
 func (s *workerService) finalizeDisconnect(projectID, workerID string) {
 	if s.delivery != nil {
-		s.recordDisconnect(projectID, workerID, 0)
+		s.recordDisconnect(projectID, workerID, 0, true)
 		return
 	}
 	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), projectID), 5*time.Second)
@@ -678,11 +678,13 @@ func (s *workerService) finalizeDisconnect(projectID, workerID string) {
 		)
 		s.enqueueRecoveredWorkerRuns(ctx, lost.RequeuedRunIDs)
 	}
-	s.recordDisconnect(projectID, workerID, 0)
+	s.recordDisconnect(projectID, workerID, 0, true)
 }
 
-// recordDisconnect takes the worker out of service and announces that its stream ended.
-func (s *workerService) recordDisconnect(projectID, workerID string, grace time.Duration) {
+// recordDisconnect takes the worker out of service and announces that its stream ended. The audit log is
+// told only of a worker it knows as connected: the streams that are refused during an outage would
+// otherwise each leave an event that waits for the database.
+func (s *workerService) recordDisconnect(projectID, workerID string, grace time.Duration, announced bool) {
 	if err := s.endStream(projectID, workerID, grace); err != nil {
 		slog.Warn("grpc worker disconnect: failed to mark offline",
 			fieldWorkerID, workerID, fieldError, err)
@@ -697,9 +699,11 @@ func (s *workerService) recordDisconnect(projectID, workerID string, grace time.
 			fieldError, err,
 		)
 	}
-	s.emitWorkerAudit(ctx, domain.AuditActionWorkerDisconnected, projectID, workerID, map[string]any{
-		fieldWorkerID: workerID,
-	})
+	if announced {
+		s.emitWorkerAudit(ctx, domain.AuditActionWorkerDisconnected, projectID, workerID, map[string]any{
+			fieldWorkerID: workerID,
+		})
+	}
 	slog.Info("grpc worker disconnected", fieldWorkerID, workerID, fieldProjectID, projectID)
 }
 
@@ -742,16 +746,18 @@ func enqueueRecoveredWorkerRuns(ctx context.Context, q recoveredRunLoader, ready
 }
 
 // appendWorkerAudit returns once the event is committed to its project's chain, alone or in a
-// group with the events other streams submitted at the same time.
+// group with the events other streams submitted at the same time, or once it is known that the event
+// waits for the database or is lost.
 func (s *workerService) appendWorkerAudit(ctx context.Context, ev *domain.AuditEvent) error {
 	if s.audit != nil {
 		return s.audit.submit(ctx, ev)
 	}
-	return s.queries.AppendAuditEvents(ctx, ev)
+	return newAuditGroup(s.queries).submit(ctx, ev)
 }
 
-// emitWorkerAudit writes an audit event for a worker lifecycle transition.
-// Failures are logged but do not abort the caller.
+// emitWorkerAudit writes an audit event for a worker lifecycle transition. Failures are logged but do
+// not abort the caller, and while the database is away the event is written later. So a caller that can
+// still refuse its stream must not call it yet.
 func (s *workerService) emitWorkerAudit(ctx context.Context, action, projectID, workerID string, details map[string]any) {
 	raw, err := json.Marshal(details)
 	if err != nil {
@@ -768,7 +774,7 @@ func (s *workerService) emitWorkerAudit(ctx context.Context, action, projectID, 
 		Details:      json.RawMessage(raw),
 		CreatedAt:    time.Now(),
 	}
-	if err := s.appendWorkerAudit(ctx, ev); err != nil {
+	if err := s.appendWorkerAudit(ctx, ev); err != nil && !errors.Is(err, errAuditHeld) {
 		slog.Warn("grpc audit: create event failed",
 			"action", action,
 			fieldWorkerID, workerID,

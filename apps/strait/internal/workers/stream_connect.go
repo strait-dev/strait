@@ -180,7 +180,8 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 		return err
 	}
 
-	// Emit audit event.
+	// Nothing refuses the stream from here on, so the event may be stored later than now.
+	registered.worker.announced.Store(true)
 	s.emitWorkerAudit(ctx, domain.AuditActionWorkerConnected, projectID, reg.GetWorkerId(), map[string]any{
 		fieldWorkerID: reg.GetWorkerId(),
 		"hostname":    reg.GetHostname(),

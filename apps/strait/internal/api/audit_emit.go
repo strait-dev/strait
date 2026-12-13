@@ -97,11 +97,7 @@ const auditDrainCancelGrace = 500 * time.Millisecond
 //
 // Overridable in tests via setAuditRetryDelaysForTest to avoid real-time
 // sleeps in unit tests. Not exposed for production use.
-var auditRetryDelays = []time.Duration{
-	50 * time.Millisecond,
-	200 * time.Millisecond,
-	1 * time.Second,
-}
+var auditRetryDelays = store.AuditRetryDelays
 
 // startAuditAsyncDrain initializes the async audit-emit infrastructure:
 // a buffered channel and a single background goroutine that appends events to
@@ -233,7 +229,7 @@ func (s *Server) processAuditAsyncBatch(events []*domain.AuditEvent) {
 // without saying so, which each event then finds out for itself.
 func (s *Server) appendAuditBatch(events []*domain.AuditEvent) bool {
 	ctx := s.drainContext()
-	err := holdForAuditDatabase(ctx, len(events), func() error { return s.tryAuditAppend(ctx, events...) })
+	err := store.HoldForAuditDatabase(ctx, auditRetryDelays, len(events), func() error { return s.tryAuditAppend(ctx, events...) })
 	if err != nil {
 		slog.Warn("audit batch write failed, writing one event at a time",
 			"events", len(events),
@@ -295,93 +291,26 @@ func (s *Server) commitAuditEvent(
 		if err == nil {
 			return
 		}
-		if stopped || !auditWriteUnanswered(err) {
+		if stopped || !store.AuditWriteUnanswered(err) {
 			s.loseAuditEvent(ev, cause, err)
 			return
 		}
 		// When parent ends here, the next round is the last.
-		_ = waitAuditRetry(parent, round)
-	}
-}
-
-// errAuditDrainStopped reports that a shutdown ended the retries of a write.
-var errAuditDrainStopped = errors.New("audit drain stopped")
-
-// auditDatabaseAway reports whether err says that the database takes no write
-// from anyone: no connection to it, or a server that is starting, stopping,
-// read-only or out of disk. A statement that ran out of time is not one, because
-// a chain another writer holds looks the same.
-func auditDatabaseAway(err error) bool {
-	if err == nil {
-		return false
-	}
-	if _, ok := errors.AsType[*pgconn.ConnectError](err); ok {
-		return true
-	}
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		switch pgErr.Code {
-		case "25006", // read_only_sql_transaction: a standby, or a demoted primary
-			"53100": // disk_full
-			return true
-		}
-	}
-	err = store.ClassifyDBError(err)
-	return errors.Is(err, store.ErrDBUnavailable) || errors.Is(err, store.ErrPoolTimeout)
-}
-
-// auditWriteUnanswered reports whether a write failed without the database
-// refusing it: the database is away, or the write ran out of time or was canceled.
-func auditWriteUnanswered(err error) bool {
-	return auditDatabaseAway(err) || pgconn.Timeout(err) ||
-		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
-}
-
-// waitAuditRetry waits before the next try after the given number of earlier
-// waits, and reports false when ctx ended first.
-func waitAuditRetry(ctx context.Context, waits int) bool {
-	timer := time.NewTimer(auditRetryDelays[min(waits, len(auditRetryDelays)-1)])
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
-}
-
-// holdForAuditDatabase runs write, and runs it again for as long as the database
-// is away. It returns the first answer that is not an outage, or the last failure
-// marked with errAuditDrainStopped once ctx ended.
-func holdForAuditDatabase(ctx context.Context, events int, write func() error) error {
-	start := time.Now()
-	for waits := 0; ; waits++ {
-		err := write()
-		if !auditDatabaseAway(err) {
-			if waits > 0 && ctx.Err() == nil {
-				slog.Info("the database answers audit writes again", "events", events, "waited", time.Since(start))
-			}
-			return err
-		}
-		if waits == 0 {
-			slog.Warn("the database is away, audit events wait in memory", "events", events, fieldError, err)
-		}
-		if !waitAuditRetry(ctx, waits) {
-			return fmt.Errorf("%w: %w", errAuditDrainStopped, err)
-		}
+		_ = store.WaitAuditRetry(parent, auditRetryDelays, round)
 	}
 }
 
 // appendAuditWithRetry writes the event to the Record: one try and one more
 // after each of auditRetryDelays. Tries that find the database away do not count.
-// It returns the last failure, marked with errAuditDrainStopped when parent ended
+// It returns the last failure, marked with store.ErrAuditDrainStopped when parent ended
 // while it waited.
 func (s *Server) appendAuditWithRetry(parent context.Context, ev *domain.AuditEvent, mode string) error {
 	var lastErr error
 	for attempt := range len(auditRetryDelays) + 1 {
-		if attempt > 0 && !waitAuditRetry(parent, attempt-1) {
-			return fmt.Errorf("%w: %w", errAuditDrainStopped, lastErr)
+		if attempt > 0 && !store.WaitAuditRetry(parent, auditRetryDelays, attempt-1) {
+			return fmt.Errorf("%w: %w", store.ErrAuditDrainStopped, lastErr)
 		}
-		err := holdForAuditDatabase(parent, 1, func() error { return s.tryAuditAppend(parent, ev) })
+		err := store.HoldForAuditDatabase(parent, auditRetryDelays, 1, func() error { return s.tryAuditAppend(parent, ev) })
 		// The id was given at enqueue, so finding it in the Record means an
 		// earlier try committed although it reported an error.
 		if err == nil || errors.Is(err, record.ErrEntryExists) {
@@ -389,7 +318,7 @@ func (s *Server) appendAuditWithRetry(parent context.Context, ev *domain.AuditEv
 			s.countAuditEmitted(1, mode)
 			return nil
 		}
-		if errors.Is(err, errAuditDrainStopped) {
+		if errors.Is(err, store.ErrAuditDrainStopped) {
 			return err
 		}
 		lastErr = err
@@ -488,17 +417,14 @@ func (s *Server) spillAuditEvent(
 }
 
 // loseAuditEvent logs the whole of an event that neither table took, and counts it.
+//
+//nolint:contextcheck,nolintlint // the counter is recorded after the write's context has ended.
 func (s *Server) loseAuditEvent(ev *domain.AuditEvent, cause, deadletterErr error) {
-	slog.Error("audit event deadletter write ALSO failed, event lost",
-		"action", ev.Action,
-		fieldResourceType, ev.ResourceType,
-		"resource_id", ev.ResourceID,
-		fieldProjectID, ev.ProjectID,
-		"actor_id", ev.ActorID,
-		"details", string(ev.Details),
-		"primary_error", cause.Error(),
-		"deadletter_error", deadletterErr)
-	s.countAuditDropped("deadletter_failed")
+	var lost metric.Int64Counter
+	if s.metrics != nil {
+		lost = s.metrics.AuditEventsDropped
+	}
+	store.LoseAuditEvent(context.Background(), lost, "deadletter_failed", ev, cause, deadletterErr)
 }
 
 // committerSpillContext bounds the last deadletter write of an event of the
