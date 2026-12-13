@@ -162,7 +162,7 @@ func (s *Sender) Send(ctx context.Context, selector Selector, call Call) (*worke
 			refused[choice.WorkerID] = true
 		case sendSameWorker:
 		}
-		selector.Forget(route)
+		selector.Forget()
 	}
 }
 

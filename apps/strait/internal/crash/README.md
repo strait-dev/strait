@@ -275,8 +275,8 @@ database.
 - The stream of a killed gateway keeps its place in the worker limits for up to 20 s, and
   one API key may have 100. A test that kills gateways many times takes `roomyGateways`, or its
   workers are refused after enough kills and reconnect in a loop.
-- An engine picks workers from a view up to 200 ms old. A test that has to know which gateway gets a
-  run waits `routeView` after a worker connected or left.
+- An engine picks workers from a view up to 200 ms old, with the few workers a test has. A test that has to
+  know which gateway gets a run waits `routeView` after a worker connected or left.
 - `DeliverySinks` is one receiver for webhook, notification, and log drain requests, keyed by the
   delivery id (or the drain's `Idempotency-Key`), so `TestDeliveryKills` can compare what reached
   the customer with the delivery rows after kills at the six delivery kill points, and

@@ -483,7 +483,7 @@ func TestSenderRoutesAcrossGateways(t *testing.T) {
 		_, err := engine.WorkerDispatch(within(t), r.run(), r.job)
 		require.ErrorIs(t, err, ErrNoWorkerForJob)
 		r.worker("mine", "g1", 1, r.job.Slug)
-		engine.selector.Forget(Route{ProjectID: r.projectID, EnvironmentID: r.job.EnvironmentID, Queue: r.job.Queue})
+		engine.selector.Forget()
 		result, err := engine.WorkerDispatch(within(t), r.run(), r.job)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"by":"mine"}`, string(result.Output))
@@ -538,10 +538,10 @@ type heldStore struct {
 	sender        *Sender
 }
 
-func (h *heldStore) ListRoutableWorkers(ctx context.Context, system store.SystemScope, engineID string, routes []store.WorkerRoute) ([][]store.RoutableWorker, error) {
+func (h *heldStore) ListRoutableWorkers(ctx context.Context, system store.SystemScope, engineID string) ([]store.RoutableWorker, error) {
 	live, _ := h.sender.selector.(*LiveWorkers)
-	h.reads.Do(func() { h.hold(func() int { return waitingIn(&live.load) }) })
-	return h.Queries.ListRoutableWorkers(ctx, system, engineID, routes)
+	h.reads.Do(func() { h.hold(func() int { return waitingIn(&live.reads) }) })
+	return h.Queries.ListRoutableWorkers(ctx, system, engineID)
 }
 
 func (h *heldStore) CreateWorkerTasks(ctx context.Context, system store.SystemScope, tasks []*domain.WorkerTask) ([]bool, error) {
@@ -594,7 +594,7 @@ func TestSenderCostOfABatch(t *testing.T) {
 			wg.Wait()
 		}
 		assert.Equal(t, trips[2], trips[60])
-		assert.Equal(t, int64(4), trips[60], "two reads of the live workers and two writes of the task rows")
+		assert.Equal(t, int64(3), trips[60], "one read of the live workers and two writes of the task rows")
 	})
 }
 
@@ -672,12 +672,10 @@ func TestGatewaySweepsLeaveRoutedTasks(t *testing.T) {
 		_, err = r.env.DB.Pool.Exec(ctx, `UPDATE runs SET attempt = attempt + 1 WHERE id = ANY ($1::uuid[])`, []string{sent.ID, waiting.ID})
 		require.NoError(t, err)
 		open := func() int {
-			found, err := r.q.ListRoutableWorkers(ctx, taskRoutingScope, "alive", []store.WorkerRoute{
-				{ProjectID: r.projectID, EnvironmentID: r.job.EnvironmentID, Queue: r.job.Queue},
-			})
+			found, err := r.q.ListRoutableWorkers(ctx, taskRoutingScope, "alive")
 			require.NoError(t, err)
-			require.Len(t, found[0], 1)
-			return found[0][0].OpenTasks
+			require.Len(t, found, 1)
+			return found[0].OpenTasks
 		}
 		require.Equal(t, 2, open())
 

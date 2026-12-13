@@ -144,7 +144,7 @@ func readTopStatements(t *testing.T) []statementCost {
 	t.Helper()
 	rows, err := testEnv.DB.Pool.Query(t.Context(), gatewayMarker+`
 		SELECT left(regexp_replace(query, '\s+', ' ', 'g'), 140), calls, total_exec_time, mean_exec_time, max_exec_time
-		FROM pg_stat_statements WHERE query NOT LIKE '%gateway-load%' ORDER BY total_exec_time DESC LIMIT 10`)
+		FROM pg_stat_statements WHERE query NOT LIKE '%gateway-load%' ORDER BY total_exec_time DESC LIMIT 25`)
 	require.NoError(t, err)
 	top, err := pgx.CollectRows(rows, pgx.RowToStructByPos[statementCost])
 	require.NoError(t, err)

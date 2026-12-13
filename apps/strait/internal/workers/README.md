@@ -25,7 +25,8 @@ A `gateway` has no executor: engines own the runs and send through it.
 - `LocalFirst`: the dispatcher of an `all` process. It sends to its own streams, and through a `Sender`
   when none of them takes the run.
 - `LiveWorkers`: the workers of every gateway, read from the database. It is the `Selector` of a
-  `Sender` and tells the executor which queues to claim from.
+  `Sender` and tells the executor which queues to claim from. See
+  [the choice of a worker](#the-choice-of-a-worker).
 - `WorkerRunResultFinalizer`: owns the run's move for a result that arrives with no dispatcher
   waiting for it. It gets the task, whose claim and attempt say which claim of the run the worker answered. Wire it with `SetRunResultFinalizer`: the worker plane has no run state
   machine of its own, so until then `RecoverLateResults` finalizes the stored result.
@@ -114,9 +115,8 @@ a gateway every 500 ms (`deliveryPollInterval`).
 **Steps.**
 
 1. **Claim.** The engine claims runs of the queues with a free slot on a worker that a gateway delivers to.
-2. **Route.** It picks the worker with the most free slots that runs the job, counting the open tasks in the
-   database and its own choices since, and writes the row with status `assigned`. Runs claimed together
-   are routed with one read and one write.
+2. **Route.** It [picks a worker](#the-choice-of-a-worker) and writes the row with status `assigned`. Runs
+   claimed together are routed with one read and one write, or with none when the workers were read just now.
 3. **Take.** One loop of the gateway (`delivery`) claims its rows with `ClaimGatewayTasks`, which stamps
    `delivered_at`. It never returns a row of a worker whose `gateway_id` is another one. `assignmentSigner`
    builds and signs the message from the claimed row, and the registry queues it on the stream and takes a
@@ -158,10 +158,34 @@ recovery (the disconnect requeue, the stale sweep) leaves rows with an `engine_i
 attempt of the row has had no heartbeat for a lease and a half: then its engine is dead. The row of an
 attempt that is over is closed too, so that it does not hold a slot of its worker for ever.
 
-**Slots.** The gateway counts them, and an engine's count of open tasks is only its guess. A task takes a
+**Slots.** The gateway counts them, and an engine's count of open tasks is only its guess, so a worker gets no
+more than its slots however many engines choose it. A task takes a
 slot when it is queued on the stream and gives it back when the worker answers it or is told to stop.
 The slots a worker says are taken when it connects, without those of tasks it reports, come back with the
 answers to calls the gateway does not know.
+
+### The choice of a worker
+
+A run goes to the worker of its project, environment, queue and job with the most free slots, at random among
+equals. An engine knows its own open tasks at every moment and those of other engines from the database, where
+they cost a count for each worker. So `LiveWorkers` keeps the fleet in memory and reads two things:
+
+- **The whole fleet**, with the open tasks of other engines (`ListRoutableWorkers`), when an engine polls or
+  routes and the last reading is older than 100 us for each worker in it: at least 200 ms, 1 s for 10,000
+  workers, at most 5 s. The share of the database it takes is small and does not grow with the fleet until the 5 s
+  are reached, at 50,000 workers. This is per engine.
+- **The rows of the chosen workers** (`ConfirmWorkerChoices`), when what is known of them is older than 200 ms.
+  One statement confirms the runs that are routed together, by key, so a batch costs what its runs cost. A
+  choice is dropped when the worker has left, drains, moved out of the route or got more tasks from another engine.
+
+What follows from it:
+
+- "Most free slots" is by a reading as old as the above, with the engine's own tasks as of now. The chosen
+  worker had no less room than that within the last 200 ms. After three wrong choices one free slot is enough.
+- A worker that connects gets its first run after the next reading of the fleet, and so does a slot that another
+  engine's task leaves. A slot that the engine's own task leaves is used at once.
+- An engine never says that no worker is left by a reading older than 200 ms. The run waits for the next one.
+- A decline (`Forget`) makes every choice after it be confirmed.
 
 ## The drain
 

@@ -114,11 +114,14 @@ type WorkerRoute struct {
 	Queue         string
 }
 
-// RoutableWorker is a worker of a route that a gateway delivers to.
+// RoutableWorker is a worker that a gateway delivers to.
 type RoutableWorker struct {
 	WorkerID  string
 	ProjectID string
-	GatewayID string
+	// EnvironmentID is the only environment the worker serves, empty for every one of its project.
+	EnvironmentID string
+	GatewayID     string
+	Queues        []string
 	// JobSlugs are the jobs the worker said it runs, empty for every job.
 	JobSlugs   []string
 	SlotsTotal int
@@ -126,88 +129,118 @@ type RoutableWorker struct {
 	OpenTasks int
 }
 
-// openTasksOf counts the open tasks of worker w, without those of the engine named by the
-// placeholder engine.
-func openTasksOf(engine string) string {
-	return `(SELECT count(*) FROM worker_tasks t
-		WHERE t.worker_id = w.id AND t.project_id = w.project_id AND t.status IN ('assigned', 'accepted')
-		  AND t.engine_id IS DISTINCT FROM ` + engine + `)`
+// WorkerChoice is the worker an engine means to send a task of a route to.
+type WorkerChoice struct {
+	WorkerRoute
+
+	WorkerID string
 }
 
-// routableWorker is true for a worker another process can send a task to: a gateway delivers for
-// it and renews its lease.
-const routableWorker = `w.status = 'active' AND w.gateway_id IS NOT NULL AND w.stream_lease_expires_at > now()`
+const (
+	// routableWorker is true for a worker another process can send a task to: a gateway delivers for
+	// it and renews its lease.
+	routableWorker = `w.status = 'active' AND w.gateway_id IS NOT NULL AND w.stream_lease_expires_at > now()`
+	// othersOpenTask is true for a task that holds a slot of its worker and that the engine called $1
+	// did not send.
+	othersOpenTask = `t.status IN ('assigned', 'accepted') AND t.engine_id IS DISTINCT FROM $1::text`
+	// routableWorkerColumns are the fields of RoutableWorker but the last.
+	routableWorkerColumns = `w.id, w.project_id::text, COALESCE(w.environment_id::text, ''), w.gateway_id, w.queues, w.job_slugs, w.slots_total`
+)
 
-// ListRoutableWorkers returns, for each route in order, the workers an engine in another process
-// can send a task of that route to. It takes a system scope because one claimed batch holds the
-// runs of many projects; each route names its own.
-func (q *Queries) ListRoutableWorkers(ctx context.Context, system SystemScope, engineID string, routes []WorkerRoute) ([][]RoutableWorker, error) {
+func (w *RoutableWorker) scan() []any {
+	return []any{&w.WorkerID, &w.ProjectID, &w.EnvironmentID, &w.GatewayID, &w.Queues, &w.JobSlugs, &w.SlotsTotal, &w.OpenTasks}
+}
+
+// ListRoutableWorkers returns every worker an engine in another process can send a task to, of all
+// projects. It reads the whole fleet and every open task, so an engine calls it at a bounded rate and
+// not for each batch of runs (ConfirmWorkerChoices).
+//
+// The open tasks come as rows of their own and are matched to their workers here. A join would depend
+// on how many of them the planner expects, and a guess of one row makes it compare each worker with
+// each group.
+func (q *Queries) ListRoutableWorkers(ctx context.Context, system SystemScope, engineID string) ([]RoutableWorker, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRoutableWorkers")
 	defer span.End()
 
 	if err := bindSystemScope(system); err != nil {
 		return nil, fmt.Errorf("list routable workers: %w", err)
 	}
-	projects, environments, queues := make([]string, len(routes)), make([]string, len(routes)), make([]string, len(routes))
-	for i, r := range routes {
-		projects[i], environments[i], queues[i] = r.ProjectID, r.EnvironmentID, r.Queue
-	}
 	rows, err := q.db.Query(ctx, `
-		SELECT r.ord, w.id, w.project_id::text, w.gateway_id, w.job_slugs, w.slots_total, `+openTasksOf("$4::text")+`
-		FROM unnest($1::uuid[], $2::text[], $3::text[]) WITH ORDINALITY AS r(project_id, environment_id, queue, ord)
-		JOIN workers w ON w.project_id = r.project_id AND r.queue = ANY (w.queues)
-		 AND (w.environment_id IS NULL OR w.environment_id = NULLIF(r.environment_id, '')::uuid)
-		WHERE `+routableWorker,
-		projects, environments, queues, engineID)
+		SELECT `+routableWorkerColumns+`, 0::bigint FROM workers w WHERE `+routableWorker+`
+		UNION ALL
+		SELECT t.worker_id, t.project_id::text, '', '', NULL, '{}', 0, count(*)
+		FROM worker_tasks t WHERE `+othersOpenTask+` GROUP BY t.worker_id, t.project_id`, engineID)
 	if err != nil {
 		return nil, fmt.Errorf("list routable workers: %w", err)
 	}
-	found := make([][]RoutableWorker, len(routes))
-	var ord int64
+	type key struct{ project, worker string }
+	var found []RoutableWorker
+	open := map[key]int{}
 	var w RoutableWorker
-	if _, err := pgx.ForEachRow(rows, []any{&ord, &w.WorkerID, &w.ProjectID, &w.GatewayID, &w.JobSlugs, &w.SlotsTotal, &w.OpenTasks}, func() error {
-		found[ord-1] = append(found[ord-1], w)
-		w.JobSlugs = nil
+	if _, err := pgx.ForEachRow(rows, w.scan(), func() error {
+		// Only a worker a gateway delivers to is in the first part.
+		if w.GatewayID == "" {
+			open[key{w.ProjectID, w.WorkerID}] = w.OpenTasks
+		} else {
+			found = append(found, w)
+		}
+		w.Queues, w.JobSlugs = nil, nil
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("list routable workers: %w", err)
+	}
+	if len(open) > 0 {
+		for i := range found {
+			found[i].OpenTasks = open[key{found[i].ProjectID, found[i].WorkerID}]
+		}
 	}
 	return found, nil
 }
 
-// ListRoutableQueues returns the queues an engine in another process may claim worker runs from:
-// those with a free slot on a worker a gateway delivers to, and how many slots are free in all.
-func (q *Queries) ListRoutableQueues(ctx context.Context, system SystemScope) (domain.WorkerQueueAvailability, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRoutableQueues")
+// ConfirmWorkerChoices reads the chosen workers again, in order. The answer is nil for one that cannot
+// be sent a task of its route any more. Its cost depends on the choices and not on the workers there
+// are: the subquery is not merged into the join, so each choice is one lookup by key.
+//
+// It takes a system scope because one claimed batch holds the runs of many projects; each choice names
+// its own, and its worker is found in that project, environment and queue only.
+func (q *Queries) ConfirmWorkerChoices(ctx context.Context, system SystemScope, engineID string, choices []WorkerChoice) ([]*RoutableWorker, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ConfirmWorkerChoices")
 	defer span.End()
 
-	var available domain.WorkerQueueAvailability
 	if err := bindSystemScope(system); err != nil {
-		return available, fmt.Errorf("list routable queues: %w", err)
+		return nil, fmt.Errorf("confirm worker choices: %w", err)
+	}
+	projects, environments := make([]string, len(choices)), make([]string, len(choices))
+	queues, workerIDs := make([]string, len(choices)), make([]string, len(choices))
+	for i, c := range choices {
+		projects[i], environments[i], queues[i], workerIDs[i] = c.ProjectID, c.EnvironmentID, c.Queue, c.WorkerID
 	}
 	rows, err := q.db.Query(ctx, `
-		WITH live AS MATERIALIZED (
-			SELECT w.project_id, w.environment_id, w.queues, w.slots_total - `+openTasksOf("''")+` AS free
+		SELECT c.ord, w.*
+		FROM unnest($2::uuid[], $3::text[], $4::text[], $5::text[]) WITH ORDINALITY AS c(project_id, environment_id, queue, worker_id, ord)
+		CROSS JOIN LATERAL (
+			SELECT `+routableWorkerColumns+`,
+			       (SELECT count(*) FROM worker_tasks t WHERE t.worker_id = w.id AND t.project_id = w.project_id AND `+othersOpenTask+`)
 			FROM workers w
-			WHERE `+routableWorker+`
-		)
-		SELECT DISTINCT l.project_id::text, COALESCE(l.environment_id::text, ''), q.name,
-		       (SELECT COALESCE(sum(free), 0) FROM live WHERE free > 0)::bigint
-		FROM live l CROSS JOIN LATERAL unnest(l.queues) AS q(name)
-		WHERE l.free > 0`)
+			WHERE w.project_id = c.project_id AND w.id = c.worker_id AND c.queue = ANY (w.queues)
+			  AND (w.environment_id IS NULL OR w.environment_id = NULLIF(c.environment_id, '')::uuid)
+			  AND `+routableWorker+`
+			OFFSET 0
+		) w`, engineID, projects, environments, queues, workerIDs)
 	if err != nil {
-		return available, fmt.Errorf("list routable queues: %w", err)
+		return nil, fmt.Errorf("confirm worker choices: %w", err)
 	}
-	var ref domain.WorkerQueueRef
-	var free int64
-	if _, err := pgx.ForEachRow(rows, []any{&ref.ProjectID, &ref.EnvironmentID, &ref.QueueName, &free}, func() error {
-		available.Queues = append(available.Queues, ref)
-		available.SlotsAvailable = int(free)
+	confirmed := make([]*RoutableWorker, len(choices))
+	var ord int64
+	var w RoutableWorker
+	if _, err := pgx.ForEachRow(rows, append([]any{&ord}, w.scan()...), func() error {
+		confirmed[ord-1] = new(w)
+		w.Queues, w.JobSlugs = nil, nil
 		return nil
 	}); err != nil {
-		return domain.WorkerQueueAvailability{}, fmt.Errorf("list routable queues: %w", err)
+		return nil, fmt.Errorf("confirm worker choices: %w", err)
 	}
-	return available, nil
+	return confirmed, nil
 }
 
 // AwaitedTask is what an engine reads of a task it waits for.

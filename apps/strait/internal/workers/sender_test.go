@@ -164,7 +164,7 @@ func (f fixedWorkers) Select(_ context.Context, _ Route, refused map[string]bool
 	return Choice{}, ErrNoWorkerForQueue
 }
 
-func (fixedWorkers) Forget(Route) {}
+func (fixedWorkers) Forget() {}
 
 func TestSender(t *testing.T) {
 	t.Parallel()

@@ -216,7 +216,7 @@ func TestGatewayDrain(t *testing.T) {
 		require.ErrorIs(t, <-lost, ErrWorkerLost, "the attempt ends, and the retry policy of the job decides")
 
 		again := g2.connect("w1", workerOptions{slots: 1})
-		engine.selector.Forget(Route{ProjectID: r.projectID, EnvironmentID: r.job.EnvironmentID, Queue: r.job.Queue})
+		engine.selector.Forget()
 		result, err := engine.WorkerDispatch(within(t), r.startedAgain(run), r.job)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"by":"w1"}`, string(result.Output))
@@ -271,7 +271,7 @@ func TestGatewayDrain(t *testing.T) {
 		stopped()
 		assert.Equal(t, workerRowState{GatewayID: "g2", Status: "active", Leased: true, Slots: 1, Jobs: []string{}}, r.workerRow("w1"),
 			"the end of the old stream leaves the new row alone")
-		engine.selector.Forget(Route{ProjectID: r.projectID, EnvironmentID: r.job.EnvironmentID, Queue: r.job.Queue})
+		engine.selector.Forget()
 		_, err := engine.WorkerDispatch(within(t), r.run(), r.job)
 		require.NoError(t, err)
 		assert.Len(t, second.taskIDs(), 1)
@@ -290,7 +290,7 @@ func TestGatewayDrain(t *testing.T) {
 		w.askToDrain()
 		require.Eventually(t, func() bool { return r.workerRow("w1").Status == "draining" }, time.Second, time.Millisecond,
 			"the row does not wait for a liveness flush")
-		engine.selector.Forget(Route{ProjectID: r.projectID, EnvironmentID: r.job.EnvironmentID, Queue: r.job.Queue})
+		engine.selector.Forget()
 		_, err := engine.WorkerDispatch(within(t), r.run(), r.job)
 		require.ErrorIs(t, err, ErrNoWorkerForQueue)
 		late := r.addressed(1, "w1", "g1", "e")[0]

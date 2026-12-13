@@ -5,6 +5,7 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -515,6 +516,43 @@ func TestGatewayDelivery(t *testing.T) {
 		assert.Subset(t, w.taskIDs(), idsOf(again))
 	})
 
+	// Each engine sees only its own choices at once, so the gateway is what holds the line.
+	t.Run("WRK-126 several engines never give a worker more tasks than it has slots", func(t *testing.T) {
+		r := newDeliveryRouting(t)
+		g := r.liveGateway("g1")
+		workers := []*fakeWorker{
+			g.connect("w1", workerOptions{slots: 2, work: 5 * time.Millisecond}),
+			g.connect("w2", workerOptions{slots: 3, work: 5 * time.Millisecond}),
+		}
+		ctx := within(t)
+		var runs conc.WaitGroup
+		const engines, each = 3, 10
+		for range engines {
+			engine := r.engine(r.q, r.q)
+			for range each {
+				run := r.run()
+				runs.Go(func() {
+					// The executor puts a run back in the queue that found no worker.
+					for {
+						_, err := engine.WorkerDispatch(ctx, run, r.job)
+						if err == nil {
+							return
+						}
+						if !errors.Is(err, ErrNoWorkerForQueue) && !errors.Is(err, ErrWorkerGone) {
+							assert.NoError(t, err)
+							return
+						}
+						assert.NotErrorIs(t, err, ErrWorkerLost)
+					}
+				})
+			}
+		}
+		runs.Wait()
+		assert.LessOrEqual(t, workers[0].maxOpen, 2)
+		assert.LessOrEqual(t, workers[1].maxOpen, 3)
+		assert.Len(t, append(workers[0].taskIDs(), workers[1].taskIDs()...), engines*each, "each run reached a worker once")
+	})
+
 	t.Run("WRK-127 a task for a closed stream goes back to its engine at once", func(t *testing.T) {
 		r := newDeliveryRouting(t)
 		g := r.liveGateway("g1")
@@ -571,7 +609,7 @@ func TestGatewayDelivery(t *testing.T) {
 		_, err := engine.WorkerDispatch(within(t), r.run(), r.job)
 		require.ErrorIs(t, err, ErrNoWorkerForJob)
 		mine := g.connect("mine", workerOptions{slots: 1, jobs: []string{r.job.Slug}})
-		engine.selector.Forget(Route{ProjectID: r.projectID, EnvironmentID: r.job.EnvironmentID, Queue: r.job.Queue})
+		engine.selector.Forget()
 		_, err = engine.WorkerDispatch(within(t), r.run(), r.job)
 		require.NoError(t, err)
 		assert.Len(t, mine.taskIDs(), 1)
@@ -779,7 +817,7 @@ func TestLocalFirstSendsToGateways(t *testing.T) {
 		_, err := all.WorkerDispatch(within(t), r.run(), r.job)
 		require.ErrorIs(t, err, ErrNoWorkerForQueue)
 		far := r.liveGateway("g1").connect("far", workerOptions{slots: 1})
-		all.remote.selector.Forget(Route{ProjectID: r.projectID, EnvironmentID: r.job.EnvironmentID, Queue: r.job.Queue})
+		all.remote.selector.Forget()
 		result, err := all.WorkerDispatch(within(t), r.run(), r.job)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"by":"far"}`, string(result.Output))
