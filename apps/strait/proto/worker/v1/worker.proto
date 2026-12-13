@@ -57,6 +57,8 @@ message WorkerRegistration {
   string worker_id = 1;
   string name = 2;
   repeated string queues = 3;
+  // The jobs the worker runs, at most 256. It gets runs of no other job, and a run of a job that no
+  // worker lists stays queued. None means every job of its queues.
   repeated string job_slugs = 4;
   string sdk_version = 5;
   string sdk_language = 6;

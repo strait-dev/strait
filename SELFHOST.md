@@ -6,7 +6,7 @@ Strait runs as a single Go binary alongside PostgreSQL and Redis. The fastest wa
 
 ## Prerequisites
 
-- Docker Engine with Docker Compose v2
+- Docker Engine with Docker Compose 2.20 or later
 - Git
 - A POSIX-compatible shell
 - Free ports `3000` and `8080` on the host, or adjust the Compose files before starting

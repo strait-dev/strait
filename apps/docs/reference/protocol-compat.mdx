@@ -20,6 +20,8 @@ Strait supports two versions: the current one and the release before it.
 
 A worker is refused before it is registered, and the error names the oldest and the newest version the server accepts. A worker of the release before the current one finds its notice in `upgrade_notice` of the `connected` message.
 
+A worker built before version 1.0 sends no `protocol_version`, so a current server refuses it, and retries do not help. Upgrade its SDK [together with the server](/guides/self-host-upgrades#upgrade-the-workers). Stating the version is not enough: the worker must also refresh its [connection token](/reference/worker-protocol#the-connection-token), or it loses its stream after 5 minutes.
+
 A new optional field, a new message or a new enum value does not change the version. Removing or changing one does.
 
 ## Versions

@@ -617,18 +617,20 @@ func (*ServerMessage_Error) isServerMessage_Payload() {}
 func (*ServerMessage_DrainConfirmed) isServerMessage_Payload() {}
 
 type WorkerRegistration struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	WorkerId       string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
-	Name           string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Queues         []string               `protobuf:"bytes,3,rep,name=queues,proto3" json:"queues,omitempty"`
-	JobSlugs       []string               `protobuf:"bytes,4,rep,name=job_slugs,json=jobSlugs,proto3" json:"job_slugs,omitempty"`
-	SdkVersion     string                 `protobuf:"bytes,5,opt,name=sdk_version,json=sdkVersion,proto3" json:"sdk_version,omitempty"`
-	SdkLanguage    string                 `protobuf:"bytes,6,opt,name=sdk_language,json=sdkLanguage,proto3" json:"sdk_language,omitempty"`
-	Hostname       string                 `protobuf:"bytes,7,opt,name=hostname,proto3" json:"hostname,omitempty"`
-	SlotsTotal     int32                  `protobuf:"varint,8,opt,name=slots_total,json=slotsTotal,proto3" json:"slots_total,omitempty"`
-	SlotsAvailable int32                  `protobuf:"varint,9,opt,name=slots_available,json=slotsAvailable,proto3" json:"slots_available,omitempty"`
-	InFlightTasks  []*InFlightTask        `protobuf:"bytes,10,rep,name=in_flight_tasks,json=inFlightTasks,proto3" json:"in_flight_tasks,omitempty"`
-	Metadata       map[string]string      `protobuf:"bytes,11,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	WorkerId string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	Name     string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Queues   []string               `protobuf:"bytes,3,rep,name=queues,proto3" json:"queues,omitempty"`
+	// The jobs the worker runs, at most 256. It gets runs of no other job, and a run of a job that no
+	// worker lists stays queued. None means every job of its queues.
+	JobSlugs       []string          `protobuf:"bytes,4,rep,name=job_slugs,json=jobSlugs,proto3" json:"job_slugs,omitempty"`
+	SdkVersion     string            `protobuf:"bytes,5,opt,name=sdk_version,json=sdkVersion,proto3" json:"sdk_version,omitempty"`
+	SdkLanguage    string            `protobuf:"bytes,6,opt,name=sdk_language,json=sdkLanguage,proto3" json:"sdk_language,omitempty"`
+	Hostname       string            `protobuf:"bytes,7,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	SlotsTotal     int32             `protobuf:"varint,8,opt,name=slots_total,json=slotsTotal,proto3" json:"slots_total,omitempty"`
+	SlotsAvailable int32             `protobuf:"varint,9,opt,name=slots_available,json=slotsAvailable,proto3" json:"slots_available,omitempty"`
+	InFlightTasks  []*InFlightTask   `protobuf:"bytes,10,rep,name=in_flight_tasks,json=inFlightTasks,proto3" json:"in_flight_tasks,omitempty"`
+	Metadata       map[string]string `protobuf:"bytes,11,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// The protocol version the worker speaks, as major.minor, such as "1.0".
 	ProtocolVersion string `protobuf:"bytes,12,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields

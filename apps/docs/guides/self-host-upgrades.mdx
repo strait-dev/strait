@@ -16,6 +16,10 @@ A database created by Strait `0.1.x` cannot be upgraded in place: the server ref
 The stack moved from the Alpine to the Debian image of PostgreSQL 19. The two images sort text differently, so a data folder made by the Alpine image needs a dump and restore. PostgreSQL starts on such a folder without a warning, and its text indexes are then wrong: lookups miss rows and unique values can be stored twice. Follow [Move From the Alpine Image](#move-from-the-alpine-image) instead of steps 3 and 4.
 </Warning>
 
+<Warning>
+If you run [private workers](/guides/private-workers), upgrade them with the server. A worker that states no `protocol_version` is refused, and one that never sends `token_refresh` loses its stream after 5 minutes. Read [Upgrade the Workers](#upgrade-the-workers) before you start.
+</Warning>
+
 ## 1. Check the Current Version
 
 ```bash
@@ -117,6 +121,35 @@ docker compose --env-file .env.selfhost \
   -f docker-compose.selfhost.yml \
   logs --tail=200 strait-api
 ```
+
+## Upgrade the Workers
+
+Skip this section when every job uses HTTP mode, or when the server you upgrade from already accepts the [protocol version](/reference/protocol-compat#versions) of your workers.
+
+A current server asks two things of a worker that older ones did not:
+
+| What the worker must do | What happens without it |
+|---|---|
+| State its `protocol_version` in the registration | The registration is refused with `ERROR_CODE_VERSION_INVALID`. The worker gets no runs. |
+| Send `token_refresh` before its [connection token](/reference/worker-protocol#the-connection-token) ends | The stream closes after 5 minutes with `ERROR_CODE_STREAM_STALLED`. Calls still running are tried again unless the worker reports them when it connects. |
+
+A worker also has to treat `run_id` as text, because it is now a [public run ID](/api-reference/runs#run-ids) and no longer a UUID, and `job_slugs` now [limits the jobs it gets](/reference/worker-protocol#queues-and-jobs).
+
+1. Before you touch the server, find a worker version that speaks the new protocol. [SDK Releases](/reference/protocol-compat#sdk-releases) lists the SDK releases that do. If yours is not listed, or you wrote your own worker and it does not do both, do not upgrade the server yet.
+2. Build the new workers and test them against a second stack of the new version. Do not roll them out yet.
+3. Stop the old workers and let them [finish their calls](/guides/private-workers#stop-and-restart-workers). New runs of worker jobs stay `queued` from here on.
+4. Upgrade the server with steps 1 to 5 above.
+5. Start the new workers.
+6. List the workers now, and again after 6 minutes. One that disconnected in between does not refresh its token:
+
+```bash
+curl -sS "http://localhost:8080/v1/workers" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+7. Check that the runs that waited now start. One that stays `queued` can belong to a job that no worker lists: see [Run Stuck Queued](/guides/troubleshooting-runs-queued#4-worker-mode-checks).
+
+To go back to the old server, go back to the old workers too.
 
 ## Move From the Alpine Image
 

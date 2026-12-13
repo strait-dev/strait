@@ -16,7 +16,7 @@ This is the fastest way to get everything running on one host.
 
 ### Prerequisites
 
-- [Docker](https://docs.docker.com/get-docker/) and Docker Compose v2 or newer
+- [Docker](https://docs.docker.com/get-docker/) and Docker Compose 2.20 or later. The Compose files use `depends_on.required`, which an older one refuses. Check yours with `docker compose version`
 - 2 GB RAM minimum, 4 GB recommended
 - Ports 3000 and 8080 free
 
