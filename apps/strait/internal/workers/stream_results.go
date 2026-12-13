@@ -110,7 +110,7 @@ func (s *workerService) resultRetryUntil() time.Time {
 func retryResultWrite(ctx context.Context, until time.Time, write func(context.Context) error) error {
 	for wait := firstResultRetryWait; ; wait = min(wait*2, maxResultRetryWait) {
 		err := tryResultWrite(ctx, write)
-		if err == nil || resultRefused(err) || time.Now().Add(wait).After(until) {
+		if err == nil || valueRefused(err) || time.Now().Add(wait).After(until) {
 			return err
 		}
 		timer := time.NewTimer(wait)
@@ -131,7 +131,7 @@ func storeResultOrFail(
 	ctx context.Context, until time.Time, workerID, runID string, write func(context.Context) error, fail func(),
 ) error {
 	err := retryResultWrite(ctx, until, write)
-	if !resultRefused(err) {
+	if !valueRefused(err) {
 		return err
 	}
 	slog.Warn("grpc worker result: the database refuses its value - treating as failure",
@@ -146,8 +146,8 @@ func tryResultWrite(ctx context.Context, write func(context.Context) error) erro
 	return write(ctx)
 }
 
-// resultRefused reports whether the database refused a value of the result.
-func resultRefused(err error) bool {
+// valueRefused reports whether the database refused a value it was given, which no repeat changes.
+func valueRefused(err error) bool {
 	_, _, refused := store.RefusalOf(err)
 	return refused
 }
@@ -232,10 +232,10 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	slog.Warn("grpc task result: not stored",
 		fieldWorkerID, workerID,
 		"run_id", tr.GetRunId(),
-		"refused", resultRefused(err),
+		"refused", valueRefused(err),
 		fieldError, err,
 	)
-	if resultRefused(err) {
+	if valueRefused(err) {
 		return nil
 	}
 	return errTaskResultNotStored
@@ -426,10 +426,10 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 		slog.Warn("grpc reconcile: result not stored",
 			fieldWorkerID, workerID,
 			"run_id", t.GetRunId(),
-			"refused", resultRefused(err),
+			"refused", valueRefused(err),
 			fieldError, err,
 		)
-		if !resultRefused(err) {
+		if !valueRefused(err) {
 			return errTaskResultNotStored
 		}
 	}

@@ -12,7 +12,7 @@ The protocol is defined in [`worker.proto`](https://github.com/strait-dev/strait
 
 A worker opens `WorkerService.StreamTasks`, one bidirectional gRPC stream, and sends its API key in the `authorization` metadata as `Bearer <key>`. The key needs the `workers:connect` scope. No message body carries the key.
 
-1. The worker sends `registration` first, with the `protocol_version` it speaks. Any other first message is refused, and a stream that sends nothing for 10 seconds is closed. A version outside [the support rule](/reference/protocol-compat#the-support-rule) is refused before the worker is registered.
+1. The worker sends `registration` first, with the `protocol_version` it speaks. Any other first message is refused, and a stream that sends nothing for 10 seconds is closed. A version outside [the support rule](/reference/protocol-compat#the-support-rule) is refused before the worker is registered. So is a `worker_id`, `hostname`, `sdk_version`, queue or job slug that holds a control character, with `ERROR_CODE_INVALID_MESSAGE` and the name of the field.
 2. Strait answers with `ack`, whose `id` is the worker ID, then with `connected`, and then starts to send `task_assignment`.
 3. The worker sends `ack` with the run ID, runs the call, and sends `heartbeat` while the stream is open.
 4. The worker sends `task_result` with the `run_id`, `assignment_id`, `attempt` and `claim_generation` of the assignment.

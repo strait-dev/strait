@@ -3,10 +3,13 @@ package workers
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -25,6 +28,8 @@ type recordingLivenessStore struct {
 	// moved are the workers whose row names another gateway.
 	moved map[string]bool
 	err   error
+	// refused are the workers whose row the database does not store, and so no statement with it.
+	refused map[string]bool
 	// flushing and release make a flush wait inside the store.
 	flushing chan struct{}
 	release  chan struct{}
@@ -39,6 +44,9 @@ func (r *recordingLivenessStore) FlushWorkerLiveness(_ context.Context, _ string
 	defer r.mu.Unlock()
 	if r.err != nil {
 		return nil, nil, r.err
+	}
+	if slices.ContainsFunc(workers, func(w store.WorkerLiveness) bool { return r.refused[w.WorkerID] }) {
+		return nil, nil, fmt.Errorf("flush worker liveness: %w", &pgconn.PgError{Code: "22021"})
 	}
 	r.flushes = append(r.flushes, append([]store.WorkerLiveness(nil), workers...))
 	for _, w := range workers {
@@ -298,4 +306,58 @@ func TestHandleHeartbeat(t *testing.T) {
 
 		assert.Equal(t, time.Unix(0, 0).UnixNano(), w.live.heartbeatAt.Load())
 	})
+}
+
+func TestLivenessFlushWithARowTheDatabaseRefuses(t *testing.T) {
+	t.Parallel()
+	connect := func(t *testing.T, workers int) *ConnectionRegistry {
+		t.Helper()
+		registry := NewConnectionRegistry()
+		for i := range workers {
+			require.NoError(t, registry.Register(&ConnectedWorker{
+				WorkerID: fmt.Sprintf("w%03d", i), ProjectID: "project", Queues: []string{"default"},
+				SlotsTotal: 1, SlotsAvailable: 1, Status: "active", abortCh: make(chan struct{}),
+			}))
+		}
+		return registry
+	}
+	later := func() time.Time { return time.Now().Add(time.Hour) }
+
+	t.Run("WRK-253 the rows of all other workers are written", func(t *testing.T) {
+		t.Parallel()
+		registry := connect(t, 200)
+		st := &recordingLivenessStore{refused: map[string]bool{"w007": true, "w150": true}}
+		newWorkerLiveness(registry, st, nil, time.Minute, time.Second).flushRows(t.Context(), registry.Snapshot(), later())
+		written := map[string]int{}
+		for _, flush := range st.calls() {
+			for _, w := range flush {
+				written[w.WorkerID]++
+			}
+		}
+		assert.Len(t, written, 198)
+		for id, times := range written {
+			assert.Equal(t, 1, times, id)
+		}
+		assert.Empty(t, st.registered, "a refused row is not one that is missing")
+	})
+	t.Run("WRK-253 a database that is away is asked once", func(t *testing.T) {
+		t.Parallel()
+		registry := connect(t, 4)
+		st := &failingLivenessStore{err: errors.New("connection refused")}
+		newWorkerLiveness(registry, st, nil, time.Minute, time.Second).flushRows(t.Context(), registry.Snapshot(), later())
+		assert.Equal(t, 1, st.flushes)
+	})
+}
+
+// failingLivenessStore counts the flushes it fails.
+type failingLivenessStore struct {
+	recordingLivenessStore
+
+	err     error
+	flushes int
+}
+
+func (f *failingLivenessStore) FlushWorkerLiveness(context.Context, string, []store.WorkerLiveness) (written, moved []store.ActiveWorkerRef, err error) {
+	f.flushes++
+	return nil, nil, f.err
 }

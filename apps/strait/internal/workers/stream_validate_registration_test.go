@@ -353,3 +353,45 @@ func TestValidateRegistration_WRK024_WRK028_WRK029_WRK030(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRegistration_WRK252_TextTheDatabaseRefuses(t *testing.T) {
+	t.Parallel()
+	fields := map[string]func(r *workerv1.WorkerRegistration, text string){
+		"worker_id":   func(r *workerv1.WorkerRegistration, text string) { r.WorkerId = text },
+		"hostname":    func(r *workerv1.WorkerRegistration, text string) { r.Hostname = text },
+		"sdk_version": func(r *workerv1.WorkerRegistration, text string) { r.SdkVersion = text },
+		"queues":      func(r *workerv1.WorkerRegistration, text string) { r.Queues = []string{"default", text} },
+		"job_slugs":   func(r *workerv1.WorkerRegistration, text string) { r.JobSlugs = []string{"job", text} },
+	}
+	for field, set := range fields {
+		for name, c := range map[string]struct {
+			text    string
+			refused bool
+		}{
+			"a NUL":               {text: "a\x00b", refused: true},
+			"a line feed":         {text: "a\nb", refused: true},
+			"a delete":            {text: "a\x7f", refused: true},
+			"a C1 control":        {text: "a\u0085b", refused: true},
+			"invalid UTF-8":       {text: "a\xffb", refused: true},
+			"letters of any kind": {text: "Zürich 東京-1"},
+		} {
+			t.Run(field+" with "+name, func(t *testing.T) {
+				t.Parallel()
+				reg := &workerv1.WorkerRegistration{WorkerId: "w1", Queues: []string{"default"}, SlotsTotal: 1, SlotsAvailable: 1}
+				set(reg, c.text)
+				err := validateRegistration(reg)
+				if !c.refused {
+					require.NoError(t, err)
+					return
+				}
+				require.Equal(t, codes.InvalidArgument, status.Code(err))
+				details := status.Convert(err).Details()
+				require.Len(t, details, 1)
+				detail, ok := details[0].(*workerv1.ErrorDetail)
+				require.True(t, ok)
+				require.Equal(t, "registration."+field, detail.GetField())
+				require.NotContains(t, detail.GetMessage(), c.text)
+			})
+		}
+	}
+}

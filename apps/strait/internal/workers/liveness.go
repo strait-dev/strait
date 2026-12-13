@@ -190,6 +190,13 @@ func (l *workerLiveness) flushRows(ctx context.Context, workers []ConnectedWorke
 	slices.SortFunc(due, func(a, b livenessWrite) int {
 		return cmp.Or(cmp.Compare(a.worker.ProjectID, b.worker.ProjectID), cmp.Compare(a.worker.WorkerID, b.worker.WorkerID))
 	})
+	l.writeRows(ctx, due, now)
+}
+
+// writeRows writes the rows in one statement. When the database refuses a value of one of them it
+// writes each half on its own, down to the row that holds the value, so that no worker, and no other
+// project, loses its lease to the row of another one.
+func (l *workerLiveness) writeRows(ctx context.Context, due []livenessWrite, now time.Time) {
 	rows := make([]store.WorkerLiveness, len(due))
 	for i := range due {
 		d := &due[i]
@@ -207,7 +214,13 @@ func (l *workerLiveness) flushRows(ctx context.Context, workers []ConnectedWorke
 	if err != nil {
 		// Nothing is marked as stored, so the next flush writes it again.
 		recordWorkerLivenessFlush(ctx, len(rows), err)
-		slog.WarnContext(ctx, "grpc liveness: flush failed", "workers", len(rows), fieldError, err)
+		if half := len(due) / 2; half > 0 && valueRefused(err) {
+			l.writeRows(ctx, due[:half], now)
+			l.writeRows(ctx, due[half:], now)
+			return
+		}
+		slog.WarnContext(ctx, "grpc liveness: flush failed", "workers", len(rows),
+			fieldWorkerID, due[0].worker.WorkerID, fieldProjectID, due[0].worker.ProjectID, fieldError, err)
 		return
 	}
 	recordWorkerLivenessFlush(ctx, len(rows), nil)

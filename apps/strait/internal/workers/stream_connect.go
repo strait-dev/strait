@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sourcegraph/conc"
 	"google.golang.org/grpc/codes"
@@ -497,6 +499,7 @@ func validateRegistration(reg *workerv1.WorkerRegistration) error {
 		validateRegisteredMetadata,
 		validateRegisteredLoad,
 		validateRegisteredDescription,
+		validateRegisteredText,
 	} {
 		if err := check(reg); err != nil {
 			return err
@@ -584,6 +587,29 @@ func validateRegisteredDescription(reg *workerv1.WorkerRegistration) error {
 	}
 	if len(reg.GetName()) > maxNameBytes {
 		return refuseRegistration("name", "name exceeds %d bytes", maxNameBytes)
+	}
+	return nil
+}
+
+// validateRegisteredText refuses text the database does not store, or that breaks the lines it is
+// shown in. The rows of many workers are written in one statement, so a value that fails its statement
+// would fail it for all of them.
+func validateRegisteredText(reg *workerv1.WorkerRegistration) error {
+	for _, field := range []struct {
+		name   string
+		values []string
+	}{
+		{name: "worker_id", values: []string{reg.GetWorkerId()}},
+		{name: "queues", values: reg.GetQueues()},
+		{name: "job_slugs", values: reg.GetJobSlugs()},
+		{name: "hostname", values: []string{reg.GetHostname()}},
+		{name: "sdk_version", values: []string{reg.GetSdkVersion()}},
+	} {
+		for _, value := range field.values {
+			if !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) {
+				return refuseRegistration(field.name, "%s must be valid UTF-8 without control characters", field.name)
+			}
+		}
 	}
 	return nil
 }

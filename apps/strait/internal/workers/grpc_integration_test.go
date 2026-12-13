@@ -47,6 +47,23 @@ func TestIntegration_DBSync_WorkerVisible(t *testing.T) {
 	assert.Equal(t, "sync-worker", id)
 }
 
+func TestLivenessFlushWithANULInAWorkerID(t *testing.T) {
+	ctx := t.Context()
+	env := cleanIntegrationEnv(t, ctx)
+	q, registry := store.New(env.DB.Pool), NewConnectionRegistry()
+	for id, project := range map[string]string{"before": "proj-1", "b\x00d": "proj-2", "later": "proj-3", "last": "proj-4"} {
+		w := makeWorker(id, testutil.ID(project), testutil.ID("key-"+project), []string{"q1"}, 4)
+		require.NoError(t, registry.Register(w))
+		if id != "b\x00d" {
+			require.NoError(t, q.RegisterWorker(ctx, workerRow(registry.snapshotOf(w), "")))
+		}
+	}
+	newWorkerLiveness(registry, q, nil, time.Minute, time.Second).flush(ctx, time.Now().Add(time.Minute))
+	var renewed int
+	require.NoError(t, env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM workers WHERE stream_lease_expires_at > now()`).Scan(&renewed))
+	assert.Equal(t, 3, renewed, "WRK-253: the leases of the workers of other projects are renewed")
+}
+
 // TestIntegration_Sweep_EvictsStaleWorkers verifies that EvictStaleWorkers marks stale workers offline.
 func TestIntegration_Sweep_EvictsStaleWorkers(t *testing.T) {
 	ctx := context.Background()

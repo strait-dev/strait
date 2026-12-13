@@ -94,8 +94,13 @@ load balancer each run the jobs of the workers connected to them.
 
 **Columns of `workers`.** The registration writes `queues`, `job_slugs` (empty: every job) and
 `slots_total`. `slots_carried` is how many slots calls of earlier streams hold; the registration and the
-liveness flush write it, and engines offer no call for these slots. `gateway_id` is the gateway that delivers for the worker, null when none does. A gateway
-writes it when it registers a worker, and clears it on a disconnect only while it still holds its own name.
+liveness flush write it, and engines offer no call for these slots. `gateway_id` is the gateway that
+delivers for the worker, null when none does. A gateway writes it when it registers a worker, and clears it
+on a disconnect only while it still holds its own name.
+
+The liveness flush writes the rows of all workers of the process, of every project, in one statement. Text a
+worker registers with is checked for control characters first (`validateRegisteredText`), and a statement the
+database refuses for a value is written again in halves, so that one row never stops the leases of the others.
 
 **Columns of `worker_tasks`.**
 
