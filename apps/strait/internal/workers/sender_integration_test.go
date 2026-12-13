@@ -463,6 +463,28 @@ func TestSenderRoutesAcrossGateways(t *testing.T) {
 		assert.Len(t, g2.told(), 1, "a cancel is passed on once")
 	})
 
+	t.Run("WRK-254 an answer that is stored when the engine stops waiting is its result", func(t *testing.T) {
+		r := newRouting(t)
+		r.worker("w1", "g1", 1)
+		g1 := r.gateway("g1", &gateway{})
+		run := r.run()
+		ctx, cancel := context.WithCancel(within(t))
+		r.background(func(context.Context) {
+			assert.Eventually(t, func() bool {
+				tasks := r.tasks(run.ID)
+				return len(tasks) == 1 && tasks[0].Status == "result_received"
+			}, 10*time.Second, 5*time.Millisecond)
+			cancel()
+		})
+		id := uuid.NewString()
+		// Nothing runs the waiter, as when the wake and the end of the call come together.
+		result, err := NewSender(r.q, NewLiveWorkers(r.q, id), id, nil, r.notify).WorkerDispatch(ctx, run, r.job)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"by":"w1"}`, string(result.Output))
+		assert.Equal(t, "result_received", r.tasks(run.ID)[0].Status)
+		assert.Empty(t, g1.told(), "a worker that answered is not told to stop")
+	})
+
 	t.Run("WRK-124 a cancel before the claim is never sent and costs nothing", func(t *testing.T) {
 		r := newRouting(t)
 		r.worker("w1", "asleep", 1)

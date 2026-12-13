@@ -136,10 +136,10 @@ a gateway every 500 ms (`deliveryPollInterval`).
    dropped. So is one for a closed row, except the first answer to a call that was ended when its run was
    canceled or ended otherwise: `RecordLateWorkerAnswer` stores it, and `RecoverLateResults` of an engine
    settles it within `WORKER_HEARTBEAT_TIMEOUT` and one interval of the sweep.
-6. **Cancel.** An engine that stops waiting closes the row. If the row was claimed it sets
-   `cancel_requested_at`, addresses the row to the gateway the worker is at now and notifies it. The
-   gateway reads `ListGatewayCancels`, tells the worker and calls `FinishGatewayCancels`. The worker gets
-   a fixed reason, because the engine's is not in the row.
+6. **Cancel.** An engine that stops waiting closes the row, unless it holds an answer: then it takes that as
+   the result of the call. If the row was claimed it sets `cancel_requested_at`, addresses the row to the
+   gateway the worker is at now and notifies it. The gateway reads `ListGatewayCancels`, tells the worker and
+   calls `FinishGatewayCancels`. The worker gets a fixed reason, because the engine's is not in the row.
 7. **Reconnect.** When a worker registers, the gateway declines the tasks still queued on the stream it
    replaces. `TakeOverWorkerTasks` then closes each claimed task of the worker that is not in its
    `in_flight_tasks`, and declines the unclaimed ones addressed to the gateway it left. Without that the

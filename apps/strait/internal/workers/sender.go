@@ -121,7 +121,7 @@ func (s *Sender) CompleteWorkerTask(ctx context.Context, result *workertask.Resu
 // It returns ErrNoWorkerForQueue when there is no worker to offer the call to, and ErrCallNotSent when
 // the call was refused by those it was offered to or the database failed before it was sent. Neither
 // costs an attempt. It returns ErrWorkerLost when the attempt is over, because a worker was sent the
-// task, and the error of ctx when the caller stopped waiting.
+// task, and the error of ctx when the caller stopped waiting and the worker had not answered by then.
 func (s *Sender) Send(ctx context.Context, selector Selector, call Call) (*workertask.Result, error) {
 	run, job := call.Run, call.Job
 	scope, err := store.NewProjectScope(run.ProjectID)
@@ -198,8 +198,15 @@ func (s *Sender) sendTask(ctx context.Context, scope store.ProjectScope, run *do
 	defer stop()
 	if err := s.recorder.record(ctx, task); err != nil {
 		err = fmt.Errorf("worker dispatch: record task: %w", err)
+		if errors.Is(err, domain.ErrRunCanceled) {
+			return nil, sendEnded, err
+		}
 		// The row may have been written before the statement failed, and claimed since.
-		if !errors.Is(err, domain.ErrRunCanceled) && !s.stopTask(ctx, scope, run, task.ID) && ctx.Err() == nil {
+		stopped := s.stopTask(ctx, scope, run, task.ID)
+		switch {
+		case stopped.answer != nil:
+			return stopped.answer, sendEnded, nil
+		case !stopped.maybeSent && ctx.Err() == nil:
 			err = fmt.Errorf("%w: %w", ErrCallNotSent, err)
 		}
 		return nil, sendEnded, err
@@ -209,7 +216,9 @@ func (s *Sender) sendTask(ctx context.Context, scope store.ProjectScope, run *do
 	for {
 		select {
 		case <-ctx.Done():
-			s.stopTask(ctx, scope, run, task.ID)
+			if answer := s.stopTask(ctx, scope, run, task.ID).answer; answer != nil {
+				return answer, sendEnded, nil
+			}
 			return nil, sendEnded, ctx.Err()
 		case awaited := <-seen:
 			result, next, over, err := s.settle(ctx, scope, task.ID, awaited)
@@ -260,19 +269,32 @@ func (s *Sender) closed(ctx context.Context, scope store.ProjectScope, taskID st
 	return err == nil && done
 }
 
+// stoppedTask is what stopTask found.
+type stoppedTask struct {
+	// answer is not nil when the worker answered before the task could be closed.
+	answer *workertask.Result
+	// maybeSent is true when a worker may have got the call, which it may have while the database
+	// cannot say.
+	maybeSent bool
+}
+
 // stopTask closes a task nobody waits for any more and has the worker told, if it got the task. An
-// answer that comes later is refused. It reports whether a worker may have got the call, which it may
-// have while the database cannot say.
-func (s *Sender) stopTask(ctx context.Context, scope store.ProjectScope, run *domain.JobRun, taskID string) (maybeSent bool) {
+// answer that comes later is refused. One that came first is returned: the work is done, and dropping
+// its answer would have it done again.
+func (s *Sender) stopTask(ctx context.Context, scope store.ProjectScope, run *domain.JobRun, taskID string) stoppedTask {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTaskTimeout)
 	defer cancel()
 	var canceled store.CanceledTask
+	var answer *workertask.Result
 	if err := retryResultWrite(ctx, time.Now().Add(closeTaskTimeout), func(ctx context.Context) (err error) {
 		canceled, err = s.store.CancelWorkerTask(ctx, scope, taskID)
+		if err == nil && !canceled.Closed && canceled.Delivered {
+			answer, err = s.storedAnswer(ctx, taskID)
+		}
 		return err
 	}); err != nil {
 		slog.WarnContext(ctx, "worker dispatch: canceled task could not be closed", "task_id", taskID, "run_id", run.ID, fieldError, err)
-		return true
+		return stoppedTask{maybeSent: true}
 	}
 	if canceled.GatewayID != "" {
 		s.notify(GatewayChannel(canceled.GatewayID))
@@ -280,7 +302,16 @@ func (s *Sender) stopTask(ctx context.Context, scope store.ProjectScope, run *do
 	if !canceled.Delivered {
 		withdrawCall(ctx, s.store, run)
 	}
-	return canceled.Delivered
+	return stoppedTask{answer: answer, maybeSent: canceled.Delivered}
+}
+
+// storedAnswer reads the answer of a closed task, and nil when it was closed without one.
+func (s *Sender) storedAnswer(ctx context.Context, taskID string) (*workertask.Result, error) {
+	tasks, err := s.store.ListAwaitedTasks(ctx, taskRoutingScope, []string{taskID}, true)
+	if err != nil || len(tasks) == 0 || tasks[0].Result == nil {
+		return nil, err
+	}
+	return storedTaskResult(taskID, tasks[0].Result), nil
 }
 
 // storedTaskResult is taskResult for an answer another process stored.

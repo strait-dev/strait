@@ -49,6 +49,8 @@ type taskTable struct {
 	create  error
 	// cancelErrs are the answers to the first tries to close a task.
 	cancelErrs []error
+	// listErrs are the answers to the first looks at the rows.
+	listErrs []error
 	// claimedFirst makes WithdrawWorkerTask find that a gateway claimed the task.
 	claimedFirst bool
 
@@ -88,6 +90,11 @@ func (f *taskTable) CreateWorkerTask(_ context.Context, task *domain.WorkerTask)
 func (f *taskTable) ListAwaitedTasks(_ context.Context, _ store.SystemScope, ids []string, _ bool) ([]store.AwaitedTask, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if len(f.listErrs) > 0 {
+		err := f.listErrs[0]
+		f.listErrs = f.listErrs[1:]
+		return nil, err
+	}
 	var found []store.AwaitedTask
 	for _, id := range ids {
 		if row, ok := f.rows[id]; ok {
@@ -126,8 +133,8 @@ func (f *taskTable) CancelWorkerTask(_ context.Context, _ store.ProjectScope, ta
 	switch {
 	case !written:
 		return store.CanceledTask{}, nil
-	case row.Result != nil:
-		return store.CanceledTask{Delivered: true}, nil
+	case row.Result != nil, row.Status == domain.WorkerTaskStatusFailed:
+		return store.CanceledTask{Delivered: row.Delivered && !row.Declined}, nil
 	case row.Delivered:
 		return store.CanceledTask{Closed: true, Delivered: true, GatewayID: "g-now"}, nil
 	}
@@ -438,4 +445,42 @@ type writtenAnyway struct{ *taskTable }
 func (w writtenAnyway) CreateWorkerTask(ctx context.Context, task *domain.WorkerTask) error {
 	_ = w.taskTable.CreateWorkerTask(ctx, task)
 	return errDuplicate
+}
+
+func TestSenderTakesAnAnswerThatIsThereWhenItsCallerStops(t *testing.T) {
+	t.Parallel()
+	run := &domain.JobRun{ID: "00000000-0000-7000-8000-000000000001", ProjectID: "00000000-0000-7000-8000-000000000002", Attempt: 1, ClaimGeneration: 7}
+	job := &domain.Job{Slug: "job", Queue: "q", TimeoutSecs: 60}
+	answered := store.AwaitedTask{
+		Status: domain.WorkerTaskStatusResultReceived, Delivered: true,
+		Result: &domain.WorkerTaskResult{Status: workertask.StatusSuccess, Output: []byte(`1`)},
+	}
+	for name, tc := range map[string]struct {
+		row      store.AwaitedTask
+		listErrs []error
+		want     error
+	}{
+		"WRK-254 a stored answer is the result":                     {row: answered},
+		"WRK-254 a look that fails once is repeated":                {row: answered, listErrs: []error{errors.New("gone")}},
+		"WRK-254 a task closed without an answer is not a result":   {row: store.AwaitedTask{Status: domain.WorkerTaskStatusFailed, Delivered: true}, want: context.Canceled},
+		"WRK-254 a declined task is not a result":                   {row: store.AwaitedTask{Status: domain.WorkerTaskStatusFailed, Declined: true}, want: context.Canceled},
+		"WRK-254 a task that is open is closed and is not a result": {row: store.AwaitedTask{Status: domain.WorkerTaskStatusAssigned, Delivered: true}, want: context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			table := &taskTable{listErrs: tc.listErrs, written: func(int, *domain.WorkerTask) store.AwaitedTask { return tc.row }}
+			// Nothing runs the waiter, so the caller stops before the sender has seen the row.
+			s := NewSender(table, fixedWorkers{{WorkerID: "a", GatewayID: "g-a"}}, "engine", nil, func(string) { cancel() })
+			result, err := s.WorkerDispatch(ctx, run, job)
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, result.Succeeded())
+			assert.Equal(t, table.sent[0].ID, result.AssignmentID)
+			assert.JSONEq(t, `1`, string(result.Output))
+		})
+	}
 }
