@@ -252,7 +252,7 @@ func (r *ConnectionRegistry) Deregister(workerID string, token uint64) bool {
 
 // CloseByAPIKey signals all streams authenticated with the given API key to
 // close by closing their revokeCh. This implements the cross-replica revocation
-// path: the subscriber in stream.go reacts to the Redis pub/sub signal and calls
+// path: the subscriber in stream_connect.go reacts to the Redis pub/sub signal and calls
 // this method so every local stream for that key is closed immediately.
 func (r *ConnectionRegistry) CloseByAPIKey(apiKeyID string) {
 	r.mu.RLock()
