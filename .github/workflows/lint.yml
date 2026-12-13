@@ -67,7 +67,7 @@ jobs:
         working-directory: apps/strait
         run: |
           set -euo pipefail
-          for tags in "" "integration,longtest" crash "loadtest,integration"; do
+          for tags in "" "integration,longtest,planetscale" crash "loadtest,integration"; do
             echo "::group::build and vet -tags=$tags"
             go build -tags="$tags" ./...
             go vet -tags="$tags" ./...

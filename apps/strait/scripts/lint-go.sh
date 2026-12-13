@@ -130,7 +130,7 @@ done < <(crash_patterns "$@")
 # reads them. This pass holds their nolint comments to a linter and a reason;
 # it reads the syntax alone, so it costs seconds and not a second lint of the
 # module.
-integration=(--build-tags=integration,longtest --enable-only=nolintlint)
+integration=(--build-tags=integration,longtest,planetscale --enable-only=nolintlint)
 
 # The load packages hold files that build only with the loadtest and integration
 # tags; a whole module run reads them under those tags too.

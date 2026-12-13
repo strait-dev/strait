@@ -282,7 +282,7 @@ func TestTheLintScriptStillReadsTheCrashFiles(t *testing.T) {
 		t.Parallel()
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 		require.Len(t, lines, 4)
-		assert.Equal(t, "run --concurrency 4 --build-tags=integration,longtest --enable-only=nolintlint ./...", lines[2])
+		assert.Equal(t, "run --concurrency 4 --build-tags=integration,longtest,planetscale --enable-only=nolintlint ./...", lines[2])
 	})
 	t.Run("TOOL-193 a pass of the linter reads every Go file, whatever its build tags", func(t *testing.T) {
 		t.Parallel()

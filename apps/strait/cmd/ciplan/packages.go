@@ -19,7 +19,7 @@ import (
 const moduleRoot = "apps/strait"
 
 // allTags builds every file that a test suite of the repository builds.
-const allTags = "integration,crash,loadtest,longtest"
+const allTags = "integration,crash,loadtest,longtest,planetscale"
 
 // goPackage is one package as go list reports it, with its directory relative to
 // the module.
