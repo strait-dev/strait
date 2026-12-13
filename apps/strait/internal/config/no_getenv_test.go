@@ -18,10 +18,10 @@ import (
 // process environment. Everything else gets its settings from Config, which
 // validates and redacts them. The harness packages read test knobs only.
 //
-// internal/api/grpc/replica_id.go reads HOSTNAME for the replica id; the read
+// internal/workers/replica_id.go reads HOSTNAME for the replica id; the read
 // moves into Config when the gRPC worker plane is reworked, and this entry goes.
 var envReaderAllowed = []string{
-	"internal/api/grpc/replica_id.go",
+	"internal/workers/replica_id.go",
 	"internal/config/",
 	"cmd/",
 	"internal/crash/",

@@ -12,18 +12,18 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	workergrpc "strait/internal/api/grpc"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
+	"strait/internal/workers"
 )
 
 type noWorkerAvailableDispatcher struct{ closesNothing }
 
 func (noWorkerAvailableDispatcher) WorkerDispatch(context.Context, *domain.JobRun, *domain.Job) (*workertask.Result, error) {
-	return nil, errors.Join(errors.New("dispatcher unavailable"), workergrpc.ErrNoWorkerAvailable)
+	return nil, errors.Join(errors.New("dispatcher unavailable"), workers.ErrNoWorkerAvailable)
 }
 
 // closesNothing is for fakes with no worker task to close.

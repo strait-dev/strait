@@ -11,11 +11,8 @@
 
 DEV_COMPOSE = docker compose -f ../../docker-compose.base.yml -f docker-compose.yml
 
-proto: ## Regenerate gRPC Go code from .proto sources (requires buf, protoc-gen-go, protoc-gen-go-grpc)
+proto: ## Regenerate gRPC Go code from .proto sources (requires buf)
 	buf generate
-	cp internal/api/grpc/proto/worker/v1/worker.pb.go internal/api/grpc/proto/workerv1/worker.pb.go
-	cp internal/api/grpc/proto/worker/v1/worker_grpc.pb.go internal/api/grpc/proto/workerv1/worker_grpc.pb.go
-	rm -rf internal/api/grpc/proto/worker
 
 build:
 	go build ./...

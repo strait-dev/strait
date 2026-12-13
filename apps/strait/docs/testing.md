@@ -96,7 +96,7 @@ test failed:
 
 ```bash
 cd apps/strait
-scripts/flake-hunt.sh -n 5 -p 4 ./internal/store/ ./internal/api/grpc/   # five fresh runs, four packages at once
+scripts/flake-hunt.sh -n 5 -p 4 ./internal/store/ ./internal/workers/   # five fresh runs, four packages at once
 scripts/flake-hunt.sh -n 1 -c 5 -p 2 ./...                              # five passes inside one process
 scripts/flake-hunt.sh -t crash -n 3 -r 'TestKillMid' ./internal/crash/  # crash tests
 ```

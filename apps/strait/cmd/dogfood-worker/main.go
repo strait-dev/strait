@@ -24,7 +24,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
+	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
 type config struct {

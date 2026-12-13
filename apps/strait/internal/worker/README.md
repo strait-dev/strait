@@ -6,7 +6,7 @@ claim alive, the endpoint guards (circuit, health, gate, per-job bulkhead), retr
 the completion group commit, the cost debt of a finished run, and the drain on shutdown. It never runs
 customer code: an HTTP job is a signed POST through `internal/dispatch`, and a worker-mode job is a task
 streamed to a connected gRPC worker. `cmd/strait` builds one `Executor` in `worker` and `all` modes;
-`internal/api/grpc` calls `FinalizeWorkerRunResult`, through its own interface, for results that arrive
+`internal/workers` calls `FinalizeWorkerRunResult`, through its own interface, for results that arrive
 off the call path.
 
 ## Interface
@@ -40,7 +40,7 @@ batched, and the lifecycle event fan-out.
 ## Edges
 
 Imports `domain`, `store`, `dispatch`, `queue`, `telemetry`, `cache`, `crypto`, `httputil`, `deadletter`,
-`crashpoint` and `api/grpc` (for `ErrWorkerTaskRequeued`). Imported by `cmd/strait`.
+`crashpoint` and `workers` (for `ErrWorkerTaskRequeued`). Imported by `cmd/strait`.
 
 ## Data
 
@@ -98,7 +98,7 @@ A run owes the flat per-run cost (`domain.HTTPRunCostMicroUSD` or `WorkerRunCost
 went out, however it ends. Right before an HTTP call, `recordCall` records the call on the run's attempt
 (`store.RecordCallsSent`, which also finds a run canceled since its claim); `withdrawCall` takes it back when
 `dispatch.Result.NotSent` says nothing was sent. In worker mode the task assignment records it
-(`CreateWorkerTask`) and `grpc.WorkerDispatcher` takes it back for an assignment that never reached the
+(`CreateWorkerTask`) and `workers.WorkerDispatcher` takes it back for an assignment that never reached the
 stream.
 
 The calls that arrive while a record is being written share the next one (`callRecorder`). A batch that

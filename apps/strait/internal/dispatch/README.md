@@ -39,13 +39,13 @@ the shape of transport errors, and how the worker plane reports a lost worker.
 
 ## Seams
 
-`Target` is the seam, with two adapters: HTTP and worker. `Workers` is the part of the worker plane `WorkerTarget` uses; `grpc.WorkerDispatcher`
+`Target` is the seam, with two adapters: HTTP and worker. `Workers` is the part of the worker plane `WorkerTarget` uses; `workers.WorkerDispatcher`
 satisfies it.
 
 ## Edges
 
-Imports `api/grpc` (the worker plane), `workertask`, `crypto`, `domain` and `httputil`. Imported
-by `worker`. `api/grpc` cannot import this package: both sign with `crypto.SignRequest`, the
+Imports `workers` (the worker plane), `workertask`, `crypto`, `domain` and `httputil`. Imported
+by `worker`. `workers` cannot import this package: both sign with `crypto.SignRequest`, the
 worker plane receives the idempotency key on the context, and it answers with a
 `workertask.Result`.
 

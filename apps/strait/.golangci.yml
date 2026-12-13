@@ -124,7 +124,6 @@ linters:
           allow:
             - "strait/internal/access$"
             - "strait/internal/access/"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/cache$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
@@ -140,6 +139,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "access may import cache, ratelimit and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -153,7 +153,6 @@ linters:
           allow:
             - "strait/internal/actions$"
             - "strait/internal/actions/"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/approvals$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
@@ -173,6 +172,7 @@ linters:
             - "strait/internal/testutil$"
             - "strait/internal/usage$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "actions may import approvals, dispatch, record, rules, runs, usage and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -187,7 +187,6 @@ linters:
             - "strait/internal/actions$"
             - "strait/internal/agents$"
             - "strait/internal/agents/"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -202,6 +201,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "agents may import actions, runs and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -211,14 +211,12 @@ linters:
           list-mode: lax
           files:
             - "**/internal/api/**"
-            - "!**/internal/api/grpc/**"
             - "!$test"
           allow:
             - "github.com/jackc/pgx/v5/pgconn$"
             - "strait/internal/access$"
             - "strait/internal/api$"
             - "strait/internal/api/"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/apikeycache$"
             - "strait/internal/cache$"
             - "strait/internal/clickhouse$"
@@ -251,43 +249,12 @@ linters:
             - "strait/internal/usage$"
             - "strait/internal/wake$"
             - "strait/internal/webhook$"
+            - "strait/internal/workers/proto/workerv1$"
             - "strait/internal/workflow$"
             - "strait/schemas$"
           deny:
             - pkg: "strait/"
               desc: "api may import access, events, projects, record, runs, schemas and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
-            - pkg: "github.com/jackc/pgx"
-              desc: "only internal/store imports the database driver"
-        api-grpc:
-          list-mode: lax
-          files:
-            - "**/internal/api/grpc/**"
-            - "!**/internal/api/grpc/proto/**"
-            - "!$test"
-          allow:
-            - "strait/internal/api/grpc$"
-            - "strait/internal/api/grpc/"
-            - "strait/internal/api/grpc/proto/workerv1$"
-            - "strait/internal/apikeycache$"
-            - "strait/internal/cache$"
-            - "strait/internal/config$"
-            - "strait/internal/crashpoint$"
-            - "strait/internal/crypto$"
-            - "strait/internal/deadletter$"
-            - "strait/internal/dispatch/workertask$"
-            - "strait/internal/domain$"
-            - "strait/internal/errors$"
-            - "strait/internal/pgtuning$"
-            - "strait/internal/pubsub$"
-            - "strait/internal/ratelimit$"
-            - "strait/internal/redisadapter$"
-            - "strait/internal/store$"
-            - "strait/internal/telemetry$"
-            - "strait/internal/testutil$"
-            - "strait/internal/wake$"
-          deny:
-            - pkg: "strait/"
-              desc: "api-grpc may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         apikeycache:
@@ -296,7 +263,6 @@ linters:
             - "**/internal/apikeycache/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/apikeycache$"
             - "strait/internal/apikeycache/"
             - "strait/internal/cache$"
@@ -313,6 +279,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "apikeycache may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -325,7 +292,6 @@ linters:
             - "!$test"
           allow:
             - "strait/internal/access$"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/approvals$"
             - "strait/internal/approvals/"
             - "strait/internal/config$"
@@ -343,6 +309,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "approvals may import access, events, record and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -354,7 +321,6 @@ linters:
             - "**/internal/bundle/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/bundle$"
             - "strait/internal/bundle/"
             - "strait/internal/config$"
@@ -370,6 +336,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "bundle may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -381,7 +348,6 @@ linters:
             - "**/internal/bundles/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/bundles$"
             - "strait/internal/bundles/"
             - "strait/internal/config$"
@@ -397,6 +363,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "bundles may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -427,7 +394,6 @@ linters:
             - "**/internal/clickhouse/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/clickhouse$"
             - "strait/internal/clickhouse/"
             - "strait/internal/config$"
@@ -444,6 +410,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "clickhouse may import httputil and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -513,7 +480,6 @@ linters:
             - "**/internal/dbscan/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -529,6 +495,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "dbscan may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -554,7 +521,6 @@ linters:
             - "**/internal/debug/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -570,6 +536,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "debug may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -594,8 +561,6 @@ linters:
             - "**/internal/dispatch/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc$"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -614,9 +579,10 @@ linters:
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
             - "strait/internal/workers$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
-              desc: "dispatch may import api/grpc, httputil, projects, workers and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "dispatch may import httputil, projects, workers and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         docscheck:
@@ -651,7 +617,6 @@ linters:
             - "**/internal/entities/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -670,6 +635,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "entities may import dispatch, events, runs and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -695,7 +661,6 @@ linters:
             - "**/internal/eventfilter/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -711,6 +676,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "eventfilter may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -722,7 +688,6 @@ linters:
             - "**/internal/events/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/clickhouse$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
@@ -744,6 +709,7 @@ linters:
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
             - "strait/internal/webhook$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "events may import clickhouse, httputil, logdrain, notification, pubsub, webhook and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -755,7 +721,6 @@ linters:
             - "**/internal/fanout/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -771,6 +736,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "fanout may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -795,7 +761,6 @@ linters:
             - "**/internal/health/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -811,6 +776,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "health may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -838,7 +804,6 @@ linters:
             - "!$test"
           allow:
             - "github.com/jackc/pgx/v5$"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -855,6 +820,7 @@ linters:
             - "strait/internal/testutil$"
             - "strait/internal/usage$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "insights may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -866,7 +832,6 @@ linters:
             - "**/internal/logdrain/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -883,6 +848,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "logdrain may import httputil and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -897,8 +863,6 @@ linters:
             - "strait/internal/access$"
             - "strait/internal/actions$"
             - "strait/internal/agents$"
-            - "strait/internal/api/grpc$"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/approvals$"
             - "strait/internal/bundles$"
             - "strait/internal/config$"
@@ -931,10 +895,11 @@ linters:
             - "strait/internal/usage$"
             - "strait/internal/wake$"
             - "strait/internal/workers$"
+            - "strait/internal/workers/proto/workerv1$"
             - "strait/internal/workflows$"
           deny:
             - pkg: "strait/"
-              desc: "mcp may import access, actions, agents, api/grpc, approvals, bundles, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "mcp may import access, actions, agents, approvals, bundles, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         migrationlint:
@@ -956,7 +921,6 @@ linters:
             - "**/internal/notification/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -973,6 +937,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "notification may import httputil and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -997,7 +962,6 @@ linters:
             - "**/internal/pipelines/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/approvals$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
@@ -1016,6 +980,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "pipelines may import approvals, dispatch, runs and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1027,7 +992,6 @@ linters:
             - "**/internal/principals/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1043,6 +1007,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "principals may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1054,7 +1019,6 @@ linters:
             - "**/internal/projects/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1070,6 +1034,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "projects may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1081,7 +1046,6 @@ linters:
             - "**/internal/pubsub/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1097,6 +1061,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "pubsub may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1111,7 +1076,6 @@ linters:
             - "github.com/jackc/pgx/v5$"
             - "github.com/jackc/pgx/v5/pgconn$"
             - "github.com/jackc/pgx/v5/pgtype$"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1129,6 +1093,7 @@ linters:
             - "strait/internal/testutil$"
             - "strait/internal/usage$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "queue may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1157,7 +1122,6 @@ linters:
             - "**/internal/record/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1174,6 +1138,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "record may import projects and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1201,8 +1166,6 @@ linters:
             - "strait/internal/access$"
             - "strait/internal/actions$"
             - "strait/internal/agents$"
-            - "strait/internal/api/grpc$"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/approvals$"
             - "strait/internal/bundles$"
             - "strait/internal/cache$"
@@ -1237,10 +1200,11 @@ linters:
             - "strait/internal/usage$"
             - "strait/internal/wake$"
             - "strait/internal/workers$"
+            - "strait/internal/workers/proto/workerv1$"
             - "strait/internal/workflows$"
           deny:
             - pkg: "strait/"
-              desc: "rest may import access, actions, agents, api/grpc, approvals, bundles, cache, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, ratelimit, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "rest may import access, actions, agents, approvals, bundles, cache, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, ratelimit, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         rules:
@@ -1275,7 +1239,6 @@ linters:
             - "**/internal/rules/loader/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1293,6 +1256,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "rules-loader may import principals, rules and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1304,7 +1268,6 @@ linters:
             - "**/internal/runs/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/cache$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
@@ -1327,6 +1290,7 @@ linters:
             - "strait/internal/testutil$"
             - "strait/internal/usage$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "runs may import cache, dispatch, events, projects, ratelimit, record, usage and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1351,7 +1315,6 @@ linters:
             - "**/internal/scheduler/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1373,6 +1336,7 @@ linters:
             - "strait/internal/testutil$"
             - "strait/internal/usage$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "scheduler may import fanout, runs and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1464,7 +1428,6 @@ linters:
             - "**/internal/triggers/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1481,6 +1444,7 @@ linters:
             - "strait/internal/triggers$"
             - "strait/internal/triggers/"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "triggers may import runs and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1495,7 +1459,6 @@ linters:
             - "github.com/jackc/pgx/v5$"
             - "github.com/jackc/pgx/v5/pgconn$"
             - "github.com/jackc/pgx/v5/pgxpool$"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1511,6 +1474,7 @@ linters:
             - "strait/internal/usage$"
             - "strait/internal/usage/"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "usage may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1533,7 +1497,6 @@ linters:
             - "**/internal/webhook/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/clickhouse$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
@@ -1551,6 +1514,7 @@ linters:
             - "strait/internal/wake$"
             - "strait/internal/webhook$"
             - "strait/internal/webhook/"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "webhook may import httputil and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1563,8 +1527,6 @@ linters:
             - "!$test"
           allow:
             - "github.com/jackc/pgx/v5/pgconn$"
-            - "strait/internal/api/grpc$"
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/cache$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
@@ -1584,6 +1546,8 @@ linters:
             - "strait/internal/wake$"
             - "strait/internal/worker$"
             - "strait/internal/worker/"
+            - "strait/internal/workers$"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "worker may import dispatch and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1593,10 +1557,12 @@ linters:
           list-mode: lax
           files:
             - "**/internal/workers/**"
+            - "!**/internal/workers/proto/**"
             - "!$test"
           allow:
             - "strait/internal/access$"
-            - "strait/internal/api/grpc/proto/workerv1$"
+            - "strait/internal/apikeycache$"
+            - "strait/internal/cache$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1605,6 +1571,8 @@ linters:
             - "strait/internal/domain$"
             - "strait/internal/errors$"
             - "strait/internal/pgtuning$"
+            - "strait/internal/pubsub$"
+            - "strait/internal/ratelimit$"
             - "strait/internal/redisadapter$"
             - "strait/internal/store$"
             - "strait/internal/telemetry$"
@@ -1612,6 +1580,7 @@ linters:
             - "strait/internal/wake$"
             - "strait/internal/workers$"
             - "strait/internal/workers/"
+            - "strait/internal/workers/proto/workerv1$"
           deny:
             - pkg: "strait/"
               desc: "workers may import access and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
@@ -1623,7 +1592,6 @@ linters:
             - "**/internal/workflow/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/cache$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
@@ -1640,6 +1608,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
             - "strait/internal/workflow$"
             - "strait/internal/workflow/"
           deny:
@@ -1653,7 +1622,6 @@ linters:
             - "**/internal/workflows/**"
             - "!$test"
           allow:
-            - "strait/internal/api/grpc/proto/workerv1$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1669,6 +1637,7 @@ linters:
             - "strait/internal/telemetry$"
             - "strait/internal/testutil$"
             - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
             - "strait/internal/workflows$"
             - "strait/internal/workflows/"
           deny:
@@ -1903,7 +1872,7 @@ linters:
       # randomness are test inputs, not security findings.
       - path: _test\.go
         linters: [cyclop, dupl, gocognit, goconst, gocyclo, gosec, maintidx, mnd, nestif]
-      - path: ^(internal/config/|cmd/|internal/api/grpc/replica_id\.go|internal/crash/|internal/crashpoint/|internal/loadtest/|internal/testutil/|test/)
+      - path: ^(internal/config/|cmd/|internal/workers/replica_id\.go|internal/crash/|internal/crashpoint/|internal/loadtest/|internal/testutil/|test/)
         linters: [forbidigo]
         text: 'os\.(Getenv|LookupEnv|Environ|ExpandEnv)'
       # httputil is the guard itself; the suites dial servers they start.
@@ -1980,5 +1949,5 @@ linters:
       # excluded here. The "// Code generated" marker in these files
       # suppresses most linters, but the path exclusion provides an extra safety net.
       # Source: proto/worker/v1/worker.proto; regenerate with: make proto
-      - path: internal/api/grpc/proto/
+      - path: internal/workers/proto/
         linters: [protogetter, revive, staticcheck, tagliatelle]

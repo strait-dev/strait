@@ -16,14 +16,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	grpcpkg "strait/internal/api/grpc"
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
+	"strait/internal/workers"
+	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
 func TestSTR526CreateJobWebhookSecretPersistsEncryptedSigningSecret(t *testing.T) {
@@ -290,10 +290,10 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 
 	workerID := "str526-worker-" + newID()
 	sendCh := make(chan *workerv1.ServerMessage, 2)
-	registry := grpcpkg.NewConnectionRegistry()
-	resultChannels := grpcpkg.NewResultChannelRegistry()
+	registry := workers.NewConnectionRegistry()
+	resultChannels := workers.NewResultChannelRegistry()
 	require.NoError(t, registry.
-		Register(&grpcpkg.
+		Register(&workers.
 			ConnectedWorker{
 			WorkerID:  workerID,
 			ProjectID: projectID,
@@ -313,7 +313,7 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 			"insert worker row: %v", err)
 	}
 
-	dispatcher := grpcpkg.NewWorkerDispatcher(registry, store.New(testEnv.DB.Pool), "test-jwt-key", resultChannels).
+	dispatcher := workers.NewWorkerDispatcher(registry, store.New(testEnv.DB.Pool), "test-jwt-key", resultChannels).
 		WithSecretDecryptor(newSTR526Encryptor(t))
 
 	dispatchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

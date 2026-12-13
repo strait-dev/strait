@@ -42,13 +42,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	grpcpkg "strait/internal/api/grpc"
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/usage"
+	"strait/internal/workers"
+	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
 // createWorkerJob creates a worker-mode job via the HTTP API and returns the decoded response.
@@ -218,9 +218,9 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	// connection needed; we own both sides of the channel).
 	workerID := "e2e-test-worker-" + newID()
 	sendCh := make(chan *workerv1.ServerMessage, runCount*2)
-	registry := grpcpkg.NewConnectionRegistry()
-	resultChannels := grpcpkg.NewResultChannelRegistry()
-	worker := &grpcpkg.ConnectedWorker{
+	registry := workers.NewConnectionRegistry()
+	resultChannels := workers.NewResultChannelRegistry()
+	worker := &workers.ConnectedWorker{
 		WorkerID:       workerID,
 		ProjectID:      projectID,
 		APIKeyID:       testutil.ID("e2e-api-key"),
@@ -247,7 +247,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 	}
 
 	// Build a WorkerDispatcher wired to the same registry and result channels.
-	dispatcher := grpcpkg.NewWorkerDispatcher(registry, store.New(testEnv.DB.Pool), "test-jwt-key", resultChannels).
+	dispatcher := workers.NewWorkerDispatcher(registry, store.New(testEnv.DB.Pool), "test-jwt-key", resultChannels).
 		WithSecretDecryptor(newSTR526Encryptor(t))
 	costStore := usage.NewCostPGStore(testEnv.DB.Pool)
 	rdb := redis.NewClient(testEnv.Redis.Options())

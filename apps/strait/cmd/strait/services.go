@@ -23,7 +23,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/api"
-	grpcserver "strait/internal/api/grpc"
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
@@ -51,6 +50,7 @@ import (
 	"strait/internal/wake"
 	"strait/internal/webhook"
 	"strait/internal/worker"
+	"strait/internal/workers"
 	"strait/internal/workflow"
 )
 
@@ -869,7 +869,7 @@ func profilingManagementAddr(cfg *config.Config) string {
 // It is symmetric to startAPIServer: the server shuts down before the HTTP
 // server on SIGTERM so that connected workers can reconnect to other replicas
 // before the HTTP surface disappears.
-func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor grpcserver.SecretDecryptor, extra ...grpcserver.ServerOption) (*grpcserver.Server, error) {
+func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor workers.SecretDecryptor, extra ...workers.ServerOption) (*workers.Server, error) {
 	if cfg.Mode != modeAPI && cfg.Mode != modeAll {
 		return nil, nil //nolint:nilnil // no server and no error means this mode runs no worker plane
 	}
@@ -889,17 +889,17 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 	}
 	slog.Info("service.startup.gate", "component", "pubsub", "result", "ok")
 
-	opts := []grpcserver.ServerOption{
-		grpcserver.WithAuthLimiter(ratelimit.NewAuthLimiter(rdb, true)),
-		grpcserver.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
-		grpcserver.WithVersion(version),
-		grpcserver.WithSecretDecryptor(decryptor),
+	opts := []workers.ServerOption{
+		workers.WithAuthLimiter(ratelimit.NewAuthLimiter(rdb, true)),
+		workers.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
+		workers.WithVersion(version),
+		workers.WithSecretDecryptor(decryptor),
 	}
-	if readyRunQueue, ok := q.(grpcserver.ReadyRunEnqueuer); ok {
-		opts = append(opts, grpcserver.WithReadyRunEnqueuer(readyRunQueue))
+	if readyRunQueue, ok := q.(workers.ReadyRunEnqueuer); ok {
+		opts = append(opts, workers.WithReadyRunEnqueuer(readyRunQueue))
 	}
 	opts = append(opts, extra...)
-	srv, err := grpcserver.NewServer(cfg, queries, pub, opts...)
+	srv, err := workers.NewServer(cfg, queries, pub, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("grpc server: %w", err)
 	}
@@ -969,7 +969,7 @@ type workerRuntimeDeps struct {
 	workflowEngine     *workflow.WorkflowEngine
 	healthRegistry     *health.Registry
 	clickHouseExporter *clickhouse.Exporter
-	workerPlane        *grpcserver.Server
+	workerPlane        *workers.Server
 	encryptor          api.Encryptor
 	usage              *usageRuntime
 	// sloEvaluator is shared by the scheduler, which runs it, and the outbox
@@ -1602,7 +1602,7 @@ func recordWorkerBacklogMetrics(
 	}
 }
 
-func applyWorkerPlaneToExecutorConfig(execCfg *worker.ExecutorConfig, workerPlane *grpcserver.Server, jwtSigningKey string) {
+func applyWorkerPlaneToExecutorConfig(execCfg *worker.ExecutorConfig, workerPlane *workers.Server, jwtSigningKey string) {
 	if execCfg == nil || workerPlane == nil {
 		return
 	}

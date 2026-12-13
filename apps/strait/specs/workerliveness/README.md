@@ -31,7 +31,7 @@ is what promise 1 needs.
 
 ## What each action stands for
 
-| Action | Code, `internal/api/grpc` unless said |
+| Action | Code, `internal/workers` unless said |
 |---|---|
 | `Heartbeat` | `handleHeartbeat`, which only records the time |
 | `FlushRead`, `FlushWrite`, `FlushFail` | `workerLiveness.flush`; `store.FlushWorkerLiveness` |

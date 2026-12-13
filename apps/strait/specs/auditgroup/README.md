@@ -33,7 +33,7 @@ of 2, and one crash that ends the node. The code's batch is 256 events.
 
 ## What each action stands for
 
-| Action | Code, `internal/api/grpc` unless said |
+| Action | Code, `internal/workers` unless said |
 |---|---|
 | `Submit`, `Direct` | `auditGroup.submit`: it queues the event, or appends it itself once the committer has closed |
 | `Take`, `Commit`, `Release` | `auditGroup.run`, `auditGroup.commit`: `store.AppendAuditEvents` with the whole batch |

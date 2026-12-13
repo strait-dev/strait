@@ -20,7 +20,7 @@ module may import which is under
 ```mermaid
 flowchart LR
     client([Client, SDK, dashboard]) --> api[api]
-    cworker([Customer worker]) <-->|gRPC| grpc[api/grpc]
+    cworker([Customer worker]) <-->|gRPC| grpc[workers]
 
     api --> runs
     api --> workflow

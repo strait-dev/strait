@@ -27,10 +27,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
 // splitStack is an api process and a worker process of the server, sharing one

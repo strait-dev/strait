@@ -17,7 +17,6 @@ import (
 	otelmetric "go.opentelemetry.io/otel/metric"
 
 	"strait/internal/api"
-	grpcserver "strait/internal/api/grpc"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/crypto"
@@ -30,6 +29,7 @@ import (
 	"strait/internal/usage"
 	"strait/internal/wake"
 	"strait/internal/webhook"
+	"strait/internal/workers"
 	"strait/internal/workflow"
 )
 
@@ -437,7 +437,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analyticsDB))
 	}
 	workerPlane, err := startGRPCServer(g, cfg, paths.dispatch.queries, pub, rdb, paths.dispatch.queue, version, apiEncryptor, //nolint:contextcheck // each stream carries its own context to the interceptors
-		grpcserver.WithConnectionLimit(usage.NewConnectionLimiter(usageRT.svc, rdb)))
+		workers.WithConnectionLimit(usage.NewConnectionLimiter(usageRT.svc, rdb)))
 	if err != nil {
 		return fmt.Errorf("starting grpc server: %w", err)
 	}

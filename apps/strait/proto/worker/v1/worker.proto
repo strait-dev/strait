@@ -1,7 +1,7 @@
 syntax = "proto3";
 package strait.worker.v1;
 
-option go_package = "strait/internal/api/grpc/proto/workerv1;workerv1";
+option go_package = "strait/internal/workers/proto/workerv1;workerv1";
 
 service WorkerService {
   rpc StreamTasks(stream WorkerMessage) returns (stream ServerMessage);

@@ -4,12 +4,12 @@ import (
 	"context"
 	"time"
 
-	workergrpc "strait/internal/api/grpc"
 	"strait/internal/dispatch"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/queue"
 	"strait/internal/store"
+	"strait/internal/workers"
 )
 
 // ExecutorStore is the subset of store operations needed by Executor.
@@ -103,7 +103,7 @@ type WorkerRunDispatcher interface {
 	CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error
 }
 
-var _ WorkerRunDispatcher = (*workergrpc.WorkerDispatcher)(nil)
+var _ WorkerRunDispatcher = (*workers.WorkerDispatcher)(nil)
 
 type SecretDecryptor interface {
 	Decrypt(ciphertext []byte) ([]byte, error)

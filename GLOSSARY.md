@@ -61,7 +61,7 @@ _In code today_: `domain.Environment`, table `environments`.
 A long-running customer process that connects to Strait and runs jobs.
 _Avoid_: Agent (for the process), runner, executor, Cloudflare Worker (that is a host for an
 HTTP endpoint), gateway (that is Strait's side)
-_In code today_: `domain.Worker`, connected over gRPC (`internal/api/grpc`). The Go package
+_In code today_: `domain.Worker`, connected over gRPC (`internal/workers`). The Go package
 `internal/worker` and the `worker` mode are Strait's own executor, not a customer worker.
 
 **HTTP endpoint**:
@@ -218,7 +218,7 @@ The Strait process whose gRPC server holds connected workers' streams and sends 
 _Avoid_: Worker (that is the customer's process), broker
 _In code today_: an `all` process with `GRPC_ENABLED=true`. The registry of streams is in
 process memory, so only the executor in the same process dispatches worker-mode runs to them
-(`internal/api/grpc`).
+(`internal/workers`).
 
 **Ready event**:
 The PgQue event that makes a queued run claimable. A run that is queued without one, or

@@ -1,6 +1,6 @@
 # api
 
-The HTTP API (chi routing, Huma OpenAPI) and, in `api/grpc`, the gRPC worker plane. It
+The HTTP API (chi routing, Huma OpenAPI). The gRPC worker plane is [workers](../workers/README.md). It
 authenticates a caller, decides which project the request may touch, admits it against the
 database and the enqueue bucket, runs a typed handler inside a project-scoped transaction, and
 answers. It owns the contract customers and the dashboard see; run creation, queueing,
@@ -24,14 +24,11 @@ builds one `Server` per `api` or `all` process.
 - Response contracts a client relies on: `Idempotency-Key` replay, `Retry-After` on 429 (including a request the database admission gate sheds),
   the `X-Strait-Usage-Meter`, `X-Strait-Usage-Limit`, `X-Strait-Usage-Remaining` and `X-Strait-Usage-Reset` headers for the
   tightest run limit, and typed errors mapped in `huma_error.go`.
-- `api/grpc`: `Server`, the `WorkerService.StreamTasks` bidirectional stream, `ConnectionRegistry`,
-  `WorkerDispatcher` (called by the executor for worker-mode jobs), and
-  `WorkerRunResultFinalizer`.
 
 ## Hides
 
 How a caller is authenticated and cached, which pool a statement uses, how admission queues, how the
-OpenAPI document is generated and cached, and how worker streams are tracked.
+OpenAPI document is generated and cached.
 
 ## Seams
 
@@ -119,7 +116,7 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    server failed an item.
 7. **Streams** (`/v1/runs/{id}/stream`, event and activity streams) skip the timeout and the
    buffered transaction and use the project context only, so the handler must filter by project.
-8. **Worker plane** (`api/grpc`): a worker authenticates with an API key over gRPC metadata,
+8. **Worker plane** (`internal/workers`): a worker authenticates with an API key over gRPC metadata,
    registers its queues, and receives `TaskAssignment`s on the stream. Heartbeats are batched into
    one database statement per interval. Results come back on the same stream and are finalized by the
    `WorkerRunResultFinalizer`, which owns the run transition for results that arrive outside the wait.

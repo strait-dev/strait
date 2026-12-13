@@ -1,0 +1,180 @@
+package workers
+
+import (
+	"context"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+)
+
+var grpcMetrics = newWorkerPlaneMetrics()
+
+type workerPlaneMetrics struct {
+	streamsOpen       metric.Int64UpDownCounter
+	streamDisconnects metric.Int64Counter
+	dispatchE2E       metric.Float64Histogram
+	apiKeyRechecks    metric.Int64Counter
+	renewalFailures   metric.Int64Counter
+	livenessFlushes   metric.Int64Counter
+	livenessRows      metric.Int64Counter
+	logLines          metric.Int64Counter
+	auditGroupCommits metric.Int64Counter
+	auditGroupItems   metric.Int64Histogram
+	auditGroupCommit  metric.Float64Histogram
+	auditGroupWait    metric.Float64Histogram
+}
+
+func newWorkerPlaneMetrics() workerPlaneMetrics {
+	meter := otel.Meter("strait/grpc_worker")
+	streamsOpen, _ := meter.Int64UpDownCounter(
+		"strait_grpc_worker_streams_open",
+		metric.WithDescription("Open gRPC worker streams by queue"),
+		metric.WithUnit("1"),
+	)
+	streamDisconnects, _ := meter.Int64Counter(
+		"strait_grpc_worker_stream_disconnects_total",
+		metric.WithDescription("gRPC worker stream disconnects by reason"),
+		metric.WithUnit("1"),
+	)
+	dispatchE2E, _ := meter.Float64Histogram(
+		"strait_grpc_run_dispatch_e2e_seconds",
+		metric.WithDescription("End-to-end gRPC worker dispatch latency from assignment to result"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60),
+	)
+	apiKeyRechecks, _ := meter.Int64Counter(
+		"strait_grpc_worker_api_key_rechecks_total",
+		metric.WithDescription("API key re-reads after a control channel gap, by outcome"),
+		metric.WithUnit("1"),
+	)
+	renewalFailures, _ := meter.Int64Counter(
+		"strait_grpc_worker_connection_renewal_failures_total",
+		metric.WithDescription("Failed worker connection reservation renewals: tolerated, or the lease ended"),
+		metric.WithUnit("1"),
+	)
+	livenessFlushes, _ := meter.Int64Counter(
+		"strait_grpc_worker_liveness_flushes_total",
+		metric.WithDescription("Writes of worker stream liveness by result"),
+		metric.WithUnit("1"),
+	)
+	livenessRows, _ := meter.Int64Counter(
+		"strait_grpc_worker_liveness_rows_total",
+		metric.WithDescription("Worker rows sent in liveness writes"),
+		metric.WithUnit("1"),
+	)
+	logLines, _ := meter.Int64Counter(
+		"strait_grpc_worker_log_lines_total",
+		metric.WithDescription("Worker log lines by result: published, dropped (queue full), or failed"),
+		metric.WithUnit("1"),
+	)
+	m := workerPlaneMetrics{
+		streamsOpen:       streamsOpen,
+		streamDisconnects: streamDisconnects,
+		dispatchE2E:       dispatchE2E,
+		apiKeyRechecks:    apiKeyRechecks,
+		renewalFailures:   renewalFailures,
+		livenessFlushes:   livenessFlushes,
+		livenessRows:      livenessRows,
+		logLines:          logLines,
+	}
+	m.registerAuditInstruments(meter)
+	return m
+}
+
+// registerAuditInstruments adds the instruments of the audit group commit.
+func (m *workerPlaneMetrics) registerAuditInstruments(meter metric.Meter) {
+	m.auditGroupCommits, _ = meter.Int64Counter(
+		"strait_grpc_worker_audit_group_commits_total",
+		metric.WithDescription("Group commits of worker lifecycle audit events by result"),
+		metric.WithUnit("1"),
+	)
+	m.auditGroupItems, _ = meter.Int64Histogram(
+		"strait_grpc_worker_audit_group_batch_items",
+		metric.WithDescription("Worker lifecycle audit events in one group commit"),
+		metric.WithUnit("1"),
+		metric.WithExplicitBucketBoundaries(1, 2, 4, 8, 16, 32, 64, 128, 256),
+	)
+	m.auditGroupCommit, _ = meter.Float64Histogram(
+		"strait_grpc_worker_audit_group_commit_seconds",
+		metric.WithDescription("Duration of one group commit of worker lifecycle audit events"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 10),
+	)
+	m.auditGroupWait, _ = meter.Float64Histogram(
+		"strait_grpc_worker_audit_group_wait_seconds",
+		metric.WithDescription("How long a worker lifecycle audit event waits from submit to commit"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 10),
+	)
+}
+
+type logLineResult string
+
+const (
+	logLinePublished logLineResult = "published"
+	logLineDropped   logLineResult = "dropped"
+	logLineFailed    logLineResult = "failed"
+)
+
+func recordWorkerLogLines(ctx context.Context, result logLineResult, lines int) {
+	grpcMetrics.logLines.Add(ctx, int64(lines), metric.WithAttributes(attribute.String("result", string(result))))
+}
+
+func recordWorkerLivenessFlush(ctx context.Context, rows int, err error) {
+	result := "ok"
+	if err != nil {
+		result = fieldError
+	}
+	grpcMetrics.livenessFlushes.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	grpcMetrics.livenessRows.Add(ctx, int64(rows))
+}
+
+func recordWorkerStreamsOpen(ctx context.Context, queues []string, delta int64) {
+	if len(queues) == 0 {
+		queues = []string{wordDefault}
+	}
+	for _, queue := range queues {
+		grpcMetrics.streamsOpen.Add(ctx, delta, metric.WithAttributes(attribute.String("queue_kind", workerQueueMetricKind(queue))))
+	}
+}
+
+func workerQueueMetricKind(queue string) string {
+	if queue == "" || queue == wordDefault {
+		return wordDefault
+	}
+	return "custom"
+}
+
+func recordWorkerStreamDisconnect(ctx context.Context, reason string) {
+	if reason == "" {
+		reason = wordUnknown
+	}
+	grpcMetrics.streamDisconnects.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
+}
+
+func recordGRPCDispatchE2E(ctx context.Context, started time.Time) {
+	if started.IsZero() {
+		return
+	}
+	grpcMetrics.dispatchE2E.Record(ctx, time.Since(started).Seconds())
+}
+
+func recordWorkerConnectionRenewalFailure(ctx context.Context, outcome string) {
+	grpcMetrics.renewalFailures.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
+}
+
+func recordWorkerAuditGroupCommit(ctx context.Context, events int, took time.Duration, err error) {
+	result := "ok"
+	if err != nil {
+		result = "retried"
+	}
+	grpcMetrics.auditGroupCommits.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+	grpcMetrics.auditGroupItems.Record(ctx, int64(events))
+	grpcMetrics.auditGroupCommit.Record(ctx, took.Seconds())
+}
+
+func recordWorkerAuditGroupWait(ctx context.Context, waited time.Duration) {
+	grpcMetrics.auditGroupWait.Record(ctx, waited.Seconds())
+}

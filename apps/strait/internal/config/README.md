@@ -31,7 +31,7 @@ None. Tests change the environment with `t.Setenv`.
 
 ## Edges
 
-Imports `crypto`, `deadletter` and `domain`. Imported by `api`, `api/grpc`,
+Imports `crypto`, `deadletter` and `domain`. Imported by `api`, `workers`,
 `scheduler`, `store`, `cmd/strait` and `scripts/dump-openapi`; other packages take their settings as values.
 
 ## Data

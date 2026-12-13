@@ -21,10 +21,10 @@ import (
 // entry in this map needs a reason: the default stance is "a defined
 // audit action const must be emitted by at least one call site".
 var auditActionReferenceAllowlist = map[string]string{
-	// Worker connected/disconnected are emitted from internal/api/grpc/stream.go
-	// which lives in a subdirectory not scanned by this test.
-	"AuditActionWorkerConnected":     "emitted from internal/api/grpc/stream.go (grpc subdirectory not scanned)",
-	"AuditActionWorkerDisconnected":  "emitted from internal/api/grpc/stream.go (grpc subdirectory not scanned)",
+	// Worker connected/disconnected are emitted from internal/workers, which
+	// this test does not scan.
+	"AuditActionWorkerConnected":     "emitted from internal/workers (outside scanned audit emitter set)",
+	"AuditActionWorkerDisconnected":  "emitted from internal/workers (outside scanned audit emitter set)",
 	"AuditActionDeadletterAged":      "emitted from internal/store/audit_deadletter.go (outside scanned audit emitter set)",
 	"AuditActionLogDrainRunsDropped": "emitted from internal/store/log_drain_cursors.go (outside scanned audit emitter set)",
 

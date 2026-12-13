@@ -31,7 +31,7 @@ not product logic: `main.go` connects dependencies, `pools.go` opens
 
 | Mode | Starts |
 |---|---|
-| `api` | the HTTP API (chi and Huma, `internal/api`), and when `GRPC_ENABLED` is set the gRPC worker plane (`internal/api/grpc`) with an executor that claims only the worker-mode runs of the queues connected to it |
+| `api` | the HTTP API (chi and Huma, `internal/api`), and when `GRPC_ENABLED` is set the gRPC worker plane (`internal/workers`) with an executor that claims only the worker-mode runs of the queues connected to it |
 | `worker` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the notification and log drain workers, the event relay (`internal/events`) |
 | `all` | everything above, for local development and small self-host |
 
@@ -118,12 +118,13 @@ itself; check there first.
 
 | Package | Purpose |
 |---|---|
-| `api/` | HTTP handlers (chi and Huma), auth, RBAC, idempotency, request validation; the gRPC worker plane server under `api/grpc/` |
+| `api/` | HTTP handlers (chi and Huma), auth, RBAC, idempotency, request validation |
 | `access/` | Who a caller is and what they may do: credentials, grants, and permission checks the API wires to the store |
 | `apikeycache/` | API key lookup cache |
 | `projects/` | Projects, environments, settings, secrets, connections and members, and the sealing of every secret value |
 | `runs/` | How a run is created, and runs by tenant scope |
 | `worker/` | Dequeue loop, executor pool, endpoint guards, retries, graceful drain |
+| `workers/` | The gRPC worker plane: the streams of connected customer workers, the runs sent to them and their results |
 | `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
 | `workflow/` | Pipeline engine: step progression, conditions, undo (compensation), durable waits |
 | `queue/` | PgQue enqueue and claim, backpressure, the executors' listener |
@@ -214,7 +215,6 @@ Around the table:
   `cache` and `ratelimit` are imported by `runs`, `rest`, and `access`.
 - `cmd/strait` may import anything, but only its wiring files use the store and the driver.
 - The end-to-end, load, and crash suites, test files, and generated protocol code are exempt.
-- The `workers` module's code is in `internal/api/grpc` today.
 
 Much of the server does not fit the table yet: `api`, `worker`, `queue`, `scheduler`,
 `workflow`, and the other packages that are not modules may use the shared packages, and each

@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	workergrpc "strait/internal/api/grpc"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
+	"strait/internal/workers"
 )
 
 const (
@@ -70,7 +70,7 @@ type keyRecordingWorkers struct {
 }
 
 func (w *keyRecordingWorkers) WorkerDispatch(ctx context.Context, _ *domain.JobRun, _ *domain.Job) (*workertask.Result, error) {
-	key, _ := workergrpc.IdempotencyKeyFromContext(ctx)
+	key, _ := workers.IdempotencyKeyFromContext(ctx)
 	w.keys = append(w.keys, key)
 	return &workertask.Result{Status: workertask.StatusSuccess}, nil
 }
@@ -104,8 +104,8 @@ func TestIdempotencyKeyOnEveryCall(t *testing.T) {
 	t.Run("DISP-074 the HTTP header, the worker assignment and the fake record carry one key", func(t *testing.T) {
 		t.Parallel()
 		recorder, httpTarget := newHeaderRecorder(t)
-		workers := &keyRecordingWorkers{}
-		workerTarget := &WorkerTarget{Workers: workers, Run: &domain.JobRun{ID: "run-1"}, Job: &domain.Job{ID: "job-1"}}
+		plane := &keyRecordingWorkers{}
+		workerTarget := &WorkerTarget{Workers: plane, Run: &domain.JobRun{ID: "run-1"}, Job: &domain.Job{ID: "job-1"}}
 		fake := NewFakeTarget()
 		opts := testOptions()
 		opts.Key = runKey(t, "run-1")
@@ -116,7 +116,7 @@ func TestIdempotencyKeyOnEveryCall(t *testing.T) {
 		}
 
 		assert.Equal(t, opts.Key, recorder.all()[0].Get("Strait-Idempotency-Key"))
-		assert.Equal(t, []string{opts.Key}, workers.keys)
+		assert.Equal(t, []string{opts.Key}, plane.keys)
 		assert.Equal(t, opts.Key, fake.Calls()[0].Key)
 	})
 

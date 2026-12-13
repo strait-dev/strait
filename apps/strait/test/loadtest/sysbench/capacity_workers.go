@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 
-	"strait/internal/api/grpc/proto/workerv1"
+	"strait/internal/workers/proto/workerv1"
 )
 
 const (

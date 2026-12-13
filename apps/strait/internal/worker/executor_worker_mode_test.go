@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	workergrpc "strait/internal/api/grpc"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
+	"strait/internal/workers"
 )
 
 // fakeWorkerDispatcher is a test double for WorkerRunDispatcher. It answers every
@@ -571,7 +571,7 @@ func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure_WRK081(t *testing.T) {
 func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker(t *testing.T) {
 	t.Parallel()
 	dispatcher := &fakeWorkerDispatcher{
-		err: fmt.Errorf("dispatcher busy: %w", workergrpc.ErrNoWorkerAvailable),
+		err: fmt.Errorf("dispatcher busy: %w", workers.ErrNoWorkerAvailable),
 	}
 
 	ms := &mockExecutorStore{
@@ -722,7 +722,7 @@ func assertQueuedResetFields(t *testing.T, fields map[string]any) {
 
 func TestExecuteWorkerMode_DisconnectRequeueLeavesRunAlone(t *testing.T) {
 	t.Parallel()
-	dispatcher := &fakeWorkerDispatcher{err: workergrpc.ErrWorkerTaskRequeued}
+	dispatcher := &fakeWorkerDispatcher{err: workers.ErrWorkerTaskRequeued}
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return workerModeJob(3), nil

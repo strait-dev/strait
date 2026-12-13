@@ -89,7 +89,7 @@ func Table() []TableRow {
 }
 
 // protoDir holds the generated worker protocol types.
-const protoDir = "internal/api/grpc/proto"
+const protoDir = "internal/workers/proto"
 
 // sharedDirs are open to every module and every current package.
 var sharedDirs = []string{
@@ -107,10 +107,6 @@ var sharedDirs = []string{
 	"internal/testutil",
 	"internal/wake",
 }
-
-// workersCurrentDir holds the workers module's code, so an edge to workers is
-// also an edge to it.
-const workersCurrentDir = "internal/api/grpc"
 
 // leafImports are the leaf helpers only some modules may import. httputil is the
 // SSRF-guarded client: only dispatch and the event sinks call customer URLs.
@@ -156,13 +152,9 @@ func moduleUnits() []Unit {
 				for _, other := range table {
 					u.Imports = append(u.Imports, "internal/"+other.Module)
 				}
-				u.Imports = append(u.Imports, workersCurrentDir)
 				continue
 			}
 			u.Imports = append(u.Imports, "internal/"+to)
-			if to == "workers" {
-				u.Imports = append(u.Imports, workersCurrentDir)
-			}
 		}
 		units = append(units, u)
 	}
@@ -173,6 +165,8 @@ func moduleUnits() []Unit {
 		case "rules":
 			units[i].Pure = true
 			units[i].Except = []string{"internal/rules/loader"}
+		case "workers":
+			units[i].Except = []string{protoDir}
 		}
 	}
 	// The rules loader is the adapter that reads tables, so the rules package
@@ -219,12 +213,8 @@ func currentUnits() []Unit {
 	}
 	// api becomes part of rest, which may import any module.
 	api := current("api", "internal/api", "schemas", "internal/access", "internal/events", "internal/projects", "internal/record", "internal/runs")
-	api.Except = []string{workersCurrentDir}
-	grpc := current("api-grpc", workersCurrentDir)
-	grpc.Except = []string{protoDir}
 	return []Unit{
 		api,
-		grpc,
 		current("apikeycache", "internal/apikeycache"),
 		current("bundle", "internal/bundle"),
 		current("clickhouse", "internal/clickhouse"),

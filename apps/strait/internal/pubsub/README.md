@@ -1,7 +1,7 @@
 # pubsub
 
 Carries live updates, worker control signals and cache invalidations between nodes over Redis
-pub/sub. `api`, `api/grpc`, `cache` and `events` publish and subscribe through it, and
+pub/sub. `api`, `workers`, `cache` and `events` publish and subscribe through it, and
 `cmd/strait` builds it.
 
 ## Interface
@@ -26,7 +26,7 @@ How many Redis connections exist, reconnecting, and routing a message to subscri
 
 ## Edges
 
-Imports `redisadapter`. Imported by `api`, `api/grpc`, `cache`, `events` and `cmd/strait`.
+Imports `redisadapter`. Imported by `api`, `workers`, `cache`, `events` and `cmd/strait`.
 
 ## Data
 
@@ -68,4 +68,4 @@ are `EVT-261` to `EVT-263`. The model is `specs/redisadapter`.
 ## Changing it
 
 A change to when a gap is signalled changes `specs/redisadapter`, `cache.Bus`, the worker stream
-listeners in `api/grpc` and the SSE handlers in `api`.
+listeners in `workers` and the SSE handlers in `api`.

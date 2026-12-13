@@ -77,7 +77,7 @@ a unit test can replace it.
 ## Edges
 
 Imports `internal/domain`, `internal/testutil` (the deterministic `ID` for fixture ids), and the
-generated worker-plane protobuf package (`api/grpc/proto/workerv1`) only; it reaches Strait through HTTP, Postgres, and Redis. Imported
+generated worker-plane protobuf package (`workers/proto/workerv1`) only; it reaches Strait through HTTP, Postgres, and Redis. Imported
 by its own tests and `cmd/report`. It does not import `internal/api`, so a harness bug cannot
 share a defect with the code it measures.
 

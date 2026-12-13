@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	workergrpc "strait/internal/api/grpc"
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
+	"strait/internal/workers"
 )
 
 // Workers is the worker plane as dispatch uses it. grpc.WorkerDispatcher
@@ -19,7 +19,7 @@ type Workers interface {
 }
 
 var (
-	_ Workers = (*workergrpc.WorkerDispatcher)(nil)
+	_ Workers = (*workers.WorkerDispatcher)(nil)
 	_ Target  = (*WorkerTarget)(nil)
 )
 
@@ -38,7 +38,7 @@ func (t *WorkerTarget) Send(ctx context.Context, payload []byte, opts Options) (
 	run.Payload = payload
 	run.Attempt = opts.Attempt
 
-	task, err := t.Workers.WorkerDispatch(workergrpc.WithIdempotencyKey(ctx, opts.Key), &run, t.Job)
+	task, err := t.Workers.WorkerDispatch(workers.WithIdempotencyKey(ctx, opts.Key), &run, t.Job)
 	if err != nil {
 		return Result{}, workerError(err)
 	}
@@ -57,9 +57,9 @@ func (t *WorkerTarget) Send(ctx context.Context, payload []byte, opts Options) (
 
 func workerError(err error) error {
 	switch {
-	case errors.Is(err, workergrpc.ErrNoWorkerAvailable):
+	case errors.Is(err, workers.ErrNoWorkerAvailable):
 		return fmt.Errorf("%w: %w", ErrNoWorkerAvailable, err)
-	case errors.Is(err, workergrpc.ErrWorkerTaskRequeued):
+	case errors.Is(err, workers.ErrWorkerTaskRequeued):
 		return fmt.Errorf("%w: %w", ErrTargetUnreachable, err)
 	default:
 		return err

@@ -22,10 +22,10 @@ import (
 // through a scoped method, because a scope turns a row of another project into
 // "not found".
 var engineUnscopedReads = map[string]string{
-	"grpc.GetAPIKeyByHash":                                  "a secret finds the tenant before the caller has a project",
-	"grpc.GetOpenWorkerTaskByAssignment":                    "filters on the worker id and the project id the stream authenticated as",
-	"grpc.GetOpenWorkerTaskByRunID":                         "filters on the project id the stream authenticated as",
-	"grpc.GetRunsByIDs":                                     "recovery: run ids of a lost worker's open tasks, re-enqueued by the disconnect handler and the sweep",
+	"workers.GetAPIKeyByHash":                               "a secret finds the tenant before the caller has a project",
+	"workers.GetOpenWorkerTaskByAssignment":                 "filters on the worker id and the project id the stream authenticated as",
+	"workers.GetOpenWorkerTaskByRunID":                      "filters on the project id the stream authenticated as",
+	"workers.GetRunsByIDs":                                  "recovery: run ids of a lost worker's open tasks, re-enqueued by the disconnect handler and the sweep",
 	"scheduler.CountActiveRunsForJob":                       "keyed by a job the caller loaded through its project scope",
 	"scheduler.CountProjectActiveRuns":                      "binds the project id as a string",
 	"scheduler.CountProjectQueuedRuns":                      "binds the project id as a string",
@@ -73,7 +73,7 @@ var engineUnscopedReads = map[string]string{
 }
 
 // engineReadPackages are the packages whose calls the test checks.
-var engineReadPackages = []string{"workflow", "worker", "scheduler", "api/grpc"}
+var engineReadPackages = []string{"workflow", "worker", "scheduler", "workers"}
 
 func TestEngineUnscopedReadsAreListed(t *testing.T) {
 	t.Parallel()

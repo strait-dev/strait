@@ -1,0 +1,740 @@
+package workers
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	straitcrypto "strait/internal/crypto"
+	"strait/internal/dispatch/workertask"
+	"strait/internal/domain"
+	"strait/internal/store"
+	workerv1 "strait/internal/workers/proto/workerv1"
+)
+
+// WorkerDispatcher picks a connected worker, sends a TaskAssignment over the
+// gRPC stream, and awaits the TaskResult via a per-run result channel.
+// It is called from the executor dispatch path when job.ExecutionMode == "worker".
+//
+// On no available worker for the run's queue, WorkerDispatch returns
+// ErrNoWorkerAvailable so the caller can leave the run queued for the next tick.
+type WorkerDispatcher struct {
+	registry        *ConnectionRegistry
+	queries         workerDispatchQueries
+	jwtSigningKey   string
+	resultChannels  *ResultChannelRegistry
+	secretDecryptor SecretDecryptor
+	// cancelEnqueueTimeout bounds how long a cancel waits for room in a full
+	// worker send queue before the stream is closed. Zero uses the default.
+	cancelEnqueueTimeout time.Duration
+	// lostStreamGrace is how long a sent assignment stays open after its stream
+	// was lost. Zero uses the default.
+	lostStreamGrace time.Duration
+	// readyRunQueue re-announces a run this dispatcher requeues. Optional.
+	readyRunQueue ReadyRunEnqueuer
+}
+
+// defaultCancelEnqueueTimeout is how long a cancel waits for room in a full
+// worker send queue before the worker's stream is closed.
+const defaultCancelEnqueueTimeout = 5 * time.Second
+
+// defaultLostStreamGrace is how long a worker whose result could not be stored
+// has to reconnect and report it again before its assignments go back to the
+// queue.
+const defaultLostStreamGrace = 30 * time.Second
+
+type SecretDecryptor interface {
+	Decrypt(ciphertext []byte) ([]byte, error)
+}
+
+type workerDispatchQueries interface {
+	CreateWorkerTask(ctx context.Context, task *domain.WorkerTask) error
+	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
+	UpdateWorkerTaskStatus(ctx context.Context, taskID string, status domain.WorkerTaskStatus) error
+}
+
+// ResultChannelRegistry manages per-run result channels shared between the
+// stream recv loop (which writes) and WorkerDispatch (which reads).
+//
+// Each registered channel is bound to the project ID of the run that owns it.
+// Send rejects deliveries from any other project, preventing a worker
+// authenticated to project A from completing a run owned by project B with
+// forged status / output_json (cross-tenant integrity attack).
+type ResultChannelRegistry struct {
+	mu       sync.Mutex
+	channels map[string]resultChannelEntry
+	// byWorker indexes the waiting runs by project and worker, so a disconnect
+	// does not scan every run in flight.
+	byWorker map[string]map[string]struct{}
+	// runLocks holds the lock of each run that has a holder or a waiter. A result is
+	// written to the database under it, so no two runs share one.
+	runLocks map[string]*resultRunLock
+}
+
+// resultRunLock is the lock of one run. users counts its holder and its waiters.
+type resultRunLock struct {
+	sync.Mutex
+
+	users int
+}
+
+type resultChannelEntry struct {
+	ch           chan *workerv1.TaskResult
+	projectID    string
+	workerID     string
+	assignmentID string
+	attempt      int
+}
+
+var ErrResultChannelAlreadyRegistered = errors.New("result channel already registered")
+
+// ErrWorkerTaskRequeued is returned by WorkerDispatch when the worker's stream
+// ended and the disconnect cleanup already requeued the run. The run needs no
+// further transition from the caller.
+var ErrWorkerTaskRequeued = errors.New("worker disconnected and its task was requeued")
+
+// NewResultChannelRegistry creates an empty registry.
+func NewResultChannelRegistry() *ResultChannelRegistry {
+	return &ResultChannelRegistry{
+		channels: make(map[string]resultChannelEntry),
+		runLocks: make(map[string]*resultRunLock),
+		byWorker: make(map[string]map[string]struct{}),
+	}
+}
+
+// NewWorkerDispatcher creates a WorkerDispatcher. The resultChannels registry
+// must be shared with the workerService so TaskResult messages received on the
+// stream are routed to the waiting WorkerDispatch call.
+func NewWorkerDispatcher(
+	registry *ConnectionRegistry,
+	queries *store.Queries,
+	jwtSigningKey string,
+	resultChannels *ResultChannelRegistry,
+) *WorkerDispatcher {
+	return &WorkerDispatcher{
+		registry:       registry,
+		queries:        queries,
+		jwtSigningKey:  jwtSigningKey,
+		resultChannels: resultChannels,
+	}
+}
+
+func (d *WorkerDispatcher) WithSecretDecryptor(dec SecretDecryptor) *WorkerDispatcher {
+	d.secretDecryptor = dec
+	return d
+}
+
+// TryRegister creates a result channel unless the run already has an active
+// waiter. Duplicate registration is rejected so concurrent dispatch attempts
+// for the same run cannot overwrite the original channel and orphan its
+// dispatcher.
+func (r *ResultChannelRegistry) TryRegister(runID, projectID, workerID, assignmentID string, attempt int) (chan *workerv1.TaskResult, bool) {
+	ch := make(chan *workerv1.TaskResult, 1)
+	defer r.lockRun(runID)()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.channels[runID]; exists {
+		return nil, false
+	}
+	r.channels[runID] = resultChannelEntry{
+		ch:           ch,
+		projectID:    projectID,
+		workerID:     workerID,
+		assignmentID: assignmentID,
+		attempt:      attempt,
+	}
+	key := workerRegistryKey(projectID, workerID)
+	if r.byWorker[key] == nil {
+		r.byWorker[key] = make(map[string]struct{})
+	}
+	r.byWorker[key][runID] = struct{}{}
+	return ch, true
+}
+
+// DeregisterAssignment removes the channel for runID only when it still belongs
+// to the given assignment. A dispatcher whose wait was aborted by a disconnect
+// must not remove the channel of the dispatch that replaced it.
+func (r *ResultChannelRegistry) DeregisterAssignment(runID, assignmentID string) {
+	defer r.lockRun(runID)()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if entry, ok := r.channels[runID]; ok && entry.assignmentID == assignmentID {
+		r.removeLocked(runID)
+	}
+}
+
+// AbortWorker closes and removes the result channel of every run waiting on
+// the given worker, so each waiting dispatcher returns at once and the run can
+// be dispatched again. A result already buffered in a channel is still
+// delivered before the close is seen. It returns the aborted run IDs.
+func (r *ResultChannelRegistry) AbortWorker(projectID, workerID string) []string {
+	r.mu.Lock()
+	waiting := r.byWorker[workerRegistryKey(projectID, workerID)]
+	runIDs := make([]string, 0, len(waiting))
+	for runID := range waiting {
+		runIDs = append(runIDs, runID)
+	}
+	r.mu.Unlock()
+
+	for _, runID := range runIDs {
+		unlock := r.lockRun(runID)
+		r.mu.Lock()
+		if entry, ok := r.channels[runID]; ok && entry.workerID == workerID && entry.projectID == projectID {
+			r.removeLocked(runID)
+			close(entry.ch)
+		}
+		r.mu.Unlock()
+		unlock()
+	}
+	return runIDs
+}
+
+// SendAfterHandoff delivers a TaskResult to the dispatch waiting for the run, ONLY
+// if the sender's project, worker, assignment and attempt are the ones the channel
+// was registered with. It reserves delivery, runs the caller's durable handoff,
+// then publishes the result before disconnect cleanup can observe the task as
+// requeueable. It reports false on a missing channel, a mismatch, an already
+// buffered result, or a handoff that stored nothing.
+func (r *ResultChannelRegistry) SendAfterHandoff(
+	runID, projectID, workerID string,
+	result *workerv1.TaskResult,
+	handoff func() (bool, error),
+) (bool, error) {
+	defer r.lockRun(runID)()
+
+	r.mu.Lock()
+	entry, ok := r.channels[runID]
+	r.mu.Unlock()
+	if !ok || !entry.matches(projectID, workerID, result) {
+		return false, nil
+	}
+	if len(entry.ch) == cap(entry.ch) {
+		return false, nil
+	}
+
+	handedOff, err := handoff()
+	if err != nil || !handedOff {
+		return false, err
+	}
+
+	select {
+	case entry.ch <- result:
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+// removeLocked drops the run's channel and its index entry. Caller holds r.mu.
+func (r *ResultChannelRegistry) removeLocked(runID string) {
+	entry, ok := r.channels[runID]
+	if !ok {
+		return
+	}
+	delete(r.channels, runID)
+	key := workerRegistryKey(entry.projectID, entry.workerID)
+	delete(r.byWorker[key], runID)
+	if len(r.byWorker[key]) == 0 {
+		delete(r.byWorker, key)
+	}
+}
+
+// lockRun takes the lock of a run and returns what releases it.
+func (r *ResultChannelRegistry) lockRun(runID string) (unlock func()) {
+	r.mu.Lock()
+	lock := r.runLocks[runID]
+	if lock == nil {
+		lock = &resultRunLock{}
+		r.runLocks[runID] = lock
+	}
+	lock.users++
+	r.mu.Unlock()
+
+	lock.Lock()
+	return func() {
+		lock.Unlock()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		lock.users--
+		if lock.users == 0 {
+			delete(r.runLocks, runID)
+		}
+	}
+}
+
+func (e resultChannelEntry) matches(projectID, workerID string, result *workerv1.TaskResult) bool {
+	if result == nil {
+		return false
+	}
+	return e.projectID == projectID &&
+		e.workerID == workerID &&
+		e.assignmentID != "" &&
+		result.GetAssignmentId() == e.assignmentID &&
+		e.attempt > 0 &&
+		int(result.GetAttempt()) == e.attempt
+}
+
+// ErrNoWorkerAvailable is returned when no connected worker services the run's queue.
+//
+// Deprecated: use ErrNoWorkerForQueue.
+var ErrNoWorkerAvailable = ErrNoWorkerForQueue
+
+const (
+	invalidWorkerOutputError    = "worker returned invalid output_json"
+	unstorableWorkerResultError = "worker returned a result that cannot be stored, such as one with a NUL character"
+)
+
+// WorkerDispatch assigns a run to the least-loaded active worker for the
+// run's queue and project. It:
+//  1. Takes a slot on the least-loaded worker.
+//  2. Inserts a worker_tasks row.
+//  3. Sends TaskAssignment over the worker's send channel.
+//  4. Waits for TaskResult via the per-run buffered result channel.
+//  5. On ctx.Done(), sends CancelTask and returns ctx.Err().
+//
+// Callers are responsible for marking the run terminal and recording cost
+// after WorkerDispatch returns.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // Reservation, assignment and finalization of a run are one durability path.
+func (d *WorkerDispatcher) WorkerDispatch(
+	ctx context.Context,
+	run *domain.JobRun,
+	job *domain.Job,
+) (out *workertask.Result, err error) {
+	started := time.Now()
+	trace := newDispatchTrace(run, job)
+	defer func() {
+		if err == nil {
+			recordGRPCDispatchE2E(ctx, started)
+		}
+		//nolint:contextcheck // the trace is logged even when the dispatch context is canceled.
+		trace.finish(err)
+	}()
+
+	// Atomic pick + slot reservation under the registry write lock. Without
+	// this, N concurrent dispatchers can all see SlotsAvailable=1 on the
+	// same worker, all decrement, and oversubscribe a single-slot worker.
+	reserved, ok := d.registry.reserveStreamForQueue(run.ProjectID, job.Queue, job.EnvironmentID)
+	workerID, sendCh, handoff := reserved.workerID, reserved.sendCh, reserved.handoff
+	trace.WorkerID = workerID
+	if !ok {
+		trace.Decision = "no_worker"
+		return nil, ErrNoWorkerAvailable
+	}
+	trace.Decision = "worker_reserved"
+	if sendCh == nil {
+		// Defensive: a worker entry without a send channel should never be
+		// pickable, but if one slipped through, release the reservation.
+		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		trace.Result = "nil_send_channel"
+		return nil, ErrNoWorkerAvailable
+	}
+
+	// Insert worker_tasks record so the reaper can pick it up if the
+	// worker disconnects without reporting a result.
+	attempt := run.Attempt
+	if attempt <= 0 {
+		attempt = 1
+	}
+	task := &domain.WorkerTask{
+		ID:        uuid.Must(uuid.NewV7()).String(),
+		WorkerID:  workerID,
+		RunID:     run.ID,
+		ProjectID: run.ProjectID,
+		Attempt:   attempt,
+		Status:    domain.WorkerTaskStatusAssigned,
+	}
+	if err := d.queries.CreateWorkerTask(ctx, task); err != nil {
+		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		trace.TaskID = task.ID
+		trace.Result = "task_record_failed"
+		return nil, fmt.Errorf("worker dispatch: record task: %w", err)
+	}
+	trace.TaskID = task.ID
+
+	// Register the result channel before sending the assignment so we can
+	// never miss a TaskResult that arrives before we start waiting. The
+	// channel is bound to run.ProjectID so any TaskResult arriving from a
+	// worker authenticated to a different project is dropped on the floor.
+	resultCh, registered := d.resultChannels.TryRegister(run.ID, run.ProjectID, workerID, task.ID, task.Attempt)
+	if !registered {
+		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		trace.Result = "result_channel_duplicate"
+		return nil, ErrResultChannelAlreadyRegistered
+	}
+	defer d.resultChannels.DeregisterAssignment(run.ID, task.ID)
+	// From here until the dispatch ends, the stream's log lines for the run need
+	// no ownership query.
+	reserved.runs.add(run.ID, task.ID)
+	defer reserved.runs.remove(run.ID, task.ID)
+
+	// Build and send the TaskAssignment.
+	assignment, err := d.buildAssignment(run, job, task.ID)
+	if err == nil {
+		assignment.IdempotencyKey, err = assignmentIdempotencyKey(ctx, run)
+	}
+	if err != nil {
+		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		d.withdrawCall(ctx, run)
+		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		return nil, err
+	}
+	msg := &workerv1.ServerMessage{
+		Payload: &workerv1.ServerMessage_TaskAssignment{
+			TaskAssignment: assignment,
+		},
+	}
+
+	select {
+	case sendCh <- msg:
+		trace.Result = "assignment_queued"
+	case <-ctx.Done():
+		d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+		d.withdrawCall(ctx, run)
+		d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+		trace.Result = "send_cancelled"
+		return nil, ctx.Err()
+	}
+
+	// Wait for the TaskResult, a replaced stream, or context cancellation.
+	defer handoff.forget(task.ID)
+	replaced := handoff.replacedCh()
+	grace := d.lostStreamGrace
+	if grace <= 0 {
+		grace = defaultLostStreamGrace
+	}
+	giveBack := time.NewTimer(grace)
+	giveBack.Stop()
+	defer giveBack.Stop()
+	for {
+		select {
+		case <-replaced:
+			replaced = nil
+			// An assignment the replaced stream sent may still be answered on
+			// the new one. One it never sent cannot be.
+			if !handoff.sent(task.ID) && d.requeueSupersededTask(ctx, run, workerID, task.ID, supersededTaskReason) {
+				d.withdrawCall(ctx, run)
+				// The reserved slot belonged to the replaced stream.
+				trace.Result = "stream_superseded"
+				return nil, ErrWorkerTaskRequeued
+			}
+			if handoff.lost() {
+				giveBack.Reset(grace)
+			}
+
+		case <-giveBack.C:
+			if len(resultCh) > 0 {
+				continue
+			}
+			if !d.requeueSupersededTask(ctx, run, workerID, task.ID, lostTaskReason) {
+				giveBack.Reset(grace)
+				continue
+			}
+			if !handoff.sent(task.ID) {
+				d.withdrawCall(ctx, run)
+			}
+			// The reserved slot belonged to the lost stream.
+			trace.Result = "stream_lost"
+			return nil, ErrWorkerTaskRequeued
+
+		case result, open := <-resultCh:
+			if !open {
+				// The worker's stream ended and the disconnect cleanup requeued the
+				// run. The slot belonged to that stream, so it is not credited.
+				if !handoff.sent(task.ID) {
+					d.withdrawCall(ctx, run)
+				}
+				trace.Result = "worker_disconnected"
+				return nil, ErrWorkerTaskRequeued
+			}
+			d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+			if result == nil {
+				trace.Result = "result_channel_closed"
+				return nil, fmt.Errorf("worker dispatch: result channel closed for run %s", run.ID)
+			}
+			// The assignment ID stays attached so the executor marks worker_tasks
+			// terminal only after run result persistence succeeds.
+			trace.Result = "result_received"
+			return taskResult(task.ID, result), nil
+
+		case <-ctx.Done():
+			// The task closes first so a result the worker still sends is rejected
+			// as unassigned. A cancel that cannot be queued closes the stream, so
+			// the worker reconnects and reconciles instead of running a canceled
+			// run to completion.
+			d.markWorkerTaskFailedAfterAbort(ctx, task.ID, run.ID)
+			if !d.sendCancel(sendCh, run.ID, cancelTaskReason(ctx)) {
+				slog.Warn("worker dispatch: cancel could not be queued; closing the worker stream",
+					"run_id", run.ID,
+					fieldWorkerID, workerID,
+					fieldProjectID, run.ProjectID,
+				)
+				d.registry.AbortStream(run.ProjectID, workerID, errCancelUndeliverable)
+			}
+			d.registry.IncrementProjectSlots(run.ProjectID, workerID)
+			trace.Result = "wait_cancelled"
+			return nil, ctx.Err()
+		}
+	}
+}
+
+type dispatchTrace struct {
+	Started   time.Time
+	RunID     string
+	JobID     string
+	Queue     string
+	ProjectID string
+	WorkerID  string
+	TaskID    string
+	Decision  string
+	Result    string
+}
+
+func newDispatchTrace(run *domain.JobRun, job *domain.Job) *dispatchTrace {
+	trace := &dispatchTrace{Started: time.Now()}
+	if run != nil {
+		trace.RunID = run.ID
+		trace.ProjectID = run.ProjectID
+		trace.JobID = run.JobID
+	}
+	if job != nil {
+		if trace.JobID == "" {
+			trace.JobID = job.ID
+		}
+		trace.Queue = job.Queue
+	}
+	return trace
+}
+
+func (t *dispatchTrace) finish(err error) {
+	if t == nil {
+		return
+	}
+	logger := slog.Default()
+	if !logger.Enabled(context.Background(), slog.LevelDebug) {
+		return
+	}
+	result := t.Result
+	if result == "" {
+		if err != nil {
+			result = fieldError
+		} else {
+			result = "success"
+		}
+	}
+	args := []any{
+		"run_id", t.RunID,
+		"job_id", t.JobID,
+		"queue", t.Queue,
+		fieldProjectID, t.ProjectID,
+		fieldWorkerID, t.WorkerID,
+		"task_id", t.TaskID,
+		"decision", t.Decision,
+		"result", result,
+		"duration_ms", time.Since(t.Started).Milliseconds(),
+	}
+	if err != nil {
+		args = append(args, fieldError, err)
+	}
+	logger.Debug("worker dispatch trace", args...)
+}
+
+// cancelTaskReason says why the server stopped waiting. The worker reads it, so
+// it is one of these fixed texts and never an error string.
+func cancelTaskReason(ctx context.Context) string {
+	switch {
+	case errors.Is(context.Cause(ctx), domain.ErrRunCanceled):
+		return cancelReasonRunCanceled
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return cancelReasonTimedOut
+	default:
+		return cancelReasonStopped
+	}
+}
+
+const (
+	cancelReasonRunCanceled = "run canceled"
+	cancelReasonTimedOut    = "attempt timed out"
+	cancelReasonStopped     = "context cancelled"
+)
+
+// assignmentTimeoutSecs is how long the server waits for this attempt, in the whole seconds the
+// protocol carries: the workflow step's timeout or else the job's, cut short by what is left of
+// the run timeout. It is rounded up and is never zero.
+func assignmentTimeoutSecs(run *domain.JobRun, job *domain.Job, now time.Time) int32 {
+	timeout := time.Duration(cmp.Or(run.TimeoutSecsOverride, job.TimeoutSecs)) * time.Second
+	left := run.AttemptDeadline(now, timeout).Sub(now)
+	return int32(min(max(math.Ceil(left.Seconds()), 1), math.MaxInt32))
+}
+
+// taskResult is what the worker answered for one assignment. A success whose
+// output is not JSON is a failure.
+func taskResult(assignmentID string, r *workerv1.TaskResult) *workertask.Result {
+	if taskResultOutputInvalid(r.GetStatus(), r.GetOutputJson()) {
+		return &workertask.Result{AssignmentID: assignmentID, Status: wordFailed, Error: invalidWorkerOutputError}
+	}
+	return &workertask.Result{
+		AssignmentID: assignmentID,
+		Status:       r.GetStatus(),
+		Error:        r.GetErrorMessage(),
+		Output:       copyJSONBytes(r.GetOutputJson()),
+	}
+}
+
+func taskResultOutputInvalid(status string, output []byte) bool {
+	return taskResultStatusRequiresJSONOutput(status) && len(output) > 0 && !json.Valid(output)
+}
+
+func taskResultStatusRequiresJSONOutput(status string) bool {
+	switch status {
+	case "success", "completed":
+		return true
+	default:
+		return false
+	}
+}
+
+// CompleteWorkerTask closes the assignment of a result once the run holds it.
+func (d *WorkerDispatcher) CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error {
+	if result == nil || result.AssignmentID == "" || d.queries == nil {
+		return nil
+	}
+	if !isTerminalWorkerTaskCompletionStatus(status) {
+		return fmt.Errorf("worker dispatch: unsupported terminal worker task status %q", status)
+	}
+	return d.queries.UpdateWorkerTaskStatus(ctx, result.AssignmentID, status)
+}
+
+func (d *WorkerDispatcher) markWorkerTaskFailedAfterAbort(ctx context.Context, taskID, runID string) {
+	if d.queries == nil || taskID == "" {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := d.queries.UpdateWorkerTaskStatus(cleanupCtx, taskID, domain.WorkerTaskStatusFailed); err != nil {
+		slog.Warn("worker dispatch: mark aborted task failed",
+			"task_id", taskID,
+			"run_id", runID,
+			fieldError, err,
+		)
+	}
+}
+
+// sendCancel queues a CancelTask message for the worker. It tries without
+// waiting first, then waits up to the cancel enqueue timeout for room in a full
+// send queue. It reports false when the cancel could not be queued, so the
+// caller closes the stream and the cancel is never lost silently.
+func (d *WorkerDispatcher) sendCancel(sendCh chan<- *workerv1.ServerMessage, runID, reason string) bool {
+	if sendCh == nil {
+		return true
+	}
+	cancelMsg := &workerv1.ServerMessage{
+		Payload: &workerv1.ServerMessage_CancelTask{
+			CancelTask: &workerv1.CancelTask{
+				RunId:  runID,
+				Reason: reason,
+			},
+		},
+	}
+	select {
+	case sendCh <- cancelMsg:
+		return true
+	default:
+	}
+	wait := d.cancelEnqueueTimeout
+	if wait <= 0 {
+		wait = defaultCancelEnqueueTimeout
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case sendCh <- cancelMsg:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// withdrawCall takes back what the assignment record says of a call, for an assignment that never
+// reached the worker's stream, so the run is not charged for it.
+func (d *WorkerDispatcher) withdrawCall(ctx context.Context, run *domain.JobRun) {
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err == nil {
+		err = d.queries.WithdrawCall(context.WithoutCancel(ctx), scope, run.ID, run.ClaimGeneration, store.CallWorker)
+	}
+	if err != nil {
+		slog.Warn("worker dispatch: failed to withdraw a call that was not sent", "run_id", run.ID, fieldError, err)
+	}
+}
+
+// buildAssignment constructs a TaskAssignment for the given run and job,
+// including JWT run-token and HMAC signature (matching the HTTP dispatch path).
+func (d *WorkerDispatcher) buildAssignment(run *domain.JobRun, job *domain.Job, assignmentID string) (*workerv1.TaskAssignment, error) {
+	attempt := run.Attempt
+	if attempt <= 0 {
+		attempt = 1
+	}
+	a := &workerv1.TaskAssignment{
+		RunId:        run.ID,
+		JobSlug:      job.Slug,
+		Queue:        job.Queue,
+		PayloadJson:  run.Payload,
+		TimeoutSecs:  assignmentTimeoutSecs(run, job, time.Now()),
+		AssignmentId: assignmentID,
+		Attempt:      int32(attempt),
+	}
+
+	// JWT run-token so the worker SDK can authenticate callbacks. A task is
+	// never assigned without one.
+	if d.jwtSigningKey == "" {
+		return nil, errNoRunTokenKey
+	}
+	signed, err := straitcrypto.SignRunToken(d.jwtSigningKey, straitcrypto.RunTokenClaims{
+		Attempt:      attempt,
+		Claim:        run.ClaimGeneration,
+		AssignmentID: assignmentID,
+		Subject:      run.ID,
+	}, domain.RunTokenExpiry(run, job.TimeoutSecs, time.Now()))
+	if err != nil {
+		// Do not dispatch a worker task with an empty run token: every SDK
+		// callback would 401 and the run would hang in executing. Fail the
+		// assignment so dispatch surfaces the error instead of swallowing it.
+		return nil, err
+	}
+	a.RunTokenJwt = signed
+
+	// The assignment is signed like an HTTP call: over the timestamp, the run
+	// ID, and the payload.
+	if job.EndpointSigningSecret != "" {
+		signingSecret, err := straitcrypto.DecryptField(d.secretDecryptor, job.EndpointSigningSecret)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt endpoint signing secret: %w", err)
+		}
+		ts := strconv.FormatInt(time.Now().UTC().Unix(), 10)
+		a.HmacTimestamp = ts
+		a.HmacSignature = straitcrypto.SignRequest([]byte(signingSecret), ts, run.ID, run.Payload)
+	}
+
+	return a, nil
+}
+
+func isTerminalWorkerTaskCompletionStatus(status domain.WorkerTaskStatus) bool {
+	switch status {
+	case domain.WorkerTaskStatusCompleted, domain.WorkerTaskStatusFailed:
+		return true
+	default:
+		return false
+	}
+}

@@ -47,7 +47,7 @@ None.
 
 ## Edges
 
-Imports `redisadapter`. Imported by `api`, `api/grpc` and `cmd/strait`.
+Imports `redisadapter`. Imported by `api`, `workers` and `cmd/strait`.
 
 ## Data
 

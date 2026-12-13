@@ -13,12 +13,12 @@ import (
 	"github.com/sourcegraph/conc/pool"
 	"github.com/stretchr/testify/require"
 
-	grpcserver "strait/internal/api/grpc"
 	"strait/internal/config"
 	"strait/internal/pubsub"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/worker"
+	"strait/internal/workers"
 )
 
 func TestWorkerShutdownTelemetryLogsContainExpectedFields(t *testing.T) {
@@ -213,7 +213,7 @@ func TestApplyWorkerPlaneToExecutorConfig_WiresDispatcherAndSnapshotter(t *testi
 		GRPCKeepaliveTime:    30 * time.Second,
 		GRPCKeepaliveTimeout: 10 * time.Second,
 	}
-	plane, err := grpcserver.NewServer(cfg, nil, noopServicePub{})
+	plane, err := workers.NewServer(cfg, nil, noopServicePub{})
 	require.NoError(t, err)
 
 	defer plane.GracefulStop()

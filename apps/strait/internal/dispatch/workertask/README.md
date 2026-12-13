@@ -1,10 +1,10 @@
 # workertask
 
-The result of one task a connected worker ran. `api/grpc` builds it when a waiting dispatch gets
+The result of one task a connected worker ran. `workers` builds it when a waiting dispatch gets
 its answer, `dispatch.WorkerTarget` passes it on, and `worker` finalizes the run from it and
 closes the assignment.
 
-It is part of `dispatch`'s contract and a shared package of its own, so `api/grpc` can build a
+It is part of `dispatch`'s contract and a shared package of its own, so `workers` can build a
 result without importing `dispatch`, which imports the worker plane. It imports only the standard
 library.
 

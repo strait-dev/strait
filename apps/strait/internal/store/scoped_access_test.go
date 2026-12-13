@@ -472,7 +472,7 @@ var platformAccess = map[string]int{
 
 	// Credentials are looked up before the caller's project is known.
 	"internal/api/auth_prefetch.go lookup":           1,
-	"internal/api/grpc/auth.go queryAPIKeyResolver":  1,
+	"internal/workers/auth.go queryAPIKeyResolver":   1,
 	"internal/api/middleware.go apiKeyAuth":          1,
 	"internal/api/middleware.go lookupAPIKeyForAuth": 1,
 	"internal/api/sdk.go admitRunToken":              1,

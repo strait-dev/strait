@@ -19,7 +19,7 @@ func TestExemptPaths(t *testing.T) {
 			"internal/crash",
 			"internal/e2e",
 			"internal/loadtest",
-			"internal/api/grpc/proto",
+			"internal/workers/proto",
 		}, ExemptDirs())
 	})
 
@@ -49,7 +49,7 @@ func TestExemptPaths(t *testing.T) {
 	t.Run("TOOL-036 generated protocol code is outside the rules", func(t *testing.T) {
 		t.Parallel()
 
-		generated := "internal/api/grpc/proto/workerv1/worker.pb.go"
+		generated := "internal/workers/proto/workerv1/worker.pb.go"
 		files := map[string]string{generated: goSource(generated, forbidden, "github.com/jackc/pgx/v5")}
 		assert.Empty(t, checkTree(t, files))
 		out, clean := lint(t, writeTree(t, files), "depguard")
@@ -59,18 +59,18 @@ func TestExemptPaths(t *testing.T) {
 	t.Run("TOOL-036 hand-written code beside the generated code still fails", func(t *testing.T) {
 		t.Parallel()
 
-		beside := "internal/api/grpc/registry.go"
-		generated := "internal/api/grpc/proto/workerv1/worker.pb.go"
+		beside := "internal/workers/registry.go"
+		generated := "internal/workers/proto/workerv1/worker.pb.go"
 		files := map[string]string{
-			beside:    goSource(beside, forbidden, "strait/internal/api/grpc/proto/workerv1"),
+			beside:    goSource(beside, forbidden, "strait/internal/workers/proto/workerv1"),
 			generated: goSource(generated),
 		}
 		findings := checkTree(t, files)
-		requireFinding(t, findings, beside, "api-grpc", forbidden)
+		requireFinding(t, findings, beside, "workers", forbidden)
 		assert.Len(t, findings, 1)
 
 		out, clean := lint(t, writeTree(t, files), "depguard")
 		require.False(t, clean, out)
-		requireLintFinding(t, out, beside, "api-grpc", forbidden)
+		requireLintFinding(t, out, beside, "workers", forbidden)
 	})
 }
