@@ -121,6 +121,7 @@ hold open; waits a workflow step opens are neither counted nor refused.
 **A worker connects.** Right after authentication the gateway calls
 `usage.ConnectionLimiter.ReserveConnection`, the only count of worker streams. One Redis script checks
 the project and the API key and takes a lease in both ([specs/streamquota](../../specs/streamquota/README.md)).
+The connects that wait at the same moment share one call to Redis, in which the projects take turns.
 The reservation carries the stream's message limit, which `internal/workers/interceptors_limits.go`
 enforces from memory for each message. The first connect of a project reads its settings; every gateway
 reads the settings of the projects it serves again every 10 seconds. A read that fails keeps the last

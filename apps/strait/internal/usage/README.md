@@ -75,6 +75,12 @@ project's settings, else `USAGE_LIMITS`, else the built-in value, always answere
   sets of the project and of the API key (or in memory without Redis) in one script, and returns the stream's
   message limit with it. `RenewConnections` renews many in one pipelined call. Existing connections are never
   evicted.
+- `slotLine` (`connection_line.go`) carries the reservations and the returns that wait at the same moment in one
+  call, one call at a time and 500 at most, so a storm of connects uses one Redis connection. Projects take turns
+  for the places of a call. A caller that leaves before the answer has its place given back by the next call,
+  never earlier (`specs/streamquota`). When Redis does not answer a call, everyone who was in line when it began
+  is refused with it, so nobody waits longer than two calls. The line has no goroutine: a waiting caller carries
+  the next call.
 - `CallbackLimiter.Admit(ctx, project)` counts one `serve()` callback on the project's own token bucket. It is
   tested with a fake caller; no route calls it yet.
 

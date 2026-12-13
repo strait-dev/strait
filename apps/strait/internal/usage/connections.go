@@ -2,7 +2,6 @@ package usage
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -25,6 +24,9 @@ type ConnectionLimiter struct {
 	limits *GatewayLimits
 	rdb    redis.Cmdable
 
+	// line is what stands between the streams and the sets: it asks for many places at once.
+	line *slotLine
+
 	mu sync.Mutex
 	// leases is the local form of the Redis sets: each key's reservations and their expiry.
 	leases map[string]map[string]time.Time
@@ -32,7 +34,9 @@ type ConnectionLimiter struct {
 
 // NewConnectionLimiter returns the limiter. rdb may be nil.
 func NewConnectionLimiter(limits *GatewayLimits, rdb redis.Cmdable) *ConnectionLimiter {
-	return &ConnectionLimiter{limits: limits, rdb: rdb, leases: make(map[string]map[string]time.Time)}
+	c := &ConnectionLimiter{limits: limits, rdb: rdb, leases: make(map[string]map[string]time.Time)}
+	c.line = newSlotLine(c.carry)
+	return c
 }
 
 const (
@@ -99,7 +103,7 @@ type slotRequest struct {
 	sets         slotSets
 	project, key gatewayLimit
 	ids          []string
-	// refs says which renewal each id came from.
+	// refs says which renewal, or which slot of a call, each id came from.
 	refs        []int
 	now, expiry time.Time
 }
@@ -124,11 +128,12 @@ func (r *slotRequest) unlimited() bool { return r.project.unlimited && r.key.unl
 // ReserveConnection takes a slot of the project and of the API key for ref.ReservationID. A
 // refused slot returns *OverLimitError. In enforce mode a Redis failure returns
 // *DegradedError: a stream that cannot be counted is not admitted.
+//
+// Connects that wait at the same moment share one call to Redis, as slotLine describes.
 func (c *ConnectionLimiter) ReserveConnection(ctx context.Context, ref domain.WorkerConnectionRef, lease time.Duration) (domain.WorkerConnection, error) {
 	project := c.limits.use(ctx, ref.ProjectID, 1)
 	sets := slotSets{projectID: ref.ProjectID, apiKeyID: ref.APIKeyID}
-	request := c.request(sets, *project.settings.Load(), []string{ref.ReservationID}, lease)
-	if err := c.reserve(ctx, request); err != nil {
+	if err := c.reserve(ctx, &slot{sets: sets, project: project, id: ref.ReservationID, lease: lease}); err != nil {
 		c.limits.leave(project)
 		return domain.WorkerConnection{}, err
 	}
@@ -168,8 +173,9 @@ func (c *ConnectionLimiter) RenewConnections(ctx context.Context, refs []domain.
 	if len(requests) == 0 {
 		return errs
 	}
-	for n, reply := range c.take(ctx, requests) {
-		request := &requests[n]
+	replies, _ := c.take(ctx, requests, nil)
+	for n, reply := range replies {
+		request := requests[n]
 		if reply.err != nil {
 			c.limits.svc.logger.WarnContext(ctx, "worker connections could not be renewed; keeping the streams open", "streams", len(request.ids), "error", reply.err)
 			continue
@@ -181,9 +187,9 @@ func (c *ConnectionLimiter) RenewConnections(ctx context.Context, refs []domain.
 	return errs
 }
 
-func (c *ConnectionLimiter) request(sets slotSets, settings domain.GatewayLimitSettings, ids []string, lease time.Duration) slotRequest {
+func (c *ConnectionLimiter) request(sets slotSets, settings domain.GatewayLimitSettings, ids []string, lease time.Duration) *slotRequest {
 	now := c.limits.svc.now()
-	request := slotRequest{
+	request := &slotRequest{
 		sets: sets, ids: ids, now: now, expiry: now.Add(lease),
 		project: c.limits.resolve(sets.projectID, LimitWorkers, settings.MaxWorkers),
 		key:     gatewayLimit{unlimited: true},
@@ -194,23 +200,23 @@ func (c *ConnectionLimiter) request(sets slotSets, settings domain.GatewayLimitS
 	return request
 }
 
-func (c *ConnectionLimiter) reserve(ctx context.Context, request slotRequest) error {
-	if request.unlimited() {
+func (c *ConnectionLimiter) reserve(ctx context.Context, taken *slot) error {
+	limits := c.request(taken.sets, *taken.project.settings.Load(), nil, taken.lease)
+	if limits.unlimited() {
 		return nil
 	}
-	reply := c.take(ctx, []slotRequest{request})[0]
-	if reply.err != nil {
+	if err := c.line.wait(ctx, taken); err != nil {
 		if c.limits.svc.Mode() == ModeEnforce {
-			return degraded("reserve worker connection", reply.err)
+			return degraded("reserve worker connection", err)
 		}
-		c.limits.svc.logger.WarnContext(ctx, "worker connection check failed; allowing it in this enforcement mode", "error", reply.err)
+		c.limits.svc.logger.WarnContext(ctx, "worker connection check failed; allowing it in this enforcement mode", "error", err)
 		return nil
 	}
-	if refused := request.refusal(reply.counts[0]); refused != nil {
+	if refused := taken.request.refusal(taken.counts); refused != nil {
 		return refused
 	}
 	if c.limits.svc.Mode() == ModeWarn {
-		c.warnPast(&request, reply.counts[0])
+		c.warnPast(taken.request, taken.counts)
 	}
 	return nil
 }
@@ -226,13 +232,13 @@ func (c *ConnectionLimiter) warnPast(request *slotRequest, counts slotCounts) {
 }
 
 // renewals groups the reservations that count against the same sets.
-func (c *ConnectionLimiter) renewals(refs []domain.WorkerConnectionRef, lease time.Duration) []slotRequest {
+func (c *ConnectionLimiter) renewals(refs []domain.WorkerConnectionRef, lease time.Duration) []*slotRequest {
 	groups := make(map[slotSets][]int)
 	for i, ref := range refs {
 		sets := slotSets{projectID: ref.ProjectID, apiKeyID: ref.APIKeyID}
 		groups[sets] = append(groups[sets], i)
 	}
-	var requests []slotRequest
+	var requests []*slotRequest
 	for sets, group := range groups {
 		settings := c.limits.known(sets.projectID)
 		for _, chunk := range lo.Chunk(group, slotsPerScript) {
@@ -253,20 +259,73 @@ type slotReply struct {
 	err    error
 }
 
-// take runs the requests in one round trip and answers each, in order.
-func (c *ConnectionLimiter) take(ctx context.Context, requests []slotRequest) []slotReply {
-	replies := make([]slotReply, len(requests))
-	if c.rdb == nil {
-		for i := range requests {
-			replies[i].counts = c.takeLocal(&requests[i])
+// carry asks for the places of slots, and gives back those that are returned, in one round trip. The
+// returns go first, so a storm that reconnects finds the room it left.
+func (c *ConnectionLimiter) carry(ctx context.Context, slots []*slot) {
+	type group struct {
+		sets  slotSets
+		lease time.Duration
+	}
+	index := make(map[group]*slotRequest)
+	var requests []*slotRequest
+	returns := make(map[slotSets][]string)
+	for i, s := range slots {
+		if s.giveBack {
+			returns[s.sets] = append(returns[s.sets], s.id)
+			continue
 		}
-		return replies
+		request, ok := index[group{s.sets, s.lease}]
+		if !ok {
+			request = c.request(s.sets, *s.project.settings.Load(), nil, s.lease)
+			index[group{s.sets, s.lease}] = request
+			requests = append(requests, request)
+		}
+		request.ids = append(request.ids, s.id)
+		request.refs = append(request.refs, i)
+	}
+	replies, returned := c.take(ctx, requests, returns)
+	for n, request := range requests {
+		reply := replies[n]
+		for at, i := range request.refs {
+			slots[i].request, slots[i].err = request, reply.err
+			if reply.err == nil {
+				slots[i].counts = reply.counts[at]
+			}
+		}
+	}
+	for _, s := range slots {
+		if s.giveBack {
+			s.err = returned
+		}
+	}
+	if returned != nil {
+		// The leases end on their own, so a failed return only holds the places a little longer.
+		c.limits.svc.logger.WarnContext(ctx, "release worker connections failed", "sets", len(returns), "error", returned)
+	}
+}
+
+// take gives back the ids in returns and then runs the requests, in one round trip. It answers each
+// request, in order, and the returns together.
+func (c *ConnectionLimiter) take(ctx context.Context, requests []*slotRequest, returns map[slotSets][]string) (replies []slotReply, returned error) {
+	replies = make([]slotReply, len(requests))
+	if c.rdb == nil {
+		c.returnLocal(returns)
+		for i := range requests {
+			replies[i].counts = c.takeLocal(requests[i])
+		}
+		return replies, nil
 	}
 	ctx = redisadapter.With(ctx, redisadapter.ConnectionLimit)
 	pipe := c.rdb.Pipeline()
+	var removals []*redis.IntCmd
+	for sets, ids := range returns {
+		for _, key := range sets.keys() {
+			removals = append(removals, pipe.ZRem(ctx, key, lo.ToAnySlice(ids)...))
+		}
+	}
 	commands := make([]*redis.Cmd, len(requests))
 	for i := range requests {
-		r := &requests[i]
+		r := requests[i]
 		maxima := r.maxima()
 		args := make([]any, 0, 4+len(r.ids))
 		args = append(args, r.now.UnixMilli(), r.expiry.UnixMilli(), maxima[0], maxima[1])
@@ -274,12 +333,17 @@ func (c *ConnectionLimiter) take(ctx context.Context, requests []slotRequest) []
 		// not cached it.
 		commands[i] = reserveScript.Eval(ctx, pipe, r.sets.keys(), append(args, lo.ToAnySlice(r.ids)...)...)
 	}
-	// Each reply carries its own error, so the pipeline error adds nothing.
+	// Each command carries its own error, so the pipeline error adds nothing.
 	_, _ = pipe.Exec(ctx)
 	for i := range requests {
 		replies[i].counts, replies[i].err = parseSlots(commands[i], len(requests[i].ids))
 	}
-	return replies
+	for _, removal := range removals {
+		if err := removal.Err(); err != nil {
+			returned = fmt.Errorf("redis release: %w", err)
+		}
+	}
+	return replies, returned
 }
 
 func parseSlots(command *redis.Cmd, ids int) ([]slotCounts, error) {
@@ -341,24 +405,20 @@ func (c *ConnectionLimiter) dropLocal(key, id string) {
 	}
 }
 
+func (c *ConnectionLimiter) returnLocal(returns map[slotSets][]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for sets, ids := range returns {
+		for _, key := range sets.keys() {
+			for _, id := range ids {
+				c.dropLocal(key, id)
+			}
+		}
+	}
+}
+
+// release gives a place back. It returns once Redis has it back, or did not answer: then the lease
+// ends on its own. carry reports that failure, once for all the places of its call.
 func (c *ConnectionLimiter) release(ctx context.Context, sets slotSets, id string) {
-	if c.rdb == nil {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		for _, key := range sets.keys() {
-			c.dropLocal(key, id)
-		}
-		return
-	}
-	ctx = redisadapter.With(ctx, redisadapter.ConnectionLimit)
-	_, err := c.rdb.Pipelined(ctx, func(pipe redis.Pipeliner) error {
-		for _, key := range sets.keys() {
-			pipe.ZRem(ctx, key, id)
-		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, redis.Nil) {
-		// The lease expires on its own, so a failed release only holds the slot a little longer.
-		c.limits.svc.logger.WarnContext(ctx, "release worker connection failed", "project_id", sets.projectID, "error", err)
-	}
+	_ = c.line.wait(ctx, &slot{sets: sets, id: id, giveBack: true})
 }

@@ -66,7 +66,7 @@ Repeat steps 2 and 3 for each gateway, one at a time.
 | The process was killed, or exits with a code other than `0` | If the log has no `grpc server stopped`, the kill timeout is too short. Otherwise the log names the service that failed. Calls of a killed gateway are kept by workers that [connect again and report them](/guides/private-workers#failure-behavior), and tried again otherwise. |
 | `workers not marked as draining, trying again` | The gateway cannot write to PostgreSQL. Check the database before you stop another gateway. |
 | Workers do not come back | Check that their address reaches the other gateways, and that those have room under the [stream limits](/reference/worker-protocol#rate-and-stream-limits). See [Private Worker Disconnected](/guides/troubleshooting-private-worker). |
-| Thousands of workers connect at once and some are refused | They get in when they try again. If it takes too long, raise `REDIS_POOL_SIZE` on the gateways. |
+| Thousands of workers connect at once and some are refused | They get in when they try again. Connects that wait share their Redis calls, so `REDIS_POOL_SIZE` does not need to grow with the fleet. If refusals go on, check that Redis and PostgreSQL answer, and that the [stream limits](/reference/worker-protocol#rate-and-stream-limits) have room. |
 
 ## Next
 
