@@ -484,7 +484,12 @@ groups:
     interval: 30s
     rules:
       - alert: StraitDatabasePoolShedding
-        expr: sum by (pool) (rate(strait_db_backpressure_shed_total[5m])) > 1
+        # A stall of one second in the database refuses hundreds of requests at once, so a load the
+        # server holds can average more than one a second. It stays under 1% of the requests.
+        expr: |
+          sum by (pool) (rate(strait_db_backpressure_shed_total[5m])) > 1
+          and sum by (pool) (rate(strait_db_backpressure_shed_total[5m]))
+            > on () group_left () 0.01 * strait:http_request_rate5m
         for: 5m
         labels:
           app: strait
@@ -494,8 +499,8 @@ groups:
           summary: "The {{ $labels.pool }} database pool is refusing requests"
           runbook_url: https://docs.strait.dev/operations/database-pool-full
           description: |
-            More than one request a second gets a 429 because the
-            {{ $labels.pool }} pool has no slot for it, for 5 minutes. The pool is
+            More than one request a second, and more than 1 in 100 of all requests,
+            gets a 429 because the {{ $labels.pool }} pool has no slot for it, for 5 minutes. The pool is
             too small for the load, or its statements are slow. Only the
             requests that use this pool are refused.
 

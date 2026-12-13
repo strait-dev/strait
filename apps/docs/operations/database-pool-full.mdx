@@ -6,6 +6,8 @@ icon: "cylinder"
 
 Use this runbook when `StraitDatabasePoolShedding` fires, or when callers get a `429` with the message `database admission control throttled`.
 
+The alert fires when one pool refuses more than one request a second, and more than 1% of all requests, for 5 minutes. A short burst of refusals does not fire it.
+
 Each kind of request has its own connection pool. When a pool is full, a request waits in line for at most `DB_BACKPRESSURE_MAX_WAIT` (75 ms) and is then refused with a `429`. The refusal is on purpose: it is cheap, it happens before any work is done, and it keeps the database at a load it can serve. A refused trigger created no run, so the caller can send it again.
 
 ## Prerequisites

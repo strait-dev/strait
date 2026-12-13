@@ -252,3 +252,23 @@ func moduleRoot(t *testing.T) string {
 	require.Failf(t, "could not locate apps/strait module root", "%s", wd)
 	return ""
 }
+
+// A load the server holds is refused in bursts of a second, which average to more than one refusal a
+// second over five minutes, so the alert on a full pool compares the refusals with the requests too.
+func TestPrometheusRules_PoolSheddingComparesRefusalsWithRequests(t *testing.T) {
+	t.Parallel()
+
+	var found bool
+	for _, group := range loadPrometheusRuleDoc(t).Groups {
+		for _, rule := range group.Rules {
+			if rule.Alert != "StraitDatabasePoolShedding" {
+				continue
+			}
+			found = true
+			assert.Contains(t, rule.Expr, "> 1\n")
+			assert.Contains(t, rule.Expr, "0.01 * strait:http_request_rate5m")
+			assert.Equal(t, "5m", rule.For)
+		}
+	}
+	assert.True(t, found, "the alert is gone")
+}
