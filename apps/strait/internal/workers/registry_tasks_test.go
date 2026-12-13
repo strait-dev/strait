@@ -211,7 +211,7 @@ func TestGatewayID(t *testing.T) {
 
 func TestWorkerRunIDs(t *testing.T) {
 	t.Parallel()
-	t.Run("PROTO-014 a run id is prefixed on the wire and read in both forms", func(t *testing.T) {
+	t.Run("PROTO-014 PROTO-025 a run id is prefixed on the wire and read in both forms", func(t *testing.T) {
 		t.Parallel()
 		id := uuid.Must(uuid.NewV7()).String()
 		public := publicRunID(id)
@@ -224,6 +224,7 @@ func TestWorkerRunIDs(t *testing.T) {
 		for name, msg := range map[string]*workerv1.WorkerMessage{
 			"result": {Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{RunId: public}}},
 			"log":    {Payload: &workerv1.WorkerMessage_LogLine{LogLine: &workerv1.LogLine{RunId: public}}},
+			"ack":    {Payload: &workerv1.WorkerMessage_Ack{Ack: &workerv1.Acknowledged{Id: public}}},
 			"registration": {Payload: &workerv1.WorkerMessage_Registration{Registration: &workerv1.WorkerRegistration{
 				InFlightTasks: []*workerv1.InFlightTask{nil, {RunId: public}},
 			}}},
@@ -233,7 +234,7 @@ func TestWorkerRunIDs(t *testing.T) {
 		} {
 			readRunID(msg)
 			for _, got := range []string{
-				msg.GetTaskResult().GetRunId(), msg.GetLogLine().GetRunId(),
+				msg.GetTaskResult().GetRunId(), msg.GetLogLine().GetRunId(), msg.GetAck().GetId(),
 			} {
 				assert.Contains(t, []string{"", id}, got, name)
 			}

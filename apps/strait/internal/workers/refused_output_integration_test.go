@@ -146,7 +146,7 @@ func TestRefusedOutput(t *testing.T) {
 			assert.Empty(t, p.worker.refusals())
 		})
 
-		t.Run("PROTO-020 the largest payload a trigger takes reaches a worker, and one too large for a message ends for good, "+name, func(t *testing.T) {
+		t.Run("WRK-225 the largest payload a trigger takes reaches a worker, and one too large for a message ends for good, "+name, func(t *testing.T) {
 			p := start(t)
 			// 5 MiB on the way in. The database writes a space after each comma.
 			const trigger = 5 << 20

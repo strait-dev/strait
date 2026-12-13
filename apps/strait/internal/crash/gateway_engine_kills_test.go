@@ -16,13 +16,15 @@ import (
 	"strait/internal/crashpoint"
 )
 
-// TestGatewayAndEngineKills kills the only engine of a deployment together with its only gateway, at
+// TestGatewayAndEngineKills_DUR049 kills the only engine of a deployment together with its only gateway, at
 // every step of a run's way to its worker and back.
-func TestGatewayAndEngineKills(t *testing.T) { onOneGateway(t, gatewayStack.killGatewayAndEngine) }
+func TestGatewayAndEngineKills_DUR049(t *testing.T) {
+	onOneGateway(t, gatewayStack.killGatewayAndEngine)
+}
 
-// TestGatewayOutlivesItsEngine kills the only engine alone, so a worker's answer can arrive at its
+// TestGatewayOutlivesItsEngine_DUR443 kills the only engine alone, so a worker's answer can arrive at its
 // gateway with no engine alive.
-func TestGatewayOutlivesItsEngine(t *testing.T) { onOneGateway(t, gatewayStack.killEngine) }
+func TestGatewayOutlivesItsEngine_DUR443(t *testing.T) { onOneGateway(t, gatewayStack.killEngine) }
 
 // onOneGateway runs scenario on an api, an engine, a gateway and a worker connected to it.
 func onOneGateway(t *testing.T, scenario func(gatewayStack, context.Context, *testing.T, killClock, *WorkerClient)) {

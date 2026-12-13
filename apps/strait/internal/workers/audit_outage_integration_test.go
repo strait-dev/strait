@@ -65,7 +65,7 @@ func (r *routing) auditTrail() []string {
 // stream that was refused leaves none.
 //
 //nolint:paralleltest // shares the package's test database.
-func TestWorkerAuditOutlivesADatabaseOutage(t *testing.T) {
+func TestWorkerAuditOutlivesADatabaseOutage_WRK256(t *testing.T) {
 	const connected, disconnected = domain.AuditActionWorkerConnected + " ", domain.AuditActionWorkerDisconnected + " "
 	for _, tt := range []struct {
 		name, gateway string

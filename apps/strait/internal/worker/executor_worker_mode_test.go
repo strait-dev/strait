@@ -567,9 +567,9 @@ func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure_WRK081(t *testing.T) {
 	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
-// TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker asserts that the
+// TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker_RUNS276 asserts that the
 // existing "no worker available" path requeues the run unchanged.
-func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker(t *testing.T) {
+func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker_RUNS276(t *testing.T) {
 	t.Parallel()
 	dispatcher := &fakeWorkerDispatcher{
 		err: fmt.Errorf("dispatcher busy: %w", workers.ErrNoWorkerForQueue),
@@ -613,7 +613,7 @@ func TestExecuteWorkerMode_WaitsForAWorkerOfTheJob_WRK063(t *testing.T) {
 
 // WRK-251: a call that reached no worker costs no attempt, whatever kept it from one, and the run waits
 // a moment, so that it is not claimed and refused in a loop.
-func TestExecuteWorkerMode_CallNotSentKeepsTheAttempt_WRK251(t *testing.T) {
+func TestExecuteWorkerMode_CallNotSentKeepsTheAttempt_WRK251_RUNS276(t *testing.T) {
 	t.Parallel()
 	for name, cause := range map[string]error{
 		"refused":       workers.ErrNoWorkerForQueue,

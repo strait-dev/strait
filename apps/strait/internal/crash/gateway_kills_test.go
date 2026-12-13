@@ -29,10 +29,10 @@ func TestGatewayKills(t *testing.T) {
 	g := startGatewayStack(ctx, t, roomyGateways, 2)
 	clock := newKillClock(t)
 
-	t.Run("a job through three processes", g.throughThreeProcesses(ctx))
-	t.Run("killed while its workers work", func(t *testing.T) { g.killWhileWorking(ctx, t, clock) })
-	t.Run("killed before delivery", func(t *testing.T) { g.killBeforeDelivery(ctx, t, clock) })
-	t.Run("killed after the answer was stored", g.killAfterAnswer(ctx))
+	t.Run("E2E-003 a job through three processes", g.throughThreeProcesses(ctx))
+	t.Run("RUNS-273 WRK-115 WRK-116 killed while its workers work", func(t *testing.T) { g.killWhileWorking(ctx, t, clock) })
+	t.Run("DUR-044 killed before delivery", func(t *testing.T) { g.killBeforeDelivery(ctx, t, clock) })
+	t.Run("DUR-442 killed after the answer was stored", g.killAfterAnswer(ctx))
 }
 
 // throughThreeProcesses is the journey of one run: accepted by api, given to a worker by the gateway

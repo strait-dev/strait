@@ -148,7 +148,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 // lands meanwhile waits: 2.0 s at p99 in place of 0.6 s at 800 runs a second, 3 ms from Postgres.
 //
 //nolint:paralleltest // t.Setenv cannot run in a parallel test
-func TestLoad_WorkerConcurrencyStartsAtTheAdaptiveMaximum(t *testing.T) {
+func TestLoad_WorkerConcurrencyStartsAtTheAdaptiveMaximum_CFG071(t *testing.T) {
 	setRequiredEnv(t)
 
 	cfg, err := LoadForMode("")

@@ -90,13 +90,13 @@
   {
     "name": "gateway-and-engine",
     "job": 4,
-    "run": "^TestGatewayAndEngineKills$",
+    "run": "^TestGatewayAndEngineKills_DUR049$",
     "seconds": 105
   },
   {
     "name": "gateway-outlives-engine",
     "job": 1,
-    "run": "^TestGatewayOutlivesItsEngine$",
+    "run": "^TestGatewayOutlivesItsEngine_DUR443$",
     "seconds": 75
   },
   {

@@ -73,9 +73,9 @@ func TestWorkerMessageTimes(t *testing.T) {
 	})
 }
 
-// FuzzWorkerResultBytes reads any bytes a worker sends as a message. What passes the checks of the
+// FuzzWorkerResultBytes_WRK226 reads any bytes a worker sends as a message. What passes the checks of the
 // stream and becomes a result never holds an output that the server refuses.
-func FuzzWorkerResultBytes(f *testing.F) {
+func FuzzWorkerResultBytes_WRK226(f *testing.F) {
 	seed := func(tr *workerv1.TaskResult) {
 		raw, err := proto.Marshal(resultMessage(tr))
 		require.NoError(f, err)

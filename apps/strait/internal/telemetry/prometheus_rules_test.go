@@ -255,7 +255,7 @@ func moduleRoot(t *testing.T) string {
 
 // A load the server holds is refused in bursts of a second, which average to more than one refusal a
 // second over five minutes, so the alert on a full pool compares the refusals with the requests too.
-func TestPrometheusRules_PoolSheddingComparesRefusalsWithRequests(t *testing.T) {
+func TestPrometheusRules_PoolSheddingComparesRefusalsWithRequests_OBS108(t *testing.T) {
 	t.Parallel()
 
 	var found bool

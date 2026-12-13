@@ -355,7 +355,7 @@ func TestWRK013_ForeignTokenIsRefused(t *testing.T) {
 
 // A revocation whose message is lost, with no sign that it was, ends the stream
 // within one token life (specs/streamauth).
-func TestSDK071_LostRevocationEndsWithinOneTokenLife(t *testing.T) {
+func TestSDK071_WRK223_LostRevocationEndsWithinOneTokenLife(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := openTokenStream(t, liveWorkerKey())
@@ -388,7 +388,7 @@ func TestSDK072_RotationGraceSignal(t *testing.T) {
 		})
 	})
 
-	t.Run("SDK-072 a grace later than the key's own expiry does not extend the stream", func(t *testing.T) {
+	t.Run("SDK-072 WRK-222 a grace later than the key's own expiry does not extend the stream", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			key := liveWorkerKey()
@@ -404,7 +404,7 @@ func TestSDK072_RotationGraceSignal(t *testing.T) {
 
 // A worker that reconnects under its own ID must not read on its old stream that
 // its key was revoked: an SDK stops for good on that answer.
-func TestReplacedStreamIsNotToldItsKeyEnded(t *testing.T) {
+func TestReplacedStreamIsNotToldItsKeyEnded_WRK221(t *testing.T) {
 	t.Parallel()
 
 	svc := &workerService{registry: NewConnectionRegistry()}

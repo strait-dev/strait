@@ -183,7 +183,7 @@ func TestIntegration_WorkerAnswerOfAnEarlierClaim(t *testing.T) {
 		})
 	}
 
-	t.Run("an answer of an attempt that was given up is closed and told once", func(t *testing.T) {
+	t.Run("WRK-224 an answer of an attempt that was given up is closed and told once", func(t *testing.T) {
 		f := newAnsweredClaim(t, "success", "", []byte(`{}`))
 		f.move(domain.RunStateRunning, domain.RunStateQueued, map[string]any{"attempt": f.run.Attempt + 1, "error": "worker lost"})
 
@@ -210,7 +210,7 @@ func TestIntegration_WorkerAnswerOfAnEarlierClaim(t *testing.T) {
 		assert.Empty(t, f.ignored())
 	})
 
-	t.Run("WRK-087 an answer that came after a cancel is kept beside the attempt it answers", func(t *testing.T) {
+	t.Run("RUNS-275 WRK-087 an answer that came after a cancel is kept beside the attempt it answers", func(t *testing.T) {
 		f := newAnsweredClaim(t, "success", "", []byte(`{"from":"attempt 1"}`))
 		f.move(domain.RunStateRunning, domain.RunStateQueued, map[string]any{"attempt": f.run.Attempt + 1})
 		require.NoError(t, f.q.EnqueueExisting(ctx, f.current()))

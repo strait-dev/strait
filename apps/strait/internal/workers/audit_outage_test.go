@@ -117,7 +117,7 @@ func submitInTime(t *testing.T, g *auditGroup, project, id string) error {
 }
 
 //nolint:paralleltest // replaces the worker plane's metrics.
-func TestAuditGroup_EventsOutliveAnOutage(t *testing.T) {
+func TestAuditGroup_EventsOutliveAnOutage_WRK256(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		away error
@@ -157,7 +157,7 @@ func TestAuditGroup_EventsOutliveAnOutage(t *testing.T) {
 // The transaction commits and the connection breaks before the answer arrives.
 //
 //nolint:paralleltest // replaces the worker plane's metrics.
-func TestAuditGroup_ALostAnswerStoresAnEventOnce(t *testing.T) {
+func TestAuditGroup_ALostAnswerStoresAnEventOnce_WRK256(t *testing.T) {
 	reader := setupWorkerPlaneMetricsReader(t)
 	appender := newOutageAppender(nil)
 	appender.loseAnswer = true
@@ -207,7 +207,7 @@ func detailedEvent(id string) *domain.AuditEvent {
 }
 
 //nolint:paralleltest // replaces the worker plane's metrics and the default logger.
-func TestAuditGroup_ShutdownInAnOutageKeepsItsBudgetAndLogsWhatItLoses(t *testing.T) {
+func TestAuditGroup_ShutdownInAnOutageKeepsItsBudgetAndLogsWhatItLoses_WRK257(t *testing.T) {
 	reader := setupWorkerPlaneMetricsReader(t)
 	logs := captureLog(t)
 	appender := newOutageAppender(io.ErrUnexpectedEOF)
@@ -231,7 +231,7 @@ func TestAuditGroup_ShutdownInAnOutageKeepsItsBudgetAndLogsWhatItLoses(t *testin
 }
 
 //nolint:paralleltest // replaces the worker plane's metrics and the default logger.
-func TestAuditGroup_ShutdownStoresWhatItHoldsWhenTheDatabaseIsBackInTime(t *testing.T) {
+func TestAuditGroup_ShutdownStoresWhatItHoldsWhenTheDatabaseIsBackInTime_WRK257(t *testing.T) {
 	reader := setupWorkerPlaneMetricsReader(t)
 	appender := newOutageAppender(io.ErrUnexpectedEOF)
 	g, stop := startAuditGroup(t, appender)
@@ -249,7 +249,7 @@ func TestAuditGroup_ShutdownStoresWhatItHoldsWhenTheDatabaseIsBackInTime(t *test
 // An event the Record refuses is lost as before, but whole in the log and counted.
 //
 //nolint:paralleltest // replaces the worker plane's metrics and the default logger.
-func TestAuditGroup_ARefusedEventIsLoggedAndCounted(t *testing.T) {
+func TestAuditGroup_ARefusedEventIsLoggedAndCounted_WRK258(t *testing.T) {
 	reader := setupWorkerPlaneMetricsReader(t)
 	logs := captureLog(t)
 	g, stop := startAuditGroup(t, newOutageAppender(nil))
@@ -266,7 +266,7 @@ func TestAuditGroup_ARefusedEventIsLoggedAndCounted(t *testing.T) {
 // with a database that is only slow its stream waits for room.
 //
 //nolint:paralleltest // replaces the worker plane's metrics and the default logger.
-func TestAuditGroup_TheQueueIsBounded(t *testing.T) {
+func TestAuditGroup_TheQueueIsBounded_WRK258(t *testing.T) {
 	t.Run("in an outage", func(t *testing.T) {
 		reader := setupWorkerPlaneMetricsReader(t)
 		logs := captureLog(t)
