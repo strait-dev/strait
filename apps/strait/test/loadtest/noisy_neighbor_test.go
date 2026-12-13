@@ -100,7 +100,11 @@ func runNoisyNeighbor(t *testing.T, tier p0Tier, tc noisyCase) {
 	}
 
 	t.Logf("LOAD-027 %s %s: %d projects at %d/s each, noisy at %d/s", tier.Name, tc.Name, tier.NoisyProjects, tc.Rate, tc.Rate*noisyFactor)
-	var soloP99, evenP99, besideP99, noisyP99, claimP99 []time.Duration
+	soloP99 := make([]time.Duration, 0, tier.NoisyRounds)
+	evenP99 := make([]time.Duration, 0, tier.NoisyRounds)
+	besideP99 := make([]time.Duration, 0, tier.NoisyRounds)
+	noisyP99 := make([]time.Duration, 0, tier.NoisyRounds)
+	claimP99 := make([]time.Duration, 0, tier.NoisyRounds)
 	for round := range tier.NoisyRounds {
 		solo := stack.measureQuiet(t, quiet, quietLoad, tier)
 		even := stack.measureBeside(t, quiet, quietLoad, many, tc.Rate*noisyFactor, tier)
