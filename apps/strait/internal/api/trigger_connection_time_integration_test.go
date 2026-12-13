@@ -230,8 +230,8 @@ func TestTriggerRoundTrips(t *testing.T) {
 
 	steps := strings.Join(h.tracer.steps, "\n")
 	t.Run("RUNS-292 a trigger with both run quotas counts the project's runs in one statement", func(t *testing.T) {
-		assert.Equal(t, 1, strings.Count(steps, "SELECT COUNT(*) FILTER"), steps)
-		assert.Zero(t, strings.Count(steps, "SELECT COUNT(*) FROM runs jr WHERE jr.project_id"), steps)
+		assert.Equal(t, 1, strings.Count(steps, "SELECT unfinished.runs - running.runs, running.runs FROM"), steps)
+		assert.Equal(t, 1, strings.Count(steps, "JOIN run_slots"), steps)
 	})
 	t.Run("RUNS-293 a trigger sets its statement and lock timeouts in one statement", func(t *testing.T) {
 		assert.Zero(t, strings.Count(steps, "SET LOCAL"), steps)

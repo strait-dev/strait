@@ -84,7 +84,7 @@ func TestAdmissionCountsInItsTransaction(t *testing.T) {
 
 	tx := &admissionTx{}
 	require.NoError(t, Admission{}.checkCounts(context.Background(), tx, job, quota))
-	assert.Equal(t, 2, strings.Count(strings.Join(tx.queryRowSQL, "\n"), "FROM runs"),
+	assert.Len(t, tx.queryRowSQL, 2,
 		"the project's two counts are one statement, the job's rate limit another")
 
 	for name, want := range map[string]error{"queued": ErrQueuedQuota, "active": ErrExecutingQuota, "job": ErrJobRateLimit} {
@@ -105,8 +105,11 @@ func TestAdmissionCountsOneQuotaWithItsOwnStatement(t *testing.T) {
 	} {
 		tx := &admissionTx{}
 		require.NoError(t, Admission{}.checkCounts(context.Background(), tx, job, quota), name)
-		assert.Equal(t, 2, strings.Count(strings.Join(tx.queryRowSQL, "\n"), "FROM runs"), name)
-		assert.NotContains(t, strings.Join(tx.queryRowSQL, "\n"), "FILTER", name)
+		assert.Len(t, tx.queryRowSQL, 2, "%s: the project's count and the job's rate limit", name)
+		if quota.MaxQueuedRuns == 0 {
+			assert.NotContains(t, strings.Join(tx.queryRowSQL, "\n"), "index_state",
+				"running runs are counted without reading the backlog")
+		}
 	}
 }
 
@@ -141,11 +144,9 @@ func (tx *admissionTx) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row
 	tx.queryRowSQL = append(tx.queryRowSQL, sql)
 	normalized := strings.Join(strings.Fields(sql), " ")
 	switch {
-	case strings.Contains(normalized, "COUNT(*) FILTER"):
+	case strings.Contains(normalized, "unfinished.runs - running.runs"):
 		return admissionRow{value: tx.counts["queued"], second: tx.counts["active"]}
-	case strings.Contains(normalized, "state IN ('queued', 'scheduled')"):
-		return admissionRow{value: tx.counts["queued"]}
-	case strings.Contains(normalized, "state = 'running'"):
+	case strings.Contains(normalized, "run_slots"):
 		return admissionRow{value: tx.counts["active"]}
 	case strings.Contains(normalized, "created_at >= $2"):
 		return admissionRow{value: tx.counts["job"]}

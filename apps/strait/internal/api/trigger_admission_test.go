@@ -300,9 +300,9 @@ func (tx *triggerAdmissionTx) QueryRow(_ context.Context, sql string, _ ...any) 
 	tx.queryRowSQL = append(tx.queryRowSQL, sql)
 	normalized := strings.Join(strings.Fields(sql), " ")
 	switch {
-	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "state IN ('queued', 'scheduled')"):
-		return triggerAdmissionRow{value: tx.counts["queued"]}
-	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "state = 'running'"):
+	case strings.Contains(normalized, "unfinished.runs - running.runs"):
+		return triggerAdmissionRow{value: tx.counts["queued"], second: tx.counts["active"]}
+	case strings.Contains(normalized, "run_slots"):
 		return triggerAdmissionRow{value: tx.counts["active"]}
 	case strings.Contains(normalized, "COUNT(*)") && strings.Contains(normalized, "created_at >= $2"):
 		return triggerAdmissionRow{value: tx.counts["job"]}
@@ -312,16 +312,21 @@ func (tx *triggerAdmissionTx) QueryRow(_ context.Context, sql string, _ ...any) 
 }
 
 type triggerAdmissionRow struct {
-	value any
-	err   error
+	value  any
+	second int
+	err    error
 }
 
 func (r triggerAdmissionRow) Scan(dest ...any) error {
 	if r.err != nil {
 		return r.err
 	}
-	if len(dest) != 1 {
-		return errors.New("triggerAdmissionRow expects exactly one scan destination")
+	if len(dest) == 2 {
+		second, ok := dest[1].(*int)
+		if !ok {
+			return errors.New("triggerAdmissionRow second destination is not int")
+		}
+		*second = r.second
 	}
 	switch d := dest[0].(type) {
 	case *int:
