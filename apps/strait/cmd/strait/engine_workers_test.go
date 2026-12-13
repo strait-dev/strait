@@ -14,17 +14,6 @@ import (
 func TestEngineWorkers(t *testing.T) {
 	t.Parallel()
 
-	t.Run("WRK-124 an engine leaves worker-mode runs alone until gateways deliver tasks", func(t *testing.T) {
-		t.Parallel()
-		if gatewaysDeliver {
-			t.Skip("gateways deliver tasks, so an engine sends to them")
-		}
-		var cfg worker.ExecutorConfig
-		applyGatewaysToExecutorConfig(&cfg, workerRuntimeDeps{})()
-		assert.Nil(t, cfg.WorkerDispatcher)
-		assert.Nil(t, cfg.QueueSnapshotter)
-	})
-
 	t.Run("WRK-124 one engine at a time finalizes late worker results", func(t *testing.T) {
 		t.Parallel()
 		late := &lateResultFinalizer{}

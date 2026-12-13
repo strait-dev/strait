@@ -104,7 +104,8 @@ func BenchmarkWorkerPlaneScope(b *testing.B) {
 			if _, err := queries.RequeueOpenWorkerTasks(mode.ctx, workerID, projectID, "bench"); err != nil {
 				return err
 			}
-			return queries.SetWorkerStatus(mode.ctx, workerID, projectID, domain.WorkerStatusOffline)
+			_, err := queries.EndWorkerStream(mode.ctx, store.WorkerStreamEnd{WorkerID: workerID, ProjectID: projectID})
+			return err
 		})
 	}
 }

@@ -217,8 +217,7 @@ delivery workers), `gateway` (the gRPC worker plane), and `all` (the three in on
 The Strait process whose gRPC server holds connected workers' streams and sends them runs.
 _Avoid_: Worker (that is the customer's process), broker
 _In code today_: a `gateway` process, or an `all` process with `GRPC_ENABLED=true`. The registry of streams is in
-process memory, so today only the executor in the same process dispatches worker-mode runs to them.
-`workers.Sender` is how an engine will reach a gateway in another process (`internal/workers`).
+process memory. `workers.Sender` is how an engine reaches a gateway in another process (`internal/workers`).
 
 **Ready event**:
 The PgQue event that makes a queued run claimable. A run that is queued without one, or

@@ -1628,12 +1628,14 @@ type Worker struct {
 	Version       string `json:"version"`
 	// ProtocolVersion is the worker protocol version of its newest stream, "" for a
 	// worker that last connected before versions were stored.
-	ProtocolVersion string `json:"-"`
+	ProtocolVersion string `json:"protocol_version"`
 	// Queues, JobSlugs and SlotsTotal are what the worker said when it connected, for an
 	// engine in another process. No JobSlugs means every job.
-	Queues       []string     `json:"-"`
-	JobSlugs     []string     `json:"-"`
-	SlotsTotal   int          `json:"-"`
+	Queues     []string `json:"-"`
+	JobSlugs   []string `json:"-"`
+	SlotsTotal int      `json:"-"`
+	// GatewayID is the gateway that delivers the tasks of other processes to the worker, "" for none.
+	GatewayID    string       `json:"-"`
 	Status       WorkerStatus `json:"status"`
 	LastSeenAt   time.Time    `json:"last_seen_at"`
 	RegisteredAt time.Time    `json:"registered_at"`

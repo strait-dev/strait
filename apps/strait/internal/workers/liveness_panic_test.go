@@ -20,11 +20,11 @@ type panickingLivenessStore struct {
 	flushes atomic.Int32
 }
 
-func (p *panickingLivenessStore) FlushWorkerLiveness(ctx context.Context, workers []store.WorkerLiveness) ([]store.ActiveWorkerRef, error) {
+func (p *panickingLivenessStore) FlushWorkerLiveness(ctx context.Context, gatewayID string, workers []store.WorkerLiveness) (written, moved []store.ActiveWorkerRef, err error) {
 	if p.flushes.Add(1) == 1 {
 		panic("flush bug")
 	}
-	return p.recordingLivenessStore.FlushWorkerLiveness(ctx, workers)
+	return p.recordingLivenessStore.FlushWorkerLiveness(ctx, gatewayID, workers)
 }
 
 // The flush loop of a node runs beside its streams. A panic in one pass must not

@@ -18,21 +18,17 @@ import (
 	"strait/internal/workers"
 )
 
-// gatewaysDeliver says whether a gateway sends its workers the tasks other processes wrote. While
-// it does not, the executor of a gateway claims the runs of its own workers, and an engine that
-// claimed them too would give one run two owners.
-const gatewaysDeliver = false
-
-// applyGatewaysToExecutorConfig lets the executor of a process without streams send worker-mode
-// runs to the workers of every gateway. Without it the executor leaves those runs queued. Call stop
-// once the executor has drained.
-func applyGatewaysToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRuntimeDeps) (stop func()) {
-	if !gatewaysDeliver || deps.workerPlane != nil {
-		return func() {}
-	}
+// applyWorkersToExecutorConfig lets an executor send worker-mode runs to the workers of every
+// gateway, and in a process that has streams of its own to its workers first. An executor is the only
+// owner of the runs it claims: a gateway claims none. Call stop once the executor has drained.
+func applyWorkersToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRuntimeDeps) (stop func()) {
 	sender, live, stop := startEngineSender(deps.config, deps.dispatch.queries, deps.dispatch.pool)
-	execCfg.QueueSnapshotter = live
-	execCfg.WorkerDispatcher = sender
+	if plane := deps.workerPlane; plane != nil {
+		every := workers.NewLocalFirst(plane.Registry(), plane.WorkerDispatcher(deps.config.JWTSigningKey), live, sender)
+		execCfg.QueueSnapshotter, execCfg.WorkerDispatcher = every, every
+		return stop
+	}
+	execCfg.QueueSnapshotter, execCfg.WorkerDispatcher = live, sender
 	return stop
 }
 

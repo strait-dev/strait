@@ -53,7 +53,7 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 				11,
 			)
 			require.NoError(t, err)
-			require.False(t, marked)
+			require.False(t, marked.Stored)
 		})
 	}
 
@@ -70,7 +70,7 @@ func TestIntegration_MarkWorkerTaskResultReceivedByAssignment_BindsAndPersistsRe
 		42,
 	)
 	require.NoError(t, err)
-	require.True(t, marked)
+	require.True(t, marked.Stored)
 
 	task, err := q.GetWorkerTask(ctx, taskID)
 	require.NoError(t, err)
@@ -109,7 +109,7 @@ func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHan
 	projectID, workerID, runID, taskID := seedWorkerTaskForBinding(t, ctx, q, 1)
 	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, taskID, workerID, projectID, runID, 1, "success", "", []byte(`{"ok":true}`), 7)
 	require.NoError(t, err)
-	require.True(t, marked)
+	require.True(t, marked.Stored)
 
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET result_received_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, taskID); err != nil {
 		require.Failf(t, "test failure",

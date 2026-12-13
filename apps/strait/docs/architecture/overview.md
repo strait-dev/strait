@@ -33,7 +33,7 @@ not product logic: `main.go` connects dependencies, `pools.go` opens
 |---|---|
 | `api` | the HTTP API (chi and Huma, `internal/api`) |
 | `engine` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the event relay (`internal/events`), the webhook, notification and log drain workers, the queue ticker, the usage sweeps, the pass over late worker results, the database watchdog and the queue health sampler |
-| `gateway` | the gRPC worker plane (`internal/workers`), with an executor that claims only the worker-mode runs of the queues connected to it |
+| `gateway` | the gRPC worker plane (`internal/workers`), with the loop that delivers the tasks engines address to its workers |
 | `all` | everything above, for local development and small self-host |
 
 Every mode also starts the cache bus, its share of the usage and backpressure leases, the job
@@ -41,11 +41,11 @@ dependents listener, and the connection pool samplers. An `engine` and a `gatewa
 API, so each opens an ops listener on `OPS_PORT` with `/livez`, `/readyz` and `/metrics`
 (`ops_server.go`).
 
-An `api` or a `gateway` runs no loop that has one owner. The executor of a gateway is the one part
-of the engine outside it: a worker's stream ends in the gateway's memory, so only that process can
-send it a task (`workers_wiring.go`). `engine_workers.go` holds the sender that lets an `engine` reach
-the workers of every gateway through the database. It stays off until gateways take tasks from there
-([the contract](../../internal/workers/README.md#sending-a-task-to-another-process)).
+An `api` or a `gateway` runs no loop that has one owner, and neither claims a run. A worker's stream ends
+in the gateway's memory, so an `engine` sends it a task through a database row: `engine_workers.go` holds the
+sender and `gateway_workers.go` the delivery
+([the contract](../../internal/workers/README.md#sending-a-task-to-another-process)). An `all` process hands
+its own workers their tasks in memory, and sends to the workers of gateways as an engine does.
 
 ## From trigger to run to dispatch
 
@@ -64,9 +64,8 @@ the workers of every gateway through the database. It stays off until gateways t
    ([`internal/wake`](../../internal/wake/README.md)). The executor of an `engine` wakes on it
    (`queue.NewQueueNotifier`) or on its poll interval, then claims up to its free capacity
    (`internal/worker/executor_dequeue.go`): HTTP runs first, then runs for worker queues that
-   have a connected worker on this replica. Fair-share mode round-robins across partitions. A
-   worker-mode run is claimed by the process that holds the worker's stream, so a `gateway`
-   runs an executor limited to those queues (`startWorkerPlaneExecutor`).
+   have a connected worker with a free slot, on this process or on a gateway. Fair-share mode
+   round-robins across partitions.
 4. **Dispatch.** The claimed run is `running`; the executor checks the endpoint guards
    (`executor_dispatch_guards.go`), and calls customer code through
    [`internal/dispatch`](../../internal/dispatch/README.md): a signed POST to an HTTP endpoint,

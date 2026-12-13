@@ -257,10 +257,11 @@ func TestRegistryReservesByJob_WRK063(t *testing.T) {
 
 	t.Run("WRK-063 the jobs, queues and slots of a worker reach its row", func(t *testing.T) {
 		t.Parallel()
-		row := workerRow(ConnectedWorker{Queues: []string{"a", "b"}, JobSlugs: []string{"resize"}, SlotsTotal: 7})
+		row := workerRow(ConnectedWorker{Queues: []string{"a", "b"}, JobSlugs: []string{"resize"}, SlotsTotal: 7}, "gateway-1")
 		assert.Equal(t, "a", row.QueueName)
 		assert.Equal(t, []string{"a", "b"}, row.Queues)
 		assert.Equal(t, []string{"resize"}, row.JobSlugs)
 		assert.Equal(t, 7, row.SlotsTotal)
+		assert.Equal(t, "gateway-1", row.GatewayID)
 	})
 }

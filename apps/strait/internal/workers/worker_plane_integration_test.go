@@ -53,14 +53,26 @@ func startLiveStream(t *testing.T, svc *workerService, rawKey, workerID string, 
 	ctx, cancel := context.WithCancel(context.Background())
 	stream := newBlockingWorkerStream(ctx, rawKey)
 	live := &liveStream{stream: stream, done: make(chan error, 1), workerID: workerID, cancel: cancel}
-	t.Cleanup(cancel)
+	ended := make(chan struct{})
+	t.Cleanup(func() {
+		// What the stream does last must not run into the next test.
+		cancel()
+		select {
+		case <-ended:
+		case <-time.After(10 * time.Second):
+			assert.Fail(t, "the stream did not end", "worker %s", workerID)
+		}
+	})
 	stream.recvCh <- &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{
 		Registration: &workerv1.WorkerRegistration{
 			ProtocolVersion: testProtocolVersion, WorkerId: workerID, Name: "scripted", Hostname: "host-" + workerID, SdkVersion: "1.0.0",
 			SdkLanguage: "go", Queues: queues, SlotsTotal: slots, SlotsAvailable: slots,
 		},
 	}}
-	go func() { live.done <- svc.StreamTasks(stream) }()
+	go func() {
+		defer close(ended)
+		live.done <- svc.StreamTasks(stream)
+	}()
 	select {
 	case msg := <-stream.sentCh:
 		require.NotNil(t, msg.GetAck(), "the first server message is the registration ack")
@@ -266,7 +278,8 @@ func TestIntegration_WorkerPlane_CancelReachesWorker(t *testing.T) {
 		select {
 		case msg := <-live.stream.sentCh:
 			require.NotNil(t, msg.GetCancelTask(), "got %T", msg.Payload)
-			assert.Equal(t, run.ID, msg.GetCancelTask().RunId)
+			assert.Equal(t, publicRunID(run.ID), msg.GetCancelTask().RunId)
+			assert.NotEmpty(t, msg.GetCancelTask().GetAssignmentId())
 		case <-time.After(10 * time.Second):
 			require.FailNow(t, "no cancel message pushed to the worker")
 		}
@@ -507,7 +520,7 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "no assignment pushed to the worker")
 	}
-	require.Equal(t, run.ID, assignment.RunId)
+	require.Equal(t, publicRunID(run.ID), assignment.RunId)
 	require.NotEmpty(t, assignment.RunTokenJwt)
 
 	live.send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Ack{Ack: &workerv1.Acknowledged{Id: run.ID}}})

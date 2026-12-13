@@ -115,6 +115,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	if err != nil {
 		return err
 	}
+	readRunID(firstMsg)
 	reg, err := workerRegistrationFromFirstMessage(firstMsg)
 	if err != nil {
 		return err
@@ -133,7 +134,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	}
 	configureGRPCSentryWorkerScope(ctx, reg.GetWorkerId(), reg.GetName(), reg.GetHostname(), reg.GetSdkLanguage(), reg.GetSdkVersion())
 
-	registered, err = s.registerWorkerStream(apiKey, projectID, reg, token, connection)
+	registered, err = s.registerWorkerStream(ctx, apiKey, projectID, reg, token, connection)
 	if err != nil {
 		return err
 	}
@@ -141,15 +142,19 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	// The row is written before anything else is done for this worker id: a
 	// refusal means the id belongs to a live worker of another environment, or to
 	// one whose open tasks are in another environment.
-	if err := s.dbUpsertWorker(ctx, registered.worker); err != nil {
+	if err := s.dbUpsertWorker(ctx, registered.worker); errors.Is(err, store.ErrWorkerIDInUse) {
 		s.registry.Deregister(reg.GetWorkerId(), registered.worker.regToken)
 		return refusef(workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE, "register worker: %v", store.ErrWorkerIDInUse)
+	} else if err != nil {
+		slog.Warn("grpc worker registration: not recorded", fieldWorkerID, reg.GetWorkerId(), fieldError, err)
+		s.releaseLostStream(projectID, registered.worker)
+		return errRegistrationNotStored
 	}
 	recordWorkerStreamsOpen(ctx, reg.GetQueues(), 1)
 
 	// Reconcile in-flight tasks from the registration (reconnect recovery).
 	// Passing workerID enables the adversarial ownership check.
-	if err := s.reconcileInFlightTasks(ctx, reg.GetWorkerId(), projectID, reg.GetInFlightTasks()); err != nil {
+	if err := s.settleTasksOfWorker(ctx, registered.worker, reg.GetInFlightTasks()); err != nil {
 		recordWorkerStreamsOpen(ctx, reg.GetQueues(), -1)
 		recordWorkerStreamDisconnect(ctx, streamDisconnectReason(err))
 		s.releaseLostStream(projectID, registered.worker)
@@ -250,18 +255,28 @@ type registeredWorkerStream struct {
 }
 
 func (s *workerService) registerWorkerStream(
+	ctx context.Context,
 	apiKey *domain.APIKey,
 	projectID string,
 	reg *workerv1.WorkerRegistration,
 	token *streamToken,
 	connection workerConnection,
 ) (registeredWorkerStream, error) {
-	sendCh := make(chan *workerv1.ServerMessage, 32)
+	queued := sendQueueSize
+	if s.delivery != nil {
+		queued += int(reg.GetSlotsTotal())
+	}
+	sendCh := make(chan *workerv1.ServerMessage, queued)
 	cw := newConnectedWorkerFromRegistration(reg, apiKey, projectID, sendCh)
 	cw.token = token
 	cw.live = newStreamLiveness(connection.reservationID, cw.Status, time.Now())
 	cw.live.renewedAt = connection.reservedAt
-	if err := s.registry.Register(cw); err != nil {
+	err := s.registry.Register(cw)
+	if s.delivery != nil {
+		// Their engines offer tasks the replaced stream never sent to other workers.
+		s.delivery.decline(ctx, cw.unsent)
+	}
+	if err != nil {
 		return registeredWorkerStream{}, refusef(workerv1.ErrorCode_ERROR_CODE_WORKER_ID_IN_USE, "register worker: %v", err)
 	}
 
@@ -322,6 +337,7 @@ func newConnectedWorkerFromRegistration(
 		SDKLanguage:     reg.GetSdkLanguage(),
 		ProtocolVersion: reg.GetProtocolVersion(),
 		Queues:          reg.GetQueues(),
+		JobSlugs:        reg.GetJobSlugs(),
 		SlotsTotal:      reg.GetSlotsTotal(),
 		SlotsAvailable:  reg.GetSlotsAvailable(),
 		Status:          wordActive,
@@ -427,7 +443,7 @@ var errFirstMessageNotRegistration = refuse(&workerv1.ErrorDetail{
 // registrations without doing any state mutation. Extracted as a pure
 // function so it is exhaustively unit-testable.
 //
-// Slot-count checks defend the dispatcher: reserveStreamForQueue ranks
+// Slot-count checks defend the dispatcher: reserveStream ranks
 // workers by SlotsAvailable, so a worker advertising an oversized or
 // negative slot count could either monopolize dispatch or wedge it. We
 // trust the worker to report its own concurrency, but only within bounds
@@ -540,13 +556,34 @@ func validateRegisteredDescription(reg *workerv1.WorkerRegistration) error {
 	return nil
 }
 
+// settleTasksOfWorker records what the worker reported of the tasks it had, and ends those it no longer
+// has. A process that dispatches to its workers itself goes on without the second part when it fails:
+// its own tasks do not depend on it.
+func (s *workerService) settleTasksOfWorker(ctx context.Context, w *ConnectedWorker, reported []*workerv1.InFlightTask) error {
+	if err := s.reconcileInFlightTasks(ctx, w.WorkerID, w.ProjectID, reported); err != nil {
+		return err
+	}
+	err := s.settleEarlierTasks(ctx, w, reported)
+	if err == nil {
+		return nil
+	}
+	slog.Warn("grpc worker registration: tasks of earlier streams not settled",
+		fieldWorkerID, w.WorkerID, fieldProjectID, w.ProjectID, fieldError, err)
+	if s.delivery == nil {
+		return nil
+	}
+	return errRegistrationNotStored
+}
+
 // dbUpsertWorker writes the worker row and its first stream lease at
-// registration, without waiting for the next liveness flush. It returns an error
-// only for store.ErrWorkerIDInUse; any other failure is logged, and the next
-// flush writes the row.
+// registration, without waiting for the next liveness flush. In a process that
+// dispatches to its workers itself it returns an error only for
+// store.ErrWorkerIDInUse; any other failure is logged, and the next flush writes
+// the row. In a gateway the row is how engines find the worker, and what keeps an
+// older stream from speaking for it, so every failure is returned.
 func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker) error {
-	if err := s.queries.RegisterWorker(ctx, workerRow(*cw)); err != nil {
-		if errors.Is(err, store.ErrWorkerIDInUse) {
+	if err := s.queries.RegisterWorker(ctx, workerRow(*cw, s.gatewayID())); err != nil {
+		if s.delivery != nil || errors.Is(err, store.ErrWorkerIDInUse) {
 			return err
 		}
 		slog.Warn("grpc: immediate db upsert on registration failed",
@@ -556,6 +593,9 @@ func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker)
 		return nil
 	}
 	if err := s.queries.RenewWorkerStreamLease(ctx, cw.WorkerID, cw.ProjectID, time.Now().Add(s.workerConnectionLease())); err != nil {
+		if s.delivery != nil {
+			return err
+		}
 		slog.Warn("grpc: initial worker stream lease failed",
 			fieldWorkerID, cw.WorkerID,
 			fieldProjectID, cw.ProjectID,

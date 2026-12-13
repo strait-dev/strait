@@ -8597,6 +8597,9 @@
           "project_id": {
             "type": "string"
           },
+          "protocol_version": {
+            "type": "string"
+          },
           "queue_name": {
             "type": "string"
           },
@@ -8617,6 +8620,7 @@
           "queue_name",
           "hostname",
           "version",
+          "protocol_version",
           "status",
           "last_seen_at",
           "registered_at"

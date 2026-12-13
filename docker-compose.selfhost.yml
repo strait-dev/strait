@@ -362,6 +362,7 @@ services:
       OPS_BIND_ADDR:
       OPS_PORT:
       GRPC_ENABLED:
+      GATEWAY_ID:
       GRPC_PORT:
       GRPC_TLS_CERT_PATH:
       GRPC_TLS_KEY_PATH:

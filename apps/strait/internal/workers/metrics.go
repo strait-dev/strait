@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -22,6 +23,8 @@ type workerPlaneMetrics struct {
 	livenessRows      metric.Int64Counter
 	logLines          metric.Int64Counter
 	messagesDelayed   metric.Int64Counter
+	gatewayTasks      metric.Int64Counter
+	gatewayErrors     metric.Int64Counter
 	auditGroupCommits metric.Int64Counter
 	auditGroupItems   metric.Int64Histogram
 	auditGroupCommit  metric.Float64Histogram
@@ -93,8 +96,23 @@ func newWorkerPlaneMetrics() workerPlaneMetrics {
 		logLines:          logLines,
 		messagesDelayed:   messagesDelayed,
 	}
+	m.registerGatewayInstruments(meter)
 	m.registerAuditInstruments(meter)
 	return m
+}
+
+// registerGatewayInstruments adds the instruments of a gateway's delivery loop.
+func (m *workerPlaneMetrics) registerGatewayInstruments(meter metric.Meter) {
+	m.gatewayTasks, _ = meter.Int64Counter(
+		"strait_grpc_worker_gateway_tasks_total",
+		metric.WithDescription("Tasks a gateway claimed, by result: queued, unreachable, no_slot, queue_full or not_built"),
+		metric.WithUnit("1"),
+	)
+	m.gatewayErrors, _ = meter.Int64Counter(
+		"strait_grpc_worker_gateway_errors_total",
+		metric.WithDescription("Failed statements of a gateway's delivery loop by step"),
+		metric.WithUnit("1"),
+	)
 }
 
 // registerAuditInstruments adds the instruments of the audit group commit.
@@ -143,6 +161,26 @@ func recordWorkerLivenessFlush(ctx context.Context, rows int, err error) {
 	}
 	grpcMetrics.livenessFlushes.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 	grpcMetrics.livenessRows.Add(ctx, int64(rows))
+}
+
+// recordGatewayDelivery counts one claimed task by what became of it.
+func recordGatewayDelivery(ctx context.Context, err error) {
+	result := "queued"
+	switch {
+	case errors.Is(err, ErrTargetUnreachable):
+		result = "unreachable"
+	case errors.Is(err, errNoFreeSlot):
+		result = "no_slot"
+	case errors.Is(err, errSendQueueFull):
+		result = "queue_full"
+	case err != nil:
+		result = "not_built"
+	}
+	grpcMetrics.gatewayTasks.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
+}
+
+func recordGatewayDeliveryError(ctx context.Context, step string) {
+	grpcMetrics.gatewayErrors.Add(ctx, 1, metric.WithAttributes(attribute.String("step", step)))
 }
 
 func recordWorkerStreamsOpen(ctx context.Context, queues []string, delta int64) {

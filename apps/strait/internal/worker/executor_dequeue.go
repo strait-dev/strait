@@ -30,15 +30,8 @@ type workerQueueAvailabilitySnapshotter interface {
 // dequeueRuns fetches up to capacity runs from the queue in two passes: the
 // HTTP-eligible runs first, then the worker-eligible ones. In fair-share mode
 // the HTTP pass round-robins across the partitions and both passes claim only
-// their projects' runs. An executor limited to worker queues makes only the
-// second pass.
+// their projects' runs.
 func (e *Executor) dequeueRuns(ctx context.Context, capacity int) ([]domain.JobRun, int, error) {
-	if e.workerQueuesOnly {
-		claimed := newClaimedRunBatch(capacity)
-		requested := max(e.appendWorkerRuns(ctx, &claimed), 0)
-		return claimed.runs, requested, nil
-	}
-
 	// Pass 1: HTTP-eligible runs (any replica can dispatch these).
 	claimed := newClaimedRunBatch(capacity)
 	runs, err := e.dequeueHTTPRuns(ctx, claimed.remaining())

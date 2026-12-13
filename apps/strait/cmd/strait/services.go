@@ -1055,7 +1055,7 @@ func observeExecutor(deps workerRuntimeDeps, p *worker.Pool) {
 // and returns the pool.
 //
 //nolint:maintidx // the start order of one executor and the drain that stops it
-func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
+func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	g := deps.group
 	cfg := deps.config
 	metrics := deps.metrics
@@ -1085,8 +1085,7 @@ func startExecutor(deps workerRuntimeDeps, workerQueuesOnly bool) *worker.Pool {
 	slog.Info("worker queue listen/notify enabled", "channel", queue.QueueWakeChannel)
 
 	execCfg := buildExecutorConfig(deps, p, wakeCh, notifier, adaptive)
-	execCfg.WorkerQueuesOnly = workerQueuesOnly
-	stopGateways := applyGatewaysToExecutorConfig(&execCfg, deps)
+	stopGateways := applyWorkersToExecutorConfig(&execCfg, deps)
 
 	exec := worker.NewExecutor(execCfg)
 	if workerPlane != nil {
@@ -1536,7 +1535,6 @@ func buildExecutorConfig(
 		DeadLetterCap:            newDeadLetterCap(cfg, deps.dispatch.queries),
 	}
 	applyUsageToExecutorConfig(&execCfg, deps)
-	applyWorkerPlaneToExecutorConfig(&execCfg, deps.workerPlane, cfg.JWTSigningKey)
 	return execCfg
 }
 

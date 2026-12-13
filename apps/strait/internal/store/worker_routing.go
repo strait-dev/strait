@@ -522,3 +522,32 @@ func (q *Queries) FinishGatewayCancels(ctx context.Context, system SystemScope, 
 	}
 	return nil
 }
+
+// ClaimedTask is a task a gateway claimed and whose worker has not acknowledged it.
+type ClaimedTask struct {
+	ID        string
+	WorkerID  string
+	ProjectID string
+}
+
+// ListClaimedGatewayTasks returns the tasks this gateway claimed that are open and not acknowledged. A
+// claim whose answer was lost leaves some the gateway does not know of.
+func (q *Queries) ListClaimedGatewayTasks(ctx context.Context, system SystemScope, gatewayID string) ([]ClaimedTask, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListClaimedGatewayTasks")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list claimed gateway tasks: %w", err)
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT id::text, worker_id, project_id::text FROM worker_tasks
+		WHERE gateway_id = $1 AND engine_id IS NOT NULL AND status = 'assigned' AND delivered_at IS NOT NULL`, gatewayID)
+	if err != nil {
+		return nil, fmt.Errorf("list claimed gateway tasks: %w", err)
+	}
+	tasks, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ClaimedTask])
+	if err != nil {
+		return nil, fmt.Errorf("list claimed gateway tasks: %w", err)
+	}
+	return tasks, nil
+}

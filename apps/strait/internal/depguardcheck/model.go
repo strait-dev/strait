@@ -260,6 +260,7 @@ func ExemptDirs() []string {
 func WiringFiles() []string {
 	return []string{
 		"cmd/strait/engine_workers.go",
+		"cmd/strait/gateway_workers.go",
 		"cmd/strait/main.go",
 		"cmd/strait/migrate.go",
 		"cmd/strait/pools.go",

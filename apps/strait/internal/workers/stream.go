@@ -94,6 +94,14 @@ var (
 	}
 )
 
+// errRegistrationNotStored closes a stream whose worker the database does not know to be here.
+var errRegistrationNotStored = &streamCloseError{
+	code:   codes.Unavailable,
+	reason: "registration_not_stored",
+	msg:    "the registration could not be stored; reconnect",
+	detail: workerv1.ErrorCode_ERROR_CODE_UNAVAILABLE,
+}
+
 func workerDisconnectChannel(projectID, workerID string) string {
 	return "worker:disconnect:" + projectID + ":" + workerID
 }
@@ -139,6 +147,11 @@ type workerService struct {
 	// its stream's receive loop. With a nil channel every result is stored by the
 	// loop itself.
 	resultWrites chan struct{}
+	// delivery sends the workers of this process the tasks other processes addressed to it. It is
+	// nil in a process that dispatches to its workers itself.
+	delivery *delivery
+	// notifyEngine wakes the engine of another process. Without it engines poll.
+	notifyEngine func(channel string)
 }
 
 type workerStreamLoopConfig struct {
@@ -205,6 +218,9 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		withStreamGuard(newWorkerStreamGuardForWorker(cw)),
 	)
 	firstErr := <-streamErr
+	if s.delivery != nil {
+		s.delivery.decline(context.WithoutCancel(cfg.ctx), s.registry.endDelivery(cw))
+	}
 	if workerStreamEndedByTransport(cfg.ctx, firstErr) {
 		// The send loop or a listener can report the end of the stream before
 		// the receive loop has read a result that arrived ahead of the close.
@@ -299,6 +315,7 @@ func (s *workerService) startWorkerRecvLoop(
 			if !handle {
 				continue
 			}
+			readRunID(msg)
 			// What a worker sends for one run is handled in the order it was sent.
 			results.wait(runIDOf(msg))
 			if !gate.enter() {
@@ -437,7 +454,12 @@ func (s *workerService) releaseLostStream(projectID string, worker *ConnectedWor
 	if s.registry.Deregister(worker.WorkerID, worker.regToken) {
 		s.liveness.quiesce()
 		worker.handoff.lose()
-		s.recordDisconnect(projectID, worker.WorkerID)
+		// Engines of other processes wait this much longer for what the worker has to report.
+		var grace time.Duration
+		if s.delivery != nil {
+			grace = defaultLostStreamGrace
+		}
+		s.recordDisconnect(projectID, worker.WorkerID, grace)
 	}
 }
 
@@ -583,6 +605,10 @@ func grpcWorkerLogChannel(runID string) string {
 // the workers row stays in `active` forever after a clean disconnect and the
 // audit log is missing the disconnect event entirely.
 func (s *workerService) finalizeDisconnect(projectID, workerID string) {
+	if s.delivery != nil {
+		s.recordDisconnect(projectID, workerID, 0)
+		return
+	}
 	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), projectID), 5*time.Second)
 	defer cancel()
 	reason := "worker disconnected before reporting result"
@@ -605,14 +631,14 @@ func (s *workerService) finalizeDisconnect(projectID, workerID string) {
 		)
 		s.enqueueRecoveredWorkerRuns(ctx, lost.RequeuedRunIDs)
 	}
-	s.recordDisconnect(projectID, workerID)
+	s.recordDisconnect(projectID, workerID, 0)
 }
 
-// recordDisconnect marks the worker offline and announces that its stream ended.
-func (s *workerService) recordDisconnect(projectID, workerID string) {
+// recordDisconnect takes the worker out of service and announces that its stream ended.
+func (s *workerService) recordDisconnect(projectID, workerID string, grace time.Duration) {
 	ctx, cancel := context.WithTimeout(store.ProjectScopedContext(context.Background(), projectID), 5*time.Second)
 	defer cancel()
-	if err := s.queries.SetWorkerStatus(ctx, workerID, projectID, domain.WorkerStatusOffline); err != nil {
+	if err := s.endStream(ctx, projectID, workerID, grace); err != nil {
 		slog.Warn("grpc worker disconnect: failed to mark offline",
 			fieldWorkerID, workerID, fieldError, err)
 	}

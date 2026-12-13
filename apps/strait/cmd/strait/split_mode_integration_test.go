@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -307,13 +309,13 @@ func (s splitStack) completesAWorkerRun(t *testing.T) {
 	}, 30*time.Second, 200*time.Millisecond)
 }
 
-// A gateway runs the executor of the worker-mode runs it dispatches, so it
-// reports that executor and the backlog as an engine does, on its ops listener.
-func TestOBS085_GatewayReportsItsExecutor(t *testing.T) {
+// The engine is the only process that claims runs, so it alone reports an executor and the backlog on
+// its ops listener.
+func TestOBS085_OnlyTheEngineReportsAnExecutor(t *testing.T) {
 	s, _ := newDeployment(t)
-	ops := s.start(t, config.ModeGateway)
+	engine := s.start(t, config.ModeEngine)
 
-	get := func(path string) string {
+	get := func(ops, path string) string {
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, ops+path, nil)
 		require.NoError(t, err)
 		req.Header.Set("X-Internal-Secret", s.secret)
@@ -328,12 +330,211 @@ func TestOBS085_GatewayReportsItsExecutor(t *testing.T) {
 
 	// The executor's checks are in the next health sample.
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		ready := get("/readyz")
+		ready := get(engine, "/readyz")
 		assert.Contains(c, ready, `"worker_pool"`)
 		assert.Contains(c, ready, `"queue_depth"`)
 
-		metrics := get("/metrics")
+		metrics := get(engine, "/metrics")
 		assert.Contains(c, metrics, "strait_worker_pool_running")
 		assert.Contains(c, metrics, "strait_queue_depth{")
 	}, 15*time.Second, 200*time.Millisecond)
+
+	// The processes of this test share one metrics registry, so only one of them is asked for metrics.
+	gateway := s.start(t, config.ModeGateway)
+	assert.NotContains(t, get(gateway, "/readyz"), `"worker_pool"`)
+}
+
+// ownerLog records which process moved each run. Every process connects with its mode as the
+// application name, so a trigger can tell who wrote.
+const ownerLog = `
+CREATE TABLE owner_log (run_id uuid, attempt int, claim bigint, moved_by text, what text);
+CREATE FUNCTION log_run_owner() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+	IF TG_TABLE_NAME = 'runs' THEN
+		INSERT INTO owner_log VALUES (NEW.id, NEW.attempt, NULL, current_setting('application_name'), OLD.state || ' to ' || NEW.state);
+	ELSIF TG_OP = 'INSERT' THEN
+		INSERT INTO owner_log VALUES (NEW.run_id, NEW.attempt_number, NEW.claim_generation, current_setting('application_name'), 'claim');
+	ELSE
+		INSERT INTO owner_log VALUES (NEW.run_id, NEW.attempt_number, NEW.claim_generation, current_setting('application_name'), 'end');
+	END IF;
+	RETURN NULL;
+END $$;
+CREATE TRIGGER log_run_owner AFTER UPDATE OF state ON runs FOR EACH ROW WHEN (OLD.state IS DISTINCT FROM NEW.state) EXECUTE FUNCTION log_run_owner();
+CREATE TRIGGER log_attempt_claim AFTER INSERT ON run_attempts FOR EACH ROW EXECUTE FUNCTION log_run_owner();
+CREATE TRIGGER log_attempt_end AFTER UPDATE OF outcome ON run_attempts FOR EACH ROW WHEN (OLD.outcome IS NULL AND NEW.outcome IS NOT NULL) EXECUTE FUNCTION log_run_owner();
+GRANT INSERT ON owner_log TO PUBLIC;`
+
+// wanderingWorker answers its tasks and changes gateway all the time. It reports what it still has
+// when it connects again, as an SDK does.
+type wanderingWorker struct {
+	id    string
+	addrs []string
+	key   string
+
+	mu   sync.Mutex
+	runs map[string][]string
+}
+
+func (w *wanderingWorker) session(ctx context.Context, addr string, stay time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, stay)
+	defer cancel()
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	stream, err := workerv1.NewWorkerServiceClient(conn).StreamTasks(
+		metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+w.key)))
+	if err != nil {
+		return err
+	}
+	if err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{
+		Registration: &workerv1.WorkerRegistration{
+			WorkerId: w.id, Name: w.id, Queues: []string{"owner-queue"}, SdkVersion: "test/1.0", SdkLanguage: "go", Hostname: "split-test",
+			ProtocolVersion: protocol.Current().Protocol.Newest().String(), SlotsTotal: 4, SlotsAvailable: 4,
+		},
+	}}); err != nil {
+		return err
+	}
+	for {
+		msg, err := stream.Recv()
+		if err != nil {
+			return err
+		}
+		task := msg.GetTaskAssignment()
+		if task == nil {
+			continue
+		}
+		w.mu.Lock()
+		call := fmt.Sprintf("%s/%d", task.GetRunId(), task.GetAttempt())
+		w.runs[call] = append(w.runs[call], task.GetAssignmentId())
+		w.mu.Unlock()
+		// Some streams end with the answer on the wire and some before it.
+		time.Sleep(time.Duration(rand.IntN(120)) * time.Millisecond)
+		if err := stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{
+			TaskResult: &workerv1.TaskResult{
+				RunId: task.GetRunId(), Status: "success", OutputJson: []byte(`{"ok":true}`),
+				AssignmentId: task.GetAssignmentId(), Attempt: task.GetAttempt(),
+			},
+		}}); err != nil {
+			return err
+		}
+	}
+}
+
+// TestWRK170_OneOwnerPerRun pins that the engine alone owns worker-mode runs: it claims them, it ends
+// their attempts and it moves them, whatever happens to the streams in the gateways.
+func TestWRK170_OneOwnerPerRun(t *testing.T) {
+	s, databaseURL := newDeployment(t)
+	as := func(name string) {
+		u, err := url.Parse(databaseURL)
+		require.NoError(t, err)
+		query := u.Query()
+		query.Set("application_name", name)
+		u.RawQuery = query.Encode()
+		t.Setenv("DATABASE_URL", u.String())
+	}
+	as("api")
+	s.start(t, config.ModeAPI)
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	_, err = pool.Exec(ctx, ownerLog)
+	require.NoError(t, err)
+	require.NoError(t, store.New(pool).CreateProject(ctx, &domain.Project{ID: s.project, OrgID: "org-split", Name: "split"}))
+
+	as("engine")
+	s.start(t, config.ModeEngine)
+	addrs := make([]string, 2)
+	for i := range addrs {
+		port := freeTCPPort(t)
+		addrs[i] = "127.0.0.1:" + strconv.Itoa(port)
+		t.Setenv("GRPC_PORT", strconv.Itoa(port))
+		as(fmt.Sprintf("gateway-%d", i+1))
+		s.start(t, config.ModeGateway)
+	}
+
+	var key struct {
+		Key string `json:"key"`
+	}
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/api-keys", map[string]any{
+		"project_id": s.project, "name": "owner-worker", "scopes": []string{"workers:connect"}, "expires_in_days": 1,
+	}, &key))
+	var job struct {
+		ID string `json:"id"`
+	}
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/jobs/", map[string]any{
+		"project_id": s.project, "name": "owner-job", "slug": "owner-job",
+		"execution_mode": "worker", "queue_name": "owner-queue", "max_attempts": 10, "timeout_secs": 30,
+		"retry_strategy": "fixed", "retry_delays_secs": []int{1},
+	}, &job))
+
+	workerCtx, stopWorkers := context.WithCancel(ctx)
+	var loops conc.WaitGroup
+	t.Cleanup(func() { stopWorkers(); loops.Wait() })
+	workers := make([]*wanderingWorker, 4)
+	for i := range workers {
+		w := &wanderingWorker{id: fmt.Sprintf("owner-%d", i), addrs: addrs, key: key.Key, runs: map[string][]string{}}
+		workers[i] = w
+		loops.Go(func() {
+			for n := i; workerCtx.Err() == nil; n++ {
+				_ = w.session(workerCtx, w.addrs[n%len(w.addrs)], time.Duration(150+rand.IntN(450))*time.Millisecond)
+			}
+		})
+	}
+
+	const total = 80
+	ids := make([]string, total)
+	for i := range ids {
+		var run struct {
+			ID string `json:"id"`
+		}
+		require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/jobs/"+job.ID+"/trigger",
+			map[string]any{"payload": map[string]any{"n": i}}, &run))
+		ids[i] = run.ID
+		time.Sleep(20 * time.Millisecond)
+	}
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var completed int
+		assert.NoError(c, pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE id = ANY ($1::uuid[]) AND state = 'completed'`, ids).Scan(&completed))
+		assert.Equal(c, total, completed)
+	}, 90*time.Second, 200*time.Millisecond)
+
+	rows, err := pool.Query(ctx, `SELECT moved_by, what, count(*) FROM owner_log GROUP BY 1, 2 ORDER BY 1, 2`)
+	require.NoError(t, err)
+	movers := map[string]bool{}
+	var moves []string
+	for rows.Next() {
+		var by, what string
+		var n int
+		require.NoError(t, rows.Scan(&by, &what, &n))
+		movers[by] = true
+		moves = append(moves, fmt.Sprintf("%s: %s %d", by, what, n))
+	}
+	require.NoError(t, rows.Err())
+	t.Log(strings.Join(moves, "; "))
+	assert.Equal(t, map[string]bool{"engine": true}, movers, "only the engine claims, ends and moves runs")
+
+	var twice int
+	require.NoError(t, pool.QueryRow(ctx, `
+		SELECT count(*) FROM (SELECT 1 FROM owner_log WHERE what IN ('claim', 'end') GROUP BY run_id, attempt, what HAVING count(*) > 1)`).Scan(&twice))
+	assert.Zero(t, twice, "an attempt is claimed once and ends once")
+
+	calls := map[string][]string{}
+	for _, w := range workers {
+		w.mu.Lock()
+		for call, assignments := range w.runs {
+			calls[call] = append(calls[call], assignments...)
+		}
+		w.mu.Unlock()
+	}
+	assert.GreaterOrEqual(t, len(calls), total)
+	for call, assignments := range calls {
+		assert.Len(t, assignments, 1, "an attempt reaches one worker: %s", call)
+	}
+	var retried int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE id = ANY ($1::uuid[]) AND attempt > 1`, ids).Scan(&retried))
+	t.Logf("%d of %d runs were retried", retried, total)
+	assert.Positive(t, retried, "no stream ended with a task, so the test proved nothing")
 }

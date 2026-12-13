@@ -21,7 +21,9 @@ kill a process there.
 |---|---|---|
 | `WorkerAfterClaim` | `worker.after_claim` | after the executor claimed a batch, before the pool gets it |
 | `WorkerBeforeDispatch` | `worker.before_dispatch` | run is `running`, before the endpoint call |
-| `WorkersAfterTaskRow` | `workers.after_task_row` | the row of a worker task committed, the worker's stream not told |
+| `WorkersAfterTaskRow` | `workers.after_task_row` | the row of a worker task committed, neither the worker's stream nor its gateway told |
+| `WorkersAfterDeliveryClaim` | `workers.after_delivery_claim` | a gateway claimed tasks, none of them queued on a stream |
+| `WorkersAfterSend` | `workers.after_send` | an assignment written to a worker's stream, its answer not read |
 | `WorkerAfterDispatch` | `worker.after_dispatch` | endpoint replied, result not saved |
 | `WorkerBeforeComplete` | `worker.before_complete` | before the terminal completion write, for every outcome (completed, failed, timed out), so it also fires when the write then fails and is retried |
 | `WorkerAfterComplete` | `worker.after_complete` | only after the terminal completion write succeeded, for every outcome |

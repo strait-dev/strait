@@ -51,7 +51,7 @@ func BenchmarkLogLine(b *testing.B) {
 	worker := makeWorker("logline-worker", projectID, testutil.ID("logline-key"), []string{"default"}, 4)
 	require.NoError(b, registry.Register(worker))
 	queries := store.New(grpcTestEnv.DB.Pool)
-	require.NoError(b, queries.RegisterWorker(ctx, workerRow(*worker)))
+	require.NoError(b, queries.RegisterWorker(ctx, workerRow(*worker, "")))
 	require.NoError(b, queries.CreateWorkerTask(ctx, &domain.WorkerTask{
 		ID: uuid.Must(uuid.NewV7()).String(), WorkerID: worker.WorkerID, RunID: runID,
 		ProjectID: projectID, Attempt: 1, Status: domain.WorkerTaskStatusAssigned,

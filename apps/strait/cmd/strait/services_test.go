@@ -17,8 +17,6 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/scheduler"
 	"strait/internal/store"
-	"strait/internal/worker"
-	"strait/internal/workers"
 )
 
 func TestWorkerShutdownTelemetryLogsContainExpectedFields(t *testing.T) {
@@ -179,55 +177,6 @@ func TestStartGRPCServer_DisabledReturnsNil(t *testing.T) {
 	srv, err := startGRPCServer(pool.New().WithContext(context.Background()), cfg, nil, nil, nil, nil, "test", nil)
 	require.NoError(t, err)
 	require.Nil(t, srv)
-}
-
-func TestApplyWorkerPlaneToExecutorConfig_WiresDispatcherAndSnapshotter(t *testing.T) {
-	t.Parallel()
-
-	t.Helper()
-
-	cfg := &config.Config{
-		GRPCEnabled:          true,
-		GRPCPort:             0,
-		GRPCKeepaliveTime:    30 * time.Second,
-		GRPCKeepaliveTimeout: 10 * time.Second,
-		JWTSigningKey:        "jwt-signing-key",
-	}
-	plane, err := workers.NewServer(cfg, nil, noopServicePub{})
-	require.NoError(t, err)
-
-	defer plane.GracefulStop()
-
-	execCfg := workerExecutorConfigForTest()
-	applyWorkerPlaneToExecutorConfig(&execCfg, plane, "jwt-signing-key")
-	require.NotNil(t, execCfg.
-		QueueSnapshotter,
-	)
-	require.NotNil(t, execCfg.
-		WorkerDispatcher,
-	)
-	require.Nil(t, execCfg.
-		QueueSnapshotter.
-		SnapshotWorkerQueues())
-}
-
-func TestApplyWorkerPlaneToExecutorConfig_NilPlaneLeavesConfigUntouched(t *testing.T) {
-	t.Parallel()
-
-	t.Helper()
-
-	execCfg := workerExecutorConfigForTest()
-	applyWorkerPlaneToExecutorConfig(&execCfg, nil, "jwt-signing-key")
-	require.Nil(t, execCfg.
-		QueueSnapshotter,
-	)
-	require.Nil(t, execCfg.
-		WorkerDispatcher,
-	)
-}
-
-func workerExecutorConfigForTest() worker.ExecutorConfig {
-	return worker.ExecutorConfig{}
 }
 
 // TestAnomalyMonitorStore_SatisfiesInterface fails to build if the wrapper

@@ -90,36 +90,21 @@ func FuzzQueueName(f *testing.F) {
 	})
 }
 
-// FuzzReplicaID feeds random HOSTNAME values through the ReplicaID path.
-// It must always return a non-empty string and never panic.
-func FuzzReplicaID(f *testing.F) {
-	// Seed corpus.
-	f.Add("test-pod-1")
+// FuzzRunID reads any text a worker may send as a run id: the forms of one run are one id, and any
+// other text stays what it is.
+func FuzzRunID(f *testing.F) {
+	f.Add("0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b")
 	f.Add("")
-	f.Add(strings.Repeat("h", 255))
-	f.Add("pod\x00null")
-	f.Add("pod with spaces")
-	f.Add("pod\nnewline")
+	f.Add("run_")
+	f.Add("run_\x00")
+	f.Add(strings.Repeat("r", 4096))
 
-	f.Fuzz(func(t *testing.T, hostname string) {
-		// Reset sync.Once between fuzz iterations to observe each hostname.
-		replicaIDOnce.Do(func() {}) // Ensure once has run before reset
-		// We can't reset sync.Once safely in a fuzz target without data races,
-		// so we test the pure hash/fallback logic instead.
-
-		// Verify that hashGRPCAPIKey with random input never panics and returns non-empty.
-		hash := hashGRPCAPIKey(hostname)
-		assert.NotEmpty(t, hash)
-
-		// The actual ReplicaID logic: if hostname non-empty, use it; else UUID.
-		var id string
-		if hostname != "" {
-			id = hostname
-		} else {
-			// Fallback would produce a UUID; verify the invariant holds.
-			id = "fallback-uuid-simulated"
+	f.Fuzz(func(t *testing.T, text string) {
+		id := internalRunID(text)
+		assert.Equal(t, id, internalRunID(id))
+		if id != text {
+			assert.Equal(t, text, publicRunID(id))
 		}
-		assert.NotEmpty(t, id)
 	})
 }
 

@@ -8,8 +8,14 @@ import (
 
 	"github.com/sourcegraph/conc"
 
+	"strait/internal/crashpoint"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
+
+// sendQueueSize is how many messages wait for a worker that is slow to read before dispatchers wait
+// with them. A gateway's queue also has room for a task in every slot, because its delivery never
+// waits.
+const sendQueueSize = 32
 
 // sendLoopOption tunes startWorkerSendLoop.
 type sendLoopOption func(*sendLoopConfig)
@@ -88,6 +94,9 @@ func startWorkerSendLoop(
 					streamErr <- fmt.Errorf("send: %w", err)
 					return
 				}
+				if msg.GetTaskAssignment() != nil {
+					crashpoint.Hit(crashpoint.WorkersAfterSend)
+				}
 			}
 		}
 	})
@@ -113,7 +122,7 @@ func newSendStallWatch(stall time.Duration, sendCh <-chan *workerv1.ServerMessag
 		if !w.armed {
 			return
 		}
-		if len(sendCh) < cap(sendCh) {
+		if len(sendCh) < min(cap(sendCh), sendQueueSize) {
 			w.timer.Reset(w.recheck)
 			return
 		}

@@ -42,7 +42,7 @@ type assignmentSigner struct {
 func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*workerv1.TaskAssignment, error) {
 	call := &task.Call
 	a := &workerv1.TaskAssignment{
-		RunId:          task.RunID,
+		RunId:          publicRunID(task.RunID),
 		JobSlug:        call.JobSlug,
 		Queue:          call.Queue,
 		PayloadJson:    task.Payload,
@@ -68,7 +68,8 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 	}
 	a.RunTokenJwt = signed
 
-	// The assignment is signed like an HTTP call: over the timestamp, the run ID, and the payload.
+	// The assignment is signed like an HTTP call: over the timestamp, the run ID as it
+	// is sent, and the payload.
 	if task.SigningSecret == "" {
 		if call.Signed {
 			return nil, errNoAssignmentSecret
@@ -81,7 +82,7 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 	}
 	ts := strconv.FormatInt(now.UTC().Unix(), 10)
 	a.HmacTimestamp = ts
-	a.HmacSignature = straitcrypto.SignRequest([]byte(secret), ts, task.RunID, task.Payload)
+	a.HmacSignature = straitcrypto.SignRequest([]byte(secret), ts, a.GetRunId(), task.Payload)
 	return a, nil
 }
 

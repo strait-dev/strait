@@ -51,6 +51,11 @@ const (
 	// WorkersAfterTaskRow fires after the row of a worker task is committed and before the process
 	// that holds the worker's stream is told.
 	WorkersAfterTaskRow Point = "workers.after_task_row"
+	// WorkersAfterDeliveryClaim fires after a gateway claimed tasks and before any of them is queued
+	// on its worker's stream.
+	WorkersAfterDeliveryClaim Point = "workers.after_delivery_claim"
+	// WorkersAfterSend fires after an assignment was written to a worker's stream.
+	WorkersAfterSend Point = "workers.after_send"
 )
 
 // Kill points around the statements that move many runs.
@@ -147,6 +152,8 @@ func Names() []Point {
 		WorkerAfterClaim,
 		WorkerBeforeDispatch,
 		WorkersAfterTaskRow,
+		WorkersAfterDeliveryClaim,
+		WorkersAfterSend,
 		WorkerAfterDispatch,
 		WorkerBeforeComplete,
 		WorkerAfterComplete,

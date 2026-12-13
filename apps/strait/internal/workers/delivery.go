@@ -1,0 +1,336 @@
+package workers
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"strait/internal/crashpoint"
+	"strait/internal/store"
+	"strait/internal/telemetry"
+	workerv1 "strait/internal/workers/proto/workerv1"
+)
+
+const (
+	// deliveryPollInterval is how often a gateway looks for tasks when nothing wakes it. It bounds
+	// what a lost notification costs.
+	deliveryPollInterval = 500 * time.Millisecond
+	// deliveryStatementTimeout bounds each statement of the loop. A worker that connects waits for
+	// the claim under way, so it bounds that wait too.
+	deliveryStatementTimeout = 5 * time.Second
+	// deliveryBatch is how many tasks or cancels one statement takes.
+	deliveryBatch = 256
+	// orphanWatch is how long after a failed claim or decline the gateway looks for tasks the
+	// database says it claimed and that no stream of it has.
+	orphanWatch = 15 * time.Second
+
+	unbuildableAssignmentError = "the server could not build the assignment; see its log"
+)
+
+// deliveryStore is what the loop reads and writes; store.Queries is the implementation.
+type deliveryStore interface {
+	ClaimGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string, limit int) ([]store.GatewayTask, error)
+	DeclineGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string, taskIDs []string) ([]string, error)
+	ListClaimedGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string) ([]store.ClaimedTask, error)
+	ListGatewayCancels(ctx context.Context, system store.SystemScope, gatewayID string, limit int) ([]store.GatewayCancel, error)
+	FinishGatewayCancels(ctx context.Context, system store.SystemScope, gatewayID string, taskIDs []string) error
+	MarkGatewayTaskResultReceived(
+		ctx context.Context, gatewayID, taskID, workerID, projectID, runID string, attempt int,
+		status, errorMessage string, output []byte, durationMS int64,
+	) (store.WorkerTaskReceipt, error)
+}
+
+var _ deliveryStore = (*store.Queries)(nil)
+
+// delivery sends the workers of this gateway the tasks that engines addressed to it. One goroutine
+// claims them in the order they were written and queues each on its worker's stream, so a worker
+// gets its tasks one at a time and in that order. A claimed task is queued or declined before the
+// next claim. specs/gatewayroute is its model.
+type delivery struct {
+	gatewayID string
+	store     deliveryStore
+	registry  *ConnectionRegistry
+	signer    assignmentSigner
+	woken     <-chan struct{}
+	// notify tells an engine that a task it waits for is closed. It is a hint.
+	notify func(channel string)
+	poll   time.Duration
+
+	// claiming is held from a claim until its tasks are queued or declined, and read locked by a
+	// connecting worker while it settles the tasks of its earlier streams. So that worker never
+	// sees a task that is claimed and that no stream has yet.
+	claiming sync.RWMutex
+
+	// orphansUntil is the unix-nanosecond time at which the loop stops looking for claimed tasks
+	// that no stream has.
+	orphansUntil atomic.Int64
+
+	// told are the cancels the worker got and whose row may still ask for them. It belongs to the loop.
+	told map[string]struct{}
+}
+
+func (d *delivery) run(ctx context.Context) {
+	ticker := time.NewTicker(d.poll)
+	defer ticker.Stop()
+	for {
+		polled := false
+		select {
+		case <-ctx.Done():
+			return
+		case <-d.woken:
+		case <-ticker.C:
+			polled = true
+		}
+		telemetry.RunRecovered("grpc worker delivery", func() { d.pass(ctx, polled) })
+	}
+}
+
+// pass delivers what waits. A wake that found tasks was about those, so cancels wait for the next
+// wake or poll then.
+func (d *delivery) pass(ctx context.Context, polled bool) {
+	claimed := 0
+	for {
+		n := d.deliver(ctx)
+		claimed += n
+		if n < deliveryBatch {
+			break
+		}
+	}
+	if polled || claimed == 0 {
+		d.passOnCancels(ctx)
+	}
+	if polled && time.Now().UnixNano() < d.orphansUntil.Load() {
+		d.declineOrphans(ctx)
+	}
+}
+
+// deliver claims one batch and queues it. It returns how many tasks it claimed.
+func (d *delivery) deliver(ctx context.Context) int {
+	d.claiming.Lock()
+	defer d.claiming.Unlock()
+
+	claimCtx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
+	tasks, err := d.store.ClaimGatewayTasks(claimCtx, taskRoutingScope, d.gatewayID, deliveryBatch)
+	cancel()
+	if err != nil {
+		// The claim may have committed before its answer was lost.
+		d.failed(ctx, "claim", err)
+		return 0
+	}
+	if len(tasks) == 0 {
+		return 0
+	}
+	crashpoint.Hit(crashpoint.WorkersAfterDeliveryClaim)
+
+	var undelivered []string
+	for i := range tasks {
+		task := &tasks[i]
+		assignment, err := d.signer.assignment(*task, time.Now())
+		if err != nil {
+			d.refuse(ctx, task, err)
+			continue
+		}
+		err = d.registry.deliver(task, &workerv1.ServerMessage{
+			Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: assignment},
+		})
+		recordGatewayDelivery(ctx, err)
+		if err != nil {
+			undelivered = append(undelivered, task.ID)
+		}
+	}
+	d.decline(ctx, undelivered)
+	return len(tasks)
+}
+
+// decline gives tasks no worker got back to their engines, which look for other workers.
+func (d *delivery) decline(ctx context.Context, taskIDs []string) {
+	if len(taskIDs) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
+	defer cancel()
+	engines, err := d.store.DeclineGatewayTasks(ctx, taskRoutingScope, d.gatewayID, taskIDs)
+	if err != nil {
+		d.failed(ctx, "decline", err)
+		return
+	}
+	d.wakeEngines(engines)
+}
+
+// refuse ends the attempt of a task whose assignment cannot be built. No other gateway can build it
+// either, so it is an answer and not a decline.
+func (d *delivery) refuse(ctx context.Context, task *store.GatewayTask, cause error) {
+	slog.ErrorContext(ctx, "grpc worker delivery: assignment could not be built",
+		"task_id", task.ID, "run_id", task.RunID, fieldError, cause)
+	recordGatewayDelivery(ctx, cause)
+	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
+	defer cancel()
+	receipt, err := d.store.MarkGatewayTaskResultReceived(ctx, d.gatewayID, task.ID, task.WorkerID, task.ProjectID,
+		task.RunID, task.Attempt, wordFailed, unbuildableAssignmentError, nil, 0)
+	if err != nil {
+		d.failed(ctx, "refuse", err)
+		return
+	}
+	d.wakeEngines([]string{receipt.EngineID})
+}
+
+// passOnCancels tells workers which tasks to stop. A worker whose queue is full is told at a later
+// pass, and one that is not connected needs no telling.
+func (d *delivery) passOnCancels(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
+	defer cancel()
+	cancels, err := d.store.ListGatewayCancels(ctx, taskRoutingScope, d.gatewayID, deliveryBatch)
+	if err != nil {
+		d.failed(ctx, "list cancels", err)
+		return
+	}
+	if len(cancels) == 0 {
+		clear(d.told)
+		return
+	}
+	var finished []string
+	for _, c := range cancels {
+		if _, told := d.told[c.TaskID]; !told {
+			err := d.registry.cancel(c.ProjectID, c.WorkerID, c.TaskID, cancelMessage(c.RunID, c.TaskID, cancelReasonStopped))
+			if errors.Is(err, errSendQueueFull) {
+				continue
+			}
+			d.told[c.TaskID] = struct{}{}
+		}
+		finished = append(finished, c.TaskID)
+	}
+	if len(finished) == 0 {
+		return
+	}
+	if err := d.store.FinishGatewayCancels(ctx, taskRoutingScope, d.gatewayID, finished); err != nil {
+		d.failed(ctx, "finish cancels", err)
+		return
+	}
+	for _, id := range finished {
+		delete(d.told, id)
+	}
+}
+
+// declineOrphans gives back the tasks of a claim whose answer was lost, and those whose decline
+// failed. Only this loop claims, so a task the database says is claimed was queued before, by this
+// loop, or never will be.
+func (d *delivery) declineOrphans(ctx context.Context) {
+	d.claiming.Lock()
+	defer d.claiming.Unlock()
+	listCtx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
+	tasks, err := d.store.ListClaimedGatewayTasks(listCtx, taskRoutingScope, d.gatewayID)
+	cancel()
+	if err != nil {
+		d.failed(ctx, "list claimed", err)
+		return
+	}
+	d.decline(ctx, d.registry.unknown(tasks))
+}
+
+func (d *delivery) failed(ctx context.Context, step string, err error) {
+	d.orphansUntil.Store(time.Now().Add(orphanWatch).UnixNano())
+	if ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	recordGatewayDeliveryError(ctx, step)
+	slog.WarnContext(ctx, "grpc worker delivery: statement failed, trying again", "step", step, fieldError, err)
+}
+
+func (d *delivery) wakeEngines(engines []string) { wakeEngines(d.notify, engines) }
+
+// wakeEngines tells each engine that a task it waits for is closed. Without notify they find out by
+// polling.
+func wakeEngines(notify func(channel string), engines []string) {
+	if notify == nil {
+		return
+	}
+	for _, engine := range engines {
+		if engine != "" {
+			notify(EngineChannel(engine))
+		}
+	}
+}
+
+// cancelMessage tells a worker to stop one task.
+func cancelMessage(runID, taskID, reason string) *workerv1.ServerMessage {
+	return &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_CancelTask{
+		CancelTask: &workerv1.CancelTask{RunId: publicRunID(runID), AssignmentId: taskID, Reason: reason},
+	}}
+}
+
+// settleEarlierTasks ends the tasks of the worker's earlier streams that it no longer has, before the
+// new stream is sent anything the worker does not expect. reported are the tasks the worker named
+// when it registered.
+func (s *workerService) settleEarlierTasks(ctx context.Context, w *ConnectedWorker, reported []*workerv1.InFlightTask) error {
+	if s.delivery != nil {
+		s.delivery.claiming.RLock()
+		defer s.delivery.claiming.RUnlock()
+	}
+	keep := s.registry.tasksOf(w)
+	for _, t := range reported {
+		keep = append(keep, t.GetAssignmentId())
+	}
+	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
+	defer cancel()
+	engines, open, err := s.queries.TakeOverWorkerTasks(ctx, store.WorkerHandover{
+		WorkerID: w.WorkerID, ProjectID: w.ProjectID, GatewayID: s.gatewayID(), Keep: keep,
+	})
+	if err != nil {
+		return err
+	}
+	wakeEngines(s.notifyEngine, engines)
+	s.registry.tookOver(w, open)
+	return nil
+}
+
+// gatewayID is the name of this process as a gateway, empty when it delivers for no other process.
+func (s *workerService) gatewayID() string {
+	if s.delivery == nil {
+		return ""
+	}
+	return s.delivery.gatewayID
+}
+
+// takeGatewayAnswer makes one try at storing an answer that came on the stream, and gives the task's
+// slot back once it is settled.
+func (s *workerService) takeGatewayAnswer(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
+	if err := s.storeGatewayResult(ctx, workerID, projectID, tr); err != nil {
+		return err
+	}
+	s.registry.answered(projectID, workerID, tr.GetAssignmentId())
+	return nil
+}
+
+// storeGatewayResult makes one try at storing what a worker of this gateway answered. The engine that
+// waits for it moves the run. It gives no slot back: a task the worker reports as finished when it
+// registers takes none of the new stream's.
+func (s *workerService) storeGatewayResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
+	receipt, err := s.queries.MarkGatewayTaskResultReceived(ctx, s.gatewayID(), tr.GetAssignmentId(), workerID, projectID,
+		tr.GetRunId(), int(tr.GetAttempt()), tr.GetStatus(), tr.GetErrorMessage(), copyJSONBytes(tr.GetOutputJson()), tr.GetDurationMs())
+	if err != nil {
+		return err
+	}
+	s.registry.runsOf(projectID, workerID).closed(tr.GetRunId())
+	if !receipt.Stored {
+		slog.WarnContext(ctx, "grpc task result: rejected, the worker has no such open assignment",
+			fieldWorkerID, workerID, "run_id", tr.GetRunId())
+		return nil
+	}
+	wakeEngines(s.notifyEngine, []string{receipt.EngineID})
+	return nil
+}
+
+// endStream takes the worker out of service once its stream is over.
+func (s *workerService) endStream(ctx context.Context, projectID, workerID string, grace time.Duration) error {
+	engines, err := s.queries.EndWorkerStream(ctx, store.WorkerStreamEnd{
+		WorkerID: workerID, ProjectID: projectID, GatewayID: s.gatewayID(), Grace: grace,
+	})
+	if err != nil {
+		return err
+	}
+	wakeEngines(s.notifyEngine, engines)
+	return nil
+}

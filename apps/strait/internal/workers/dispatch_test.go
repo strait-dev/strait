@@ -942,7 +942,7 @@ func TestWorkerDispatch_ContextCancelWhileWaiting(t *testing.T) {
 	defer cancel()
 
 	// Test sendCancel does not block when channel is available.
-	d.sendCancel(sendCh, "run-3", cancelReasonStopped)
+	d.sendCancel(sendCh, cancelMessage("run-3", "task-3", cancelReasonStopped))
 
 	// Drain the cancel message.
 	select {
@@ -966,7 +966,7 @@ func TestWorkerDispatch_ContextCancelWhileWaiting(t *testing.T) {
 func TestWorkerDispatch_SendCancel_NilChannel_WRK094(t *testing.T) {
 	t.Parallel()
 	d := &WorkerDispatcher{}
-	d.sendCancel(nil, "run-1", cancelReasonStopped) // must not panic
+	d.sendCancel(nil, cancelMessage("run-nil", "task-nil", cancelReasonStopped)) // must not panic
 }
 
 func TestWorkerDispatch_MarkTaskFailedAfterAbort_NilQueriesSafe(t *testing.T) {

@@ -32,6 +32,8 @@ var (
 	// ErrCallRequeued is ErrTargetUnreachable for a worker whose loss already sent the run back
 	// to the queue. The caller has nothing left to move.
 	ErrCallRequeued = fmt.Errorf("%w, and its run was requeued", ErrTargetUnreachable)
+	// ErrWorkerLost is ErrTargetUnreachable for a worker that went away after it was sent the call.
+	ErrWorkerLost = fmt.Errorf("%w, its worker left before it answered", ErrTargetUnreachable)
 	// ErrBadResult reports an answer whose output the result schema rejects.
 	ErrBadResult = errors.New("dispatch: result does not match the result schema")
 

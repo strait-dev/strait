@@ -103,12 +103,16 @@ func TestWriteByProjectIDBindsItsProject(t *testing.T) {
 		app := appRolePool(t, ctx, mode, nil)
 		q := store.NewWithContextRouting(store.NewScopedPool(app, app, false))
 		offline := string(domain.WorkerStatusOffline)
+		end := func(ctx context.Context, workerID, projectID string) error {
+			_, err := q.EndWorkerStream(ctx, store.WorkerStreamEnd{WorkerID: workerID, ProjectID: projectID})
+			return err
+		}
 
 		t.Run("DB-025 in a transaction held to a sibling "+mode.String(), func(t *testing.T) {
 			sibling, target, workerID := newID(), newID(), "bound-"+newID()
 			register(t, target, workerID)
 			require.NoError(t, q.WithTx(store.ProjectScopedContext(ctx, sibling), func(txCtx context.Context, tx store.DBTX) error {
-				require.NoError(t, q.SetWorkerStatus(txCtx, workerID, target, domain.WorkerStatusOffline))
+				require.NoError(t, end(txCtx, workerID, target))
 
 				var bound string
 				require.NoError(t, tx.QueryRow(txCtx, `SELECT current_setting('app.current_project_id')`).Scan(&bound))
@@ -121,14 +125,14 @@ func TestWriteByProjectIDBindsItsProject(t *testing.T) {
 		t.Run("DB-025 with no scope on the context "+mode.String(), func(t *testing.T) {
 			target, workerID := newID(), "bound-"+newID()
 			register(t, target, workerID)
-			require.NoError(t, q.SetWorkerStatus(ctx, workerID, target, domain.WorkerStatusOffline))
+			require.NoError(t, end(ctx, workerID, target))
 			assert.Equal(t, offline, status(t, target, workerID))
 		})
 
 		t.Run("DB-025 a row of another project stays out of reach "+mode.String(), func(t *testing.T) {
 			theirs, mine, workerID := newID(), newID(), "bound-"+newID()
 			register(t, theirs, workerID)
-			require.NoError(t, q.SetWorkerStatus(ctx, workerID, mine, domain.WorkerStatusOffline))
+			require.NoError(t, end(ctx, workerID, mine))
 			assert.Equal(t, string(domain.WorkerStatusActive), status(t, theirs, workerID),
 				"naming a project binds that project, so another project's row is not reached")
 		})

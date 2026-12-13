@@ -86,9 +86,6 @@ type ExecutorConfig struct {
 	// Typically injected from grpc.ConnectionRegistry via the QueueSnapshotter
 	// interface to avoid a circular import.
 	QueueSnapshotter QueueSnapshotter
-	// WorkerQueuesOnly limits claims to the queues QueueSnapshotter reports, for
-	// a process that holds worker streams and runs no HTTP dispatch.
-	WorkerQueuesOnly bool
 	// WorkerDispatcher handles gRPC-based dispatch for ExecutionModeWorker runs.
 	// Injected from the gRPC server to avoid a circular import.
 	WorkerDispatcher WorkerRunDispatcher
@@ -247,7 +244,6 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		degraded:             cfg.Degraded,
 		dbCircuit:            queue.NewDBCircuit(cfg.DBCircuitConfig),
 		queueSnapshotter:     cfg.QueueSnapshotter,
-		workerQueuesOnly:     cfg.WorkerQueuesOnly,
 		workerDispatcher:     cfg.WorkerDispatcher,
 		queueMetrics:         queueMetrics,
 	}

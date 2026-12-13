@@ -11,7 +11,8 @@ import (
 )
 
 // Workers is the worker plane as dispatch uses it. workers.WorkerDispatcher sends to
-// the streams of its own process, workers.Sender to those of other processes.
+// the streams of its own process, workers.Sender to those of gateways, and
+// workers.LocalFirst to both.
 type Workers interface {
 	// WorkerDispatch sends the run to a connected worker and waits for its
 	// result. The idempotency key travels on ctx.
@@ -21,6 +22,7 @@ type Workers interface {
 var (
 	_ Workers = (*workers.WorkerDispatcher)(nil)
 	_ Workers = (*workers.Sender)(nil)
+	_ Workers = (*workers.LocalFirst)(nil)
 	_ Target  = (*WorkerTarget)(nil)
 )
 
@@ -64,6 +66,8 @@ func workerError(err error) error {
 		return fmt.Errorf("%w: %w", ErrNoWorkerAvailable, err)
 	case errors.Is(err, workers.ErrWorkerTaskRequeued):
 		return fmt.Errorf("%w: %w", ErrCallRequeued, err)
+	case errors.Is(err, workers.ErrWorkerLost):
+		return fmt.Errorf("%w: %w", ErrWorkerLost, err)
 	case errors.Is(err, workers.ErrWorkerGone):
 		return fmt.Errorf("%w: %w", ErrTargetUnreachable, err)
 	default:

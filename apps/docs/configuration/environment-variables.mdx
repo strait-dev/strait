@@ -389,6 +389,7 @@ Use these when running connected workers.
 | Variable | Default | Description |
 |---|---|---|
 | `GRPC_ENABLED` | `true` | Enable the gRPC worker streaming server, which runs in `gateway` and `all` mode. A `gateway` refuses to start without it. |
+| `GATEWAY_ID` | hostname | Name of a `gateway` in the database and the logs. Each process adds a random end to it, so two gateways with one name, or a restarted one, never share tasks. |
 | `GRPC_BIND_ADDR` | `127.0.0.1` | Address for the gRPC server. |
 | `GRPC_PORT` | `50051` | gRPC server port. |
 | `GRPC_ALLOW_PLAINTEXT` | `false` | Allow plaintext gRPC on non-loopback addresses. |
@@ -464,7 +465,7 @@ A trigger holds a trigger connection from its first statement to its commit, so 
 
 - A per-pool variable replaces that pool's share, and the process then opens the sum of the pools.
 - Below 16 connections one pool serves every path, and the per-pool variables are refused at startup.
-- The sessions that listen for wake-ups stay outside the budget: one in an `api` process, two in a `gateway`, and up to seven in an `engine` or `all` process. `DATABASE_PURGE_URL` adds a pool of 2.
+- The sessions that listen for wake-ups stay outside the budget: one in an `api` process, two in a `gateway`, and up to eight in an `engine` or `all` process. `DATABASE_PURGE_URL` adds a pool of 2.
 - The dispatch, timer, and background pools serve work that spans projects, so they connect with [the platform connection](/guides/deployment#platform-connection). With `DATABASE_DIRECT_URL` set they reach PostgreSQL directly, not through a pooler: size `max_connections` for them.
 - Connections report `strait-api`, `strait-trigger`, `strait-dispatch`, `strait-timer`, `strait-background`, `strait-analytics`, or `strait-locks` as `application_name` (not with `DB_PGBOUNCER_MODE`), and the `strait_db_pool_*` metrics carry a `pool` label.
 

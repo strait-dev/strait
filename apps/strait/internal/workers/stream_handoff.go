@@ -92,6 +92,16 @@ func (h *streamHandoff) wasReplaced() bool {
 	return h.isReplaced && !h.isLost
 }
 
+// over reports whether the stream will send nothing more.
+func (h *streamHandoff) over() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.isReplaced
+}
+
 func (h *streamHandoff) sent(assignmentID string) bool {
 	if h == nil {
 		return true
@@ -100,6 +110,16 @@ func (h *streamHandoff) sent(assignmentID string) bool {
 	defer h.mu.Unlock()
 	_, ok := h.claimed[assignmentID]
 	return ok
+}
+
+// adopt records an assignment an earlier stream sent.
+func (h *streamHandoff) adopt(assignmentID string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.claimed[assignmentID] = struct{}{}
 }
 
 // forget drops an assignment whose dispatch has ended.

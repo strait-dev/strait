@@ -28,7 +28,7 @@ func (e *abandonedTaskError) Error() string { return e.message }
 // answers are worth another attempt is decided by
 // dispatch.TargetRejectedError.Retryable.
 //
-//nolint:cyclop // one ordered table of failure classes: the order of the cases is the rule
+//nolint:cyclop,gocyclo // one ordered table of failure classes: the order of the cases is the rule
 func runFailureReason(err error) domain.FailureReason {
 	var rejected *dispatch.TargetRejectedError
 	var answered *domain.EndpointError
@@ -40,6 +40,8 @@ func runFailureReason(err error) domain.FailureReason {
 	case errors.Is(err, dispatch.ErrTargetBlocked), isBudgetError(err):
 		// A spent budget stays spent on the next attempt.
 		return domain.FailureReasonNonRetryable
+	case errors.Is(err, dispatch.ErrWorkerLost):
+		return domain.FailureReasonCrash
 	case errors.Is(err, dispatch.ErrTargetUnreachable), errors.Is(err, dispatch.ErrNoWorkerAvailable):
 		return domain.FailureReasonUnreachable
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, dispatch.ErrCallTimedOut):

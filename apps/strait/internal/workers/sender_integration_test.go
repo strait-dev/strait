@@ -115,7 +115,7 @@ func (r *routing) run() *domain.JobRun {
 	r.t.Helper()
 	ctx := context.Background()
 	running := domain.RunStateRunning
-	run := testutil.BuildRun(r.job, &testutil.RunOpts{ID: new(uuid.NewString()), Status: &running})
+	run := testutil.BuildRun(r.job, &testutil.RunOpts{ID: new(uuid.Must(uuid.NewV7()).String()), Status: &running})
 	run.ExecutionMode = domain.ExecutionModeWorker
 	run.Payload = []byte(`{"n":1}`)
 	require.NoError(r.t, r.q.CreateRun(ctx, run))
@@ -235,7 +235,7 @@ func (g *gateway) answer(ctx context.Context, task store.GatewayTask) bool {
 		workertask.StatusSuccess, "", []byte(`{"by":"`+task.WorkerID+`"}`), 3)
 	assert.NoError(g.r.t, err)
 	g.r.notify(EngineChannel(task.EngineID))
-	return stored
+	return stored.Stored
 }
 
 func (g *gateway) got() []store.GatewayTask {
@@ -392,7 +392,7 @@ func TestSenderRoutesAcrossGateways(t *testing.T) {
 			r.lease("w1", -time.Second)
 		})
 		_, err := engine.WorkerDispatch(within(t), run, r.job)
-		require.ErrorIs(t, err, ErrWorkerGone)
+		require.ErrorIs(t, err, ErrWorkerLost)
 		assert.Empty(t, g2.got(), "the first worker may have done the work, so no other gets it in this attempt")
 		assert.False(t, g1.answer(within(t), g1.got()[0]))
 		assert.True(t, r.callRecorded(run.ID), "a call that was sent is owed")
@@ -634,7 +634,7 @@ func TestGatewaySweepsLeaveRoutedTasks(t *testing.T) {
 		require.NoError(t, r.q.CreateWorkerTask(ctx, task))
 		stored, err := r.q.MarkWorkerTaskResultReceivedByAssignment(ctx, task.ID, "w1", r.projectID, run.ID, task.Attempt, "success", "", nil, 1)
 		require.NoError(t, err)
-		require.True(t, stored)
+		require.True(t, stored.Stored)
 		late, err := r.q.ClaimRecoverableWorkerTaskResults(ctx, time.Now().Add(time.Minute), 10)
 		require.NoError(t, err)
 		assert.Empty(t, late)
@@ -643,5 +643,83 @@ func TestGatewaySweepsLeaveRoutedTasks(t *testing.T) {
 		late, err = r.q.ClaimRecoverableWorkerTaskResults(ctx, time.Now().Add(time.Minute), 10)
 		require.NoError(t, err)
 		assert.Len(t, late, 1)
+	})
+	// A run that its engine left behind is moved by the reaper, which knows nothing of task rows. The
+	// row counts as a taken slot of its worker until something closes it.
+	t.Run("WRK-126 the rows of an engine that died stop holding slots of their workers", func(t *testing.T) {
+		r := newRouting(t)
+		ctx := within(t)
+		r.worker("w1", "g1", 2)
+		waiting, sent := r.run(), r.run()
+		for _, run := range []*domain.JobRun{sent, waiting} {
+			require.NoError(t, r.q.CreateWorkerTask(ctx, &domain.WorkerTask{
+				ID: uuid.Must(uuid.NewV7()).String(), WorkerID: "w1", RunID: run.ID, ProjectID: r.projectID, Attempt: run.Attempt,
+				Status: domain.WorkerTaskStatusAssigned, GatewayID: "g1", EngineID: "dead", Call: &domain.WorkerCall{},
+			}))
+			if run == sent {
+				claimed, err := r.q.ClaimGatewayTasks(ctx, taskRoutingScope, "g1", 10)
+				require.NoError(t, err)
+				require.Len(t, claimed, 1)
+			}
+		}
+		_, err := r.env.DB.Pool.Exec(ctx, `
+			UPDATE run_attempts SET outcome = 'failed', finished_at = now() WHERE run_id = ANY ($1::uuid[])`, []string{sent.ID, waiting.ID})
+		require.NoError(t, err)
+		_, err = r.env.DB.Pool.Exec(ctx, `UPDATE runs SET attempt = attempt + 1 WHERE id = ANY ($1::uuid[])`, []string{sent.ID, waiting.ID})
+		require.NoError(t, err)
+		open := func() int {
+			found, err := r.q.ListRoutableWorkers(ctx, taskRoutingScope, "alive", []store.WorkerRoute{
+				{ProjectID: r.projectID, EnvironmentID: r.job.EnvironmentID, Queue: r.job.Queue},
+			})
+			require.NoError(t, err)
+			require.Len(t, found[0], 1)
+			return found[0][0].OpenTasks
+		}
+		require.Equal(t, 2, open())
+
+		lost, err := r.q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-time.Minute), "stale")
+		require.NoError(t, err)
+		assert.Zero(t, lost.Tasks, "a live engine that is about to close its row gets the time to")
+		_, err = r.env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET assigned_at = now() - interval '2 minutes' WHERE project_id = $1`, r.projectID)
+		require.NoError(t, err)
+		_, err = r.env.DB.Pool.Exec(ctx, `UPDATE run_attempts SET finished_at = now() - interval '2 minutes' WHERE project_id = $1`, r.projectID)
+		require.NoError(t, err)
+		lost, err = r.q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-time.Minute), "stale")
+		require.NoError(t, err)
+		assert.Equal(t, int64(2), lost.Tasks)
+		assert.Empty(t, lost.RequeuedRunIDs, "the reaper has moved the runs")
+		assert.Zero(t, open())
+		cancels, err := r.q.ListGatewayCancels(ctx, taskRoutingScope, "g1", 10)
+		require.NoError(t, err)
+		require.Len(t, cancels, 1, "a worker that may still run the task is told to stop, and one that never got it is not")
+		assert.Equal(t, sent.ID, cancels[0].RunID)
+	})
+
+	t.Run("WRK-067 the lost task of an earlier attempt is closed and leaves the run alone", func(t *testing.T) {
+		r := newRouting(t)
+		ctx := within(t)
+		r.worker("lost", "", 2)
+		r.worker("lost-current", "", 2)
+		behind, current := r.run(), r.run()
+		for workerID, run := range map[string]*domain.JobRun{"lost": behind, "lost-current": current} {
+			require.NoError(t, r.q.CreateWorkerTask(ctx, &domain.WorkerTask{
+				ID: uuid.Must(uuid.NewV7()).String(), WorkerID: workerID, RunID: run.ID, ProjectID: r.projectID, Attempt: run.Attempt,
+				Status: domain.WorkerTaskStatusAssigned,
+			}))
+		}
+		_, err := r.env.DB.Pool.Exec(ctx, `UPDATE runs SET attempt = attempt + 1 WHERE id = $1`, behind.ID)
+		require.NoError(t, err)
+		_, err = r.env.DB.Pool.Exec(ctx,
+			`UPDATE workers SET last_seen_at = now() - interval '1 hour', stream_lease_expires_at = NULL WHERE project_id = $1`, r.projectID)
+		require.NoError(t, err)
+		lost, err := r.q.RecoverStaleWorkerTasks(ctx, time.Now().Add(-time.Minute), "stale")
+		require.NoError(t, err)
+		assert.Equal(t, int64(2), lost.Tasks)
+		assert.Equal(t, []string{current.ID}, lost.RequeuedRunIDs)
+		got, err := r.q.GetRun(ctx, behind.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateRunning, got.Status)
+		assert.Equal(t, behind.Attempt+1, got.Attempt)
+		assert.Equal(t, "failed", r.tasks(behind.ID)[0].Status)
 	})
 }

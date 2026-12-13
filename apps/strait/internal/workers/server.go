@@ -55,6 +55,8 @@ type Server struct {
 	audit           *auditGroup
 	gs              *grpc.Server
 	version         string
+	delivery        *delivery
+	notifyEngine    func(channel string)
 	// background replaces the database sync and sweep loops that Serve runs;
 	// tests use it to hold a loop open.
 	background []func(context.Context)
@@ -123,6 +125,20 @@ func WithReadyRunEnqueuer(enqueuer ReadyRunEnqueuer) ServerOption {
 	}
 }
 
+// WithGateway lets engines of other processes send runs to the workers of this server, instead of an
+// executor of this process. id names the server in every row it claims and is new in every process
+// (NewGatewayID). woken gets a token whenever GatewayChannel(id) is notified, and notify sends a
+// notification.
+func WithGateway(id string, woken <-chan struct{}, notify func(channel string)) ServerOption {
+	return func(s *Server) {
+		s.notifyEngine = notify
+		s.delivery = &delivery{
+			gatewayID: id, store: s.queries, registry: s.registry, woken: woken, notify: notify,
+			poll: deliveryPollInterval, told: map[string]struct{}{},
+		}
+	}
+}
+
 // NewServer creates a new gRPC Server. It does not start listening.
 //
 // Preconditions:
@@ -165,8 +181,12 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 	if s.connectionLimit == nil {
 		slog.Warn("grpc server: no connection limit configured; the number of worker streams is NOT limited")
 	}
+	if s.delivery != nil {
+		s.delivery.signer = assignmentSigner{jwtSigningKey: s.tokenSigningKey(), decryptor: s.secretDecryptor}
+	}
 	svc := s.newWorkerService()
 	s.liveness = newWorkerLiveness(s.registry, s.queries, s.connectionLimit, svc.workerConnectionLease(), s.dbSyncInterval())
+	s.liveness.gatewayID = svc.gatewayID()
 	svc.liveness = s.liveness
 	s.logs = newLogPublisher(s.pub, logPublishQueue)
 	svc.logs = s.logs
@@ -287,6 +307,8 @@ func (s *Server) newWorkerService() *workerService {
 		connectionLimit: s.connectionLimit,
 		readyRunQueue:   s.readyRunQueue,
 		resultWrites:    make(chan struct{}, maxExtraResultWrites),
+		delivery:        s.delivery,
+		notifyEngine:    s.notifyEngine,
 	}
 }
 
@@ -398,14 +420,18 @@ func isLoopbackBindAddr(addr string) bool {
 // startStreamWork runs what open streams depend on and returns what stops it.
 func (s *Server) startStreamWork(ctx context.Context) (stop func()) {
 	// Streams stay open while the server stops gracefully, so the stream work
-	// (liveness flush, log publishing and the group commit of audit events) runs on a context detached from ctx and
-	// stops only after everything below has ended (the caller defers this first, so it
-	// runs last); until then leases are renewed and log lines published.
+	// (liveness flush, log publishing, the group commit of audit events and the delivery of tasks and
+	// cancels) runs on a context detached from ctx and stops only after everything below has ended
+	// (the caller defers this first, so it runs last); until then leases are renewed, log lines
+	// published and workers told to stop what was canceled.
 	streamCtx, stopStreamWork := context.WithCancel(context.WithoutCancel(ctx))
 	streamWG := &conc.WaitGroup{}
 	streamWG.Go(func() { s.liveness.run(streamCtx) })
 	streamWG.Go(func() { s.logs.run(streamCtx) })
 	streamWG.Go(func() { s.audit.run(streamCtx) })
+	if s.delivery != nil {
+		streamWG.Go(func() { s.delivery.run(streamCtx) })
+	}
 	return func() {
 		stopStreamWork()
 		streamWG.Wait()
@@ -428,6 +454,10 @@ func (s *Server) backgroundLoops() []func(context.Context) {
 func (s *Server) stopWhenDone(ctx context.Context) {
 	<-ctx.Done()
 	slog.Info("grpc server shutting down")
+	if s.delivery != nil {
+		// The next liveness flush tells engines, which then send these workers nothing new.
+		s.registry.drainAll()
+	}
 	var stopWG conc.WaitGroup
 	stopped := make(chan struct{})
 	stopWG.Go(func() {

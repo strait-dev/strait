@@ -374,7 +374,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 			time.Sleep(40 * time.Millisecond)
 			<-sendCh
 		}()
-		assert.True(t, d.sendCancel(sendCh, "run-1", cancelReasonStopped), "the cancel waits for room")
+		assert.True(t, d.sendCancel(sendCh, cancelMessage("run-1", "task", cancelReasonStopped)), "the cancel waits for room")
 		got := <-sendCh
 		require.IsType(t, &workerv1.ServerMessage_CancelTask{}, got.GetPayload())
 
@@ -382,7 +382,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		// closes the stream with a typed reason instead of losing it.
 		sendCh <- &workerv1.ServerMessage{}
 		d.cancelEnqueueTimeout = 30 * time.Millisecond
-		require.False(t, d.sendCancel(sendCh, "run-2", cancelReasonStopped))
+		require.False(t, d.sendCancel(sendCh, cancelMessage("run-2", "task", cancelReasonStopped)))
 		require.True(t, registry.AbortStream("proj", "w1", errCancelUndeliverable))
 		assert.False(t, registry.AbortStream("proj", "missing", errCancelUndeliverable))
 

@@ -289,7 +289,7 @@ A split deployment needs at least one `api` and one `engine`. Without an engine,
 
 `/metrics` needs the internal secret on both ports. The ops listener has no other route and belongs on your private network.
 
-Earlier versions called the `engine` mode `worker`, and served workers' connections from `api` processes. `--mode worker` is now refused with a message that names `engine`. To upgrade a split deployment, rename the mode, start a `gateway`, and point `GRPC_PORT` traffic at it.
+Earlier versions called the `engine` mode `worker`, and served workers' connections from `api` processes. `--mode worker` is now refused with a message that names `engine`. To upgrade a split deployment, stop every process of the earlier version first: an earlier `api` process runs the jobs of the workers connected to it, and a new `engine` would run them too. Then rename the mode, start a `gateway`, and point `GRPC_PORT` traffic at it.
 
 ## Region Strategy
 
@@ -323,7 +323,9 @@ Load balancer (gRPC), when workers connect to Strait
 
 All instances share the same PostgreSQL and Redis. Engines also run the event relay; one of them leads at a time.
 
-Runs of jobs with `execution_mode: "worker"` are dispatched by the `gateway` instances, not by the `engine` instances: your workers hold their gRPC stream to a gateway. Each gateway claims only the runs of the queues whose workers are connected to it, and runs at most `WORKER_CONCURRENCY` of them at once. It reports the `worker_pool` and `queue_depth` [health checks](/operations/health-readiness) and the executor pool and backlog metrics, as an engine does.
+Engines own every run, also those of jobs with `execution_mode: "worker"`. Your workers hold their gRPC stream to a gateway, and an engine sends a run to the gateway of the worker it picked. So `WORKER_CONCURRENCY` of the engines limits how many of these runs go on at once, and a gateway only needs capacity for its connections. A worker can connect to any gateway, and an engine reaches all of them.
+
+You can also run several `--mode all` instances behind one load balancer. Each runs the jobs of the workers connected to it, so a queue served by one worker is served by one instance. An `all` instance also sends runs to the workers of `gateway` instances, when you add some.
 
 ## Baseline sizing
 
@@ -380,7 +382,7 @@ Strait handles `SIGTERM` gracefully:
 
 - `api` instances stop accepting new requests and finish in-flight requests.
 - `engine` instances stop claiming new work and let active runs finish, up to `WORKER_DRAIN_TIMEOUT`. A run that is still going is handed to another instance.
-- `gateway` instances stop claiming new work, take the results of the tasks their workers hold, and close the connections after at most 30 seconds. Workers reconnect to another gateway.
+- `gateway` instances take no new runs for their workers, take the results of the tasks their workers hold, and close the connections after at most 30 seconds. Workers reconnect to another gateway.
 
 `/readyz` refuses traffic from the moment the process is told to stop, and `/livez` answers until it exits.
 

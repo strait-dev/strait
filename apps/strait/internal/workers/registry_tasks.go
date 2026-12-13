@@ -1,0 +1,189 @@
+package workers
+
+import (
+	"errors"
+	"maps"
+	"slices"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	workerv1 "strait/internal/workers/proto/workerv1"
+)
+
+// What a gateway's registry knows about the tasks of each stream. A task takes a slot of its stream
+// when it is queued on it, and gives the slot back once, when the task is over.
+
+var (
+	// ErrTargetUnreachable is returned for a worker whose stream has closed or is closing.
+	ErrTargetUnreachable = errors.New("the worker's stream is closed")
+	// errNoFreeSlot is returned for a worker that has no room for another task, or that takes none.
+	errNoFreeSlot = errors.New("the worker has no free slot")
+	// errSendQueueFull is returned for a worker that does not read what it was sent.
+	errSendQueueFull = errors.New("the worker's send queue is full")
+)
+
+// deliver queues a claimed task on the worker's stream and takes one of its slots, or does neither.
+// It never waits: one worker must not hold up the tasks of the others. The slot, the place in the
+// queue and the record of the task are one step, so a reconnect either finds the task queued or the
+// task goes to the new stream.
+func (r *ConnectionRegistry) deliver(task *store.GatewayTask, msg *workerv1.ServerMessage) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w, ok := r.workers[workerRegistryKey(task.ProjectID, task.WorkerID)]
+	if !ok || w.endingLocked() {
+		return ErrTargetUnreachable
+	}
+	if readyFree(w) == 0 {
+		return errNoFreeSlot
+	}
+	select {
+	case w.SendCh <- msg:
+	default:
+		return errSendQueueFull
+	}
+	r.changeLocked(w, func() { w.SlotsAvailable-- })
+	w.tasks[task.ID] = task.RunID
+	w.runs.add(task.RunID, task.ID)
+	return nil
+}
+
+// cancel queues a message that stops a task and gives the task's slot back. A worker that is gone
+// needs no telling, and errSendQueueFull asks for another try.
+func (r *ConnectionRegistry) cancel(projectID, workerID, taskID string, msg *workerv1.ServerMessage) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
+	if !ok || w.endingLocked() {
+		return ErrTargetUnreachable
+	}
+	select {
+	case w.SendCh <- msg:
+	default:
+		return errSendQueueFull
+	}
+	if r.releaseLocked(w, taskID) && w.carried > 0 {
+		w.canceled[taskID] = struct{}{}
+	}
+	return nil
+}
+
+// answered gives back the slot of a task the worker answered, whether or not its row took the answer.
+func (r *ConnectionRegistry) answered(projectID, workerID, taskID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w, ok := r.workers[workerRegistryKey(projectID, workerID)]
+	if !ok || r.releaseLocked(w, taskID) || w.carried == 0 {
+		return
+	}
+	if _, ok := w.canceled[taskID]; ok {
+		delete(w.canceled, taskID)
+		return
+	}
+	w.carried--
+	r.creditLocked(w)
+}
+
+// releaseLocked ends a task of the stream and reports whether it was one. Caller holds r.mu.
+func (r *ConnectionRegistry) releaseLocked(w *ConnectedWorker, taskID string) bool {
+	runID, ok := w.tasks[taskID]
+	if !ok {
+		return false
+	}
+	delete(w.tasks, taskID)
+	w.handoff.forget(taskID)
+	w.runs.remove(runID, taskID)
+	r.creditLocked(w)
+	return true
+}
+
+func (r *ConnectionRegistry) creditLocked(w *ConnectedWorker) {
+	if w.SlotsAvailable < w.SlotsTotal {
+		r.changeLocked(w, func() { w.SlotsAvailable++ })
+	}
+}
+
+// endingLocked reports whether the stream has been told to close. Its cleanup may still be waiting
+// for a result to be stored. Caller holds r.mu.
+func (w *ConnectedWorker) endingLocked() bool {
+	if w.handoff.over() {
+		return true
+	}
+	select {
+	case <-w.abortCh:
+		return true
+	case <-w.revokeCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// unsentLocked takes the tasks the stream holds and never sent. The stream must be over, so that none
+// of them is sent later. Caller holds r.mu.
+func (w *ConnectedWorker) unsentLocked() []string {
+	var unsent []string
+	for id := range w.tasks {
+		if !w.handoff.sent(id) {
+			unsent = append(unsent, id)
+			delete(w.tasks, id)
+		}
+	}
+	return unsent
+}
+
+// endDelivery stops the stream from sending tasks and returns those it never sent.
+func (r *ConnectionRegistry) endDelivery(w *ConnectedWorker) []string {
+	w.handoff.lose()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return w.unsentLocked()
+}
+
+// tasksOf returns the open tasks of the stream.
+func (r *ConnectionRegistry) tasksOf(w *ConnectedWorker) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Collect(maps.Keys(w.tasks))
+}
+
+// tookOver records the tasks of earlier streams that are still open, which the worker reported
+// itself. From here on the stream knows every task its worker has open.
+func (r *ConnectionRegistry) tookOver(w *ConnectedWorker, open []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, id := range open {
+		if _, known := w.tasks[id]; known {
+			continue
+		}
+		w.tasks[id] = ""
+		w.handoff.adopt(id)
+		w.carried = max(w.carried-1, 0)
+	}
+	w.takenOver = true
+}
+
+// unknown returns those of tasks whose worker is connected here and does not have them.
+func (r *ConnectionRegistry) unknown(tasks []store.ClaimedTask) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var unknown []string
+	for _, t := range tasks {
+		w, ok := r.workers[workerRegistryKey(t.ProjectID, t.WorkerID)]
+		if !ok || !w.takenOver || w.endingLocked() {
+			continue
+		}
+		if _, has := w.tasks[t.ID]; !has {
+			unknown = append(unknown, t.ID)
+		}
+	}
+	return unknown
+}
+
+// drainAll takes every worker out of service: it keeps its stream and its tasks and gets no new one.
+func (r *ConnectionRegistry) drainAll() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, w := range r.workers {
+		r.changeLocked(w, func() { w.Status = string(domain.WorkerStatusDraining) })
+	}
+}

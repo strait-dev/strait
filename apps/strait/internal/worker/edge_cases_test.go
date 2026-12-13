@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 )
 
@@ -202,4 +204,13 @@ func TestDurationMillisecondsAtLeastOne(t *testing.T) {
 				got)
 		})
 	}
+}
+
+func TestRunFailureReason_LostWorker(t *testing.T) {
+	t.Parallel()
+	t.Run("DUR-378 a worker lost with the call is a crash and one nobody reached is unreachable", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, domain.FailureReasonCrash, runFailureReason(fmt.Errorf("call: %w", dispatch.ErrWorkerLost)))
+		assert.Equal(t, domain.FailureReasonUnreachable, runFailureReason(fmt.Errorf("call: %w", dispatch.ErrTargetUnreachable)))
+	})
 }

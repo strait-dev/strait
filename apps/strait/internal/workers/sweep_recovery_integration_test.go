@@ -35,7 +35,7 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult_WRK07
 	require.NoError(t,
 
 		err)
-	require.True(t, marked)
+	require.True(t, marked.Stored)
 
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET result_received_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, taskID); err != nil {
 		require.Failf(t, "test failure",
@@ -88,7 +88,7 @@ func TestIntegration_RecoverDurableResultHandoffs_RetryableAfterFinalizerFailure
 		require.Failf(t, "test failure",
 
 			"MarkWorkerTaskResultReceivedByAssignment: %v", err)
-	} else if !marked {
+	} else if !marked.Stored {
 		require.Fail(t,
 
 			"expected durable result handoff to be marked")

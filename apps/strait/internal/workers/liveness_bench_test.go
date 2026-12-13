@@ -65,7 +65,7 @@ func benchmarkWorkerLiveness(b *testing.B, count int) {
 		)
 		w.live = newStreamLiveness("reservation", w.Status, start)
 		require.NoError(b, registry.Register(w))
-		require.NoError(b, store.New(grpcTestEnv.DB.Pool).RegisterWorker(ctx, workerRow(*w)))
+		require.NoError(b, store.New(grpcTestEnv.DB.Pool).RegisterWorker(ctx, workerRow(*w, "")))
 		connected = append(connected, w)
 	}
 

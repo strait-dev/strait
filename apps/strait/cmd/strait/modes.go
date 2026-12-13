@@ -51,6 +51,10 @@ type process struct {
 	httpAPI apiServerDeps
 	runtime workerRuntimeDeps
 
+	// delivery is what the gRPC server of a gateway is told, empty in a process that dispatches to its
+	// workers itself.
+	delivery []workers.ServerOption
+
 	ops *opsServer
 	// stops end what must outlive every service, the last one started first.
 	stops []func()
@@ -80,9 +84,8 @@ const (
 
 // components lists every part of the server in start order: what a service waits
 // on comes before it. An api or gateway process runs no scheduler, no outbox
-// relay, no delivery worker and no loop that has one owner (ADR 0003). The one
-// executor outside an engine is the gateway's, which claims only the runs its
-// own streams can serve (see workers_wiring.go).
+// relay, no delivery worker, no executor and no loop that has one owner
+// (ADR 0003).
 //
 //nolint:gochecknoglobals // a constant table
 var components = []component{
@@ -214,6 +217,14 @@ var components = []component{
 		},
 	},
 	{
+		// In all mode the executor of the process sends its runs to the streams itself.
+		name: "task delivery", modes: []string{config.ModeGateway}, inAll: componentExecutor,
+		start: func(p *process) error {
+			startTaskDelivery(p)
+			return nil
+		},
+	},
+	{
 		name: "grpc server", modes: []string{config.ModeGateway, config.ModeAll},
 		start: startWorkerPlane,
 	},
@@ -221,13 +232,6 @@ var components = []component{
 		name: componentHTTPAPI, modes: []string{config.ModeAPI, config.ModeAll},
 		start: func(p *process) error {
 			startAPIServer(p.httpAPI)
-			return nil
-		},
-	},
-	{
-		name: "connected workers executor", modes: []string{config.ModeGateway}, inAll: componentExecutor,
-		start: func(p *process) error {
-			startWorkerPlaneExecutor(p.runtime)
 			return nil
 		},
 	},
@@ -241,7 +245,7 @@ var components = []component{
 	{
 		name: componentExecutor, modes: engineModes,
 		start: func(p *process) error {
-			observeExecutor(p.runtime, startExecutor(p.runtime, false))
+			observeExecutor(p.runtime, startExecutor(p.runtime))
 			return nil
 		},
 	},
@@ -331,7 +335,7 @@ func startWorkerPlane(p *process) error {
 	dispatch := p.paths.dispatch
 	limits := usage.NewGatewayLimits(p.usage.svc, dispatch.queries)
 	plane, err := startGRPCServer(p.group, p.cfg, dispatch.queries, p.publisher, p.redis, dispatch.queue, version, p.encryptor, //nolint:contextcheck // each stream carries its own context to the interceptors
-		workers.WithConnectionLimit(usage.NewConnectionLimiter(limits, p.redis)))
+		append(p.delivery, workers.WithConnectionLimit(usage.NewConnectionLimiter(limits, p.redis)))...)
 	if err != nil {
 		return err
 	}

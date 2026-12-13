@@ -30,7 +30,7 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 			projectID, workerID, runID, taskID := seedWorkerTaskForBinding(t, ctx, q, 1)
 			marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, taskID, workerID, projectID, runID, 1, "success", "", []byte(`{"ok":true}`), 7)
 			require.NoError(t, err)
-			require.True(t, marked)
+			require.True(t, marked.Stored)
 			ids[i] = taskID
 		}
 		_, err := env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET result_received_at = NOW() - INTERVAL '10 minutes'`)

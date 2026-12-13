@@ -31,7 +31,7 @@ type workerRegistrar interface {
 }
 
 type livenessStore interface {
-	FlushWorkerLiveness(ctx context.Context, workers []store.WorkerLiveness) ([]store.ActiveWorkerRef, error)
+	FlushWorkerLiveness(ctx context.Context, gatewayID string, workers []store.WorkerLiveness) (written, moved []store.ActiveWorkerRef, err error)
 	workerRegistrar
 }
 
@@ -79,6 +79,8 @@ type workerLiveness struct {
 	store    livenessStore
 	limit    ConnectionLimit
 	lease    time.Duration
+	// gatewayID is the name of this process as a gateway, empty when it delivers for no other.
+	gatewayID string
 	// seenEvery is how often last_seen_at is refreshed.
 	seenEvery time.Duration
 
@@ -189,7 +191,7 @@ func (l *workerLiveness) flushRows(ctx context.Context, workers []ConnectedWorke
 		}
 	}
 
-	written, err := l.store.FlushWorkerLiveness(ctx, rows)
+	written, moved, err := l.store.FlushWorkerLiveness(ctx, l.gatewayID, rows)
 	if err != nil {
 		// Nothing is marked as stored, so the next flush writes it again.
 		recordWorkerLivenessFlush(ctx, len(rows), err)
@@ -198,7 +200,8 @@ func (l *workerLiveness) flushRows(ctx context.Context, workers []ConnectedWorke
 	}
 	recordWorkerLivenessFlush(ctx, len(rows), nil)
 
-	l.markStored(ctx, due, written, now)
+	l.closeMoved(ctx, due, moved)
+	l.markStored(ctx, due, written, moved, now)
 }
 
 // dueRows picks the workers whose stored row is out of date.
@@ -216,16 +219,40 @@ func (l *workerLiveness) dueRows(workers []ConnectedWorker, now time.Time) []liv
 	return due
 }
 
+// closeMoved ends the streams of workers that have registered in another process since. A worker that
+// still reads the old stream is one of two with one id, and learns it by this.
+func (l *workerLiveness) closeMoved(ctx context.Context, due []livenessWrite, moved []store.ActiveWorkerRef) {
+	for _, ref := range moved {
+		i := slices.IndexFunc(due, func(d livenessWrite) bool {
+			return d.worker.WorkerID == ref.WorkerID && d.worker.ProjectID == ref.ProjectID
+		})
+		if i < 0 {
+			continue
+		}
+		slog.InfoContext(ctx, "grpc liveness: worker registered at another gateway; closing its stream here",
+			fieldWorkerID, ref.WorkerID, fieldProjectID, ref.ProjectID)
+		l.registry.abortRegistration(ref.ProjectID, ref.WorkerID, due[i].worker.regToken, errStreamReplaced)
+	}
+}
+
 // markStored remembers what the store wrote and restores the rows it did not
 // have.
-func (l *workerLiveness) markStored(ctx context.Context, due []livenessWrite, written []store.ActiveWorkerRef, now time.Time) {
+func (l *workerLiveness) markStored(ctx context.Context, due []livenessWrite, written, moved []store.ActiveWorkerRef, now time.Time) {
+	elsewhere := make(map[store.ActiveWorkerRef]struct{}, len(moved))
+	for _, ref := range moved {
+		elsewhere[ref] = struct{}{}
+	}
 	stored := make(map[store.ActiveWorkerRef]struct{}, len(written))
 	for _, ref := range written {
 		stored[ref] = struct{}{}
 	}
 	for i := range due {
 		d := &due[i]
-		if _, ok := stored[store.ActiveWorkerRef{WorkerID: d.worker.WorkerID, ProjectID: d.worker.ProjectID}]; !ok {
+		ref := store.ActiveWorkerRef{WorkerID: d.worker.WorkerID, ProjectID: d.worker.ProjectID}
+		if _, ok := elsewhere[ref]; ok {
+			continue
+		}
+		if _, ok := stored[ref]; !ok {
 			l.restoreRow(ctx, d.worker, now)
 			continue
 		}
@@ -241,7 +268,7 @@ func (l *workerLiveness) markStored(ctx context.Context, due []livenessWrite, wr
 // registration write failed or the row was deleted. The next flush records its
 // lease.
 func (l *workerLiveness) restoreRow(ctx context.Context, w ConnectedWorker, now time.Time) {
-	if err := l.store.RegisterWorker(ctx, workerRow(w)); err != nil {
+	if err := l.store.RegisterWorker(ctx, workerRow(w, l.gatewayID)); err != nil {
 		slog.WarnContext(ctx, "grpc liveness: restore worker row failed",
 			fieldWorkerID, w.WorkerID, fieldProjectID, w.ProjectID, fieldError, err)
 		return
@@ -325,8 +352,8 @@ func (l *workerLiveness) settleRenewals(ctx context.Context, due []ConnectedWork
 	return lapse
 }
 
-// workerRow is the workers table row of a connected worker.
-func workerRow(w ConnectedWorker) *domain.Worker {
+// workerRow is the workers table row of a worker connected to the gateway called gatewayID.
+func workerRow(w ConnectedWorker, gatewayID string) *domain.Worker {
 	queueName := ""
 	if len(w.Queues) > 0 {
 		queueName = w.Queues[0]
@@ -343,5 +370,6 @@ func workerRow(w ConnectedWorker) *domain.Worker {
 		JobSlugs:        slices.Clone(w.JobSlugs),
 		SlotsTotal:      int(w.SlotsTotal),
 		Status:          domain.WorkerStatus(w.Status),
+		GatewayID:       gatewayID,
 	}
 }

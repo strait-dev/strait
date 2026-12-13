@@ -8644,6 +8644,7 @@ export type components = {
             /** Format: date-time */
             last_seen_at: string;
             project_id: string;
+            protocol_version: string;
             queue_name: string;
             /** Format: date-time */
             registered_at: string;

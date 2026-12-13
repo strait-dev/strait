@@ -23,16 +23,19 @@ type WorkerLiveness struct {
 }
 
 // FlushWorkerLiveness records the liveness of many worker streams in one
-// statement and returns the workers that have a row. A gateway node writes the
-// streams of many projects at once, and each row is matched on its own project
-// and worker ID.
-func (q *Queries) FlushWorkerLiveness(ctx context.Context, workers []WorkerLiveness) ([]ActiveWorkerRef, error) {
+// statement. written are the workers whose row was renewed. moved are those whose
+// row names another gateway than gatewayID, which is empty for a process that
+// delivers for no other: they have connected there, so this process neither
+// renews their lease nor speaks for them. A worker in neither has no row. A
+// gateway node writes the streams of many projects at once, and each row is
+// matched on its own project and worker ID.
+func (q *Queries) FlushWorkerLiveness(ctx context.Context, gatewayID string, workers []WorkerLiveness) (written, moved []ActiveWorkerRef, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FlushWorkerLiveness")
 	defer span.End()
 	span.SetAttributes(attribute.Int("workers", len(workers)))
 
 	if len(workers) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ids := make([]string, len(workers))
 	projectIDs := make([]string, len(workers))
@@ -45,22 +48,39 @@ func (q *Queries) FlushWorkerLiveness(ctx context.Context, workers []WorkerLiven
 	}
 
 	rows, err := q.db.Query(ctx, `
-		UPDATE workers w SET
-			stream_lease_expires_at = GREATEST(w.stream_lease_expires_at, u.lease_expires_at),
-			last_seen_at = CASE WHEN u.seen THEN now() ELSE w.last_seen_at END,
-			status = u.status
-		FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[])
-			AS u(id, project_id, status, lease_expires_at, seen)
-		WHERE w.project_id = u.project_id AND w.id = u.id
-		RETURNING w.id, w.project_id`,
-		ids, projectIDs, statuses, leases, seen,
+		WITH live AS MATERIALIZED (
+			SELECT * FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[])
+				AS u(id, project_id, status, lease_expires_at, seen)
+		),
+		written AS (
+			UPDATE workers w SET
+				stream_lease_expires_at = GREATEST(w.stream_lease_expires_at, u.lease_expires_at),
+				last_seen_at = CASE WHEN u.seen THEN now() ELSE w.last_seen_at END,
+				status = u.status
+			FROM live u
+			WHERE w.project_id = u.project_id AND w.id = u.id AND w.gateway_id IS NOT DISTINCT FROM NULLIF($6::text, '')
+			RETURNING w.id, w.project_id
+		)
+		SELECT u.id, u.project_id::text, n.id IS NOT NULL
+		FROM live u
+		JOIN workers w ON w.project_id = u.project_id AND w.id = u.id
+		LEFT JOIN written n ON n.project_id = u.project_id AND n.id = u.id`,
+		ids, projectIDs, statuses, leases, seen, gatewayID,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("flush worker liveness: %w", err)
+		return nil, nil, fmt.Errorf("flush worker liveness: %w", err)
 	}
-	written, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ActiveWorkerRef])
-	if err != nil {
-		return nil, fmt.Errorf("flush worker liveness: %w", err)
+	var ref ActiveWorkerRef
+	var renewed bool
+	if _, err := pgx.ForEachRow(rows, []any{&ref.WorkerID, &ref.ProjectID, &renewed}, func() error {
+		if renewed {
+			written = append(written, ref)
+		} else {
+			moved = append(moved, ref)
+		}
+		return nil
+	}); err != nil {
+		return nil, nil, fmt.Errorf("flush worker liveness: %w", err)
 	}
-	return written, nil
+	return written, moved, nil
 }

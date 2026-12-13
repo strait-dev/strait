@@ -4,6 +4,7 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,7 +28,10 @@ type openTaskDB struct {
 	lookups int
 }
 
-func (d *openTaskDB) QueryRow(_ context.Context, _ string, args ...any) pgx.Row {
+func (d *openTaskDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "result_received_at = NOW()") {
+		return scanResult{}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.lookups++

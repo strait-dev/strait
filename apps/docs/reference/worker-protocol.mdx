@@ -16,7 +16,9 @@ A worker opens `WorkerService.StreamTasks`, one bidirectional gRPC stream, and s
 2. Strait answers with `ack`, whose `id` is the worker ID, then with `connected`, and then starts to send `task_assignment`.
 3. The worker sends `ack` with the run ID, runs the call, and sends `heartbeat` while the stream is open.
 4. The worker sends `task_result` with the `run_id`, `assignment_id` and `attempt` of the assignment.
-5. After a lost stream, the worker connects again and reports its calls in `in_flight_tasks`.
+5. After a lost stream, the worker connects again and reports its calls in `in_flight_tasks`. Strait gives up a call that a gateway had sent and the worker does not report, and the run is retried as its job allows.
+
+`cancel_task` carries the `assignment_id` of the call to stop. Two attempts of one run can be on a worker at the same time, so stop that call only. The `reason` is text for your log.
 
 Every API key that cannot connect a worker gets the same answer, `ERROR_CODE_AUTH_FAILED`: an unknown key, a revoked or expired one, and one without the scope. The server log names the reason.
 
@@ -72,14 +74,14 @@ Version 1.0 defines these messages and fields, but this server does not act on t
 - It accepts and ignores `credits`, `drain` and `tool_catalog`. They never close a stream.
 - It does not send `drain`.
 - It does not read `sent_at`, `logged_at`, `failure_reason`, `output_ref` or the worker's `claim_generation`.
-- It does not set `claim_generation`, `timeout_ms`, `run_kind`, `saved_results` or `payload_ref` in an assignment, and its IDs are UUIDs.
+- It does not set `claim_generation`, `timeout_ms`, `run_kind`, `saved_results` or `payload_ref` in an assignment.
 - It does not apply the limits for outputs, saved results, credits and tools below. An output can be as large as the message allows.
 
 A worker sends these three messages and `token_refresh` only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
 
 ## Rules
 
-- **IDs** are opaque text. Send them back unchanged.
+- **IDs** are opaque text. Send them back unchanged. `run_id` is the run's ID with its prefix, such as `run_01m9qqrmjgf0kbh3n1vwrszxad`, and the run routes of the API accept it in the path.
 - **Durations** are whole milliseconds in a field that ends in `_ms`. **Points in time** are `google.protobuf.Timestamp`. `timeout_secs`, `timestamp_unix` and `timestamp_unix_ms` are older than version 1.0. `timeout_ms`, `sent_at` and `logged_at` win when both are set.
 - **Unknown fields and messages** must be ignored. A new server can send them.
 - **`idempotency_key`** is the same on every attempt of a run. Use it to make a handler safe to run twice.

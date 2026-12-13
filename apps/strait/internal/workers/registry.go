@@ -73,6 +73,22 @@ type ConnectedWorker struct {
 	// runs are the runs the worker may publish log lines for. A reconnect under
 	// the same worker ID takes them over.
 	runs *streamRuns
+
+	// The rest is for a gateway, which is told by a task row and not by a waiting dispatch when a
+	// slot is free again. It belongs to the registry, under its lock.
+
+	// tasks maps each open task that holds a slot of this stream to its run.
+	tasks map[string]string
+	// carried is how many slots the worker said were taken when it registered, without those of
+	// tasks. Their calls came over an earlier stream, so only their answers give them back.
+	carried int32
+	// canceled are tasks whose slot a cancel gave back while carried was not zero, so that a late
+	// answer to one is not taken for the end of a carried call.
+	canceled map[string]struct{}
+	// unsent are the tasks queued on the stream this one replaced, which that stream never sent.
+	unsent []string
+	// takenOver is true once the tasks of earlier streams are settled, so tasks is complete.
+	takenOver bool
 }
 
 // ConnectionRegistry is an in-memory store of all active worker streams on
@@ -131,6 +147,41 @@ func workerRegistryKey(projectID, workerID string) string {
 // Register populates w.regToken with the assigned token; callers must pass
 // that token back to Deregister.
 func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
+	w.fillDefaults()
+	w.lastMessageAt.Store(time.Now().UnixNano())
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := workerRegistryKey(w.ProjectID, w.WorkerID)
+	if existing, ok := r.workers[key]; ok {
+		if existing.APIKeyID != w.APIKeyID {
+			return fmt.Errorf("worker_id %q already registered in project %q under a different api key", w.WorkerID, w.ProjectID)
+		}
+		// Same key reconnecting: signal the stale stream to exit, then evict
+		// it. It is marked replaced first, which is how it tells a reconnect from
+		// a revoked key. The once guards against a concurrent CloseByAPIKey racing
+		// to close the same channel.
+		if existing != w {
+			existing.handoff.replace()
+			w.runs = existing.runs
+			w.unsent = existing.unsentLocked()
+		}
+		if existing.revokeCh != nil {
+			existing.revokeOnce.Do(func() { close(existing.revokeCh) })
+		}
+		r.removeLocked(existing)
+	}
+	if w.runs == nil {
+		w.runs = &streamRuns{}
+	}
+	w.tasks, w.canceled = map[string]string{}, map[string]struct{}{}
+	w.carried = max(w.SlotsTotal-w.SlotsAvailable, 0)
+	w.regToken = r.nextToken.Add(1)
+	r.addLocked(key, w)
+	return nil
+}
+
+// fillDefaults gives an entry the parts its caller left out.
+func (w *ConnectedWorker) fillDefaults() {
 	if w.revokeOnce == nil {
 		w.revokeOnce = &sync.Once{}
 	}
@@ -149,33 +200,6 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	if w.live == nil {
 		w.live = newStreamLiveness("", w.Status, time.Now())
 	}
-	w.lastMessageAt.Store(time.Now().UnixNano())
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := workerRegistryKey(w.ProjectID, w.WorkerID)
-	if existing, ok := r.workers[key]; ok {
-		if existing.APIKeyID != w.APIKeyID {
-			return fmt.Errorf("worker_id %q already registered in project %q under a different api key", w.WorkerID, w.ProjectID)
-		}
-		// Same key reconnecting: signal the stale stream to exit, then evict
-		// it. It is marked replaced first, which is how it tells a reconnect from
-		// a revoked key. The once guards against a concurrent CloseByAPIKey racing
-		// to close the same channel.
-		if existing != w {
-			existing.handoff.replace()
-			w.runs = existing.runs
-		}
-		if existing.revokeCh != nil {
-			existing.revokeOnce.Do(func() { close(existing.revokeCh) })
-		}
-		r.removeLocked(existing)
-	}
-	if w.runs == nil {
-		w.runs = &streamRuns{}
-	}
-	w.regToken = r.nextToken.Add(1)
-	r.addLocked(key, w)
-	return nil
 }
 
 // Deregister removes a worker from the registry and its indexes, but only if

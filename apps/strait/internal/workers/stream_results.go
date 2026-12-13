@@ -253,6 +253,9 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 // is dropped without one. Every try checks the project, the assignment and the
 // attempt again, and the run's handoff lock is held only for the try.
 func (s *workerService) storeTaskResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
+	if s.delivery != nil {
+		return s.takeGatewayAnswer(ctx, workerID, projectID, tr)
+	}
 	// Route result to a waiting WorkerDispatch call if one exists.
 	// The dispatch goroutine is responsible for slot accounting in that path.
 	// The result channel is project-scoped so a worker authenticated to a
@@ -313,7 +316,7 @@ func (s *workerService) handOffResult(ctx context.Context, workerID, projectID s
 		return false, nil
 	}
 	sent, err := s.resultChannels.SendAfterHandoff(tr.GetRunId(), projectID, workerID, tr, func() (bool, error) {
-		return s.queries.MarkWorkerTaskResultReceivedByAssignment(
+		receipt, err := s.queries.MarkWorkerTaskResultReceivedByAssignment(
 			ctx,
 			tr.GetAssignmentId(),
 			workerID,
@@ -325,6 +328,7 @@ func (s *workerService) handOffResult(ctx context.Context, workerID, projectID s
 			copyJSONBytes(tr.GetOutputJson()),
 			tr.GetDurationMs(),
 		)
+		return receipt.Stored, err
 	})
 	if err != nil {
 		return false, fmt.Errorf("result handoff: %w", err)
@@ -347,14 +351,19 @@ func (s *workerService) settleUnawaitedResult(
 	output json.RawMessage,
 	durationMS int64,
 ) error {
-	stored, err := s.queries.MarkWorkerTaskResultReceivedByAssignment(ctx,
+	receipt, err := s.queries.MarkWorkerTaskResultReceivedByAssignment(ctx,
 		task.ID, task.WorkerID, task.ProjectID, task.RunID, task.Attempt, resultStatus, errorMessage, output, durationMS)
 	if err != nil {
 		return err
 	}
 	s.registry.runsOf(task.ProjectID, task.WorkerID).closed(task.RunID)
-	if !stored {
+	if !receipt.Stored {
 		slog.Warn("grpc task result: its assignment closed before it was stored", "task_id", task.ID, "run_id", task.RunID)
+		return nil
+	}
+	if receipt.EngineID != "" {
+		// The engine that sent the task from another process waits for the answer and moves the run.
+		wakeEngines(s.notifyEngine, []string{receipt.EngineID})
 		return nil
 	}
 	finalizer := s.finalizer()
@@ -460,6 +469,9 @@ func failUnstorableTask(t *workerv1.InFlightTask) {
 // reconcileInFlightTask makes one try at settling a task the worker reports. An
 // error means its result is not stored and another try may store it.
 func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.ProjectScope, workerID, projectID string, t *workerv1.InFlightTask) error {
+	if result, known := inFlightTaskResult(t); known && s.delivery != nil {
+		return s.storeGatewayResult(ctx, workerID, projectID, result)
+	}
 	// Adversarial guard: verify ownership via worker_tasks.
 	taskRow, err := s.queries.GetOpenWorkerTaskByAssignment(ctx, t.GetAssignmentId(), workerID, projectID, t.GetRunId(), int(t.GetAttempt()))
 	if err != nil {

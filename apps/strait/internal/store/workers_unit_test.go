@@ -21,9 +21,10 @@ func workerScanFn(now time.Time) func(dest ...any) error {
 		*mustBe[*string](dest[2]) = "critical"
 		*mustBe[*string](dest[3]) = "host-1"
 		*mustBe[*string](dest[4]) = "v1"
-		*mustBe[*string](dest[5]) = string(domain.WorkerStatusActive)
-		*mustBe[*time.Time](dest[6]) = now
-		*mustBe[*time.Time](dest[7]) = now.Add(-time.Minute)
+		*mustBe[*string](dest[5]) = "1.1"
+		*mustBe[*string](dest[6]) = string(domain.WorkerStatusActive)
+		*mustBe[*time.Time](dest[7]) = now
+		*mustBe[*time.Time](dest[8]) = now.Add(-time.Minute)
 		return nil
 	}
 }
@@ -76,22 +77,15 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 		require.Equal(t, []string{"project-1", "project-2"}, projects)
 	})
 
-	t.Run("registers and updates worker status", func(t *testing.T) {
+	t.Run("registers a worker at its gateway", func(t *testing.T) {
 		t.Parallel()
 
-		execCalls := 0
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-				execCalls++
-				if execCalls == 1 {
-					require.Contains(t, sql, "INSERT INTO workers")
-					require.Contains(t, sql, "ON CONFLICT (project_id, id)")
-					require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0", []string{"critical", "bulk"}, []string(nil), 4}, args)
-					return pgconn.NewCommandTag("INSERT 0 1"), nil
-				}
-				require.Contains(t, sql, "UPDATE workers SET status")
-				require.Equal(t, []any{"draining", "worker-1", "project-1"}, args)
-				return pgconn.NewCommandTag("UPDATE 1"), nil
+				require.Contains(t, sql, "INSERT INTO workers")
+				require.Contains(t, sql, "ON CONFLICT (project_id, id)")
+				require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0", []string{"critical", "bulk"}, []string(nil), 4, "gateway-1"}, args)
+				return pgconn.NewCommandTag("INSERT 0 1"), nil
 			},
 		}
 		q := New(db)
@@ -106,8 +100,8 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 			Queues:          []string{"critical", "bulk"},
 			SlotsTotal:      4,
 			Status:          domain.WorkerStatusActive,
+			GatewayID:       "gateway-1",
 		}))
-		require.NoError(t, q.SetWorkerStatus(context.Background(), "worker-1", "project-1", domain.WorkerStatusDraining))
 	})
 
 	t.Run("gets worker project and worker row", func(t *testing.T) {
@@ -142,6 +136,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 		worker, err := q.GetWorkerScoped(context.Background(), scopedProject(unitScopeProjectID), "worker-1")
 		require.NoError(t, err)
 		require.Equal(t, domain.WorkerStatusActive, worker.Status)
+		require.Equal(t, "1.1", worker.ProtocolVersion)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
@@ -224,7 +219,7 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 		require.Len(t, statements, 2)
 		for _, sql := range statements {
 			require.Contains(t, sql, "UPDATE runs r SET")
-			require.Contains(t, sql, "UPDATE worker_tasks SET status = 'failed'")
+			require.Contains(t, sql, "UPDATE worker_tasks SET")
 		}
 	})
 
@@ -294,20 +289,24 @@ func TestWorkerTaskLifecycleUnit(t *testing.T) {
 
 		var captured []any
 		db := &mockDBTX{
-			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "result_received_at = NOW()")
 				captured = append([]any(nil), args...)
-				return pgconn.NewCommandTag("UPDATE 1"), nil
+				return &mockRow{scanFn: func(dest ...any) error {
+					*mustBe[*string](dest[0]) = "engine-1"
+					return nil
+				}}
 			},
 		}
 		q := New(db)
 		marked, err := q.MarkWorkerTaskResultReceivedByAssignment(context.Background(), "task-1", "worker-1", "project-1", "run-1", 0, "success", "", []byte(`{"ignored":true}`), 7)
 		require.NoError(t, err)
-		require.False(t, marked)
+		require.False(t, marked.Stored)
 
 		marked, err = q.MarkWorkerTaskResultReceivedByAssignment(context.Background(), "task-1", "worker-1", "project-1", "run-1", 2, "success", "", []byte(`{"ok":true}`), 7)
 		require.NoError(t, err)
-		require.True(t, marked)
+		require.True(t, marked.Stored)
+		require.Equal(t, "engine-1", marked.EngineID)
 		require.Equal(t, "result_received", captured[0])
 		require.Equal(t, "success", captured[1])
 		require.Empty(t, captured[2])

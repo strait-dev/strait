@@ -66,6 +66,16 @@ func TestWorkerTarget(t *testing.T) {
 		assert.Equal(t, []string{testOptions().Key, testOptions().Key}, plane.keys)
 	})
 
+	t.Run("DUR-378 a worker lost with the call is told from one that never got it", func(t *testing.T) {
+		t.Parallel()
+		_, err := Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrWorkerLost}}), nil, testOptions())
+		require.ErrorIs(t, err, ErrWorkerLost)
+		require.ErrorIs(t, err, ErrTargetUnreachable)
+		_, err = Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrWorkerGone}}), nil, testOptions())
+		require.NotErrorIs(t, err, ErrWorkerLost)
+		require.ErrorIs(t, err, ErrTargetUnreachable)
+	})
+
 	t.Run("WRK-063 no worker for the job is a missing worker of its own kind", func(t *testing.T) {
 		t.Parallel()
 		_, err := Call(context.Background(), workerTargetFor(&scriptedWorkers{errs: []error{workers.ErrNoWorkerForJob}}), nil, testOptions())

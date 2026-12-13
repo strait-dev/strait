@@ -26,6 +26,9 @@ const (
 // took the task from any of the workers it was offered to.
 var ErrWorkerGone = errors.New("the worker is gone")
 
+// ErrWorkerLost is ErrWorkerGone for a worker that was sent the task, so the call may have been made.
+var ErrWorkerLost = fmt.Errorf("%w with its task", ErrWorkerGone)
+
 // EngineChannel is the channel on which the engine called engineID learns that a task it waits for
 // was closed.
 func EngineChannel(engineID string) string { return wake.NodeChannel("engine", engineID) }
@@ -112,7 +115,8 @@ func (s *Sender) CompleteWorkerTask(ctx context.Context, result *workertask.Resu
 // done again is for the job's retry policy to say.
 //
 // It returns ErrNoWorkerForQueue when no worker is left to offer the call to, with nothing sent,
-// ErrWorkerGone when the attempt is over, and the error of ctx when the caller stopped waiting.
+// ErrWorkerGone when the attempt is over (ErrWorkerLost once a worker was sent the task), and the error
+// of ctx when the caller stopped waiting.
 func (s *Sender) Send(ctx context.Context, selector Selector, call Call) (*workertask.Result, error) {
 	run, job := call.Run, call.Job
 	scope, err := store.NewProjectScope(run.ProjectID)
@@ -209,23 +213,29 @@ func (s *Sender) settle(ctx context.Context, scope store.ProjectScope, taskID st
 	case answered:
 		return storedTaskResult(taskID, t.Result), sendEnded, true, nil
 	case declined:
-		return nil, sendAnotherWorker, true, nil
+		return nil, sendAfterRefusal(t), true, nil
 	case takeBack:
 		if s.closed(ctx, scope, taskID, s.store.WithdrawWorkerTask) {
-			if t.Moved && !t.LeaseEnded {
-				return nil, sendSameWorker, true, nil
-			}
-			return nil, sendAnotherWorker, true, nil
+			return nil, sendAfterRefusal(t), true, nil
 		}
 	case lost:
 		if s.closed(ctx, scope, taskID, s.store.CloseLostWorkerTask) {
-			return nil, sendEnded, true, fmt.Errorf("worker dispatch: its lease ended before it answered: %w", ErrWorkerGone)
+			return nil, sendEnded, true, fmt.Errorf("worker dispatch: its lease ended before it answered: %w", ErrWorkerLost)
 		}
 	case closed:
-		return nil, sendEnded, true, fmt.Errorf("worker dispatch: the task was closed before it was answered: %w", ErrWorkerGone)
+		return nil, sendEnded, true, fmt.Errorf("worker dispatch: the task was closed before it was answered: %w", ErrWorkerLost)
 	case keepWaiting:
 	}
 	return nil, sendEnded, false, nil
+}
+
+// sendAfterRefusal is where a task goes that its worker never got: to the same worker when that one only
+// moved to another gateway, else to another worker.
+func sendAfterRefusal(t store.AwaitedTask) nextSend {
+	if t.Moved && !t.LeaseEnded {
+		return sendSameWorker
+	}
+	return sendAnotherWorker
 }
 
 func (s *Sender) closed(ctx context.Context, scope store.ProjectScope, taskID string, closeTask func(context.Context, store.ProjectScope, string) (bool, error)) bool {

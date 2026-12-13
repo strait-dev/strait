@@ -417,7 +417,9 @@ type Config struct {
 	ConfigStrict bool `env:"STRAIT_CONFIG_STRICT" default:"false"`
 
 	// gRPC server settings.
-	GRPCEnabled              bool          `env:"GRPC_ENABLED" default:"true"`
+	GRPCEnabled bool `env:"GRPC_ENABLED" default:"true"`
+	// GatewayID names a gateway in the database. Each process adds a random end to it. Empty uses the hostname.
+	GatewayID                string        `env:"GATEWAY_ID"`
 	GRPCBindAddr             string        `env:"GRPC_BIND_ADDR" default:"127.0.0.1"`
 	GRPCPort                 int           `env:"GRPC_PORT" default:"50051"`
 	GRPCAllowPlaintext       bool          `env:"GRPC_ALLOW_PLAINTEXT" default:"false"`

@@ -187,7 +187,7 @@ func TestIntegration_RequeueOpenWorkerTasks_SkipsResultReceivedRuns(t *testing.T
 	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, testutil.ID("task-disconnect-result-received"),
 		workerID, projectID, run.ID, 1, "success", "", nil, 0)
 	require.NoError(t, err)
-	require.True(t, marked)
+	require.True(t, marked.Stored)
 
 	lost, err := q.RequeueOpenWorkerTasks(ctx, workerID, projectID, "worker disconnected before reporting result")
 	require.NoError(t, err)

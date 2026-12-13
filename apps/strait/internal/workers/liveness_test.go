@@ -22,13 +22,15 @@ type recordingLivenessStore struct {
 	flushes    [][]store.WorkerLiveness
 	registered []*domain.Worker
 	missing    map[string]bool
-	err        error
+	// moved are the workers whose row names another gateway.
+	moved map[string]bool
+	err   error
 	// flushing and release make a flush wait inside the store.
 	flushing chan struct{}
 	release  chan struct{}
 }
 
-func (r *recordingLivenessStore) FlushWorkerLiveness(_ context.Context, workers []store.WorkerLiveness) ([]store.ActiveWorkerRef, error) {
+func (r *recordingLivenessStore) FlushWorkerLiveness(_ context.Context, _ string, workers []store.WorkerLiveness) (written, moved []store.ActiveWorkerRef, err error) {
 	if r.flushing != nil {
 		r.flushing <- struct{}{}
 		<-r.release
@@ -36,16 +38,19 @@ func (r *recordingLivenessStore) FlushWorkerLiveness(_ context.Context, workers 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {
-		return nil, r.err
+		return nil, nil, r.err
 	}
 	r.flushes = append(r.flushes, append([]store.WorkerLiveness(nil), workers...))
-	var written []store.ActiveWorkerRef
 	for _, w := range workers {
-		if !r.missing[w.WorkerID] {
-			written = append(written, store.ActiveWorkerRef{WorkerID: w.WorkerID, ProjectID: w.ProjectID})
+		ref := store.ActiveWorkerRef{WorkerID: w.WorkerID, ProjectID: w.ProjectID}
+		switch {
+		case r.moved[w.WorkerID]:
+			moved = append(moved, ref)
+		case !r.missing[w.WorkerID]:
+			written = append(written, ref)
 		}
 	}
-	return written, nil
+	return written, moved, nil
 }
 
 func (r *recordingLivenessStore) RegisterWorker(_ context.Context, w *domain.Worker) error {

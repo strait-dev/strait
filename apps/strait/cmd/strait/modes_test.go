@@ -39,7 +39,7 @@ func TestWRK217_ModeMatrix(t *testing.T) {
 	want := map[string][]string{
 		config.ModeAPI:     append([]string{"analytics export", "http api"}, everywhere...),
 		config.ModeEngine:  append(append([]string{"ops listener"}, engineWork...), everywhere...),
-		config.ModeGateway: append([]string{"ops listener", "grpc server", "connected workers executor"}, everywhere...),
+		config.ModeGateway: append([]string{"ops listener", "grpc server", "task delivery"}, everywhere...),
 		config.ModeAll:     append(append([]string{"http api", "grpc server"}, engineWork...), everywhere...),
 	}
 	for _, mode := range config.Modes() {
@@ -82,6 +82,7 @@ func TestWRK217_OnlyAnEngineRunsEngineLoops(t *testing.T) {
 	engine := namesOf(componentsOf(config.ModeEngine))
 	assert.NotContains(t, engine, "http api")
 	assert.NotContains(t, engine, "grpc server")
+	assert.NotContains(t, namesOf(componentsOf(config.ModeGateway)), "executor", "a gateway claims no runs")
 }
 
 // DUR-056: a singleton starts where its registry entry says: an api or gateway process

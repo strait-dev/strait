@@ -485,6 +485,7 @@ var platformAccess = map[string]int{
 
 	// An engine routes the worker runs of every project, by statements that check each run's own.
 	"cmd/strait/engine_workers.go startEngineSender":               1,
+	"cmd/strait/gateway_workers.go startTaskDelivery":              1,
 	"internal/workers/selector.go SnapshotWorkerQueueAvailability": 1,
 
 	// One transaction each.

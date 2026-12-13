@@ -170,7 +170,7 @@ func TestIntegration_FinalizeDisconnect_SkipsResultReceivedWorkerRuns(t *testing
 	readyQueue := &recordingReadyRunQueue{}
 	marked, err := q.MarkWorkerTaskResultReceivedByAssignment(ctx, taskID, workerID, projectID, runID, 1, "success", "", nil, 0)
 	require.NoError(t, err)
-	require.True(t, marked)
+	require.True(t, marked.Stored)
 
 	svc := &workerService{
 		queries:        q,
