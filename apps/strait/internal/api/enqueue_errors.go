@@ -13,6 +13,8 @@ import (
 	"strait/internal/store"
 )
 
+// enqueueAPIError answers the refusal of a run that a request creates. It returns nil for any other
+// error.
 func enqueueAPIError(err error) error {
 	if errors.Is(err, store.ErrJobVersionNotFound) {
 		return huma.Error404NotFound("job version not found")
@@ -20,6 +22,13 @@ func enqueueAPIError(err error) error {
 	if errors.Is(err, domain.ErrParentDeadlinePassed) {
 		return huma.Error400BadRequest(domain.ErrParentDeadlinePassed.Error())
 	}
+	return admissionAPIError(err)
+}
+
+// admissionAPIError answers the refusal of a run by what admits it: a limit of the project, its
+// enqueue rate, or a route still being set up. answerOfCause reads it too, so a run refused deep
+// in a workflow answers like one refused at its own trigger. It returns nil for any other error.
+func admissionAPIError(err error) error {
 	if usageErr := usageAPIError(err); usageErr != nil {
 		return usageErr
 	}

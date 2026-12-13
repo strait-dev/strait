@@ -51,7 +51,8 @@ func answerOf(err error) errorAnswer {
 
 // answerOfCause reads an error that names no status: a value the database or the
 // store refused, a run of a project that cannot run, a write that lost to a
-// concurrent one (or gave up waiting for it), or a failure of the server.
+// concurrent one (or gave up waiting for it), a run that was not admitted, or a
+// failure of the server.
 func answerOfCause(cause error) errorAnswer {
 	if status, message, refused := store.RefusalOf(cause); refused {
 		return errorAnswer{status: status, body: APIError{Message: message}, cause: cause}
@@ -61,6 +62,9 @@ func answerOfCause(cause error) errorAnswer {
 	}
 	if isConcurrentWrite(cause) {
 		return errorAnswer{status: http.StatusServiceUnavailable, body: APIError{Message: concurrentWriteMessage}, cause: cause}
+	}
+	if refused, ok := errors.AsType[*typedAPIError](admissionAPIError(cause)); ok {
+		return errorAnswer{status: refused.status, body: refused.apiError, headers: refused.headers, cause: refused.cause}
 	}
 	return errorAnswer{status: http.StatusInternalServerError, body: APIError{Message: internalErrorMessage}, cause: cause}
 }

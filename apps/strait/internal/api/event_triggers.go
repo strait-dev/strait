@@ -615,7 +615,12 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	if err != nil {
 		return nil, err
 	}
-	resolved := s.receiveEventTriggers(ctx, scope, triggers, req.Payload, now, senderIdentity(ctx))
+	resolved, err := s.receiveEventTriggers(ctx, scope, triggers, req.Payload, now, senderIdentity(ctx))
+	// A send that resumed a part answers with it. One that resumed nothing because the project is
+	// over its enqueue rate is refused like a trigger, so the sender knows to send again.
+	if len(resolved) == 0 && errors.Is(err, queue.ErrEnqueueThrottled) {
+		return nil, internalError("failed to send the event", err)
+	}
 	if s.metrics != nil {
 		for i := range resolved {
 			t := &resolved[i]
@@ -649,7 +654,8 @@ type eventBatchReceiver interface {
 // wait of a workflow step is received together with the others of its kind, and its workflow moves
 // on in the same transactions, so a wait whose workflow cannot move keeps waiting. The wait of a job
 // run is received in the transaction that moves its run, as a single send does. Waits that hold
-// nothing are marked together.
+// nothing are marked together. The error is why workflow waits were left waiting, and is already
+// logged.
 //
 //nolint:gocognit,gocyclo,maintidx,cyclop // The durable receive and resume of waiting steps stays whole.
 func (s *Server) receiveEventTriggers(
@@ -659,10 +665,11 @@ func (s *Server) receiveEventTriggers(
 	payload json.RawMessage,
 	now time.Time,
 	sentBy string,
-) []domain.EventTrigger {
+) ([]domain.EventTrigger, error) {
 	received := make(map[string]bool, len(triggers))
 	batched := make(map[string]bool)
 	var stepWaits []store.EventStepWait
+	var batchErr error
 	if batcher, ok := s.workflowCallback.(eventBatchReceiver); ok {
 		for i := range triggers {
 			trigger := &triggers[i]
@@ -671,12 +678,11 @@ func (s *Server) receiveEventTriggers(
 			}
 		}
 		var done []store.EventStepWait
-		var err error
 		if len(stepWaits) > 0 {
-			done, err = batcher.ReceiveEvents(ctx, scope, stepWaits, payload, now, sentBy)
+			done, batchErr = batcher.ReceiveEvents(ctx, scope, stepWaits, payload, now, sentBy)
 		}
-		if err != nil {
-			logBatchReceiveFailure(ctx, err, len(stepWaits)-len(done))
+		if batchErr != nil {
+			logBatchReceiveFailure(ctx, batchErr, len(stepWaits)-len(done))
 		}
 		for _, wait := range done {
 			received[wait.TriggerID] = true
@@ -733,7 +739,7 @@ func (s *Server) receiveEventTriggers(
 		s.publishTriggerStatusChange(ctx, trigger)
 		resolved = append(resolved, *trigger)
 	}
-	return resolved
+	return resolved, batchErr
 }
 
 // logBatchReceiveFailure says why a send resumed fewer workflow waits than it matched. The waits it

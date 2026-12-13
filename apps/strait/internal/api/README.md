@@ -109,7 +109,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    (`error_answer.go`) reads it for `writeTypedError`, `respondServerError` and each item of a bulk
    request. When `err` is a statement the database refused (a duplicate, a missing or referenced row,
    a value it cannot store) the answer is the client error `store.RefusalOf` names, so no handler maps
-   a constraint by hand. A deadlock, a serialization failure or a lock wait that timed out answers 503
+   a constraint by hand. A run that was not admitted (the enqueue rate, a limit of the project, a route
+   not set up yet) answers as it does at a job trigger (`admissionAPIError`). A deadlock, a serialization failure or a lock wait that timed out answers 503
    asking for a retry, the usage lock of a limit check included, and a workflow run refused because
    its project cannot run answers 404. Any other failure is a 500, logged with its cause and request
    id. A 4xx or a 503 a handler chose is never rewritten.
