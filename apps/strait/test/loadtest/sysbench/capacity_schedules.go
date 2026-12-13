@@ -22,7 +22,7 @@ const (
 // minute alongside; the steady schedules' lateness at each boundary
 // is the steady cron figure.
 func schedulesArea() area {
-	loads := []float64{1000, 4000, 10000, 25000, 35000}
+	loads := []float64{1000, 4000, 10000, 25000, 35000, 50000}
 	return area{
 		Name: "06-schedules", Title: "Schedules: 10,000 due at once and steady cron", Unit: "schedules due at once",
 		Kind: kindBurst, Steps: loads, Always: 10000,

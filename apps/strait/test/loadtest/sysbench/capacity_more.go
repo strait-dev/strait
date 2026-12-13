@@ -79,7 +79,7 @@ const parkers = 16
 func eventWaitsArea() area {
 	return area{
 		Name: "07-event-waits", Title: "Event send that resumes N waiting runs", Unit: "waiting runs resumed by one event",
-		Kind: kindBurst, Steps: []float64{100, 300, 1000, 1500, 2000, 3000, 5000, 8000, 12000}, KeepBodies: true, Budget: 30 * time.Second,
+		Kind: kindBurst, Steps: []float64{100, 300, 1000, 1500, 2000, 3000, 5000, 8000, 12000, 16000, 24000}, KeepBodies: true, Budget: 30 * time.Second,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
@@ -385,7 +385,7 @@ func (s *sink) count(ids []string) int {
 func webhooksArea() area {
 	return area{
 		Name: "09-webhooks", Title: "Webhook deliveries: run completed to first attempt", Unit: "triggers/s", Kind: kindRate,
-		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400, 600}, Warmup: true,
+		Steps: []float64{25, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200}, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
 			if err != nil {
