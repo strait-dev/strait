@@ -24,7 +24,7 @@ processes.
 | `NotSent` | `WorkerDispatch` returns before the call is queued, or takes it back in a drain: `giveBack` |
 | `Superseded`, `GraceEnds` | the stream is over and did not send the call, or sent it and nobody answered in `lostStreamGrace`: `requeueSupersededTask`. No slot comes back, it went with the stream |
 | `TakeAnswer` | an answer in the result channel: `giveBack` |
-| `StopWaiting`, `CloseTask`, `SendCancel`, `EndDispatch` | the end of the context: `DeregisterAssignment`, `markWorkerTaskFailedAfterAbort`, `sendCancel` to `currentStream`, `giveBack` |
+| `StopWaiting`, `CloseTask`, `SendCancel`, `EndDispatch` | the end of the context: `DeregisterAssignment`, `closeUnansweredTask`, `sendCancel` to `currentStream`, `giveBack` |
 | `Deliver` | the send loop of the stream, with `claim` of `streamHandoff` |
 | `StoreAnswer` | `SendAfterHandoff` for the dispatch that waits, else `storeTaskResult` without one |
 | `CreditLate` | `answered` of the registry for an answer that no dispatch took. It goes by the name of the worker, so it may meet a newer stream |

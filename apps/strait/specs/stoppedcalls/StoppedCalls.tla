@@ -24,12 +24,12 @@ CONSTANTS
     KnowsItsOwn,    \* and counts the calls that this process waits for as open
     TellsStale,     \* the worker is told that an answer was dropped
     FinalizerFails, \* the finalizer of the process may fail or die with it
-    ClosesOpenOnly  \* the suggested fix: the end of the wait closes a row only while it is open
+    ClosesOpenOnly  \* the end of the wait closes a row only while it is open
 
 VARIABLES
     wait,       \* per call: "waits", "left" (takes no answer any more), "rowClosed", and then
                 \* "answer" or "stopped"
-    had,        \* calls whose answer was stored when their wait ended
+    had,        \* calls whose answer was stored, or was being stored, when their wait ended
     row,        \* worker_tasks.status: "open", "received" or "closed"
     result,     \* calls whose row has an answer
     storing,    \* calls whose answer is being stored for the dispatch that waits (the lock of the run)
@@ -64,7 +64,7 @@ Init ==
 \* In the process: no answer is handed over from here on, and one that was is taken.
 Leave(c) ==
     /\ InProcess /\ wait[c] = "waits" /\ (WaitsForStore => c \notin storing)
-    /\ had' = IF c \in result THEN had \cup {c} ELSE had
+    /\ had' = IF c \in result \cup storing THEN had \cup {c} ELSE had
     /\ wait' = [wait EXCEPT ![c] = IF LooksAgain /\ c \in channel THEN "answer" ELSE "left"]
     /\ UNCHANGED <<storing, channel, mine, settled, ended, rows, client>>
 
