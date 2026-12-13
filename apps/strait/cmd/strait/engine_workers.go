@@ -43,7 +43,7 @@ func applyGatewaysToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRu
 func startEngineSender(cfg *config.Config, queries *store.Queries, db wake.Execer) (sender *workers.Sender, live *workers.LiveWorkers, stop func()) {
 	// New in every process, so the tasks of an earlier one are never taken for this one's.
 	engineID := uuid.Must(uuid.NewV7()).String()
-	answers := queue.NewQueueNotifier(listenURL(cfg), slog.Default()).ForChannel(workers.EngineChannel(engineID))
+	answers := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(workers.EngineChannel(engineID))
 	gateways := wake.NewNodes(slog.Default())
 	live = workers.NewLiveWorkers(queries, engineID)
 	sender = workers.NewSender(queries, live, engineID, answers.Wake(), gateways.Wake)
