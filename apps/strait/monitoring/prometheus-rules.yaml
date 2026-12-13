@@ -709,3 +709,27 @@ groups:
             Workflow or job event triggers are expiring before matching
             events arrive. Check producer delivery, event keys, trigger
             expiration policy, and event wait dashboard panels.
+
+  - name: strait.audit
+    interval: 30s
+    rules:
+      # The second part finds the first loss of a process: its series starts at 1, which increase()
+      # does not see.
+      - alert: StraitAuditEventsLost
+        expr: |
+          increase(strait_audit_events_dropped_total[15m]) > 0
+          or
+          (strait_audit_events_dropped_total > 0 unless strait_audit_events_dropped_total offset 15m)
+        for: 0m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: An audit entry is lost for good
+          runbook_url: https://docs.strait.dev/operations/crash-data-loss
+          description: |
+            A process could not store an audit entry ({{ $labels.reason }}) and
+            gave it up. The entry is in no table. The log of the process has it
+            in full, in a line that ends with "event lost". Save that line before
+            the log expires, and find out why the database took no write.
