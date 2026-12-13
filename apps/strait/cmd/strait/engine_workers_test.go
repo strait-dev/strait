@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"strait/internal/config"
+	"strait/internal/scheduler"
 	"strait/internal/worker"
 )
 
@@ -32,7 +33,7 @@ func TestEngineWorkers(t *testing.T) {
 			lateResults: late,
 		})
 		assert.Equal(t, 7*time.Second, job.Interval)
-		assert.Equal(t, lateResultsLockID, job.LockID)
+		assert.Equal(t, scheduler.LateResultsLockID, job.LockID)
 		assert.Nil(t, late.get(), "a pass before the executor exists finalizes nothing")
 		exec := &worker.Executor{}
 		late.set(exec)

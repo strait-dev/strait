@@ -59,11 +59,6 @@ func startEngineSender(cfg *config.Config, queries *store.Queries, db wake.Exece
 	}
 }
 
-const (
-	lateResultsJob          = "late worker results"
-	lateResultsLockID int64 = 900_100_073
-)
-
 // lateResultFinalizer is the executor of this process once it has one. The scheduler is built from
 // the same dependencies and starts after it.
 type lateResultFinalizer struct {
@@ -87,9 +82,9 @@ func (f *lateResultFinalizer) get() workers.WorkerRunResultFinalizer {
 // them. One engine at a time makes the pass.
 func newLateResultsJob(deps workerRuntimeDeps) scheduler.Job {
 	return scheduler.Job{
-		Name:     lateResultsJob,
+		Name:     scheduler.LateResultsName,
 		Interval: deps.config.WorkerDisconnectSweepInterval,
-		LockID:   lateResultsLockID,
+		LockID:   scheduler.LateResultsLockID,
 		Locker:   deps.queries,
 		Logger:   slog.Default(),
 		Pass: func(ctx context.Context) error {

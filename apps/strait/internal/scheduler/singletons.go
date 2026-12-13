@@ -29,6 +29,7 @@ const (
 	dependencyReleaseLockID          int64 = 900_100_070
 	pipelineRepairLockID             int64 = 900_100_071
 	reaperHousekeepingLockID         int64 = 900_100_072
+	LateResultsLockID                int64 = 900_100_073
 	reaperAdvisoryLockID             int64 = 0x5374726169745265
 	statsAggregatorLockID            int64 = 0x5374726169745361
 	indexMaintainerAdvisoryLockID    int64 = 0x5374726169744978
@@ -58,6 +59,10 @@ const (
 	chainRelayName         = "chain_relay"
 	statsAggregatorName    = "stats_aggregator"
 )
+
+// LateResultsName is the job that applies the worker results whose engine died. cmd/strait
+// builds it.
+const LateResultsName = "late_worker_results"
 
 // Singleton is one loop that runs on one process at a time: the holder of its
 // session advisory lock.
@@ -96,6 +101,7 @@ func Singletons() []Singleton {
 		{Name: "batch_flusher", LockID: batchAdvisoryLockID, Bound: time.Second},
 		{Name: reaperName, LockID: reaperAdvisoryLockID, Bound: 5 * time.Second},
 		{Name: chainRelayName, LockID: chainRelayAdvisoryLockID, Bound: DefaultChainRelayInterval},
+		{Name: LateResultsName, LockID: LateResultsLockID, Bound: 10 * time.Second, Owner: "workers"},
 		{Name: "dependency_release", LockID: dependencyReleaseLockID, Bound: defaultDependencyReleaseInterval},
 		{Name: pipelineRepairName, LockID: pipelineRepairLockID, Bound: 30 * time.Second},
 		{Name: reaperHousekeepingName, LockID: reaperHousekeepingLockID, Bound: 30 * time.Second},
