@@ -265,7 +265,7 @@ func delayDatabase(ctx context.Context, delay time.Duration) error {
 			continue
 		}
 		args := []string{"-n", "tc", "qdisc", "replace", "dev", candidate.Name, "root", "netem", "delay", delay.String(), "limit", "100000"}
-		if out, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput(); err != nil { //nolint:gosec // The link name is the kernel's.
+		if out, err := exec.CommandContext(ctx, "sudo", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("delay the database: %w: %s", err, bytes.TrimSpace(out))
 		}
 		return nil

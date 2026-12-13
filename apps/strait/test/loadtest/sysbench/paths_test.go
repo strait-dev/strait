@@ -69,7 +69,7 @@ func TestRunCallbacks(t *testing.T) {
 		customer.callbacks.Store(&runCallbacks{client: newClient(api.URL, 1)})
 
 		for _, path := range []string{"/delay/0/" + callbackTag, "/delay/0/fast"} {
-			req := httptest.NewRequest(http.MethodPost, path, http.NoBody)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, http.NoBody)
 			req.Header.Set("X-Run-Id", "run-of-"+path)
 			req.Header.Set(dispatch.HeaderRunToken, "token")
 			customer.ServeHTTP(httptest.NewRecorder(), req)
