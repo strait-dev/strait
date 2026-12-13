@@ -98,7 +98,9 @@ type env struct {
 	// rate is the scenario's own offered rate, or zero for its default.
 	rate int
 
-	runsTable   string
+	runsTable string
+	// warmed is how many runs finished before the load that is measured. counts leaves them out.
+	warmed      int
 	stateColumn string
 	runsConn    *pgx.Conn
 	runsMu      sync.Mutex
@@ -507,6 +509,7 @@ func (e *env) counts(ctx context.Context) (runCounts, error) {
 	if err != nil {
 		return c, fmt.Errorf("count runs: %w", err)
 	}
+	c.Total, c.Finished, c.Completed = c.Total-e.warmed, c.Finished-e.warmed, c.Completed-e.warmed
 	if first != nil {
 		c.FirstDone = *first
 	}

@@ -101,7 +101,9 @@ the API (run detail and run list) and the calls of running runs (heartbeat, chec
 once, and report the latency of each with its refused (`<path>_refused`) and failed calls. Use them
 for a change to a connection pool, and repeat them with a database that is not next to the server:
 `-database-delay 3ms` adds that much to every round trip to Postgres (Linux with `tc` and a
-password-less `sudo`). `SYSBENCH_FSYNC=on` makes a commit reach the disk.
+password-less `sudo`). `SYSBENCH_FSYNC=on` makes a commit reach the disk. They run 2,000 runs and
+analyze the tables before the measured load: on an empty table Postgres picks plans that read all of
+it, and how long those lived decided the result of a round.
 
 ```bash
 SYSBENCH_FSYNC=on .strait/bench/sysbench -bin base=.strait/bench/strait-base -bin new=.strait/bench/strait-new \

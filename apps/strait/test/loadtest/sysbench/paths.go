@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -28,6 +29,9 @@ const (
 	// a heartbeat, a checkpoint and a completion.
 	pathsSDKEvery = 3
 	pathsDuration = 30 * time.Second
+	// pathsWarmPerSec and pathsWarmDuration are the load before the measured one.
+	pathsWarmPerSec   = 200
+	pathsWarmDuration = 10 * time.Second
 	// recentRuns is how many of the last runs the reads of a run detail go round.
 	recentRuns = 256
 )
@@ -147,9 +151,6 @@ func runPaths(ctx context.Context, e *env, res *result) error {
 	if err != nil {
 		return err
 	}
-	callbacks := &runCallbacks{client: e.client}
-	e.endpoint.callbacks.Store(callbacks)
-
 	targets := make([]target, pathsSDKEvery)
 	for i := range targets {
 		targets[i] = target{Project: project, JobID: fast}
@@ -157,11 +158,11 @@ func runPaths(ctx context.Context, e *env, res *result) error {
 	targets[0].JobID = calling
 
 	recent := &recentIDs{}
-	id, _, err := e.client.triggerJob(ctx, project, fast)
-	if err != nil {
+	if err := e.warmPaths(ctx, project, targets, recent); err != nil {
 		return err
 	}
-	recent.add(id)
+	callbacks := &runCallbacks{client: e.client}
+	e.endpoint.callbacks.Store(callbacks)
 
 	perSecond, duration := e.scale.rate(e.offered(300)), e.scale.dur(pathsDuration)
 	res.value("offered_per_sec", float64(perSecond))
@@ -187,6 +188,35 @@ func runPaths(ctx context.Context, e *env, res *result) error {
 	callbacks.heartbeat.fill(res, "sdk_heartbeat")
 	callbacks.checkpoint.fill(res, "sdk_checkpoint")
 	callbacks.complete.fill(res, "sdk_complete")
+	return nil
+}
+
+// warmPaths runs the same load for a moment and then analyzes the tables, before anything is
+// measured. On an empty table Postgres plans to read all of it, and a connection that prepared
+// its statements then goes on doing so while the table grows, until autovacuum analyzes it. When
+// that happens is chance, and it doubled the CPU a run costs in some rounds and not in others.
+func (e *env) warmPaths(ctx context.Context, project string, targets []target, recent *recentIDs) error {
+	e.endpoint.callbacks.Store(&runCallbacks{client: e.client})
+	told := recent.add
+	e.endpoint.onArrival.Store(&told)
+	out := e.attack(targets, pathsWarmPerSec, pathsWarmDuration, "warm")
+	if len(out.Samples) == 0 {
+		return errors.New("warm up: no trigger was accepted")
+	}
+	var reads pathCalls
+	e.attackReads(project, recent, time.Second, &reads, &reads)
+
+	warmed, err := e.waitFinished(ctx, len(out.Samples), drainBudget(len(out.Samples)))
+	if err != nil {
+		return err
+	}
+	if warmed.Finished != warmed.Total {
+		return fmt.Errorf("warm up: %d of %d runs finished", warmed.Finished, warmed.Total)
+	}
+	if _, err := e.runsConn.Exec(ctx, statementMarker+` VACUUM (ANALYZE)`); err != nil {
+		return fmt.Errorf("analyze after the warm up: %w", err)
+	}
+	e.warmed = warmed.Total
 	return nil
 }
 
