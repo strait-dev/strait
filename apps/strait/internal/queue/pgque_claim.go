@@ -20,6 +20,10 @@ type pgQueCandidate struct {
 	priority  int
 	createdAt int64 // Unix microseconds
 	projectID string
+	// turn is the round in which the run's project takes it; see takeTurns.
+	turn int32
+	// early says the run was found ahead of its event, which is still to be read.
+	early bool
 }
 
 // ordered reports whether the event has a place in the claim order of its batch.

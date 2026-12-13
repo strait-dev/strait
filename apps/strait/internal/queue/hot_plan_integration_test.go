@@ -143,13 +143,15 @@ func errorOf(results []error, err error) error {
 	return err
 }
 
-// genericPlan is the plan Postgres keeps for a prepared statement, made now.
-func genericPlan(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sql string) string {
+// genericPlan is the plan Postgres keeps for a prepared statement, made now and after the statements
+// that run before it in its transaction.
+func genericPlan(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sql string, before ...string) string {
 	t.Helper()
 	conn, err := pool.Acquire(ctx)
 	require.NoError(t, err)
 	defer conn.Release()
-	results, err := conn.Conn().PgConn().Exec(ctx, "EXPLAIN (GENERIC_PLAN, COSTS OFF) "+sql).ReadAll()
+	script := strings.Join(append(before, "EXPLAIN (GENERIC_PLAN, COSTS OFF) "+sql), "; ")
+	results, err := conn.Conn().PgConn().Exec(ctx, script).ReadAll()
 	require.NoError(t, err, sql)
 	var plan strings.Builder
 	for _, row := range results[len(results)-1].Rows {

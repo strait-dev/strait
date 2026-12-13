@@ -12,6 +12,7 @@ which function or statement each action stands for.
 | [queueroute](queueroute/README.md) | processes setting up a queue route, queue and consumer for the first time at once |
 | [returnbatch](returnbatch/README.md) | the ready events behind a concurrency limit: parking, release, return, redelivery and the reconciler |
 | [gatepark](gatepark/README.md) | runs behind a closed endpoint gate: refusals, the one probe, and the release when the endpoint answers |
+| [projectturns](projectturns/README.md) | claims of the route every project shares: a batch held by one project's backlog, the look ahead for the runs of the others, and the turns they take |
 | [sharedconsumer](sharedconsumer/README.md) | processes receiving under one consumer name while another moves its cursor |
 | [parkorder](parkorder/README.md) | park locks taken by transactions that free slots of several jobs, one statement at a time |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |

@@ -116,7 +116,7 @@ type PgQueQueue struct {
 }
 
 type pgQueRouteState struct {
-	// mu guards activeBatch and what it points to.
+	// mu guards activeBatch and what it points to, and the look ahead.
 	mu sync.Mutex
 	// setup holds one value while a caller sets the route up. It is a channel
 	// so that a wait for it can be given up.
@@ -124,6 +124,13 @@ type pgQueRouteState struct {
 	queueName   string
 	configured  atomic.Bool
 	activeBatch *pgQueActiveBatch
+	// manyProjects says the runs of the route are of any project.
+	manyProjects bool
+	// looking says a claim is looking ahead, nextLook is when the next one may, and lookGap is
+	// the pause after the last one.
+	looking  bool
+	nextLook time.Time
+	lookGap  time.Duration
 
 	// receiving holds one value while a caller receives the next batch, through its wait
 	// for a tick. It guards the fields below and is taken before mu. It is a channel so

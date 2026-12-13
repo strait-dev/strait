@@ -93,7 +93,8 @@ circuit and health tables. The `pgque` schema is the vendored SQL installed by m
 4. **Claim.** PgQue gives a consumer one batch at a time, so the claims of a process share it
    (`pgque_batch.go`): each takes a slice of as many events as it has room for, several run at once, and
    no event is in two slices. When the batch has more events than a claim asked for, one query puts them
-   in claim order by the runs' current priority, then age; the order is read again after 5 s. A slice is
+   in claim order: the projects take turns (`takeTurns`), and the runs of one project go by their current
+   priority, then age; the order is read again after 5 s. A slice is
    claimed in one round trip, which costs what the slice holds and not the batch: the claim moves a
    run to `running` only while it is queued at the generation its event names. It also says whether any
    cost budget covers the run's project or organization (`JobRun.NoCostBudget`), so budget admission
@@ -101,9 +102,17 @@ circuit and health tables. The `pgque` schema is the vendored SQL installed by m
    The claim statement writes only what a move from queued into running can have (`store.RunClaimEffects`:
    timeline, outbox, slot and attempt), not the child, slot release, wait, chain and step effects of a general
    move, because each CTE costs the statement its table's setup and triggers even when it writes nothing.
-5. **Park.** When a run of a limited, paused or disabled job stays queued, a second round trip parks the
+5. **Look ahead.** The HTTP jobs of every project share one route, and the batch after this one is out of
+   reach until this one is acked. So while a batch has more events than a claim asked for, a claim reads a few
+   queued runs of the projects the batch has nothing of from `runs` (`lookAhead` in `pgque_turns.go`) and they
+   take the next turn. Their events stay in the log and are dropped as stale when they are read. One claim at a
+   time looks, 10 ms after the batch came, then every 10 ms while looks find runs and up to every 40 ms while
+   they do not, and never more often than a tenth of the time. A look costs what the jobs with unfinished runs
+   cost, not what their backlogs do. A claim for one project (`DequeueNByProject`) does not look. Model:
+   `specs/projectturns`.
+6. **Park.** When a run of a limited, paused or disabled job stays queued, a second round trip parks the
    runs the job has no room for, and their events are done with. A claim that leaves no such run skips it.
-6. **Acknowledge or return.** When a slice yields at least one claim, the events of the other runs still
+7. **Acknowledge or return.** When a slice yields at least one claim, the events of the other runs still
    queued go back to the batch for another claim. When it yields none they are all returned for redelivery
    after `NackDelay` (1 s), with two exceptions that keep the events in the batch. One is a claim whose
    runs were gone: another process reads the same batch and won them, so the claim tries the next slice.
@@ -189,6 +198,10 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 - **The database clock decides due.** A run created with no state is queued or scheduled by the database
   clock in the insert. The process's guess (`normalizePgQueEnqueueStatus`) only decides whether to set a
   route up first, and the ready event is sent for the runs the insert left `queued`.
+- **A priority orders the runs of one project.** It does not put a run before those of another project: the
+  first run of each project goes before the second of any (`takeTurns`).
+- **A run found ahead of its event is not an event of the batch.** It is never returned to PgQue and never
+  keeps the batch open (`withoutEarly`, `pgQueActiveBatch.Early`). Anything added to the batch must keep that.
 - **A stale event is dropped.** An event whose run left the generation it names is dropped with its batch.
 - **Route setup waits on nobody.** The first run of a route sets it up on a pool connection of its own,
   once per process. Inside a transaction set it up before the transaction begins (`PrepareRouteForJob`,
@@ -292,13 +305,16 @@ Unit tests drive the dequeue through a mock `store.DBTX`; `-tags integration` ru
 processes around claims (`TestStepHandoffLatency`, with a poll of 20 s, holds the forced tick wait).
 Models: `specs/claim` (claim, acknowledgement, retry release), `specs/returnbatch` (parking, release and
 returning the rest of a batch, with a lost return and a crash), `specs/queueroute`, `specs/route-setup`,
-`specs/parkorder`, `specs/gatepark`, `specs/sharedconsumer`, `specs/rowclaim`, `specs/wake`. Benchmarks:
+`specs/parkorder`, `specs/gatepark`, `specs/sharedconsumer`, `specs/projectturns`, `specs/rowclaim`,
+`specs/wake`. `TestP0NoisyNeighbor` in `test/loadtest` measures what a project's backlog costs the others.
+Benchmarks:
 `BenchmarkDecodePgQueReadyEvent`, `BenchmarkLimitBoundCycle` and `BenchmarkTriggerOneProject`.
 Scenario ID prefix: `RUNS`.
 
 ## Changing it
 
-A change to the claim or the acknowledgement changes `specs/claim`; one to parking or releasing changes
+A change to the claim or the acknowledgement changes `specs/claim`; one to the order of a batch or the look
+ahead changes `specs/projectturns`; one to parking or releasing changes
 `specs/returnbatch`; one to route setup changes `specs/queueroute` and `specs/route-setup`. A change to
 the payload keeps the old form readable while events written by the previous release can still be
 delivered. A new setting goes through `internal/config`, `.env.example` and the env page in `apps/docs`.
