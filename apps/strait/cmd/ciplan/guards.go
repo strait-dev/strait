@@ -36,7 +36,7 @@ var sourceGuards = []guard{
 		"TestEveryAuditActionConstHasCallSite_REC011", "TestSecurityCIGates", "TestSecurityFindingRegistry",
 		"TestSecurityPentestMapping",
 	}},
-	{dir: "internal/workers", tests: []string{"TestProtocolMessages"}},
+	{dir: "internal/workers", tests: []string{"TestGeneratedProtocolCodeIsCurrent", "TestProtocolMessages"}},
 	{dir: "internal/config", tests: []string{
 		"TestCFG042OnlyConfigReadsTheEnvironment", "TestCFG043EnvDocsListEveryVariable",
 		"TestEnvExample_ListsAllAuditVars",
