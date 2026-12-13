@@ -107,9 +107,17 @@ func (r *routing) connect(workerID, gatewayID string) {
 	require.NoError(r.t, err)
 }
 
+// setStreamLease ends the lease of the worker's stream in left.
+func setStreamLease(t *testing.T, ctx context.Context, env *testutil.TestEnv, projectID, workerID string, left time.Duration) {
+	t.Helper()
+	_, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET stream_lease_expires_at = $1 WHERE id = $2 AND project_id = $3`,
+		time.Now().Add(left), workerID, projectID)
+	require.NoError(t, err)
+}
+
 func (r *routing) lease(workerID string, left time.Duration) {
 	r.t.Helper()
-	require.NoError(r.t, r.q.RenewWorkerStreamLease(context.Background(), workerID, r.projectID, time.Now().Add(left)))
+	setStreamLease(r.t, context.Background(), r.env, r.projectID, workerID, left)
 }
 
 // run creates a run an engine has claimed.

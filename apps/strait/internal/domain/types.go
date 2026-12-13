@@ -1639,10 +1639,13 @@ type Worker struct {
 	JobSlugs   []string `json:"-"`
 	SlotsTotal int      `json:"-"`
 	// GatewayID is the gateway that delivers the tasks of other processes to the worker, "" for none.
-	GatewayID    string       `json:"-"`
-	Status       WorkerStatus `json:"status"`
-	LastSeenAt   time.Time    `json:"last_seen_at"`
-	RegisteredAt time.Time    `json:"registered_at"`
+	GatewayID string `json:"-"`
+	// StreamLeaseExpiresAt is when the lease of the worker's stream ends. RegisterWorker keeps the
+	// stored lease when it is nil.
+	StreamLeaseExpiresAt *time.Time   `json:"-"`
+	Status               WorkerStatus `json:"status"`
+	LastSeenAt           time.Time    `json:"last_seen_at"`
+	RegisteredAt         time.Time    `json:"registered_at"`
 }
 
 // WorkerTaskStatus is the lifecycle state of a task assigned to a worker.

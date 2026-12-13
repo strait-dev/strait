@@ -532,6 +532,8 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *te
 		QueueName: "default", Hostname: "host", Version: "1.0",
 
 		Status: domain.WorkerStatusActive,
+
+		StreamLeaseExpiresAt: new(time.Now().Add(5 * time.Minute)),
 	}))
 
 	if _, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, workerID); err != nil {
@@ -539,13 +541,6 @@ func TestIntegration_DeepSecRecoverStaleWorkerTasks_SkipsFutureStreamLease(t *te
 
 			"age worker: %v", err)
 	}
-	require.NoError(t, q.RenewWorkerStreamLease(
-		ctx, workerID,
-		projectID,
-
-		time.Now().Add(5*time.
-			Minute)))
-
 	executing := domain.RunStateRunning
 	run := testutil.BuildRun(job, &testutil.RunOpts{ID: new(testutil.ID("run-stale-leased-recovery")), Status: &executing})
 	run.ExecutionMode = domain.ExecutionModeWorker

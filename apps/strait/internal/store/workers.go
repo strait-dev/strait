@@ -49,7 +49,8 @@ func activeWorkerRefArrays(activeWorkers []ActiveWorkerRef) (workerIDs, projectI
 // RegisterWorker upserts a worker record scoped by project_id and worker id,
 // updating last_seen_at and status. Worker IDs are tenant-local identifiers:
 // two projects may use the same worker ID without colliding. The row names the gateway of
-// the newest registration, or none when the process does not deliver for other engines.
+// the newest registration, or none when the process does not deliver for other engines. A worker
+// with a StreamLeaseExpiresAt gets its stream lease in the same statement.
 func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 	q = q.forRecord(ctx, w.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RegisterWorker")
@@ -57,9 +58,9 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 
 	query := `
 		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, protocol_version,
-		                          queues, job_slugs, slots_total, gateway_id, last_seen_at, registered_at)
+		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, last_seen_at, registered_at)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8,
-		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), NOW(), NOW())
+		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, NOW(), NOW())
 		ON CONFLICT (project_id, id) DO UPDATE
 		SET queue_name       = EXCLUDED.queue_name,
 		    hostname         = EXCLUDED.hostname,
@@ -71,6 +72,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		    job_slugs        = EXCLUDED.job_slugs,
 		    slots_total      = EXCLUDED.slots_total,
 		    gateway_id       = EXCLUDED.gateway_id,
+		    stream_lease_expires_at = COALESCE(EXCLUDED.stream_lease_expires_at, w.stream_lease_expires_at),
 		    last_seen_at     = NOW()
 		WHERE EXCLUDED.environment_id IS NULL
 		   OR w.environment_id IS NOT DISTINCT FROM EXCLUDED.environment_id
@@ -83,7 +85,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 
 	tag, err := q.db.Exec(ctx, query,
 		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID, w.ProtocolVersion,
-		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID,
+		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID, w.StreamLeaseExpiresAt,
 	)
 	if err != nil {
 		return fmt.Errorf("register worker: %w", err)
@@ -337,29 +339,6 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 		return LostWorkerTasks{}, fmt.Errorf("recover stale worker tasks: %w", err)
 	}
 	return lost, nil
-}
-
-// RenewWorkerStreamLease records an authoritative cross-replica lease for an
-// active worker stream. Stale recovery must not requeue tasks while this lease
-// remains valid, even if last_seen_at has fallen behind.
-func (q *Queries) RenewWorkerStreamLease(ctx context.Context, workerID, projectID string, expiresAt time.Time) error {
-	q = q.boundTo(projectID)
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.RenewWorkerStreamLease")
-	defer span.End()
-
-	_, err := q.db.Exec(ctx,
-		`UPDATE workers
-		 SET stream_lease_expires_at = $1
-		 WHERE id = $2
-		   AND project_id = $3`,
-		expiresAt,
-		workerID,
-		projectID,
-	)
-	if err != nil {
-		return fmt.Errorf("renew worker stream lease: %w", err)
-	}
-	return nil
 }
 
 // DeleteStaleOfflineWorkers removes old offline worker rows once they have no

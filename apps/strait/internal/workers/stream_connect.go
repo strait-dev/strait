@@ -606,8 +606,8 @@ func (s *workerService) settleTasksOfWorker(ctx context.Context, w *ConnectedWor
 	return errRegistrationNotStored
 }
 
-// dbUpsertWorker writes the worker row and its first stream lease at
-// registration, without waiting for the next liveness flush. In a process that
+// dbUpsertWorker writes the worker row and its first stream lease in one
+// statement at registration, without waiting for the next liveness flush. In a process that
 // dispatches to its workers itself it returns an error only for
 // store.ErrWorkerIDInUse; any other failure is logged, and the next flush writes
 // the row. In a gateway the row is how engines find the worker, and what keeps an
@@ -616,23 +616,14 @@ func (s *workerService) settleTasksOfWorker(ctx context.Context, w *ConnectedWor
 func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker) error {
 	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
 	defer cancel()
-	if err := s.queries.RegisterWorker(ctx, workerRow(s.registry.snapshotOf(cw), s.gatewayID())); err != nil {
+	row := workerRow(s.registry.snapshotOf(cw), s.gatewayID())
+	row.StreamLeaseExpiresAt = new(time.Now().Add(s.workerConnectionLease()))
+	if err := s.queries.RegisterWorker(ctx, row); err != nil {
 		if s.delivery != nil || errors.Is(err, store.ErrWorkerIDInUse) {
 			return err
 		}
 		slog.Warn("grpc: immediate db upsert on registration failed",
 			fieldWorkerID, cw.WorkerID,
-			fieldError, err,
-		)
-		return nil
-	}
-	if err := s.queries.RenewWorkerStreamLease(ctx, cw.WorkerID, cw.ProjectID, time.Now().Add(s.workerConnectionLease())); err != nil {
-		if s.delivery != nil {
-			return err
-		}
-		slog.Warn("grpc: initial worker stream lease failed",
-			fieldWorkerID, cw.WorkerID,
-			fieldProjectID, cw.ProjectID,
 			fieldError, err,
 		)
 	}

@@ -398,7 +398,8 @@ func environmentWorkerRow(t *testing.T, ctx context.Context, q *store.Queries, p
 func environmentWorker(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) environmentRow {
 	t.Helper()
 	worker := environmentWorkerRow(t, ctx, q, projectID, environmentID)
-	require.NoError(t, q.RenewWorkerStreamLease(ctx, worker.ID, projectID, time.Now().Add(time.Hour)))
+	worker.StreamLeaseExpiresAt = new(time.Now().Add(time.Hour))
+	require.NoError(t, q.RegisterWorker(ctx, worker))
 	row := environmentRow{
 		get: func(ctx context.Context, scope store.TenantScope) (bool, error) {
 			_, err := q.GetWorkerScoped(ctx, scope, worker.ID)

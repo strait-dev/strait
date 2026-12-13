@@ -67,7 +67,7 @@ API key, and appends to the Record.
 
 1. **Connect.** `StreamTasks` authenticates the API key, takes a connection reservation, waits for the
    registration, reads the key again, checks the protocol version, signs a connection token, adds the stream
-   to the `ConnectionRegistry`, writes the worker row and settles the results the worker reports from an
+   to the `ConnectionRegistry`, writes the worker row with its stream lease and settles the results the worker reports from an
    earlier stream. Only then does it answer with the ack and `connected`.
 2. **Deliver.** `WorkerDispatch` takes a slot on the least loaded stream of the run's queue whose worker
    runs the job, stores the assignment and queues it on the stream's send buffer. The assignments of runs

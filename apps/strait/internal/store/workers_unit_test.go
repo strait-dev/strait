@@ -81,11 +81,12 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 	t.Run("registers a worker at its gateway", func(t *testing.T) {
 		t.Parallel()
 
+		leaseUntil := time.Now().Add(time.Minute)
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				require.Contains(t, sql, "INSERT INTO workers")
 				require.Contains(t, sql, "ON CONFLICT (project_id, id)")
-				require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0", []string{"critical", "bulk"}, []string(nil), 4, "gateway-1"}, args)
+				require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0", []string{"critical", "bulk"}, []string(nil), 4, "gateway-1", &leaseUntil}, args)
 				return pgconn.NewCommandTag("INSERT 0 1"), nil
 			},
 		}
@@ -102,6 +103,8 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 			SlotsTotal:      4,
 			Status:          domain.WorkerStatusActive,
 			GatewayID:       "gateway-1",
+
+			StreamLeaseExpiresAt: &leaseUntil,
 		}))
 	})
 
@@ -224,27 +227,18 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 		}
 	})
 
-	t.Run("renews stream leases and deletes stale offline workers", func(t *testing.T) {
+	t.Run("deletes stale offline workers", func(t *testing.T) {
 		t.Parallel()
 
 		cutoff := time.Now().UTC()
-		expiresAt := cutoff.Add(time.Minute)
-		execCalls := 0
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-				execCalls++
-				if execCalls == 1 {
-					require.Contains(t, sql, "stream_lease_expires_at")
-					require.Equal(t, []any{expiresAt, "worker-1", "project-1"}, args)
-					return pgconn.NewCommandTag("UPDATE 1"), nil
-				}
 				require.Contains(t, sql, "DELETE FROM workers")
 				require.Equal(t, []any{cutoff}, args)
 				return pgconn.NewCommandTag("DELETE 2"), nil
 			},
 		}
 		q := New(db)
-		require.NoError(t, q.RenewWorkerStreamLease(context.Background(), "worker-1", "project-1", expiresAt))
 		deleted, err := q.DeleteStaleOfflineWorkers(context.Background(), cutoff)
 		require.NoError(t, err)
 		require.Equal(t, int64(2), deleted)

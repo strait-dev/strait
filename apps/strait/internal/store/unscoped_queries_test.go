@@ -112,7 +112,7 @@ var unscopedStatements = map[string][]string{
 		"DeleteLogDrain", "DeleteResourcePolicy", "DeleteTagPolicy",
 		"DropAuditEventDeadletterWithAudit", "EndWorkerStream", "EnforceCronScheduleLimit",
 		"KeepCronFire", "LockProjectAdmission", "LockProjectsAdmission", "MarkOpenWorkerTaskResultReceivedByRunID",
-		"MaskOldestDLQRow", "RemoveMemberRole", "RenewWorkerStreamLease", "ReplayAuditEventDeadletter",
+		"MaskOldestDLQRow", "RemoveMemberRole", "ReplayAuditEventDeadletter",
 		"RequeueOpenWorkerTask", "RequeueOpenWorkerTasks", "ResolveOrgScope",
 		"RotateAuditSigningKey", "SeedProjectSystemRoles",
 		"SetAuditExportRowCap", "SetProjectContext", "StreamAuditEvents",

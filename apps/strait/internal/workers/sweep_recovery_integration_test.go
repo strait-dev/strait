@@ -170,7 +170,7 @@ func TestIntegration_SweepRecoversTasksOfADeadDispatcher(t *testing.T) {
 			env := cleanIntegrationEnv(t, ctx)
 			q := store.New(env.DB.Pool)
 			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
-			require.NoError(t, q.RenewWorkerStreamLease(ctx, workerID, projectID, time.Now().Add(time.Minute)))
+			setStreamLease(t, ctx, env, projectID, workerID, time.Minute)
 			tag, err := env.DB.Pool.Exec(ctx, `UPDATE run_attempts
 				SET lease_duration = $2::text::interval, heartbeat_at = now() - $3::text::interval
 				WHERE run_id = $1 AND attempt_number = 1 AND outcome IS NULL`, runID, lease, tc.silent)

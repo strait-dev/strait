@@ -5,7 +5,6 @@ package workers
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -89,9 +88,6 @@ func BenchmarkWorkerPlaneScope(b *testing.B) {
 			})
 		}
 		measure("register", func() error { return queries.RegisterWorker(mode.ctx, worker) })
-		measure("lease", func() error {
-			return queries.RenewWorkerStreamLease(mode.ctx, workerID, projectID, time.Now().Add(time.Minute))
-		})
 		measure("result_reads", func() error {
 			got, err := queries.GetRun(mode.ctx, run.ID)
 			if err != nil {
