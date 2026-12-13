@@ -5,37 +5,49 @@ import (
 	"log/slog"
 
 	"strait/internal/domain"
-	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
-// keepAnswerToAbortedTask hands the finalizer what a worker answered after the
-// server ended its call and the run had ended. The run does not change, and no
-// slot is credited: ending the call already did that.
-func (s *workerService) keepAnswerToAbortedTask(ctx context.Context, run *domain.JobRun, workerID string, tr *workerv1.TaskResult) bool {
-	if !run.Status.IsTerminal() {
-		return false
+// keepLateAnswer records what a worker answered after its call was ended, if the run of the call has ended
+// too. Any other answer to a call that is not open is dropped. The run does not change, and no slot is
+// credited: ending the call already did that.
+//
+// A process with an executor settles the answer at once. A gateway moves no run and writes none of its
+// history, so it leaves the answer to the sweep of an engine, like any other that nobody applied.
+func (s *workerService) keepLateAnswer(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
+	task, recorded, err := s.queries.RecordLateWorkerAnswer(ctx, answerOf(tr, workerID, projectID, s.gatewayID()))
+	if err != nil {
+		return err
 	}
+	if !recorded {
+		slog.WarnContext(ctx, "grpc task result: rejected, the worker has no such open assignment",
+			fieldWorkerID, workerID, "run_id", tr.GetRunId(), "assignment_id", tr.GetAssignmentId(), "attempt", tr.GetAttempt())
+		return nil
+	}
+	s.finalizeStored(ctx, task, tr)
+	return nil
+}
+
+// finalizeStored has the executor of this process settle a result that is stored with its assignment. The
+// sweep settles it when the executor fails, or when this process has none: a gateway never has, and any
+// other process not for a moment at startup.
+func (s *workerService) finalizeStored(ctx context.Context, task domain.WorkerTask, tr *workerv1.TaskResult) {
 	finalizer := s.finalizer()
 	if finalizer == nil {
-		return false
+		return
 	}
-	scope, err := store.NewProjectScope(run.ProjectID)
+	taskStatus, err := finalizer.FinalizeWorkerRunResult(ctx, task, *taskResult(task.ID, tr))
 	if err != nil {
-		return false
+		slog.Warn("grpc task result: finalizer failed; the sweep takes the stored result",
+			"task_id", task.ID, "run_id", task.RunID, fieldError, err)
+		return
 	}
-	found, err := s.queries.HasAbortedWorkerTask(ctx, scope, tr.GetAssignmentId(), workerID, run.ID, int(tr.GetAttempt()))
-	if err != nil {
-		slog.Warn("grpc late task result: ownership lookup failed", fieldWorkerID, workerID, "run_id", run.ID, fieldError, err)
-		return false
+	if err := s.queries.UpdateWorkerTaskStatus(ctx, task.ID, taskStatus); err != nil {
+		slog.Warn("grpc task result: update worker_task status failed",
+			"task_id", task.ID,
+			"run_id", task.RunID,
+			"status", taskStatus,
+			fieldError, err,
+		)
 	}
-	if !found {
-		return false
-	}
-	if _, err := finalizer.FinalizeWorkerRunResult(ctx, domain.WorkerTask{
-		ID: tr.GetAssignmentId(), RunID: run.ID, ProjectID: run.ProjectID, Attempt: int(tr.GetAttempt()),
-	}, *taskResult(tr.GetAssignmentId(), tr)); err != nil {
-		slog.Warn("grpc late task result: not recorded", fieldWorkerID, workerID, "run_id", run.ID, fieldError, err)
-	}
-	return true
 }

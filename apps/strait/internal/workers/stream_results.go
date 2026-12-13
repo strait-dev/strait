@@ -305,12 +305,7 @@ func (s *workerService) storeTaskResult(ctx context.Context, workerID, projectID
 		return fmt.Errorf("ownership lookup: %w", taskErr)
 	}
 	if taskRow == nil {
-		if s.keepAnswerToAbortedTask(ctx, run, workerID, tr) {
-			return nil
-		}
-		slog.Warn("grpc task result fallback: rejecting, run not assigned to this worker",
-			fieldWorkerID, workerID, "run_id", tr.GetRunId())
-		return nil
+		return s.keepLateAnswer(ctx, workerID, projectID, tr)
 	}
 	// No slot is credited here: a dispatch that held this run gave the slot back
 	// when its wait ended, and one that never ran on this replica took none.
@@ -357,33 +352,15 @@ func (s *workerService) settleUnawaitedResult(ctx context.Context, task *domain.
 	}
 	s.registry.runsOf(task.ProjectID, task.WorkerID).closed(task.RunID)
 	if !receipt.Stored {
-		slog.Warn("grpc task result: its assignment closed before it was stored, or had another claim", "task_id", task.ID, "run_id", task.RunID)
-		return nil
+		// The assignment was closed since it was read, or had another claim.
+		return s.keepLateAnswer(ctx, task.WorkerID, task.ProjectID, tr)
 	}
 	if receipt.EngineID != "" {
 		// The engine that sent the task from another process waits for the answer and moves the run.
 		wakeEngines(s.notifyEngine, []string{receipt.EngineID})
 		return nil
 	}
-	finalizer := s.finalizer()
-	if finalizer == nil {
-		return nil
-	}
-
-	taskStatus, err := finalizer.FinalizeWorkerRunResult(ctx, *task, *taskResult(task.ID, tr))
-	if err != nil {
-		slog.Warn("grpc task result: finalizer failed; the sweep takes the stored result",
-			"task_id", task.ID, "run_id", task.RunID, fieldError, err)
-		return nil
-	}
-	if err := s.queries.UpdateWorkerTaskStatus(ctx, task.ID, taskStatus); err != nil {
-		slog.Warn("grpc task result: update worker_task status failed",
-			"task_id", task.ID,
-			"run_id", task.RunID,
-			"status", taskStatus,
-			fieldError, err,
-		)
-	}
+	s.finalizeStored(ctx, *task, tr)
 	return nil
 }
 
@@ -467,7 +444,16 @@ func failUnstorableTask(t *workerv1.InFlightTask) {
 // reconcileInFlightTask makes one try at settling a task the worker reports. An
 // error means its result is not stored and another try may store it.
 func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.ProjectScope, workerID, projectID string, t *workerv1.InFlightTask) error {
-	if result, known := inFlightTaskResult(t); known && s.delivery != nil {
+	result, known := inFlightTaskResult(t)
+	if !known {
+		slog.Warn("grpc reconcile: unknown in-flight task status",
+			fieldWorkerID, workerID,
+			"run_id", t.GetRunId(),
+			"status", t.GetStatus(),
+		)
+		return nil
+	}
+	if s.delivery != nil {
 		return s.storeGatewayResult(ctx, workerID, projectID, result)
 	}
 	// Adversarial guard: verify ownership via worker_tasks.
@@ -476,14 +462,7 @@ func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.P
 		return fmt.Errorf("ownership lookup: %w", err)
 	}
 	if taskRow == nil {
-		// No matching worker_tasks row: mismatch, reject.
-		slog.Warn("grpc reconcile: rejecting in-flight task not owned by this assignment",
-			fieldWorkerID, workerID,
-			"run_id", t.GetRunId(),
-			"assignment_id", t.GetAssignmentId(),
-			"attempt", t.GetAttempt(),
-		)
-		return nil
+		return s.keepLateAnswer(ctx, workerID, projectID, result)
 	}
 	// The run must be in the worker's own project: the executor loads it by
 	// id alone.
@@ -494,16 +473,6 @@ func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.P
 	if err != nil || run == nil {
 		slog.Warn("grpc reconcile: run not found in the worker's project",
 			fieldWorkerID, workerID, "run_id", t.GetRunId(), "worker_project", projectID, fieldError, err)
-		return nil
-	}
-
-	result, known := inFlightTaskResult(t)
-	if !known {
-		slog.Warn("grpc reconcile: unknown in-flight task status",
-			fieldWorkerID, workerID,
-			"run_id", t.GetRunId(),
-			"status", t.GetStatus(),
-		)
 		return nil
 	}
 

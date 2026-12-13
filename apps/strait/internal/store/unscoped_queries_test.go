@@ -129,7 +129,7 @@ var unscopedStatements = map[string][]string{
 		"CreateWebhookSubscription", "CreateWorkerTask", "CreateWorkflow", "CreateWorkflowRun",
 		"CreateWorkflowRunBootstrap", "DLQDepths", "EnqueueRunWebhook", "FlushWorkerLiveness",
 		"InsertBatchBufferItem", "InsertDebouncePendingIfAbsent", "InsertOutboxEvents", "InsertRun", "InsertRuns",
-		"MoveSchedules", "ProvisionProject", "RecordWorkerAnswer", "RegisterWorker", "SetTriggerKeyRun",
+		"MoveSchedules", "ProvisionProject", "RecordLateWorkerAnswer", "RecordWorkerAnswer", "RegisterWorker", "SetTriggerKeyRun",
 		"UpdateClaimedNotificationDelivery", "UpdateClaimedWebhookDeliveries",
 		"UpdateWebhookDelivery", "UpsertDebouncePending", "UpsertWorkflowPolicy",
 	},

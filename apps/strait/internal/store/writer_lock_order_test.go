@@ -82,6 +82,7 @@ var claimedTableWriters = map[writerKey]string{
 	{"FinishGatewayCancels", "worker_tasks"}:                      lockOrdered,
 	{"UpdateWorkerTaskStatus", "worker_tasks"}:                    lockSingle,
 	{"RecordWorkerAnswer", "worker_tasks"}:                        lockSingle,
+	{"RecordLateWorkerAnswer", "worker_tasks"}:                    lockSingle,
 	{"EndWorkerStream", "worker_tasks"}:                           lockOrdered,
 	{"TakeOverWorkerTasks", "worker_tasks"}:                       lockOrdered,
 	{"ResetWorkerTaskFinalizingToResultReceived", "worker_tasks"}: lockSingle,

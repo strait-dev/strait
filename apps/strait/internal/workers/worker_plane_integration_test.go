@@ -321,8 +321,8 @@ func TestIntegration_WorkerPlane_CancelIgnoredByWorker(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, domain.RunStateCanceled, run.Status, "the late result does not revive or complete a canceled run")
 		assert.Empty(t, run.Result, "the late output is not stored")
-		assert.Equal(t, domain.WorkerTaskStatusFailed, domain.WorkerTaskStatus(workerTaskRowStatus(t, ctx, env, taskID)),
-			"the task stays closed")
+		assert.Equal(t, domain.WorkerTaskStatusResultReceived, domain.WorkerTaskStatus(workerTaskRowStatus(t, ctx, env, taskID)),
+			"the finalizer of this test cannot settle a late answer, so it is left to the sweep")
 	})
 }
 

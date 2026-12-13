@@ -126,8 +126,10 @@ a gateway every 500 ms (`deliveryPollInterval`).
    reached the worker: the engine gives it to another one. A claim whose answer was lost is found with
    `ListClaimedGatewayTasks` and declined the same way.
 5. **Answer.** The gateway stores the result with `RecordWorkerAnswer`, gives the slot back,
-   notifies the engine and moves no run. A result for a closed row, or from a worker that is at another
-   gateway now, is refused and dropped.
+   notifies the engine and moves no run. A result from a worker that is at another gateway now is refused and
+   dropped. So is one for a closed row, except the first answer to a call that was ended when its run was
+   canceled or ended otherwise: `RecordLateWorkerAnswer` stores it, and `RecoverLateResults` of an engine
+   settles it within `WORKER_HEARTBEAT_TIMEOUT` and one interval of the sweep.
 6. **Cancel.** An engine that stops waiting closes the row. If the row was claimed it sets
    `cancel_requested_at`, addresses the row to the gateway the worker is at now and notifies it. The
    gateway reads `ListGatewayCancels`, tells the worker and calls `FinishGatewayCancels`. The worker gets
@@ -300,7 +302,10 @@ anew.
 - A result PostgreSQL cannot store (a NUL character, text that is not UTF-8) fails the attempt at once, as
   an output that is not JSON does. The stored error is a fixed text, and a permanent failure stays one.
 - A result no dispatch waits for is stored with its assignment before the finalizer runs, so the
-  sweep takes it over when the finalizer fails.
+  sweep takes it over when the finalizer fails. That holds for a late answer too, the one to a call that was
+  ended first (`keepLateAnswer`). The executor keeps it beside its attempt when the run was canceled or timed
+  out, and writes a `worker_result_ignored` event for any other run. The row of such a call goes from `failed`
+  back to `result_received`, and is closed again with the answer in it.
 - A drain never uses `endDelivery` or `lose` of the hand-off: those say that the worker is gone, and a cancel would then
   be finished without telling the worker.
 - A worker that closes its connection right after it sends an answer may lose the answer. It should wait for the

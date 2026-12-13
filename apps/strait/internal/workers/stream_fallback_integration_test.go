@@ -515,7 +515,7 @@ func TestIntegration_AnAnswerToAnAbortedTaskOfAnEndedRun(t *testing.T) {
 			assert.Equal(t, runID, finalizer.calls[0].runID)
 			task, err := q.GetWorkerTask(ctx, taskID)
 			require.NoError(t, err)
-			assert.Equal(t, domain.WorkerTaskStatusFailed, task.Status, "the closed task stays closed")
+			assert.Equal(t, domain.WorkerTaskStatusCompleted, task.Status, "the task is closed with its answer")
 		})
 	}
 }
@@ -768,7 +768,13 @@ func TestIntegration_HandleTaskResult_AnswerToAnEndedCall(t *testing.T) {
 		require.Len(t, finalizer.calls, 1)
 		task, err := q.GetWorkerTask(ctx, taskID)
 		require.NoError(t, err)
-		require.Equal(t, domain.WorkerTaskStatusFailed, task.Status, "the closed task stays closed")
+		require.Equal(t, domain.WorkerTaskStatusCompleted, task.Status, "the task is closed with its answer")
+		require.NotNil(t, task.Result)
+
+		// A worker that reports the answer again on its next stream has no effect.
+		require.NoError(t, fallbackServiceWithFinalizer(q, finalizer).
+			handleTaskResult(ctx, workerID, projectID, assignedTaskResult(runID, taskID, "success")))
+		require.Len(t, finalizer.calls, 1)
 	})
 
 	t.Run("another worker cannot answer it", func(t *testing.T) {

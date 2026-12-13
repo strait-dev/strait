@@ -492,6 +492,14 @@ type WorkerAnswer struct {
 	DurationMS int64
 }
 
+// storedOutput is the output as the column takes it: null for none and for one that is not JSON.
+func (a WorkerAnswer) storedOutput() any {
+	if len(a.Output) == 0 || !json.Valid(a.Output) {
+		return nil
+	}
+	return a.Output
+}
+
 // RecordWorkerAnswer durably records a worker's answer for one exact assignment, before whoever waits
 // for it is told. It closes the assignment to disconnect requeue; the executor moves the row to
 // completed or failed only after the run holds the result.
@@ -503,11 +511,6 @@ func (q *Queries) RecordWorkerAnswer(ctx context.Context, answer WorkerAnswer) (
 	if answer.Attempt <= 0 {
 		return WorkerTaskReceipt{}, nil
 	}
-	var output any
-	if len(answer.Output) > 0 && json.Valid(answer.Output) {
-		output = answer.Output
-	}
-
 	receipt := WorkerTaskReceipt{Stored: true}
 	err := q.db.QueryRow(ctx,
 		`UPDATE worker_tasks
@@ -530,7 +533,7 @@ func (q *Queries) RecordWorkerAnswer(ctx context.Context, answer WorkerAnswer) (
 		string(domain.WorkerTaskStatusResultReceived),
 		answer.Status,
 		answer.Error,
-		output,
+		answer.storedOutput(),
 		answer.DurationMS,
 		answer.TaskID,
 		answer.WorkerID,
@@ -547,6 +550,55 @@ func (q *Queries) RecordWorkerAnswer(ctx context.Context, answer WorkerAnswer) (
 		return WorkerTaskReceipt{}, fmt.Errorf("record worker answer: %w", err)
 	}
 	return receipt, nil
+}
+
+// RecordLateWorkerAnswer records the answer to a call that was ended without one, once the run of the
+// call has ended. It returns the task it recorded, and false for a call that has an answer, is still open,
+// is not the worker's or belongs to a run that goes on. Whoever ended the call does not wait for the
+// answer, so ClaimRecoverableWorkerTaskResults finds it when the caller does not apply it. It never moves
+// the run, which has ended (specs/workerresult).
+func (q *Queries) RecordLateWorkerAnswer(ctx context.Context, answer WorkerAnswer) (task domain.WorkerTask, recorded bool, err error) {
+	q = q.boundTo(answer.ProjectID)
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecordLateWorkerAnswer")
+	defer span.End()
+
+	if answer.Attempt <= 0 {
+		return domain.WorkerTask{}, false, nil
+	}
+	task = domain.WorkerTask{
+		ID: answer.TaskID, WorkerID: answer.WorkerID, RunID: answer.RunID, ProjectID: answer.ProjectID,
+		Attempt: answer.Attempt, Status: domain.WorkerTaskStatusResultReceived,
+	}
+	err = q.db.QueryRow(ctx,
+		`UPDATE worker_tasks t
+		 SET status = 'result_received',
+		     result_status = $1,
+		     result_error = NULLIF($2, ''),
+		     result_output = $3,
+		     result_duration_ms = $4,
+		     result_received_at = NOW()
+		 WHERE t.id = $5
+		   AND t.worker_id = $6
+		   AND t.project_id = $7
+		   AND t.run_id = $8
+		   AND t.attempt = $9
+		   AND t.status = 'failed' AND t.result_received_at IS NULL
+		   AND EXISTS (
+		       SELECT 1 FROM runs r WHERE r.id = $8 AND r.project_id = $7 AND r.state NOT IN `+runUnfinishedStates+`)
+		   AND ($10::text = '' OR EXISTS (
+		       SELECT 1 FROM workers w WHERE w.id = $6 AND w.project_id = $7 AND w.gateway_id = $10::text))
+		   AND ($11::bigint = 0 OR COALESCE((t.call->>'claim')::bigint, $11::bigint) = $11::bigint)
+		 RETURNING t.call`,
+		answer.Status, answer.Error, answer.storedOutput(), answer.DurationMS,
+		answer.TaskID, answer.WorkerID, answer.ProjectID, answer.RunID, answer.Attempt, answer.GatewayID, answer.Claim,
+	).Scan(&task.Call)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.WorkerTask{}, false, nil
+	}
+	if err != nil {
+		return domain.WorkerTask{}, false, fmt.Errorf("record late worker answer: %w", err)
+	}
+	return task, true, nil
 }
 
 // workerTaskFinalizingLease is how long a recovery claim holds a task before another claim may

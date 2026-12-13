@@ -27,26 +27,3 @@ func (q *Queries) ListCanceledRunIDs(ctx context.Context, system SystemScope, ru
 	}
 	return ids, nil
 }
-
-// HasAbortedWorkerTask reports whether this assignment was given to the worker
-// and closed without an answer, which is what ending the call leaves behind.
-func (q *Queries) HasAbortedWorkerTask(ctx context.Context, scope ProjectScope, taskID, workerID, runID string, attempt int) (bool, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.HasAbortedWorkerTask")
-	defer span.End()
-
-	projectID, _, err := bindScope(scope)
-	if err != nil {
-		return false, fmt.Errorf("find aborted worker task: %w", err)
-	}
-	var found bool
-	if err := q.db.QueryRow(ctx,
-		`SELECT EXISTS (
-			SELECT 1 FROM worker_tasks
-			WHERE id = $1 AND worker_id = $2 AND project_id = $3 AND run_id = $4
-			  AND attempt = $5 AND status = 'failed' AND result_received_at IS NULL)`,
-		taskID, workerID, projectID, runID, attempt,
-	).Scan(&found); err != nil {
-		return false, fmt.Errorf("find aborted worker task: %w", err)
-	}
-	return found, nil
-}

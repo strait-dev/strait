@@ -9,7 +9,9 @@
 (* The worker keeps an answer and reports it again on every new stream, to *)
 (* either gateway, so one answer may arrive many times. Three parties      *)
 (* apply a recorded answer: the engine that waits for it, the gateway when *)
-(* no engine does, and the sweep when the first two are gone.              *)
+(* no engine does, and the sweep when the first two are gone. Only a       *)
+(* gateway that is an engine too can apply one. Any other leaves it to the *)
+(* sweep.                                                                  *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets, RunFSM
 
@@ -21,14 +23,15 @@ CONSTANTS
     MaxKills,       \* kills of the engine or a gateway
     Fence,          \* what the move of the run is checked against
     SweepsEveryTask,  \* the sweep also closes the answers of claims the run has left
-    LateByTask      \* a late answer is kept beside the attempt of its task
+    LateByTask,     \* a late answer is kept beside the attempt of its task
+    RecordsLate     \* an answer to a task that was given up is recorded when its run has ended
 
 \* "claim":   the claim of the task, in the statement that moves the run.
 \* "early":   the claim of the task, when the run is read before the move.
 \* "attempt": the attempt of the task, in the statement that moves the run.
 \* "none":    the run is running.
 ASSUME Fence \in {"claim", "early", "attempt", "none"}
-ASSUME SweepsEveryTask \in BOOLEAN /\ LateByTask \in BOOLEAN
+ASSUME SweepsEveryTask \in BOOLEAN /\ LateByTask \in BOOLEAN /\ RecordsLate \in BOOLEAN
 
 Claims == 1..MaxClaims
 NoGateway == "none"
@@ -156,22 +159,25 @@ KeepLate(c) ==
             THEN late \cup {<<c, IF LateByTask THEN taskAttempt[c] ELSE attempt>>}
             ELSE late
 
-\* One statement records an answer with its task while the task is open, and so
-\* at most once. The engine that waits takes it from there, or this gateway does.
-\* An answer to a task that was given up cannot move the run any more.
+\* One statement records an answer with its task, at most once: while the task is
+\* open, or after it was given up and its run ended. The engine that waits takes
+\* the first kind from there, or this gateway does when it is an engine too. An
+\* answer to a task that was given up cannot move the run any more. Nobody waits
+\* for it, so this gateway applies it or leaves it to the sweep.
 Record(g, c) ==
     /\ <<g, c>> \in wire
     /\ wire' = wire \ {<<g, c>>}
-    /\ IF task[c] = "open"
-       THEN /\ task' = [task EXCEPT ![c] = "recorded"]
-            /\ movers' = movers \cup {[by |-> IF c \in waits THEN Engine ELSE g,
-                                       claim |-> c, read |-> "nothing"]}
-            /\ late' = late
-       ELSE /\ IF task[c] = "given_up" /\ run \notin {"queued", "running"}
-               THEN task' = [task EXCEPT ![c] = "closed"] /\ KeepLate(c)
-               ELSE UNCHANGED <<task, late>>
-            /\ movers' = movers
-    /\ UNCHANGED <<runVars, taskAttempt, waits, workerVars, applied, appliedTo, kills>>
+    /\ LET mover == [by |-> IF c \in waits THEN Engine ELSE g, claim |-> c, read |-> "nothing"]
+       IN \/ /\ task[c] = "open"
+             /\ task' = [task EXCEPT ![c] = "recorded"]
+             /\ movers' \in IF c \in waits THEN {movers \cup {mover}} ELSE {movers, movers \cup {mover}}
+          \/ /\ task[c] = "given_up" /\ run \notin {"queued", "running"} /\ RecordsLate
+             /\ task' = [task EXCEPT ![c] = "recorded"]
+             /\ movers' \in {movers, movers \cup {[mover EXCEPT !.by = g]}}
+          \/ /\ task[c] # "open"
+             /\ ~(task[c] = "given_up" /\ run \notin {"queued", "running"} /\ RecordsLate)
+             /\ UNCHANGED <<task, movers>>
+    /\ UNCHANGED <<runVars, taskAttempt, waits, workerVars, history, kills>>
 
 -------------------------------------------------------------------------------
 (* Applying a recorded answer *)
@@ -247,10 +253,12 @@ Next ==
     \/ \E g \in Gateways : Connect(g) \/ KillGateway(g) \/ \E c \in Claims : Record(g, c)
     \/ \E m \in movers : Read(m) \/ Move(m) \/ Refused(m)
 
-\* The sweep runs again and again, and a mover that lives goes on.
+\* The sweep runs again and again, a mover that lives goes on, and so does a
+\* gateway with an answer in hand.
 Fairness ==
     /\ \A c \in Claims : WF_vars(SweepTask(c))
     /\ WF_vars(\E m \in movers : Read(m) \/ Move(m) \/ Refused(m))
+    /\ \A g \in Gateways, c \in Claims : WF_vars(Record(g, c))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -275,6 +283,18 @@ LateIsNotApplied == \A l \in late : applied[l[1]] = 0
 
 \* No recorded answer is left lying.
 EveryAnswerSettles == \A c \in Claims : task[c] = "recorded" ~> task[c] # "recorded"
+
+KeptLate(c) == \E l \in late : l[1] = c
+
+\* An answer that reached a gateway after the run was canceled or timed out is
+\* kept, unless the gateway was killed before it recorded the answer.
+LateAnswerIsKept ==
+    \A c \in Claims :
+        (task[c] = "given_up" /\ run \in KeepsLate /\ \E g \in Gateways : <<g, c>> \in wire)
+            ~> (KeptLate(c) \/ kills > 0)
+
+\* Once recorded it is kept whoever is killed.
+RecordedLateIsKept == \A c \in Claims : (task[c] = "recorded" /\ run \in KeepsLate) ~> KeptLate(c)
 
 RunMovesLegal == [][RunStep(run, run')]_run
 

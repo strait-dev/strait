@@ -43,6 +43,8 @@ type splitStack struct {
 	grpcAddr string
 	secret   string
 	project  string
+	// databaseURL is the database the processes share.
+	databaseURL string
 	// start runs one more process and returns once it is ready, with the base URL
 	// of the listener that answered.
 	start func(t *testing.T, mode string) string
@@ -81,10 +83,11 @@ func newDeployment(t *testing.T) (splitStack, string) {
 
 	httpPort, grpcPort := testutil.FreePort(t), testutil.FreePort(t)
 	s := splitStack{
-		baseURL:  "http://127.0.0.1:" + strconv.Itoa(httpPort),
-		grpcAddr: "127.0.0.1:" + strconv.Itoa(grpcPort),
-		secret:   "split-mode-internal-secret-0123456789",
-		project:  testutil.ID("project-split-" + uuid.Must(uuid.NewV7()).String()),
+		databaseURL: databaseURL,
+		baseURL:     "http://127.0.0.1:" + strconv.Itoa(httpPort),
+		grpcAddr:    "127.0.0.1:" + strconv.Itoa(grpcPort),
+		secret:      "split-mode-internal-secret-0123456789",
+		project:     testutil.ID("project-split-" + uuid.Must(uuid.NewV7()).String()),
 	}
 	// One environment for every process, as one deployment has.
 	for name, value := range map[string]string{
@@ -297,6 +300,82 @@ func (s splitStack) completesAWorkerRun(t *testing.T) {
 		require.Equal(t, http.StatusOK, s.call(t, http.MethodGet, "/v1/runs/"+run.ID, nil, &got))
 		assert.Equal(c, domain.RunStateCompleted, got.Status)
 	}, 30*time.Second, 200*time.Millisecond)
+}
+
+// A gateway has no executor, so an engine keeps what a worker answers after its run was canceled.
+func TestWRK087_SplitModeKeepsTheAnswerToACanceledRun(t *testing.T) {
+	t.Setenv("WORKER_HEARTBEAT_TIMEOUT", "7s")
+	t.Setenv("WORKER_DB_SYNC_INTERVAL", "6s")
+	t.Setenv("WORKER_DISCONNECT_SWEEP_INTERVAL", "1s")
+	s := startSplitStack(t)
+
+	var key struct {
+		Key string `json:"key"`
+	}
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/api-keys", map[string]any{
+		"project_id": s.project, "name": "late-worker", "scopes": []string{"workers:connect"}, "expires_in_days": 1,
+	}, &key))
+	var job, run struct {
+		ID string `json:"id"`
+	}
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/jobs/", map[string]any{
+		"project_id": s.project, "name": "late-job", "slug": "late-job",
+		"execution_mode": "worker", "queue_name": "late-queue", "max_attempts": 3, "timeout_secs": 60,
+	}, &job))
+
+	conn, err := grpc.NewClient(s.grpcAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	stream, err := workerv1.NewWorkerServiceClient(conn).StreamTasks(
+		metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+key.Key)))
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{
+		Registration: &workerv1.WorkerRegistration{
+			WorkerId: "late-worker", Name: "late-worker", Queues: []string{"late-queue"},
+			SdkVersion: "test/1.0", SdkLanguage: "go", Hostname: "split-test",
+			ProtocolVersion: protocol.Current().Protocol.Newest().String(), SlotsTotal: 1, SlotsAvailable: 1,
+		},
+	}}))
+	next := func(wanted func(*workerv1.ServerMessage) bool) *workerv1.ServerMessage {
+		for {
+			msg, err := stream.Recv()
+			require.NoError(t, err)
+			if wanted(msg) {
+				return msg
+			}
+		}
+	}
+	next(func(m *workerv1.ServerMessage) bool { return m.GetConnected() != nil })
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/jobs/"+job.ID+"/trigger",
+		map[string]any{"payload": map[string]any{"n": 1}}, &run))
+	task := next(func(m *workerv1.ServerMessage) bool { return m.GetTaskAssignment() != nil }).GetTaskAssignment()
+	require.Less(t, s.call(t, http.MethodDelete, "/v1/runs/"+run.ID, nil, nil), http.StatusMultipleChoices)
+	next(func(m *workerv1.ServerMessage) bool { return m.GetCancelTask() != nil })
+
+	require.NoError(t, stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{
+		TaskResult: &workerv1.TaskResult{
+			RunId: task.GetRunId(), Status: "success", OutputJson: []byte(`{"charged":true}`),
+			AssignmentId: task.GetAssignmentId(), Attempt: task.GetAttempt(), ClaimGeneration: task.GetClaimGeneration(),
+		},
+	}}))
+
+	pool, err := pgxpool.New(ctx, s.databaseURL)
+	require.NoError(t, err)
+	defer pool.Close()
+	var kept []byte
+	require.Eventually(t, func() bool {
+		require.NoError(t, pool.QueryRow(ctx,
+			`SELECT COALESCE(late_result, 'null') FROM run_attempts WHERE run_id = $1 AND attempt_number = 1`, run.ID).Scan(&kept))
+		return string(kept) != "null"
+	}, 20*time.Second, 100*time.Millisecond, "the late answer was dropped")
+	assert.JSONEq(t, `{"status":"completed","result":{"charged":true}}`, string(kept))
+	var got struct {
+		Status domain.RunStateName `json:"status"`
+	}
+	require.Equal(t, http.StatusOK, s.call(t, http.MethodGet, "/v1/runs/"+run.ID, nil, &got))
+	assert.Equal(t, domain.RunStateCanceled, got.Status, "a late answer does not move the run")
 }
 
 // The engine is the only process that claims runs, so it alone reports an executor and the backlog on

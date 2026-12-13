@@ -371,9 +371,7 @@ func (s *workerService) storeGatewayResult(ctx context.Context, workerID, projec
 	}
 	s.registry.runsOf(projectID, workerID).closed(tr.GetRunId())
 	if !receipt.Stored {
-		slog.WarnContext(ctx, "grpc task result: rejected, the worker has no such open assignment",
-			fieldWorkerID, workerID, "run_id", tr.GetRunId())
-		return nil
+		return s.keepLateAnswer(ctx, workerID, projectID, tr)
 	}
 	crashpoint.Hit(crashpoint.WorkersAfterResultRow)
 	wakeEngines(s.notifyEngine, []string{receipt.EngineID})
