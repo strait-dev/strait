@@ -1,8 +1,8 @@
 # workers
 
 The gRPC worker plane: the server that holds connected customer workers' streams, sends them
-runs, and records what they answer. The process that serves the [API](../api/README.md) also serves
-it; the executor in `internal/worker` reaches it through `internal/dispatch`.
+runs, and records what they answer. A `gateway` process serves it, or an
+`all` process beside the [API](../api/README.md); the executor in `internal/worker` reaches it through `internal/dispatch`.
 
 ## Interface
 

@@ -8,7 +8,7 @@ Strait exposes two HTTP endpoints for health checking: `/health` for liveness an
 
 ## Cached verdict
 
-Neither endpoint runs a check when you call it. Each API node samples its dependencies in the background, every `HEALTH_SAMPLE_INTERVAL` (2s), with `HEALTH_CHECK_TIMEOUT` (2s) per pass, and both endpoints answer from the newest sample. A probe costs the same however often it runs and however loaded the node is.
+Neither endpoint runs a check when you call it. Each node samples its dependencies in the background, every `HEALTH_SAMPLE_INTERVAL` (2s), with `HEALTH_CHECK_TIMEOUT` (2s) per pass, and both endpoints answer from the newest sample. A probe costs the same however often it runs and however loaded the node is.
 
 The database check is `SELECT 1` on a connection kept for it, outside the request pool, so a node whose pool is full still reports that PostgreSQL answers.
 
@@ -104,9 +104,23 @@ Each subsystem check is either critical or non-critical. A failing critical chec
 | `audit_emit_health` | Non-critical | Audit events are waiting in the dead-letter table. |
 | `audit_dml_guard` | Non-critical | The database role can change audit records. |
 
-`worker_pool` and `queue_depth` appear on the processes that run an executor: `worker` and `all` instances, and `api` instances with `GRPC_ENABLED`, which dispatch the runs of their connected workers.
+`worker_pool` and `queue_depth` appear on the processes that run an executor: `engine`, `gateway`, and `all` instances. A gateway dispatches the runs of its connected workers.
 
 Only PostgreSQL decides readiness. Every node shares Redis and the queue, so a check on either would take all of them out of rotation at the same time.
+
+## Engine and gateway processes
+
+An `engine` or `gateway` process serves no HTTP API. It answers on the ops listener, `OPS_PORT` (`8081`) of `OPS_BIND_ADDR`:
+
+| Endpoint | Answers |
+|---|---|
+| `/livez` | `200` while the process runs. It checks nothing, and keeps answering while the process shuts down. |
+| `/readyz` | The verdict of `/health/ready`, with the same body and the same detail behind `X-Internal-Secret`. Also `503` with `starting` until every service has started, and with `draining` from the moment the process is told to stop. |
+| `/metrics` | Prometheus metrics. Needs the internal secret, as on the API port. |
+
+The listener has no other route. Keep the port on your private network: a load balancer, a probe, and Prometheus are its only callers.
+
+`strait health` asks the right endpoint for the `MODE` in its environment, so the health check of the container image works in every mode. Pass it `--mode` when you start the server with that flag instead of `MODE`.
 
 ## Wiring probes
 
@@ -126,6 +140,8 @@ readinessProbe:
   periodSeconds: 5
   failureThreshold: 2
 ```
+
+For an `engine` or a `gateway`, use `/livez` and `/readyz` on port `8081`. Give the pod a termination grace period longer than `WORKER_DRAIN_TIMEOUT`, and than 30 seconds for a gateway, so runs in flight can finish.
 
 Keep the internal secret off your probes. The minimal public body is all a probe needs, and it keeps subsystem detail out of logs that scrape probe responses.
 

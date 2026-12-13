@@ -4,7 +4,7 @@ The transactional outbox and its relay. `events` owns how a committed change rea
 that reacts to it: live updates, webhook and notification deliveries, run audit entries (the
 Record), cache invalidation, SLO wakes, the job health rollup, analytics export, and the audit log
 drain. A change and its event commit in one transaction; the relay later turns the event into
-effects, at least once, in order per aggregate. `cmd/strait` runs the relay in `worker` and `all`
+effects, at least once, in order per aggregate. `cmd/strait` runs the relay in `engine` and `all`
 modes. Run events are written by the statements in `internal/store` and `internal/queue` that change
 a run, workflow and cache events by database capture triggers, and Go code that has an event of its
 own calls `Publish` in the transaction that makes the change.

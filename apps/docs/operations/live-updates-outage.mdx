@@ -6,7 +6,7 @@ icon: "radio-receiver"
 
 Use this runbook when live updates stop, SSE streams fail, subscription webhooks arrive late, worker signalling degrades, or readiness reports Redis as down.
 
-PostgreSQL remains the source of truth. Changes are written to an event outbox in PostgreSQL, and the event relay publishes them after the commit: live updates through Redis, and webhook and notification deliveries as rows the delivery workers pick up. The relay runs in `worker` and `all` mode processes, and one of them leads at a time.
+PostgreSQL remains the source of truth. Changes are written to an event outbox in PostgreSQL, and the event relay publishes them after the commit: live updates through Redis, and webhook and notification deliveries as rows the delivery workers pick up. The relay runs in `engine` and `all` mode processes, and one of them leads at a time.
 
 ## Prerequisites
 
@@ -57,7 +57,7 @@ Check these metrics:
 
 Then check:
 
-- a `worker` or `all` mode process is running
+- an `engine` or `all` mode process is running
 - the logs for `outbox relay is the leader`, `outbox relay session ended`, and `outbox event delivery failed`
 - `DATABASE_DIRECT_URL` connects to PostgreSQL directly, not through a transaction-mode pooler
 
@@ -113,7 +113,7 @@ Expected result: readiness is healthy and live updates resume.
 | Problem | What to do |
 |---|---|
 | Redis recovers but streams stay quiet | Check the relay metrics and reconnect dashboard clients. |
-| No process leads the relay | Run a `worker` or `all` mode process and check its database connection. |
+| No process leads the relay | Run an `engine` or `all` mode process and check its database connection. |
 | Workers reconnect repeatedly | Check Redis signalling and the gRPC path. |
 | Readiness flaps | Look for resource pressure or network instability. |
 

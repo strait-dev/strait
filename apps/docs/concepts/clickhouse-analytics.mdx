@@ -28,7 +28,7 @@ For smaller deployments, the default reporting path is usually enough. Turn on C
 
 When enabled, Strait sends run and workflow events to ClickHouse for reporting. Job execution does not depend on ClickHouse being available.
 
-Finished job runs are copied by the event relay, which runs in `worker` and `all` mode processes: one row per run with its queue wait, duration and costs, followed by the run's event timeline. Timeline messages are reduced to labels before they are stored, and event data is not copied. While ClickHouse is down the runs wait in PostgreSQL and are sent when it returns. A row can be sent more than once after a failure.
+Finished job runs are copied by the event relay, which runs in `engine` and `all` mode processes: one row per run with its queue wait, duration and costs, followed by the run's event timeline. Timeline messages are reduced to labels before they are stored, and event data is not copied. While ClickHouse is down the runs wait in PostgreSQL and are sent when it returns. A row can be sent more than once after a failure.
 
 ## Reported Data
 

@@ -92,7 +92,7 @@ claims, past the project setting `max_reported_cost_per_run_microusd` is refused
 (`run_cost_cap_exceeded`) and records nothing.
 
 **A held run is released.** `POST /v1/cost-holds/{runID}/approve` lets the run pass the budgets
-that held it; a budget that blocks still applies at its next claim. A sweep in `worker` and `all`
+that held it; a budget that blocks still applies at its next claim. A sweep in `engine` and `all`
 modes (`usage.Budgets.ReleaseHeld`, every 15 s) queues held runs whose budgets have room again,
 because a limit was raised, a budget removed, or a new period began. Either way the run is queued
 once.

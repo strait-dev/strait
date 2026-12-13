@@ -18,7 +18,7 @@ Strait never runs customer code. It reaches a job in one of two execution modes
 (`domain.ExecutionMode`):
 
 - `http`: the executor POSTs a signed request to the job's HTTP endpoint.
-- `worker`: a customer worker holds a gRPC stream to the API and receives the run over it.
+- `worker`: a customer worker holds a gRPC stream to a gateway and receives the run over it.
 
 Strait refuses to boot when Postgres or Redis is missing or unreachable.
 
@@ -27,16 +27,23 @@ Strait refuses to boot when Postgres or Redis is missing or unreachable.
 `cmd/strait` reads `--mode` (or `MODE`) and starts only what that mode needs. It holds wiring,
 not product logic: `main.go` connects dependencies, `pools.go` opens
 [one connection pool per path](data-and-tenancy.md#connection-pools), `services.go` holds one
-`start*` function per service, each returning early when the mode does not run it.
+`start*` function per service, and the table in `modes.go` says which modes run each.
 
 | Mode | Starts |
 |---|---|
-| `api` | the HTTP API (chi and Huma, `internal/api`), and when `GRPC_ENABLED` is set the gRPC worker plane (`internal/workers`) with an executor that claims only the worker-mode runs of the queues connected to it |
-| `worker` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the notification and log drain workers, the event relay (`internal/events`) |
+| `api` | the HTTP API (chi and Huma, `internal/api`) |
+| `engine` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the event relay (`internal/events`), the webhook, notification and log drain workers, the queue ticker, the usage sweeps, the database watchdog and the queue health sampler |
+| `gateway` | the gRPC worker plane (`internal/workers`), with an executor that claims only the worker-mode runs of the queues connected to it |
 | `all` | everything above, for local development and small self-host |
 
-Every mode also starts the webhook delivery worker, the cache bus, maintenance, and the database
-and queue samplers.
+Every mode also starts the cache bus, its share of the usage and backpressure leases, the job
+dependents listener, and the connection pool samplers. An `engine` and a `gateway` serve no HTTP
+API, so each opens an ops listener on `OPS_PORT` with `/livez`, `/readyz` and `/metrics`
+(`ops_server.go`).
+
+An `api` or a `gateway` runs no loop that has one owner. The executor of a gateway is the one part
+of the engine outside it: a worker's stream ends in the gateway's memory, so only that process can
+send it a task (`workers_wiring.go`).
 
 ## From trigger to run to dispatch
 
@@ -52,12 +59,12 @@ and queue samplers.
    transaction) writes the `runs` row and, when the run is ready, a PgQue ready event in
    the same transaction (`internal/queue/pgque_enqueue.go`).
 3. **Wake and claim.** After the commit the writing node notifies `strait_queue_wake`
-   ([`internal/wake`](../../internal/wake/README.md)). In `worker` mode the executor wakes on it
+   ([`internal/wake`](../../internal/wake/README.md)). The executor of an `engine` wakes on it
    (`queue.NewQueueNotifier`) or on its poll interval, then claims up to its free capacity
    (`internal/worker/executor_dequeue.go`): HTTP runs first, then runs for worker queues that
    have a connected worker on this replica. Fair-share mode round-robins across partitions. A
-   worker-mode run is claimed by the process that holds the worker's stream, so an `api`
-   process runs an executor limited to those queues (`startWorkerPlaneExecutor`).
+   worker-mode run is claimed by the process that holds the worker's stream, so a `gateway`
+   runs an executor limited to those queues (`startWorkerPlaneExecutor`).
 4. **Dispatch.** The claimed run is `running`; the executor checks the endpoint guards
    (`executor_dispatch_guards.go`), and calls customer code through
    [`internal/dispatch`](../../internal/dispatch/README.md): a signed POST to an HTTP endpoint,

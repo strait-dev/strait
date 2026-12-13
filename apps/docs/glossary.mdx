@@ -38,7 +38,7 @@ Short definitions for the terms used throughout these docs. Each links to the pa
 
 **Step.** One unit of work within a workflow. Steps declare dependencies on other steps, and Strait runs them in the resulting order. See [Workflows](/concepts/workflows).
 
-**Worker plane.** The gRPC channel that connects long-lived worker processes to the API so runs can be streamed to them and results streamed back. See [Execution Modes](/concepts/execution-modes).
+**Worker plane.** The gRPC channel that connects long-lived worker processes to a `gateway` (or `all`) process so runs can be streamed to them and results streamed back. See [Execution Modes](/concepts/execution-modes).
 
 **Workflow.** A set of steps with dependencies, conditions, and failure handling that run as a coordinated unit. See [Workflows](/concepts/workflows).
 

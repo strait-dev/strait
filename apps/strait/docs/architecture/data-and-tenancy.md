@@ -466,8 +466,9 @@ path its own `store.Queries`, queue and workflow engine.
 | `analytics` | `/v1/analytics`, cost and anomaly queries |
 | `locks` | the sessions of the scheduler's leader locks, and nothing else |
 
-A worker has no `api` or `analytics` pool, and a budget under 16 connections is one pool. The
-database health check runs on one further connection, outside the budget (`connectProbeDatabase`).
+A pool a mode does not open is the background pool there: an `engine` has no `api` or `analytics`
+pool, a `gateway` neither of those nor `locks`, and an `api` process no `dispatch` pool and no
+`locks`. A budget under 16 connections is one pool. The database health check runs on one further connection, outside the budget (`connectProbeDatabase`).
 
 - Leader locks have a pool of their own because a pass keeps its lock session while it takes other
   connections. Out of one pool, loops can each hold the first and wait for the second forever

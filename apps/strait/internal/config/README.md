@@ -11,6 +11,9 @@ to `cmd/strait`, which passes the fields each module needs. No other package rea
   legacy and removed-variable rules, validates, and logs one summary line. A failure is a
   `*domain.ConfigError` naming the variable, or an `errors.Join` of every violated invariant from
   `Config.Validate`.
+- `LoadForMode(mode)`: `Load` with the mode of the `--mode` flag, which wins over `MODE`.
+- `mode.go`: the mode names (`ModeAPI`, `ModeEngine`, `ModeGateway`, `ModeAll`), `ParseMode`, which refuses
+  the old name `worker`, `OpsAddr`, and `LocalReadinessURL`, the endpoint a container's health check asks.
 - `Config`: one field per variable, with `env`, `default` and `secret:"true"` tags. A field tagged
   secret is replaced by `[REDACTED]` in `Redacted`, `String`, `%v`, JSON and slog output; a new
   secret is hidden by tagging it, never by editing a list.

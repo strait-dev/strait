@@ -175,7 +175,7 @@ claim of a new window, a timezone change or a new budget sums that window of the
 budget's shards); the ledger is the record, and a counter may be deleted at any time. Every writer holds the
 budget owner's seed lock shared; seeding and deleting hold it exclusive. A reservation counts while its claim
 is current and the run is working, and for one minute (`BudgetCostGrace`) after it ends. `ReleaseHeld` runs
-every 15 s in `worker` and `all` modes. Model: `specs/budgets`.
+every 15 s in `engine` and `all` modes. Model: `specs/budgets`.
 
 ## Invariants and gotchas
 

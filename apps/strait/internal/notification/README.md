@@ -4,7 +4,7 @@ Delivery of notifications to a project's channels: Slack, Discord, email (Resend
 webhook. A notification is a row in `notification_deliveries` written by the store in the
 transaction of the event it announces (the outbox relay's notification sink); the `Worker` leases
 due rows, sends each through the `ChannelSender` of its channel type, and records the outcome.
-`cmd/strait` starts one worker per `worker` or `all` process.
+`cmd/strait` starts one worker per `engine` or `all` process.
 
 ## Interface
 

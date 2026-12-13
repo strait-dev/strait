@@ -345,7 +345,7 @@ growing delay, spending no attempt.
 
 A held run is queued again when a person approves it
 (`POST /v1/cost-holds/{runID}/approve`), or when its budgets have room again: a limit raised, a
-budget removed, or a new period. The server looks every 15 seconds in `worker` and `all` modes.
+budget removed, or a new period. The server looks every 15 seconds in `engine` and `all` modes.
 Budgets that block still apply at the next claim. The resume call also queues a held run, but
 passes no budget, so the next claim can hold it again.
 

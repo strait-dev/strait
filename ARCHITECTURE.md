@@ -92,12 +92,12 @@ each step, is in
 
 ## Modes and the one build
 
-`--mode` (or `MODE`) picks what a process runs: `api`, `worker`, or `all`. The
+`--mode` (or `MODE`) picks what a process runs: `api`, `engine`, `gateway`, or `all`. The
 [modes table](apps/strait/docs/architecture/overview.md#modes) lists what each starts.
 
 Worker streams live in the memory of the process that accepted them, so jobs in `worker`
-execution mode are dispatched only by an `all` process with `GRPC_ENABLED` set. HTTP jobs run
-under any split of `api` and `worker` processes.
+execution mode are dispatched by the `gateway` (or `all`) process their worker is connected to.
+HTTP jobs run on any `engine` or `all` process.
 
 There is one edition and one build, `go build`, with no build tags in the product. Meters and
 per-project limits come from config; pricing is outside this repository

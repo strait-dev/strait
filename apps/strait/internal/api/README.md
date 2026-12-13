@@ -5,12 +5,15 @@ authenticates a caller, decides which project the request may touch, admits it a
 database and the enqueue bucket, runs a typed handler inside a project-scoped transaction, and
 answers. It owns the contract customers and the dashboard see; run creation, queueing,
 dispatch and the workflow engine live in other modules that its handlers call. `cmd/strait`
-builds one `Server` per `api` or `all` process.
+builds one `Server` per `api` or `all` process, and an `OpsHandler` per `engine` or `gateway`.
 
 ## Interface
 
 - `NewServer(ServerDeps)` builds the `Server`, an `http.Handler` through `ServeHTTP`. Routes and middleware
   are assembled in `routes.go`.
+- `NewOpsHandler(OpsHandlerDeps)` (`ops.go`): `/livez`, `/readyz` and `/metrics` for a process with no HTTP API.
+  `SetReady` opens readiness, `Drain` refuses it for good. `/metrics` asks for the internal secret with the
+  same lockout as here.
 - `TypedHandler[I, O](s, status, handler)` wraps a handler `func(ctx, *I) (*O, error)`, and
   `RegisterTypedOp` in `huma_registry.go` registers the same function for OpenAPI, so the spec is
   derived from the real input and output types. A route without an entry in the registry is missing from

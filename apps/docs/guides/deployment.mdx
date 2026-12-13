@@ -4,7 +4,7 @@ description: "Run Strait in production with Docker or any long-running service p
 icon: "cloud-arrow-up"
 ---
 
-Strait runs as a single Go binary. You can run everything in one process or split the API and workers as traffic grows.
+Strait runs as a single Go binary. You can run everything in one process or split it by [mode](#process-modes) as traffic grows.
 
 ## Required Services
 
@@ -102,7 +102,7 @@ Then point `AUTH_DATABASE_URL` at `strait_dashboard` and run the dashboard's mig
 
 A deleted project is purged 30 days after the delete. Deleting its audit log takes a second database connection, `DATABASE_PURGE_URL`, as the `strait_purge` role. Without the variable the logs are kept, and the scheduler logs how many purged projects still have one.
 
-Migrations create `strait_purge` with no login. To turn the delete on, give it a password and set the variable on every `worker` or `all` instance:
+Migrations create `strait_purge` with no login. To turn the delete on, give it a password and set the variable on every `engine` or `all` instance:
 
 ```sql
 ALTER ROLE strait_purge LOGIN PASSWORD '<password>';
@@ -113,13 +113,13 @@ DATABASE_PURGE_URL="postgres://strait_purge:<password>@db.example.com:5432/strai
 ```
 
 - If the database server has no `strait_purge` role, because the migration user may not create roles or because you restored a backup onto a new server, run `CREATE ROLE strait_purge NOLOGIN;` and then, as the migration user, `SELECT record_grant_purge_role('strait_purge');`.
-- An `api` instance does not use the variable. Run `api` and `worker` apart and leave it unset on the API, so the process that serves requests never holds the credential.
+- An `api` or `gateway` instance does not use the variable. Run the modes apart and set it on the engine only, so the process that serves requests never holds the credential.
 - Do not grant `strait_purge` to the role in `DATABASE_URL`. The separation holds only when that role is [neither a superuser nor the owner](#database-roles) of the tables, either of which can delete anything.
 - With `DB_PGBOUNCER_MODE=true`, set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role with `ALTER ROLE strait_purge SET`.
 
 ## Operator Alerts
 
-Deleting a project starts the 30 days after which it is purged and its audit log can be erased, so every delete is brought to you. Within about a minute the `worker` or `all` instance:
+Deleting a project starts the 30 days after which it is purged and its audit log can be erased, so every delete is brought to you. Within about a minute the `engine` or `all` instance:
 
 - appends `project.delete_requested` to the platform's own audit chain, with the project, its organization, the time of the delete, and `erase_after`,
 - logs a warning with the same fields,
@@ -197,7 +197,7 @@ sentry-cli releases set-commits "$SENTRY_RELEASE" --auto
 sentry-cli releases finalize "$SENTRY_RELEASE"
 ```
 
-Set `SENTRY_RELEASE` on every deployed API and worker process to keep errors,
+Set `SENTRY_RELEASE` on every deployed Strait process to keep errors,
 transactions, and breadcrumbs tied to the exact build.
 
 For dashboard deploys, upload sourcemaps after the frontend build and before
@@ -222,13 +222,26 @@ directories so the deployed dashboard bundle does not expose sourcemaps.
 
 Manual smoke check: after deploy, trigger a handled dashboard error in the
 release environment and confirm Sentry shows an un-minified stack trace under
-the same release as the API and worker events.
+the same release as the server events.
 
-## Process Deployment
+## Process modes
 
 Run Strait as one or more long-lived processes. For small deployments, run a
-single `--mode all` process. For higher throughput, split API and worker
-capacity into separate processes by passing `--mode api` or `--mode worker`.
+single `--mode all` process. For higher throughput, run the same binary as
+separate processes, and scale each for its own load:
+
+| Mode | Runs | Listens on |
+|---|---|---|
+| `api` | The HTTP API | `PORT` (`8080`): the API, `/health`, `/health/ready`, `/metrics` |
+| `engine` | Jobs, workflow steps, schedules, the event relay, and webhook, notification, and log drain delivery | `OPS_PORT` (`8081`): `/livez`, `/readyz`, `/metrics` |
+| `gateway` | The connections of [your workers](/guides/private-workers) and the runs they take | `GRPC_PORT` (`50051`): workers. `OPS_PORT` (`8081`): `/livez`, `/readyz`, `/metrics` |
+| `all` | The three above in one process | `PORT`, and `GRPC_PORT` when `GRPC_ENABLED` is set |
+
+A split deployment needs at least one `api` and one `engine`. Without an engine, triggers are accepted and wait in the queue. Add a `gateway` when a job has `execution_mode: "worker"`.
+
+`/metrics` needs the internal secret on both ports. The ops listener has no other route and belongs on your private network.
+
+Earlier versions called the `engine` mode `worker`, and served workers' connections from `api` processes. `--mode worker` is now refused with a message that names `engine`. To upgrade a split deployment, rename the mode, start a `gateway`, and point `GRPC_PORT` traffic at it.
 
 ## Region Strategy
 
@@ -239,7 +252,7 @@ For self-hosting, see the [Self-Hosting](/guides/self-hosting) guide.
 
 ## Scaling
 
-Scale API instances for request volume. Scale worker instances for job throughput.
+Scale `api` instances for request volume, `engine` instances for job throughput, and `gateway` instances for the number of connected workers.
 
 A common production layout:
 
@@ -249,15 +262,20 @@ Load balancer
     +-- strait --mode api
     +-- strait --mode api
 
-Workers
+Engines
     |
-    +-- strait --mode worker
-    +-- strait --mode worker
+    +-- strait --mode engine
+    +-- strait --mode engine
+
+Load balancer (gRPC), when workers connect to Strait
+    |
+    +-- strait --mode gateway
+    +-- strait --mode gateway
 ```
 
-All instances share the same PostgreSQL and Redis. Worker instances also run the event relay; one of them leads at a time.
+All instances share the same PostgreSQL and Redis. Engines also run the event relay; one of them leads at a time.
 
-Runs of jobs with `execution_mode: "worker"` are dispatched by the `api` instances, not by the `worker` instances: your workers hold their gRPC stream to an `api` instance, so expose `GRPC_PORT` there. Each `api` instance claims only the runs of the queues whose workers are connected to it, and runs at most `WORKER_CONCURRENCY` of them at once. If those runs are many, raise `DB_DISPATCH_MAX_CONNS` on the `api` instances, whose default dispatch pool is a tenth of `DB_MAX_CONNS`. These `api` instances report the `worker_pool` and `queue_depth` [health checks](/operations/health-readiness) and the executor pool and backlog metrics, as `worker` instances do.
+Runs of jobs with `execution_mode: "worker"` are dispatched by the `gateway` instances, not by the `engine` instances: your workers hold their gRPC stream to a gateway. Each gateway claims only the runs of the queues whose workers are connected to it, and runs at most `WORKER_CONCURRENCY` of them at once. It reports the `worker_pool` and `queue_depth` [health checks](/operations/health-readiness) and the executor pool and backlog metrics, as an engine does.
 
 ## Baseline sizing
 
@@ -312,8 +330,11 @@ Place workers near the services they call. If a worker talks to private database
 
 Strait handles `SIGTERM` gracefully:
 
-- API instances stop accepting new requests and finish in-flight requests.
-- Worker instances stop claiming new work and let active runs finish.
+- `api` instances stop accepting new requests and finish in-flight requests.
+- `engine` instances stop claiming new work and let active runs finish, up to `WORKER_DRAIN_TIMEOUT`. A run that is still going is handed to another instance.
+- `gateway` instances stop claiming new work, take the results of the tasks their workers hold, and close the connections after at most 30 seconds. Workers reconnect to another gateway.
+
+`/readyz` refuses traffic from the moment the process is told to stop, and `/livez` answers until it exits.
 
 Use a process manager or container platform that sends `SIGTERM` and gives the process time to exit.
 

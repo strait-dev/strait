@@ -7,13 +7,17 @@ the modules to each other and to the process.
 
 ## Interface
 
-- `strait serve [--mode api|worker|all]` (also `strait --mode ...` and `strait server start`): the
-  default command. The mode comes from `--mode`, then `MODE`, default `all`. Any other value is refused.
+- `strait serve [--mode api|engine|gateway|all]` (also `strait --mode ...` and `strait server start`): the
+  default command. The mode comes from `--mode`, then `MODE`, default `all`. Any other value is refused,
+  and `worker`, the old name of `engine`, says so.
+- The ops listener of an `engine` or a `gateway`, on `OPS_PORT`: `/livez`, `/readyz` and, behind the
+  internal secret, `/metrics`. The `api` and `all` modes answer on the API port instead: `/health`,
+  `/health/ready` and `/metrics`.
 - `strait migrate create <name>`, `up [n]`, `down <n>`, `status`: the embedded SQL migrations
   (`apps/strait/migrations`). The server also applies them at start unless `MIGRATION_MODE=manual`; run
   `migrate up` against the direct database port when the service connects through a transaction pooler.
-- `strait health [--url] [--quiet]`: a readiness probe for container health checks
-  (`/health/ready`). `strait version [--short]`.
+- `strait health [--mode] [--url] [--quiet]`: a readiness probe for container health checks. It asks the
+  listener of the mode in its environment. `strait version [--short]`.
 - Other binaries in `cmd/`: [coveragecheck](../coveragecheck/README.md),
   [depguardcheck](../depguardcheck/README.md), [migrationlint](../migrationlint/README.md),
   [gen-audit-schema](../gen-audit-schema/README.md) and [dogfood-worker](../dogfood-worker/README.md).
@@ -45,13 +49,13 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
    budget too small to split is one pool ([data and tenancy](../../docs/architecture/data-and-tenancy.md#connection-pools)).
 3. Migrations run (or are checked in manual mode), the cache warmer runs, and startup safety checks
    refuse a database with missing queue triggers or a bad migration state.
-4. `services.go` has one `start*` function per service, each returning early when the mode does not run
-   it: `startAPIServer`, `startGRPCServer`, `startWorker` (executor, scheduler loops, retention, chain
-   relay, timers), `startWorkerPlaneExecutor` (in `api` mode, the executor of the connected workers'
-   runs), the outbox relay, webhook, notification and log drain workers, the cache bus, usage
-   leases and sweeps, and the database and queue samplers.
-5. On a signal the services stop in reverse order: the API drains requests, the executor drains in-flight
-   runs up to the drain timeout, the exporter flushes, then pools close.
+4. `modes.go` is one table of components, each with the modes that run it, in start order. `process.serve`
+   starts those of the mode; `services.go`, `usage.go` and `ops_server.go` hold their `start*` functions.
+5. `workers_wiring.go` decides how a worker-mode run reaches a worker: through the executor of the process
+   that holds the worker's stream, a `gateway` or an `all` process. An `engine` leaves these runs queued.
+6. On a signal readiness starts to refuse, the API drains requests and the executor drains in-flight runs
+   up to the drain timeout. Once every service has returned the exporter flushes, the ops listener closes,
+   and then the pools close.
 
 ## Invariants and gotchas
 
@@ -59,7 +63,12 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
   is unusable, or when the database holds a v1 migration table.
 - Shutdown order is load-bearing: the exporter's `Stop` must run before pools close, and in-flight runs
   must finish or be handed back before the executor stops (`shutdown_wiring_test.go`,
-  `api_shutdown_test.go`). Do not reorder defers without those tests.
+  `api_shutdown_test.go`, `modes_test.go`). Do not reorder defers without those tests.
+- `/livez` answers during a drain, and stops only after every other service. An orchestrator that got no
+  answer would kill the process with runs in flight.
+- An `api` or `gateway` process runs no loop that has one owner, and `all` is the union of the split modes.
+  `modes_test.go` spells out the components of each mode.
+- A split deployment needs an `engine`: the ticker, the event relay and every delivery worker run only there.
 - Keep startup free of business rules. A new setting is read from `config.Config`, never from the
   environment here.
 - The self-host compose file is a contract: `compose_contract_test.go` fails when it ships development
@@ -68,12 +77,13 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
 ## Testing
 
 Unit tests per wiring unit (`pools_test.go`, `usage_test.go`, `services_test.go`, `root_test.go`) and
-integration tests for pools, job chaining, and a split `api` and `worker` deployment. `outbox_wiring_test.go` keeps the strong cache policies
-tied to outbox invalidation. The crash harness (`internal/crash`) runs this binary built with
-`-tags crash`.
+integration tests for pools, job chaining, and a split `api`, `engine` and `gateway` deployment.
+`outbox_wiring_test.go` keeps the strong cache policies tied to outbox invalidation. The crash
+harness (`internal/crash`) runs this binary built with `-tags crash`.
 
 ## Changing it
 
-A new service is a `start*` function that checks the mode, registers its shutdown, and has a wiring test.
+A new service is a `start*` function and a row of the table in `modes.go`, with its modes in
+`modes_test.go`. It registers its shutdown and has a wiring test. A function never checks the mode itself.
 A new subcommand updates this README and the CLI help. A new environment variable goes through
 `internal/config`.

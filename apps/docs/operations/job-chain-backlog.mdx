@@ -6,7 +6,7 @@ icon: "link"
 
 Use this runbook when `StraitJobChainRelayBehind` or `StraitJobChainGivenUp` fires, or when a job with `on_complete_trigger_*` or `on_failure_trigger_*` finished and what it chains to did not start.
 
-When a run ends, the same commit records the chain it owes in the `run_chains` table. The process that ended the run starts the chain at once and deletes the row. If that process stops first, the chain relay starts it. The relay waits 15 seconds before it acts on a row, so the process that ended the run has its turn, and it runs in `worker` and `all` mode processes, one at a time. See [Job Chaining](/concepts/job-chaining).
+When a run ends, the same commit records the chain it owes in the `run_chains` table. The process that ended the run starts the chain at once and deletes the row. If that process stops first, the chain relay starts it. The relay waits 15 seconds before it acts on a row, so the process that ended the run has its turn, and it runs in `engine` and `all` mode processes, one at a time. See [Job Chaining](/concepts/job-chaining).
 
 ## Prerequisites
 
@@ -29,7 +29,7 @@ Every node reports the same backlog, so read the maximum across nodes.
 
 Check:
 
-- a `worker` or `all` mode process is running
+- an `engine` or `all` mode process is running
 - the logs for `maintenance loop started` with `name=chain_relay`, and for `chain relay pass failed`
 - `strait_scheduler_chain_relay_runs_total{outcome="retried"}` rising: starts are failing, and the log line `chain relay could not start a chain` names the error
 - database saturation, because the relay claims rows and starts chains with ordinary statements
@@ -90,7 +90,7 @@ For a chained workflow, look for a workflow run tagged `source_run_id` with the 
 
 | Problem | What to do |
 |---|---|
-| No process runs the relay | Run a `worker` or `all` mode process and check its database connection. |
+| No process runs the relay | Run an `engine` or `all` mode process and check its database connection. |
 | The relay runs but every start fails | Read `chain relay could not start a chain`, then check the target job, the workflow engine and the database. |
 | A chain started twice | It should not: a chained job and a chained workflow run each exist once per source run. Report it with both run ids. |
 | `failed` stays above 0 after the fix | Retry the row or delete it as above. The alert clears when no failed row is left. |

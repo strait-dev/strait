@@ -1,6 +1,6 @@
 # scheduler
 
-The background loops of the `worker` and `all` modes: the schedule leader that fires cron
+The background loops of the `engine` and `all` modes: the schedule leader that fires cron
 schedules, the reaper that recovers runs a dead executor left behind, the ready-run reconciler that repairs lost ready
 events, the debounce, batch and dependency sweeps, and the retention deletes. `cmd/strait` builds it
 with `scheduler.New`, adds the other jobs, and starts it; the loops call the store, the queue, and

@@ -8,7 +8,7 @@ Strait ships as a single Go binary, so self-hosting is mostly a matter of runnin
 
 Self-hosting does not include vendor support or roadmap features such as SSO/SAML.
 
-For production scaling, region strategy, and splitting API and worker capacity, read [Deployment](/guides/deployment) after you have a stack running.
+For production scaling, region strategy, and splitting Strait into separate processes, read [Deployment](/guides/deployment) after you have a stack running.
 
 ## Full Docker stack
 
@@ -131,11 +131,12 @@ A deleted project is purged 30 days after the delete, and its audit log with it.
 
 | Profile | Included services | Command |
 |---|---|---|
-| `core` | PostgreSQL, Redis, migrations, Strait API/worker | `make selfhost-core` |
+| `core` | PostgreSQL, Redis, migrations, and Strait as one process | `make selfhost-core` |
+| `split` | The same, with Strait as one `api`, one `engine`, and one `gateway` process, and the dashboard | `make selfhost-split` |
 | `dashboard` | Dashboard and dashboard migrations | `make selfhost` |
 | `observability` | Prometheus scrape endpoint | `make selfhost-observability` |
 
-The default `make selfhost` command starts `core` and `dashboard`. Use `make selfhost-core` for an API-only host.
+The default `make selfhost` command starts `core` and `dashboard`. Use `make selfhost-core` for an API-only host. Use `split` in place of `core`, never both: each server process is a service of its own, so `--scale strait-engine=2` adds an engine. `API_DB_MAX_CONNS`, `ENGINE_DB_MAX_CONNS`, and `GATEWAY_DB_MAX_CONNS` size their connection pools.
 
 ## Your first job
 

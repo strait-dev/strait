@@ -56,7 +56,7 @@ No `execution_mode` field is needed. HTTP is the default. See [Jobs](/concepts/j
 
 ## Worker Mode
 
-In worker mode, Strait dispatches runs to a long-lived worker process that connects to the API over gRPC. Workers register at startup, hold a streaming connection, and receive runs as Strait dequeues them.
+In worker mode, Strait dispatches runs to a long-lived worker process that connects to Strait over gRPC. Workers register at startup, hold a streaming connection, and receive runs as Strait dequeues them.
 
 When Strait dequeues a worker run:
 

@@ -96,7 +96,7 @@ curl -sS http://localhost:8080/v1/runs?project_id=$STRAIT_PROJECT_ID&limit=5 \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-If runs stay `queued`, check the API/worker container logs:
+If runs stay `queued`, check the Strait container logs:
 
 ```bash
 docker compose --env-file .env.selfhost \

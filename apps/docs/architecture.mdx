@@ -29,15 +29,16 @@ Strait does not run customer code inside the Strait process. It dispatches work 
 
 ## What Runs
 
-Strait ships as one Go binary with three modes:
+Strait ships as one Go binary with four modes:
 
 | Mode | Use it for |
 |---|---|
-| `all` | Local development and smaller deployments. Runs the API, worker, and scheduler together. |
+| `all` | Local development and smaller deployments. Runs the three modes below together. |
 | `api` | Serving API traffic behind a load balancer. |
-| `worker` | Processing queued jobs and workflow steps. |
+| `engine` | Running queued jobs and workflow steps, schedules, and webhook delivery. |
+| `gateway` | Holding the connections of [your workers](/concepts/execution-modes). Needed only when you use them. |
 
-You can start with `all` and split API and worker processes later as traffic grows.
+You can start with `all` and [split the processes](/guides/deployment#process-modes) later as traffic grows.
 
 ## Required Services
 

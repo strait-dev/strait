@@ -226,7 +226,7 @@ created by Strait v1 is refused.
 | Variable | Default | Effect |
 |---|---|---|
 | `DB_MAX_CONNS`, `DB_MIN_CONNS` | 50, 10 | Total connections and the floor; below 16 one shared pool serves every path. |
-| `DB_API_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS`, `DB_LOCK_MAX_CONNS` | 0 | Pin one pool; 0 takes its share (all modes 50, 25, 15, 10 percent; api mode 70, 10, 10, 10; worker mode 60 and 40). |
+| `DB_API_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS`, `DB_LOCK_MAX_CONNS` | 0 | Pin one pool; 0 takes its share (all modes 50, 25, 15, 10 percent; api mode 70, 0, 20, 10; engine mode dispatch 60 and background 40; gateway mode dispatch 70 and background 30). |
 | `DB_STATEMENT_TIMEOUT` | 30 s | Per statement. |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT` | 30 s | Ends a transaction left open. |
 | `DB_LOCK_TIMEOUT` | 5 s | Wait for a row lock. |

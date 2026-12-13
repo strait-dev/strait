@@ -1004,7 +1004,7 @@ type AuditSIEMBreakerStateProvider interface {
 // ObserveSIEMBreakerState wires an asynchronous callback that reports the
 // current SIEM circuit-breaker state on every Prometheus scrape. Returns
 // nil when the provider is nil or the gauge is not configured (callable
-// safely from the worker process where SIEM may be disabled).
+// safely from an engine, where SIEM may be disabled).
 func (m *Metrics) ObserveSIEMBreakerState(meter metric.Meter, provider AuditSIEMBreakerStateProvider) error {
 	if provider == nil || m.AuditSIEMBreakerState == nil {
 		return nil

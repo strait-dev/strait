@@ -22,6 +22,8 @@ curl http://localhost:8080/metrics \
   -H "X-Internal-Secret: $INTERNAL_SECRET"
 ```
 
+When Strait runs as [separate processes](/guides/deployment#process-modes), scrape every one of them. An `engine` and a `gateway` serve `/metrics` on `OPS_PORT` (`8081`), with the same secret. The queue, scheduler, webhook, and database watchdog series come from the engines.
+
 Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and workflow throughput, API ingress, triggers and webhooks, and audit events.
 
 Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_MAX` based on what the dashboards show under your real load. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
@@ -126,7 +128,7 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 | Tag | Source | Cardinality | Notes |
 | --- | --- | --- | --- |
 | `subsystem` | Capture path | Low | One of `api`, `grpc`, `worker`, `queue`, `workflow`, `scheduler`, `webhook`, `events`, `logdrain`, or `unknown`. |
-| `mode` | Process config | Low | `api`, `worker`, `all`, or `unknown`. |
+| `mode` | Process config | Low | `api`, `engine`, `gateway`, `all`, or `unknown`. |
 | `region` | Process config | Low | Deployment region. Defaults to `unknown` when unset. |
 | `version` | Build metadata | Low | Binary or release version. Defaults to `unknown` when unset. |
 | `route` | HTTP API | Low | Chi route pattern or request path fallback. |

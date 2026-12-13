@@ -5,7 +5,8 @@ owns the claim loop and its wake gap, the pool that bounds concurrent calls, the
 claim alive, the endpoint guards (circuit, health, gate, per-job bulkhead), retries, snoozes and timeouts,
 the completion group commit, the cost debt of a finished run, and the drain on shutdown. It never runs
 customer code: an HTTP job is a signed POST through `internal/dispatch`, and a worker-mode job is a task
-streamed to a connected gRPC worker. `cmd/strait` builds one `Executor` in `worker` and `all` modes;
+streamed to a connected gRPC worker. `cmd/strait` builds one `Executor` in `engine` and `all` modes, and in
+a `gateway` one that claims only the runs of its connected workers (`WorkerQueuesOnly`);
 `internal/workers` calls `FinalizeWorkerRunResult`, through its own interface, for results that arrive
 off the call path.
 

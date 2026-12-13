@@ -73,7 +73,7 @@ Workers are run with the Strait CLI, which scans your project's `dirs` for job d
 | :--- | :--- |
 | `worker.concurrency` | How many runs one worker process executes at once. |
 | `worker.queue_name` | The queue this worker drains. Must match the job's `queue_name`. |
-| `worker.grpc_url` | gRPC endpoint for the worker connection. Defaults to a value derived from `sdk.base_url`. |
+| `worker.grpc_url` | gRPC endpoint for the worker connection. Defaults to a value derived from `sdk.base_url`. When Strait runs as [separate processes](/guides/deployment#process-modes), point it at a `gateway`. |
 
 See [SDK Configuration](/sdks/configuration) for the full `worker` block and environment-variable overrides.
 

@@ -532,7 +532,7 @@ groups:
           description: |
             One or more connected worker streams disconnected for a reason
             other than graceful shutdown. Investigate worker process
-            health, network stability, and API-side stream errors.
+            health, network stability, and stream errors on the gateway.
 
       - alert: StraitSchedulerLoopP99High
         expr: histogram_quantile(0.99, sum(rate(strait_scheduler_loop_duration_seconds_bucket[5m])) by (le, loop)) > 30

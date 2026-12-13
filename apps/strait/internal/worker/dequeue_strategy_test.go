@@ -276,7 +276,7 @@ func TestDequeueRuns_LaterClaimFailureKeepsWhatWasClaimed(t *testing.T) {
 	})
 }
 
-// An api process runs an executor only for the workers connected to it, so it
+// A gateway runs an executor only for the workers connected to it, so it
 // must never take HTTP runs, with or without partitions.
 func TestWRK171_WorkerQueuesOnlyClaimsNoOtherRuns(t *testing.T) {
 	t.Parallel()

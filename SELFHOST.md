@@ -161,6 +161,7 @@ Useful commands:
 ```bash
 make selfhost                 # start API, dashboard, PostgreSQL, and Redis
 make selfhost-core            # start API stack without the dashboard
+make selfhost-split           # start one api, engine, and gateway process instead of one server
 make selfhost-observability   # start with Prometheus
 make selfhost-down            # stop containers and keep volumes
 make selfhost-reset           # delete volumes and regenerate secrets on next start

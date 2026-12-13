@@ -1,6 +1,6 @@
 # crash
 
-The crash harness. It runs the real `strait` binary (`api`, `worker`, or `all` mode) against
+The crash harness. It runs the real `strait` binary (`api`, `engine`, `gateway`, or `all` mode) against
 Postgres and Redis from testcontainers, kills its processes with SIGKILL at kill points and at
 random times, restarts them, and checks from the database that no run is lost, stuck, or
 repeated beyond its idempotency key. Only crash tests call it; no product code imports it.
@@ -13,7 +13,7 @@ Everything except `doc.go` builds only with `-tags crash`.
 
 - `Start(tb, Config) *Stack` brings up Postgres and Redis (shared `testutil` containers), an
   empty database, a fake customer endpoint, and `Config.Processes` (default
-  `DefaultProcesses()`: `api`, `worker-1`, `worker-2`). The first process migrates alone, then
+  `DefaultProcesses()`: `api`, `engine-1`, `engine-2`). The first process migrates alone, then
   the rest start together. `Config.Env` adds environment to every process,
   `ProcessSpec.Env` to one; `Config.ReadyTimeout` bounds each start (60 s).
 - The processes connect as the application role `strait_app` and validate the migrations the
@@ -133,7 +133,8 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
   replication slot, and commits wait for it unless `Async`. `KillPrimary(ctx)` SIGKILLs the primary,
   `PromoteStandby(ctx)` promotes the standby and repoints `PostgresPair.Proxy`, and
   `StopStreaming(ctx)` leaves the standby behind.
-- `GatewayProcesses(n)`, `CreateAPIKey`, and `StartWorkerClient(ctx, WorkerClientConfig)`: a
+- `GatewayProcesses(n)` (an `api`, an `engine` and n gateways), `InProcessGateways(n)` (n `all`
+  processes that dispatch to their own streams), `CreateAPIKey`, and `StartWorkerClient(ctx, WorkerClientConfig)`: a
   fake worker over gRPC with `Hold`, `Release`, `DropAfterNextResult`, `DropConnection`, `Kill`,
   `Stop`, `Tasks()`, `WaitTasks`, `WaitStreams`, `Streams()`, and `Gateway()`.
 
@@ -330,6 +331,9 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 - `parked_test.go`: a worker killed between freeing a concurrency slot and sending the next parked
   run, before and after the commit (DUR-062, RUNS-185). The test holds the job's park lock to stop
   the transaction there.
+- `mode_smoke_test.go`: one process of each mode on one database, seen from outside: its health, readiness
+  and metrics endpoints, the `strait health` command, and the refused `worker` mode (WRK-217, WRK-218); and an
+  engine and a gateway stopped with a run in flight (WRK-219).
 - `drain_test.go`: a worker stopped with SIGTERM while it holds every slot of a job with
   `max_concurrency`, with the drain outlasting its calls and ending before them (RUNS-197).
 
