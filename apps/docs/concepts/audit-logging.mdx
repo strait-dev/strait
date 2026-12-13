@@ -80,7 +80,7 @@ A few entries are written a moment after the answer, to keep busy calls fast, an
 - rejected run tokens
 - requests with the internal secret that wrote outside any other audit entry, or that named no project
 
-The run or event exists, without its audit entry. Verification cannot show this, because the entry was never in the chain. A server that stops normally writes what it holds first. See [What a Crash Can Lose](/operations/crash-data-loss) for the full list.
+The run or event exists, without its audit entry. Verification cannot show this, because the entry was never in the chain. A server that stops normally writes what it holds first. While the database is away, a running server keeps these entries and writes them once it is back. See [What a Crash Can Lose](/operations/crash-data-loss) for the full list.
 
 ## Forwarding to SIEM
 

@@ -104,7 +104,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    got no answer is a 503 saying that the work may be stored, not the 429 of a request turned away. A response of 400 or more rolls the transaction back, so a refused request keeps none
    of its writes (a 5xx from a handler that called `commitRequestTxOnServerError` is the one
    exception). An audit entry about a refused request is written outside that transaction by
-   `emitAuditEventAsync`. The response buffered under the transaction is released only after the
+   `emitAuditEventAsync`, whose committer holds its events in memory through a database outage
+   (`audit_emit.go`). The response buffered under the transaction is released only after the
    commit or rollback. The idempotency key's result is stored in the same transaction. A handler
    returns a failed call as `internalError(message, err)` (`internal_error.go`), and `answerOf`
    (`error_answer.go`) reads it for `writeTypedError`, `respondServerError` and each item of a bulk
