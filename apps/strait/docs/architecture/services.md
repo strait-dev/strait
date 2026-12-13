@@ -30,11 +30,33 @@ tokens, its own usage leases, and the job dependents listener.
 - The default is `all`. `config.Modes` lists the names, and `--mode worker` is refused with a message
   that names `engine`.
 - A `gateway` needs `GRPC_ENABLED`, and its `OPS_PORT` must differ from its `GRPC_PORT`.
-- Only an `engine` or `all` process claims runs. It sends a worker-mode run to the `gateway` that holds the
-  worker's stream through a task row, and the `gateway` stores the answer for it.
+- Only an `engine` or `all` process claims runs. [Runs of customer workers](#runs-of-customer-workers)
+  says how it reaches a worker of a `gateway`.
 - `all` and `api` serve health checks and `/metrics` on the API port, so they have no ops listener.
 - An `api` or `gateway` process is never a singleton's holder. Stop all of them and due work still
   happens; stop every `engine` and `all` process and it does not.
+
+## Runs of customer workers
+
+A worker's stream ends in the memory of the process that accepted it, and the engine that claimed the run
+is usually another process. They talk through a row of `worker_tasks`:
+
+1. The engine picks the live worker with the most free slots that runs the job, on any gateway, and writes
+   a row addressed to its gateway.
+2. The gateway claims the row, sends the call on the stream, and stores the worker's answer in the row.
+3. The engine, which kept the attempt, reads the answer and moves the run. A gateway never moves a run.
+
+- `NOTIFY` wakes both sides. One can get lost, so a gateway also looks every 500 ms and an engine every
+  second. Redis has no part in it.
+- A call that was not sent is offered to up to three more workers in the same attempt. A call that was sent
+  never is: when its worker is lost the attempt fails as `crash`, and the retry policy decides.
+- A worker whose gateway died reconnects to any other one, reports the calls it still has, and keeps them
+  while its lease runs: 90 s after its last heartbeat by default.
+- An `all` process hands its own workers their runs in memory, and reaches the workers of gateways as an
+  engine does. No other process sends to the workers of an `all` process.
+
+[The contract](../../internal/workers/README.md#sending-a-task-to-another-process) has the columns and the
+steps. [10,000 workers on one gateway](../perf/gateway.md) has what a gateway was measured to hold.
 
 ## Singletons
 
@@ -100,8 +122,8 @@ path, and `poolsOfMode` gives each mode the pools it has work for. With the defa
 
 | Pool | `all` | `api` | `engine` | `gateway` |
 |---|---|---|---|---|
-| `trigger` | 18 | 27 | | |
-| `api` | 5 | 12 | | |
+| `trigger` | 11 | 20 | | |
+| `api` | 12 | 19 | | |
 | `dispatch` | 10 | | 27 | 35 |
 | `timer` | 5 | | 9 | |
 | `background` | 3 | 7 | 8 | 15 |
@@ -109,6 +131,9 @@ path, and `poolsOfMode` gives each mode the pools it has work for. With the defa
 | `locks` | 6 | | 6 | |
 
 - A path that has no pool in a mode uses the `background` pool.
+- `trigger` and `api` are about the same size, because a run costs one trigger and several calls of its SDK.
+- Each trigger commits by itself. Sharing a commit between triggers saves at most 5 percent of the commits
+  and makes every trigger wait ([measurements](../perf/capacity-notes.md#trigger-group-commit-and-the-sizes-of-the-request-pools)).
 - The lock sessions are an eighth of the budget, at least 4 and at most 8, and come off it first.
 - The schedule leader and the queue ticker keep one of the lock sessions each, so an `engine` or `all`
   process needs at least 3.
@@ -148,6 +173,23 @@ A pooler on another port, without the setting, cannot be told from a server.
 Only an `api` process may use a pooler. Its migrations and its job dependents listener still connect to
 `DATABASE_DIRECT_URL`. The sessions that listen or lead take that URL in every mode when it is set, and
 `DATABASE_URL` otherwise (`sessionURL` in `cmd/strait`).
+
+## Stopping a process
+
+On SIGTERM every part of the mode drains at the same time, and `/readyz` refuses from the first moment.
+
+| Part | What it does | Bound |
+|---|---|---|
+| HTTP API | Ends live update streams and finishes open requests | 10 s |
+| Executor | Claims nothing more and finishes its runs. Another engine recovers what is left by its lease | `WORKER_DRAIN_TIMEOUT` |
+| Worker streams | Gives back the calls it has not sent, tells the workers, lets the calls in flight finish, and ends each stream once it has none | `WORKER_DRAIN_TIMEOUT`, then up to 32 s to store the last answers and close |
+
+- The platform's kill timeout must be at least 35 s above `WORKER_DRAIN_TIMEOUT`.
+- A clean stop exits with code 0 in every mode.
+- The order of steps on the worker streams matters: [the drain](../../internal/workers/README.md#the-drain).
+- Gateways of one version can be restarted one at a time
+  ([runbook](../../../docs/operations/gateway-deploy.mdx)). An upgrade stops every process of the earlier
+  version before a new `engine` or `all` process starts ([upgrades](../../../docs/guides/deployment.mdx#upgrades)).
 
 ## Changing it
 

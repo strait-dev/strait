@@ -79,6 +79,7 @@
                   "operations/database-pool-full",
                   "operations/database-failover",
                   "operations/leader-gap",
+                  "operations/gateway-deploy",
                   "operations/live-updates-outage",
                   "operations/job-chain-backlog",
                   "operations/webhook-delivery-backlog",

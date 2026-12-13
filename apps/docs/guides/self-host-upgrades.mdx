@@ -55,6 +55,19 @@ First add any secret this release introduced. The script keeps the ones you have
 ./packages/scripts/selfhost-init.sh
 ```
 
+Stop the server of the old version. No old process may run next to a new one, and 65 seconds give the runs in flight [time to finish](/guides/deployment#shutdown):
+
+```bash
+docker compose --env-file .env.selfhost \
+  -f docker-compose.base.yml \
+  -f docker-compose.selfhost.yml \
+  --profile core \
+  --profile split \
+  stop --timeout 65 strait strait-api strait-engine strait-gateway
+```
+
+Start the new version. If you run the `split` profile, use it in place of `core`:
+
 ```bash
 docker compose --env-file .env.selfhost \
   -f docker-compose.base.yml \

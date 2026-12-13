@@ -76,7 +76,7 @@ export STRAIT_ENV="production"
 |---|---|---|
 | `WORKER_CONCURRENCY` | `25` | Max jobs a worker can execute at the same time. |
 | `WORKER_QUEUE_SIZE` | `0` | Local queue size per worker. `0` means unbounded. |
-| `WORKER_DRAIN_TIMEOUT` | `30s` | How long runs in flight (`engine`) and worker calls in flight (`gateway`) may go on after a process is told to stop. Give the platform's termination grace period 35 seconds more than this. |
+| `WORKER_DRAIN_TIMEOUT` | `30s` | How long runs in flight (`engine`) and worker calls in flight (`gateway`) may go on after a process is told to stop. Set the platform's [kill timeout](/operations/health-readiness#wiring-probes) to at least 35 seconds more than this. |
 | `WORKER_COMPLETION_WINDOW` | `5ms` | How long a finished run waits for others so their results are written in one batch, from `0` to `5ms`. A lone result is written at once. `0` writes each result alone. |
 | `WORKER_EVENT_CHANNEL_SIZE` | `1024` | Buffered capacity for internal run-lifecycle events. Raise only after measuring subscriber lag. |
 | `WORKER_PARTITIONS` | - | Optional comma-separated partitions this worker should claim. |
@@ -465,7 +465,7 @@ A trigger holds a trigger connection from its first statement to its commit, so 
 
 - A per-pool variable replaces that pool's share, and the process then opens the sum of the pools.
 - Below 16 connections one pool serves every path, and the per-pool variables are refused at startup.
-- The sessions that listen for wake-ups stay outside the budget: one in an `api` process, two in a `gateway`, and up to eight in an `engine` or `all` process. `DATABASE_PURGE_URL` adds a pool of 2.
+- The sessions that listen for wake-ups stay outside the budget: one in an `api` process, two in a `gateway`, and up to nine in an `engine` or `all` process. `DATABASE_PURGE_URL` adds a pool of 2.
 - The dispatch, timer, and background pools serve work that spans projects, so they connect with [the platform connection](/guides/deployment#platform-connection). With `DATABASE_DIRECT_URL` set they reach PostgreSQL directly, not through a pooler: size `max_connections` for them.
 - Connections report `strait-api`, `strait-trigger`, `strait-dispatch`, `strait-timer`, `strait-background`, `strait-analytics`, or `strait-locks` as `application_name` (not with `DB_PGBOUNCER_MODE`), and the `strait_db_pool_*` metrics carry a `pool` label.
 

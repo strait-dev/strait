@@ -278,7 +278,8 @@ anew.
 ## Testing
 
 Unit tests over fakes, and integration tests (`-tags integration`) against Postgres and Redis.
-The crash harness drives the stream from a fake worker (`crash.WorkerClient`). The scenario ID
+The crash harness drives the stream from a fake worker (`crash.WorkerClient`). `TestGatewayLoad` in
+`test/loadtest` holds 10,000 workers on one gateway ([numbers](../../docs/perf/gateway.md)). The scenario ID
 prefixes are `WRK` and, for the messages, `PROTO`.
 
 ## Changing it

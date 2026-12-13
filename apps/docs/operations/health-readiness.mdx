@@ -141,7 +141,17 @@ readinessProbe:
   failureThreshold: 2
 ```
 
-For an `engine` or a `gateway`, use `/livez` and `/readyz` on port `8081`. Give the pod a termination grace period longer than `WORKER_DRAIN_TIMEOUT`, and than 30 seconds for a gateway, so runs in flight can finish.
+For an `engine` or a `gateway`, use `/livez` and `/readyz` on port `8081`.
+
+Set the platform's kill timeout to at least 35 seconds more than `WORKER_DRAIN_TIMEOUT` (`30s`). A process that stops lets its runs and calls finish for that time, and a gateway then still stores the answers its workers have sent.
+
+| Platform | Setting | Platform default |
+|---|---|---|
+| Kubernetes | `terminationGracePeriodSeconds: 65` | 30 seconds |
+| Docker Compose | `stop_grace_period: 65s` | 10 seconds |
+| `docker stop` | `-t 65` | 10 seconds |
+
+A load balancer in front of a gateway has a timeout of its own for a target that leaves. Set it to at least `WORKER_DRAIN_TIMEOUT` too, or it cuts the streams while calls finish.
 
 Keep the internal secret off your probes. The minimal public body is all a probe needs, and it keeps subsystem detail out of logs that scrape probe responses.
 

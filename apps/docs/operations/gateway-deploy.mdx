@@ -1,0 +1,75 @@
+---
+title: "Gateway Deploy"
+description: "Restart or replace gateways one at a time while your workers stay connected and their calls finish."
+icon: "refresh-cw"
+---
+
+Use this runbook to restart gateways, for example after a change of configuration, certificates or hosts, or to remove one.
+
+A gateway that gets `SIGTERM` takes no new calls, tells its workers, and lets the calls in flight finish for up to `WORKER_DRAIN_TIMEOUT` (30 seconds). Each worker connects to another gateway as soon as its calls are done.
+
+Do not use it for a new version of Strait, unless the release notes say that the two versions can run together. An [upgrade](/guides/deployment#upgrades) stops every process first.
+
+## Prerequisites
+
+- At least two gateways behind one address. With one, workers have nowhere to go: worker runs wait in the queue until it is back.
+- A kill timeout at least 35 seconds above `WORKER_DRAIN_TIMEOUT`. See [Wiring probes](/operations/health-readiness#wiring-probes).
+- A load balancer that checks `/readyz` on `OPS_PORT` (`8081`), and that leaves open streams alone for at least `WORKER_DRAIN_TIMEOUT` after a gateway stops being ready.
+- Logs and metrics of every gateway
+
+## 1. Check the Starting Point
+
+```bash
+curl -sS http://localhost:8081/readyz
+```
+
+```promql
+sum(strait_grpc_worker_streams_open)
+```
+
+Expected result: every gateway answers `200`. Note the number of streams to compare later.
+
+## 2. Stop One Gateway
+
+Send `SIGTERM` to one gateway, or let your platform replace one. If you have room, start the new one first.
+
+Follow its log:
+
+| Log line | Meaning |
+|---|---|
+| `grpc server draining` | The drain began. `workers` is how many streams it holds, and `grace` how long calls may go on. |
+| `grpc server stopped` | Every stream has ended. `took` is how long the drain lasted. |
+| `the grace period is over with calls in flight` | The calls that were left are tried again with the same idempotency key, as their job allows. Raise `WORKER_DRAIN_TIMEOUT`, and the kill timeout with it, if your calls take longer. |
+
+Expected result: the log ends with `grpc server stopped`, and the process exits with code `0`. A gateway without calls in flight stops within seconds.
+
+## 3. Wait for Its Replacement
+
+Wait until `/readyz` of the new gateway answers `200`. It answers `503` with `starting` before that.
+
+Expected result: the number of open streams over all gateways is back to what it was. Workers that were already connected to another gateway stay there, so the new one can hold few streams at first.
+
+## 4. Go On With the Next One
+
+Repeat steps 2 and 3 for each gateway, one at a time.
+
+## 5. Validate
+
+- The number of open streams is that of step 1.
+- `sum by (reason) (increase(strait_grpc_worker_stream_disconnects_total[15m]))` shows `draining` and `graceful`, and no other reason rises.
+- Worker runs complete, and no run failed with the reason `crash` during the deploy.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| The process was killed, or exits with a code other than `0` | If the log has no `grpc server stopped`, the kill timeout is too short. Otherwise the log names the service that failed. Calls of a killed gateway are kept by workers that [connect again and report them](/guides/private-workers#failure-behavior), and tried again otherwise. |
+| `workers not marked as draining, trying again` | The gateway cannot write to PostgreSQL. Check the database before you stop another gateway. |
+| Workers do not come back | Check that their address reaches the other gateways, and that those have room under the [stream limits](/reference/worker-protocol#rate-and-stream-limits). See [Private Worker Disconnected](/guides/troubleshooting-private-worker). |
+| Thousands of workers connect at once and some are refused | They get in when they try again. If it takes too long, raise `REDIS_POOL_SIZE` on the gateways. |
+
+## Next
+
+- [Shutdown](/guides/deployment#shutdown)
+- [Worker Fleet Scaling](/operations/worker-fleet-scaling)
+- [Private Worker Disconnected](/guides/troubleshooting-private-worker)

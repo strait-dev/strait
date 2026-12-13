@@ -79,13 +79,31 @@ See [SDK Configuration](/sdks/configuration) for the full `worker` block and env
 
 ## Scale Workers
 
-To increase throughput, run more worker processes for the same queue. Strait distributes matching runs across connected workers.
+To increase throughput, run more worker processes for the same queue. Strait gives each run to the connected worker of the queue with the most free slots.
 
 Keep workers close to the systems they call. If a job reads from a private database, run the worker near that database.
 
+## Stop and Restart Workers
+
+When your worker shuts down:
+
+1. Send a drain request. Strait sends the worker no new calls.
+2. Finish the calls you have and send their results.
+3. Close your side of the stream and wait for it to end. Closing the connection right after an answer can lose that answer.
+
+Give the process longer to stop than its longest call takes.
+
+When a gateway shuts down, it sends your worker a drain notice with the time that is left. Finish your calls and connect again. The gateway ends the stream once your last result is stored, and right away when the worker has no calls. Connect through an address that reaches every gateway, so that another one takes the new stream.
+
+[Shutting Down](/reference/worker-protocol#shutting-down) has the messages.
+
 ## Failure Behavior
 
-If a worker disconnects while processing a run, Strait returns unfinished work to the queue. The run then follows the job's retry policy.
+If the connection of a worker ends while it processes a run, that attempt is over and the run follows the job's retry policy.
+
+If a `gateway` process dies, your worker can keep its calls: it connects to another gateway with the same worker ID and reports them. It has until three times `WORKER_HEARTBEAT_TIMEOUT` after its last heartbeat, 90 seconds by default. Calls it does not report are tried again.
+
+A run that was not sent to a worker yet goes to another one and spends no attempt.
 
 Use idempotent handlers when possible. A run may be attempted more than once after timeouts, disconnects, or process restarts.
 

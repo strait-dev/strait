@@ -24,7 +24,7 @@ Strait needs Redis to start. If Redis stops answering later, each command gets a
 | General request rate limit | A node uses what it had already counted in Redis for at most a second, then counts the limit by itself, so a cluster admits up to the limit times the number of API nodes. |
 | Audit export, audit verify, and profiling rate limits | The request is refused with `503`. The separate pprof listener (`STRAIT_PROFILING_MANAGEMENT_ENABLED`) has no request limit and keeps serving. |
 | Failed-authentication lockout | Not enforced. Authentication itself is unchanged. |
-| Worker and stream connection limits | New connections are refused. A connected worker keeps its stream. When you set the `workers` or `workers_per_key` limit of its project yourself, the stream is closed if its connection lease, three times `WORKER_HEARTBEAT_TIMEOUT` after the last renewal, runs out before Redis answers. |
+| Worker and stream connection limits | New connections are refused. A connected worker keeps its stream. |
 | Caches | Values are read from PostgreSQL. |
 | Webhook endpoint breaker | Deliveries proceed. |
 | Live updates and worker control messages | Not delivered. Open worker streams stay connected. |
@@ -289,7 +289,7 @@ A split deployment needs at least one `api` and one `engine`. Without an engine,
 
 `/metrics` needs the internal secret on both ports. The ops listener has no other route and belongs on your private network.
 
-Earlier versions called the `engine` mode `worker`, and served workers' connections from `api` processes. `--mode worker` is now refused with a message that names `engine`. To upgrade a split deployment, stop every process of the earlier version first: an earlier `api` process runs the jobs of the workers connected to it, and a new `engine` would run them too. Then rename the mode, start a `gateway`, and point `GRPC_PORT` traffic at it.
+Earlier versions called the `engine` mode `worker`, and served workers' connections from `api` processes. `--mode worker` is now refused with a message that names `engine`. When you [upgrade](#upgrades) a split deployment, rename the mode, start a `gateway`, and point `GRPC_PORT` traffic at it.
 
 ## Region Strategy
 
@@ -324,6 +324,8 @@ Load balancer (gRPC), when workers connect to Strait
 All instances share the same PostgreSQL and Redis. Engines also run the event relay; one of them leads at a time.
 
 Engines own every run, also those of jobs with `execution_mode: "worker"`. Your workers hold their gRPC stream to a gateway, and an engine sends a run to the gateway of the worker it picked. So `WORKER_CONCURRENCY` of the engines limits how many of these runs go on at once, and a gateway only needs capacity for its connections. A worker can connect to any gateway, and an engine reaches all of them.
+
+In a [load test](https://github.com/strait-dev/strait/blob/master/apps/strait/docs/perf/gateway.md), one gateway held 10,000 workers at 200 runs a second and used 1.9 GB of memory, about 125 KB for each connection. A project may have 1,000 worker connections until you raise its [limit](/configuration/environment-variables#usage-limits).
 
 You can also run several `--mode all` instances behind one load balancer. Each runs the jobs of the workers connected to it, so a queue served by one worker is served by one instance. An `all` instance also sends runs to the workers of `gateway` instances, when you add some.
 
@@ -380,17 +382,31 @@ Place workers near the services they call. If a worker talks to private database
 
 Strait handles `SIGTERM` gracefully:
 
-- `api` instances stop accepting new requests and finish in-flight requests.
-- `engine` instances stop claiming new work and let active runs finish, up to `WORKER_DRAIN_TIMEOUT`. A run that is still going is handed to another instance.
-- `gateway` instances take no new runs for their workers, take the results of the tasks their workers hold, and close the connections after at most 30 seconds. Workers reconnect to another gateway.
+- An `api` stops accepting new requests, ends live update streams, and gives open requests 10 seconds to finish.
+- An `engine` stops claiming new work and lets active runs finish, up to `WORKER_DRAIN_TIMEOUT`. A run that is still going at the end is taken over by another engine once its heartbeat is older than `STALE_THRESHOLD`, and is tried again as its retries allow.
+- A `gateway` stops taking new calls, tells its workers, and lets calls in flight finish, up to `WORKER_DRAIN_TIMEOUT`. Each worker moves to another gateway as soon as its calls are done. A call that is still running at the end is tried again, as the job's retries allow, with the same idempotency key.
+- An `all` process does the three at the same time.
 
 `/readyz` refuses traffic from the moment the process is told to stop, and `/livez` answers until it exits.
 
-Use a process manager or container platform that sends `SIGTERM` and gives the process time to exit.
+Use a process manager or container platform that sends `SIGTERM` and waits at least 35 seconds longer than `WORKER_DRAIN_TIMEOUT` before it kills the process: 65 seconds with the default. See [Wiring probes](/operations/health-readiness#wiring-probes) for the settings. A process that stopped cleanly exits with code `0`.
+
+To restart gateways without interrupting your workers, follow [Gateway Deploy](/operations/gateway-deploy).
+
+## Upgrades
+
+An upgrade needs a stop, unless the release notes say that the two versions can run together. Processes of two versions can disagree on which of them owns a run.
+
+1. Back up PostgreSQL.
+2. Stop every process of the earlier version, in every mode, and wait until all of them have exited.
+3. Start the new version. It applies the migrations, unless `MIGRATION_MODE` is `validate` or `manual`: then run `strait migrate up` first.
+
+Requests fail while no `api` runs. Runs that were accepted before the stop stay in the database, and schedules, timers, and retries go on when an `engine` starts.
 
 ## Production Checklist
 
 - Use managed PostgreSQL backups or your own backup policy.
+- Give every instance [time to stop](#shutdown): at least 35 seconds more than `WORKER_DRAIN_TIMEOUT`.
 - Give `engine` and `gateway` instances a [direct database connection](#database-connections).
 - If you run a standby, use [synchronous replication](#run-a-standby).
 - Store secrets in a secret manager.
@@ -398,7 +414,7 @@ Use a process manager or container platform that sends `SIGTERM` and gives the p
 - Configure tracing, metrics, or Sentry if your team uses them.
 - Set job-level timeouts and retry limits.
 - Use idempotency keys for important trigger requests.
-- Run at least two API instances when availability matters.
+- Run at least two instances of each mode you use when availability matters.
 - Run enough workers for your expected queue volume.
 - Set the PostgreSQL settings in [PostgreSQL settings](#postgresql-settings), and read the `postgres setting differs` lines in the start-up log.
 

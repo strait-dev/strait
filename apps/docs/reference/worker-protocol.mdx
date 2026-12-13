@@ -41,6 +41,12 @@ Send at most one `token_refresh` each second. The token works only on its own st
 
 A revoked key closes its streams at once. The token covers the case where that signal is lost.
 
+## Shutting Down
+
+**The worker shuts down.** Send `drain`. Strait sends no new call, shows the worker as `draining`, and does not answer the message. An assignment that was already on its way can still arrive. Finish the calls, send their results, close your side of the stream, and wait until the stream has ended. Strait does not confirm a result, so the end of the stream is the sign that the results arrived. The worker becomes active again when it registers anew.
+
+**The server shuts down.** It sends `drain` with a `reason` and `grace_ms`, the time your calls have left, and no new call. Keep sending heartbeats and results. Once the worker has no call left, the server closes the stream with `ERROR_CODE_DRAINING`. Connect again, and another gateway takes the stream. When the time is over the server closes the stream anyway, and calls without a result are tried again as their job allows. A registration that reaches a server in its drain gets the same code.
+
 ## Messages from a Worker
 
 | Message | Meaning |
@@ -71,13 +77,12 @@ A revoked key closes its streams at once. The token covers the case where that s
 
 Version 1.0 defines these messages and fields, but this server does not act on them yet:
 
-- It accepts and ignores `credits`, `drain` and `tool_catalog`. They never close a stream.
-- It does not send `drain`.
+- It accepts and ignores `credits` and `tool_catalog`. They never close a stream.
 - It does not read `sent_at`, `logged_at`, `failure_reason`, `output_ref` or the worker's `claim_generation`.
 - It does not set `claim_generation`, `timeout_ms`, `run_kind`, `saved_results` or `payload_ref` in an assignment.
 - It does not apply the limits for outputs, saved results, credits and tools below. An output can be as large as the message allows.
 
-A worker sends these three messages and `token_refresh` only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
+A worker sends these two messages, `drain` and `token_refresh` only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
 
 ## Rules
 
