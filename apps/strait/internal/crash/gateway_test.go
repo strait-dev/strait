@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 )
 
@@ -43,5 +44,54 @@ func TestGatewayLostWorkerKeepsKey(t *testing.T) {
 		status, err := g.WaitRunStatus(ctx, runID, isTerminal)
 		require.NoError(t, err)
 		assert.Equal(t, domain.RunStateCompleted, status)
+	})
+}
+
+// TestWorkerTaskRowKilled kills the process that runs a worker-mode run after it wrote the task row
+// and before any worker got the task. The run may not wait for a task nobody will send.
+func TestWorkerTaskRowKilled(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(6*time.Minute))
+	defer cancel()
+	g := startGatewayStack(ctx, t, GatewayProcesses, 1)
+
+	// Whichever of the two claims worker-mode runs is the one that dies.
+	owners := []*Process{g.Process("engine"), g.Process("gateway-1")}
+	for _, p := range owners {
+		require.NoError(t, p.Kill())
+		startArmed(ctx, t, p, crashpoint.WorkersAfterTaskRow)
+	}
+	w := g.worker(ctx, t, "survivor", g.addrs, nil)
+	runID, err := g.TriggerRun(ctx, g.jobID, "task-row-1")
+	require.NoError(t, err)
+
+	var owner *Process
+	select {
+	case <-owners[0].Exited():
+		owner = owners[0]
+	case <-owners[1].Exited():
+		owner = owners[1]
+	case <-ctx.Done():
+		require.Fail(t, "no process reached its kill point")
+	}
+	require.True(t, owner.SelfKilled(), "%s exited without its kill point", owner.Name())
+	require.Empty(t, w.Tasks(), "the kill point comes before the worker is told")
+	for _, p := range owners {
+		require.NoError(t, p.Restart(ctx))
+	}
+
+	t.Run("WRK-124 a run whose owner dies after the task row and before the send is run once by a worker", func(t *testing.T) {
+		rctx, rcancel := context.WithTimeout(ctx, recoveryBound)
+		defer rcancel()
+		status, err := g.WaitRunStatus(rctx, runID, isTerminal)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateCompleted, status)
+		tasks := tasksFor(runID, w)
+		require.Len(t, tasks, 1)
+		assert.NotEmpty(t, tasks[0].IdempotencyKey)
+
+		var open int
+		require.NoError(t, g.DB.QueryRow(ctx,
+			`SELECT count(*) FROM worker_tasks WHERE run_id = $1 AND status IN ('assigned', 'accepted')`, runID).Scan(&open))
+		assert.Zero(t, open, "the task of the killed process stays open")
 	})
 }
