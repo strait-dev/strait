@@ -86,6 +86,8 @@ type Executor struct {
 	stop                         chan struct{}
 	done                         chan struct{}
 	stopOnce                     sync.Once
+	drained                      chan struct{} // closed when a drain ended
+	drainedOnce                  sync.Once
 	pollWG                       sync.WaitGroup
 	bgWG                         conc.WaitGroup
 	callbackWG                   afterRunWork // the workflow callbacks queued and in flight

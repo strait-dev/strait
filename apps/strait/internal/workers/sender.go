@@ -23,8 +23,9 @@ const (
 )
 
 // ErrCallNotSent is returned when the call reached no worker: each one it was offered to refused it, or
-// the database did not take its task. Nothing was done, so it costs no attempt, and asking again at once
-// would most likely end the same way.
+// the database did not take its task. Nothing was done, so it costs no attempt, as long as the caller can
+// write that the run waits: a run left as running is recovered as lost, which spends one. Asking again at
+// once would most likely end the same way.
 var ErrCallNotSent = errors.New("the call reached no worker")
 
 // ErrWorkerLost is returned when the worker that was sent the task will not answer, so the call may have

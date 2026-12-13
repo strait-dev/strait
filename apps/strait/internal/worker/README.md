@@ -155,6 +155,10 @@ expiry. Model: `specs/drain`.
   policy's own delay and the policy's maximum caps it.
 - **Worker-mode requeue is not a failure.** A disconnect that already requeued the run
   (`ErrWorkerTaskRequeued`) burns no attempt.
+- **A call that reached no worker burns no attempt, if the wait can be written.** `waitUnsent` tries for 10
+  seconds while the database does not answer, under the heartbeat and the claim of the run. A longer outage,
+  a kill or the end of the drain budget leaves the run to stale recovery, which spends an attempt
+  ([specs/unsentcall](../../specs/unsentcall/README.md)).
 - **A worker's result moves only the run its claim still holds.** `settleUnappliedResult` takes any other: it
   is counted when the run had ended, kept beside the attempt it answers when the run was canceled or timed
   out, and is otherwise ignored, with a `worker_result_ignored` event on the run

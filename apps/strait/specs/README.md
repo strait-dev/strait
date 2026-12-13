@@ -54,6 +54,7 @@ which function or statement each action stands for.
 | [redisadapter](redisadapter/README.md) | a node's Redis subscription (resubscribe, ring drops, L1 flush) and the breaker in front of Redis commands |
 | [ratelease](ratelease/README.md) | a rate limit window in Redis and the slices of it that API nodes lease and spend on their own |
 | [streamauth](streamauth/README.md) | the API key behind an open worker stream: a token refresh against a revocation, a rotation and the key's expiry, with lost messages |
+| [unsentcall](unsentcall/README.md) | a call that reached no worker: the bounded retry of the move of its run to waiting, against an outage, lost answers, the heartbeat, the reaper, a later claim and a shutdown |
 | [gatewayroute](gatewayroute/README.md) | an engine that sends a run to a worker of another process through one row: re-routes, reconnects, cancels, lost notifications and kills |
 | [gatewaydrain](gatewaydrain/README.md) | a gateway that stops for a deploy while an engine sends and a worker answers: what it gives back, the grace, the reconnect, and the order of the steps; and a worker that shuts down on its own |
 | [workerresult](workerresult/README.md) | the answer of a worker against a requeue of its run, a reconnect to another gateway, the sweep of late answers and kills |

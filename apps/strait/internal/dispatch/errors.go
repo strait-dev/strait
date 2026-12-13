@@ -30,7 +30,8 @@ var (
 	// them takes the job, so asking again at once is of no use.
 	ErrNoWorkerForJob = fmt.Errorf("%w for the job", ErrNoWorkerAvailable)
 	// ErrCallNotSent reports a call that was offered to workers, or should have been, and reached none.
-	// It costs no attempt, and asking again at once would most likely end the same way.
+	// It costs no attempt, unless the database stays away for longer than the executor tries to write that
+	// the run waits. Asking again at once would most likely end the same way.
 	ErrCallNotSent = errors.New("dispatch: the call reached no worker")
 	// ErrCallRequeued is ErrTargetUnreachable for a worker whose loss already sent the run back
 	// to the queue. The caller has nothing left to move.

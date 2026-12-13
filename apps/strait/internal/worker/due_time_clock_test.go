@@ -34,9 +34,8 @@ var acceptedProcessTimes = []string{
 	"worker/executor_dispatch_job.go: retryAt := time.Now().Add(workflowStepVisibilityRetryDelay)",
 	"worker/executor_failure_transition.go: if floor := now.Add(min(rejected.RetryAfter, limit)); floor.After(at) {",
 	"worker/executor_limits.go: retryAt := time.Now().Add(admissionBackoff(failures))",
+	"worker/executor_snooze.go: retryAt := time.Now().Add(wait)",
 	"worker/executor_snooze.go: if latest := now.Add(maxSnoozeDelay); wake.After(latest) {",
-	"worker/executor_worker_mode.go: e.waitRun(ctx, run, \"waiting for a worker that runs the job\", new(time.Now().Add(noWorkerForJobWait)))",
-	"worker/executor_worker_mode.go: e.waitRun(ctx, run, \"waiting for a worker that takes the call\", new(time.Now().Add(callNotSentWait)))",
 
 	"queue/enqueue_retry.go: deadline := time.Now().Add(cfg.MaxElapsed)",
 	"queue/enqueue_retry.go: if time.Now().Add(delay).After(deadline) {",

@@ -101,7 +101,7 @@ func (e *Executor) handleWorkerDispatchError(
 		// First, because the cause may be a statement that timed out.
 		e.logger.Warn("worker dispatch: the call reached no worker", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		recordWorkerRetry(ctx, workerRetryReasonNoWorker)
-		e.waitRun(ctx, run, "waiting for a worker that takes the call", new(time.Now().Add(callNotSentWait)))
+		e.waitUnsent(ctx, run, "waiting for a worker that takes the call", callNotSentWait)
 		return workerDispatchOutcomeError
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -131,7 +131,7 @@ func (e *Executor) handleWorkerDispatchError(
 	)
 	if errors.Is(err, dispatch.ErrNoWorkerForJob) {
 		recordWorkerRetry(ctx, workerRetryReasonNoWorker)
-		e.waitRun(ctx, run, "waiting for a worker that runs the job", new(time.Now().Add(noWorkerForJobWait)))
+		e.waitUnsent(ctx, run, "waiting for a worker that runs the job", noWorkerForJobWait)
 		return workerDispatchOutcomeError
 	}
 	if errors.Is(err, dispatch.ErrNoWorkerAvailable) {

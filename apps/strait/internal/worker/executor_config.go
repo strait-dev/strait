@@ -241,6 +241,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		).WithLedger(cfg.ChainLedger),
 		stop:                 make(chan struct{}),
 		done:                 make(chan struct{}),
+		drained:              make(chan struct{}),
 		degradedPollInterval: resolveDegradedPollInterval(cfg.DegradedPollInterval),
 		degraded:             cfg.Degraded,
 		dbCircuit:            queue.NewDBCircuit(cfg.DBCircuitConfig),
