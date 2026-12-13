@@ -67,6 +67,15 @@ func docker(ctx context.Context, args ...string) (string, error) {
 	return out.String(), nil
 }
 
+// databaseFsync is whether Postgres flushes a commit to disk. The scenarios measure the engine, not
+// the disk, so it is off unless SYSBENCH_FSYNC=on asks what commits cost.
+func databaseFsync() string {
+	if os.Getenv("SYSBENCH_FSYNC") == "on" {
+		return "on"
+	}
+	return "off"
+}
+
 // statementTrack is what pg_stat_statements counts. "all" includes the statements a function runs,
 // so the RLS helpers and PgQue functions show; SYSBENCH_STATEMENT_TRACK=top counts only what a
 // client sent, which is the number of round trips.
@@ -93,7 +102,7 @@ func startInfra(ctx context.Context) (*infra, error) {
 		"-p", fmt.Sprintf("127.0.0.1:%d:5432", postgresPort),
 		"-e", "POSTGRES_USER=bench", "-e", "POSTGRES_PASSWORD=bench", "-e", "POSTGRES_DB=postgres",
 		postgresImage, "postgres",
-		"-c", "fsync=off",
+		"-c", "fsync=" + databaseFsync(),
 		"-c", "wal_level=logical",
 		"-c", "max_replication_slots=10",
 		"-c", "max_wal_senders=10",

@@ -131,6 +131,8 @@ type scale struct {
 	Health healthLimits
 	// Loads replaces the ladder of every rate area of the capacity matrix, when it is not empty.
 	Loads []float64
+	// DatabaseDelay is added to each round trip to Postgres.
+	DatabaseDelay time.Duration
 }
 
 func (s scale) topology() topology {

@@ -35,6 +35,7 @@ scenario and round to the next. Figures are medians of the rounds.
 | File | Holds |
 |---|---|
 | `main.go` | The flags, and the choice between a scenario run, a capacity run and a report. |
+| `paths.go` | The `g-paths` scenarios and the database delay. |
 | `scenarios.go`, `workflows.go` | The scenarios of the comparison run (`a-http-fast`, `b-tenants`, `c-chain`, `c-fanout`, `d-schedules`, `e-slow`, `f-api`, and their pool and rate variants). |
 | `capacity*.go` | The capacity areas, one file per family, and the step ladder in `capacity.go`. |
 | `capacity.sh`, `compare.sh` | Build the refs, run, and render. |
@@ -94,6 +95,18 @@ stretches the 12 second step. This is 30 minutes at 300 triggers a second:
 The command ends with status 3 when every result is written and a queue health limit broke.
 `-health-gate` names the binaries that count, and `-health-thresholds` reads the limits from another
 file.
+
+**Compare what one path takes from another.** The `g-paths` scenarios offer triggers, reads of
+the API (run detail and run list) and the calls of running runs (heartbeat, checkpoint, complete) at
+once, and report the latency of each with its refused (`<path>_refused`) and failed calls. Use them
+for a change to a connection pool, and repeat them with a database that is not next to the server:
+`-database-delay 3ms` adds that much to every round trip to Postgres (Linux with `tc` and a
+password-less `sudo`). `SYSBENCH_FSYNC=on` makes a commit reach the disk.
+
+```bash
+SYSBENCH_FSYNC=on .strait/bench/sysbench -bin base=.strait/bench/strait-base -bin new=.strait/bench/strait-new \
+  -scenarios g-paths-100,g-paths -rounds 5 -database-delay 3ms -out .strait/bench/paths
+```
 
 **Run the capacity matrix.** `capacity.sh` builds four refs (`master`, `v2-before`, `v2-evening`,
 `v2-final`), runs every area as a step load on each, and writes `docs/perf/capacity.md` and

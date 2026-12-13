@@ -53,6 +53,7 @@ func main() {
 	list := flag.Bool("list", false, "list the scenarios")
 	overrides := envFlag{}
 	flag.Var(overrides, "env", "server setting as KEY=VALUE for every run, repeatable; wins over the scenario's own, such as DB_MAX_CONNS=100")
+	databaseDelay := flag.Duration("database-delay", 0, "time added to each round trip to Postgres, such as 3ms; needs Linux, tc and a password-less sudo")
 	capacity := flag.Bool("capacity", false, "run the capacity matrix: each area as a step load on every binary")
 	areasFlag := flag.String("areas", "all", "capacity areas, comma separated, or all")
 	configs := flag.String("configs", "default,pool200", "capacity configurations: default, and pool200 for the areas that have a tuned row")
@@ -108,7 +109,7 @@ func main() {
 	gated := parseSet(*healthBins)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	sc := scale{Duration: *durScale, Rate: *rateScale, Size: *sizeScale, Env: overrides, Topology: processes, Health: limits, Loads: steps}
+	sc := scale{Duration: *durScale, Rate: *rateScale, Size: *sizeScale, Env: overrides, Topology: processes, Health: limits, Loads: steps, DatabaseDelay: *databaseDelay}
 	if *capacity {
 		if err := runCapacity(ctx, bins, *areasFlag, *configs, *out, sc, capacityPlan{Rounds: *rounds, Single: parseSet(*singleRound), Resume: *resume, HealthGate: gated}); err != nil {
 			fail(err)
@@ -223,6 +224,11 @@ func runAll(ctx context.Context, rawBins []string, only string, rounds int, outD
 		return err
 	}
 	defer in.close(context.WithoutCancel(ctx))
+	if sc.DatabaseDelay > 0 {
+		if err := delayDatabase(ctx, sc.DatabaseDelay); err != nil {
+			return err
+		}
+	}
 
 	var failures []healthFailure
 	for round := 1; round <= rounds; round++ {
