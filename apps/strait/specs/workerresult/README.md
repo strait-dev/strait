@@ -1,0 +1,88 @@
+# Worker result
+
+## Promise
+
+A customer worker answers a run, and the run may have been taken from it since: the reaper gave up the
+attempt, a workflow was paused and resumed, the engine shut down, or the run ended. The worker keeps its
+answer and reports it on every new stream, to any gateway. Three parties apply a recorded answer: the
+engine that waits for it, the gateway when no engine does, and the sweep when both are gone.
+
+1. An answer to an old claim never moves the run (`OldAnswerNeverApplied`), also when the new claim is on the
+   same attempt.
+2. An answer moves the run at most once (`AnswerAppliedOnce`).
+3. An answer that came after the run was canceled or timed out is kept beside the attempt it answers
+   (`LateBesideItsAttempt`), and never moves the run as well (`LateIsNotApplied`).
+4. No recorded answer is left lying, whoever died (`EveryAnswerSettles`).
+5. Every move of the run is in the move table (`RunMovesLegal`).
+
+## What the code does not do yet
+
+The model holds the rules an answer has to keep. Two parts of the code do not keep them:
+
+- `FinalizeWorkerRunResult` gets neither the claim nor the attempt of the task. Its move does not check the
+  claim, which is `WorkerResultBroken.cfg`, and it keeps a late answer beside the last attempt of the run,
+  which is `WorkerResultBrokenLate.cfg`. The engine that waits for the answer does check its claim.
+- `ClaimRecoverableWorkerTaskResults` takes only answers of a running run on the same attempt, so any other
+  recorded answer stays `result_received`. That is `WorkerResultBrokenSweep.cfg`.
+
+Change this section with the code.
+
+## What each action stands for
+
+One claim of the run makes one worker task here, so both have the same number.
+
+| Action | Code |
+|---|---|
+| `ClaimRun` | the executor's claim and `CreateWorkerTasks`. The claim is `WorkerCall.Claim` in the task's row |
+| `Requeue` | the moves of a running run back to the queue. `requeueLostWorkerRunsSQL` and the reaper (`internal/scheduler/reaper.go`) spend the attempt; a pause and resume and `requeueWorkerModeRun` do not |
+| `EndRun` | a cancel, a time limit, and the reaper on the last attempt |
+| `CloseTask` | `CancelWorkerTask`, `CloseLostWorkerTask` |
+| `StopWaiting` | the engine's `Send` returns because its call was ended |
+| `Finish` | the worker sends `TaskResult` |
+| `Break`, `Connect` | a new stream, whose registration reports the answers: `reconcileInFlightTasks` |
+| `Record` | `MarkWorkerTaskResultReceivedByAssignment`, which takes an answer only while its task is open. An answer to a closed task goes to `keepAnswerToAbortedTask` |
+| `SweepTask` | `RecoverLateResults` |
+| `Read` | `FinalizeWorkerRunResult` loads the run |
+| `Move` | the move `handleSuccess` or `handleFailure` makes, with the claim check of `moveRun` |
+| `Refused` | the move found no row: `settleLateWorkerResult` |
+| `KillEngine`, `KillGateway` | a killed process. Another one takes its place |
+
+## Run
+
+```sh
+# npm install -g everystate; `make specs` from apps/strait runs every spec
+cd apps/strait/specs/workerresult
+everystate WorkerResult.tla                                           # exit 0
+everystate -config WorkerResultBroken.cfg WorkerResult.tla            # exit 12, OldAnswerNeverApplied
+everystate -config WorkerResultBrokenTwice.cfg WorkerResult.tla       # exit 12, AnswerAppliedOnce
+everystate -config WorkerResultBrokenAttempt.cfg WorkerResult.tla     # exit 12, OldAnswerNeverApplied
+everystate -config WorkerResultBrokenEarlyCheck.cfg WorkerResult.tla  # exit 12, OldAnswerNeverApplied
+everystate -config WorkerResultBrokenLate.cfg WorkerResult.tla        # exit 12, LateBesideItsAttempt
+everystate -config WorkerResultBrokenSweep.cfg WorkerResult.tla       # exit 13, EveryAnswerSettles
+```
+
+The model has 1,075,885 distinct states. Each broken configuration removes one rule:
+
+- `WorkerResultBroken.cfg` does not check the claim. The answer of the first claim moves the run while the
+  second claim runs it.
+- `WorkerResultBrokenTwice.cfg` does not check it either. One mover applies a failure, which makes a retry,
+  and a second mover applies the same failure to the retry.
+- `WorkerResultBrokenAttempt.cfg` checks the attempt. A run that was paused and resumed is on the same one.
+- `WorkerResultBrokenEarlyCheck.cfg` checks the claim when it reads the run and not in the move. The run is
+  taken away between the two.
+- `WorkerResultBrokenLate.cfg` keeps a late answer beside the last attempt of the run.
+- `WorkerResultBrokenSweep.cfg` sweeps only answers of the current attempt of a running run. One that was
+  recorded just before the run moved on is never closed.
+
+## Bounds and limits
+
+One run of two claims and at most two attempts, two gateways, one connect after the first, and one kill.
+A failure on the last claim ends the run, which stands in for a job with no attempts left.
+
+- The answer that can do harm is one of an earlier claim, and two claims give one. A third is not checked.
+- How a task reaches the worker, and that it does so once, is [gatewayroute](../gatewayroute/README.md). How a
+  claim and its lease end is [claim](../claim/README.md).
+- Times are left out. The reaper may act on a holder that is only slow, and the sweep on an answer whose mover
+  is still at work, as both can in the code.
+- A run that waits is left out. A wait releases the claim, so it fences an old answer like a requeue does.
+- The answer a worker gives over HTTP with its run token is [runs](../runs/README.md).
